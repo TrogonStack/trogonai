@@ -36,6 +36,18 @@ impl Host {
             .and_then(|id| directory.target(id))
             .filter(|member| member.binding.collaboration == binding.collaboration)
             .ok_or(Error::Denied)?;
+        // Only the original sender may inspect the recipient's counter.
+        // Never infer an application acknowledgment from the final attempt.
+        let incoming = recipient.history.state();
+        if incoming
+            .inbox
+            .iter()
+            .any(|entry| entry.message.message_id == message.message_id && entry.message != *message)
+        {
+            return Err(Error::InvalidHistory);
+        }
+        receipt.reserved_turns = Some(incoming.turn_attempts(id));
+        receipt.turn_limit = Some(trogon_peer::MANAGED_TURN_LIMIT);
         let task = if original.private_role.is_set() {
             // A resumed lead may have already acknowledged the implementation
             // and skipped the role send. Enforce separation on old receipts too.

@@ -423,6 +423,8 @@ where
             work_status: None,
             managed_reply_id: None,
             managed_reply_acknowledged: None,
+            reserved_turns: None,
+            turn_limit: None,
         })
     }
 }

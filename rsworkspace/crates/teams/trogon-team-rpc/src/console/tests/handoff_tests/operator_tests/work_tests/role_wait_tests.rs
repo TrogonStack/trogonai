@@ -146,7 +146,7 @@ async fn verify_late_worker(wait_flag: &str) -> Result<()> {
     let receipt: serde_json::Value = serde_json::from_str(&receipt)?;
     assert_eq!(
         receipt,
-        serde_json::json!({"status":"accepted", "message_id":request_id})
+        serde_json::json!({"status":"accepted", "message_id":request_id, "reserved_turns":0, "turn_limit":3})
     );
     assert_eq!(invoke_send(&broker, "role-wait-1", wait_flag).await?, request_id);
 

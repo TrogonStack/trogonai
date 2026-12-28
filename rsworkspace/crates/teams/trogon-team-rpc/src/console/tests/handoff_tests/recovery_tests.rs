@@ -12,7 +12,7 @@ use anyhow::{Result, ensure};
 use async_nats::jetstream;
 use std::{num::NonZeroU32, time::Duration};
 use trogon_team_rpc::run_attached;
-use trogonai_proto::peers::v1alpha1::{DeliveryCapability, RosterRequest};
+use trogonai_proto::peers::v1alpha1::{DeliveryCapability, RosterRequest, StatusRequest};
 
 #[tokio::test]
 async fn reconnect_skips_committed_reply_and_acknowledges_one_more_turn() -> Result<()> {
@@ -51,6 +51,14 @@ async fn reconnect_skips_committed_reply_and_acknowledges_one_more_turn() -> Res
     reply.reply_to_message_id = Some(first_id.to_owned());
     reply.text = Some("First review committed".into());
     remy.send(&reply).await?;
+    let saved = remy
+        .status(&StatusRequest {
+            attachment_ref: reviewer.attachment.attachment_ref.clone(),
+            idempotency_key: reply.idempotency_key.clone(),
+        })
+        .await?;
+    assert!(saved.request_batch.is_set());
+    assert_eq!((saved.reserved_turns, saved.turn_limit), (None, None));
     // Simulate process loss after the reply commit but before acknowledgment.
     drop(remy);
     let remy = broker.rpc("remy").await?;

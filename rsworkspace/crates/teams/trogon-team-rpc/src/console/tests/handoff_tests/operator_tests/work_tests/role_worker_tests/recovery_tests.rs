@@ -3,7 +3,7 @@
 
 use super::*;
 
-async fn progress(broker: &Broker, id: &str, expected: &str) -> Result<()> {
+async fn progress(broker: &Broker, id: &str, expected: &str, attempts: u32) -> Result<()> {
     let mut sender = broker.peer_process("quinn")?.context("missing sender")?;
     sender.args(["status", "--request-id", "role-worker-reclaim-1"]);
     let receipt = super::super::super::packaged_tests::invoke(sender, None).await?;
@@ -11,7 +11,9 @@ async fn progress(broker: &Broker, id: &str, expected: &str) -> Result<()> {
     let value = serde_json::from_str::<serde_json::Value>(&receipt)?;
     assert_eq!(value["message_id"], id);
     assert_eq!(value["work_status"], expected);
-    assert_eq!(value.as_object().map(|row| row.len()), Some(3));
+    assert_eq!(value["reserved_turns"], attempts);
+    assert_eq!(value["turn_limit"], 3);
+    assert_eq!(value.as_object().map(|row| row.len()), Some(5));
     Ok(())
 }
 
@@ -89,7 +91,7 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
         let task_id = crate::handoff::automatic_task_id(&request_id);
 
         host.reconcile(0).await?;
-        progress(&broker, &request_id, "offered").await?;
+        progress(&broker, &request_id, "offered", 0).await?;
         let offered = send(
             &app,
             &operator,
@@ -119,7 +121,7 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
         process.args(role_args());
         agent::interrupt_worker(broker.service().await?, &mut process, &request_id).await?;
 
-        progress(&broker, &request_id, "claimed").await?;
+        progress(&broker, &request_id, "claimed", 1).await?;
         let held_body = send(
             &app,
             &operator,
@@ -164,7 +166,7 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
         assert_eq!(presence.entries[0].status.as_deref(), Some("prepared"));
         assert_eq!(presence.entries[0].automatic_work_status.as_deref(), Some("claimed"));
         wait_until_ms(claim_expires.max(peer_expires)).await?;
-        progress(&broker, &request_id, "lease_expired").await?;
+        progress(&broker, &request_id, "lease_expired", 1).await?;
 
         let expired = operator.activity(&setup, &host).await?;
         assert_eq!(
@@ -181,7 +183,7 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
             assert_eq!(current.status.as_deref(), Some("claimed"));
             assert_eq!(current.fencing_token, Some(first_fence + 1));
             assert_eq!(current.revision, Some(first_revision + 1));
-            progress(&broker, &request_id, "claimed").await?;
+            progress(&broker, &request_id, "claimed", 2).await?;
             for expected_revision in [first.work.revision, current.revision] {
                 let late = CompleteWorkRequest {
                     project_id: setup::project().into(),
@@ -206,7 +208,7 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
         };
         let (reply, (), ()) = tokio::try_join!(async { reviewed.await? }, silent(process), check_fence)?;
         ensure!(!reply.trim().is_empty(), "missing managed reply text");
-        progress(&broker, &request_id, "completed").await?;
+        progress(&broker, &request_id, "completed", 2).await?;
 
         let body = send(
             &app,

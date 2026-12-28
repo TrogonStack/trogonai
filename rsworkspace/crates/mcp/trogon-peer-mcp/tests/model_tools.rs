@@ -765,6 +765,8 @@ async fn accepted_status_output_omits_queue_deadline_fields() {
     assert_eq!(status["status"], "MESSAGE_STATUS_BATCH_PREPARED");
     assert!(status.get("queued_until_ms").is_none());
     assert!(status.get("work_status").is_none());
+    assert!(status.get("reserved_turns").is_none());
+    assert!(status.get("turn_limit").is_none());
     assert_metadata_only(&status);
 }
 
@@ -837,7 +839,124 @@ async fn accepted_reply_receipt_without_work_status_remains_compatible() {
     assert_eq!(status["message_id"], "outgoing_1");
     assert_eq!(status["status"], "MESSAGE_STATUS_BATCH_PREPARED");
     assert!(status.get("work_status").is_none());
+    assert!(status.get("reserved_turns").is_none());
+    assert!(status.get("turn_limit").is_none());
     assert_metadata_only(&status);
+}
+
+#[tokio::test]
+async fn accepted_status_projects_paired_turn_usage_including_explicit_zero() {
+    for (reserved_turns, turn_limit) in [(0, 3), (1, 3), (3, 3)] {
+        let mut backend = backend();
+        backend.status_response.reserved_turns = Some(reserved_turns);
+        backend.status_response.turn_limit = Some(turn_limit);
+        let adapter = PeerMcp::new(backend, config()).expect("config");
+        bind(&adapter).await;
+        let output = result_json(
+            adapter
+                .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+                .await
+                .expect("accepted status with turn usage"),
+        );
+        assert_eq!(output["message_id"], "outgoing_1");
+        assert_eq!(output["status"], "MESSAGE_STATUS_BATCH_PREPARED");
+        assert_eq!(output["reserved_turns"], reserved_turns);
+        assert_eq!(output["turn_limit"], turn_limit);
+        assert!(output.get("queued_until_ms").is_none());
+        assert_metadata_only(&output);
+    }
+}
+
+#[tokio::test]
+async fn accepted_status_can_project_work_status_with_turn_usage() {
+    let mut backend = backend();
+    backend.status_response.work_status = Some(v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED.into());
+    backend.status_response.reserved_turns = Some(2);
+    backend.status_response.turn_limit = Some(3);
+    let adapter = PeerMcp::new(backend, config()).expect("config");
+    bind(&adapter).await;
+    let output = result_json(
+        adapter
+            .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+            .await
+            .expect("accepted status with work and turn usage"),
+    );
+    assert_eq!(output["work_status"], "PRIVATE_WORK_STATUS_CLAIMED");
+    assert_eq!(output["reserved_turns"], 2);
+    assert_eq!(output["turn_limit"], 3);
+    assert_metadata_only(&output);
+}
+
+#[tokio::test]
+async fn malformed_or_misplaced_turn_usage_is_rejected() {
+    for mutation in 0..8 {
+        let mut backend = backend();
+        backend.status_response = match mutation {
+            0 => {
+                let mut response = backend.status_response;
+                response.reserved_turns = Some(1);
+                response
+            }
+            1 => {
+                let mut response = backend.status_response;
+                response.turn_limit = Some(3);
+                response
+            }
+            2 => {
+                let mut response = backend.status_response;
+                response.reserved_turns = Some(0);
+                response.turn_limit = Some(0);
+                response
+            }
+            3 => {
+                let mut response = backend.status_response;
+                response.reserved_turns = Some(4);
+                response.turn_limit = Some(3);
+                response
+            }
+            4 => {
+                let mut response = queued_status(v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(1_700_000_000_000));
+                response.reserved_turns = Some(1);
+                response.turn_limit = Some(3);
+                response
+            }
+            5 => {
+                let mut response = queued_status(v1::MessageStatus::MESSAGE_STATUS_EXPIRED, Some(1_700_000_000_000));
+                response.reserved_turns = Some(0);
+                response.turn_limit = Some(3);
+                response
+            }
+            6 => {
+                let mut response = backend.status_response;
+                response.message.get_or_insert_default().reply_to_message_id = Some("incoming_1".into());
+                response.reserved_turns = Some(1);
+                response.turn_limit = Some(3);
+                response
+            }
+            _ => {
+                let mut response = backend.status_response;
+                response.request_batch = v1::PeerBatch {
+                    batch_id: Some("batch_1".into()),
+                    ..Default::default()
+                }
+                .into();
+                response.reserved_turns = Some(2);
+                response.turn_limit = Some(3);
+                response
+            }
+        };
+        let adapter = PeerMcp::new(backend, config()).expect("config");
+        bind(&adapter).await;
+        assert!(
+            matches!(
+                adapter
+                    .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+                    .await,
+                Err(PeerMcpError::InvalidMetadata)
+            ),
+            "accepted turn usage mutation {mutation}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1346,7 +1465,13 @@ fn model_tool_descriptions_say_how_to_address_and_receive_peers() {
     );
     let status = ServerHandler::get_tool(&adapter, "peer_status").expect("status tool");
     let status_description = status.description.as_deref().expect("status description");
-    for phrase in ["queued_until_ms", "work_status"] {
+    for phrase in [
+        "queued_until_ms",
+        "work_status",
+        "reserved_turns",
+        "turn_limit",
+        "reservations only",
+    ] {
         assert!(status_description.contains(phrase), "{phrase}");
     }
     let acknowledge = ServerHandler::get_tool(&adapter, "peer_acknowledge_batch").expect("acknowledge tool");
