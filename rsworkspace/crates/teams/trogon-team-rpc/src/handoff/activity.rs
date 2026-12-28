@@ -11,7 +11,11 @@ use trogonai_proto::{
     },
 };
 
-use super::{Host, constants::ACTIVITY_LIMIT, directory::Member};
+use super::{
+    Host,
+    constants::ACTIVITY_LIMIT,
+    directory::{Directory, Member},
+};
 
 fn status(target: &Member, id: &str) -> &'static str {
     let state = target.history.state();
@@ -59,6 +63,15 @@ fn activity(sender: &Member, recipient: &Member, message: &MessageMetadata) -> R
 impl Host {
     async fn entries(&self, team: &str, selected: Option<&str>) -> Result<Vec<HandoffActivity>, Error> {
         let directory = self.directory(Some(team)).await?;
+        self.directory_entries(team, selected, &directory).await
+    }
+
+    async fn directory_entries(
+        &self,
+        team: &str,
+        selected: Option<&str>,
+        directory: &Directory,
+    ) -> Result<Vec<HandoffActivity>, Error> {
         let mut entries = Vec::new();
         for sender in &directory.0 {
             for entry in &sender.history.state().outbox {
@@ -106,9 +119,18 @@ impl Host {
         // Even the participants in a direct exchange are private operational metadata.
         self.admin(caller, scope).await?;
         let team = scope.team_id.value.as_deref().ok_or(Error::InvalidInput)?;
-        let entries = self.entries(team, None).await?;
+        let directory = self.directory(Some(team)).await?;
+        let entries = self.directory_entries(team, None, &directory).await?;
         self.admin(caller, scope).await?;
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut agents = directory
+            .0
+            .iter()
+            .map(|member| super::presence::observe(member, now))
+            .collect::<Result<Vec<_>, _>>()?;
+        agents.sort_by(|a, b| (&a.agent_id, a.agent_revision).cmp(&(&b.agent_id, b.agent_revision)));
         Ok(GetActivityResponse {
+            agents,
             entries,
             can_control: Some(true),
             can_manage_work: Some(self.work_enabled()),

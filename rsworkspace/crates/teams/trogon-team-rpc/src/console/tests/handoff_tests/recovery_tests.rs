@@ -1,4 +1,5 @@
 mod restart_tests;
+mod three_session_tests;
 
 use super::{Broker, Setup, assignment, denied, enrollment, receive};
 use anyhow::{Result, ensure};

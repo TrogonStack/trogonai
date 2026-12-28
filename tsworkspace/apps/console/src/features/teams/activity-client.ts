@@ -1,5 +1,6 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { teamCollaboration } from '@trogonai/proto';
+import { z } from 'zod';
 
 import { teamTransport } from './team-transport';
 
@@ -13,7 +14,26 @@ export type HandoffEntry = {
   timestampMs: bigint;
 };
 
+const presence = z
+  .object({
+    agentId: z.string().refine((id) => id.trim().length > 0),
+    agentRevision: z.bigint().positive(),
+    availability: z.enum(['offline', 'unknown', 'ready', 'busy', 'blocked', 'draining']),
+    condition: z.enum(['', 'rate_limit', 'authentication', 'budget', 'approval', 'input', 'failed']),
+    deliveryCapability: z.enum(['', 'on_user_prompt', 'autonomous_idle_wake']),
+    expiresAtMs: z.bigint().nonnegative().max(8640000000000000n),
+  })
+  .refine((agent) =>
+    agent.availability === 'offline'
+      ? agent.expiresAtMs === 0n && !agent.condition && !agent.deliveryCapability
+      : agent.expiresAtMs > 0n && !!agent.deliveryCapability,
+  );
+
+const observations = z.array(presence).max(128);
+export type AgentPresence = z.infer<typeof presence>;
+
 export type HandoffActivity = {
+  agents: AgentPresence[];
   entries: HandoffEntry[];
   canControl: boolean;
   canManageWork: boolean;
@@ -130,7 +150,9 @@ export function activityClient(tag: string): ActivityClient {
       const entries = response.entries.map(entry);
       if (new Set(entries.map((item) => item.handoffId)).size !== entries.length)
         throw new ConnectError('Invalid activity response.', Code.DataLoss);
-      return { entries, canControl: response.canControl, canManageWork: response.canManageWork };
+      const agents = observations.safeParse(response.agents);
+      if (!agents.success) throw new ConnectError('Invalid Agent presence.', Code.DataLoss);
+      return { agents: agents.data, entries, canControl: response.canControl, canManageWork: response.canManageWork };
     },
 
     async controlHandoff(input: {

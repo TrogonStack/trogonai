@@ -1,4 +1,5 @@
 mod channel_tests;
+mod presence_tests;
 mod work_tests;
 
 use super::super::{router, viewer};

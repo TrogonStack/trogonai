@@ -5,6 +5,7 @@ mod constants;
 mod coordination;
 mod directory;
 mod job;
+mod presence;
 mod rpc;
 mod runtime;
 mod scheduler;

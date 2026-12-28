@@ -19,11 +19,11 @@ pub use crate::r#gen::trogonai::teams::v1alpha1::{
     GetTeamRequest, GetTeamResponse, GetWorkRequest, GetWorkResponse, HandoffActivity, HandoffDecision, JobDependency,
     JobPanelDef, JobPanelView, JobPlan, JobReviewView, JobStepDef, JobStepView, JobView, JoinChannelRequest,
     JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
-    ListEligibleWorkRequest, ListEligibleWorkResponse, MemberAdded, MemberRemoved, OfferWorkRequest, OfferWorkResponse,
-    OpenJobRequest, OpenJobResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
-    ReadChannelResponse, RemoveMemberRequest, RemoveMemberResponse, RenewWorkRequest, RenewWorkResponse,
-    SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse, Team, TeamCreated,
-    TeamEvent, TeamId, TeamScope, WorkView,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, ManagedAgentPresence, MemberAdded, MemberRemoved,
+    OfferWorkRequest, OfferWorkResponse, OpenJobRequest, OpenJobResponse, PostToChannelRequest, PostToChannelResponse,
+    ReadChannelRequest, ReadChannelResponse, RemoveMemberRequest, RemoveMemberResponse, RenewWorkRequest,
+    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
+    Team, TeamCreated, TeamEvent, TeamId, TeamScope, WorkView,
 };
 #[cfg(feature = "session-contracts")]
 pub use crate::session_gen::trogonai::agents::agents::v1alpha1::AgentLifecycle;
