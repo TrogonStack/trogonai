@@ -1,6 +1,9 @@
 use std::io;
+use std::time::Duration;
 
-use futures_util::stream;
+use futures_util::{SinkExt, stream};
+use tokio_tungstenite::tungstenite;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use trogon_nats::jetstream::{
     ClaimBucket, ClaimBucketBinding, ClaimCheckPublisher, MaxPayload, MockJetStreamPublisher, MockObjectStore,
     StreamMaxAge,
@@ -48,13 +51,74 @@ async fn receive_errors_do_not_discard_later_events_before_end_of_stream() {
     );
 }
 
+async fn accept_shard(listener: &tokio::net::TcpListener) -> tokio_tungstenite::WebSocketStream<tokio::net::TcpStream> {
+    let (socket, _) = listener.accept().await.unwrap();
+    let mut websocket = tokio_tungstenite::accept_async(socket).await.unwrap();
+    websocket
+        .send(tungstenite::Message::text(
+            r#"{"op":10,"d":{"heartbeat_interval":45000},"s":null,"t":null}"#,
+        ))
+        .await
+        .unwrap();
+    websocket
+}
+
+fn message_create(sequence: u64, id: &str) -> tungstenite::Message {
+    tungstenite::Message::text(format!(
+        r#"{{"op":0,"t":"MESSAGE_CREATE","s":{sequence},"d":{{"id":"{id}","guild_id":"42"}}}}"#
+    ))
+}
+
 #[tokio::test]
-async fn close_frame_stops_before_dispatching_subsequent_messages() {
+async fn events_keep_flowing_after_discord_closes_the_connection() {
+    trogon_std::tls::install_default_crypto_provider();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let gateway_url = format!("ws://{}", listener.local_addr().unwrap());
+    let discord = tokio::spawn(async move {
+        let mut first = accept_shard(&listener).await;
+        first.send(message_create(1, "before-close")).await.unwrap();
+        first
+            .close(Some(CloseFrame {
+                code: tungstenite::protocol::frame::coding::CloseCode::Away,
+                reason: "".into(),
+            }))
+            .await
+            .unwrap();
+
+        let mut second = accept_shard(&listener).await;
+        second.send(message_create(2, "after-close")).await.unwrap();
+        while second.next().await.is_some() {}
+    });
+    let config = config();
+    let shard = twilight_gateway::Shard::with_config(
+        twilight_gateway::ShardId::ONE,
+        twilight_gateway::ConfigBuilder::new("fixture-token".to_owned(), config.intents)
+            .proxy_url(gateway_url)
+            .build(),
+    );
     let mock = MockJetStreamPublisher::new();
-    let incoming = stream::iter([
-        Ok::<_, io::Error>(Message::Close(None)),
-        Ok(Message::Text(r#"{"op":0,"t":"READY","d":{}}"#.to_owned())),
-    ]);
-    run(publisher(mock.clone()), config(), incoming).await;
-    assert!(mock.published_messages().is_empty());
+
+    let published_ids = || {
+        mock.published_messages()
+            .iter()
+            .map(|message| {
+                serde_json::from_slice::<serde_json::Value>(&message.payload).unwrap()["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    tokio::select! {
+        () = run(publisher(mock.clone()), config, shard) => {}
+        () = async {
+            while published_ids().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        } => {}
+        () = tokio::time::sleep(Duration::from_secs(20)) => {}
+    }
+    discord.abort();
+
+    assert_eq!(published_ids(), ["before-close", "after-close"]);
 }
