@@ -211,7 +211,7 @@ fn start_exchange() -> AttemptTransition {
 }
 
 fn credential_staged() -> AttemptTransition {
-    AttemptTransition::RecordCredentialStaged(attempts_v1::RecordAuthorizationCredentialStaged {
+    AttemptTransition::StageAuthorizationCredential(attempts_v1::StageAuthorizationCredential {
         attempt_id: types::AuthorizationAttemptId {
             value: "attempt".to_owned(),
         }
