@@ -323,6 +323,7 @@ async fn managed_session_delivers_through_bound_guest() {
 enum Check {
     AssignedBinding(managed::EndBinding),
     ReadyOwner(managed::ReadyOwner),
+    ReadyPair,
     TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
@@ -531,6 +532,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             .unwrap();
     });
     match check {
+        Check::ReadyPair => {
+            Box::pin(session.check_ready_pair(&routes, model, route)).await;
+            revoke.await;
+        }
         Check::ReadyOwner(case) => {
             session.check_ready_owner(&routes, model, case).await;
             revoke.await;
