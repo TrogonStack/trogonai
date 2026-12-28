@@ -29,6 +29,8 @@ pub const IGNORED_LIST_ENTRIES: [&str; 8] = [
 /// The commands `needsFullEntryConfig` builds the full config for.
 pub(super) const FULL_CONFIG_COMMANDS: [&str; 4] = ["ask", "acp", "pr", "issue"];
 
+pub(super) const HOSTED_PROXY_KEY_VARIABLE: &str = "TROGONAI_HOSTED_PROXY_KEY";
+
 pub(super) const BENCH_VARIABLE: &str = "TROGONAI_AGENT_BENCH";
 
 pub(super) const VERCEL_OIDC_TOKEN_VARIABLE: &str = "VERCEL_OIDC_TOKEN";

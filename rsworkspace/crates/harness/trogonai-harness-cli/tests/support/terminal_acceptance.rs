@@ -441,6 +441,7 @@ pub enum Reply {
         command: &'static str,
         delay: Duration,
     },
+    Tools(Vec<(&'static str, &'static str, Value)>),
     Tool {
         id: &'static str,
         name: &'static str,
@@ -548,6 +549,14 @@ impl Reply {
                         "name":name, "arguments":arguments.to_string()
                     }
                 }]}),
+                "tool_calls",
+            ),
+            Self::Tools(calls) => (
+                json!({"tool_calls": calls.iter().enumerate().map(|(index, (id, name, arguments))| {
+                    json!({"index": index, "id": id, "type": "function", "function": {
+                        "name": name, "arguments": arguments.to_string()
+                    }})
+                }).collect::<Vec<_>>()}),
                 "tool_calls",
             ),
             Self::TextThenTool {
@@ -689,7 +698,7 @@ pub struct Provider {
 
 impl Provider {
     pub fn new(replies: Vec<Reply>) -> Self {
-        Self::serving(replies, false)
+        Self::serving(replies, false, false)
     }
 
     /// Answers session-title requests, which carry no tool list, with a fixed
@@ -697,10 +706,14 @@ impl Provider {
     /// to the socket, so a script that spends a reply on it assigns replies to
     /// the wrong requests whenever the worker loses.
     pub fn with_titles_apart(replies: Vec<Reply>) -> Self {
-        Self::serving(replies, true)
+        Self::serving(replies, true, false)
     }
 
-    fn serving(replies: Vec<Reply>, titles_apart: bool) -> Self {
+    pub fn hosted(replies: Vec<Reply>) -> Self {
+        Self::serving(replies, false, true)
+    }
+
+    fn serving(replies: Vec<Reply>, titles_apart: bool, hosted: bool) -> Self {
         let listener = TcpListener::bind(("127.0.0.1", 0)).expect("loopback fixture binds");
         let url = format!("http://{}/v1", listener.local_addr().expect("fixture address"));
         listener.set_nonblocking(true).expect("bounded fixture");
@@ -752,7 +765,7 @@ impl Provider {
                     continue;
                 };
                 let mut stream = pending_connections.remove(index);
-                let Some(request) = read_request(&mut stream) else {
+                let Some(request) = read_model_request(&mut stream, IDLE_TIMEOUT, HANG_GUARD, hosted) else {
                     continue;
                 };
                 let request_number = {
@@ -947,6 +960,10 @@ fn read_request(stream: &mut TcpStream) -> Option<Value> {
 }
 
 fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guard: Duration) -> Option<Value> {
+    read_model_request(stream, idle, hang_guard, false)
+}
+
+fn read_model_request(stream: &mut TcpStream, idle: Duration, hang_guard: Duration, hosted: bool) -> Option<Value> {
     stream
         .set_nonblocking(false)
         .expect("accepted fixture streams use bounded blocking I/O");
@@ -957,6 +974,7 @@ fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guar
     let mut byte = [0_u8; 1];
     while !header.ends_with(b"\r\n\r\n") {
         match stream.read(&mut byte) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Ok(0) if header.is_empty() => return None,
             Err(error)
                 if header.is_empty()
@@ -982,7 +1000,15 @@ fn read_request_with_deadlines(stream: &mut TcpStream, idle: Duration, hang_guar
     }
     let header = String::from_utf8(header).expect("HTTP request headers");
     assert!(header.starts_with("POST /v1/chat/completions HTTP/1.1\r\n"));
-    assert!(!header.to_ascii_lowercase().contains("authorization:"));
+    if hosted {
+        assert!(
+            header
+                .to_ascii_lowercase()
+                .contains("authorization: bearer test-only\r\n")
+        );
+    } else {
+        assert!(!header.to_ascii_lowercase().contains("authorization:"));
+    }
     let length = header
         .lines()
         .find_map(|line| {

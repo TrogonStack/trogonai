@@ -15,8 +15,9 @@ use crate::prompt_seam::PromptHandles;
 use crate::server::SharedWriter;
 
 pub(super) enum Checkpoint {
-    BeforeModelCall,
-    BeforeToolCall,
+    BeforeModel,
+    AfterModel,
+    BeforeTool,
 }
 
 /// Only a complete host response can admit a call. An empty list is an explicit approval.
@@ -26,13 +27,15 @@ pub(super) async fn checkpoint(
     cancelled: &AtomicBool,
     checkpoint: Checkpoint,
     params: Value,
+    turn: Option<&crate::hosted::HostedTurn>,
 ) -> Option<Vec<String>> {
     if cancelled.load(Ordering::SeqCst) {
         return None;
     }
     let method = match checkpoint {
-        Checkpoint::BeforeModelCall => "_libtrogonai/before_model_call",
-        Checkpoint::BeforeToolCall => "_libtrogonai/before_tool_call",
+        Checkpoint::AfterModel => "_libtrogonai/after_model_call",
+        Checkpoint::BeforeModel => "_libtrogonai/before_model_call",
+        Checkpoint::BeforeTool => "_libtrogonai/before_tool_call",
     };
     let kind = OutboundKind::HostedCheckpoint;
     let id = outbound.begin(kind)?;
@@ -49,10 +52,19 @@ pub(super) async fn checkpoint(
     let Value::Object(mut result) = response.result_json? else {
         return None;
     };
+    if matches!(checkpoint, Checkpoint::BeforeModel)
+        && let Some(turn) = turn
+    {
+        turn.approve_storage(result.remove("responses"))?;
+    }
     if result.len() != 1 {
         return None;
     }
-    let messages: Vec<String> = serde_json::from_value(result.remove("messages")?).ok()?;
+    let offered = result.remove("messages")?;
+    if let Some(turn) = turn.filter(|turn| turn.record.track) {
+        return turn.record.accept(offered);
+    }
+    let messages: Vec<String> = serde_json::from_value(offered).ok()?;
     messages.iter().all(|text| !text.trim().is_empty()).then_some(messages)
 }
 
@@ -61,7 +73,7 @@ pub(super) struct HostedCall {
     writer: SharedWriter,
     session_id: SessionId,
     cancelled: Arc<AtomicBool>,
-    requests: Option<Arc<crate::hosted::Requests>>,
+    turn: Option<Arc<crate::hosted::HostedTurn>>,
     history: Vec<Message>,
     batch: Arc<Mutex<Vec<ToolCall>>>,
     corrections: Arc<Mutex<Vec<String>>>,
@@ -82,12 +94,7 @@ impl HostedCall {
             writer: handles.writer.clone(),
             session_id: handles.session.session_id.clone(),
             cancelled: Arc::clone(&handles.session.cancel_flag),
-            requests: handles
-                .connection
-                .borrow()
-                .hosted
-                .as_ref()
-                .map(|turn| turn.requests.clone()),
+            turn: handles.connection.borrow().hosted.clone(),
             history,
             batch,
             corrections,
@@ -146,23 +153,29 @@ impl HostedCall {
 #[async_trait(?Send)]
 impl ModelCallHook for HostedCall {
     async fn before_call(&self, call: ModelCallIndex, assembled: &[Message]) -> CallMessages {
-        if self
-            .requests
-            .as_ref()
-            .is_some_and(|requests| requests.failure().is_some())
-        {
+        if self.turn.as_ref().is_some_and(|turn| {
+            turn.requests.failure().is_some() || turn.tool_state.as_ref().is_some_and(|state| state.blocked())
+        }) {
             return CallMessages::Abort;
         }
         let mut params = serde_json::Map::new();
         params.insert("sessionId".to_owned(), Value::from(self.session_id.as_str()));
         params.insert("step".to_owned(), Value::from(call.step.get()));
         params.insert("call".to_owned(), Value::from(call.call.get()));
+        if let Some(parent) = self
+            .turn
+            .as_ref()
+            .and_then(|turn| turn.requests.continuation.checkpoint())
+        {
+            params.insert("responseCheckpoint".to_owned(), parent);
+        }
         let Some(messages) = checkpoint(
             &self.outbound,
             &self.writer,
             &self.cancelled,
-            Checkpoint::BeforeModelCall,
+            Checkpoint::BeforeModel,
             Value::Object(params),
+            self.turn.as_deref(),
         )
         .await
         else {
@@ -170,10 +183,10 @@ impl ModelCallHook for HostedCall {
         };
         let layout = self.layout(assembled, messages);
         if !matches!(layout, CallMessages::Abort)
-            && let Some(requests) = &self.requests
-            && !requests.admit()
+            && let Some(turn) = &self.turn
+            && !turn.requests.admit()
         {
-            return if requests.failure().is_some() {
+            return if turn.requests.failure().is_some() {
                 CallMessages::Abort
             } else {
                 self.interrupt()
@@ -188,7 +201,53 @@ impl ModelCallHook for HostedCall {
         } else {
             self.cancelled.store(true, Ordering::SeqCst);
         }
+        if let Some(turn) = &self.turn {
+            if let Some(state) = &turn.tool_state {
+                state.begin_batch(&report.reply.tool_calls, &turn.exclusive_tools);
+            }
+            let Some(received) = turn.record.answered(report) else {
+                self.cancelled.store(true, Ordering::SeqCst);
+                return None;
+            };
+            turn.requests.continuation.accepted();
+            if turn.record.track {
+                let params = serde_json::json!({
+                    "sessionId": self.session_id.as_str(),
+                    "step": report.call.step.get(),
+                    "call": report.call.call.get(),
+                    "receivedMessageIds": received,
+                    "endedOnText": report.reply.tool_calls.is_empty()
+                        && report.reply.content.as_deref().is_some_and(|text| !text.trim().is_empty()),
+                    "toolCallIds": report.reply.tool_calls.iter().map(|call| call.id.as_str()).collect::<Vec<_>>(),
+                });
+                let result = checkpoint(
+                    &self.outbound,
+                    &self.writer,
+                    &self.cancelled,
+                    Checkpoint::AfterModel,
+                    params,
+                    Some(turn),
+                )
+                .await;
+                if let (Some(messages), Ok(mut queued)) = (result, self.corrections.lock()) {
+                    if !messages.is_empty()
+                        && let Some(state) = &turn.tool_state
+                    {
+                        state.supersede();
+                    }
+                    queued.extend(messages);
+                } else {
+                    self.cancelled.store(true, Ordering::SeqCst);
+                }
+            }
+        }
         None
+    }
+
+    fn completed_messages(&self, messages: &[Message]) {
+        if let Some(turn) = &self.turn {
+            turn.record.complete_step(messages);
+        }
     }
 }
 

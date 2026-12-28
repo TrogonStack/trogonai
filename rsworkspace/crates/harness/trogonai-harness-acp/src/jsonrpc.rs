@@ -96,6 +96,15 @@ pub enum ErrorData {
     UnsupportedProtocolVersion(UnsupportedProtocolVersionError),
     /// The model provider failed the turn, which the model did not refuse.
     ProviderFailure(ProviderFailure),
+    /// A dispatched host call with no confirmed result.
+    ToolOutcomeUnknown {
+        /// The call to reconcile against the host's records.
+        tool_call_id: String,
+        /// Ordered call outcomes with no arguments or results.
+        batches: serde_json::Value,
+    },
+    /// The original failure and the hosted turn's reconciliation metadata.
+    Hosted(serde_json::Value),
     /// Data an earlier answer carried, repeated as it was to a retry of it.
     Replayed(serde_json::Value),
 }
@@ -110,7 +119,18 @@ impl ErrorData {
                 let _ = write!(out, "{{\"sessionId\":{}}}", render_json_string(id));
             }
             Self::ProviderFailure(failure) => failure.render(out),
-            Self::Replayed(value) => out.push_str(&value.to_string()),
+            Self::ToolOutcomeUnknown { tool_call_id, batches } => {
+                let _ = write!(
+                    out,
+                    "{}",
+                    serde_json::json!({
+                        "code": "TOOL_OUTCOME_UNKNOWN",
+                        "toolCallId": tool_call_id,
+                        "toolBatches": batches,
+                    })
+                );
+            }
+            Self::Hosted(value) | Self::Replayed(value) => out.push_str(&value.to_string()),
             Self::UnsupportedProtocolVersion(refusal) => {
                 let supported: Vec<String> = refusal.supported.iter().map(u16::to_string).collect();
                 let _ = write!(
@@ -253,6 +273,64 @@ impl ProviderFailure {
 }
 
 impl RpcError {
+    pub(crate) fn with_hosted(mut self, meta: serde_json::Value) -> Self {
+        let serde_json::Value::Object(mut fields) = meta else {
+            return self;
+        };
+        fields.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "toolBatches" | "receivedMessageIds" | "pendingMessageIds" | "calls"
+            )
+        });
+        let mut data = self
+            .data
+            .as_ref()
+            .map_or_else(|| serde_json::json!({}), ErrorData::to_value);
+        if !data.is_object() {
+            return self;
+        }
+        if data["code"] == "TOOL_OUTCOME_UNKNOWN" {
+            fields.remove("toolBatches");
+        }
+        if !fields.is_empty() {
+            if let Some(hosted) = data["hosted"].as_object_mut() {
+                hosted.extend(fields);
+            } else {
+                data["hosted"] = serde_json::Value::Object(fields);
+            }
+        }
+        // Never present a partial list of actions or corrections as a complete one.
+        let fits = |value: &serde_json::Value| {
+            serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() + 1024 <= FRAME_RESOURCE_BYTE_LIMIT)
+        };
+        if !fits(&data) {
+            data["hosted"]["metadataUnavailable"] = "frame_limit".into();
+            for keys in [&["calls"][..], &["receivedMessageIds", "pendingMessageIds"]] {
+                if let Some(hosted) = data["hosted"].as_object_mut() {
+                    for key in keys {
+                        hosted.remove(*key);
+                    }
+                }
+                if fits(&data) {
+                    break;
+                }
+            }
+            if !fits(&data) {
+                if let Some(hosted) = data["hosted"].as_object_mut() {
+                    hosted.remove("toolBatches");
+                }
+                if let Some(object) = data.as_object_mut() {
+                    object.remove("toolBatches");
+                }
+            }
+        } else if data.get("hosted").is_none() {
+            return self;
+        }
+        self.data = Some(ErrorData::Hosted(data));
+        self
+    }
+
     /// A turn the model provider failed, saying which way.
     #[must_use]
     pub fn provider_failure(failure: ProviderFailure) -> Self {

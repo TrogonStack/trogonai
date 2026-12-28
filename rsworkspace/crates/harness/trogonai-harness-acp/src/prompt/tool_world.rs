@@ -135,12 +135,10 @@ impl<Transport> trogonai_harness_agent::step_run::CallPermission for AcpCallPerm
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         trogonai_harness_agent::tool_admission::PermissionRequestFailed,
     > {
-        if let Some(reason) = self.prompter.hosted_tool_restriction(call) {
-            return Ok(trogonai_harness_tooling::command_admission::PermissionOutcome::tool_failure(reason));
-        }
         let evaluation = self.prompter.permission_evaluation(call);
-        let mutation = change.prepared().is_some();
-        let settled = if mutation {
+        let outcome = if let Some(reason) = self.prompter.hosted_tool_restriction(call) {
+            Ok(trogonai_harness_tooling::command_admission::PermissionOutcome::tool_failure(reason))
+        } else if change.prepared().is_some() {
             self.inner
                 .decide_asking(
                     call,
@@ -150,13 +148,9 @@ impl<Transport> trogonai_harness_agent::step_run::CallPermission for AcpCallPerm
                     review,
                     Some((&self.prompter, self.next_request_id())),
                 )
-                .await?
+                .await
         } else {
-            self.inner.decide(call, change, authority, revalidation, review).await?
-        };
-        let outcome = if mutation {
-            Ok(settled)
-        } else {
+            let settled = self.inner.decide(call, change, authority, revalidation, review).await?;
             self.ask(settled, self.judgement, call).await
         };
         if let Some(evaluation) = evaluation {

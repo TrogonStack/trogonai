@@ -1,6 +1,15 @@
 //! One client-owned turn over ACP v1. Only the launcher chooses the model endpoint.
 //! A connection cannot change its tools, resume an earlier session or run another prompt.
 
+mod continuation;
+pub(crate) mod history;
+mod pictures;
+pub(crate) mod preflight;
+mod record;
+mod responses;
+pub(crate) mod tool_state;
+
+use history::HistoryMessage;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
@@ -54,6 +63,9 @@ struct HostedCapabilities {
 #[derive(Serialize)]
 struct HostedVersion {
     version: u16,
+    features: &'static [&'static str],
+    #[serde(rename = "maxToolResultBytes")]
+    max_tool_result_bytes: usize,
 }
 
 /// A provider and model bound by the launcher before accepting client input.
@@ -98,7 +110,10 @@ impl HostedRoute {
     }
 
     /// Constructs the server with an empty context provider, host tools only and
-    /// one HTTP request per approval. The launcher supplies the isolated host and transport.
+    /// one HTTP request per approval. Supply an isolated host with no profile and a
+    /// dedicated transport. Pass a fresh `Rc::new(WasmSessionBackend::new(VolatileStore::default()))`
+    /// from [`crate::wasm_sessions`] to [`ServerState::serve_async`] so the session
+    /// cannot read or persist another turn's history.
     pub fn server<T>(
         self,
         transport: T,
@@ -121,6 +136,7 @@ impl HostedRoute {
             GatewayProvider::new(
                 HostedTransport {
                     inner: transport,
+                    clock: host.clock.clone(),
                     requests: self.requests.clone(),
                 },
                 resolved.clone(),
@@ -162,9 +178,29 @@ impl HostedRoute {
             return invalid_params(
                 state,
                 msg,
-                "expected hosted ACP v1 with instructions, tools and valid turn settings",
+                msg.params
+                    .as_ref()
+                    .and_then(|params| preflight::check(params).err())
+                    .unwrap_or("expected hosted ACP v1 with instructions, tools and valid turn settings"),
             );
         };
+        if turn.result_pictures.is_some()
+            && !matches!(
+                &self.registry.definitions[0].protocol,
+                trogonai_harness_config::Protocol::AnthropicMessages { .. }
+            )
+        {
+            return invalid_params(state, msg, "resultPictures requires a Messages route");
+        }
+        if turn.json_responses
+            && !matches!(
+                &self.registry.definitions[0].protocol,
+                trogonai_harness_config::Protocol::OpenaiResponses { .. }
+            )
+        {
+            return invalid_params(state, msg, "jsonResponses requires a Responses route");
+        }
+        let result_limit = turn.result_limit;
         let Ok(root) = WorkspaceRoot::new("/") else {
             return invalid_params(state, msg, "invalid virtual workspace");
         };
@@ -185,6 +221,16 @@ impl HostedRoute {
             connection.resolved_credential.resolve(self.credential.clone(), None);
             connection.host_tools_manifest = request.host_tools_manifest;
             connection.host_instructions = request.host_instructions;
+            self.requests
+                .json_responses
+                .store(turn.json_responses, std::sync::atomic::Ordering::SeqCst);
+            if let Some(scope) = &turn.response_scope {
+                let _ = self.requests.response_scope.set(scope.clone());
+            }
+            if let Some(policy) = turn.result_pictures {
+                let _ = self.requests.result_pictures.set(policy);
+            }
+            connection.max_tool_result_bytes = result_limit;
             connection.hosted = Some(Arc::new(turn));
             connection.agent_step_limit = limit;
             connection.effort = effort;
@@ -195,7 +241,20 @@ impl HostedRoute {
             agent_capabilities: serde_json::Map::new(),
             metadata: InitializeMetadata {
                 libtrogonai: HostedCapabilities {
-                    hosted: HostedVersion { version: 1 },
+                    hosted: HostedVersion {
+                        version: 1,
+                        features: &[
+                            "structuredHistory",
+                            "exportHistory",
+                            "trackCorrections",
+                            "reconcileTools",
+                            "resultPictures",
+                            "callUsage",
+                            "jsonResponses",
+                            "responseScope",
+                        ],
+                        max_tool_result_bytes: result_limit.max_bytes,
+                    },
                 },
             },
         })
@@ -208,11 +267,16 @@ impl HostedRoute {
 #[derive(Clone)]
 pub struct HostedTransport<T> {
     inner: T,
+    clock: Arc<dyn trogonai_harness_host::Clock>,
     requests: Arc<Requests>,
 }
 
 #[derive(Default)]
 pub(crate) struct Requests {
+    json_responses: std::sync::atomic::AtomicBool,
+    response_scope: std::sync::OnceLock<String>,
+    pub(crate) continuation: continuation::Continuation,
+    result_pictures: std::sync::OnceLock<pictures::ResultPictures>,
     approved: std::sync::atomic::AtomicBool,
     failure: Mutex<Option<ProviderFailure>>,
 }
@@ -237,7 +301,7 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
 
     async fn send_with_completion(
         &self,
-        request: HttpRequest,
+        mut request: HttpRequest,
         completion: ResponseCompletion,
     ) -> Result<HttpResponse, HttpError> {
         if !self.requests.approved.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -245,7 +309,25 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                 "model call was not approved by the host".into(),
             ));
         }
-        let response = self.inner.send_with_completion(request, completion).await;
+        let response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
+            Ok(()) if self.requests.json_responses.load(std::sync::atomic::Ordering::SeqCst) => {
+                match self.requests.continuation.prepare(
+                    &mut request,
+                    self.requests.response_scope.get(),
+                    self.clock.now(),
+                ) {
+                    Ok(candidate) => {
+                        responses::send(&self.inner, request, completion, |envelope| {
+                            self.requests.continuation.observe(candidate, envelope)
+                        })
+                        .await
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            Ok(()) => self.inner.send_with_completion(request, completion).await,
+            Err(error) => Err(error),
+        };
         let failure = match &response {
             Ok(response) if response.is_success() => None,
             Ok(response) => Some(match response.status {
@@ -281,15 +363,24 @@ struct Options {
     #[serde(default)]
     history: Vec<HistoryMessage>,
     #[serde(default)]
+    export_history: bool,
+    #[serde(default)]
+    reconcile_tools: bool,
+    #[serde(default)]
+    track_corrections: bool,
+    #[serde(default)]
+    call_usage: bool,
+    #[serde(default)]
+    json_responses: bool,
+    response_scope: Option<String>,
+    result_pictures: Option<pictures::ResultPictures>,
+    max_tool_result_bytes: Option<usize>,
+    #[serde(default)]
     effort: ReasoningEffort,
 }
 
-#[derive(Deserialize)]
-#[serde(tag = "role", rename_all = "lowercase", deny_unknown_fields)]
-enum HistoryMessage {
-    User { text: String },
-    Assistant { text: String },
-}
+// Keep headroom for JSON escaping and inline media within the 8 MiB ACP frame.
+const MAX_HOSTED_RESULT_BYTES: usize = 512 * 1024;
 
 pub(crate) struct HostedTurn {
     pub requests: Arc<Requests>,
@@ -297,13 +388,30 @@ pub(crate) struct HostedTurn {
     pub batch: Arc<Mutex<Vec<ToolCall>>>,
     pub approvals: Mutex<std::collections::HashMap<trogonai_harness_types::ToolCallId, ToolCall>>,
     pub corrections: Arc<Mutex<Vec<String>>>,
-    exclusive_tools: HashSet<ToolName>,
+    pub(crate) exclusive_tools: HashSet<ToolName>,
+    pub(crate) tool_state: Option<Arc<tool_state::ToolState>>,
+    pub(crate) terminal_result: Mutex<Option<Message>>,
+    pub(crate) record: record::TurnRecord,
+    result_limit: OutputLimit,
+    json_responses: bool,
+    response_scope: Option<String>,
+    result_pictures: Option<pictures::ResultPictures>,
     pub completed: std::sync::atomic::AtomicBool,
     started: std::sync::atomic::AtomicBool,
 }
 
 impl HostedTurn {
+    pub(crate) fn approve_storage(&self, value: Option<Value>) -> Option<()> {
+        if value.is_some() && self.response_scope.is_none() {
+            return None;
+        }
+        self.requests.continuation.approve(value)
+    }
+
     pub(crate) fn tool_restriction(&self, name: &ToolName) -> Option<&'static str> {
+        if self.tool_state.as_ref().is_some_and(|state| state.blocked()) {
+            return Some("Tool outcome requires reconciliation.");
+        }
         if self.completed.load(std::sync::atomic::Ordering::SeqCst) {
             return Some("The turn has ended.");
         }
@@ -334,6 +442,13 @@ impl HostedTurn {
         let manifest = request.host_tools_manifest.as_ref().ok_or(())?;
         let tools = HostToolRuntime::parse_manifest(manifest).map_err(|_| ())?;
         let options: Options = serde_json::from_value(capabilities["hosted"].clone()).map_err(|_| ())?;
+        if options
+            .response_scope
+            .as_ref()
+            .is_some_and(|scope| !options.json_responses || scope.trim().is_empty() || scope.len() > 256)
+        {
+            return Err(());
+        }
         if options.version != 1 {
             return Err(());
         }
@@ -345,19 +460,25 @@ impl HostedTurn {
                 exclusive_tools.insert(definition.spec.name);
             }
         }
-        let history = options
-            .history
-            .into_iter()
-            .map(|entry| match entry {
-                HistoryMessage::User { text } => Message::user(text),
-                HistoryMessage::Assistant { text } => Message::assistant(Some(text), Vec::new()),
-            })
-            .collect();
+        let history = history::decode(options.history)?;
+        let result_limit = OutputLimit::resolved(options.max_tool_result_bytes);
+        if !(OutputLimit::MIN_CONFIGURED_BYTES..=MAX_HOSTED_RESULT_BYTES).contains(&result_limit.max_bytes) {
+            return Err(());
+        }
         Ok((
             Self {
                 requests,
                 history,
                 exclusive_tools,
+                result_limit,
+                json_responses: options.json_responses,
+                response_scope: options.response_scope,
+                result_pictures: options.result_pictures,
+                tool_state: options
+                    .reconcile_tools
+                    .then(|| Arc::new(tool_state::ToolState::default())),
+                terminal_result: Mutex::default(),
+                record: record::TurnRecord::new(options.export_history, options.track_corrections, options.call_usage),
                 batch: Arc::default(),
                 approvals: Mutex::default(),
                 corrections: Arc::default(),
@@ -397,7 +518,9 @@ pub(crate) fn admit_request<T>(
             if targets_active(state, params)
                 && object.keys().all(|key| matches!(key.as_str(), "sessionId" | "prompt"))
                 && value["prompt"].as_array().is_some_and(|blocks| {
-                    blocks.len() == 1 && blocks[0]["type"] == "text" && blocks[0]["text"].is_string()
+                    blocks.len() == 1
+                        && blocks[0]["type"] == "text"
+                        && blocks[0]["text"].as_str().is_some_and(|text| !text.trim().is_empty())
                 }) =>
         {
             let connection = state.connection.borrow();
