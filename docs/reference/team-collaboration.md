@@ -65,7 +65,7 @@ connection carries requests and replies without owning business state.
 | --- | --- | --- |
 | Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds) | Lease expiry, detach, host that cannot read Peer history |
 | Console activity list | Peer delivery state, presence and control decisions. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
-| Eligible work list | Live role grant folded with Work histories. Discovery scans at most 128 tasks | Above the discovery limit, use a known task ID |
+| Eligible work list | Live role grant folded with Work histories. Discovery scans at most 128 tasks. A private readiness flag matches the calling Session’s next request without returning its ID or content | Above the discovery limit, use a known task ID |
 | Channel directory | Channel histories for one Project and Team. Fails closed above 128 channels | Known channel IDs remain readable by direct request |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
 | Connect and NATS RPC | Transport only | Connection loss. Retry with the original request ID after reading current revision. |

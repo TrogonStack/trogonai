@@ -47,6 +47,10 @@ impl Directory {
 
 impl Host {
     pub(super) async fn enrolled_binding(&self, owner: &TrustedPeerOwner) -> Result<Binding, Error> {
+        Ok(self.enrolled_member(owner).await?.binding)
+    }
+
+    pub(super) async fn enrolled_member(&self, owner: &TrustedPeerOwner) -> Result<Member, Error> {
         let binding = self.binding(owner).await?;
         let history = self
             .store
@@ -57,7 +61,7 @@ impl Host {
         if facts.identity() != &binding.identity || facts.collaboration() != &binding.collaboration {
             return Err(Error::Denied);
         }
-        Ok(binding)
+        Ok(Member { binding, history })
     }
 
     pub(super) async fn binding(&self, owner: &TrustedPeerOwner) -> Result<Binding, Error> {

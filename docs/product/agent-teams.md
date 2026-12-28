@@ -25,7 +25,7 @@ progress:
     note: Project members and managed Agents can discover and join Team channels, exchange posts and resume at their own saved cursor. The host requires managed delivery.
   - name: Role assignments
     status: in_progress
-    note: Administrators can offer work and open review jobs. Enrolled Agents can discover eligible offers, claim a task, submit results and review active panels. Automatic routing to an idle worker is pending.
+    note: Administrators can offer work and open review jobs. Enrolled Agents can discover eligible offers, claim a task, submit results and review active panels. A dedicated worker can claim a task for its next private request. Choosing a recipient automatically across a pool is pending.
   - name: Team dashboard
     status: in_progress
     note: Project members can read a live roster and participate in shared channels. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
@@ -100,6 +100,13 @@ the service reads the task history from JetStream. It checks Sol’s role,
 capabilities and budget against the offer. Once Kit’s lease expires, Sol
 can claim the task at its current revision. If two testers race, only one
 wins. The new fencing token prevents Kit from completing Sol’s claim.
+
+A [dedicated role worker](../how-to/serve-team-rosters.md#wait-for-a-private-role-assignment)
+can wait for a signed offer and answer one private request in its own
+Session. The sender still chooses the recipient. Claiming a task never
+moves the message to a different inbox. Administrators can also
+[reduce or revoke existing grants](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant)
+when the host enables those controls.
 
 The hosted Console reads this state from the Team host. Replacing the host
 preserves offers, claims, results, channel history and reader positions.

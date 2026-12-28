@@ -1,20 +1,27 @@
+mod constants;
 mod discover;
 mod watch;
 
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
 use std::io::{Read, Write};
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
+use std::time::Duration;
 use trogon_peer::{IdempotencyKey, PeerId};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
     PeerTenant,
 };
-use trogon_team_rpc::{AcpTurn, ClaimedAssignment, WorkRpcClient, authenticated_worker, run_attached, run_claimed};
+use trogon_team_rpc::{
+    AcpTurn, ClaimedAssignment, PrivateRole, WorkRpcClient, authenticated_worker, run_attached, run_claimed,
+    wait_for_private_role,
+};
 use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, SendRequest};
 use trogonai_proto::teams::{GetWorkRequest, ProjectId, TeamId};
 use uuid::Uuid;
+
+use constants::{MAX_OPAQUE_BYTES, MAX_WAIT_SECONDS};
 
 /// Connect a managed Agent to its existing ACP Session and process private assignments.
 #[derive(Parser)]
@@ -73,6 +80,23 @@ enum Operation {
         #[arg(long)]
         fencing_token: std::num::NonZeroU64,
     },
+    /// Claim one offer for this Session’s next private request and reply through ACP.
+    RunRole {
+        #[arg(long)]
+        acp_prefix: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        team: String,
+        #[arg(long)]
+        role: String,
+        /// Only claim work whose full offered budget fits this limit.
+        #[arg(long)]
+        max_budget: NonZeroU64,
+        /// Keep scanning until a claim, an error, or this many seconds elapse.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=MAX_WAIT_SECONDS))]
+        wait_seconds: Option<u64>,
+    },
     /// Print eligible Peer identities, Agent labels and live availability as JSON.
     Discover {
         #[arg(long)]
@@ -88,6 +112,18 @@ enum Operation {
         #[arg(long)]
         max_snapshots: Option<NonZeroU32>,
     },
+}
+
+fn opaque(label: &str, value: impl Into<String>) -> Result<String> {
+    let value = value.into();
+    ensure!(
+        !value.is_empty()
+            && value.trim() == value.as_str()
+            && value.len() <= MAX_OPAQUE_BYTES
+            && !value.chars().any(char::is_control),
+        "invalid {label}"
+    );
+    Ok(value)
 }
 
 fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<SendRequest>> {
@@ -173,6 +209,41 @@ async fn execute(
             };
             run_claimed(rpc, reference, &work, &claim, async |id, frame| {
                 let mut turn = AcpTurn::connect(client.clone(), &acp_prefix, session).await?;
+                turn.prompt(id, frame).await
+            })
+            .await?;
+        }
+        Operation::RunRole {
+            acp_prefix,
+            project,
+            team,
+            role,
+            max_budget,
+            wait_seconds,
+        } => {
+            let project = ProjectId {
+                value: opaque("project", project)?,
+            };
+            let team = TeamId {
+                value: Some(opaque("team", team)?),
+            };
+            let role = opaque("role", role)?;
+            let work = WorkRpcClient::new(client.clone(), config);
+            // Bind the local ACP consumer before reserving a task. A broken
+            // prefix or missing Session stream must not strand a claim.
+            let mut turn = AcpTurn::connect(client, &acp_prefix, session).await?;
+            let request = PrivateRole {
+                project,
+                team,
+                role,
+                maximum_budget: max_budget,
+                wait: Duration::from_secs(wait_seconds.unwrap_or_default()),
+            };
+            let Some(claim) = wait_for_private_role(&work, rpc, reference, request).await? else {
+                writeln!(std::io::stdout().lock(), "no_work")?;
+                return Ok(());
+            };
+            run_claimed(rpc, reference, &work, &claim, async |id, frame| {
                 turn.prompt(id, frame).await
             })
             .await?;

@@ -185,12 +185,14 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() {
     let page = offers_page(ListEligibleWorkResponse {
         offers: vec![
             EligibleWork {
+                private_request_ready: None,
                 task_id: Some("task-1".into()),
                 revision: Some(2),
                 role_id: Some("implementer".into()),
                 offer_budget: Some(30),
             },
             EligibleWork {
+                private_request_ready: None,
                 task_id: Some("task-2".into()),
                 revision: Some(1),
                 role_id: Some("reviewer".into()),

@@ -139,6 +139,10 @@ message EligibleWork {
   uint64 revision = 2;
   string role_id = 3 [(buf.validate.field).string.min_len = 1];
   uint64 offer_budget = 4;
+  // True only when this offer matches the calling Session's next active
+  // private request. This hint grants no authority. A worker must still
+  // claim the listed revision and prepare only the claimed correlation.
+  bool private_request_ready = 5;
 }
 
 message ListEligibleWorkResponse {
