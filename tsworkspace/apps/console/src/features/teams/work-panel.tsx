@@ -1,0 +1,1115 @@
+import { Code, ConnectError } from '@connectrpc/connect';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { BriefcaseIcon, ClipboardListIcon, RefreshCwIcon } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Card, CardHeader, CardTitle } from '@/components/ui/card';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+import type { JobClient, JobDependency, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
+import type { WorkClient, WorkSnapshot } from './work-client';
+
+export const workRefresh = { intervalMs: 5_000 };
+
+function workKey(project: string, teamId: string, taskId: string) {
+  return ['team-work', project, teamId, taskId] as const;
+}
+
+function jobKey(project: string, teamId: string, jobId: string) {
+  return ['team-job', project, teamId, jobId] as const;
+}
+
+function failure(code: Code, kind: 'work' | 'job') {
+  switch (code) {
+    case Code.PermissionDenied:
+      return kind === 'work' ? 'You do not have access to this work.' : 'You do not have access to this job.';
+    case Code.NotFound:
+      return kind === 'work' ? 'No work found. Check the task ID.' : 'No job found. Check the job ID.';
+    case Code.InvalidArgument:
+      return kind === 'work' ? 'Check the work fields and try again.' : 'Check the job plan and try again.';
+    case Code.FailedPrecondition:
+    case Code.Aborted:
+      return kind === 'work' ? 'This work changed. Refresh and try again.' : 'This job changed. Refresh and try again.';
+    case Code.AlreadyExists:
+      return kind === 'work' ? 'That work offer already exists.' : 'That job already exists.';
+    case Code.DataLoss:
+      return kind === 'work' ? 'The work response could not be verified.' : 'The job response could not be verified.';
+    default:
+      return kind === 'work' ? 'Work is unavailable. Try again.' : 'The job is unavailable. Try again.';
+  }
+}
+
+function parseBudget(value: string): bigint | undefined {
+  if (!value.trim()) return 0n;
+  if (!/^\d+$/.test(value.trim())) return undefined;
+  try {
+    return BigInt(value.trim());
+  } catch {
+    return undefined;
+  }
+}
+
+function dependencyLabel(item: JobDependency) {
+  return item.kind === 'step' ? `step:${item.stepId}` : `panel:${item.panelId}`;
+}
+
+function Field({
+  label,
+  value,
+  onChange,
+  disabled,
+  mono = true,
+}: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+  mono?: boolean;
+}) {
+  return (
+    <Label className="grid min-w-[10rem] flex-1 gap-2 text-sm">
+      {label}
+      <Input
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        autoComplete="off"
+        spellCheck={false}
+        disabled={disabled}
+        className={mono ? 'font-mono' : undefined}
+      />
+    </Label>
+  );
+}
+
+export function TeamWorkPanel(props: {
+  project: string;
+  teamId: string;
+  admin: boolean;
+  work: WorkClient;
+  jobs: JobClient;
+  onUnauthenticated: () => void;
+}) {
+  return <WorkPanelView key={JSON.stringify([props.project, props.teamId])} {...props} />;
+}
+
+function WorkPanelView({
+  project,
+  teamId,
+  admin,
+  work,
+  jobs,
+  onUnauthenticated,
+}: {
+  project: string;
+  teamId: string;
+  admin: boolean;
+  work: WorkClient;
+  jobs: JobClient;
+  onUnauthenticated: () => void;
+}) {
+  const queries = useQueryClient();
+  const [expired, setExpired] = useState(false);
+  const [denied, setDenied] = useState(false);
+
+  const onAuthFailure = (code: Code) => {
+    if (code === Code.Unauthenticated) {
+      setExpired(true);
+      queries.removeQueries({ queryKey: ['team-work', project, teamId] });
+      queries.removeQueries({ queryKey: ['team-job', project, teamId] });
+      onUnauthenticated();
+      return true;
+    }
+    if (code === Code.PermissionDenied) {
+      setDenied(true);
+      queries.removeQueries({ queryKey: ['team-work', project, teamId] });
+      queries.removeQueries({ queryKey: ['team-job', project, teamId] });
+      return true;
+    }
+    return false;
+  };
+
+  if (expired) return null;
+  if (denied) {
+    return (
+      <Card>
+        <p role="alert" className="text-danger-ink p-4">
+          You do not have access to work or jobs for this team.
+        </p>
+      </Card>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6">
+      <WorkSection
+        project={project}
+        teamId={teamId}
+        admin={admin}
+        client={work}
+        onDenied={() => setDenied(true)}
+        onAuthFailure={onAuthFailure}
+      />
+      <JobSection
+        project={project}
+        teamId={teamId}
+        admin={admin}
+        client={jobs}
+        onDenied={() => setDenied(true)}
+        onAuthFailure={onAuthFailure}
+      />
+    </div>
+  );
+}
+
+function WorkSection({
+  project,
+  teamId,
+  admin,
+  client,
+  onDenied,
+  onAuthFailure,
+}: {
+  project: string;
+  teamId: string;
+  admin: boolean;
+  client: WorkClient;
+  onDenied: () => void;
+  onAuthFailure: (code: Code) => boolean;
+}) {
+  const queries = useQueryClient();
+  const [draftTaskId, setDraftTaskId] = useState('');
+  const [taskId, setTaskId] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const [roleId, setRoleId] = useState('');
+  const [correlationId, setCorrelationId] = useState('');
+  const [evidenceRef, setEvidenceRef] = useState('');
+  const [budgetText, setBudgetText] = useState('');
+  const [capabilityDraft, setCapabilityDraft] = useState('');
+  const [capabilities, setCapabilities] = useState<string[]>([]);
+  const [offerPending, setOfferPending] = useState<{ offerId: string }>();
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const key = useMemo(() => workKey(project, teamId, taskId), [project, teamId, taskId]);
+  const active = !!taskId;
+
+  const query = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => client.getWork({ project, teamId, taskId, signal }),
+    enabled: active,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (current) => (current.state.error ? false : workRefresh.intervalMs),
+    refetchIntervalInBackground: false,
+    gcTime: 0,
+    networkMode: 'always',
+  });
+
+  const queryFailure = query.error ?? query.failureReason;
+  const error = queryFailure && ConnectError.from(queryFailure).code;
+
+  useEffect(() => {
+    if (error === Code.Unauthenticated || error === Code.PermissionDenied) onAuthFailure(error);
+  }, [error, onAuthFailure]);
+
+  const offer = useMutation({
+    mutationFn: (input: {
+      taskId: string;
+      offerId: string;
+      roleId: string;
+      correlationId: string;
+      evidenceRef: string;
+      requiredCapabilities: string[];
+      budget: bigint;
+    }) => client.offerWork({ project, teamId, ...input }),
+    onError: (err) => {
+      onAuthFailure(ConnectError.from(err).code);
+    },
+    onSuccess: async (snapshot) => {
+      setOfferPending(undefined);
+      setTaskId(snapshot.taskId);
+      setDraftTaskId(snapshot.taskId);
+      await queries.invalidateQueries({ queryKey: workKey(project, teamId, snapshot.taskId) });
+    },
+  });
+
+  const cancel = useMutation({
+    mutationFn: (input: { expectedRevision: bigint; fencingToken?: bigint }) =>
+      client.cancelWork({ project, teamId, taskId, ...input }),
+    onError: (err) => {
+      const code = ConnectError.from(err).code;
+      if (code === Code.PermissionDenied) onDenied();
+      onAuthFailure(code);
+    },
+    onSuccess: () => {
+      setCancelOpen(false);
+      void queries.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  const refresh = () => {
+    if (!taskId) return;
+    offer.reset();
+    cancel.reset();
+    setReviewing(true);
+    void query
+      .refetch()
+      .then((result) => {
+        if (!result.error) return;
+        onAuthFailure(ConnectError.from(result.error).code);
+      })
+      .finally(() => setReviewing(false));
+  };
+
+  const resetOfferDraft = () => {
+    offer.reset();
+    setOfferPending(undefined);
+  };
+
+  const snapshot = error || reviewing || !taskId ? undefined : query.data;
+  const loading = active && (query.isPending || reviewing);
+  const budget = parseBudget(budgetText);
+  const canOffer =
+    admin &&
+    !!draftTaskId.trim() &&
+    !!roleId.trim() &&
+    !!correlationId.trim() &&
+    !!evidenceRef.trim() &&
+    budget !== undefined;
+  const busy = offer.isPending || cancel.isPending || query.isFetching || reviewing;
+  const commandError = offer.error || cancel.error || queryFailure;
+  const commandCode = commandError && !reviewing ? ConnectError.from(commandError).code : undefined;
+  const canCancel = admin && !!snapshot && (snapshot.status === 'offered' || snapshot.status === 'claimed') && !busy;
+
+  return (
+    <Card>
+      <CardHeader className="flex-wrap">
+        <CardTitle className="flex items-center gap-2">
+          <BriefcaseIcon aria-hidden className="text-primary-ink size-4" /> Work offers
+          {snapshot && snapshot.status !== 'missing' && (
+            <Badge variant="secondary">rev {snapshot.revision.toString()}</Badge>
+          )}
+          {snapshot && <Badge variant="secondary">{snapshot.status}</Badge>}
+        </CardTitle>
+        {taskId ? (
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={refresh}>
+            <RefreshCwIcon aria-hidden /> Refresh work
+          </Button>
+        ) : null}
+      </CardHeader>
+      <div className="grid gap-4 p-4">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const next = draftTaskId.trim();
+            if (!next) return;
+            offer.reset();
+            cancel.reset();
+            setCancelOpen(false);
+            if (taskId === next) refresh();
+            else setTaskId(next);
+          }}
+        >
+          <Field
+            label="Task ID"
+            value={draftTaskId}
+            disabled={busy}
+            onChange={(value) => {
+              resetOfferDraft();
+              setDraftTaskId(value);
+            }}
+          />
+          <Button type="submit" disabled={!draftTaskId.trim() || busy}>
+            View work
+          </Button>
+        </form>
+
+        {admin && (
+          <form
+            className="grid gap-3 rounded-md border p-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!canOffer || budget === undefined) return;
+              const nextTaskId = draftTaskId.trim();
+              const stable = offerPending ?? { offerId: crypto.randomUUID() };
+              setOfferPending(stable);
+              offer.mutate({
+                taskId: nextTaskId,
+                offerId: stable.offerId,
+                roleId: roleId.trim(),
+                correlationId: correlationId.trim(),
+                evidenceRef: evidenceRef.trim(),
+                requiredCapabilities: capabilities,
+                budget,
+              });
+            }}
+          >
+            <p className="text-sm font-medium">Offer work</p>
+            <div className="flex flex-wrap gap-3">
+              <Field
+                label="Role ID"
+                value={roleId}
+                disabled={busy}
+                onChange={(value) => {
+                  resetOfferDraft();
+                  setRoleId(value);
+                }}
+              />
+              <Field
+                label="Correlation ID"
+                value={correlationId}
+                disabled={busy}
+                onChange={(value) => {
+                  resetOfferDraft();
+                  setCorrelationId(value);
+                }}
+              />
+              <Field
+                label="Evidence reference"
+                value={evidenceRef}
+                disabled={busy}
+                onChange={(value) => {
+                  resetOfferDraft();
+                  setEvidenceRef(value);
+                }}
+              />
+              <Field
+                label="Budget"
+                value={budgetText}
+                disabled={busy}
+                onChange={(value) => {
+                  resetOfferDraft();
+                  setBudgetText(value);
+                }}
+              />
+            </div>
+            <div className="grid gap-2">
+              <div className="flex flex-wrap items-end gap-3">
+                <Field
+                  label="Required capability"
+                  value={capabilityDraft}
+                  disabled={busy}
+                  onChange={setCapabilityDraft}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={!capabilityDraft.trim() || busy || capabilities.includes(capabilityDraft.trim())}
+                  onClick={() => {
+                    const next = capabilityDraft.trim();
+                    if (!next) return;
+                    resetOfferDraft();
+                    setCapabilities((current) => [...current, next]);
+                    setCapabilityDraft('');
+                  }}
+                >
+                  Add capability
+                </Button>
+              </div>
+              {capabilities.length ? (
+                <ul className="flex flex-wrap gap-2" aria-label="Required capabilities">
+                  {capabilities.map((capability) => (
+                    <li key={capability}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => {
+                          resetOfferDraft();
+                          setCapabilities((current) => current.filter((item) => item !== capability));
+                        }}
+                      >
+                        Remove {capability}
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground text-xs">No required capabilities.</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-3">
+              <Button type="submit" disabled={!canOffer || busy}>
+                {offer.isPending ? 'Offering…' : 'Offer work'}
+              </Button>
+              {offerPending && (
+                <span className="text-muted-foreground font-mono text-xs wrap-anywhere">
+                  Offer ID {offerPending.offerId}
+                </span>
+              )}
+            </div>
+          </form>
+        )}
+
+        <div aria-live="polite">
+          {!taskId && commandCode && commandCode !== Code.Unauthenticated ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(commandCode, 'work')}
+            </p>
+          ) : !taskId ? (
+            <p className="text-muted-foreground text-sm">Enter a task ID to view or offer work for this team.</p>
+          ) : loading ? (
+            <p role="status">Loading work…</p>
+          ) : commandCode && commandCode !== Code.NotFound && !snapshot ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(commandCode, 'work')}
+            </p>
+          ) : snapshot ? (
+            <WorkDetails
+              snapshot={snapshot}
+              canCancel={canCancel}
+              busy={busy}
+              commandCode={commandCode}
+              onCancel={() => {
+                cancel.reset();
+                setCancelOpen(true);
+              }}
+            />
+          ) : commandCode === Code.NotFound ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(Code.NotFound, 'work')}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      {cancelOpen && snapshot && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !cancel.isPending) setCancelOpen(false);
+          }}
+        >
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!cancel.isPending}>
+            <DialogHeader>
+              <DialogTitle>Cancel work?</DialogTitle>
+              <DialogDescription className="font-mono text-xs wrap-anywhere">
+                {snapshot.taskId} · revision {snapshot.revision.toString()}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="text-sm">
+              This stops the {snapshot.status} offer
+              {snapshot.holderId ? (
+                <>
+                  {' '}
+                  held by <bdi className="font-mono">{snapshot.holderId}</bdi>
+                </>
+              ) : null}
+              .
+            </p>
+            {cancel.error && (
+              <p role="alert" className="text-danger-ink">
+                {failure(ConnectError.from(cancel.error).code, 'work')}
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setCancelOpen(false)}>
+                Back
+              </Button>
+              <Button
+                variant="danger"
+                disabled={cancel.isPending}
+                onClick={() =>
+                  cancel.mutate({
+                    expectedRevision: snapshot.revision,
+                    fencingToken: snapshot.status === 'claimed' ? snapshot.fencingToken : undefined,
+                  })
+                }
+              >
+                {cancel.isPending ? 'Cancelling…' : 'Confirm cancel'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+function WorkDetails({
+  snapshot,
+  canCancel,
+  busy,
+  commandCode,
+  onCancel,
+}: {
+  snapshot: WorkSnapshot;
+  canCancel: boolean;
+  busy: boolean;
+  commandCode?: Code;
+  onCancel: () => void;
+}) {
+  if (snapshot.status === 'missing') {
+    return <p className="text-muted-foreground text-sm">No work is recorded for this task yet.</p>;
+  }
+  return (
+    <div className="grid gap-4">
+      <dl className="bg-muted/40 grid gap-4 rounded-md border p-3 sm:grid-cols-3">
+        {[
+          ['Task', snapshot.taskId],
+          ['Offer', snapshot.offerId],
+          ['Role', snapshot.roleId],
+          ['Correlation', snapshot.correlationId],
+          ['Evidence', snapshot.evidenceRef],
+          ['Budget', snapshot.offerBudget.toString()],
+          ['Holder', snapshot.holderId || '—'],
+          ['Fencing token', snapshot.fencingToken ? snapshot.fencingToken.toString() : '—'],
+          ['Result', snapshot.resultId || '—'],
+        ].map(([label, value]) => (
+          <div key={label} className="flex flex-col gap-1">
+            <dt className="micro text-muted-foreground">{label}</dt>
+            <dd className="font-mono text-sm wrap-anywhere">
+              <bdi>{value}</bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {snapshot.requiredCapabilities.length ? (
+        <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
+          Capabilities {snapshot.requiredCapabilities.join(', ')}
+        </p>
+      ) : null}
+      {commandCode && (
+        <p role="alert" className="text-danger-ink">
+          {failure(commandCode, 'work')}
+        </p>
+      )}
+      {canCancel && (
+        <Button size="sm" variant="destructive" disabled={busy} onClick={onCancel}>
+          Cancel work
+        </Button>
+      )}
+    </div>
+  );
+}
+
+function JobSection({
+  project,
+  teamId,
+  admin,
+  client,
+  onDenied,
+  onAuthFailure,
+}: {
+  project: string;
+  teamId: string;
+  admin: boolean;
+  client: JobClient;
+  onDenied: () => void;
+  onAuthFailure: (code: Code) => boolean;
+}) {
+  const queries = useQueryClient();
+  const [draftJobId, setDraftJobId] = useState('');
+  const [jobId, setJobId] = useState('');
+  const [reviewing, setReviewing] = useState(false);
+  const [steps, setSteps] = useState<JobStepDef[]>([]);
+  const [panels, setPanels] = useState<JobPanelDef[]>([]);
+  const [stepId, setStepId] = useState('');
+  const [assignee, setAssignee] = useState('');
+  const [panelId, setPanelId] = useState('');
+  const [reviewersText, setReviewersText] = useState('');
+  const [quorumText, setQuorumText] = useState('1');
+  const [openPending, setOpenPending] = useState<{ requestId: string }>();
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const key = useMemo(() => jobKey(project, teamId, jobId), [project, teamId, jobId]);
+  const active = !!jobId;
+
+  const query = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => client.getJob({ project, teamId, jobId, signal }),
+    enabled: active,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (current) => (current.state.error ? false : workRefresh.intervalMs),
+    refetchIntervalInBackground: false,
+    gcTime: 0,
+    networkMode: 'always',
+  });
+
+  const queryFailure = query.error ?? query.failureReason;
+  const error = queryFailure && ConnectError.from(queryFailure).code;
+
+  useEffect(() => {
+    if (error === Code.Unauthenticated || error === Code.PermissionDenied) onAuthFailure(error);
+  }, [error, onAuthFailure]);
+
+  const open = useMutation({
+    mutationFn: (input: { jobId: string; plan: JobPlan }) =>
+      client.openJob({ project, teamId, jobId: input.jobId, plan: input.plan }),
+    onError: (err) => {
+      onAuthFailure(ConnectError.from(err).code);
+    },
+    onSuccess: async (snapshot) => {
+      setOpenPending(undefined);
+      setJobId(snapshot.jobId);
+      setDraftJobId(snapshot.jobId);
+      await queries.invalidateQueries({ queryKey: jobKey(project, teamId, snapshot.jobId) });
+    },
+  });
+
+  const cancel = useMutation({
+    mutationFn: (expectedRevision: bigint) => client.cancelJob({ project, teamId, jobId, expectedRevision }),
+    onError: (err) => {
+      const code = ConnectError.from(err).code;
+      if (code === Code.PermissionDenied) onDenied();
+      onAuthFailure(code);
+    },
+    onSuccess: () => {
+      setCancelOpen(false);
+      void queries.invalidateQueries({ queryKey: key });
+    },
+  });
+
+  const refresh = () => {
+    if (!jobId) return;
+    open.reset();
+    cancel.reset();
+    setReviewing(true);
+    void query
+      .refetch()
+      .then((result) => {
+        if (!result.error) return;
+        onAuthFailure(ConnectError.from(result.error).code);
+      })
+      .finally(() => setReviewing(false));
+  };
+
+  const resetOpenDraft = () => {
+    open.reset();
+    setOpenPending(undefined);
+  };
+
+  const snapshot = error || reviewing || !jobId ? undefined : query.data;
+  const loading = active && (query.isPending || reviewing);
+  const quorum = Number.parseInt(quorumText, 10);
+  const reviewers = reviewersText
+    .split(/[\n,]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const planReady = (steps.length > 0 || panels.length > 0) && !!draftJobId.trim();
+  const busy = open.isPending || cancel.isPending || query.isFetching || reviewing;
+  const commandError = open.error || cancel.error || queryFailure;
+  const commandCode = commandError && !reviewing ? ConnectError.from(commandError).code : undefined;
+  const canCancel = admin && !!snapshot && snapshot.status === 'open' && !busy;
+
+  return (
+    <Card>
+      <CardHeader className="flex-wrap">
+        <CardTitle className="flex items-center gap-2">
+          <ClipboardListIcon aria-hidden className="text-primary-ink size-4" /> Job progress
+          {snapshot && snapshot.status !== 'missing' && (
+            <Badge variant="secondary">rev {snapshot.revision.toString()}</Badge>
+          )}
+          {snapshot && <Badge variant="secondary">{snapshot.status}</Badge>}
+        </CardTitle>
+        {jobId ? (
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={refresh}>
+            <RefreshCwIcon aria-hidden /> Refresh job
+          </Button>
+        ) : null}
+      </CardHeader>
+      <div className="grid gap-4 p-4">
+        <form
+          className="flex flex-wrap items-end gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            const next = draftJobId.trim();
+            if (!next) return;
+            open.reset();
+            cancel.reset();
+            setCancelOpen(false);
+            if (jobId === next) refresh();
+            else setJobId(next);
+          }}
+        >
+          <Field
+            label="Job ID"
+            value={draftJobId}
+            disabled={busy}
+            onChange={(value) => {
+              resetOpenDraft();
+              setDraftJobId(value);
+            }}
+          />
+          <Button type="submit" disabled={!draftJobId.trim() || busy}>
+            View job
+          </Button>
+        </form>
+
+        {admin && (
+          <div className="grid gap-3 rounded-md border p-3">
+            <p className="text-sm font-medium">Open job</p>
+            <div className="grid gap-3 rounded-md border border-dashed p-3">
+              <p className="text-muted-foreground text-xs">Steps</p>
+              <div className="flex flex-wrap gap-3">
+                <Field
+                  label="Step ID"
+                  value={stepId}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOpenDraft();
+                    setStepId(value);
+                  }}
+                />
+                <Field
+                  label="Assignee agent ID"
+                  value={assignee}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOpenDraft();
+                    setAssignee(value);
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={
+                    !stepId.trim() || !assignee.trim() || busy || steps.some((step) => step.stepId === stepId.trim())
+                  }
+                  onClick={() => {
+                    resetOpenDraft();
+                    setSteps((current) => [
+                      ...current,
+                      { stepId: stepId.trim(), assigneeAgentId: assignee.trim(), dependsOn: [] },
+                    ]);
+                    setStepId('');
+                    setAssignee('');
+                  }}
+                >
+                  Add step
+                </Button>
+              </div>
+              {steps.length ? (
+                <ul className="divide-y rounded-md border" aria-label="Planned steps">
+                  {steps.map((step) => (
+                    <li key={step.stepId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <span className="font-mono text-xs wrap-anywhere">
+                        <bdi>{step.stepId}</bdi> → <bdi>{step.assigneeAgentId}</bdi>
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => {
+                          resetOpenDraft();
+                          setSteps((current) => current.filter((item) => item.stepId !== step.stepId));
+                        }}
+                      >
+                        Remove step
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground text-xs">No steps yet.</p>
+              )}
+            </div>
+
+            <div className="grid gap-3 rounded-md border border-dashed p-3">
+              <p className="text-muted-foreground text-xs">Review panels</p>
+              <div className="flex flex-wrap gap-3">
+                <Field
+                  label="Panel ID"
+                  value={panelId}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOpenDraft();
+                    setPanelId(value);
+                  }}
+                />
+                <Field
+                  label="Required reviewers"
+                  value={reviewersText}
+                  disabled={busy}
+                  mono={false}
+                  onChange={(value) => {
+                    resetOpenDraft();
+                    setReviewersText(value);
+                  }}
+                />
+                <Field
+                  label="Quorum"
+                  value={quorumText}
+                  disabled={busy}
+                  onChange={(value) => {
+                    resetOpenDraft();
+                    setQuorumText(value);
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={
+                    !panelId.trim() ||
+                    !reviewers.length ||
+                    !Number.isFinite(quorum) ||
+                    quorum < 1 ||
+                    busy ||
+                    panels.some((panel) => panel.panelId === panelId.trim())
+                  }
+                  onClick={() => {
+                    resetOpenDraft();
+                    setPanels((current) => [
+                      ...current,
+                      {
+                        panelId: panelId.trim(),
+                        requiredReviewerIds: reviewers,
+                        quorum,
+                        dependsOn: [],
+                      },
+                    ]);
+                    setPanelId('');
+                    setReviewersText('');
+                    setQuorumText('1');
+                  }}
+                >
+                  Add panel
+                </Button>
+              </div>
+              {panels.length ? (
+                <ul className="divide-y rounded-md border" aria-label="Planned panels">
+                  {panels.map((panel) => (
+                    <li key={panel.panelId} className="grid gap-1 px-3 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-xs wrap-anywhere">
+                          <bdi>{panel.panelId}</bdi> · quorum {panel.quorum}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            resetOpenDraft();
+                            setPanels((current) => current.filter((item) => item.panelId !== panel.panelId));
+                          }}
+                        >
+                          Remove panel
+                        </Button>
+                      </div>
+                      <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
+                        Reviewers {panel.requiredReviewerIds.join(', ')}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground text-xs">No review panels yet.</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                disabled={!planReady || busy}
+                onClick={() => {
+                  const nextJobId = draftJobId.trim();
+                  if (!nextJobId || (!steps.length && !panels.length)) return;
+                  const stable = openPending ?? { requestId: crypto.randomUUID() };
+                  setOpenPending(stable);
+                  open.mutate({
+                    jobId: nextJobId,
+                    plan: { requestId: stable.requestId, steps, panels },
+                  });
+                }}
+              >
+                {open.isPending ? 'Opening…' : 'Open job'}
+              </Button>
+              {openPending && (
+                <span className="text-muted-foreground font-mono text-xs wrap-anywhere">
+                  Request ID {openPending.requestId}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div aria-live="polite">
+          {!jobId && commandCode && commandCode !== Code.Unauthenticated ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(commandCode, 'job')}
+            </p>
+          ) : !jobId ? (
+            <p className="text-muted-foreground text-sm">Enter a job ID to view progress for this team.</p>
+          ) : loading ? (
+            <p role="status">Loading job…</p>
+          ) : commandCode && commandCode !== Code.NotFound && !snapshot ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(commandCode, 'job')}
+            </p>
+          ) : snapshot ? (
+            <JobDetails
+              snapshot={snapshot}
+              canCancel={canCancel}
+              busy={busy}
+              commandCode={commandCode}
+              onCancel={() => {
+                cancel.reset();
+                setCancelOpen(true);
+              }}
+            />
+          ) : commandCode === Code.NotFound ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(Code.NotFound, 'job')}
+            </p>
+          ) : null}
+        </div>
+      </div>
+
+      {cancelOpen && snapshot && (
+        <Dialog
+          open
+          onOpenChange={(openState) => {
+            if (!openState && !cancel.isPending) setCancelOpen(false);
+          }}
+        >
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!cancel.isPending}>
+            <DialogHeader>
+              <DialogTitle>Cancel job?</DialogTitle>
+              <DialogDescription className="font-mono text-xs wrap-anywhere">
+                {snapshot.jobId} · revision {snapshot.revision.toString()}
+              </DialogDescription>
+            </DialogHeader>
+            <p className="text-sm">This stops the open job and leaves step and panel progress as last observed.</p>
+            {cancel.error && (
+              <p role="alert" className="text-danger-ink">
+                {failure(ConnectError.from(cancel.error).code, 'job')}
+              </p>
+            )}
+            <DialogFooter>
+              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setCancelOpen(false)}>
+                Back
+              </Button>
+              <Button variant="danger" disabled={cancel.isPending} onClick={() => cancel.mutate(snapshot.revision)}>
+                {cancel.isPending ? 'Cancelling…' : 'Confirm cancel'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+function JobDetails({
+  snapshot,
+  canCancel,
+  busy,
+  commandCode,
+  onCancel,
+}: {
+  snapshot: JobSnapshot;
+  canCancel: boolean;
+  busy: boolean;
+  commandCode?: Code;
+  onCancel: () => void;
+}) {
+  if (snapshot.status === 'missing') {
+    return <p className="text-muted-foreground text-sm">No job is recorded for this ID yet.</p>;
+  }
+  return (
+    <div className="grid gap-4">
+      <dl className="bg-muted/40 grid gap-4 rounded-md border p-3 sm:grid-cols-3">
+        {[
+          ['Job', snapshot.jobId],
+          ['Request', snapshot.plan.requestId],
+          ['Steps', snapshot.steps.length.toString()],
+          ['Panels', snapshot.panels.length.toString()],
+        ].map(([label, value]) => (
+          <div key={label} className="flex flex-col gap-1">
+            <dt className="micro text-muted-foreground">{label}</dt>
+            <dd className="font-mono text-sm wrap-anywhere">
+              <bdi>{value}</bdi>
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      {snapshot.steps.length ? (
+        <ul className="divide-y rounded-md border" aria-label="Job steps">
+          {snapshot.steps.map((step) => (
+            <li key={step.stepId} className="grid gap-1 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{step.status}</Badge>
+                <bdi className="font-mono text-xs wrap-anywhere">{step.stepId}</bdi>
+              </div>
+              <p className="font-mono text-sm wrap-anywhere">
+                Assignee <bdi>{step.assigneeAgentId}</bdi>
+              </p>
+              {step.resultId ? (
+                <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
+                  Result <bdi>{step.resultId}</bdi>
+                  {step.evidenceRef ? (
+                    <>
+                      {' '}
+                      · evidence <bdi>{step.evidenceRef}</bdi>
+                    </>
+                  ) : null}
+                </p>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {snapshot.panels.length ? (
+        <ul className="divide-y rounded-md border" aria-label="Review panels">
+          {snapshot.panels.map((panel) => (
+            <li key={panel.panelId} className="grid gap-2 px-4 py-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="secondary">{panel.status}</Badge>
+                <bdi className="font-mono text-xs wrap-anywhere">{panel.panelId}</bdi>
+                <span className="text-muted-foreground font-mono text-xs">Quorum {panel.quorum}</span>
+              </div>
+              <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
+                Reviewers {panel.requiredReviewerIds.join(', ')}
+              </p>
+              {panel.reviews.length ? (
+                <ul className="grid gap-1" aria-label={`Reviews for ${panel.panelId}`}>
+                  {panel.reviews.map((review) => (
+                    <li key={review.reviewId} className="font-mono text-xs wrap-anywhere">
+                      <bdi>{review.reviewerId}</bdi> · <bdi>{review.reviewId}</bdi> · evidence{' '}
+                      <bdi>{review.evidenceRef}</bdi>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-muted-foreground text-xs">No reviews yet.</p>
+              )}
+              {snapshot.plan.panels
+                .find((item) => item.panelId === panel.panelId)
+                ?.dependsOn.map((item) => (
+                  <p key={dependencyLabel(item)} className="text-muted-foreground font-mono text-xs">
+                    Depends on {dependencyLabel(item)}
+                  </p>
+                ))}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {commandCode && (
+        <p role="alert" className="text-danger-ink">
+          {failure(commandCode, 'job')}
+        </p>
+      )}
+      {canCancel && (
+        <Button size="sm" variant="destructive" disabled={busy} onClick={onCancel}>
+          Cancel job
+        </Button>
+      )}
+    </div>
+  );
+}
