@@ -340,6 +340,17 @@ impl<Transport> AcpContext<Transport> {
         event: SessionEvent,
         presentation: super::session_event::Presentation<'_>,
     ) -> Result<(), SendError> {
+        // Hosted clients consume typed errors. Runtime text may quote an upstream response body.
+        if matches!(
+            event,
+            SessionEvent::TextChunk {
+                origin: TextOrigin::Operational,
+                ..
+            }
+        ) && self.handles.connection.borrow().hosted.is_some()
+        {
+            return Ok(());
+        }
         if self.handles.observation.is_some() {
             self.observe(event.clone());
         }
@@ -671,6 +682,11 @@ impl<Transport> AcpContext<Transport> {
     /// as JSON is not JSON, and [`SendError::Refused`] when the connection
     /// would not take it.
     pub fn send(&self, update: &Update<'_>) -> Result<(), SendError> {
+        if matches!(update, Update::ModelRecovery { .. } | Update::Notice { .. })
+            && self.handles.connection.borrow().hosted.is_some()
+        {
+            return Ok(());
+        }
         let version = self.handles.connection.borrow().protocol_version;
         let params: serde_json::Value =
             serde_json::from_str(&wire::session_update(version, self.session_id().as_str(), update))

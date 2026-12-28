@@ -112,6 +112,9 @@ pub fn build_agent_config<Transport>(
     } else {
         config.responses = Default::default();
     }
+    if handles.connection.borrow().hosted.is_some() {
+        config.tool_descriptions = trogonai_harness_contracts::provider::ToolDescriptions::Complete;
+    }
     config.history = handles.cfg.history_strategy;
     config.turn_tokens = settings.turn_tokens;
     config.session_tokens = handles.connection.borrow().session_tokens;

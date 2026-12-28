@@ -1590,6 +1590,9 @@ pub(crate) async fn write_new_session_response<Transport: HttpTransport>(
     include_provider: bool,
     backend: &dyn SessionBackend<Transport>,
 ) -> Result<(), SessionBackendError> {
+    if state.hosted_route.is_some() {
+        return write_response(state, msg, &crate::wasm_sessions::session_id_result(session_id)?);
+    }
     let Some(premium) = reconcile_session_speed(state, msg, backend).await? else {
         return Ok(());
     };
