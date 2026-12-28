@@ -43,9 +43,32 @@ message GetRoleGrantResponse {
   // no authority and is not provider spend. Both fields are absent when the
   // observation is unavailable; an explicit zero reserved budget is meaningful.
   // When present, reservations_observed_at_ms is a positive UTC millisecond
-  // timestamp since the Unix epoch.
+  // timestamp since the Unix epoch. That instant is required with
+  // reserved_claim_budget and is the observation time for work_usage.
   uint64 reserved_claim_budget = 2;
   uint64 reservations_observed_at_ms = 3 [(buf.validate.field).uint64.gt = 0];
+  // Optional advisory aggregate for this Team's shared Work ceilings and usage.
+  // Outstanding delegation count is for the selected Agent only. The observation
+  // instant is reservations_observed_at_ms, required with reserved_claim_budget.
+  // When present, every field is set together, including zeros. Cumulative usage
+  // is completed_units plus reserved_units. Grants no authority and is not
+  // provider spend. Absent when unavailable or disabled.
+  TeamWorkUsage work_usage = 4;
+}
+
+// Advisory shared Work usage and ceilings for one Team.
+message TeamWorkUsage {
+  uint64 policy_revision = 1 [(buf.validate.field).uint64.gt = 0];
+  // Exclusive UTC deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 2 [(buf.validate.field).uint64.gt = 0];
+  uint64 reserved_units = 3;
+  uint64 unit_limit = 4;
+  uint64 active_claims = 5;
+  uint64 claim_limit = 6;
+  uint64 completed_units = 7;
+  uint64 cumulative_limit = 8;
+  uint64 outstanding_delegations = 9;
+  uint64 delegation_limit = 10;
 }
 
 message ReduceRoleGrantRequest {

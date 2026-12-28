@@ -64,6 +64,14 @@ async fn settle_outbox(
     Ok(())
 }
 
+async fn assert_delegations(app: &Router, operator: &Operator, agent: &str, count: u64) -> Result<()> {
+    let read = read_role_grant(app, operator, agent).await?;
+    assert_eq!(read.reserved_claim_budget, Some(0));
+    assert_eq!(read.work_usage.outstanding_delegations, Some(count));
+    assert_eq!(read.work_usage.delegation_limit, Some(1));
+    Ok(())
+}
+
 #[tokio::test]
 async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_over_tls() -> Result<()> {
     let broker = Broker::with_sage().await?;
@@ -78,6 +86,7 @@ async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_o
     setup.js.query_account().await?;
     let operator = Operator::new().await?;
     operator.activity(&setup, &host).await?;
+    let app = operator.router(&setup, &host);
 
     let quinn = broker.rpc("quinn").await?;
     let other = broker.rpc("sage").await?;
@@ -86,6 +95,7 @@ async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_o
     let twin = other.enroll(&enrollment("sage", "one")).await?;
     let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
     assert_ne!(lead.peer_id, twin.peer_id);
+    setup.set_role_grant("quinn", "lead", &[], 3, 300_000).await?;
     setup.grant("remy").await?;
     remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
 
@@ -93,6 +103,8 @@ async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_o
     let accepted = quinn.send(&first).await?;
     assert!(accepted.message.is_set());
     assert_eq!(quinn.send(&first).await?, accepted);
+    assert_delegations(&app, &operator, "quinn", 1).await?;
+    assert_delegations(&app, &operator, "remy", 0).await?;
 
     let blocked = role_send(&twin, "delegation-cap-2");
     assert!(other.send(&blocked).await.is_err_and(exhausted));
@@ -117,6 +129,7 @@ async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_o
     assert_eq!(quinn.send(&first).await?, accepted);
 
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop original host"))?;
+    drop(app);
     drop(host);
     service.drain().await?;
     let replacement = broker.service().await?;
@@ -124,6 +137,7 @@ async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_o
     let host = super::limited_delegation_host(&setup, 1).await?;
     let peers = host.register(&replacement).await?;
     setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
     remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
 
     assert_eq!(quinn.send(&first).await?, accepted);
@@ -134,17 +148,20 @@ async fn per_sender_agent_delegation_cap_spans_sessions_restart_and_settlement_o
             .await
             .is_err_and(exhausted)
     );
+    assert_delegations(&app, &operator, "quinn", 1).await?;
 
     let sender = lead
         .peer_id
         .as_deref()
         .ok_or_else(|| anyhow::anyhow!("missing lead peer"))?;
     settle_outbox(&setup, &host, &remy, &reviewer, sender).await?;
+    assert_delegations(&app, &operator, "quinn", 0).await?;
 
     let released = other.send(&blocked).await?;
     assert!(released.message.is_set());
     assert_eq!(other.send(&blocked).await?, released);
     assert_ne!(released.message.message_id, accepted.message.message_id);
+    assert_delegations(&app, &operator, "quinn", 1).await?;
     assert!(
         quinn
             .send(&role_send(&lead, "delegation-cap-3"))
@@ -170,6 +187,7 @@ async fn queued_pending_role_occupies_sender_delegation_cap_until_expiry_over_tl
     setup.js.query_account().await?;
     let operator = Operator::new().await?;
     operator.activity(&setup, &host).await?;
+    let app = operator.router(&setup, &host);
 
     let quinn = broker.rpc("quinn").await?;
     let other = broker.rpc("sage").await?;
@@ -178,11 +196,13 @@ async fn queued_pending_role_occupies_sender_delegation_cap_until_expiry_over_tl
     let twin = other.enroll(&enrollment("sage", "one")).await?;
     let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
     assert_ne!(lead.peer_id, twin.peer_id);
+    setup.set_role_grant("quinn", "lead", &[], 3, 300_000).await?;
 
     let pending = queued_role(&lead, "delegation-pending-1", 60);
     let deferred = quinn.send(&pending).await?;
     assert_deferred(&deferred);
     assert_eq!(quinn.send(&pending).await?, deferred);
+    assert_delegations(&app, &operator, "quinn", 1).await?;
 
     assert!(
         other
@@ -205,6 +225,7 @@ async fn queued_pending_role_occupies_sender_delegation_cap_until_expiry_over_tl
     assert_eq!(quinn.send(&pending).await?, deferred);
 
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop original host"))?;
+    drop(app);
     drop(host);
     service.drain().await?;
     let replacement = broker.service().await?;
@@ -212,6 +233,7 @@ async fn queued_pending_role_occupies_sender_delegation_cap_until_expiry_over_tl
     let host = super::limited_delegation_host(&setup, 1).await?;
     let peers = host.register(&replacement).await?;
     setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
 
     assert_eq!(quinn.send(&pending).await?, deferred);
     assert!(
@@ -220,6 +242,7 @@ async fn queued_pending_role_occupies_sender_delegation_cap_until_expiry_over_tl
             .await
             .is_err_and(exhausted)
     );
+    assert_delegations(&app, &operator, "quinn", 1).await?;
 
     // Advance only the queue Decider clock, keeping the live Session leases intact.
     let queue = setup.pending_roles().await?;
@@ -235,10 +258,12 @@ async fn queued_pending_role_occupies_sender_delegation_cap_until_expiry_over_tl
     host.reconcile(0).await?;
     setup.grant("remy").await?;
     remy.heartbeat(&ready_role(&reviewer, "reviewer", 3)).await?;
+    assert_delegations(&app, &operator, "quinn", 0).await?;
 
     let freed = other.send(&role_send(&twin, "delegation-pending-2")).await?;
     assert!(freed.message.is_set());
     assert_eq!(other.send(&role_send(&twin, "delegation-pending-2")).await?, freed);
+    assert_delegations(&app, &operator, "quinn", 1).await?;
     assert!(
         quinn
             .send(&role_send(&lead, "delegation-pending-4"))

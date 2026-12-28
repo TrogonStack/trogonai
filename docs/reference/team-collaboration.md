@@ -278,6 +278,28 @@ is already scanning, Work history is unavailable, or the scan exceeds
 The total measures claim reservations only. It cannot authorize a claim
 or measure provider charges.
 
+With shared limits enabled, the same read can include `work_usage`.
+The host checks handoff access before and after inspecting private
+delegations. It returns counts only, without Session IDs, routing details
+or message contents. The selected Agent and Team reservation totals come
+from one Work scan. Delegation counts can change while the host reads
+the queue and outboxes. All reads share the five-second observation
+deadline.
+
+| Fields in `work_usage` | What to compare |
+| --- | --- |
+| `reserved_units`, `unit_limit` | Active units across the Team |
+| `active_claims`, `claim_limit` | Active claims across the Team |
+| `completed_units`, `cumulative_limit` | Add completed and reserved units before comparing with the limit |
+| `outstanding_delegations`, `delegation_limit` | Private role requests from this Agent across its authorized Sessions |
+| `policy_revision`, `expires_at_ms` | The observed Team policy revision and exclusive deadline, independent of the Agent grant |
+
+A zero ceiling blocks new admissions for that resource. Usage can exceed
+a reduced ceiling. If the policy or delegation count cannot be verified,
+the host omits `work_usage` and keeps any verified Agent reservation
+total. An absent observation never indicates spare capacity. Each new
+request still goes through admission.
+
 ### Shared Work accounting
 
 With [shared limits](../how-to/serve-team-rosters.md#set-shared-work-limits-for-a-team)

@@ -563,7 +563,8 @@ pub struct GetRoleGrantResponse {
     /// no authority and is not provider spend. Both fields are absent when the
     /// observation is unavailable; an explicit zero reserved budget is meaningful.
     /// When present, reservations_observed_at_ms is a positive UTC millisecond
-    /// timestamp since the Unix epoch.
+    /// timestamp since the Unix epoch. That instant is required with
+    /// reserved_claim_budget and is the observation time for work_usage.
     ///
     /// Field 2: `reserved_claim_budget`
     #[serde(
@@ -581,6 +582,20 @@ pub struct GetRoleGrantResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub reservations_observed_at_ms: ::core::option::Option<u64>,
+    /// Optional advisory aggregate for this Team's shared Work ceilings and usage.
+    /// Outstanding delegation count is for the selected Agent only. The observation
+    /// instant is reservations_observed_at_ms, required with reserved_claim_budget.
+    /// When present, every field is set together, including zeros. Cumulative usage
+    /// is completed_units plus reserved_units. Grants no authority and is not
+    /// provider spend. Absent when unavailable or disabled.
+    ///
+    /// Field 4: `work_usage`
+    #[serde(
+        rename = "workUsage",
+        alias = "work_usage",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub work_usage: ::buffa::MessageField<TeamWorkUsage, ::buffa::Inline<TeamWorkUsage>>,
 }
 impl ::core::fmt::Debug for GetRoleGrantResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -588,6 +603,7 @@ impl ::core::fmt::Debug for GetRoleGrantResponse {
             .field("grant", &self.grant)
             .field("reserved_claim_budget", &self.reserved_claim_budget)
             .field("reservations_observed_at_ms", &self.reservations_observed_at_ms)
+            .field("work_usage", &self.work_usage)
             .finish()
     }
 }
@@ -648,6 +664,14 @@ impl ::buffa::Message for GetRoleGrantResponse {
         if let Some(v) = self.reservations_observed_at_ms {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if self.work_usage.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.work_usage.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -670,6 +694,14 @@ impl ::buffa::Message for GetRoleGrantResponse {
         }
         if let Some(v) = self.reservations_observed_at_ms {
             ::buffa::types::put_uint64_field(3u32, v, buf);
+        }
+        if self.work_usage.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                4u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.work_usage.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -712,6 +744,17 @@ impl ::buffa::Message for GetRoleGrantResponse {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.work_usage.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -722,6 +765,7 @@ impl ::buffa::Message for GetRoleGrantResponse {
         self.grant = ::buffa::MessageField::none();
         self.reserved_claim_budget = ::core::option::Option::None;
         self.reservations_observed_at_ms = ::core::option::Option::None;
+        self.work_usage = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetRoleGrantResponse {
@@ -742,6 +786,419 @@ pub const __GET_ROLE_GRANT_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
     type_url: "type.googleapis.com/trogonai.teams.v1alpha1.GetRoleGrantResponse",
     to_json: ::buffa::type_registry::any_to_json::<GetRoleGrantResponse>,
     from_json: ::buffa::type_registry::any_from_json::<GetRoleGrantResponse>,
+    is_wkt: false,
+};
+/// Advisory shared Work usage and ceilings for one Team.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct TeamWorkUsage {
+    /// Field 1: `policy_revision`
+    #[serde(
+        rename = "policyRevision",
+        alias = "policy_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub policy_revision: ::core::option::Option<u64>,
+    /// Exclusive UTC deadline in milliseconds since the Unix epoch.
+    ///
+    /// Field 2: `expires_at_ms`
+    #[serde(
+        rename = "expiresAtMs",
+        alias = "expires_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expires_at_ms: ::core::option::Option<u64>,
+    /// Field 3: `reserved_units`
+    #[serde(
+        rename = "reservedUnits",
+        alias = "reserved_units",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reserved_units: ::core::option::Option<u64>,
+    /// Field 4: `unit_limit`
+    #[serde(
+        rename = "unitLimit",
+        alias = "unit_limit",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub unit_limit: ::core::option::Option<u64>,
+    /// Field 5: `active_claims`
+    #[serde(
+        rename = "activeClaims",
+        alias = "active_claims",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub active_claims: ::core::option::Option<u64>,
+    /// Field 6: `claim_limit`
+    #[serde(
+        rename = "claimLimit",
+        alias = "claim_limit",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_limit: ::core::option::Option<u64>,
+    /// Field 7: `completed_units`
+    #[serde(
+        rename = "completedUnits",
+        alias = "completed_units",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub completed_units: ::core::option::Option<u64>,
+    /// Field 8: `cumulative_limit`
+    #[serde(
+        rename = "cumulativeLimit",
+        alias = "cumulative_limit",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub cumulative_limit: ::core::option::Option<u64>,
+    /// Field 9: `outstanding_delegations`
+    #[serde(
+        rename = "outstandingDelegations",
+        alias = "outstanding_delegations",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub outstanding_delegations: ::core::option::Option<u64>,
+    /// Field 10: `delegation_limit`
+    #[serde(
+        rename = "delegationLimit",
+        alias = "delegation_limit",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub delegation_limit: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for TeamWorkUsage {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("TeamWorkUsage")
+            .field("policy_revision", &self.policy_revision)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .field("reserved_units", &self.reserved_units)
+            .field("unit_limit", &self.unit_limit)
+            .field("active_claims", &self.active_claims)
+            .field("claim_limit", &self.claim_limit)
+            .field("completed_units", &self.completed_units)
+            .field("cumulative_limit", &self.cumulative_limit)
+            .field("outstanding_delegations", &self.outstanding_delegations)
+            .field("delegation_limit", &self.delegation_limit)
+            .finish()
+    }
+}
+impl TeamWorkUsage {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.TeamWorkUsage";
+}
+impl TeamWorkUsage {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::policy_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_policy_revision(mut self, value: u64) -> Self {
+        self.policy_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expires_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expires_at_ms(mut self, value: u64) -> Self {
+        self.expires_at_ms = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reserved_units`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reserved_units(mut self, value: u64) -> Self {
+        self.reserved_units = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::unit_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_unit_limit(mut self, value: u64) -> Self {
+        self.unit_limit = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::active_claims`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_active_claims(mut self, value: u64) -> Self {
+        self.active_claims = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_limit(mut self, value: u64) -> Self {
+        self.claim_limit = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::completed_units`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_completed_units(mut self, value: u64) -> Self {
+        self.completed_units = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::cumulative_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_cumulative_limit(mut self, value: u64) -> Self {
+        self.cumulative_limit = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::outstanding_delegations`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_outstanding_delegations(mut self, value: u64) -> Self {
+        self.outstanding_delegations = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::delegation_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_delegation_limit(mut self, value: u64) -> Self {
+        self.delegation_limit = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(TeamWorkUsage);
+impl ::buffa::MessageName for TeamWorkUsage {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "TeamWorkUsage";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.TeamWorkUsage";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.TeamWorkUsage";
+}
+impl ::buffa::Message for TeamWorkUsage {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.policy_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expires_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.reserved_units {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.unit_limit {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.active_claims {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.claim_limit {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.completed_units {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.cumulative_limit {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.outstanding_delegations {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.delegation_limit {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.policy_revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+        if let Some(v) = self.expires_at_ms {
+            ::buffa::types::put_uint64_field(2u32, v, buf);
+        }
+        if let Some(v) = self.reserved_units {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
+        }
+        if let Some(v) = self.unit_limit {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(v) = self.active_claims {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+        if let Some(v) = self.claim_limit {
+            ::buffa::types::put_uint64_field(6u32, v, buf);
+        }
+        if let Some(v) = self.completed_units {
+            ::buffa::types::put_uint64_field(7u32, v, buf);
+        }
+        if let Some(v) = self.cumulative_limit {
+            ::buffa::types::put_uint64_field(8u32, v, buf);
+        }
+        if let Some(v) = self.outstanding_delegations {
+            ::buffa::types::put_uint64_field(9u32, v, buf);
+        }
+        if let Some(v) = self.delegation_limit {
+            ::buffa::types::put_uint64_field(10u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.policy_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expires_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.reserved_units = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.unit_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.active_claims = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.completed_units = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.cumulative_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.outstanding_delegations = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.delegation_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.policy_revision = ::core::option::Option::None;
+        self.expires_at_ms = ::core::option::Option::None;
+        self.reserved_units = ::core::option::Option::None;
+        self.unit_limit = ::core::option::Option::None;
+        self.active_claims = ::core::option::Option::None;
+        self.claim_limit = ::core::option::Option::None;
+        self.completed_units = ::core::option::Option::None;
+        self.cumulative_limit = ::core::option::Option::None;
+        self.outstanding_delegations = ::core::option::Option::None;
+        self.delegation_limit = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for TeamWorkUsage {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __TEAM_WORK_USAGE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.TeamWorkUsage",
+    to_json: ::buffa::type_registry::any_to_json::<TeamWorkUsage>,
+    from_json: ::buffa::type_registry::any_from_json::<TeamWorkUsage>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

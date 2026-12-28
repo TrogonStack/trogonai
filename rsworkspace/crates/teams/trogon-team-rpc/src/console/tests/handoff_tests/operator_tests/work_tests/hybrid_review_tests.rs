@@ -51,6 +51,14 @@ async fn three_agents_hybrid_review_selects_sage_by_standing_private_role() -> R
     verify_review(true).await
 }
 
+async fn review_host(setup: &Setup, automatic: bool) -> Result<Arc<Host>> {
+    if automatic {
+        team_limits_tests::limited_role_host(setup, 1, true).await
+    } else {
+        setup.work_host().await
+    }
+}
+
 async fn verify_review(automatic: bool) -> Result<()> {
     let private = agent::assignment_text().await?;
     ensure!(
@@ -61,7 +69,7 @@ async fn verify_review(automatic: bool) -> Result<()> {
     let broker = Broker::with_sage().await?;
     let service = broker.service().await?;
     let setup = Setup::with_sage(jetstream::new(service.clone())).await?;
-    let host = setup.work_host_options(false, automatic).await?;
+    let host = review_host(&setup, automatic).await?;
     let peers = host.register(&service).await?;
     let channels = host.register_channels(&service).await?;
     let work = host.register_work(&service).await?;
@@ -288,7 +296,7 @@ async fn verify_review(automatic: bool) -> Result<()> {
     service.drain().await?;
     let replacement = broker.service().await?;
     let setup = setup.reopen(jetstream::new(replacement.clone())).await?;
-    let host = setup.work_host_options(false, automatic).await?;
+    let host = review_host(&setup, automatic).await?;
     let peers = host.register(&replacement).await?;
     let channels = host.register_channels(&replacement).await?;
     let work = host.register_work(&replacement).await?;
@@ -296,6 +304,17 @@ async fn verify_review(automatic: bool) -> Result<()> {
     let app = operator.router(&setup, &host);
     let recovered = send(&app, &operator, WORK, "GetWork", &held.task, StatusCode::OK).await?;
     assert_eq!(GetWorkResponse::decode_from_slice(&recovered)?, read);
+    if automatic {
+        let grant = read_role_grant(&app, &operator, "sage").await?;
+        assert_eq!(grant.reserved_claim_budget, Some(0));
+        assert_eq!(grant.work_usage.active_claims, Some(0));
+        assert_eq!(grant.work_usage.completed_units, Some(3));
+        assert_eq!(grant.work_usage.cumulative_limit, Some(100));
+        let body = grant.encode_to_vec();
+        without_private(&body, &private);
+        without_private(&body, CHECK);
+        without_private(&body, &verification_reply);
+    }
     host.reconcile(0).await?;
     host.reconcile(1).await?;
     let remy = broker.rpc("remy").await?;

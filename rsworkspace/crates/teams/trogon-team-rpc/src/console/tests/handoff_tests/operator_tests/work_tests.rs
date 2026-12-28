@@ -31,7 +31,7 @@ mod team_limits_tests;
 
 use super::super::denied;
 use super::*;
-use crate::console::constants::{JOB, WORK};
+use crate::console::constants::{JOB, ROLE, WORK};
 
 async fn send(
     app: &Router,
@@ -51,6 +51,17 @@ async fn send(
         assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
     }
     Ok(to_bytes(response.into_body(), 65536).await?.to_vec())
+}
+
+async fn read_role_grant(app: &Router, operator: &Operator, agent: &str) -> Result<GetRoleGrantResponse> {
+    let request = GetRoleGrantRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        agent_id: AgentId { value: agent.into() }.into(),
+        agent_revision: Some(1),
+    };
+    let wire = send(app, operator, ROLE, "GetRoleGrant", &request, StatusCode::OK).await?;
+    Ok(GetRoleGrantResponse::decode_from_slice(&wire)?)
 }
 
 fn offer() -> OfferWorkRequest {

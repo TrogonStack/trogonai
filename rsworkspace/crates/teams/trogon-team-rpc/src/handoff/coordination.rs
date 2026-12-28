@@ -4,6 +4,7 @@ mod scheduler;
 #[cfg(test)]
 pub(crate) use automatic::automatic_task_id;
 mod roles;
+mod usage;
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU32;

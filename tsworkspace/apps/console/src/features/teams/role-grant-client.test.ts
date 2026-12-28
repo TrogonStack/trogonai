@@ -24,7 +24,28 @@ function reply(bytes: Uint8Array) {
   return new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } });
 }
 
-function getResponse(fields: { reservedClaimBudget?: bigint; reservationsObservedAtMs?: bigint } = {}) {
+const usageFields = {
+  policyRevision: 7n,
+  expiresAtMs: 100n,
+  reservedUnits: 3n,
+  unitLimit: 10n,
+  activeClaims: 1n,
+  claimLimit: 4n,
+  completedUnits: 2n,
+  cumulativeLimit: 100n,
+  outstandingDelegations: 0n,
+  delegationLimit: 4n,
+};
+
+type UsageInit = Partial<typeof usageFields>;
+
+function getResponse(
+  fields: {
+    reservedClaimBudget?: bigint;
+    reservationsObservedAtMs?: bigint;
+    workUsage?: UsageInit;
+  } = {},
+) {
   return create(wire.GetRoleGrantResponseSchema, { grant: grantView, ...fields });
 }
 
@@ -201,7 +222,122 @@ it('keeps reduce available when get omits reservation observation', async () => 
   const client = roleGrantClient('current');
   const read = await client.getRoleGrant(input);
   expect(read).not.toHaveProperty('reservations');
+  expect(read).not.toHaveProperty('workUsage');
   await expect(
     client.reduceRoleGrant({ ...input, ...changes, expectedRevision: read.revision }),
   ).resolves.toMatchObject({ revision: 4n, claimCapacity: 1n });
+});
+
+async function readUsage(fields: Parameters<typeof getResponse>[0]) {
+  const bytes = toBinary(wire.GetRoleGrantResponseSchema, getResponse(fields));
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(reply(bytes)));
+  return roleGrantClient('current').getRoleGrant({
+    projectId: 'shop',
+    teamId: 'checkout',
+    agentId: 'remy',
+    agentRevision: 1n,
+  });
+}
+
+const reservation = { reservedClaimBudget: 1n, reservationsObservedAtMs: 42n };
+
+it('keeps the Agent total when the Team observation is unavailable', async () => {
+  const read = await readUsage(reservation);
+  expect(read.reservations).toEqual({ reservedClaimBudget: 1n, observedAtMs: 42n });
+  expect(read).not.toHaveProperty('workUsage');
+});
+
+it.each([
+  {
+    name: 'explicit zeros',
+    workUsage: {
+      policyRevision: 1n,
+      expiresAtMs: 43n,
+      reservedUnits: 0n,
+      unitLimit: 0n,
+      activeClaims: 0n,
+      claimLimit: 0n,
+      completedUnits: 0n,
+      cumulativeLimit: 0n,
+      outstandingDelegations: 0n,
+      delegationLimit: 0n,
+    },
+  },
+  {
+    name: 'over-limit usage after a cut',
+    workUsage: {
+      ...usageFields,
+      reservedUnits: 12n,
+      activeClaims: 5n,
+      completedUnits: 90n,
+      outstandingDelegations: 6n,
+    },
+  },
+  {
+    name: 'uint64 values beyond the safe integer and Date ranges',
+    workUsage: {
+      ...usageFields,
+      policyRevision: 9007199254740993n,
+      expiresAtMs: 0xffffffffffffffffn,
+      reservedUnits: 9007199254740993n,
+      unitLimit: 0xffffffffffffffffn,
+      completedUnits: 0xffffffffffffffffn,
+    },
+  },
+])('preserves $name', async ({ workUsage }) => {
+  const read = await readUsage({ ...reservation, reservedClaimBudget: 0n, workUsage });
+  expect(read.workUsage).toEqual(workUsage);
+});
+
+it.each(Object.keys(usageFields))('rejects a Team observation missing %s', async (key) => {
+  const workUsage = Object.fromEntries(Object.entries(usageFields).filter(([field]) => field !== key));
+  await expect(readUsage({ ...reservation, workUsage })).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it.each([
+  { name: 'missing Agent observation', fields: { workUsage: usageFields } },
+  { name: 'Team total below Agent total', fields: { ...reservation, reservedClaimBudget: 5n, workUsage: usageFields } },
+  { name: 'zero revision', fields: { ...reservation, workUsage: { ...usageFields, policyRevision: 0n } } },
+  { name: 'expired policy', fields: { ...reservation, workUsage: { ...usageFields, expiresAtMs: 42n } } },
+])('rejects a Team observation with $name', async ({ fields }) => {
+  await expect(readUsage(fields)).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it('keeps reduce and revoke free of Team Work usage', async () => {
+  const input = { projectId: 'shop', teamId: 'checkout', agentId: 'remy', agentRevision: 1n };
+  const changes = { roles: ['tester'], capabilities: [], claimCapacity: 1n, expiresAtMs: 4102444800000n };
+  const grant = { agentId: { value: 'remy' }, agentRevision: 1n, revision: 4n, ...changes };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      reply(
+        toBinary(
+          wire.GetRoleGrantResponseSchema,
+          getResponse({
+            reservedClaimBudget: 1n,
+            reservationsObservedAtMs: 42n,
+            workUsage: { ...usageFields, expiresAtMs: 100n },
+          }),
+        ),
+      ),
+    )
+    .mockResolvedValueOnce(
+      reply(toBinary(wire.ReduceRoleGrantResponseSchema, create(wire.ReduceRoleGrantResponseSchema, { grant }))),
+    )
+    .mockResolvedValueOnce(
+      reply(toBinary(wire.RevokeRoleGrantResponseSchema, create(wire.RevokeRoleGrantResponseSchema, { revision: 4n }))),
+    );
+  vi.stubGlobal('fetch', request);
+  const client = roleGrantClient('current');
+  const read = await client.getRoleGrant(input);
+  expect(read.workUsage?.policyRevision).toBe(7n);
+  const reduced = await client.reduceRoleGrant({ ...input, ...changes, expectedRevision: read.revision });
+  expect(reduced).not.toHaveProperty('workUsage');
+  expect(reduced).not.toHaveProperty('reservations');
+  await expect(client.revokeRoleGrant({ ...input, expectedRevision: reduced.revision })).resolves.toEqual({
+    revision: 4n,
+  });
+  expect(
+    fromBinary(wire.ReduceRoleGrantRequestSchema, request.mock.calls[1][1]?.body as Uint8Array),
+  ).not.toHaveProperty('workUsage');
 });

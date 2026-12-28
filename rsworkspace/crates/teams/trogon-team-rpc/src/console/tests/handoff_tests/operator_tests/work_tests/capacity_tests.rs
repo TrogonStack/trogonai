@@ -8,18 +8,14 @@ async fn assert_reservations(
     reserved: u64,
     capacity: u64,
 ) -> Result<()> {
-    let request = GetRoleGrantRequest {
-        project_id: setup::project().into(),
-        team_id: setup::team().into(),
-        agent_id: AgentId { value: agent.into() }.into(),
-        agent_revision: Some(1),
-    };
-    let wire = send(app, operator, ROLE, "GetRoleGrant", &request, StatusCode::OK).await?;
-    let read = GetRoleGrantResponse::decode_from_slice(&wire)?;
-    assert_eq!(read.grant.agent_id, request.agent_id);
+    let read = read_role_grant(app, operator, agent).await?;
+    assert_eq!(read.grant.agent_id.value, agent);
     assert_eq!(read.grant.claim_capacity, Some(capacity));
     assert_eq!(read.reserved_claim_budget, Some(reserved));
     assert!(read.reservations_observed_at_ms.is_some_and(|time| time > 0));
+    // Limits are disabled on this host, so Team usage stays omitted while the
+    // older reserved-budget observation remains available.
+    assert!(!read.work_usage.is_set());
     Ok(())
 }
 
@@ -155,6 +151,7 @@ async fn work_outage_withholds_reservations_but_allows_grant_revocation() -> Res
     assert_eq!(read.grant.claim_capacity, Some(3));
     assert!(read.reserved_claim_budget.is_none());
     assert!(read.reservations_observed_at_ms.is_none());
+    assert!(!read.work_usage.is_set());
     let revoke = RevokeRoleGrantRequest {
         project_id: request.project_id,
         team_id: request.team_id,
