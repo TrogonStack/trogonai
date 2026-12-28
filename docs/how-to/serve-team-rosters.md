@@ -292,6 +292,13 @@ first fresh snapshot. Presence alone never authorizes a send.
    Session. An Agent can have multiple Sessions. Each appears separately
    without exposing a Session ID. An expired or detached connector shows
    **Offline**. Presence never authorizes a claim or changes membership.
+
+   When a Session reports a wait, use **Waiting for input** or
+   **Waiting for approval** under **Waiting for a person** to filter
+   the list. Counts refer to Sessions, so one Agent can appear twice.
+   The filter returns to **All Sessions** when its last match expires.
+   Respond in the original Session. A delivery review in the Console
+   cannot answer a question or grant tool permission.
 1. Match the assignment ID and the pair of
    Agent IDs. **Observed paths** groups the visible handoffs by sender
    and recipient, with replies counted in their own direction. Choose

@@ -892,7 +892,7 @@ it('shows role grant administration only while the signed host allows work and r
 });
 
 it('inspects one listed revision on demand and clears the roster grant when Work access ends', async () => {
-  const agents = [presenceAgent(), presenceAgent({ agentId: 'agent:sage' })];
+  const agents = [presenceAgent(), { ...presenceAgent({ agentId: 'agent:sage' }), condition: 'input' }];
   let canManageWork = true;
   const request = vi.fn<typeof fetch>(async (input) => {
     if (String(input) === roleGrantRoute) return roleGrantReply();
@@ -902,6 +902,8 @@ it('inspects one listed revision on demand and clears the roster grant when Work
   render(page(vi.fn(), ['agent:remy']));
   const roster = await screen.findByRole('list', { name: 'Agent presence' });
   const reads = () => request.mock.calls.filter(([path]) => String(path) === roleGrantRoute);
+  expect(within(roster).queryByText('agent:sage')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Waiting for a person' })).toBeNull();
   expect(reads()).toHaveLength(0);
   fireEvent.click(within(roster).getByRole('button', { name: 'Inspect grant' }));
   expect(await within(roster).findByText(/verify/)).toBeVisible();
@@ -2004,12 +2006,14 @@ it('shows the pinned Agent before a first handoff and removes presence on access
   const list = await screen.findByRole('list', { name: 'Agent presence' });
   expect(within(list).getByText('remy')).toBeVisible();
   expect(within(list).getByText('Revision 9007199254740993')).toBeVisible();
-  expect(within(list).getByText('Approval')).toBeVisible();
+  expect(within(list).getByText('Waiting for approval')).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Waiting for a person' })).toBeVisible();
   expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
   expect(screen.queryByRole('list', { name: 'Agent presence' })).toBeNull();
   expect(screen.queryByText('remy')).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Waiting for a person' })).toBeNull();
 });
 
 it('loads the latest page with three GetActivity arguments and replaces rows when paging older', async () => {
