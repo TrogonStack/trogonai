@@ -50,6 +50,9 @@ pub mod __buffa {
         reg.register_json_any(super::__READ_CHANNEL_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CHANNEL_POST_JSON_ANY);
         reg.register_json_any(super::__READ_CHANNEL_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__LIST_CHANNELS_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__CHANNEL_SUMMARY_JSON_ANY);
+        reg.register_json_any(super::__LIST_CHANNELS_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_ACTIVITY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_ACTIVITY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__HANDOFF_ACTIVITY_JSON_ANY);

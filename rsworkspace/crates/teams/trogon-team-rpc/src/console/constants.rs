@@ -4,7 +4,7 @@ pub(super) const CONTROL: &str = "/trogonai.teams.v1alpha1.TeamCollaborationServ
 pub(super) const WORK: &str = "/trogonai.teams.v1alpha1.TeamWorkService/";
 pub(super) const JOB: &str = "/trogonai.teams.v1alpha1.TeamJobService/";
 pub(super) const CHANNEL: &str = "/trogonai.teams.v1alpha1.TeamChannelService/";
-pub(super) const CHANNEL_METHODS: [&str; 7] = [
+pub(super) const CHANNEL_METHODS: [&str; 8] = [
     "CreateChannel",
     "JoinChannel",
     "LeaveChannel",
@@ -12,4 +12,5 @@ pub(super) const CHANNEL_METHODS: [&str; 7] = [
     "PostToChannel",
     "AdvanceReaderCursor",
     "ReadChannel",
+    "ListChannels",
 ];

@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 import {
   channelClient,
+  hasControlChar,
   MAX_CHANNEL_TEXT_BYTES,
   textByteLength,
   type ChannelClient,
@@ -27,12 +28,8 @@ function channelKey(tag: string, project: string, teamId: string, channelId: str
   return ['team-channel', tag, project, teamId, channelId] as const;
 }
 
-function hasControlChar(value: string) {
-  for (const char of value) {
-    const code = char.codePointAt(0);
-    if (code !== undefined && (code <= 0x1f || (code >= 0x7f && code <= 0x9f))) return true;
-  }
-  return false;
+function channelListKey(tag: string, project: string, teamId: string) {
+  return ['team-channel-list', tag, project, teamId] as const;
 }
 
 /** Parse human-authored `agent:` / `person:` targets; `undefined` when outside domain limits. */
@@ -114,13 +111,20 @@ function ChannelView({
   const [mentions, setMentions] = useState('');
   const [pending, setPending] = useState<{ requestId: string; expectedRevision: bigint }>();
   const key = useMemo(() => channelKey(tag, project, teamId, channelId), [tag, project, teamId, channelId]);
+  const listKey = useMemo(() => channelListKey(tag, project, teamId), [tag, project, teamId]);
   const active = !!channelId && !expired && !denied;
+  const listing = !expired && !denied;
 
   const clearCompose = () => {
     setReply(undefined);
     setCompose('');
     setMentions('');
     setPending(undefined);
+  };
+
+  const clearChannelQueries = () => {
+    queries.removeQueries({ queryKey: key });
+    queries.removeQueries({ queryKey: listKey });
   };
 
   const query = useQuery({
@@ -135,58 +139,94 @@ function ChannelView({
     networkMode: 'always',
   });
 
+  const list = useQuery({
+    queryKey: listKey,
+    queryFn: ({ signal }) => transport.listChannels({ project, teamId, signal }),
+    enabled: listing,
+    retry: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (current) => (current.state.error ? false : 30000),
+    refetchIntervalInBackground: false,
+    gcTime: 0,
+    networkMode: 'always',
+  });
+
   const queryFailure = query.error ?? query.failureReason;
-  const error = denied ? Code.PermissionDenied : queryFailure && ConnectError.from(queryFailure).code;
+  const listFailure = list.error ?? list.failureReason;
+  const channelError = denied ? Code.PermissionDenied : queryFailure && ConnectError.from(queryFailure).code;
+  const listError = denied ? Code.PermissionDenied : listFailure && ConnectError.from(listFailure).code;
+  const authError =
+    channelError === Code.Unauthenticated || listError === Code.Unauthenticated
+      ? Code.Unauthenticated
+      : channelError === Code.PermissionDenied || listError === Code.PermissionDenied
+        ? Code.PermissionDenied
+        : undefined;
 
   useEffect(() => {
-    if (error === Code.Unauthenticated) {
+    if (authError === Code.Unauthenticated) {
       clearCompose();
       setExpired(true);
-      queries.removeQueries({ queryKey: key });
+      clearChannelQueries();
       onUnauthenticated();
       return;
     }
-    if (error === Code.PermissionDenied && queryFailure) {
+    if (authError === Code.PermissionDenied && (queryFailure || listFailure)) {
       clearCompose();
       setDenied(true);
-      queries.removeQueries({ queryKey: key });
+      clearChannelQueries();
     }
-  }, [error, onUnauthenticated, queries, key, queryFailure]);
+  }, [authError, onUnauthenticated, queries, key, listKey, queryFailure, listFailure]);
 
   const onAuthFailure = (code: Code) => {
     if (code === Code.Unauthenticated) {
       clearCompose();
       setExpired(true);
-      queries.removeQueries({ queryKey: key });
+      clearChannelQueries();
       onUnauthenticated();
       return true;
     }
     if (code === Code.PermissionDenied) {
       clearCompose();
       setDenied(true);
-      queries.removeQueries({ queryKey: key });
+      clearChannelQueries();
       return true;
     }
     return false;
   };
 
-  const refresh = () => {
-    if (!channelId) return;
+  const resetCommands = () => {
     create.reset();
     join.reset();
     leave.reset();
     archive.reset();
     post.reset();
     markRead.reset();
+  };
+
+  const refresh = () => {
+    resetCommands();
     setReviewing(true);
     setDenied(false);
-    void query
-      .refetch()
-      .then((result) => {
-        if (!result.error) return;
-        onAuthFailure(ConnectError.from(result.error).code);
-      })
-      .finally(() => setReviewing(false));
+    void Promise.all([
+      list.refetch().then((result) => {
+        if (result.error) onAuthFailure(ConnectError.from(result.error).code);
+      }),
+      channelId
+        ? query.refetch().then((result) => {
+            if (result.error) onAuthFailure(ConnectError.from(result.error).code);
+          })
+        : Promise.resolve(),
+    ]).finally(() => setReviewing(false));
+  };
+
+  const selectChannel = (next: string) => {
+    resetCommands();
+    clearCompose();
+    setDenied(false);
+    setExpired(false);
+    setDraftId(next);
+    if (channelId === next) refresh();
+    else setChannelId(next);
   };
 
   const create = useMutation({
@@ -200,6 +240,7 @@ function ChannelView({
       setDraftId(nextChannelId);
       setDenied(false);
       await queries.invalidateQueries({ queryKey: channelKey(tag, project, teamId, nextChannelId) });
+      await queries.invalidateQueries({ queryKey: listKey });
     },
   });
 
@@ -210,6 +251,7 @@ function ChannelView({
     },
     onSuccess: () => {
       void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: listKey });
     },
   });
 
@@ -222,6 +264,7 @@ function ChannelView({
       clearCompose();
       queries.removeQueries({ queryKey: key });
       void query.refetch();
+      void queries.invalidateQueries({ queryKey: listKey });
     },
   });
 
@@ -233,6 +276,7 @@ function ChannelView({
     },
     onSuccess: () => {
       void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: listKey });
     },
   });
 
@@ -279,10 +323,12 @@ function ChannelView({
     },
   });
 
-  if (expired || error === Code.Unauthenticated) return null;
+  if (expired || authError === Code.Unauthenticated) return null;
 
-  const snapshot = error || reviewing || !channelId || leave.isPending ? undefined : query.data;
+  const snapshot = authError || channelError || reviewing || !channelId || leave.isPending ? undefined : query.data;
+  const channels = authError || listError || reviewing ? undefined : list.data;
   const loading = active && (query.isPending || reviewing || leave.isPending);
+  const listLoading = listing && (list.isPending || reviewing);
   const composeBytes = textByteLength(compose);
   const parsedMentions = parseMentions(mentions);
   const composeValid =
@@ -317,30 +363,49 @@ function ChannelView({
           {snapshot?.joined && <Badge variant="secondary">Joined</Badge>}
           {snapshot?.archived && <Badge variant="secondary">Archived</Badge>}
         </CardTitle>
-        {channelId ? (
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={refresh}>
-            <RefreshCwIcon aria-hidden /> Refresh channel
-          </Button>
-        ) : null}
+        <Button type="button" variant="outline" size="sm" disabled={busy} onClick={refresh}>
+          <RefreshCwIcon aria-hidden /> Refresh channel
+        </Button>
       </CardHeader>
       <div className="grid gap-4 p-4">
+        <div aria-live="polite" className="grid gap-2">
+          {authError ? null : listError ? (
+            <p role="alert" className="text-danger-ink">
+              Channel discovery is unavailable. Enter a channel ID to read it directly.
+            </p>
+          ) : listLoading && !channels ? (
+            <p role="status">Loading channels…</p>
+          ) : channels?.length ? (
+            <ul className="divide-y rounded-md border" aria-label="Discovered channels">
+              {channels.map((item) => (
+                <li key={item.channelId} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={channelId === item.channelId ? 'default' : 'outline'}
+                    disabled={busy}
+                    onClick={() => selectChannel(item.channelId)}
+                  >
+                    <bdi className="font-mono wrap-anywhere">{item.channelId}</bdi>
+                  </Button>
+                  <Badge variant="secondary">rev {item.revision.toString()}</Badge>
+                  {item.joined && <Badge variant="secondary">Joined</Badge>}
+                  {item.archived && <Badge variant="secondary">Archived</Badge>}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted-foreground text-sm">No channels discovered for this team yet.</p>
+          )}
+        </div>
+
         <form
           className="flex flex-wrap items-end gap-3"
           onSubmit={(event) => {
             event.preventDefault();
             const next = draftId.trim();
             if (!next) return;
-            create.reset();
-            join.reset();
-            leave.reset();
-            archive.reset();
-            post.reset();
-            markRead.reset();
-            clearCompose();
-            setDenied(false);
-            setExpired(false);
-            if (channelId === next) refresh();
-            else setChannelId(next);
+            selectChannel(next);
           }}
         >
           <label className="grid min-w-[12rem] flex-1 gap-2 text-sm">
@@ -372,12 +437,14 @@ function ChannelView({
         </form>
 
         <div aria-live="polite">
-          {!channelId && commandCode ? (
+          {!channelId && commandCode && commandCode !== Code.NotFound ? (
             <p role="alert" className="text-danger-ink">
               {failure(commandCode)}
             </p>
           ) : !channelId ? (
-            <p className="text-muted-foreground text-sm">Choose a channel ID to read membership and posts.</p>
+            <p className="text-muted-foreground text-sm">
+              Select a discovered channel or enter a channel ID to read membership and posts.
+            </p>
           ) : loading ? (
             <p role="status">Loading channel…</p>
           ) : commandCode && commandCode !== Code.NotFound && !snapshot ? (

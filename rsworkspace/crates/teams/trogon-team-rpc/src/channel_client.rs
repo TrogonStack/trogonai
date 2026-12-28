@@ -5,9 +5,9 @@ use trogon_peer_nats::{
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
     CompleteWorkResponse, GetJobRequest, GetJobResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
-    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, PostToChannelRequest, PostToChannelResponse,
-    ReadChannelRequest, ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest,
-    SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
+    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
+    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
+    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
 };
 
 use crate::constants::{
@@ -102,6 +102,13 @@ impl ChannelRpcClient {
         Self {
             inner: BoundRpcClient::new(client, config, TEAM_CHANNEL_SERVICE_NAME),
         }
+    }
+
+    pub async fn list_channels(
+        &self,
+        request: &ListChannelsRequest,
+    ) -> Result<ListChannelsResponse, PeerRpcClientError> {
+        self.inner.call("ListChannels", request).await
     }
 
     pub async fn join_channel(&self, request: &JoinChannelRequest) -> Result<JoinChannelResponse, PeerRpcClientError> {

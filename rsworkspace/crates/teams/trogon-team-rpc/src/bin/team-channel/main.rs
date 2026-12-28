@@ -9,8 +9,8 @@ use trogon_peer_nats::{
 use trogon_team::ChannelScope;
 use trogon_team_rpc::{ChannelRpcClient, authenticated_worker};
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, JoinChannelRequest, LeaveChannelRequest, PostToChannelRequest, ProjectId,
-    ReadChannelRequest, ReadChannelResponse, TeamId,
+    AdvanceReaderCursorRequest, JoinChannelRequest, LeaveChannelRequest, ListChannelsRequest, ListChannelsResponse,
+    PostToChannelRequest, ProjectId, ReadChannelRequest, ReadChannelResponse, TeamId,
 };
 
 /// Participate in a public Team channel as an enrolled Agent without replacing its connector.
@@ -26,14 +26,29 @@ struct Options {
     project: String,
     #[arg(long)]
     team: String,
+    /// Required for every verb except `list`.
     #[arg(long)]
-    channel: String,
+    channel: Option<String>,
     #[command(subcommand)]
     operation: Operation,
 }
 
+fn require_channel_unless_list(options: &Options) -> Result<()> {
+    match (&options.operation, &options.channel) {
+        (Operation::List, None) => Ok(()),
+        (Operation::List, Some(_)) => Err(anyhow!("list uses the whole team, omit --channel")),
+        (_, None) => Err(anyhow!("--channel is required")),
+        (_, Some(channel)) => {
+            ChannelScope::new(&options.tenant, &options.project, &options.team, channel)?;
+            Ok(())
+        }
+    }
+}
+
 #[derive(Subcommand)]
 enum Operation {
+    /// Discover channels for this Project and Team without message bodies.
+    List,
     /// Read membership, current revision and unread posts without acknowledging them.
     Read {
         #[arg(long, default_value = "32", value_parser = clap::value_parser!(u32).range(1..=128))]
@@ -101,17 +116,37 @@ fn page(response: ReadChannelResponse) -> Value {
     ]))
 }
 
-async fn execute(rpc: &ChannelRpcClient, scope: ChannelScope, operation: Operation) -> Result<Value> {
+fn summaries(response: ListChannelsResponse) -> Value {
+    let channels = response
+        .channels
+        .into_iter()
+        .map(|channel| {
+            Value::Object(Map::from_iter([
+                ("channel_id".into(), channel.channel_id.into()),
+                ("revision".into(), channel.revision.into()),
+                ("joined".into(), channel.joined.into()),
+                ("archived".into(), channel.archived.into()),
+            ]))
+        })
+        .collect();
+    Value::Object(Map::from_iter([("channels".into(), Value::Array(channels))]))
+}
+
+async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
     let project_id = ProjectId {
-        value: scope.project_id,
+        value: options.project.clone(),
     }
     .into();
     let team_id = TeamId {
-        value: Some(scope.team_id),
+        value: Some(options.team.clone()),
     }
     .into();
-    let channel_id = Some(scope.channel_id);
-    let revision = match operation {
+    let channel_id = options.channel;
+    let revision = match options.operation {
+        Operation::List => {
+            let response = rpc.list_channels(&ListChannelsRequest { project_id, team_id }).await?;
+            return Ok(summaries(response));
+        }
         Operation::Read { limit } => {
             let response = rpc
                 .read_channel(&ReadChannelRequest {
@@ -185,18 +220,18 @@ async fn execute(rpc: &ChannelRpcClient, scope: ChannelScope, operation: Operati
 #[tokio::main]
 async fn main() -> Result<()> {
     let options = Options::parse();
-    let scope = ChannelScope::new(&options.tenant, options.project, options.team, options.channel)?;
+    require_channel_unless_list(&options)?;
     let config = PeerRequesterConfig::new(
         PeerAccount::TenantAccount {
-            tenant: PeerTenant::new(options.tenant)?,
+            tenant: PeerTenant::new(options.tenant.clone())?,
         },
-        PeerCaller::new(options.caller)?,
-        PeerConnectionId::new(options.connection)?,
+        PeerCaller::new(options.caller.clone())?,
+        PeerConnectionId::new(options.connection.clone())?,
         PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
     );
     let client = authenticated_worker(&config).await?;
     let rpc = ChannelRpcClient::new(client.clone(), config);
-    let result = execute(&rpc, scope, options.operation).await;
+    let result = execute(&rpc, options).await;
     client.drain().await?;
     writeln!(std::io::stdout().lock(), "{}", result?)?;
     Ok(())

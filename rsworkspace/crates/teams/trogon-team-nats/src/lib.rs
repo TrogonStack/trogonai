@@ -21,8 +21,8 @@ pub mod workflow;
 
 pub use agent_directory::ProjectAgentDirectory;
 pub use channel::{
-    ChannelJetStreamStore, ChannelReadError, ChannelStoreConfig, ChannelStoreError, ChannelSubjectError,
-    VisibleChannelPage,
+    ChannelJetStreamStore, ChannelListError, ChannelReadError, ChannelStoreConfig, ChannelStoreError,
+    ChannelSubjectError, VisibleChannelPage,
 };
 pub use channel_vault::{ChannelVault, ChannelVaultError};
 pub use config::TeamStoreConfig;

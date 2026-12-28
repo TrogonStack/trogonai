@@ -6,14 +6,17 @@ use trogon_decider_runtime::{
 };
 use trogon_team::{
     AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, ChannelError, ChannelEvent, ChannelPrincipal,
-    ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel, LeaveChannel, MessageId, PostToChannel,
-    filter_visible_events,
+    ChannelScope, ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel, LeaveChannel, MessageId,
+    PostToChannel, filter_visible_events,
 };
-use trogon_team_nats::{ChannelReadError, ChannelVaultError};
+use trogon_team_nats::{ChannelListError, ChannelReadError, ChannelVaultError};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams as wire;
 
-use super::{Actor, Channels, request::Action};
+use super::{
+    Actor, Channels,
+    request::{Action, Request},
+};
 
 fn rejected(reason: ChannelError) -> Error {
     match reason {
@@ -36,6 +39,15 @@ fn unavailable(reason: ChannelReadError) -> Error {
         ChannelReadError::HistoryLimit => Error::HistoryLimit,
         ChannelReadError::Channel(_) => Error::InvalidHistory,
         ChannelReadError::Store(_) => Error::Unavailable,
+    }
+}
+
+fn listing(reason: ChannelListError) -> Error {
+    match reason {
+        ChannelListError::Overflow => Error::HistoryLimit,
+        ChannelListError::InvalidScope => Error::InvalidInput,
+        ChannelListError::Subject | ChannelListError::UnsafeHistory(_) => Error::InvalidHistory,
+        ChannelListError::StreamInfo(_) => Error::Unavailable,
     }
 }
 
@@ -77,12 +89,11 @@ impl Channels {
         result.state.snapshot().revision.ok_or(Error::InvalidHistory)
     }
 
-    pub(super) async fn execute(
-        &self,
-        actor: &Actor,
-        stream: ChannelStreamId,
-        action: Action,
-    ) -> Result<Vec<u8>, Error> {
+    pub(super) async fn execute(&self, actor: &Actor, request: Request) -> Result<Vec<u8>, Error> {
+        let (stream, action) = match request {
+            Request::List { project, team } => return Ok(self.list(actor, &project, &team).await?.encode_to_vec()),
+            Request::Named { stream, action } => (stream, action),
+        };
         Ok(match action {
             Action::Create => commit!(self, actor, CreateChannelResponse, CreateChannel::new(stream)),
             Action::Join(expected) => commit!(
@@ -110,8 +121,31 @@ impl Channels {
                 AdvanceReaderCursor::new(stream, expected, actor.member.clone(), cursor)
             ),
             Action::Read(limit) => self.read(&stream, &actor.member, limit).await?.encode_to_vec(),
-            Action::Post(expected, request) => self.post(actor, stream, expected, request).await?.encode_to_vec(),
+            Action::Post(expected, request) => self.post(actor, stream, expected, *request).await?.encode_to_vec(),
         })
+    }
+
+    async fn list(&self, actor: &Actor, project: &str, team: &str) -> Result<wire::ListChannelsResponse, Error> {
+        let ids = self
+            .store
+            .list_channels(project, team, None, 128)
+            .await
+            .map_err(listing)?;
+        let mut channels = Vec::with_capacity(ids.len());
+        for channel_id in ids {
+            let scope = ChannelScope::new(self.store.tenant().value.as_str(), project, team, &channel_id)
+                .map_err(|_| Error::InvalidInput)?;
+            let stream = ChannelStreamId::try_from(scope).map_err(|_| Error::InvalidInput)?;
+            let (state, _) = self.store.history(&stream).await.map_err(unavailable)?;
+            let revision = state.snapshot().revision.ok_or(Error::NotFound)?;
+            channels.push(wire::ChannelSummary {
+                channel_id: Some(channel_id),
+                revision: Some(revision),
+                joined: Some(state.is_member(&actor.member)),
+                archived: Some(state.snapshot().archived),
+            });
+        }
+        Ok(wire::ListChannelsResponse { channels })
     }
 
     async fn read(

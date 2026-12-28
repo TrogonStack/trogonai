@@ -18,6 +18,7 @@ export const teamChannelPaths: ReadonlySet<string> = new Set(
     'PostToChannel',
     'AdvanceReaderCursor',
     'ReadChannel',
+    'ListChannels',
   ].map((method) => '/' + teamChannelService + '/' + method),
 );
 export const teamWorkService = 'trogonai.teams.v1alpha1.TeamWorkService';

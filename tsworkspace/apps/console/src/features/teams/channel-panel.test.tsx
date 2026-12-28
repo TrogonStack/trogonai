@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { ChannelClient, ChannelSnapshot } from './channel-client';
+import type { ChannelClient, ChannelSnapshot, ChannelSummary } from './channel-client';
 import { MAX_CHANNEL_TEXT_BYTES } from './channel-client';
 import { TeamChannelPanel } from './channel-panel';
 
@@ -30,8 +30,19 @@ function snapshot(overrides: Partial<ChannelSnapshot> = {}): ChannelSnapshot {
   };
 }
 
+function summary(overrides: Partial<ChannelSummary> = {}): ChannelSummary {
+  return {
+    channelId,
+    revision: 9007199254740993n,
+    joined: true,
+    archived: false,
+    ...overrides,
+  };
+}
+
 function mockClient(partial: Partial<ChannelClient> = {}): ChannelClient {
   return {
+    listChannels: vi.fn(async () => [summary()]),
     readChannel: vi.fn(async () => snapshot()),
     createChannel: vi.fn(async () => ({ revision: 1n })),
     joinChannel: vi.fn(async () => ({ revision: 3n })),
@@ -80,6 +91,53 @@ afterEach(() => {
   expect(window.sessionStorage.length).toBe(0);
 });
 
+it('discovers channels with membership and archive status before selection', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [
+      summary({ channelId: 'releases', joined: true, archived: false, revision: 3n }),
+      summary({ channelId: 'ops', joined: false, archived: true, revision: 9n }),
+    ]),
+  });
+  render(page({ client }));
+  const discovered = await screen.findByRole('list', { name: 'Discovered channels' });
+  expect(client.listChannels).toHaveBeenCalledWith(expect.objectContaining({ project: projectId, teamId }));
+  expect(within(discovered).getByRole('button', { name: 'releases' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'ops' })).toBeVisible();
+  expect(within(discovered).getByText('rev 3')).toBeVisible();
+  expect(within(discovered).getByText('rev 9')).toBeVisible();
+  expect(within(discovered).getByText('Joined')).toBeVisible();
+  expect(within(discovered).getByText('Archived')).toBeVisible();
+  expect(screen.getByLabelText('Channel ID')).toHaveValue('');
+  expect(screen.queryByRole('list', { name: 'Channel posts' })).toBeNull();
+});
+
+it('selects a discovered channel while preserving manual ID entry', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [summary({ channelId: 'releases' }), summary({ channelId: 'ops' })]),
+    readChannel: vi.fn(async (input) =>
+      snapshot({
+        posts: [
+          {
+            revision: 5n,
+            messageId: `msg-${input.channelId}`,
+            sender: 'agent:quinn',
+            text: `In ${input.channelId}`,
+            mentions: [],
+          },
+        ],
+      }),
+    ),
+  });
+  render(page({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: 'releases' }));
+  expect(await screen.findByText('In releases')).toBeVisible();
+  expect(screen.getByLabelText('Channel ID')).toHaveValue('releases');
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: 'manual' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByText('In manual')).toBeVisible();
+  expect(screen.getByLabelText('Channel ID')).toHaveValue('manual');
+});
+
 it('shows the selected channel and its sender, message ID and mentions', async () => {
   const client = mockClient();
   await openChannel(client);
@@ -89,7 +147,7 @@ it('shows the selected channel and its sender, message ID and mentions', async (
   expect(within(list).getByText('agent:quinn')).toBeVisible();
   expect(within(list).getByText(/msg-1/)).toBeVisible();
   expect(within(list).getByText(/Mentions agent:remy/)).toBeVisible();
-  expect(screen.getByText(/Joined/)).toBeVisible();
+  expect(screen.getAllByText(/Joined/).length).toBeGreaterThan(0);
 });
 
 it('creates a channel without an observed revision', async () => {
@@ -147,7 +205,7 @@ it('archives with the observed revision as an admin action', async () => {
       expect.objectContaining({ expectedRevision: 9007199254740993n }),
     ),
   );
-  expect(await screen.findByText('Archived')).toBeVisible();
+  expect((await screen.findAllByText('Archived')).length).toBeGreaterThan(0);
 });
 
 it('sends text with a stable request id across retries and rejects oversized payloads', async () => {
@@ -223,6 +281,7 @@ it('does not leak posts across team selection changes', async () => {
     release = resolve;
   });
   const client = mockClient({
+    listChannels: vi.fn(async () => []),
     readChannel: vi.fn(async (input) => {
       if (input.teamId === 'team-a') return pending;
       return snapshot({
@@ -256,6 +315,68 @@ it('does not leak posts across team selection changes', async () => {
   });
   expect(screen.queryByText('Team A stale')).toBeNull();
   expect(screen.getByText('Team B only')).toBeVisible();
+});
+
+it('does not leak discovered channels across team selection changes', async () => {
+  let release!: (value: ChannelSummary[]) => void;
+  const pending = new Promise<ChannelSummary[]>((resolve) => {
+    release = resolve;
+  });
+  const client = mockClient({
+    listChannels: vi.fn(async (input) => {
+      if (input.teamId === 'team-a') return pending;
+      return [summary({ channelId: 'team-b-only', revision: 4n })];
+    }),
+    readChannel: vi.fn(async () => snapshot({ posts: [] })),
+  });
+  const queries = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel project={projectId} teamId="team-a" tag="current" onUnauthenticated={vi.fn()} client={client} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('Loading channels…')).toBeVisible();
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel project={projectId} teamId="team-b" tag="current" onUnauthenticated={vi.fn()} client={client} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole('button', { name: 'team-b-only' })).toBeVisible();
+  await act(async () => {
+    release([summary({ channelId: 'team-a-stale', revision: 2n })]);
+  });
+  expect(screen.queryByRole('button', { name: 'team-a-stale' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'team-b-only' })).toBeVisible();
+});
+
+it('clears posts and drafts when selecting another discovered channel', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [summary({ channelId: 'releases' }), summary({ channelId: 'ops' })]),
+    readChannel: vi.fn(async (input) =>
+      snapshot({
+        posts: [
+          {
+            revision: 5n,
+            messageId: `msg-${input.channelId}`,
+            sender: 'agent:quinn',
+            text: `In ${input.channelId}`,
+            mentions: [],
+          },
+        ],
+      }),
+    ),
+  });
+  render(page({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: 'releases' }));
+  expect(await screen.findByText('In releases')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Secret draft' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'ops' }));
+  expect(await screen.findByText('In ops')).toBeVisible();
+  expect(screen.queryByText('In releases')).toBeNull();
+  expect(screen.getByLabelText('Message')).toHaveValue('');
+  expect(screen.getByLabelText('Mentions')).toHaveValue('');
+  expect(screen.getByLabelText('Channel ID')).toHaveValue('ops');
 });
 
 it('clears channel content when a membership command is denied', async () => {
@@ -451,4 +572,25 @@ it('clears authored mentions when switching teams', async () => {
   await screen.findByRole('list', { name: 'Channel posts' });
   expect(screen.getByLabelText('Message')).toHaveValue('');
   expect(screen.getByLabelText('Mentions')).toHaveValue('');
+});
+
+it('hides prior membership and posts when discovery loses access during refresh', async () => {
+  const client = mockClient();
+  await openChannel(client);
+  expect(await screen.findByRole('button', { name: channelId })).toBeVisible();
+  vi.mocked(client.listChannels).mockRejectedValueOnce(new ConnectError('revoked', Code.PermissionDenied));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('list', { name: 'Discovered channels' })).toBeNull();
+  expect(screen.queryByText('Ship the patch')).toBeNull();
+  expect(screen.queryByLabelText('Message')).toBeNull();
+});
+
+it('keeps a named channel readable if only discovery is unavailable', async () => {
+  const client = mockClient();
+  vi.mocked(client.listChannels).mockRejectedValue(new ConnectError('offline', Code.Unavailable));
+  await openChannel(client);
+  expect(await screen.findByRole('alert')).toHaveTextContent('Channel discovery is unavailable');
+  expect(screen.queryByText('No channels discovered for this team yet.')).toBeNull();
+  expect(screen.getByText('Ship the patch')).toBeVisible();
 });

@@ -2,7 +2,7 @@ use async_nats::jetstream;
 use trogon_decider_nats::{
     StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
-use trogon_team::ChannelStreamId;
+use trogon_team::{ChannelScope, ChannelStreamId};
 use trogonai_proto::teams::TenantId;
 
 use super::ChannelStoreError;
@@ -42,7 +42,52 @@ impl ChannelSubjects {
             self.scope.as_prefix()
         ))?)
     }
+
+    /// Team-scoped subject filter for channel histories under one project/team.
+    pub(crate) fn team_filter(&self, project: &str, team: &str) -> String {
+        format!(
+            "{}{}.{}.*.events",
+            self.scope.as_prefix(),
+            hex::encode(project),
+            hex::encode(team)
+        )
+    }
+
+    /// Parses a channel ID from a subject already constrained to `project`/`team`.
+    pub(crate) fn channel_from_subject(
+        &self,
+        subject: &str,
+        project: &str,
+        team: &str,
+    ) -> Result<String, ChannelListSubjectError> {
+        let rest = subject
+            .strip_prefix(self.scope.as_prefix())
+            .ok_or(ChannelListSubjectError)?;
+        let rest = rest.strip_suffix(".events").ok_or(ChannelListSubjectError)?;
+        let mut parts = rest.split('.');
+        let project_hex = parts.next().ok_or(ChannelListSubjectError)?;
+        let team_hex = parts.next().ok_or(ChannelListSubjectError)?;
+        let channel_hex = parts.next().ok_or(ChannelListSubjectError)?;
+        if parts.next().is_some()
+            || project_hex != hex::encode(project)
+            || team_hex != hex::encode(team)
+            || channel_hex.is_empty()
+        {
+            return Err(ChannelListSubjectError);
+        }
+        let bytes = hex::decode(channel_hex).map_err(|_| ChannelListSubjectError)?;
+        let channel = String::from_utf8(bytes).map_err(|_| ChannelListSubjectError)?;
+        if hex::encode(&channel) != channel_hex {
+            return Err(ChannelListSubjectError);
+        }
+        ChannelScope::new(&self.tenant.value, project, team, channel)
+            .map(|scope| scope.channel_id)
+            .map_err(|_| ChannelListSubjectError)
+    }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ChannelListSubjectError;
 
 impl StreamSubjectResolver<ChannelStreamId> for ChannelSubjects {
     type Error = ChannelSubjectError;
