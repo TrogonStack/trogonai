@@ -55,7 +55,7 @@ do not authorize or select a provider.
 snapshot, volume, isolation, lifecycle, and performance axes, plus resource
 ranges, placement, and ingress limits that default when an older peer omits
 them. `ResourceRange` rejects a minimum above its maximum. `CapabilityProfile` is the flattened tenant view derived from it, and
-`ListCapabilitiesRequest` and `ListCapabilitiesResponse` carry those views.
+`ListCapabilitiesRequest` and `ListCapabilitiesResponse` carry those views, plus `offerings`, the merged view per provider.
 `sdk_features` lists the `SdkFeature` values a profile vouches for, in a fixed
 order, leaving out any feature without a backing flag. `WorkerCapabilities`
 serializes as a `u32` bit set and rejects unknown bits. `DormancyCapability`

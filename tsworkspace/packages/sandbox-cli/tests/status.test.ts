@@ -66,6 +66,7 @@ describe('sandbox status', () => {
             isolation_tiers: ['micro_vm'],
             apiKey: fixtureCredential,
             tenant: fixtureTenant,
+            offering: { display_name: 'E2B', actions: { shell: true } },
           },
         ],
         token: fixtureToken,

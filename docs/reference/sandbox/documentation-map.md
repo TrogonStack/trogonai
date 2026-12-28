@@ -98,6 +98,7 @@ The TypeScript client for the sandbox broker is covered separately in [the sandb
 
 | Page | Lists |
 |---|---|
+| [Sandbox offerings](./sandbox-offerings.md) | What `sandbox describe` reports for each provider and how workers are merged |
 | [Native Darwin on macOS](./native-darwin-macos.md) | Capabilities, real-guest acceptance boundaries and remaining qualification |
 | [Provider option matrix](./provider-option-matrix.md) | Where each worker's declared capabilities live, and Docker hardening defaults |
 | [Trogon OCI media types](./media-types.md) | Media types of snapshot artifacts and their layers |

@@ -27,7 +27,9 @@ async fn the_provider_describes_itself() -> TestResult {
     let harness = Harness::new()?;
     let provider = &harness.provider;
     assert_eq!(provider.kind(), ProviderKind::KubeVirt);
-    assert_eq!(provider.profile(), &profile());
+    let mut expected = profile();
+    expected.placement.default_image = Some(provider.config().default_image.clone());
+    assert_eq!(provider.profile(), &expected);
     assert_eq!(provider.worker_id().as_str(), support::worker());
     assert_eq!(provider.config().namespace, harness.cluster.namespace());
     assert_eq!(Arc::strong_count(provider.warm_pool()), 1);

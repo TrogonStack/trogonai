@@ -65,6 +65,7 @@ pub fn spawn_heartbeat_task(
                 live_checkpoint,
             );
             heartbeat.profile.placement.guest = provider.guest();
+            heartbeat.profile.placement.default_image = Some(provider.default_image.clone());
             if provider.dispatch_ledger().is_some() {
                 heartbeat.profile.snapshot.supports_in_place_rollback = CapabilitySupport::Unsupported;
             }
