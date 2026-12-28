@@ -45,6 +45,12 @@ fn project_from(plan: &ManagedReadyPlanIdentity) -> ProjectId {
     }
 }
 
+fn agent_from(plan: &ManagedReadyPlanIdentity) -> AgentId {
+    AgentId {
+        value: plan.agent_revision().agent_id.clone(),
+    }
+}
+
 fn admin() -> TeamCaller {
     TeamCaller::new(
         tenant(),
@@ -113,16 +119,17 @@ async fn membership(js: &jetstream::Context, registry: &AgentRevisionHistoryConf
     TeamService::new(store, policy, directory)
 }
 
-/// Seeds live project placement, admin membership and a checkout Team for `plan`.
+/// Seeds live project placement, admin membership, registry pins and a checkout
+/// Team for `plans`.
 ///
 /// Caller must already create an empty `TEAM_SESSIONS` bucket. This helper never
 /// writes session bindings or assignment inventory.
-pub(super) async fn team_access(js: &jetstream::Context, plan: &ManagedReadyPlanIdentity) -> ManagedTeamAccess {
-    let project = project_from(plan);
-    let agent = AgentId {
-        value: plan.agent_revision().agent_id.clone(),
-    };
-
+async fn seed_team_roster(
+    js: &jetstream::Context,
+    plans: &[&ManagedReadyPlanIdentity],
+) -> (AgentRevisionHistoryConfig, ProjectId) {
+    assert!(!plans.is_empty());
+    let project = project_from(plans[0]);
     let registry = AgentRevisionHistoryConfig::new("TEAM_AGENT_REGISTRY", "fixture.team.registry", 1).unwrap();
     provision_agent_revision_history_stream(js, &registry).await.unwrap();
 
@@ -139,13 +146,6 @@ pub(super) async fn team_access(js: &jetstream::Context, plan: &ManagedReadyPlan
         )
         .await
         .unwrap();
-    hierarchy
-        .put(
-            format!("agents.{}.{}", hex::encode(tenant().value), hex::encode(&agent.value)),
-            project.value.clone().into(),
-        )
-        .await
-        .unwrap();
     roles
         .put(
             membership_key_for(&project.value, ADMIN),
@@ -154,7 +154,18 @@ pub(super) async fn team_access(js: &jetstream::Context, plan: &ManagedReadyPlan
         .await
         .unwrap();
 
-    provision_agent(js, &registry, plan, plan.configuration_digest()).await;
+    for plan in plans {
+        assert_eq!(plan.project_id().value, project.value);
+        let agent = agent_from(plan);
+        hierarchy
+            .put(
+                format!("agents.{}.{}", hex::encode(tenant().value), hex::encode(&agent.value)),
+                project.value.clone().into(),
+            )
+            .await
+            .unwrap();
+        provision_agent(js, &registry, plan, plan.configuration_digest()).await;
+    }
 
     let service = membership(js, &registry, project.clone()).await;
     let admin = admin();
@@ -168,22 +179,51 @@ pub(super) async fn team_access(js: &jetstream::Context, plan: &ManagedReadyPlan
         )
         .await
         .unwrap();
-    service
-        .add_member(
-            &admin,
-            AddMemberRequest {
-                project_id: MessageField::some(project.clone()),
-                team_id: MessageField::some(team()),
-                agent_id: MessageField::some(agent),
-                expected_revision: Some(1),
-            },
-        )
-        .await
-        .unwrap();
+    for (revision, plan) in (1_u64..).zip(plans) {
+        service
+            .add_member(
+                &admin,
+                AddMemberRequest {
+                    project_id: MessageField::some(project.clone()),
+                    team_id: MessageField::some(team()),
+                    agent_id: MessageField::some(agent_from(plan)),
+                    expected_revision: Some(revision),
+                },
+            )
+            .await
+            .unwrap();
+    }
 
+    (registry, project)
+}
+
+/// Seeds live project placement, admin membership and a checkout Team for `plan`.
+///
+/// Caller must already create an empty `TEAM_SESSIONS` bucket. This helper never
+/// writes session bindings or assignment inventory.
+pub(super) async fn team_access(js: &jetstream::Context, plan: &ManagedReadyPlanIdentity) -> ManagedTeamAccess {
+    let (registry, project) = seed_team_roster(js, &[plan]).await;
     ManagedTeamAccess::open(js.clone(), tenant(), project, registry, capacity())
         .await
         .unwrap()
+}
+
+/// Seeds one checkout Team for two distinct Agents on the same Project.
+///
+/// Uses the same tenant (`demo`) and Team (`checkout`) as `fixture_runtime`.
+/// Always enables strict Session assignment admission. Never writes session
+/// bindings or assignment inventory.
+pub(super) async fn paired_team_access(
+    js: &jetstream::Context,
+    first: &ManagedReadyPlanIdentity,
+    second: &ManagedReadyPlanIdentity,
+) -> ManagedTeamAccess {
+    assert_ne!(first.agent_revision().agent_id, second.agent_revision().agent_id);
+    let (registry, project) = seed_team_roster(js, &[first, second]).await;
+    ManagedTeamAccess::open(js.clone(), tenant(), project, registry, capacity())
+        .await
+        .unwrap()
+        .with_required_session_assignments()
 }
 
 /// The same Agent and revision in a registry with different configuration.

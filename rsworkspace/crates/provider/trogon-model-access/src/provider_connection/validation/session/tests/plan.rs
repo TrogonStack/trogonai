@@ -4,6 +4,7 @@ use buffa::{Message, MessageName};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
+use trogon_nats::NatsToken;
 use trogon_session_plan::{
     DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
     ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease,
@@ -74,7 +75,20 @@ pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDrive
 
 pub(super) fn managed(
     project: &str,
+    route: plan::ResolvedModelRoute,
+) -> (
+    ManagedPlanAdmission<Owners>,
+    wire::CreateSession,
+    plan::SessionExecutionPlan,
+) {
+    managed_named(project, route, "session", "agent")
+}
+
+pub(super) fn managed_named(
+    project: &str,
     mut route: plan::ResolvedModelRoute,
+    session_id: &str,
+    agent_id: &str,
 ) -> (
     ManagedPlanAdmission<Owners>,
     wire::CreateSession,
@@ -110,13 +124,13 @@ pub(super) fn managed(
         configuration_digest: digest(&original).into(),
     };
     let revision = agent::AgentRevisionRef {
-        agent_id: "agent".into(),
+        agent_id: agent_id.into(),
         revision_number: 1,
         configuration: configuration.clone().into(),
     };
     let contract_ref = RegisteredPlanDecoder::managed_primary_contract();
     let plan: plan::SessionExecutionPlan = serde_json::from_value(json!({
-        "contractVersion":1, "contract":contract_ref, "sessionId":"session", "projectId":{"value":project},
+        "contractVersion":1, "contract":contract_ref, "sessionId":session_id, "projectId":{"value":project},
         "agentRevision":revision, "effectiveConfiguration":configuration, "implementation":implementation,
         "runtimeSettings":settings, "effectiveRuntimeConfiguration":settings,
         "variables":{"values":{}}, "modelAccess":{"managed":{"primary":{"selection":selection,"route":route}}},
@@ -129,7 +143,7 @@ pub(super) fn managed(
     .unwrap();
     let plan_bytes = plan.encode_to_vec();
     let command = wire::CreateSession {
-        session_id: "session".into(),
+        session_id: session_id.into(),
         checkout_ref: plan.working_directory.checkout.clone(),
         execution_plan: wire::StoredSessionExecutionPlan {
             plan_digest: wire::Digest {
@@ -144,6 +158,7 @@ pub(super) fn managed(
     };
     let owners = Owners {
         project: project.into(),
+        key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
         revision,
         original,
         implementation,
@@ -162,6 +177,7 @@ pub(super) fn managed(
 #[derive(Clone)]
 pub(super) struct Owners {
     project: String,
+    key: SessionKey,
     revision: agent::AgentRevisionRef,
     original: Vec<u8>,
     implementation: agent::AgentImplementation,
@@ -175,7 +191,7 @@ impl PlanOwners for Owners {
     type PlanLease = Self;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
-        if caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() || key != &super::session_key() {
+        if caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() || key != &self.key {
             return Err(PlanError::SourceUnavailable);
         }
         self.require_live()?;

@@ -30,6 +30,7 @@ use super::{TenantAccount, plan::Owners};
 pub(super) type Store = JetStreamStore<SessionSubjectResolver>;
 pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
 pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
+const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
 pub(super) struct History {
     pub(super) runtime: Arc<SessionRuntime<Store, ManagedPlanAdmission<Owners>, Codec>>,
@@ -53,8 +54,9 @@ impl History {
         let key = SessionKey::new(namespace.clone(), &command.session_id).unwrap();
         let caller = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
         let name = SESSION_STREAM;
+        // One account-level history stream and snapshot bucket serve every Session in the fixture.
         let stream = js
-            .create_stream(jetstream::stream::Config {
+            .get_or_create_stream(jetstream::stream::Config {
                 name: name.into(),
                 subjects: vec![format!("{namespace}.session.sessions.>")],
                 allow_atomic_publish: true,
@@ -71,13 +73,16 @@ impl History {
             })
             .await
             .unwrap();
-        let snapshots = js
-            .create_key_value(jetstream::kv::Config {
-                bucket: "PROVIDER_SESSION_SNAPSHOTS".into(),
-                ..Default::default()
-            })
-            .await
-            .unwrap();
+        let snapshots = match js.get_key_value(SESSION_SNAPSHOTS).await {
+            Ok(store) => store,
+            Err(_) => js
+                .create_key_value(jetstream::kv::Config {
+                    bucket: SESSION_SNAPSHOTS.into(),
+                    ..Default::default()
+                })
+                .await
+                .unwrap(),
+        };
         let resolver = SessionSubjectResolver::new(SessionStreamProfile::new(name, namespace, 1).unwrap());
         let store = Arc::new(JetStreamStore::builder(js.clone(), stream, snapshots).with_subject_resolver(resolver));
         let codec = Arc::new(sealed_codec(tenant, name));

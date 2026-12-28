@@ -5,6 +5,7 @@ mod native;
 mod personal_tests;
 mod ready_owner;
 pub(super) use ready_owner::ReadyOwner;
+mod ready_pair;
 mod team_membership;
 mod team_publication;
 
@@ -43,17 +44,31 @@ impl ManagedSession {
         provider: ProviderConnectionHistory,
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
+        Self::start_named(js, tenant, project, route, provider, ("session", "agent"), guest).await
+    }
+
+    pub(super) async fn start_named(
+        js: &Context,
+        tenant: &TenantAccount,
+        project: &str,
+        route: ResolvedModelRoute,
+        provider: ProviderConnectionHistory,
+        (session_id, agent_id): (&str, &str),
+        guest: Option<Arc<ManagedComponent>>,
+    ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
-        let (admission, command, plan) = plan::managed(project, route);
+        let (admission, command, plan) = plan::managed_named(project, route, session_id, agent_id);
         let mut history = History::create(js, tenant, admission, &command).await;
         let started = history.start().await;
         let namespace = history.key.namespace().clone();
-        js.create_object_store(Config {
-            bucket: "READY".into(),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+        if js.get_object_store("READY").await.is_err() {
+            js.create_object_store(Config {
+                bucket: "READY".into(),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
         let bucket = || ClaimBucket::new("READY").unwrap();
         let writer = || JetStreamReadyEvidencePublisher::bind(js, bucket(), tenant.clone(), namespace.clone());
         let reader = JetStreamReadyEvidenceReader::bind(js, bucket(), tenant.clone(), namespace.clone())
