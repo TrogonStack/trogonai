@@ -407,21 +407,50 @@ async fn serve_propagates_connection_errors() {
     ));
 }
 
-#[tokio::test]
-async fn source_supervisor_tolerates_one_failed_source_when_another_stops_cleanly() {
-    let mut tasks = JoinSet::new();
-    tasks.spawn(async { ("healthy", Ok(())) });
-    tasks.spawn(async { ("failed", Err(anyhow::anyhow!("source refused startup"))) });
-    wait_for_sources(tasks).await.unwrap();
+async fn supervisor_failure(tasks: JoinSet<SourceResult>) -> String {
+    let error = tokio::time::timeout(Duration::from_secs(5), wait_for_sources(tasks))
+        .await
+        .expect("a failed source must end the process while other sources still run")
+        .unwrap_err();
+    format!("{error:#}")
 }
 
 #[tokio::test]
-async fn source_supervisor_reports_errors_and_panics_when_all_sources_fail() {
+async fn source_supervisor_ends_the_process_when_one_source_fails() {
     let mut tasks = JoinSet::new();
-    tasks.spawn(async { ("failed", Err(anyhow::anyhow!("source refused startup"))) });
+    tasks.spawn(std::future::pending());
+    tasks.spawn(async { ("discord-gateway", Err(anyhow::anyhow!("shard ended"))) });
+    assert_eq!(
+        supervisor_failure(tasks).await,
+        "source discord-gateway failed: shard ended"
+    );
+}
+
+#[tokio::test]
+async fn source_supervisor_ends_the_process_when_one_source_panics() {
+    let mut tasks = JoinSet::new();
+    tasks.spawn(std::future::pending());
     tasks.spawn(async { panic!("source task crashed") });
-    let error = wait_for_sources(tasks).await.unwrap_err();
-    assert_eq!(error.to_string(), "all 2 task(s) failed");
+    assert!(supervisor_failure(tasks).await.starts_with("source panicked: "));
+}
+
+#[tokio::test]
+async fn source_supervisor_keeps_running_after_a_source_stops_cleanly() {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async { ("finished", Ok(())) });
+    tasks.spawn(async {
+        stopped.await.unwrap();
+        ("http", Ok(()))
+    });
+    let mut supervisor = std::pin::pin!(wait_for_sources(tasks));
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut supervisor)
+            .await
+            .is_err()
+    );
+    stop.send(()).unwrap();
+    supervisor.await.unwrap();
 }
 
 #[tokio::test]

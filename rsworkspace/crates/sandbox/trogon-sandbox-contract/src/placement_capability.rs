@@ -24,6 +24,11 @@ pub struct PlacementCapability {
     /// The single configured template this worker accepts, in the provider's own naming.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template: Option<String>,
+    /// The image the worker is configured with when it also accepts other images or snapshots.
+    /// It is informational and must never affect routing: a worker limited to one image says so
+    /// with `template`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_image: Option<String>,
     /// The kinds of registry image this worker boots. Empty means not stated, so the broker
     /// treats the worker as able to boot any kind.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

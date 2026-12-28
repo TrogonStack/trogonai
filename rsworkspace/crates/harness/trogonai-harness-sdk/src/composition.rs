@@ -25,8 +25,8 @@ use trogonai_harness_types::ModeId;
 
 use crate::canonical::SelectedStore;
 use crate::observations::Observations;
-use crate::store::VolatileStore;
 use crate::{Error, Session, SessionId, SessionReopenError, StopReason, System};
+use trogonai_harness_acp::wasm_sessions::VolatileStore;
 
 pub(crate) async fn open(system: &System) -> Result<Session, Error> {
     compose(system, None).await

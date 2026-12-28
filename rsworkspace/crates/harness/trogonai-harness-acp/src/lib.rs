@@ -32,6 +32,7 @@ mod fixture;
 pub mod fork_registry;
 pub mod history_turn_committer;
 pub mod hooks;
+pub mod hosted;
 pub mod jsonrpc;
 pub mod kernel_checkpoint;
 #[cfg(test)]

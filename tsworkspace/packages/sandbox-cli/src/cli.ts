@@ -4,6 +4,7 @@ import { Command } from 'commander';
 import { registerConfigCommand, registerLoginCommand, registerLogoutCommand } from './commands/auth.js';
 import { registerConnectCommand } from './commands/connect.js';
 import { registerCopyCommand } from './commands/copy.js';
+import { registerDescribeCommand } from './commands/describe.js';
 import { registerDrivesCommand } from './commands/drives.js';
 import { registerExecCommand, registerKillCommand, registerLogsCommand, registerRunCommand } from './commands/exec.js';
 import { registerFsCommand } from './commands/fs.js';
@@ -74,6 +75,7 @@ export async function runCli(argv: string[]): Promise<number> {
   registerCreateCommand(program);
   registerListCommand(program);
   registerStatusCommand(program);
+  registerDescribeCommand(program);
   registerForkCommand(program);
   registerStopCommand(program);
   registerLifecycleCommands(program);

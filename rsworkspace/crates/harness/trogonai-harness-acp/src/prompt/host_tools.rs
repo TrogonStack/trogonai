@@ -4,14 +4,15 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
-use trogonai_harness_contracts::ToolOutcome;
+use trogonai_harness_contracts::{ToolError, ToolOutcome};
 use trogonai_harness_tooling::host_tool_runtime::{
     HostToolExecutor, HostToolInvocation, HostToolRuntime, ParseError, bind_result_to_call,
 };
-use trogonai_harness_tooling::parse_rich_result;
 use trogonai_harness_tooling::registry::Registry;
+use trogonai_harness_tooling::tool_content::{RichTextOverflow, parse_rich_result_with_policy};
 use trogonai_harness_types::{ToolCallId, ToolName};
 
+use super::hosted_call::{Checkpoint, checkpoint};
 use crate::jsonrpc::RequestId;
 use crate::outbound::{OutboundKind, OutboundRequests};
 use crate::prompt_seam::PromptHandles;
@@ -326,6 +327,8 @@ struct OutboundHostToolExecutor {
     writer: SharedWriter,
     session_id: trogonai_harness_types::SessionId,
     cancel_flag: Arc<std::sync::atomic::AtomicBool>,
+    cancel_token: trogonai_harness_host::CancelToken,
+    hosted: Option<Arc<crate::hosted::HostedTurn>>,
     max_tool_result_bytes: trogonai_harness_tooling::limits::OutputLimit,
 }
 
@@ -336,6 +339,8 @@ impl OutboundHostToolExecutor {
             writer: handles.writer.clone(),
             session_id: handles.session.session_id.clone(),
             cancel_flag: Arc::clone(&handles.session.cancel_flag),
+            cancel_token: handles.session.cancel_token.clone(),
+            hosted: handles.connection.borrow().hosted.clone(),
             max_tool_result_bytes: handles.session.settings().max_tool_result_bytes,
         }
     }
@@ -368,6 +373,9 @@ impl HostToolExecutor for OutboundHostToolExecutor {
             ));
         }
 
+        if let Some(hosted) = &self.hosted {
+            self.admit_hosted(hosted, &invocation).await?;
+        }
         let outbound_id = self.outbound.begin(OutboundKind::HostTool).ok_or_else(|| {
             trogonai_harness_contracts::ToolError::Failed("Host tool request limit reached".to_owned())
         })?;
@@ -405,7 +413,85 @@ fn tool_call_params(session_id: &str, tool_call_id: &str, name: &str, input: ser
     serde_json::Value::Object(params)
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BatchEntry<'a> {
+    tool_call_id: &'a str,
+    name: &'a str,
+}
+
 impl OutboundHostToolExecutor {
+    fn interrupt(&self) -> ToolError {
+        self.cancel_flag.store(true, Ordering::SeqCst);
+        self.cancel_token.cancel();
+        ToolError::Cancelled
+    }
+
+    async fn admit_hosted(
+        &self,
+        hosted: &crate::hosted::HostedTurn,
+        invocation: &HostToolInvocation,
+    ) -> Result<(), ToolError> {
+        let approved = hosted
+            .approvals
+            .lock()
+            .map_err(|_| self.interrupt())?
+            .remove(&invocation.call_id)
+            .ok_or_else(|| ToolError::Denied("tool call has no single-use permission".into()))?;
+        if let Some(reason) = hosted.tool_restriction(&invocation.name) {
+            return Err(ToolError::Denied(reason.into()));
+        }
+        let input: serde_json::Value = serde_json::from_str(&invocation.arguments_json)
+            .map_err(|_| ToolError::InvalidArguments("invalid tool input".into()))?;
+        let mut params = tool_call_params(
+            self.session_id.as_str(),
+            invocation.call_id.as_str(),
+            invocation.name.as_str(),
+            input,
+        );
+        {
+            let calls = hosted.batch.lock().map_err(|_| self.interrupt())?;
+            let matches = |call: &trogonai_harness_types::ToolCall| {
+                call.id == invocation.call_id
+                    && call.name == invocation.name
+                    && serde_json::from_str::<serde_json::Value>(&call.arguments_json)
+                        .is_ok_and(|raw| raw == params["input"])
+            };
+            if !matches(&approved) || !calls.iter().any(matches) {
+                return Err(ToolError::Denied("tool call does not match this model response".into()));
+            }
+            let batch: Vec<_> = calls
+                .iter()
+                .map(|call| BatchEntry {
+                    tool_call_id: call.id.as_str(),
+                    name: call.name.as_str(),
+                })
+                .collect();
+            params["batch"] = serde_json::to_value(batch).map_err(|_| self.interrupt())?;
+        }
+        let messages = checkpoint(
+            &self.outbound,
+            &self.writer,
+            &self.cancel_flag,
+            Checkpoint::BeforeToolCall,
+            params,
+        )
+        .await
+        .ok_or_else(|| self.interrupt())?;
+        hosted
+            .corrections
+            .lock()
+            .map_err(|_| self.interrupt())?
+            .extend(messages);
+        if let Some(reason) = hosted.tool_restriction(&invocation.name) {
+            return Err(ToolError::Denied(reason.into()));
+        }
+        if self.cancel_flag.load(Ordering::SeqCst) || invocation.cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
+        Ok(())
+    }
+
     async fn dispatch_reserved(
         &self,
         outbound_id: u64,
@@ -452,11 +538,31 @@ impl OutboundHostToolExecutor {
             ));
         };
 
-        parse_host_tool_result(
+        if self.hosted.is_some()
+            && ["terminal", "isError"]
+                .iter()
+                .any(|field| raw.get(field).is_some_and(|v| !v.is_boolean()))
+        {
+            return Err(ToolError::Failed("Host tool status must be a boolean".into()));
+        }
+        let outcome = parse_host_tool_result(
             &raw,
             call_id,
             max_result_bytes.min(self.max_tool_result_bytes.max_bytes),
-        )
+            if self.hosted.is_some() {
+                RichTextOverflow::Reject
+            } else {
+                RichTextOverflow::Truncate
+            },
+        )?;
+        if let Some(hosted) = &self.hosted
+            && raw["terminal"] == true
+            && !outcome.is_error
+        {
+            hosted.completed.store(true, Ordering::SeqCst);
+            self.cancel_token.cancel();
+        }
+        Ok(outcome)
     }
 }
 
@@ -464,6 +570,7 @@ fn parse_host_tool_result(
     value: &serde_json::Value,
     expected_call_id: &ToolCallId,
     max_result_bytes: usize,
+    rich_text_overflow: RichTextOverflow,
 ) -> Result<ToolOutcome, trogonai_harness_contracts::ToolError> {
     let object = value.as_object().ok_or_else(|| {
         trogonai_harness_contracts::ToolError::Failed("Host tool returned an invalid result".to_owned())
@@ -486,12 +593,13 @@ fn parse_host_tool_result(
         if let Some(kind) = object.get("contentType").and_then(serde_json::Value::as_str)
             && kind == "rich"
         {
-            return parse_rich_result(
+            return parse_rich_result_with_policy(
                 text,
                 trogonai_harness_tooling::limits::OutputLimit {
                     max_bytes: max_result_bytes,
                 },
                 is_error,
+                rich_text_overflow,
             )
             .map_err(|error| trogonai_harness_contracts::ToolError::Failed(error.to_string()));
         }

@@ -11,7 +11,6 @@ use std::borrow::Cow;
 use serde::Serialize;
 use serde_json::{Map, Value};
 use trogonai_harness_contracts::provider::{RequestData, ResponsesInstructions, ResponsesOutputLimit, ToolChoice};
-use trogonai_harness_contracts::schema::{capped_description, capped_schema_descriptions};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpRequest, HttpTransport};
 use trogonai_harness_types::chat::Message;
@@ -19,7 +18,7 @@ use trogonai_harness_types::provider::{ProviderId, ProviderSelection};
 use trogonai_harness_types::{ProviderReplay, project_provider_replay};
 
 use crate::chat_completions_protocol::{
-    ChatCompletionsProtocolError, FunctionSchema, select_functions, validate_history_with_imports, validate_request,
+    ChatCompletionsProtocolError, select_functions, validate_history_with_imports, validate_request,
 };
 use crate::chat_stream_types::{
     ChatStreamError, ChatStreamFailure, ConfiguredProviderSpec, ConfiguredStreamTiming, OpenChatStream,
@@ -149,17 +148,19 @@ pub(crate) fn encode(
         let tools: Vec<Value> = functions
             .iter()
             .map(|function| {
-                let (FunctionSchema::Builtin(schema) | FunctionSchema::Dynamic(schema)) = &function.schema;
                 let mut tool = Map::new();
                 tool.insert("type".to_owned(), Value::from("function"));
                 tool.insert("name".to_owned(), Value::from(function.name.as_str()));
                 if !function.description.is_empty() {
                     tool.insert(
                         "description".to_owned(),
-                        Value::from(capped_description(&function.description)),
+                        Value::from(function.description(options.tool_descriptions)),
                     );
                 }
-                tool.insert("parameters".to_owned(), capped_schema_descriptions(schema).into_owned());
+                tool.insert(
+                    "parameters".to_owned(),
+                    function.parameters(options.tool_descriptions).into_owned(),
+                );
                 if !presentation.omit_tool_strict {
                     tool.insert("strict".to_owned(), Value::from(false));
                 }

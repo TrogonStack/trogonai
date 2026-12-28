@@ -53,7 +53,7 @@ Treat NATS permissions as the isolation boundary between tenants. Give each tena
 | `sandbox.native_snapshot.delete` | publish | broker | Retire a tenant-owned provider-native snapshot. |
 | `sandbox.snapshot.tag.set`, `tag.delete`, `tag.history` | publish | broker | Named snapshot tags. |
 | `sandbox.named.delete` | publish | broker | Delete a sandbox by name when no lease holds it. |
-| `sandbox.capability.list` | publish | broker | List provider capability profiles. |
+| `sandbox.capability.list` | publish | broker | List provider capability profiles and [offerings](./sandbox-offerings.md). |
 | `sandbox.operation.capabilities` | publish | broker | Check whether the broker supports create and restore cancellation before dispatch. Tenant scoped. |
 | `sandbox.operation.cancel` | publish | broker | Record create and restore cancellation intent; optionally request compensation of a verified newly-owned allocation. Tenant scoped. |
 | `sandbox.operation.get` | publish | broker | Read a stored lifecycle outcome and optional compensation state by operation id. Tenant scoped. |
@@ -68,6 +68,30 @@ The entity verbs depend on the broker flag `SANDBOX_ENTITY_MODE` (or `--entity-m
 A caller sees only its own tenant's entities; an id owned by another tenant answers `not_found`.
 
 Grant only the verbs the client uses. A read-only dashboard client needs the list, usage, `released` and `evidence` rows, not the command or file rows.
+
+## A client that only runs a command
+
+A client that reads offerings, checks its key, creates a lease, looks it up by name, runs attached commands and deletes it needs only:
+
+```text
+permissions: {
+  publish: {
+    allow: [
+      "sandbox.capability.list",
+      "sandbox.operation.capabilities",
+      "sandbox.lease.request",
+      "sandbox.lease.get_by_name",
+      "sandbox.lease.run_command.*",
+      "sandbox.lease.delete.*"
+    ]
+  }
+  subscribe: { allow: ["_INBOX.tenant_a.>"] }
+}
+```
+
+An attached command answers on the request's inbox, so this needs no evidence or release subscription.
+
+`sandbox.capability.list` is not authorized, so a reply to it says nothing about the API key. `sandbox.operation.capabilities` with `{"tenant": ...}` is: a refused key answers `{"outcome": "denied", "kind": "unauthorized"}`.
 
 ## Operation ids
 

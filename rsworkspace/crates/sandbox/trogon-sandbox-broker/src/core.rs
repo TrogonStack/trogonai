@@ -21,16 +21,16 @@ use trogon_sandbox_contract::{
     ListProcessesRequest, ListProcessesResponse, ModifyGroupMembershipRequest, ModifyGroupMembershipResponse,
     NativeHandleRequest, NativeHandleResponse, NetworkPolicyUpdateRequest, NetworkPolicyUpdateResponse, OciArtifactRef,
     OperationId, PauseLeaseRequest, PauseLeaseResponse, PollCommandRequest, PollCommandResponse, ProviderKind,
-    PurgeNamedRequest, PurgeNamedResponse, ReadFileRequest, ReadFileResponse, ReadLogsRequest, ReadLogsResponse,
-    ReapFailure, ReapLeasesRequest, ReapLeasesResponse, ResourceGauges, ResourceUsageRequest, ResourceUsageResponse,
-    RestartCommandRequest, RestartCommandResponse, ResumeLeaseRequest, ResumeLeaseResponse, RunCommandRequest,
-    RunCommandResponse, SandboxFreezeRequest, SandboxFreezeResponse, SandboxImage, SandboxTags, ServiceAccountId,
-    SetSnapshotTagRequest, SetSnapshotTagResponse, SnapshotDeleteRequest, SnapshotDeleteResponse, SnapshotDeleted,
-    SnapshotGetRequest, SnapshotGetResponse, SnapshotKvRecord, SnapshotLeaseRequest, SnapshotLeaseResponse,
-    SnapshotListRow, SnapshotPushTarget, SnapshotTag, SnapshotTagAuditEntry, SnapshotTagAuditEvent,
-    SnapshotTagHistoryRequest, SnapshotTagHistoryResponse, SnapshotTagRecord, SnapshotTreeNode, SnapshotTreeRequest,
-    SnapshotTreeResponse, SshAccessRequest, SshAccessResponse, StdinMode, StopCommandRequest, StopCommandResponse,
-    StopLeaseRequest, StopLeaseResponse, TagLimits, TenantId, TenantUsage, UpdateLeaseTagsRequest,
+    ProviderOfferingEntry, PurgeNamedRequest, PurgeNamedResponse, ReadFileRequest, ReadFileResponse, ReadLogsRequest,
+    ReadLogsResponse, ReapFailure, ReapLeasesRequest, ReapLeasesResponse, ResourceGauges, ResourceUsageRequest,
+    ResourceUsageResponse, RestartCommandRequest, RestartCommandResponse, ResumeLeaseRequest, ResumeLeaseResponse,
+    RunCommandRequest, RunCommandResponse, SandboxFreezeRequest, SandboxFreezeResponse, SandboxImage, SandboxTags,
+    ServiceAccountId, SetSnapshotTagRequest, SetSnapshotTagResponse, SnapshotDeleteRequest, SnapshotDeleteResponse,
+    SnapshotDeleted, SnapshotGetRequest, SnapshotGetResponse, SnapshotKvRecord, SnapshotLeaseRequest,
+    SnapshotLeaseResponse, SnapshotListRow, SnapshotPushTarget, SnapshotTag, SnapshotTagAuditEntry,
+    SnapshotTagAuditEvent, SnapshotTagHistoryRequest, SnapshotTagHistoryResponse, SnapshotTagRecord, SnapshotTreeNode,
+    SnapshotTreeRequest, SnapshotTreeResponse, SshAccessRequest, SshAccessResponse, StdinMode, StopCommandRequest,
+    StopCommandResponse, StopLeaseRequest, StopLeaseResponse, TagLimits, TenantId, TenantUsage, UpdateLeaseTagsRequest,
     UpdateLeaseTagsResponse, WaitReadyRequest, WaitReadyResponse, WaitSandboxReadyRequest, WaitSandboxReadyResponse,
     WriteFilesRequest, WriteFilesResponse, WriteStdinRequest, WriteStdinResponse,
 };
@@ -560,7 +560,9 @@ impl BrokerCore {
             .filter(|p| req.provider.is_none_or(|want| p.provider == want))
             .map(CapabilityProfile::from)
             .collect();
-        ListCapabilitiesResponse { profiles }
+        let mut offerings = ProviderOfferingEntry::from_live_workers(&self.worker_registry.live_workers().await);
+        offerings.retain(|entry| req.provider.is_none_or(|want| entry.provider == want));
+        ListCapabilitiesResponse { profiles, offerings }
     }
 
     /// Fetches a lease the tenant owns. A lease owned by another tenant reads

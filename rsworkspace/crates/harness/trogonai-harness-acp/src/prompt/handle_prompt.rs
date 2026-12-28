@@ -5,12 +5,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
-use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
+use trogonai_harness_agent::attempt_loop::{AttemptLoopError, TurnCredential, TurnProviders};
 use trogonai_harness_agent::context_contract::InitialContextInput;
 use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosingError};
-use trogonai_harness_agent::gateway_step::TurnAccounting;
+use trogonai_harness_agent::gateway_step::{TurnAccounting, UnusableAnswer};
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
 use trogonai_harness_agent::parallel_execution::{InnerToolUsageSink, ToolRunError};
@@ -25,7 +26,9 @@ use trogonai_harness_agent::subagent_adapter::Describer;
 use trogonai_harness_agent::tool_batch::OutputPreparation;
 use trogonai_harness_agent::tool_contracts::{ToolExecutionRequest, ToolExecutionResult};
 use trogonai_harness_agent::tool_presentation::{LifecycleDeliveryFailedError, ToolLifecycleSink};
-use trogonai_harness_agent::turn_execution::{ParentTurnContext, TurnRun, TurnRunSeams, run_prompt};
+use trogonai_harness_agent::turn_execution::{
+    ParentTurnContext, TurnExecutionError, TurnRun, TurnRunSeams, run_prompt,
+};
 use trogonai_harness_contracts::permission::SessionGrant;
 use trogonai_harness_contracts::provider::StreamProvider;
 use trogonai_harness_gateway::capabilities::{Cancelled, Capabilities, CapabilityResolver};
@@ -659,11 +662,10 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
         disposition: Option<Disposition>,
     ) -> Result<(), TurnClosingError> {
         if outcome == TurnPresentationOutcome::Failed && !self.error_reported.replace(true) {
-            self.turn
-                .borrow()
-                .observe(trogonai_harness_output::session_event::SessionEvent::Error {
-                    message: "The turn could not complete. Retry the request or select another model.".into(),
-                });
+            let context = self.turn.borrow();
+            context.observe(trogonai_harness_output::session_event::SessionEvent::Error {
+                message: context.failure_message().into(),
+            });
         }
         self.turn.borrow_mut().finalize_turn(turn, outcome, disposition);
         Ok(())
@@ -774,7 +776,8 @@ impl AcpPromptHandler {
         if let Err(error) = handles.session.journal.worker_check() {
             return Ok(internal_error(error.to_string()));
         }
-        if crate::prompt::context_compaction::is_compaction_prompt(request.params.as_ref()) {
+        let hosted = handles.connection.borrow().hosted.clone();
+        if hosted.is_none() && crate::prompt::context_compaction::is_compaction_prompt(request.params.as_ref()) {
             // `/compact` is a message too: version 2 accepts it before the
             // compaction it asks for runs. It shows the model no images.
             if let Err(error) = handles.lifecycle.accept(&handles, request.id.as_ref(), "/compact") {
@@ -1427,12 +1430,24 @@ impl AcpPromptHandler {
         if let Some(hook) = handles.session.model_call_hook.borrow().clone() {
             model_call_hook = Some(hook);
         }
+        if let Some(turn) = &hosted {
+            model_call_hook = Some(Arc::new(super::hosted_call::HostedCall::new(
+                &handles,
+                turn.history.clone(),
+                turn.batch.clone(),
+                turn.corrections.clone(),
+            )));
+        }
         // Only a hook can send a conversation the turns would not lay out, and
         // only a writable log has a place to keep it, so a session without
         // both reads and writes nothing here.
-        let adopted_transcripts = (model_call_hook.is_some() && handles.session.log.is_writable()).then(|| {
-            crate::adopted_transcripts::SessionTranscripts::new(handles.session.log.clone(), Rc::clone(&handles.host))
-        });
+        let adopted_transcripts = (hosted.is_none() && model_call_hook.is_some() && handles.session.log.is_writable())
+            .then(|| {
+                crate::adopted_transcripts::SessionTranscripts::new(
+                    handles.session.log.clone(),
+                    Rc::clone(&handles.host),
+                )
+            });
         let seams = TurnRunSeams {
             capabilities: &shared,
             surface: &shared,
@@ -1554,14 +1569,49 @@ impl AcpPromptHandler {
         handles.subagent_provider.clear_turn();
         complete_acp_title_task(&handles.session).await;
 
+        if let Some(hosted) = &hosted {
+            if hosted.completed.load(Ordering::SeqCst) {
+                return Ok(TerminalOutcome::ended(
+                    StopReason::EndTurn,
+                    *handles.session.kernel_turn_usage.borrow(),
+                ));
+            }
+            if handles.session.cancel_flag.load(Ordering::SeqCst) {
+                return Ok(TerminalOutcome::StopReason(StopReason::Cancelled));
+            }
+            if let Some(failure) = hosted.requests.failure() {
+                return Ok(TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(
+                    failure,
+                )));
+            }
+            if matches!(
+                &prompt_result,
+                Err(TurnExecutionError::Attempting(
+                    AttemptLoopError::ContextCapacityExceeded
+                ))
+            ) {
+                return Ok(TerminalOutcome::RpcError(crate::jsonrpc::RpcError::provider_failure(
+                    crate::jsonrpc::ProviderFailure::ContextCapacityExceeded,
+                )));
+            }
+        }
         if let Err(error) = prompt_result {
             // The failed turn's request carries a turn history does not.
             handles.session.last_turn_request.clear();
-            return Ok(internal_error(error.to_string()));
+            return Ok(match error {
+                TurnExecutionError::Attempting(AttemptLoopError::ProviderFailed(_))
+                | TurnExecutionError::Unusable(UnusableAnswer::ProviderFailed { .. } | UnusableAnswer::Interrupted) => {
+                    turn.borrow().ending()
+                }
+                TurnExecutionError::Opening(_) => TerminalOutcome::StopReason(StopReason::Cancelled),
+                _ => internal_error(error.to_string()),
+            });
         }
         let ending = turn.borrow().ending();
 
-        if let Err(error) = send_active_session_info_update_for_handles(&handles).await {
+        if hosted.is_none()
+            && let Err(error) = send_active_session_info_update_for_handles(&handles).await
+        {
             trace_log!(
                 handles.host.tracer,
                 "acp",
@@ -1576,10 +1626,12 @@ impl AcpPromptHandler {
             );
         }
 
-        parsed.borrow_mut().retain_image_snapshots();
-        // A summary replaces the prefix the keep-alive would re-send.
-        super::history_summary::summarize_if_due(&handles, &ending).await;
-        super::cache_keepalive::maybe_start(&handles);
+        if hosted.is_none() {
+            parsed.borrow_mut().retain_image_snapshots();
+            // A summary replaces the prefix the keep-alive would re-send.
+            super::history_summary::summarize_if_due(&handles, &ending).await;
+            super::cache_keepalive::maybe_start(&handles);
+        }
 
         Ok(ending)
     }

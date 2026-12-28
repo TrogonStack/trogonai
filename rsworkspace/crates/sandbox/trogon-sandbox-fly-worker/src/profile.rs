@@ -102,6 +102,7 @@ pub fn capability_profile(config: &FlyConfig) -> ProviderCapabilityProfile {
             // "Fly Machines run on AMD64": https://fly.io/learn/golang-hosting/
             guest: Some(GuestRuntime::native_linux(GuestArchitecture::Amd64)),
             regions: vec![config.region.as_str().to_owned()],
+            default_image: Some(config.image.clone()),
             ..PlacementCapability::container_only()
         },
         ingress: IngressCapability {

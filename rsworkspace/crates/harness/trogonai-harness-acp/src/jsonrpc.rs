@@ -190,6 +190,18 @@ fn render_code_and_reason(code: &str, reason: &str, out: &mut String) {
 /// can retry this or move the work elsewhere, where a refusal it should not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderFailure {
+    /// The configured route rejected the model request.
+    InvalidRequest,
+    /// The route declined the request due to throttling.
+    RateLimited,
+    /// The model request exceeded its deadline.
+    Timeout,
+    /// The request could not reach the route.
+    ConnectionFailed,
+    /// The route may already have served the request.
+    OutcomeUnknown,
+    /// The full conversation exceeded the model's capacity.
+    ContextCapacityExceeded,
     /// The provider answered with an HTTP status the turn could not go on from.
     HttpError,
     /// The provider reported a failure of its own.
@@ -205,6 +217,12 @@ impl ProviderFailure {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::InvalidRequest => "PROVIDER_INVALID_REQUEST",
+            Self::RateLimited => "PROVIDER_RATE_LIMITED",
+            Self::Timeout => "PROVIDER_TIMEOUT",
+            Self::ConnectionFailed => "PROVIDER_CONNECTION_FAILED",
+            Self::OutcomeUnknown => "PROVIDER_OUTCOME_UNKNOWN",
+            Self::ContextCapacityExceeded => "CONTEXT_CAPACITY_EXCEEDED",
             Self::HttpError => "PROVIDER_HTTP_ERROR",
             Self::ProviderError => "PROVIDER_ERROR",
             Self::StreamInterrupted => "PROVIDER_STREAM_INTERRUPTED",
@@ -216,6 +234,12 @@ impl ProviderFailure {
     #[must_use]
     pub const fn reason(self) -> &'static str {
         match self {
+            Self::InvalidRequest => "the model provider rejected the supplied request",
+            Self::RateLimited => "the model provider rate limited the request",
+            Self::Timeout => "the request timed out and may already have been served",
+            Self::ConnectionFailed => "the request did not reach the model provider",
+            Self::OutcomeUnknown => "the request may already have been served",
+            Self::ContextCapacityExceeded => "the conversation exceeds the model context window",
             Self::HttpError => "the model provider answered with an HTTP error the turn could not go on from",
             Self::ProviderError => "the model provider reported a failure of its own",
             Self::StreamInterrupted => "the model provider's answer stopped arriving partway through",

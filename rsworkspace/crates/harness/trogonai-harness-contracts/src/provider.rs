@@ -242,6 +242,17 @@ impl std::fmt::Debug for ResponsesCacheKey {
     }
 }
 
+/// How configured providers present the registered tool catalog.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ToolDescriptions {
+    /// Apply the protocol's usual description limits.
+    #[default]
+    Capped,
+    /// Preserve descriptions and schemas for a catalog bounded by the host at admission.
+    /// Dynamically selected tools keep the protocol's usual limits.
+    Complete,
+}
+
 /// The controls one request carries.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderOptions {
@@ -256,6 +267,8 @@ pub struct ProviderOptions {
     pub imported_calls: Vec<trogonai_harness_types::ToolCallId>,
     /// Text projection only. The journal retains the actual tool status.
     pub tool_errors: ToolErrorPresentation,
+    /// How much of the registered tool catalog a configured provider sees.
+    pub tool_descriptions: ToolDescriptions,
     /// The effort level to ask for, when there is one worth asking for.
     ///
     /// A name or nothing says the same thing once.

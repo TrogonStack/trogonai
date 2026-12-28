@@ -421,7 +421,7 @@ async fn reaping_needs_a_filter() -> TestResult {
 
 #[tokio::test]
 async fn capabilities_can_be_filtered_by_provider() -> TestResult {
-    let reply = ListCapabilitiesResponse { profiles: Vec::new() };
+    let reply = ListCapabilitiesResponse::default();
     let all = call("sandbox_list_capabilities", json!({"provider": null}), &reply).await?;
     assert!(!all.is_error());
     let mock = call("sandbox_list_capabilities", json!({"provider": "mock"}), &reply).await?;

@@ -108,6 +108,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             enforces_cpu_time_limit: CapabilitySupport::Unsupported,
         },
         placement: PlacementCapability {
+            default_image: None,
             guest: None,
             guest_boot: None,
             regions: vec!["region-a".to_owned()],

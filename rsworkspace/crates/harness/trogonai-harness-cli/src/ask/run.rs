@@ -715,7 +715,12 @@ impl RunEnding<'_> {
         if self.provider_failed
             || matches!(
                 self.stop,
-                Some(PromptOutcome::ProviderError | PromptOutcome::HttpError | PromptOutcome::RouteRecoveryStopped)
+                Some(
+                    PromptOutcome::ProviderError
+                        | PromptOutcome::ProviderOutcomeUnknown
+                        | PromptOutcome::HttpError
+                        | PromptOutcome::RouteRecoveryStopped
+                )
             )
         {
             return AskExit::Provider;

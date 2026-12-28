@@ -2,14 +2,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use trogonai_harness_acp::wasm_sessions::{SessionEntry, StoreError, StoredSession, WasmSessionStore};
 use trogonai_harness_session::durable_state::DurableSessionState;
+use trogonai_harness_types::SessionId;
 
-use crate::SessionId;
-use crate::constants::MAX_CANONICAL_BYTES;
+use super::constants::MAX_CANONICAL_BYTES;
+use super::{SessionEntry, StoreError, StoredSession, WasmSessionStore};
 
+/// One versioned session held only for the lifetime of its host.
 #[derive(Clone, Default)]
-pub(crate) struct VolatileStore(Rc<RefCell<Option<StoredSession>>>);
+pub struct VolatileStore(Rc<RefCell<Option<StoredSession>>>);
 
 #[async_trait(?Send)]
 impl WasmSessionStore for VolatileStore {

@@ -344,7 +344,7 @@ async fn failed_telegram_client_skips_registration_and_empty_sources_skip_client
 }
 
 #[tokio::test]
-async fn discord_task_receives_configured_shard_and_reports_normal_completion() {
+async fn discord_task_receives_configured_shard_and_fails_when_the_shard_ends() {
     trogon_std::tls::install_default_crypto_provider();
     let resolved = configuration(
         r#"
@@ -367,7 +367,7 @@ gateway_intents = "guilds,guild_messages"
     );
     let (name, result) = tasks.join_next().await.unwrap().unwrap();
     assert_eq!(name, "discord-gateway");
-    result.unwrap();
+    assert_eq!(result.unwrap_err().to_string(), "Discord gateway shard ended");
     assert!(tasks.is_empty());
 }
 

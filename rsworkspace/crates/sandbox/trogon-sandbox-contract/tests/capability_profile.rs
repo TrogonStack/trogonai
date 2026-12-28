@@ -6,9 +6,9 @@ use trogon_sandbox_contract::{
     ArtifactType, CapabilityProfile, CapabilitySupport, Digest, DigestError, DormancyCapability, EgressCapability,
     EgressEnforcementLevel, EnvDigest, ImageKind, IngressCapability, IsolationCapability, IsolationTier,
     LifecycleCapability, ListCapabilitiesRequest, ListCapabilitiesResponse, PerformanceProfile, PlacementCapability,
-    ProviderCapabilityProfile, ProviderKind, ResourceCapability, ResourceLimitMechanism, ResourceRange,
-    ResourceRangeError, SdkFeature, SnapshotCapability, SuspendLevel, SuspendRequestLevel, VolumeCapability,
-    VolumeMode, WorkerCapabilities, WorkerCapabilitiesError,
+    ProviderCapabilityProfile, ProviderKind, ProviderOffering, ProviderOfferingEntry, ResourceCapability,
+    ResourceLimitMechanism, ResourceRange, ResourceRangeError, SdkFeature, SnapshotCapability, SuspendLevel,
+    SuspendRequestLevel, VolumeCapability, VolumeMode, WorkerCapabilities, WorkerCapabilitiesError,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -103,6 +103,7 @@ fn profile() -> Result<ProviderCapabilityProfile, Box<dyn std::error::Error>> {
             enforces_cpu_time_limit: CapabilitySupport::Unsupported,
         },
         placement: PlacementCapability {
+            default_image: None,
             guest: None,
             guest_boot: None,
             regions: vec!["region-a".to_owned()],
@@ -371,10 +372,16 @@ fn list_capabilities_messages_omit_an_absent_provider_filter() -> TestResult {
 
     let response = ListCapabilitiesResponse {
         profiles: vec![CapabilityProfile::from(profile()?)],
+        offerings: vec![ProviderOfferingEntry {
+            provider: ProviderKind::Firecracker,
+            live_workers: 1,
+            offering: ProviderOffering::merge(ProviderKind::Firecracker, [&profile()?]).ok_or("no offering")?,
+        }],
     };
     let json = serde_json::to_string(&response)?;
     assert_eq!(serde_json::from_str::<ListCapabilitiesResponse>(&json)?, response);
-    assert_eq!(ListCapabilitiesResponse::default().profiles.len(), 0);
+    let older: ListCapabilitiesResponse = serde_json::from_value(json!({ "profiles": [] }))?;
+    assert_eq!(older, ListCapabilitiesResponse::default());
     Ok(())
 }
 

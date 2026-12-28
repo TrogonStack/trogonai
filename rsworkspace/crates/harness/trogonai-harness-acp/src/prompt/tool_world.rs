@@ -135,6 +135,9 @@ impl<Transport> trogonai_harness_agent::step_run::CallPermission for AcpCallPerm
         trogonai_harness_tooling::command_admission::PermissionOutcome<'grant>,
         trogonai_harness_agent::tool_admission::PermissionRequestFailed,
     > {
+        if let Some(reason) = self.prompter.hosted_tool_restriction(call) {
+            return Ok(trogonai_harness_tooling::command_admission::PermissionOutcome::tool_failure(reason));
+        }
         let evaluation = self.prompter.permission_evaluation(call);
         let mutation = change.prepared().is_some();
         let settled = if mutation {

@@ -3,6 +3,7 @@ use crate::model_call_hook::{
     AdoptedTranscript, AdoptedTranscripts, CallMessages, ModelCallHook, ModelCallIndex, ModelCallReport,
     TranscriptAdoptionError, adopted_reply,
 };
+use crate::runtime_config::{StepLimitPolicy, TurnPolicy};
 use trogonai_harness_types::ProviderUsage;
 
 type Replacement = fn(ModelCallIndex, &[Message]) -> Vec<Message>;
@@ -170,6 +171,88 @@ fn body(request: &ProviderRequest) -> String {
 
 fn refused_shape() -> ProviderError {
     ProviderError::BadRequest("messages failed validation".to_owned())
+}
+
+fn run_host_abort(config: &RuntimeConfig) -> Rig {
+    struct Stop(Mutex<Vec<ModelCallIndex>>);
+
+    #[async_trait(?Send)]
+    impl ModelCallHook for Stop {
+        async fn before_call(&self, call: ModelCallIndex, _: &[Message]) -> CallMessages {
+            self.0.lock().unwrap().push(call);
+            CallMessages::Abort
+        }
+    }
+
+    let stop = Arc::new(Stop(Mutex::default()));
+    let mut rig = Rig::new();
+    rig.model_call = Some(stop.clone());
+    let provider = Answering::with(vec![answering(Some("never requested"), FinishReason::Stop)]);
+
+    rig.run(config, &a_named_job(), &Serving(provider.clone()))
+        .expect("the host ended the turn before dispatch");
+
+    let calls = stop.0.lock().unwrap();
+    assert_eq!(calls.len(), 1);
+    assert_eq!((calls[0].call.get(), calls[0].attempt.get()), (1, 1));
+    assert!(provider.requests().is_empty());
+    assert!(rig.network_calls().is_empty());
+    assert!(rig.traced().contains("outcome_kind=step_limit"), "{}", rig.traced());
+    let finished = rig.closing.finished.lock().unwrap();
+    assert_eq!(finished.len(), 1);
+    assert_eq!(finished[0].turn.assistant_text(), Some(config.steps.notice.as_str()));
+    drop(finished);
+    rig
+}
+
+#[test]
+fn cancellation_during_a_host_abort_interrupts_the_turn_without_a_limit_notice() {
+    struct Cancel(trogonai_harness_host::CancelToken);
+
+    #[async_trait(?Send)]
+    impl ModelCallHook for Cancel {
+        async fn before_call(&self, _: ModelCallIndex, _: &[Message]) -> CallMessages {
+            self.0.cancel();
+            CallMessages::Abort
+        }
+    }
+
+    let config = a_config();
+    let mut rig = Rig::new();
+    rig.model_call = Some(Arc::new(Cancel(config.cancel.clone())));
+    let provider = Answering::with(vec![]);
+    rig.run(&config, &a_named_job(), &Serving(provider.clone()))
+        .expect("the turn was cancelled");
+
+    assert!(provider.requests().is_empty());
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Interrupted]);
+    assert!(!rig.traced().contains("outcome_kind=step_limit"));
+    assert!(rig.said.operational().is_empty());
+}
+
+#[test]
+fn a_host_abort_fails_the_turn_with_the_default_step_notice() {
+    let config = a_config();
+    let rig = run_host_abort(&config);
+
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert_eq!(rig.said.operational(), [format!("{}\n", config.steps.notice)]);
+}
+
+#[test]
+fn a_host_abort_completes_the_turn_with_the_requested_step_notice() {
+    let mut config = a_config();
+    config.steps.limit = trogonai_harness_config::MaxAgentSteps::from_count(2);
+    TurnPolicy {
+        on_limit: StepLimitPolicy::ReturnNotice("max_turns"),
+        ..TurnPolicy::default()
+    }
+    .apply(&mut config);
+    let rig = run_host_abort(&config);
+
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+    assert_eq!(rig.said.text(), "max_turns=2 reached");
+    assert!(rig.said.operational().is_empty());
 }
 
 #[test]

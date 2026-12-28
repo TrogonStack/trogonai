@@ -214,6 +214,22 @@ impl WorkerRegistry for NatsWorkerRegistry {
             .sum()
     }
 
+    async fn live_workers(&self) -> Vec<WorkerHeartbeat> {
+        let now = SystemTime::now();
+        self.heartbeats
+            .read()
+            .await
+            .values()
+            .filter(|hb| {
+                self.fences.admits_placements(hb.provider, &hb.worker_id)
+                    && now
+                        .duration_since(hb.emitted_at)
+                        .is_ok_and(|age| age <= self.heartbeat_ttl)
+            })
+            .cloned()
+            .collect()
+    }
+
     async fn list_capability_profiles(&self) -> Vec<ProviderCapabilityProfile> {
         let now = SystemTime::now();
         let heartbeats = self.heartbeats.read().await;

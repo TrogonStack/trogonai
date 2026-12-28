@@ -138,6 +138,7 @@ pub fn with_network(profile: &mut ProviderCapabilityProfile, config: &crate::con
     }
     profile.isolation.supports_tls_intercept = config.intercepts_tls().into();
     profile.isolation.supports_secret_substitution = config.injects_credentials().into();
+    profile.placement.default_image = Some(config.default_image.allowlist_string()).filter(|i| !i.is_empty());
 }
 
 /// The profile a worker advertises.

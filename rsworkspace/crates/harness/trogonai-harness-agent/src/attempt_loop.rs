@@ -469,6 +469,8 @@ pub enum AttemptLoopEnd {
     /// A recovery request was due, but the turn's token budget or the session's
     /// token ceiling was already used up, so it was not sent.
     TokenBudgetSpent,
+    /// The host stopped this call before dispatch.
+    Aborted,
     /// Steering cut the reply short, and the turn goes on with what it said.
     Steered {
         /// What the reply had said before it was cut short.
@@ -649,9 +651,12 @@ pub async fn run_attempt_loop(
         let (messages, mut hooked) = match seams.model_call.as_ref() {
             Some(seam) => {
                 let call = seam.ledger.next_call(turn.turn_id, seams.step_id, next_attempt);
-                let (messages, hooked) = seam
+                let Some((messages, hooked)) = seam
                     .lay_out(call, messages, recovery.as_ref(), seams.suffix.messages())
-                    .await;
+                    .await
+                else {
+                    return Ok(AttemptLoopEnd::Aborted);
+                };
                 (messages, Some(hooked))
             }
             None => (messages, None),

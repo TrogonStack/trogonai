@@ -33,9 +33,10 @@ pub async fn run<P, S, Incoming, E>(
         let msg = incoming.next().await;
         match msg {
             Some(Ok(Message::Text(text))) => bridge.dispatch(&text).await,
-            Some(Ok(Message::Close(_))) => {
-                info!("gateway connection closed");
-                break;
+            // Discord closes connections routinely. The shard reconnects only while it is polled, and
+            // ends the stream itself when the close is fatal.
+            Some(Ok(Message::Close(frame))) => {
+                info!(?frame, "gateway connection closed");
             }
             Some(Err(source)) => {
                 warn!(?source, "error receiving gateway message");

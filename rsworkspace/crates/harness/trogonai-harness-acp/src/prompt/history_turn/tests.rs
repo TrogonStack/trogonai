@@ -30,6 +30,7 @@ use crate::prompt::handle_prompt::SharedTurn;
 use crate::prompt_seam::PromptRequest;
 use crate::server::ServerHost;
 use trogonai_harness_contracts::permission::PermissionMode;
+use trogonai_harness_contracts::{ExecutionAdmission, ExecutionPolicy, ExecutionTerminal};
 
 use super::*;
 use crate::prompt::context::CapturedTurnPolicy;
@@ -233,6 +234,7 @@ fn a_turn_the_provider_failed_answers_the_prompt_with_an_error_naming_how() {
     for (stop, failure) in [
         (PromptOutcome::HttpError, ProviderFailure::HttpError),
         (PromptOutcome::ProviderError, ProviderFailure::ProviderError),
+        (PromptOutcome::ProviderOutcomeUnknown, ProviderFailure::OutcomeUnknown),
         (PromptOutcome::StreamInterrupted, ProviderFailure::StreamInterrupted),
         (PromptOutcome::RecoveryStalled, ProviderFailure::RecoveryStalled),
     ] {
@@ -261,6 +263,48 @@ fn a_turn_the_model_refused_still_ends_as_a_refusal() {
         TerminalOutcome::StopReason(StopReason::Refused),
         "only a provider failure becomes an error"
     );
+}
+
+#[test]
+fn prompt_ending_keeps_the_step_limit_for_a_replayed_operation() {
+    let (_sink, mut context) = turn();
+    context.handles().lifecycle.name(TurnOperation {
+        id: OperationId::new("op-1").expect("an operation id"),
+        fingerprint: ContentHash::of(b"prompt"),
+        answer: None,
+    });
+    context.record_stop(PromptOutcome::StepLimit);
+    context.note_ending(Failed, None);
+    let mut copy = AcpContext::new(
+        context.handles().clone(),
+        CapturedTurnPolicy::captured_from(&dispatched()),
+    );
+    copy.take_ending_of(&context);
+    let mut operations = Vec::new();
+    copy.keep_operations(&mut operations, Some(&copy.ending()));
+
+    assert_eq!(operations.len(), 1);
+    let answer = operations[0]
+        .answer
+        .as_ref()
+        .expect("the operation retained its result");
+    assert_eq!(answer["stopReason"], "max_turn_requests");
+}
+
+#[test]
+fn cancellation_takes_precedence_over_a_budget_stop_or_provider_failure() {
+    for stop in [
+        PromptOutcome::StepLimit,
+        PromptOutcome::TokenLimit,
+        PromptOutcome::ContentFilter,
+        PromptOutcome::ProviderError,
+    ] {
+        let (_sink, mut context) = turn();
+        context.record_stop(stop);
+        context.handles().session.cancel_flag.store(true, Ordering::SeqCst);
+        context.finalize_turn(TurnId::new(1), Failed, None);
+        assert_eq!(context.ending(), TerminalOutcome::StopReason(StopReason::Cancelled));
+    }
 }
 
 #[test]
@@ -345,7 +389,7 @@ fn a_native_session_with_a_writable_log_commits_the_turn_to_it() {
 }
 
 #[test]
-fn a_retry_of_a_prompt_the_provider_failed_is_not_stored_as_a_refusal() {
+fn a_retry_of_a_prompt_the_provider_failed_replays_the_typed_error() {
     let committer = Rc::new(RecordingCommitter::default());
     let mut state = server_state_writing(Collected::default());
     state.active_session = Some(wasm_session(committer.clone() as Rc<dyn HistoryTurnCommitter>));
@@ -360,14 +404,28 @@ fn a_retry_of_a_prompt_the_provider_failed_is_not_stored_as_a_refusal() {
     context.record_stop(PromptOutcome::HttpError);
     let shared = SharedTurn::new(Rc::new(RefCell::new(context)));
 
-    block_on(shared.propagate_history_turn(AssistantHistoryTurn::new(UserTurn::new("hi"), "").into()))
+    let mut user = UserTurn::new("hi");
+    user.operations.push(TurnOperation {
+        id: OperationId::new("earlier").expect("an earlier operation id"),
+        fingerprint: ContentHash::of(b"earlier prompt"),
+        answer: None,
+    });
+    block_on(shared.propagate_history_turn(AssistantHistoryTurn::new(user, "").into()))
         .expect("the committer accepts the turn");
 
     let calls = committer.calls.borrow();
     let operations = &calls[0].user().expect("a turn with a user").operations;
-    assert_eq!(operations.len(), 1, "the prompt's operation is kept");
-    assert_eq!(
-        operations[0].answer, None,
-        "an error is not stored as a result: stored as a refusal it would answer the retry with one"
-    );
+    assert_eq!(operations.len(), 2);
+    let policy = crate::execution_policy::MemoryExecutionPolicy::remembering(operations.clone());
+    let expected = crate::jsonrpc::RpcError::provider_failure(ProviderFailure::HttpError);
+    for operation in operations {
+        assert_eq!(
+            block_on(policy.admit(&operation.id, operation.fingerprint)),
+            Ok(ExecutionAdmission::Terminal(ExecutionTerminal::Error {
+                code: expected.code,
+                message: expected.message.clone(),
+                data: expected.data.as_ref().map(ErrorData::to_value),
+            }))
+        );
+    }
 }

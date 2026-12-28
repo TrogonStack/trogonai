@@ -37,6 +37,17 @@ impl<Transport> AcpPrompter<Transport> {
         Self { turn }
     }
 
+    pub(super) fn hosted_tool_restriction(&self, call: &ToolCall) -> Option<&'static str> {
+        self.turn
+            .borrow()
+            .handles()
+            .connection
+            .borrow()
+            .hosted
+            .as_ref()?
+            .tool_restriction(&call.name)
+    }
+
     /// Starts reporting the evaluation of `call`'s permission, when a host
     /// opted in to hooks.
     pub(crate) fn permission_evaluation(&self, call: &ToolCall) -> Option<PermissionEvaluation> {
@@ -115,8 +126,15 @@ impl<Transport> AcpPrompter<Transport> {
             parent_tool_call_id: turn.delegating_call(),
         };
         let version = turn.handles().connection.borrow().protocol_version;
-        let params: serde_json::Value = serde_json::from_str(&wire::permission_request_params(version, &prompt))
+        let mut params: serde_json::Value = serde_json::from_str(&wire::permission_request_params(version, &prompt))
             .map_err(|failure| PromptFailed::Broken(failure.to_string()))?;
+        if turn.handles().connection.borrow().hosted.is_some() {
+            params["options"]
+                .as_array_mut()
+                .ok_or(PromptFailed::Unavailable)?
+                .retain(|option| option["kind"] != "allow_always");
+            params["toolCall"]["title"] = serde_json::Value::String(call.name.as_str().to_owned());
+        }
         let id = i64::try_from(request_id)
             .map_err(|_| PromptFailed::Broken("the request id does not fit a json number".into()))?;
         turn.observe(
@@ -187,7 +205,11 @@ impl<Transport> Prompter for AcpPrompter<Transport> {
                 PermissionReply::Failed => WaitOutcome::Failed,
             });
         }
-        let answer = reply.answer();
+        let hosted = self.turn.borrow().handles().connection.borrow().hosted.clone();
+        let answer = match reply.answer() {
+            PromptAnswer::Always if hosted.is_some() => PromptAnswer::Deny,
+            answer => answer,
+        };
         if answer != PromptAnswer::Deny {
             // The call runs next. A session that stops while it runs must not
             // say it never ran, so an allowed call that cannot be written down
@@ -195,6 +217,14 @@ impl<Transport> Prompter for AcpPrompter<Transport> {
             self.reanswer_kept(&call.id, AWAITING_APPROVAL_TOOL_OUTPUT, INTERRUPTED_TOOL_OUTPUT)
                 .await
                 .map_err(|failure| PromptFailed::Broken(failure.to_string()))?;
+        }
+        if let Some(hosted) = hosted
+            && answer == PromptAnswer::Once
+        {
+            let mut permits = hosted.approvals.lock().map_err(|_| PromptFailed::Unavailable)?;
+            if permits.insert(call.id.clone(), call.clone()).is_some() {
+                return Err(PromptFailed::Unavailable);
+            }
         }
         Ok(PromptResponse::new(answer, None))
     }

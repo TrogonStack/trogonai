@@ -25,6 +25,10 @@ impl Session {
     fn open(label: &str, version: u16, replies: Vec<Reply>) -> (Self, AcpClient) {
         let provider = Provider::with_titles_apart(replies);
         let profile = Profile::new(label, Some(provider.url()), false);
+        Self::start(provider, profile, version)
+    }
+
+    fn start(provider: Provider, profile: Profile, version: u16) -> (Self, AcpClient) {
         provider.retain_requests(&profile);
         let mut client = AcpClient::spawn_version(&profile, &profile.workspace(), version);
         let id = client.new_session(&profile.workspace());
@@ -147,6 +151,36 @@ fn a_finished_version_one_operation_is_answered_again_after_a_restart() {
 #[test]
 fn a_finished_version_two_key_is_answered_again_after_a_restart() {
     a_finished_prompt_is_answered_again("op-done-2", 2);
+}
+
+fn assert_unknown_outcome_replay(label: &str, reply: Reply) {
+    let provider = Provider::new(vec![reply, Reply::Text("AGAIN")]);
+    let profile = Profile::new(label, Some(provider.url()), false);
+    profile.update_settings(|settings| settings["providers"]["pty"]["unknown_outcome"] = json!("stop"));
+    let (session, mut client) = Session::start(provider, profile, 1);
+    let prompt = session.named("op-1", "first request");
+    let first = run(&mut client, prompt.clone());
+    assert_eq!(first["error"]["data"]["code"], "PROVIDER_OUTCOME_UNKNOWN", "{first}");
+
+    let retried = run(&mut client, prompt.clone());
+    assert_eq!(retried["error"], first["error"], "{retried}");
+    drop(client);
+
+    let mut restarted = session.restart();
+    let restored = run(&mut restarted, prompt);
+    assert_eq!(restored["error"], first["error"], "{restored}");
+    drop(restarted);
+    assert_eq!(session.provider.request_count(), 1, "the provider was asked only once");
+}
+
+#[test]
+fn a_version_one_operation_replays_an_unknown_outcome_after_partial_text() {
+    assert_unknown_outcome_replay("op-partial", Reply::Interrupted("partial answer"));
+}
+
+#[test]
+fn a_version_one_operation_replays_an_unknown_outcome_before_headers() {
+    assert_unknown_outcome_replay("op-no-headers", Reply::DropBeforeHeaders);
 }
 
 #[test]

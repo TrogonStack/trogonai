@@ -44,6 +44,9 @@ pub struct ModelCallIndex {
 /// What a call goes out with.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CallMessages {
+    /// Stop before dispatch and end the turn under its step-limit policy.
+    /// A cancellation requested while the hook ran takes precedence.
+    Abort,
     /// The messages the turn laid out.
     Keep,
     /// These messages instead.
@@ -485,7 +488,7 @@ impl ModelCallSeam<'_> {
         assembled: GatewayRequestMessages,
         recovery: Option<&RefusalRecovery>,
         suffix: &[Message],
-    ) -> (GatewayRequestMessages, HookedCall) {
+    ) -> Option<(GatewayRequestMessages, HookedCall)> {
         let replies = assembled
             .messages()
             .iter()
@@ -499,7 +502,7 @@ impl ModelCallSeam<'_> {
         if matches!(recovery, Some(RefusalRecovery::Restore(_))) {
             let restored = self.ledger.restored(suffix).or(replayed);
             let messages = restored.clone().unwrap_or(assembled);
-            return (
+            return Some((
                 messages,
                 HookedCall {
                     call,
@@ -508,7 +511,7 @@ impl ModelCallSeam<'_> {
                     fresh: false,
                     replies,
                 },
-            );
+            ));
         }
         let base = replayed.clone().unwrap_or(assembled);
         let choice = match recovery {
@@ -517,6 +520,7 @@ impl ModelCallSeam<'_> {
             _ => self.hook.before_call(call, base.messages()).await,
         };
         match choice {
+            CallMessages::Abort => None,
             CallMessages::Replace(messages) if !messages.is_empty() => {
                 let current = base
                     .messages()
@@ -528,7 +532,7 @@ impl ModelCallSeam<'_> {
                     replaced = replaced.project_hook_statuses();
                 }
                 let fresh = !same_bytes(replaced.messages(), base.messages());
-                (
+                Some((
                     replaced.clone(),
                     HookedCall {
                         call,
@@ -537,9 +541,9 @@ impl ModelCallSeam<'_> {
                         fresh,
                         replies,
                     },
-                )
+                ))
             }
-            CallMessages::Keep | CallMessages::Replace(_) => (
+            CallMessages::Keep | CallMessages::Replace(_) => Some((
                 base,
                 HookedCall {
                     call,
@@ -548,7 +552,7 @@ impl ModelCallSeam<'_> {
                     fresh: false,
                     replies,
                 },
-            ),
+            )),
         }
     }
 }

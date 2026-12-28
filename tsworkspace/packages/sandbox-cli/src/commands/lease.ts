@@ -6,6 +6,7 @@ import {
   type NetworkPolicy,
   type ProviderKind,
   type SandboxSpec,
+  providerKindSchema,
 } from '@trogonai/sandbox-ws-client';
 import { Command } from 'commander';
 
@@ -34,31 +35,7 @@ import { parsePorts } from '../ports.js';
 import { readNativeSnapshot } from '../snapshot-input.js';
 import { readWorkspaceReservation, type WorkspaceReservation } from '../workspace-reservation.js';
 
-const PROVIDER_KINDS: ProviderKind[] = [
-  'k8s_micro_vm',
-  'subprocess',
-  'local_docker',
-  'daytona',
-  'modal',
-  'e2b',
-  'vercel',
-  'space',
-  'agent37',
-  'instabox',
-  'celesto',
-  'virtax',
-  'docker_sandboxes',
-  'hyperlight',
-  'v8_wasm',
-  'wasmcloud',
-  'wasmkernel',
-  'darwin_vm',
-  'kube_virt',
-  'azure_container_apps',
-  'substrate',
-  'firecracker',
-  'mock',
-];
+const PROVIDER_KINDS: readonly ProviderKind[] = providerKindSchema.options;
 
 const DARWIN_RELAY_ENDPOINTS = {
   model: '192.0.2.1:8180',

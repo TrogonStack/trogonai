@@ -165,8 +165,8 @@ pub struct AcpContext<Transport> {
     message_id: Rc<RefCell<MessageIdState>>,
     /// How the turn will end unless something changes it.
     stop_reason: StopReason,
-    /// How the model provider failed the turn, when that is why it stopped.
-    provider_failure: Option<ProviderFailure>,
+    /// The loop knows why a turn stopped before its presentation collapses that reason into Failed.
+    recorded_stop: Option<PromptOutcome>,
     /// Workspace path and git branch labels for subagent status rendering.
     statusline_identity: RefCell<StatuslineIdentityRuntime>,
     /// The prompt this turn is answering, kept for recovery checkpoint retention.
@@ -205,7 +205,7 @@ impl<Transport> AcpContext<Transport> {
             running_shell_cards: RefCell::new(HashMap::new()),
             message_id,
             stop_reason: StopReason::EndTurn,
-            provider_failure: None,
+            recorded_stop: None,
             statusline_identity: RefCell::new(StatuslineIdentityRuntime::new(files, true)),
             current_prompt_input: RefCell::new(None),
             delegating_call: None,
@@ -340,6 +340,17 @@ impl<Transport> AcpContext<Transport> {
         event: SessionEvent,
         presentation: super::session_event::Presentation<'_>,
     ) -> Result<(), SendError> {
+        // Hosted clients consume typed errors. Runtime text may quote an upstream response body.
+        if matches!(
+            event,
+            SessionEvent::TextChunk {
+                origin: TextOrigin::Operational,
+                ..
+            }
+        ) && self.handles.connection.borrow().hosted.is_some()
+        {
+            return Ok(());
+        }
         if self.handles.observation.is_some() {
             self.observe(event.clone());
         }
@@ -402,7 +413,12 @@ impl<Transport> AcpContext<Transport> {
     /// How the turn will end as things stand.
     #[must_use]
     pub const fn stop_reason(&self) -> StopReason {
-        self.stop_reason
+        match self.recorded_stop {
+            Some(PromptOutcome::StepLimit) => StopReason::MaxModelTurns,
+            Some(PromptOutcome::TokenLimit | PromptOutcome::ProviderLength) => StopReason::MaxOutputTokens,
+            Some(PromptOutcome::ContentFilter) => StopReason::Refused,
+            _ => self.stop_reason,
+        }
     }
 
     /// Records how the turn is going to end.
@@ -414,19 +430,30 @@ impl<Transport> AcpContext<Transport> {
     /// what it keeps about the prompt matches what the client was told.
     pub(crate) const fn take_ending_of(&mut self, turn: &Self) {
         self.stop_reason = turn.stop_reason;
-        self.provider_failure = turn.provider_failure;
+        self.recorded_stop = turn.recorded_stop;
     }
 
-    /// Hears why the turn stopped, as its trace records it, and keeps it when
-    /// the model provider failed the turn rather than the model refusing it.
+    /// Keeps the same ending for the live response and for replay.
     pub const fn record_stop(&mut self, outcome: PromptOutcome) {
-        self.provider_failure = provider_failure_of(outcome);
+        self.recorded_stop = Some(outcome);
     }
 
     /// How the model provider failed the turn, when that is why it stopped.
     #[must_use]
     pub const fn provider_failure(&self) -> Option<ProviderFailure> {
-        self.provider_failure
+        match self.recorded_stop {
+            Some(outcome) => provider_failure_of(outcome),
+            None => None,
+        }
+    }
+
+    pub(super) const fn failure_message(&self) -> &'static str {
+        match self.recorded_stop {
+            Some(PromptOutcome::StepLimit) => "The turn reached its step limit.",
+            Some(PromptOutcome::TokenLimit | PromptOutcome::ProviderLength) => "The turn reached its token limit.",
+            Some(PromptOutcome::ContentFilter) => "The model declined the request.",
+            _ => "The turn could not complete. Retry the request or select another model.",
+        }
     }
 
     /// The tools this turn may advertise and name.
@@ -655,6 +682,11 @@ impl<Transport> AcpContext<Transport> {
     /// as JSON is not JSON, and [`SendError::Refused`] when the connection
     /// would not take it.
     pub fn send(&self, update: &Update<'_>) -> Result<(), SendError> {
+        if matches!(update, Update::ModelRecovery { .. } | Update::Notice { .. })
+            && self.handles.connection.borrow().hosted.is_some()
+        {
+            return Ok(());
+        }
         let version = self.handles.connection.borrow().protocol_version;
         let params: serde_json::Value =
             serde_json::from_str(&wire::session_update(version, self.session_id().as_str(), update))
@@ -936,6 +968,7 @@ const fn provider_failure_of(outcome: PromptOutcome) -> Option<ProviderFailure> 
     match outcome {
         PromptOutcome::HttpError => Some(ProviderFailure::HttpError),
         PromptOutcome::ProviderError => Some(ProviderFailure::ProviderError),
+        PromptOutcome::ProviderOutcomeUnknown => Some(ProviderFailure::OutcomeUnknown),
         PromptOutcome::StreamInterrupted => Some(ProviderFailure::StreamInterrupted),
         PromptOutcome::RecoveryStalled => Some(ProviderFailure::RecoveryStalled),
         // A route recovery can stop after a content-filter refusal, so it is

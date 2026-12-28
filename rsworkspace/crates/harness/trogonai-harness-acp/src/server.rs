@@ -1351,6 +1351,7 @@ pub struct Connection {
     pub lifecycle_view: HookRuntimeView,
     /// Host tools the client advertised under libtrogonai capabilities, when any.
     pub host_tools_manifest: Option<serde_json::Value>,
+    pub(crate) hosted: Option<Arc<crate::hosted::HostedTurn>>,
     /// Instructions the client sent beside those tools.
     pub host_instructions: String,
     /// Whether the first prompt may spawn model-written session titles.
@@ -1435,6 +1436,7 @@ impl Connection {
             web_search_runtime: WebSearchRuntime::new(host.search.clone(), host.tracer.clone()),
             lifecycle_view: HookRuntime::new(host.tracer.clone()).freeze(),
             host_tools_manifest: None,
+            hosted: None,
             host_instructions: String::new(),
             session_titles: true,
         }
@@ -1472,6 +1474,7 @@ pub struct ServerState<Transport> {
     /// When true, `initialize` may read libtrogonai host tools and instructions.
     /// Set with [`ServerState::with_libtrogonai_capabilities`].
     allow_libtrogonai_capabilities: bool,
+    pub(crate) hosted_route: Option<crate::hosted::HostedRoute>,
     /// Optional consumer of the same observations projected onto ACP.
     pub observation: Option<Rc<dyn trogonai_harness_output::session_event::SessionObserver>>,
     /// Which `_libtrogonai/hook` notifications the active session's host asked for.
@@ -1517,6 +1520,7 @@ impl<Transport> ServerState<Transport> {
             outbound: Arc::new(OutboundRequests::new()),
             legacy_urls,
             allow_libtrogonai_capabilities: false,
+            hosted_route: None,
             observation: None,
             hooks: crate::hooks::HookSubscription::default(),
             staged_contract: None,
@@ -1987,6 +1991,9 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         }
     };
 
+    if let Some(route) = &state.hosted_route {
+        return route.initialize(state, msg, request);
+    }
     let mut startup = match load_configured_startup_state(state).await {
         Ok(startup) => startup,
         Err(ConfiguredStartupStateError::Startup(StartupStateError::ProviderSelection(missing))) => {
@@ -2915,7 +2922,9 @@ pub(crate) fn dispatch_notification<Transport>(state: &mut ServerState<Transport
         return;
     }
     let version = state.connection.borrow().protocol_version;
-    if AcpMethod::parse(version, &msg.method) == AcpMethod::SessionCancel {
+    if AcpMethod::parse(version, &msg.method) == AcpMethod::SessionCancel
+        && (state.hosted_route.is_none() || crate::hosted::targets_active(state, msg.params.as_ref()))
+    {
         state.handle_cancel();
     }
 }
@@ -3374,6 +3383,12 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
 
     if !state.initialized() {
         return not_initialized(state, msg);
+    }
+
+    if state.hosted_route.is_some()
+        && let Err(reason) = crate::hosted::admit_request(state, method, msg.params.as_ref())
+    {
+        return invalid_params(state, msg, reason);
     }
 
     if method == AcpMethod::SessionCancel {
