@@ -479,7 +479,11 @@ async fn main() -> Result<()> {
     let work_rpc = WorkRpcClient::new(client.clone(), config.clone());
     let job_rpc = JobRpcClient::new(client.clone(), config);
     let result = execute(&work_rpc, &job_rpc, &scope, options.operation).await;
-    report::report(result, client.drain().await.map_err(Into::into), std::io::stdout().lock())
+    report::report(
+        result,
+        client.drain().await.map_err(Into::into),
+        std::io::stdout().lock(),
+    )
 }
 
 #[cfg(test)]

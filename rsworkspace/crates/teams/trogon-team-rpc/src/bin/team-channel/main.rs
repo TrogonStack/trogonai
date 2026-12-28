@@ -235,7 +235,11 @@ async fn main() -> Result<()> {
     let client = authenticated_worker(&config).await?;
     let rpc = ChannelRpcClient::new(client.clone(), config);
     let result = execute(&rpc, options).await;
-    report::report(result, client.drain().await.map_err(Into::into), std::io::stdout().lock())
+    report::report(
+        result,
+        client.drain().await.map_err(Into::into),
+        std::io::stdout().lock(),
+    )
 }
 
 #[cfg(test)]
