@@ -574,6 +574,66 @@ it('shows role grant administration only while the signed host allows work and r
   expect(screen.getByText('Work offers')).toBeVisible();
 });
 
+it('inspects one listed revision on demand and clears the roster grant when Work access ends', async () => {
+  const agents = [presenceAgent(), presenceAgent({ agentId: 'agent:sage' })];
+  let canManageWork = true;
+  const request = vi.fn<typeof fetch>(async (input) => {
+    if (String(input) === roleGrantRoute) return roleGrantReply();
+    return activityReply({ canManageWork, canManageRoles: true, agents });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page(vi.fn(), ['agent:remy']));
+  const roster = await screen.findByRole('list', { name: 'Agent presence' });
+  const reads = () => request.mock.calls.filter(([path]) => String(path) === roleGrantRoute);
+  expect(reads()).toHaveLength(0);
+  fireEvent.click(within(roster).getByRole('button', { name: 'Inspect grant' }));
+  expect(await within(roster).findByText(/verify/)).toBeVisible();
+  expect(within(roster).getByText(/reviewer/)).toBeVisible();
+  expect(reads()).toHaveLength(1);
+  const body = fromBinary(teamRole.GetRoleGrantRequestSchema, reads()[0][1]!.body as Uint8Array);
+  expect(body).toMatchObject({
+    projectId: { value: projectId },
+    teamId: { value: teamId },
+    agentId: { value: 'agent:remy' },
+    agentRevision,
+  });
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+  canManageWork = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Role grants')).toBeNull());
+  const refreshed = await screen.findByRole('list', { name: 'Agent presence' });
+  expect(within(refreshed).queryByRole('button', { name: /grant/i })).toBeNull();
+  expect(within(refreshed).queryByText(/verify/)).toBeNull();
+});
+
+it('clears the presence detail when the administrator revokes the displayed grant', async () => {
+  const agents = [presenceAgent()];
+  const request = vi.fn<typeof fetch>(async (input) => {
+    if (String(input) === roleGrantRoute) return roleGrantReply();
+    if (String(input).endsWith('/RevokeRoleGrant')) {
+      const schema = teamRole.RevokeRoleGrantResponseSchema;
+      return new Response(Uint8Array.from(toBinary(schema, create(schema, { revision: grantRevision }))), {
+        headers: { 'content-type': 'application/proto' },
+      });
+    }
+    return activityReply({ canManageWork: true, canManageRoles: true, agents });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page());
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect grant' }));
+  const presence = () => within(screen.getByRole('list', { name: 'Agent presence' }));
+  expect(await presence().findByText(/verify/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Revoke grant' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm revoke' }));
+  expect(await screen.findByText(/Revoked grant revision/)).toBeVisible();
+  expect(presence().queryByText(/verify/)).toBeNull();
+  expect(presence().getByRole('button', { name: 'Inspect grant' })).toHaveAttribute('aria-expanded', 'false');
+});
+
 it('clears a loaded role grant when role administration access is revoked', async () => {
   const agents = [presenceAgent()];
   let activityLoads = 0;
