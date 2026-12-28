@@ -17,6 +17,7 @@ mod pipeline_tests;
 mod policy_rotation_tests;
 mod private_claim_tests;
 mod recovery_tests;
+mod review_cycle_tests;
 mod review_panel_tests;
 mod revocation_tests;
 mod role_admin_tests;

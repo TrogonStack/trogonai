@@ -29,6 +29,7 @@ pub(crate) fn automatic_task_id(id: &str) -> String {
 pub(in crate::handoff) struct AutomaticTask {
     pub(in crate::handoff) id: String,
     pub(in crate::handoff) status: PrivateWorkStatus,
+    pub(in crate::handoff) reply_evidence: Option<String>,
 }
 
 impl Host {
@@ -84,7 +85,17 @@ impl Host {
             },
             WorkPhase::Missing | WorkPhase::Completed { .. } => return Err(Error::InvalidHistory),
         };
-        Ok(Some(AutomaticTask { id: task, status }))
+        let reply_evidence = match view.phase() {
+            WorkPhase::Completed {
+                result_id, evidence, ..
+            } if result_id.as_str() == evidence.as_str() => Some(result_id.as_str().to_owned()),
+            _ => None,
+        };
+        Ok(Some(AutomaticTask {
+            id: task,
+            status,
+            reply_evidence,
+        }))
     }
 
     pub(in crate::handoff) fn automatic_offers(&self) -> bool {

@@ -527,3 +527,51 @@ fn status_requires_a_request_id() {
     assert!(parse(&["--key", "checkout-1"]).is_ok());
     assert!(parse(&["--request-id", "managed-reply-parent"]).is_err());
 }
+
+#[test]
+fn review_cycle_requires_disclosure_and_pins_the_terms_in_the_first_request() -> Result<()> {
+    let worker = "b".repeat(64);
+    let args = [
+        "team-peer",
+        "--tenant",
+        "tenant",
+        "--caller",
+        "lead",
+        "--connection",
+        "conn",
+        "--installation",
+        "install",
+        "--session",
+        "session",
+        "--collaboration",
+        "collab",
+        "review-cycle",
+        "--implementer",
+        &worker,
+        "--role",
+        "reviewer",
+        "--budget",
+        "3",
+        "--request-id",
+        "feature-1",
+        "--acp-prefix",
+        "checkout",
+    ];
+    assert!(Options::try_parse_from(args).is_err());
+    let parse = |caps: [&str; 2]| -> Result<SendRequest> {
+        let options = Options::try_parse_from(args.into_iter().chain([
+            "--share-for-review",
+            "--require-capability",
+            caps[0],
+            "--require-capability",
+            caps[1],
+        ]))?;
+        read_assignment(&options.operation, "Guard payment retries".as_bytes())?.ok_or_else(unconfirmed)
+    };
+    let original = parse(["test", "verify"])?;
+    assert_eq!(original, parse(["verify", "test"])?);
+    assert_eq!(original.recipient_peer_id, Some(worker.clone()));
+    assert_ne!(original.text, parse(["test", "lint"])?.text);
+    assert!(parse(["test", "test"]).is_err());
+    Ok(())
+}

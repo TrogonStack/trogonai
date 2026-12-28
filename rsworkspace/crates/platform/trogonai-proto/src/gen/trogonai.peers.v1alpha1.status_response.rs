@@ -67,6 +67,26 @@ pub struct StatusResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub work_status: ::core::option::Option<::buffa::EnumValue<PrivateWorkStatus>>,
+    /// On a managed original request, the verified reverse reply in the
+    /// sender's inbox. Role work also requires matching completed evidence.
+    ///
+    /// Field 7: `managed_reply_id`
+    #[serde(
+        rename = "managedReplyId",
+        alias = "managed_reply_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub managed_reply_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Present with managed_reply_id. True only after the original sender
+    /// acknowledged the singleton presentation of that exact reply.
+    ///
+    /// Field 8: `managed_reply_acknowledged`
+    #[serde(
+        rename = "managedReplyAcknowledged",
+        alias = "managed_reply_acknowledged",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub managed_reply_acknowledged: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for StatusResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -77,6 +97,8 @@ impl ::core::fmt::Debug for StatusResponse {
             .field("request_batch", &self.request_batch)
             .field("queued_until_ms", &self.queued_until_ms)
             .field("work_status", &self.work_status)
+            .field("managed_reply_id", &self.managed_reply_id)
+            .field("managed_reply_acknowledged", &self.managed_reply_acknowledged)
             .finish()
     }
 }
@@ -113,6 +135,23 @@ impl StatusResponse {
         value: impl Into<::buffa::EnumValue<PrivateWorkStatus>>,
     ) -> Self {
         self.work_status = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::managed_reply_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_managed_reply_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.managed_reply_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::managed_reply_acknowledged`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_managed_reply_acknowledged(mut self, value: bool) -> Self {
+        self.managed_reply_acknowledged = Some(value);
         self
     }
 }
@@ -169,6 +208,12 @@ impl ::buffa::Message for StatusResponse {
         if let Some(ref v) = self.work_status {
             size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
         }
+        if let Some(ref v) = self.managed_reply_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if self.managed_reply_acknowledged.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -210,6 +255,12 @@ impl ::buffa::Message for StatusResponse {
         }
         if let Some(ref v) = self.work_status {
             ::buffa::types::put_int32_field(6u32, v.to_i32(), buf);
+        }
+        if let Some(ref v) = self.managed_reply_id {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(v) = self.managed_reply_acknowledged {
+            ::buffa::types::put_bool_field(8u32, v, buf);
         }
     }
     fn merge_field(
@@ -283,6 +334,27 @@ impl ::buffa::Message for StatusResponse {
                     ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
                 );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .managed_reply_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.managed_reply_acknowledged = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -296,6 +368,8 @@ impl ::buffa::Message for StatusResponse {
         self.request_batch = ::buffa::MessageField::none();
         self.queued_until_ms = ::core::option::Option::None;
         self.work_status = ::core::option::Option::None;
+        self.managed_reply_id = ::core::option::Option::None;
+        self.managed_reply_acknowledged = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StatusResponse {

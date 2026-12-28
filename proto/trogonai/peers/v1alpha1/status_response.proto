@@ -25,4 +25,10 @@ message StatusResponse {
   // with a verified policy-issued task and matching recipient Session.
   // Omitted for queue receipts, replies and manual offers.
   PrivateWorkStatus work_status = 6;
+  // On a managed original request, the verified reverse reply in the
+  // sender's inbox. Role work also requires matching completed evidence.
+  string managed_reply_id = 7;
+  // Present with managed_reply_id. True only after the original sender
+  // acknowledged the singleton presentation of that exact reply.
+  bool managed_reply_acknowledged = 8;
 }
