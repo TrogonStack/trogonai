@@ -114,8 +114,13 @@ impl Connector for Resolver {
 
     fn resolve(&self, event: &Event, key: &str) -> Result<Value> {
         self.0.set(self.0.get() + 1);
-        ensure!(event.id == "delivery-1" && key == "detail");
-        Ok(json!("trusted detail"))
+        ensure!(event.id == "delivery-1");
+        match key {
+            "detail" => Ok(json!("trusted detail")),
+            "object" => Ok(json!({"message":"latency"})),
+            "unavailable" => bail!("temporary connector failure"),
+            _ => bail!("unexpected context key"),
+        }
     }
 }
 
@@ -137,20 +142,52 @@ fn context_is_resolved_once_and_never_taken_from_payload() -> Result<()> {
 }
 
 #[test]
-fn invalid_or_unmatched_payload_never_requests_context() -> Result<()> {
+fn invalid_mapped_inputs_are_permanent_before_context_resolution() -> Result<()> {
     let on: On = serde_json::from_value(json!({
         "source":"monitor.alert","filters":{"action":"raised"},
         "inputs":{"id":"alert.id"},"context":{"data":"detail"}
     }))?;
     let connector = Resolver(Cell::new(0));
+    let mut unmatched = event();
+    unmatched.payload["action"] = json!("resolved");
+    assert!(on.inputs(&unmatched, &connector).is_err());
     for payload in [
-        json!({"action":"resolved","alert":{"id":71}}),
         json!({"action":"raised","alert":{"id":[]}}),
+        json!({"action":"raised","alert":{"id":null}}),
         json!({"action":"raised"}),
     ] {
         let delivery = Event { payload, ..event() };
-        assert!(on.inputs(&delivery, &connector).is_err());
+        let error = on
+            .inputs(&delivery, &connector)
+            .err()
+            .context("invalid event input accepted")?;
+        assert!(error.is::<ContextRejected>(), "{error}");
+        assert!(error.to_string().contains("alert.id"));
     }
     assert_eq!(connector.0.get(), 0);
+    Ok(())
+}
+
+#[test]
+fn invalid_resolved_inputs_are_permanent_but_connector_failures_are_retryable() -> Result<()> {
+    let connector = Resolver(Cell::new(0));
+    let binding = |key: &str| {
+        serde_json::from_value::<On>(json!({
+            "source":"monitor.alert", "context":{"data":key}
+        }))
+    };
+    let transient = binding("unavailable")?
+        .inputs(&event(), &connector)
+        .err()
+        .context("connector error ignored")?;
+    assert!(!transient.is::<ContextRejected>());
+    assert_eq!(transient.to_string(), "temporary connector failure");
+
+    let invalid = binding("object")?
+        .inputs(&event(), &connector)
+        .err()
+        .context("non-scalar context accepted")?;
+    assert!(invalid.is::<ContextRejected>(), "{invalid}");
+    assert!(invalid.to_string().contains("data"));
     Ok(())
 }
