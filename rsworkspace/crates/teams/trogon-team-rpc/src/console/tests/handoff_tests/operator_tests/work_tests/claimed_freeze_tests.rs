@@ -101,7 +101,11 @@ async fn signed_operator_cancels_claimed_work_while_active_handoffs_are_frozen()
     let Err(error) = tokio::time::timeout(Duration::from_secs(10), worker).await? else {
         anyhow::bail!("cancelled freeze wait completed a managed turn");
     };
-    assert_eq!(error.to_string(), "inactive work claim");
+    // Cancelled Work hides its private correlation from the former holder.
+    assert_eq!(error.to_string(), "missing correlation");
+    let cancelled = remy_work.get_work(&held.task).await?;
+    assert_eq!(cancelled.work.status.as_deref(), Some("cancelled"));
+    assert!(cancelled.work.correlation_id.is_none());
     assert_eq!(invocations.load(Ordering::Relaxed), 0);
 
     let body = send(&app, &operator, WORK, "GetWork", &held.task, StatusCode::OK).await?;

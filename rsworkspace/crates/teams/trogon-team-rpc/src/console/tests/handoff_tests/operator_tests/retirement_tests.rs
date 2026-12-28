@@ -6,6 +6,7 @@ use super::{
     assignment, enrollment, header, jetstream, membership_key_for, setup, to_bytes,
 };
 use crate::console::constants::WORK;
+use anyhow::Context as _;
 use trogonai_proto::peers::v1alpha1 as peer;
 use trogonai_proto::teams::{OfferPrivateWorkRequest, OfferWorkRequest};
 
@@ -303,7 +304,13 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
     assert_eq!((sender.reserved_turns, sender.turn_limit), (Some(3), Some(3)));
     assert!(sender.managed_reply_id.is_none());
 
-    let next = quinn.send(&assignment(&lead, &restarted, "retire-2")).await?;
+    // Operator inspection can outlast an attachment lease on a busy broker.
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let restarted = remy.enroll(&enrollment("remy", "two")).await?;
+    let next = quinn
+        .send(&assignment(&lead, &restarted, "retire-2"))
+        .await
+        .context("send after retirement")?;
     host.reconcile(0).await?;
     let delivered = remy
         .prepare_batch(&peer::PrepareBatchRequest {
@@ -312,7 +319,8 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
             expected_request_id: None,
             reserve_turn_for: None,
         })
-        .await?;
+        .await
+        .context("prepare after retirement")?;
     assert!(delivered.batch.is_set());
     assert_eq!(delivered.messages.len(), 1);
     assert_eq!(delivered.messages[0].metadata, next.message);
@@ -327,7 +335,8 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
             reserve_turn_for: next.message.message_id.clone(),
             ..Default::default()
         })
-        .await?;
+        .await
+        .context("reserve after retirement")?;
     assert_eq!(reserved.reserved_turn_attempt, Some(1));
 
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
