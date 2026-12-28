@@ -321,17 +321,14 @@ test('multi-input calls preserve JSON, interceptors, typed errors and cancellati
   assert.equal(connection.isClosed(), false);
 });
 
-test('one replica handles an upload longer than the negotiated window', async (t) => {
+test('one replica buffers the full upload across a one-message window', { timeout: 5000 }, async (t) => {
   const connection = await startNats(t);
-  const seen = [];
+  let calls = 0;
   const implementation = {
     async say(requests) {
-      let count = 0;
-      for await (const request of requests) {
-        count += 1;
-        seen.push(request.value);
-      }
-      return { value: String(count) };
+      calls++;
+      const values = await Array.fromAsync(requests, (request) => request.value);
+      return { value: values.join(',') };
     },
     async *watch() {},
   };
@@ -340,16 +337,16 @@ test('one replica handles an upload longer than the negotiated window', async (t
   const first = await registerNatsService({ connection, queue: 'echo' }, descriptor, implementation);
   const second = await registerNatsService({ connection: replica, queue: 'echo' }, descriptor, implementation);
   t.after(() => Promise.all([first.stop(), second.stop()]));
-  const client = createClient(descriptor, createNatsTransport({ connection, maxPendingMessages: 4 }));
+  const client = createClient(descriptor, createNatsTransport({ connection, maxPendingMessages: 1 }));
 
-  async function* input() {
-    for (let i = 0; i < 20; i++) yield { value: String(i) };
-  }
-  assert.equal((await client.say(input())).value, '20');
-  assert.equal(seen.length, 20);
+  const values = Array.from({ length: 20 }, (_, i) => String(i));
+  const input = createAsyncIterable(values.map((value) => ({ value })));
+  const reply = await client.say(input, { timeoutMs: 3000 });
+  assert.equal(reply.value, values.join(','));
+  assert.equal(calls, 1);
 });
 
-test('native open requests reject a redirected call id and a missing handshake', async (t) => {
+test('native requests reject a redirected call id, repeated token or unexpected open', async (t) => {
   const connection = await startNats(t);
   const service = await registerNatsService({ connection }, descriptor, {
     async say() {
@@ -361,9 +358,15 @@ test('native open requests reject a redirected call id and a missing handshake',
   const invalid = headers();
   invalid.set('Nats-Rpc-Stream', 'open');
   invalid.set('Nats-Rpc-Call', 'not a token');
+  invalid.set('Nats-Rpc-Token', crypto.randomUUID());
   invalid.set('Nats-Rpc-Window', '4');
   const reply = await connection.request('echo.say', undefined, { headers: invalid });
-  assert.equal(reply.headers.get('Nats-Service-Error-Code'), '3');
+  assert.equal(reply.headers.get('Nats-Service-Error-Code'), String(Code.InvalidArgument));
+
+  invalid.set('Nats-Rpc-Call', crypto.randomUUID());
+  invalid.set('nats-rpc-token', crypto.randomUUID());
+  const repeated = await connection.request('echo.say', undefined, { headers: invalid });
+  assert.equal(repeated.headers.get('Nats-Service-Error-Code'), String(Code.InvalidArgument));
 
   const unary = headers();
   unary.set('Nats-Rpc-Stream', 'open');
@@ -377,7 +380,7 @@ test('native open requests reject a redirected call id and a missing handshake',
   });
   t.after(() => single.stop());
   const rejected = await plain.request('echo.say', body('hello'), { headers: unary });
-  assert.equal(rejected.headers.get('Nats-Service-Error-Code'), '3');
+  assert.equal(rejected.headers.get('Nats-Service-Error-Code'), String(Code.InvalidArgument));
 });
 
 for (const operation of ['publish', 'subscribe']) {
