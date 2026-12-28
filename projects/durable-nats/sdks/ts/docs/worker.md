@@ -69,6 +69,10 @@ subject. NATS selects one subscriber in that queue for each delivery.
 A worker with different handlers needs its own group. The default remains
 fan-out for compatibility. Versioned queue names stay unchanged.
 
+To test replicas locally, pass the same `LocalNetwork` to each
+`Worker.createLocal()` call. The local transport rotates deliveries among
+members of each queue. NATS can select queue members in a different order.
+
 ## Typed registrations
 
 A typed definition carries the name and contract to registration:
