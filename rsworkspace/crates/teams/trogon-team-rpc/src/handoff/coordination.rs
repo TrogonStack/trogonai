@@ -5,6 +5,7 @@ mod scheduler;
 pub(crate) use automatic::automatic_task_id;
 mod roles;
 
+use std::collections::BTreeSet;
 use std::num::NonZeroU32;
 
 use super::{Host, job, work};
@@ -39,6 +40,19 @@ pub(super) struct Coordination {
 }
 
 impl Host {
+    pub(super) async fn without_work_offers(&self, team: &str, ids: BTreeSet<String>) -> BTreeSet<String> {
+        // A previous host may have issued Work. Withhold the action when
+        // Work is disabled or the scan is incomplete, without hiding history.
+        let Some(owner) = &self.coordination else {
+            return BTreeSet::new();
+        };
+        owner
+            .tasks
+            .without_offers(&self.project.value, team, ids, super::constants::RESERVATION_SCAN_LIMIT)
+            .await
+            .unwrap_or_default()
+    }
+
     pub(crate) async fn with_work(
         mut self,
         js: jetstream::Context,
@@ -172,8 +186,8 @@ impl Host {
                 if method == "OfferPrivateWork" {
                     work::offer_private(self, &api, &context, body, self.automatic_offers()).await?
                 } else {
-                    // Serialize manual creation with the scheduler's correlation scan.
-                    let _gate = if method == "OfferWork" && self.automatic_offers() {
+                    // Serialize all manual offers with the scheduler and retirement scans.
+                    let _gate = if method == "OfferWork" {
                         Some(self.preparation.write().await)
                     } else {
                         None

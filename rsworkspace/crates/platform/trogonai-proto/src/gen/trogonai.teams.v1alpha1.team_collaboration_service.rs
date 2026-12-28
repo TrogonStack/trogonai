@@ -844,6 +844,10 @@ pub struct HandoffActivity {
     /// awaiting_review blocks delivery until a different administrator approves.
     /// turns_exhausted means every automatic ACP attempt for this message has been
     /// reserved; the last turn may still be running or awaiting its receipt.
+    /// retirement_ready means an explicitly detached exhausted direct singleton
+    /// without reply is eligible for administrative retire; never an application
+    /// acknowledgment.
+    /// retired means a signed administrator completed retire for that message.
     /// Acknowledgment records delivery to the application, not task completion.
     ///
     /// Field 4: `status`
@@ -1608,6 +1612,10 @@ pub struct ControlHandoffRequest {
     pub expected_revision: ::core::option::Option<u64>,
     /// request_review holds pending delivery. A different administrator can
     /// approve_delivery. Neither action grants permission to execute tools.
+    /// retire is eligible only for an explicitly detached exhausted direct
+    /// singleton without reply; never an application acknowledgment. The host
+    /// verifies the current administrator, durable reason, expected revision and
+    /// request ID.
     ///
     /// Field 5: `action`
     #[serde(rename = "action", skip_serializing_if = "::core::option::Option::is_none")]

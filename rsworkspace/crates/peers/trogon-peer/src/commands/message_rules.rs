@@ -1,7 +1,7 @@
 use super::peer_state::PeerState;
 use super::{
-    AcceptedMessage, IntakenMessage, accepted_outbox::AcceptedOutbox, domain::*, evolve_error::EvolveError,
-    inbox_replacement::InboxReplacement, state_values,
+    AcceptedMessage, IntakenMessage, MessageError, accepted_outbox::AcceptedOutbox, domain::*,
+    evolve_error::EvolveError, inbox_replacement::InboxReplacement, state_values,
 };
 use trogonai_proto::peers::v1alpha1 as proto;
 
@@ -21,7 +21,8 @@ pub(super) fn fold_accepted(
         .as_option()
         .ok_or(EvolveError::MissingField { field: "entry" })?;
     let parsed = outbox_entry(entry)?;
-    if entry.settlement.is_set()
+    if state.replies_to_retired(parsed.key.as_str(), entry.message.reply_to_message_id.as_deref())
+        || entry.settlement.is_set()
         || entry.message.sender_peer_id != enrollment.peer_id
         || entry.message.collaboration_ref != enrollment.collaboration_ref
         || state.outbox.iter().any(|old| {
@@ -92,7 +93,7 @@ pub(super) fn pending_inbox(state: &PeerState) -> Result<(usize, u64), EvolveErr
                         .iter()
                         .find(|b| b.batch_id == receipt.batch_id)
                         .ok_or(EvolveError::InvalidMessageTransition)?;
-                    !batch.acknowledged_at.is_set()
+                    state.batch_pending(batch)
                 }
                 _ => false,
             }
@@ -298,7 +299,7 @@ pub(super) fn fold_prepared(
         || state
             .batches
             .iter()
-            .any(|b| !b.acknowledged_at.is_set() || b.batch_id == batch.batch_id)
+            .any(|b| state.batch_pending(b) || b.batch_id == batch.batch_id)
         || event.receipts.len() != batch.message_ids.len()
     {
         return Err(EvolveError::InvalidMessageTransition);
@@ -350,15 +351,42 @@ pub(super) fn fold_acknowledged(
     {
         return Err(EvolveError::InvalidMessageTransition);
     }
+    let retired = state
+        .retirements
+        .iter()
+        .any(|retirement| retirement.batch_id == event.batch_id);
     let batch = state
         .batches
         .iter_mut()
         .find(|b| b.batch_id == event.batch_id)
         .ok_or(EvolveError::InvalidMessageTransition)?;
-    if batch.acknowledged_at.is_set() || now < state_values::read_time(batch.prepared_at.as_option(), "prepared_at")? {
+    if retired
+        || batch.acknowledged_at.is_set()
+        || now < state_values::read_time(batch.prepared_at.as_option(), "prepared_at")?
+    {
         return Err(EvolveError::InvalidMessageTransition);
     }
     batch.acknowledged_at = event.acknowledged_at.clone();
+    Ok(())
+}
+
+pub(super) fn fold_retired(state: &mut PeerState, event: &proto::PeerBatchRetired) -> Result<(), EvolveError> {
+    let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+    let peer = PeerId::parse(state_values::required(&enrollment.peer_id, "enrollment.peer_id")?).map_err(|source| {
+        EvolveError::InvalidValue {
+            field: "enrollment.peer_id",
+            source,
+        }
+    })?;
+    super::retire_rules::retirement(state, &peer, event).map_err(|error| match error {
+        MessageError::InvalidState(evolve) => evolve,
+        MessageError::Value(source) => EvolveError::InvalidValue {
+            field: "retirement",
+            source,
+        },
+        _ => EvolveError::InvalidMessageTransition,
+    })?;
+    state.retirements.push(event.clone());
     Ok(())
 }
 pub(super) fn fold_settled(state: &mut PeerState, event: &proto::PeerMessageSettled) -> Result<(), EvolveError> {

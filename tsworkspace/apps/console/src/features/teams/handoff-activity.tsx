@@ -19,6 +19,7 @@ import { Textarea } from '@/components/ui/textarea';
 import {
   activityClient,
   type ActivityClient,
+  canRetireHandoff,
   type HandoffAction,
   type HandoffDecision,
   automaticWorkLabels,
@@ -44,6 +45,7 @@ const labels = {
   cancel: 'Cancel',
   request_review: 'Request review',
   approve_delivery: 'Approve delivery',
+  retire: 'Retire',
 } as const;
 
 function activityKey(tag: string, project: string, teamId: string) {
@@ -59,8 +61,12 @@ function authorized(error: unknown) {
   return code !== Code.Unauthenticated && code !== Code.PermissionDenied;
 }
 
-function actionsFor(status: string): HandoffAction[] {
-  switch (status) {
+function destructiveAction(action: HandoffAction) {
+  return action === 'cancel' || action === 'retire';
+}
+
+function actionsFor(entry: HandoffEntry): HandoffAction[] {
+  switch (entry.status) {
     case 'accepted':
     case 'queued':
       return ['pause', 'request_review', 'cancel'];
@@ -69,7 +75,10 @@ function actionsFor(status: string): HandoffAction[] {
     case 'awaiting_review':
       // Pause and resume cannot escape review; only a second admin or cancel.
       return ['approve_delivery', 'cancel'];
+    case 'retirement_ready':
+      return canRetireHandoff(entry) ? ['retire'] : [];
     default:
+      // turns_exhausted and retired stay read-only in the Console.
       return [];
   }
 }
@@ -78,6 +87,8 @@ const reviewScope: Partial<Record<HandoffAction, string>> = {
   request_review:
     'Hold delivery until a different Project administrator approves it. This replaces any existing pause.',
   approve_delivery: 'Release the hold on this delivery. The administrator who requested review cannot approve it.',
+  retire:
+    'Check the stopped Session first. Retiring this handoff permanently closes it without acknowledgment so the next message can be delivered. It cannot undo external actions.',
 };
 
 function failure(code: Code, action?: HandoffAction) {
@@ -87,6 +98,7 @@ function failure(code: Code, action?: HandoffAction) {
     case Code.NotFound:
       return 'No handoff activity found for this team.';
     case Code.InvalidArgument:
+      if (action === 'retire') return 'Enter a single-line reason of up to 4,096 bytes.';
       return 'Check the project and team IDs.';
     case Code.FailedPrecondition:
       return 'This handoff changed. Refresh and try again.';
@@ -185,16 +197,20 @@ function Controls({
       void queries.invalidateQueries({ queryKey: history });
     },
   });
-  const options = canControl ? actionsFor(entry.status) : [];
+  const options = canControl ? actionsFor(entry) : [];
   if (!options.length) return null;
   const scope = pending ? reviewScope[pending.action] : undefined;
+  const pendingDestructive = pending ? destructiveAction(pending.action) : false;
+  const invalidReason =
+    pending?.action === 'retire' &&
+    (/\p{Cc}/u.test(reason.trim()) || new TextEncoder().encode(reason.trim()).length > 4096);
   return (
     <div className="flex flex-wrap gap-2">
       {options.map((action) => (
         <Button
           key={action}
           size="sm"
-          variant={action === 'cancel' ? 'destructive' : 'outline'}
+          variant={destructiveAction(action) ? 'destructive' : 'outline'}
           onClick={() => {
             control.reset();
             setReason('');
@@ -224,7 +240,10 @@ function Controls({
               </p>
               {scope && (
                 <p className="text-sm">
-                  {scope} This decision grants no tool permissions. Keep private message text out of the reason.
+                  {scope}
+                  {pending.action !== 'retire'
+                    ? ' This decision grants no tool permissions. Keep private message text out of the reason.'
+                    : ' Keep private message text out of the reason.'}
                 </p>
               )}
               <label className="grid gap-2 text-sm">
@@ -236,6 +255,7 @@ function Controls({
                   required
                 />
               </label>
+              {invalidReason && <p role="alert">Enter a single-line reason of up to 4,096 bytes.</p>}
               {control.error && (
                 <p role="alert" className="text-danger-ink">
                   {failure(ConnectError.from(control.error).code, pending.action)}
@@ -247,8 +267,8 @@ function Controls({
                 Back
               </Button>
               <Button
-                variant={pending.action === 'cancel' ? 'danger' : 'default'}
-                disabled={control.isPending || !reason.trim()}
+                variant={pendingDestructive ? 'danger' : 'default'}
+                disabled={control.isPending || !reason.trim() || invalidReason}
                 onClick={() =>
                   control.mutate({
                     action: pending.action,
@@ -572,6 +592,14 @@ export function HandoffActivityPanel({
                       <Badge variant="outline" aria-label="Pending delivery review">
                         {handoffStatusLabel(item.status)}
                       </Badge>
+                    ) : item.status === 'retirement_ready' ? (
+                      <Badge variant="outline" aria-label="Ready to retire">
+                        {handoffStatusLabel(item.status)}
+                      </Badge>
+                    ) : item.status === 'retired' ? (
+                      <Badge variant="secondary" aria-label="Retired handoff">
+                        {handoffStatusLabel(item.status)}
+                      </Badge>
                     ) : (
                       <Badge variant="secondary">{handoffStatusLabel(item.status)}</Badge>
                     )}
@@ -587,6 +615,12 @@ export function HandoffActivityPanel({
                     <p className="text-muted-foreground text-sm">
                       The last turn may still be running. Check the bound Session and any external actions before
                       retrying.
+                    </p>
+                  )}
+                  {item.status === 'retirement_ready' && (
+                    <p className="text-muted-foreground text-sm">
+                      The recipient detached after using all automatic turns. Check for external actions before you
+                      unblock the inbox.
                     </p>
                   )}
                   {item.replyTo && (

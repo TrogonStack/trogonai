@@ -169,6 +169,9 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
             .filter(|member| member.binding == binding)
             .ok_or_else(|| fault(Error::Denied))?;
         let state = member.history.state();
+        if state.retirement(parent).is_some() {
+            return Err(fault(Error::Denied));
+        }
         let entry = state
             .inbox
             .iter()

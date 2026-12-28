@@ -5,6 +5,7 @@ package trogonai.peers.v1alpha1;
 import "trogonai/peers/v1alpha1/peer_attached.proto";
 import "trogonai/peers/v1alpha1/peer_batch_acknowledged.proto";
 import "trogonai/peers/v1alpha1/peer_batch_prepared.proto";
+import "trogonai/peers/v1alpha1/peer_batch_retired.proto";
 import "trogonai/peers/v1alpha1/peer_detached.proto";
 import "trogonai/peers/v1alpha1/peer_enrolled.proto";
 import "trogonai/peers/v1alpha1/peer_heartbeat_recorded.proto";
@@ -28,5 +29,6 @@ message PeerEvent {
     PeerMessageDisposed peer_message_disposed = 9;
     PeerMessageSettled peer_message_settled = 10;
     PeerTurnReserved peer_turn_reserved = 11;
+    PeerBatchRetired peer_batch_retired = 12;
   }
 }

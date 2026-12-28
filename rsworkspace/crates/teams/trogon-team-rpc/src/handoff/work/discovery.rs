@@ -232,7 +232,7 @@ fn next_request(member: &Member) -> Option<&trogon_peer::IntakenMessage> {
         .state()
         .batches
         .iter()
-        .find(|batch| !batch.acknowledged_at.is_set())
+        .find(|batch| history.state().batch_pending(batch))
     {
         let [id] = batch.message_ids.as_slice() else {
             return None;

@@ -174,6 +174,9 @@ it.each([
   ['paused', ['Resume', 'Request review', 'Cancel']],
   ['awaiting_review', ['Approve delivery', 'Cancel']],
   ['turns_exhausted', []],
+  ['retirement_ready', []],
+  ['retired', []],
+  ['acknowledged', []],
   ['completed', []],
   ['cancelled', []],
 ] as const)('offers controls only for actionable %s handoffs', async (status, labels) => {
@@ -181,7 +184,7 @@ it.each([
   render(page());
   await screen.findByText('handoff-1');
   const offered = new Set<string>(labels);
-  for (const label of ['Pause', 'Resume', 'Cancel', 'Request review', 'Approve delivery']) {
+  for (const label of ['Pause', 'Resume', 'Cancel', 'Request review', 'Approve delivery', 'Retire']) {
     if (offered.has(label)) expect(screen.getByRole('button', { name: label })).toBeVisible();
     else expect(screen.queryByRole('button', { name: label })).toBeNull();
   }
@@ -207,6 +210,184 @@ it('explains an exhausted handoff without claiming the last turn finished', asyn
   const exchange = await screen.findByRole('region', { name: 'Correlated handoff exchange' });
   expect(within(exchange).getByText('No automatic turns remaining')).toBeVisible();
   expect(screen.queryByText('turns_exhausted')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+});
+
+function retirementReady(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
+  return {
+    ...entry({
+      handoffId: 'msg-exhausted',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:remy',
+      status: 'retirement_ready',
+      replyTo: '',
+    }),
+    reservedTurns: 3,
+    turnLimit: 3,
+    ...overrides,
+  };
+}
+
+it('offers retire only for an exhausted original retirement_ready handoff', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [retirementReady()],
+    })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(list).getByLabelText('Ready to retire')).toHaveTextContent('Ready to retire');
+  expect(within(list).getByText(/before you unblock the inbox/)).toBeVisible();
+  expect(within(list).getByLabelText('Automatic turns reserved')).toHaveTextContent('3 of 3');
+  expect(screen.getByRole('button', { name: 'Retire' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+  expect(screen.queryByText('retirement_ready')).toBeNull();
+});
+
+it.each([
+  {
+    name: 'generic turns_exhausted',
+    entry: retirementReady({ status: 'turns_exhausted' }),
+  },
+  {
+    name: 'reply metadata',
+    entry: retirementReady({ replyTo: 'msg-prior' }),
+  },
+  {
+    name: 'incomplete turn pair',
+    entry: retirementReady({ reservedTurns: 2 }),
+  },
+  {
+    name: 'requested Work',
+    entry: retirementReady({
+      requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+    }),
+  },
+  {
+    name: 'automatic Work',
+    entry: retirementReady({
+      automaticTaskId: 'a'.repeat(32),
+      requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+    }),
+  },
+] as const)('keeps retire disabled for $name', async ({ entry: row }) => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [row],
+    })),
+  });
+  render(panel({ client }));
+  await screen.findByText(row.handoffId);
+  expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+});
+
+it('hides retire when the viewer cannot control handoffs', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: false,
+      entries: [retirementReady()],
+    })),
+  });
+  render(panel({ client }));
+  await screen.findByLabelText('Ready to retire');
+  expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+});
+
+it('requires a reason and warns before retiring with the observed revision', async () => {
+  const retired = retirementReady({ status: 'retired', revision: 9007199254740994n });
+  const client = mockActivity({
+    getActivity: vi
+      .fn()
+      .mockResolvedValueOnce({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [retirementReady()],
+      })
+      .mockResolvedValue({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [retired],
+      }),
+    controlHandoff: vi.fn(async () => retired),
+    getHandoffHistory: vi.fn(async () =>
+      historyPage({
+        decisions: [
+          decision({
+            action: 'retire',
+            reason: 'The recipient stopped after three attempts.',
+            revision: 9007199254740994n,
+          }),
+        ],
+      }),
+    ),
+  });
+  render(panel({ client }));
+  await screen.findByRole('button', { name: 'Retire' });
+  fireEvent.click(screen.getByRole('button', { name: 'Retire' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/msg-exhausted/)).toBeVisible();
+  expect(dialog.getByText(/revision 9007199254740993/)).toBeVisible();
+  expect(dialog.getByText(/permanently closes it without acknowledgment/i)).toBeVisible();
+  expect(dialog.getByText(/cannot undo external actions/i)).toBeVisible();
+  expect(dialog.getByText(/Check the stopped Session first/i)).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Confirm retire' })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'two\nlines' } });
+  expect(dialog.getByRole('alert')).toHaveTextContent('single-line reason');
+  expect(dialog.getByRole('button', { name: 'Confirm retire' })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Reason'), {
+    target: { value: 'The recipient stopped after three attempts.' },
+  });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm retire' }));
+  await waitFor(() =>
+    expect(client.controlHandoff).toHaveBeenCalledWith(
+      expect.objectContaining({
+        handoffId: 'msg-exhausted',
+        action: 'retire',
+        reason: 'The recipient stopped after three attempts.',
+        expectedRevision: 9007199254740993n,
+      }),
+    ),
+  );
+  expect(await screen.findByLabelText('Retired handoff')).toHaveTextContent('Retired');
+  expect(screen.queryByRole('button', { name: 'Retire' })).toBeNull();
+  expect(screen.queryByText('retired')).toBeNull();
+  expect(screen.queryByText('acknowledged')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  const history = await screen.findByRole('list', { name: 'Handoff decision history' });
+  expect(within(history).getByText('Retire')).toBeVisible();
+  expect(within(history).getByText('The recipient stopped after three attempts.')).toBeVisible();
+});
+
+it('surfaces a control conflict when retire fails against a changed revision', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [retirementReady()],
+    })),
+    controlHandoff: vi.fn(async () => {
+      throw new ConnectError('revision mismatch', Code.FailedPrecondition);
+    }),
+  });
+  render(panel({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retire' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Release blocked inbox' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm retire' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('This handoff changed. Refresh and try again.');
+  expect(dialog.queryByText(/revision mismatch/i)).toBeNull();
 });
 
 it('hides controls when the viewer cannot control handoffs', async () => {

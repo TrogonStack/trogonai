@@ -170,12 +170,18 @@ fn registered_mailbox_messages_keep_provenance_and_order_in_diagnostics_and_prot
             "batches",
             "next_intake_ordinal",
             "turn_reservations",
+            "retirements",
         ],
     );
     public_contract::<proto::PeerTurnReserved>(
         &registry,
         fixtures::turn_reservation(),
         &["batch_local", "message_incoming_one", "reserved_at"],
+    );
+    public_contract::<proto::PeerBatchRetired>(
+        &registry,
+        fixtures::retirement(),
+        &["batch_local", "message_incoming_one", "actor_alpha", "retired_at"],
     );
 }
 
@@ -237,6 +243,11 @@ fn registered_event_payloads_dispatch_without_erasing_the_fact_kind() {
         event_payload("peerTurnReserved"),
         &["batch_local", "message_incoming_one", "reserved_at"],
     );
+    public_contract::<proto::PeerBatchRetired>(
+        &registry,
+        event_payload("peerBatchRetired"),
+        &["batch_local", "message_incoming_one", "actor_alpha", "retired_at"],
+    );
     let identities = [
         "PeerEnrolled",
         "PeerAttached",
@@ -249,6 +260,7 @@ fn registered_event_payloads_dispatch_without_erasing_the_fact_kind() {
         "PeerMessageDisposed",
         "PeerMessageSettled",
         "PeerTurnReserved",
+        "PeerBatchRetired",
     ];
     let events = fixtures::events();
     assert_eq!(events.len(), identities.len());

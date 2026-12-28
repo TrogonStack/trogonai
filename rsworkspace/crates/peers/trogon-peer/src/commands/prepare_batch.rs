@@ -55,7 +55,7 @@ impl Decider for PrepareBatch {
         if state.awaiting_human() {
             return Err(MessageError::DeferPresentation);
         }
-        if let Some(batch) = state.batches.iter().find(|b| !b.acknowledged_at.is_set()) {
+        if let Some(batch) = state.batches.iter().find(|b| state.batch_pending(b)) {
             return Err(MessageError::AlreadyPrepared(Box::new(batch.clone())));
         }
         if state

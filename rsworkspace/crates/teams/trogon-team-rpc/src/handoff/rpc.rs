@@ -206,7 +206,7 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
                     && entry.message.recipient_peer_id.as_deref() == Some(member.id().as_str())
                     && entry.disposition.batch_id.is_some()
             });
-            if !matching {
+            if !matching || member.history.state().retirement(parent).is_some() {
                 return Err(fault(Error::Denied));
             }
             self.active(&binding.team, parent).await?;

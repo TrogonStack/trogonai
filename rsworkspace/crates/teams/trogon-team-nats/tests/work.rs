@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+use std::collections::BTreeSet;
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 
@@ -677,6 +678,11 @@ async fn has_offer_for_matches_original_correlation_across_lifecycle_and_bounds(
 
     drop(api);
     let reopened = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+    let ids = BTreeSet::from(["corr-private".into(), "corr-cancelled".into(), "unassigned".into()]);
+    assert_eq!(
+        reopened.without_offers("shop", "checkout", ids, 8).await?,
+        BTreeSet::from(["unassigned".into()])
+    );
     assert!(reopened.has_offer_for("shop", "checkout", "corr-cancelled", 8).await?);
     assert!(reopened.has_offer_for("shop", "checkout", "corr-offer", 8).await?);
     assert!(reopened.has_offer_for("shop", "checkout", "corr-private", 8).await?);

@@ -71,12 +71,8 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
         }
         // A pause after intake must not create an undisplayable prepared batch.
         // Preserve FIFO until the operator resumes or cancellation is settled.
-        let replay = member
-            .history
-            .state()
-            .batches
-            .iter()
-            .any(|b| !b.acknowledged_at.is_set());
+        let state = member.history.state();
+        let replay = state.batches.iter().any(|b| state.batch_pending(b));
         if !replay {
             let now = chrono::Utc::now();
             for record in member

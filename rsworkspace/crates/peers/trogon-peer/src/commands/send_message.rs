@@ -78,6 +78,9 @@ impl Decider for SendMessage {
     fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
+        if state.replies_to_retired(command.key.as_str(), command.reply_to.as_ref().map(MessageId::as_str)) {
+            return Err(MessageError::AlreadyRetired);
+        }
         if command.private_role.is_some() && command.reply_to.is_some() {
             return Err(MessageError::InvalidTransition);
         }

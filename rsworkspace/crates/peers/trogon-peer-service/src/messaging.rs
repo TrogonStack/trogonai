@@ -377,6 +377,17 @@ where
         let status = match receipt.and_then(|r| r.outcome).and_then(|v| v.as_known()) {
             Some(proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => {
                 if target
+                    .retirement(
+                        evidence
+                            .metadata()
+                            .message_id
+                            .as_deref()
+                            .ok_or(PeerApplicationError::Scope)?,
+                    )
+                    .is_some()
+                {
+                    proto::MessageStatus::MESSAGE_STATUS_CANCELLED
+                } else if target
                     .batches
                     .iter()
                     .any(|b| receipt.is_some_and(|r| r.batch_id == b.batch_id) && b.acknowledged_at.is_set())

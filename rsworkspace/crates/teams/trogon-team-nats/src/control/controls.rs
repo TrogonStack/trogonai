@@ -53,6 +53,28 @@ impl HandoffControls {
         Ok(page_history(&state.history, before_revision))
     }
 
+    /// A prepared handoff can only be retired on the recipient's stream.
+    /// The host serializes that terminal write with control decisions and
+    /// must not reuse an earlier operator request ID for a different action.
+    pub async fn check_retirement(
+        &self,
+        project: &str,
+        team: &str,
+        handoff: &str,
+        expected_revision: u64,
+        request_id: &str,
+    ) -> Result<(), ControlError> {
+        let stream = ControlStreamId::new(project, team, handoff)?;
+        let state = self.load(&stream).await?;
+        if state.status != super::constants::ACTIVE
+            || state.revision != expected_revision
+            || state.decisions.contains_key(request_id)
+        {
+            return Err(ControlError::Conflict);
+        }
+        Ok(())
+    }
+
     /// Decides and appends an operator control command. Retries with the same `request_id` are
     /// idempotent. Authorization of the actor and existence of the handoff belong to the caller.
     pub async fn decide(
@@ -130,6 +152,30 @@ impl HandoffControls {
             return Err(ControlError::Unavailable);
         }
         Ok(state)
+    }
+}
+
+impl ControlHistoryPage {
+    /// Include the recipient's terminal decision in newest-first order.
+    /// Keep the displaced decision reachable through the exclusive cursor.
+    pub fn with_retirement(
+        mut self,
+        decision: ControlDecision,
+        before_revision: Option<u64>,
+    ) -> Result<Self, ControlError> {
+        if before_revision.is_some_and(|before| decision.revision >= before) {
+            return Ok(self);
+        }
+        let latest = self.decisions.first().map_or(1, |item| item.revision);
+        if latest.checked_add(1) != Some(decision.revision) || decision.action != "retire" {
+            return Err(ControlError::Invalid);
+        }
+        self.decisions.insert(0, decision);
+        if self.decisions.len() > HISTORY_PAGE {
+            self.decisions.truncate(HISTORY_PAGE);
+            self.next_before_revision = self.decisions.last().ok_or(ControlError::Invalid)?.revision;
+        }
+        Ok(self)
     }
 }
 

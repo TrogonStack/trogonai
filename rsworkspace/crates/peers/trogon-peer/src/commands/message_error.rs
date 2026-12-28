@@ -8,6 +8,8 @@ pub enum MessageError {
     MessageNotFound,
     #[error("batch already acknowledged by application")]
     AlreadyAcknowledged(Box<proto::PeerBatch>),
+    #[error("exhausted batch already retired")]
+    AlreadyRetired,
     #[error("message already settled")]
     AlreadySettled(Box<proto::RecipientReceipt>),
     #[error("oldest prepared batch awaits application acknowledgment")]

@@ -95,6 +95,17 @@ async fn reads_survive_restart_and_reject_stale_or_invalid_transitions() -> Test
         .await?;
     assert_eq!(resumed.status, "active");
     assert_eq!(resumed.revision, 3);
+    for (revision, key) in [(3, pause_id.as_str()), (2, "new-retirement")] {
+        assert_eq!(
+            controls
+                .check_retirement("shop", "checkout", "handoff-1", revision, key)
+                .await,
+            Err(ControlError::Conflict)
+        );
+    }
+    controls
+        .check_retirement("shop", "checkout", "handoff-1", 3, "new-retirement")
+        .await?;
     let cancelled = controls
         .decide(
             "shop",

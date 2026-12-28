@@ -99,3 +99,35 @@ fn replay_rejects_pause_or_resume_while_awaiting_review_but_allows_cancel() -> R
     assert_eq!(state.revision, 4);
     Ok(())
 }
+
+#[test]
+fn retirement_keeps_the_displaced_decision_reachable() -> Result<(), ControlError> {
+    let prior = super::ControlHistoryPage {
+        decisions: (2..=21)
+            .rev()
+            .map(|revision| super::ControlDecision {
+                revision,
+                action: if revision % 2 == 0 { PAUSE.into() } else { RESUME.into() },
+                actor_id: "admin".into(),
+                reason: "operator review".into(),
+                timestamp_ms: revision,
+            })
+            .collect(),
+        next_before_revision: 0,
+    };
+    let mut retirement = super::ControlDecision {
+        revision: 22,
+        action: "retire".into(),
+        actor_id: "admin".into(),
+        reason: "external effects checked".into(),
+        timestamp_ms: 22,
+    };
+    let latest = prior.clone().with_retirement(retirement.clone(), None)?;
+    assert_eq!(latest.decisions.len(), 20);
+    assert_eq!(latest.decisions.first(), Some(&retirement));
+    assert_eq!(latest.next_before_revision, 3);
+    assert_eq!(prior.clone().with_retirement(retirement.clone(), Some(22))?, prior);
+    retirement.revision = 23;
+    assert_eq!(prior.with_retirement(retirement, None), Err(ControlError::Invalid));
+    Ok(())
+}

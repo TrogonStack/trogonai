@@ -1,6 +1,8 @@
 mod forwards;
+mod retirement;
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 
 use trogon_team_nats::{ControlCommand, ControlError};
 use trogon_team_service::{TeamCaller, TeamServiceError as Error};
@@ -91,6 +93,7 @@ impl Host {
         }
         entries.sort_by_key(|row| Reverse((row.entry.timestamp_ms, row.entry.handoff_id.clone())));
         entries.truncate(ACTIVITY_LIMIT);
+        let mut candidates = BTreeSet::new();
         for row in &mut entries {
             let entry = &mut row.entry;
             let id = entry.handoff_id.as_deref().ok_or(Error::InvalidHistory)?;
@@ -123,14 +126,30 @@ impl Host {
             }
             // Keep the application acknowledgment authoritative. A final
             // reserved attempt may still be running or awaiting its receipt.
-            if entry.status.as_deref() == Some("prepared")
+            entry.revision = Some(control.revision);
+            if let Some(retired) = row.recipient.history.state().retirement(id) {
+                if control.status != "active" || control.revision.checked_add(1) != retired.revision {
+                    return Err(Error::InvalidHistory);
+                }
+                entry.revision = retired.revision;
+            } else if entry.status.as_deref() == Some("prepared")
                 && entry.reserved_turns == Some(trogon_peer::MANAGED_TURN_LIMIT)
             {
                 entry.status = Some("turns_exhausted".into());
+                if control.status == "active" && retirement::candidate(row.recipient, row.outbox, id) {
+                    candidates.insert(id.to_owned());
+                }
             }
-            entry.revision = Some(control.revision);
             if control.status != "active" {
                 entry.status = Some(control.status);
+            }
+        }
+        if !candidates.is_empty() {
+            let ready = self.without_work_offers(team, candidates).await;
+            for row in &mut entries {
+                if row.entry.handoff_id.as_ref().is_some_and(|id| ready.contains(id)) {
+                    row.entry.status = Some("retirement_ready".into());
+                }
             }
         }
         if selected.is_none() {
@@ -178,14 +197,25 @@ impl Host {
             return Err(Error::InvalidInput);
         }
         // A control stream is not proof that both participants are still visible in this Team.
-        if self.entries(team, Some(id)).await?.len() != 1 {
+        let directory = self.directory(Some(team)).await?;
+        if self.directory_entries(team, Some(id), &directory).await?.len() != 1 {
             return Err(Error::NotFound);
         }
-        let page = self
+        let mut page = self
             .controls
             .history(&self.project.value, team, id, before_revision)
             .await
             .map_err(|_| Error::Unavailable)?;
+        if let Some(event) = retirement::participants(&directory, id)?
+            .1
+            .history
+            .state()
+            .retirement(id)
+        {
+            page = page
+                .with_retirement(retirement::decision(event)?, before_revision)
+                .map_err(|_| Error::InvalidHistory)?;
+        }
         self.admin(caller, scope).await?;
         Ok(GetHandoffHistoryResponse {
             decisions: page
@@ -211,13 +241,19 @@ impl Host {
     ) -> Result<ControlHandoffResponse, Error> {
         self.admin(caller, scope).await?;
         let team = scope.team_id.value.as_deref().ok_or(Error::InvalidInput)?;
-        let id = request.handoff_id.ok_or(Error::InvalidInput)?;
+        let id = request.handoff_id.clone().ok_or(Error::InvalidInput)?;
         let _gate = self.preparation.write().await;
-        let mut entries = self.entries(team, Some(&id)).await?;
+        let directory = self.directory(Some(team)).await?;
+        let mut entries = self.directory_entries(team, Some(&id), &directory).await?;
         if entries.len() != 1 {
             return Err(Error::NotFound);
         }
         let mut entry = entries.pop().ok_or(Error::NotFound)?;
+        if request.action.as_deref() == Some("retire") {
+            let participants = retirement::participants(&directory, &id)?;
+            self.retire(caller, scope, participants, &mut entry, request).await?;
+            return Ok(ControlHandoffResponse { entry: entry.into() });
+        }
         if !matches!(
             entry.status.as_deref(),
             Some("accepted" | "queued" | "paused" | "awaiting_review" | "cancelled")
