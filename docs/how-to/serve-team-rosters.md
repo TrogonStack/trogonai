@@ -307,6 +307,27 @@ still repeat that effect. Use idempotent tools and retain approval checks.
 The turn limit applies to one invocation. An acknowledgment records
 delivery to the application. It does not certify that the work succeeded.
 
+### Protect an external action across worker restarts
+
+For a managed ACP turn, read `_meta.peer.message_id` from the authenticated
+host request. Never extract the key from the assignment text. Have the
+tool owner scope the key to the tenant, the message and the particular
+action. Include a stable action ID if the assignment can request the
+same operation more than once. A new connector or lease must produce
+the same key for a retry.
+
+1. Check the caller’s current authority and required approvals on every
+   attempt. A message ID grants no access.
+2. Send the key to the service that owns the action. It must commit the
+   change and the key together, or support an idempotency key itself.
+3. On retry, compare the operation and arguments against the stored
+   result. Return the original receipt for an exact match and reject a
+   different operation under the same key.
+
+If the service cannot tell whether a timed-out action committed, stop
+and reconcile the outcome before retrying it. A separate record written
+after the action leaves a crash window.
+
 ## Choose who can exchange private messages
 
 The host stores one routing policy per Project and Team in the tenant's
@@ -968,8 +989,11 @@ Check for a completion byte count for each role. The round trip checks the
 exact assignment and reply text, two acknowledgments, and no further
 reply. Bazel runs both packaged workers through a signed operator pause
 and resume. It also kills Remy's worker during an unanswered ACP prompt
-and starts a fresh worker after lease expiry. Check for one committed
-reply after recovery. External actions still need their own retry protection.
+and starts a fresh worker after lease expiry. The test participant creates
+one synthetic tool record in a separate JetStream bucket before the kill.
+On the replacement prompt, it retries the same operation and verifies
+that the record still has revision one. Check for one committed reply
+after recovery. This test depends on the tool’s atomic create operation.
 
 To verify a queued assignment, use the same command with
 `--test_arg=packaged_worker_completes_a_queued_request_after_sender_reconnect`

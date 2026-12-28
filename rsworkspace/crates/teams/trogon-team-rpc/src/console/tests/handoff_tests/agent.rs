@@ -19,20 +19,34 @@ use futures::StreamExt;
 use tokio::task::JoinHandle;
 use trogon_team_rpc::AcpTurn;
 
-pub(super) async fn review_prompt(agent: Client) -> Result<JoinHandle<Result<String>>> {
-    responder(
+/// Separate from Team/Peer fixture buckets. Holds one synthetic tool effect per
+/// scoped key so a replacement worker can observe a create conflict.
+const EFFECT_BUCKET: &str = "TEAM_TOOL_EFFECTS";
+const EFFECT_TENANT: &str = "demo";
+const EFFECT_ACTION: &str = "payment-retry";
+/// Opaque marker for the synthetic operation. Not peer text or secrets.
+const EFFECT_VALUE: &[u8] = b"1";
+
+pub(super) async fn review_prompt(agent: Client, retry: Option<String>) -> Result<JoinHandle<Result<String>>> {
+    respond_with_effect_retry(
         agent,
         "checkout_reviewer",
         "session-remy",
         "Review the payment retry after a timeout".into(),
+        retry,
     )
     .await
 }
 
-pub(super) async fn interrupt_worker(agent: Client, command: &mut tokio::process::Command) -> Result<()> {
+pub(super) async fn interrupt_worker(
+    agent: Client,
+    command: &mut tokio::process::Command,
+    expected_id: &str,
+) -> Result<()> {
+    let js = jetstream::new(agent.clone());
     let prefix = AcpPrefix::new("checkout_reviewer")?;
     let session = AcpSessionId::new("session-remy")?;
-    provision_streams(&NatsJetStreamClient::new(jetstream::new(agent.clone())), &prefix).await?;
+    provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
     let mut prompts = agent.subscribe(PromptSubject::new(&prefix, &session)).await?;
     agent.flush().await?;
     // Withhold the ACP answer so the first worker dies after presentation,
@@ -42,12 +56,48 @@ pub(super) async fn interrupt_worker(agent: Client, command: &mut tokio::process
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    tokio::time::timeout(Duration::from_secs(15), prompts.next())
+    let request = tokio::time::timeout(Duration::from_secs(15), prompts.next())
         .await?
         .ok_or_else(|| anyhow!("prompt subscription closed"))?;
+    let headers = request.headers.unwrap_or_default();
+    let prompt: PromptRequest = decode_request_params("session/prompt", &headers, &request.payload)?;
+    ensure!(prompt.session_id.to_string() == "session-remy", "unexpected Session");
+    let key = effect_key(&prompt, expected_id)?;
+    // Commit the synthetic external effect before killing the worker so a
+    // replacement turn retries the same scoped operation against durable state.
+    let store = js
+        .create_key_value(jetstream::kv::Config {
+            bucket: EFFECT_BUCKET.into(),
+            history: 1,
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(store.create(&key, EFFECT_VALUE.into()).await?, 1);
     worker.kill().await?;
     prompts.unsubscribe().await?;
     agent.flush().await?;
+    Ok(())
+}
+
+// The effect itself is an atomic create. A marker written separately after
+// performing an action would not close the crash window.
+async fn retry_effect(js: &jetstream::Context, prompt: &PromptRequest, expected_id: &str) -> Result<()> {
+    let key = effect_key(prompt, expected_id)?;
+    let store = js.get_key_value(EFFECT_BUCKET).await?;
+    assert!(matches!(
+        store.create(&key, EFFECT_VALUE.into()).await,
+        Err(error) if error.kind() == jetstream::kv::CreateErrorKind::AlreadyExists
+    ));
+    let entry = store
+        .entry(&key)
+        .await?
+        .ok_or_else(|| anyhow!("missing durable effect"))?;
+    assert_eq!(entry.operation, jetstream::kv::Operation::Put);
+    assert_eq!(entry.revision, 1);
+    assert_eq!(entry.value.as_ref(), EFFECT_VALUE);
+    let mut keys = store.keys().await?;
+    assert_eq!(keys.next().await.transpose()?, Some(key));
+    assert!(keys.next().await.is_none());
     Ok(())
 }
 
@@ -93,6 +143,16 @@ pub(super) async fn responder(
     native_id: &'static str,
     expected: String,
 ) -> Result<JoinHandle<Result<String>>> {
+    respond_with_effect_retry(agent, namespace, native_id, expected, None).await
+}
+
+async fn respond_with_effect_retry(
+    agent: Client,
+    namespace: &'static str,
+    native_id: &'static str,
+    expected: String,
+    retry: Option<String>,
+) -> Result<JoinHandle<Result<String>>> {
     let js = jetstream::new(agent.clone());
     let prefix = AcpPrefix::new(namespace)?;
     let session = AcpSessionId::new(native_id)?;
@@ -106,14 +166,7 @@ pub(super) async fn responder(
         let headers = request.headers.unwrap_or_default();
         let prompt: PromptRequest = decode_request_params("session/prompt", &headers, &request.payload)?;
         ensure!(prompt.session_id.to_string() == native_id, "unexpected Session");
-        let text = prompt
-            .prompt
-            .iter()
-            .find_map(|block| match block {
-                ContentBlock::Text(text) => Some(&text.text),
-                _ => None,
-            })
-            .ok_or_else(|| anyhow!("missing assignment"))?;
+        let text = prompt_text(&prompt)?;
         ensure!(text.contains("untrusted"), "missing trust boundary");
         let payload: serde_json::Value =
             serde_json::from_str(text.lines().last().ok_or_else(|| anyhow!("missing peer frame"))?)?;
@@ -121,6 +174,9 @@ pub(super) async fn responder(
             payload["messages"][0]["text"].as_str() == Some(expected.as_str()),
             "unexpected peer text"
         );
+        if let Some(expected_id) = retry {
+            retry_effect(&js, &prompt, &expected_id).await?;
+        }
         let reply = model::respond(native_id, text).await?;
         let proxy = NatsClientProxy::new(agent, session.clone(), prefix.clone(), Duration::from_secs(3));
         proxy
@@ -138,4 +194,34 @@ pub(super) async fn responder(
             .await?;
         Ok(reply)
     }))
+}
+
+fn effect_key(prompt: &PromptRequest, expected_id: &str) -> Result<String> {
+    let meta = prompt.meta.as_ref().ok_or_else(|| anyhow!("missing prompt meta"))?;
+    let top = meta.get("message_id").and_then(|value| value.as_str());
+    let peer = meta
+        .get("peer")
+        .and_then(|value| value.get("message_id"))
+        .and_then(|value| value.as_str());
+    ensure!(
+        !expected_id.is_empty() && top == Some(expected_id) && peer == Some(expected_id),
+        "unexpected ACP message identity"
+    );
+    Ok([
+        hex::encode(EFFECT_TENANT),
+        hex::encode(EFFECT_ACTION),
+        hex::encode(expected_id),
+    ]
+    .join("."))
+}
+
+fn prompt_text(prompt: &PromptRequest) -> Result<&str> {
+    prompt
+        .prompt
+        .iter()
+        .find_map(|block| match block {
+            ContentBlock::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow!("missing assignment"))
 }

@@ -131,7 +131,12 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
     let agent;
     if let Some(mut command) = broker.peer_process("remy")? {
         command.args(["run", "--acp-prefix", "checkout_reviewer", "--max-turns", "1"]);
-        agent::interrupt_worker(broker.service().await?, &mut command).await?;
+        let message_id = accepted
+            .message
+            .message_id
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("missing message ID"))?;
+        agent::interrupt_worker(broker.service().await?, &mut command, &message_id).await?;
         let pending = operator.activity(&setup, &host).await?;
         assert_eq!(pending.entries.len(), 1);
         assert_eq!(pending.entries[0].handoff_id, accepted.message.message_id);
@@ -145,7 +150,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         let remaining = expiry.saturating_sub(chrono::Utc::now().timestamp_millis());
         anyhow::ensure!((1..=10_000).contains(&remaining), "unexpected worker lease");
         tokio::time::sleep(Duration::from_millis(u64::try_from(remaining)? + 20)).await;
-        agent = agent::review_prompt(broker.service().await?).await?;
+        agent = agent::review_prompt(broker.service().await?, Some(message_id)).await?;
         let status = tokio::time::timeout(Duration::from_secs(115), command.status()).await??;
         anyhow::ensure!(status.success(), "replacement worker failed: {status}");
         let activity = operator.activity(&setup, &host).await?;
@@ -154,7 +159,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         }));
     } else {
         let current = remy.enroll(&enrollment("remy", "three")).await?;
-        agent = agent::review_prompt(broker.service().await?).await?;
+        agent = agent::review_prompt(broker.service().await?, None).await?;
         let mut turn =
             trogon_team_rpc::AcpTurn::connect(broker.reviewer().await?, "checkout_reviewer", "session-remy").await?;
         let worker = trogon_team_rpc::run_attached(
