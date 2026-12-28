@@ -169,6 +169,21 @@ async fn check_private_offer(other_agent: &str) -> Result<()> {
     assert_eq!(remy_view.offers[0].revision, Some(1));
     assert_eq!(remy_view.offers[0].private_only, Some(true));
     assert_eq!(remy_view.offers[0].private_request_ready, Some(true));
+    assert_eq!(remy_work.list_eligible_work(&worker_list(3, true)).await?, remy_view);
+    assert!(
+        remy_work
+            .list_eligible_work(&worker_list(3, false))
+            .await?
+            .offers
+            .is_empty()
+    );
+    assert!(
+        sage_work
+            .list_eligible_work(&worker_list(3, true))
+            .await?
+            .offers
+            .is_empty()
+    );
     let remy_read = remy_work.get_work(&get()).await?;
     assert_eq!(remy_read.work.private_recipient_agent_id.as_deref(), Some("remy"));
     assert_eq!(remy_read.work.status.as_deref(), Some("offered"));

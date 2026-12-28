@@ -354,6 +354,7 @@ async fn execute(
                 team_id: team_id(scope),
                 page_size,
                 after_task_id,
+                worker_match: Default::default(),
             };
             let response = work_rpc.list_eligible_work(&request).await?;
             ensure!(

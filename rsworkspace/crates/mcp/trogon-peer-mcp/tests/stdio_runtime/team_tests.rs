@@ -146,6 +146,7 @@ async fn serve_deterministic_team_lists(client: &Client) -> TestResult<[async_na
             team_id: team.clone().into(),
             page_size: None,
             after_task_id: None,
+            worker_match: Default::default(),
         }
         .encode_to_vec(),
         work_list_response().encode_to_vec(),

@@ -112,6 +112,8 @@ async fn stale_discovery_cannot_take_a_private_reservation_over_tls() -> Result<
     .await?;
     ready(&recipient, None).await?;
 
+    let match_head = worker_list(3, true);
+    assert!(recipient.list_eligible_work(&match_head).await?.offers.is_empty());
     let take = claim(1);
     send(
         &app,
@@ -142,6 +144,8 @@ async fn stale_discovery_cannot_take_a_private_reservation_over_tls() -> Result<
     )
     .await?;
     ready(&recipient, Some("task-1")).await?;
+    assert_eq!(recipient.list_eligible_work(&match_head).await?.offers.len(), 1);
+    assert!(sender.list_eligible_work(&match_head).await?.offers.is_empty());
 
     assert!(
         sender

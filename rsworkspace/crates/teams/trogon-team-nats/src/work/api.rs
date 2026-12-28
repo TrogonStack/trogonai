@@ -1,3 +1,4 @@
+use futures::StreamExt as _;
 use trogon_decider_runtime::{
     AppendFailure, CommandError, CommandExecution, Decider, Headers, ReadFrom, ReadStreamRequest, ReplayLimit,
     StreamAppend, StreamRead, read_stream_for_execution,
@@ -9,6 +10,7 @@ use trogon_team::{
 
 use crate::RoleAssignment;
 
+use super::ordered_scan::map_ordered_bounded;
 use super::store::{WorkJetStreamStore, WorkListError};
 
 // Only the first validated event can establish who originated the offer.
@@ -285,23 +287,10 @@ impl WorkApi<WorkJetStreamStore> {
         max_tasks: usize,
     ) -> Result<bool, WorkListError> {
         let tasks = self.store.list_tasks(project, team, max_tasks).await?;
-        let tenant = self.store.tenant().value.as_str();
-        for task in &tasks {
-            let stream = WorkStreamId::try_from(
-                WorkScope::new(
-                    tenant,
-                    project,
-                    team,
-                    TaskId::new(task.as_str()).map_err(|_| WorkListError::Subject)?,
-                )
-                .map_err(|_| WorkListError::Subject)?,
-            )
-            .map_err(|_| WorkListError::Subject)?;
-            let (view, offer_correlation) = self.load_validated(&stream).await.map_err(work_list_read_error)?;
-            let scope = view.stream.scope();
-            if scope.tenant_id != tenant || scope.project_id != project || scope.team_id != team {
-                return Err(WorkListError::InvalidHistory);
-            }
+        let task_count = tasks.len();
+        let mut reads = map_ordered_bounded(tasks, |task| self.read_listed_task(project, team, task));
+        while let Some(result) = reads.next().await {
+            let (_, offer_correlation) = result?;
             if offer_correlation
                 .as_ref()
                 .is_some_and(|found| found.correlation.as_str() == correlation)
@@ -309,7 +298,7 @@ impl WorkApi<WorkJetStreamStore> {
                 return Ok(true);
             }
         }
-        if tasks.len() >= max_tasks {
+        if task_count >= max_tasks {
             Err(WorkListError::Overflow)
         } else {
             Ok(false)
@@ -348,6 +337,24 @@ impl WorkApi<WorkJetStreamStore> {
         Ok(offers)
     }
 
+    async fn read_listed_task(
+        &self,
+        project: &str,
+        team: &str,
+        task: String,
+    ) -> Result<(WorkView, Option<OfferOrigin>), WorkListError> {
+        let tenant = self.store.tenant().value.as_str();
+        let task = TaskId::new(task).map_err(|_| WorkListError::Subject)?;
+        let scope = WorkScope::new(tenant, project, team, task).map_err(|_| WorkListError::Subject)?;
+        let stream = WorkStreamId::try_from(scope).map_err(|_| WorkListError::Subject)?;
+        let (view, origin) = self.load_validated(&stream).await.map_err(work_list_read_error)?;
+        let scope = view.stream.scope();
+        if scope.tenant_id != tenant || scope.project_id != project || scope.team_id != team {
+            return Err(WorkListError::InvalidHistory);
+        }
+        Ok((view, origin))
+    }
+
     // Visiting offers during the reservation scan avoids a second replay.
     // Direct claims need only the total, so they retain no other task data.
     async fn inspect_team_work(
@@ -365,21 +372,11 @@ impl WorkApi<WorkJetStreamStore> {
             .list_tasks(&assignment.project_id, &assignment.team_id, max_tasks)
             .await?;
         let mut reserved_budget = 0u64;
-        for task in tasks {
-            let stream = WorkStreamId::try_from(
-                WorkScope::new(
-                    assignment.tenant_id.as_str(),
-                    assignment.project_id.as_str(),
-                    assignment.team_id.as_str(),
-                    TaskId::new(task).map_err(|_| WorkListError::Subject)?,
-                )
-                .map_err(|_| WorkListError::Subject)?,
-            )
-            .map_err(|_| WorkListError::Subject)?;
-            let view = self.get(&stream).await.map_err(work_list_read_error)?;
-            if !same_team_scope(&view, assignment) {
-                return Err(WorkListError::InvalidHistory);
-            }
+        let mut reads = map_ordered_bounded(tasks, |task| {
+            self.read_listed_task(&assignment.project_id, &assignment.team_id, task)
+        });
+        while let Some(result) = reads.next().await {
+            let (view, _) = result?;
             if let Some(budget) = active_reservation(&view, &assignment.agent_id, now_ms) {
                 reserved_budget = reserved_budget.checked_add(budget).ok_or(WorkListError::Overflow)?;
             }
@@ -399,13 +396,6 @@ fn work_list_read_error(error: WorkDispatchError) -> WorkListError {
             WorkListError::Unavailable
         }
     }
-}
-
-fn same_team_scope(view: &WorkView, assignment: &RoleAssignment) -> bool {
-    let scope = view.stream.scope();
-    scope.tenant_id == assignment.tenant_id
-        && scope.project_id == assignment.project_id
-        && scope.team_id == assignment.team_id
 }
 
 fn active_reservation(view: &WorkView, agent_id: &str, now_ms: u64) -> Option<u64> {

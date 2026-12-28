@@ -16,7 +16,7 @@ use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1::AttachmentRef;
 use trogonai_proto::teams::{
     ClaimPrivateWorkRequest, ClaimPrivateWorkResponse, ClaimWorkRequest, ClaimWorkResponse, EligibleWork,
-    GetWorkRequest, ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId, TeamId, WorkView,
+    GetWorkRequest, ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId, TeamId, WorkView, WorkerMatch,
 };
 
 use crate::ClaimedAssignment;
@@ -248,6 +248,13 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
         team_id: team_id.clone().into(),
         page_size: Some(WORK_PAGE_SIZE),
         after_task_id: None,
+        // Older hosts may return unfiltered pages. Recheck every candidate below.
+        worker_match: WorkerMatch {
+            role_id: Some(role_id.to_owned()),
+            maximum_budget: Some(maximum_budget),
+            private_ready: Some(matches!(kind, OfferKind::PrivateReady { .. })),
+        }
+        .into(),
     };
     let mut attempts = 0usize;
     for _ in 0..WORK_PAGE_LIMIT {

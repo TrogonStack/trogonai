@@ -21,6 +21,7 @@ fn page(page_size: Option<u32>, after_task_id: Option<String>) -> ListEligibleWo
         team_id: setup::team().into(),
         page_size,
         after_task_id,
+        worker_match: Default::default(),
     }
 }
 
@@ -176,6 +177,24 @@ async fn paged_discovery_retains_past_128_without_leaking_hidden_offers() -> Res
     assert_eq!(second.offers[0].offer_budget, Some(1));
     assert!(second.next_after_task_id.is_none());
 
+    // Only the last eligible offer fits. Apply the filter before both
+    // legacy overflow and page slicing, without leaking a cursor for noise.
+    let mut matched = worker_list(1, false);
+    assert_eq!(remy.list_eligible_work(&matched).await?, second);
+    matched.page_size = Some(1);
+    assert_eq!(remy.list_eligible_work(&matched).await?, second);
+    matched.after_task_id = Some(task_id(128));
+    assert_eq!(
+        remy.list_eligible_work(&matched).await?,
+        ListEligibleWorkResponse::default()
+    );
+    assert!(remy.list_eligible_work(&worker_list(3, true)).await?.offers.is_empty());
+    assert!(
+        remy.list_eligible_work(&worker_list(0, false))
+            .await
+            .is_err_and(|error| has_code(error, Code::INVALID_ARGUMENT))
+    );
+
     // A cursor naming a hidden task still only advances among visible offers.
     let after_hidden = remy
         .list_eligible_work(&page(Some(1), Some("page-064-hidden-role".into())))
@@ -187,7 +206,7 @@ async fn paged_discovery_retains_past_128_without_leaking_hidden_offers() -> Res
     // Only the final offer fits this worker's spending limit.
     let claimed = trogon_team_rpc::claim_next_for_role(&remy, setup::project(), setup::team(), "reviewer", 1)
         .await?
-        .ok_or_else(|| anyhow::anyhow!("worker missed the second page"))?;
+        .ok_or_else(|| anyhow::anyhow!("worker missed the only affordable offer"))?;
     assert_eq!(claimed.task_id, last.task_id);
     assert_eq!(claimed.holder_id.as_deref(), Some("remy"));
     assert_eq!(claimed.claim_budget, last.offer_budget);

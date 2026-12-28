@@ -29,6 +29,30 @@ async fn private_worker_checks_later_pages_for_the_inbox_head() {
 }
 
 #[tokio::test]
+async fn every_page_requests_the_same_role_budget_and_claim_mode() {
+    for private in [false, true] {
+        let pool = pages(vec![offer("a", 1, "other", 1)], "a", vec![]);
+        let result = if private {
+            run_private(&pool, "builder", 7).await
+        } else {
+            run(&pool, "builder", 7).await
+        };
+        assert_eq!(result, Ok(None));
+        let calls = pool
+            .list_calls
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(calls.len(), 2);
+        for (request, cursor) in calls.iter().zip([None, Some("a")]) {
+            assert_eq!(request.after_task_id.as_deref(), cursor);
+            assert_eq!(request.worker_match.role_id.as_deref(), Some("builder"));
+            assert_eq!(request.worker_match.maximum_budget, Some(7));
+            assert_eq!(request.worker_match.private_ready, Some(private));
+        }
+    }
+}
+
+#[tokio::test]
 async fn corrupt_or_repeated_cursor_stops_before_claiming() {
     for pool in [
         pages(vec![], "a", vec![]),

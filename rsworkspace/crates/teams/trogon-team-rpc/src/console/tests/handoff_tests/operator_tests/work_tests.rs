@@ -67,8 +67,21 @@ fn list() -> ListEligibleWorkRequest {
     ListEligibleWorkRequest {
         page_size: None,
         after_task_id: None,
+        worker_match: Default::default(),
         project_id: setup::project().into(),
         team_id: setup::team().into(),
+    }
+}
+
+fn worker_list(budget: u64, private_ready: bool) -> ListEligibleWorkRequest {
+    ListEligibleWorkRequest {
+        worker_match: trogonai_proto::teams::WorkerMatch {
+            role_id: Some("reviewer".into()),
+            maximum_budget: Some(budget),
+            private_ready: Some(private_ready),
+        }
+        .into(),
+        ..list()
     }
 }
 

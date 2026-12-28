@@ -3,6 +3,7 @@
 mod api;
 mod config;
 mod error;
+mod ordered_scan;
 mod profile;
 mod store;
 mod subjects;
