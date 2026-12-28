@@ -36,6 +36,8 @@ pub trait ScopedTeamStore: StreamRead<TeamStreamId> + StreamAppend<TeamStreamId>
 pub enum TeamOperation<'a> {
     Create,
     ManageHandoffs,
+    ManageChannels,
+    ParticipateInChannels,
     Get,
     Add(&'a AgentId),
     Remove(&'a AgentId),

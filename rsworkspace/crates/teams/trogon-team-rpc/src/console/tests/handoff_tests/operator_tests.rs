@@ -1,3 +1,5 @@
+mod channel_tests;
+
 use super::super::{router, viewer};
 use super::{Broker, Setup, assignment, enrollment, setup};
 use crate::console::constants::{ACTIVITY, CONTROL};

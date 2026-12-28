@@ -186,6 +186,17 @@ impl ChannelState {
         if self.0.posts.contains_key(message_id) {
             return Err(ChannelError::DuplicateMessageId);
         }
+        self.validate_references(sender, reply_to, mentions)
+    }
+
+    /// Validate the intended audience and reply before reserving vault capacity.
+    pub fn validate_references(
+        &self,
+        sender: &ChannelPrincipal,
+        reply_to: Option<&MessageId>,
+        mentions: &[ChannelPrincipal],
+    ) -> Result<(), ChannelError> {
+        self.require_member(sender)?;
         if mentions.len() > 128
             || mentions
                 .iter()

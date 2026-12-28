@@ -38,6 +38,9 @@ pub(super) fn router(
         routes = routes
             .route(constants::ACTIVITY, post(handle))
             .route(constants::CONTROL, post(handle));
+        for method in constants::CHANNEL_METHODS {
+            routes = routes.route(&format!("{}{method}", constants::CHANNEL), post(handle));
+        }
     }
     routes
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -120,6 +123,9 @@ impl Gateway {
             return Ok(self.service.get_team(caller, request).await?.encode_to_vec());
         }
         let peers = self.peers.as_ref().ok_or(TeamServiceError::NotFound)?;
+        if let Some(method) = path.strip_prefix(constants::CHANNEL) {
+            return peers.person_channel(&self.service, caller, method, body).await;
+        }
         let (query, command) = match path {
             constants::ACTIVITY => {
                 let request = GetActivityRequest::decode_from_slice(body).map_err(invalid)?;
