@@ -4,7 +4,9 @@ use serde_json::{Map, Value};
 use trogon_peer::{PeerDisplayName, PeerId};
 use trogon_peer_nats::PeerRpcClient;
 use trogon_peer_service::WorkLimit;
-use trogonai_proto::peers::v1alpha1::{AttachmentRef, PeerAvailability, PeerPresence, RosterRequest, RosterResponse};
+use trogonai_proto::peers::v1alpha1::{
+    AttachmentRef, DeliveryCapability, PeerAvailability, PeerPresence, RosterRequest, RosterResponse,
+};
 
 fn presence(peer: PeerPresence) -> Result<Value> {
     let id = PeerId::parse(peer.peer_id.ok_or_else(|| anyhow!("missing peer ID"))?)?;
@@ -16,7 +18,13 @@ fn presence(peer: PeerPresence) -> Result<Value> {
         Some(PeerAvailability::PEER_AVAILABILITY_DRAINING) => "draining",
         _ => return Err(anyhow!("peer availability missing")),
     };
+    let delivery = match peer.delivery_capability.map(|v| v.as_known()) {
+        None | Some(Some(DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)) => "on_user_prompt",
+        Some(Some(DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE)) => "autonomous_idle_wake",
+        _ => return Err(anyhow!("unknown peer delivery capability")),
+    };
     let mut row = Map::new();
+    row.insert("delivery_capability".into(), delivery.into());
     row.insert("peer_id".into(), id.as_str().into());
     row.insert("display_name".into(), name.as_str().into());
     row.insert("availability".into(), availability.into());

@@ -89,6 +89,18 @@ pub struct PeerState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub next_intake_ordinal: ::core::option::Option<u64>,
+    /// Cleared when a connector replaces the lease; unset means prompt-only.
+    ///
+    /// Field 11: `delivery_capability`
+    #[serde(
+        rename = "deliveryCapability",
+        alias = "delivery_capability",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub delivery_capability: ::core::option::Option<
+        ::buffa::EnumValue<super::super::v1alpha1::DeliveryCapability>,
+    >,
 }
 impl ::core::fmt::Debug for PeerState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -103,6 +115,7 @@ impl ::core::fmt::Debug for PeerState {
             .field("batches", &self.batches)
             .field("dispositions", &self.dispositions)
             .field("next_intake_ordinal", &self.next_intake_ordinal)
+            .field("delivery_capability", &self.delivery_capability)
             .finish()
     }
 }
@@ -139,6 +152,16 @@ impl PeerState {
     ///Sets [`Self::next_intake_ordinal`] to `Some(value)`, consuming and returning `self`.
     pub fn with_next_intake_ordinal(mut self, value: u64) -> Self {
         self.next_intake_ordinal = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::delivery_capability`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_delivery_capability(
+        mut self,
+        value: impl Into<::buffa::EnumValue<super::super::v1alpha1::DeliveryCapability>>,
+    ) -> Self {
+        self.delivery_capability = Some(value.into());
         self
     }
 }
@@ -227,6 +250,9 @@ impl ::buffa::Message for PeerState {
         if let Some(v) = self.next_intake_ordinal {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.delivery_capability {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -300,6 +326,9 @@ impl ::buffa::Message for PeerState {
         }
         if let Some(v) = self.next_intake_ordinal {
             ::buffa::types::put_uint64_field(10u32, v, buf);
+        }
+        if let Some(ref v) = self.delivery_capability {
+            ::buffa::types::put_int32_field(11u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -421,6 +450,15 @@ impl ::buffa::Message for PeerState {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.delivery_capability = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -438,6 +476,7 @@ impl ::buffa::Message for PeerState {
         self.batches.clear();
         self.dispositions.clear();
         self.next_intake_ordinal = ::core::option::Option::None;
+        self.delivery_capability = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PeerState {

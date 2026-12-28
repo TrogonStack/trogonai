@@ -41,7 +41,11 @@ where
             .as_option()
             .map(|at| datetime_from_timestamp(at).map_err(|_| PeerApplicationError::Input))
             .transpose()?;
-        let observation = PeerObservation::new(availability, condition, active)?;
+        let delivery_capability = request
+            .delivery_capability
+            .map(|value| value.as_known().ok_or(PeerApplicationError::Input))
+            .transpose()?;
+        let observation = PeerObservation::new(availability, condition, active, delivery_capability)?;
         let principal = CommandPrincipal::new(PrincipalKind::Agent, PrincipalId::new(owner.caller().as_str())?);
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         let mut validated_position = None;

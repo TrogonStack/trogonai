@@ -7,6 +7,8 @@
 pub enum DeliveryCapability {
     DELIVERY_CAPABILITY_UNSPECIFIED = 0i32,
     DELIVERY_CAPABILITY_ON_USER_PROMPT = 1i32,
+    /// Connector may start a turn while idle without a user prompt.
+    DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE = 2i32,
 }
 impl DeliveryCapability {
     ///Idiomatic alias for [`Self::DELIVERY_CAPABILITY_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -15,6 +17,9 @@ impl DeliveryCapability {
     ///Idiomatic alias for [`Self::DELIVERY_CAPABILITY_ON_USER_PROMPT`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const OnUserPrompt: Self = Self::DELIVERY_CAPABILITY_ON_USER_PROMPT;
+    ///Idiomatic alias for [`Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const AutonomousIdleWake: Self = Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
 }
 impl ::core::default::Default for DeliveryCapability {
     fn default() -> Self {
@@ -116,6 +121,11 @@ impl ::buffa::Enumeration for DeliveryCapability {
             1i32 => {
                 ::core::option::Option::Some(Self::DELIVERY_CAPABILITY_ON_USER_PROMPT)
             }
+            2i32 => {
+                ::core::option::Option::Some(
+                    Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -128,6 +138,9 @@ impl ::buffa::Enumeration for DeliveryCapability {
             Self::DELIVERY_CAPABILITY_ON_USER_PROMPT => {
                 "DELIVERY_CAPABILITY_ON_USER_PROMPT"
             }
+            Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE => {
+                "DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE"
+            }
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -138,6 +151,11 @@ impl ::buffa::Enumeration for DeliveryCapability {
             "DELIVERY_CAPABILITY_ON_USER_PROMPT" => {
                 ::core::option::Option::Some(Self::DELIVERY_CAPABILITY_ON_USER_PROMPT)
             }
+            "DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE" => {
+                ::core::option::Option::Some(
+                    Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -145,6 +163,7 @@ impl ::buffa::Enumeration for DeliveryCapability {
         &[
             Self::DELIVERY_CAPABILITY_UNSPECIFIED,
             Self::DELIVERY_CAPABILITY_ON_USER_PROMPT,
+            Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
         ]
     }
 }

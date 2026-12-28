@@ -68,10 +68,15 @@ pub(crate) fn roster_metadata(response: v1::RosterResponse) -> Result<Value, Pee
             value
                 .as_known()
                 .is_none_or(|known| known == v1::PeerCondition::PEER_CONDITION_UNSPECIFIED)
-        }) || peer.delivery_capability.as_ref().and_then(|value| value.as_known())
-            != Some(v1::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)
-        {
+        }) {
             return Err(PeerMcpError::InvalidMetadata);
+        }
+        match peer.delivery_capability.as_ref().and_then(|value| value.as_known()) {
+            Some(
+                v1::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT
+                | v1::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
+            ) => {}
+            _ => return Err(PeerMcpError::InvalidMetadata),
         }
         let observed = peer.observed_at.as_option().ok_or(PeerMcpError::InvalidMetadata)?;
         let expires = peer.expires_at.as_option().ok_or(PeerMcpError::InvalidMetadata)?;

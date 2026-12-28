@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.peers.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
+import "trogonai/peers/v1alpha1/delivery_capability.proto";
 import "trogonai/peers/v1alpha1/peer_attachment.proto";
 import "trogonai/peers/v1alpha1/peer_availability.proto";
 import "trogonai/peers/v1alpha1/peer_condition.proto";
@@ -12,4 +13,5 @@ message PeerHeartbeatRecorded {
   PeerAvailability availability = 2;
   PeerCondition condition = 3;
   google.protobuf.Timestamp active_at = 4;
+  DeliveryCapability delivery_capability = 5;
 }

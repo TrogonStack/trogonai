@@ -4,6 +4,7 @@ package trogonai.peers.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
 import "trogonai/peers/v1alpha1/attachment_ref.proto";
+import "trogonai/peers/v1alpha1/delivery_capability.proto";
 import "trogonai/peers/v1alpha1/peer_availability.proto";
 import "trogonai/peers/v1alpha1/peer_condition.proto";
 
@@ -15,4 +16,6 @@ message HeartbeatRequest {
   PeerCondition condition = 3;
   // Reported activity is an observation and cannot extend a connector lease.
   google.protobuf.Timestamp active_at = 4;
+  // Omitted capability defaults to prompt-only for older connectors.
+  DeliveryCapability delivery_capability = 5;
 }

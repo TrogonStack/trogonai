@@ -175,14 +175,14 @@ fn heartbeat_and_detach_bind_current_peer_only() {
     let bob = identity("bob", "session-b");
     let permit = policy(alice.clone(), std::slice::from_ref(&bob));
     let principal = principal_for(&alice);
-    let observation = PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap();
+    let observation = PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap();
     let heartbeat = Heartbeat::new(alice.owner().clone(), attachment(&alice), observation, time());
     assert!(CommandAuthorizer::authorize(&permit, &principal, &heartbeat).is_ok());
 
     let foreign = Heartbeat::new(
         alice.owner().clone(),
         AttachmentRef::new(bob.peer_id().clone(), ConnectorId::new("connector").unwrap(), 1).unwrap(),
-        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
+        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap(),
         time(),
     );
     assert!(CommandAuthorizer::authorize(&permit, &principal, &foreign).is_err());

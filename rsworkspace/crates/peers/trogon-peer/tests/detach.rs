@@ -177,7 +177,7 @@ fn detached_attachment_can_be_replaced_without_waiting_for_its_old_lease() {
     let heartbeat = Heartbeat::new(
         identity().owner().clone(),
         reference("old_connector", 1),
-        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
+        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap(),
         now,
     );
     TestCase::<Heartbeat>::new()

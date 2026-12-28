@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.peers.state.v1alpha1;
 
 import "google/protobuf/timestamp.proto";
+import "trogonai/peers/v1alpha1/delivery_capability.proto";
 import "trogonai/peers/v1alpha1/inbox_entry.proto";
 import "trogonai/peers/v1alpha1/outbox_entry.proto";
 import "trogonai/peers/v1alpha1/peer_attachment.proto";
@@ -25,4 +26,6 @@ message PeerState {
   repeated trogonai.peers.v1alpha1.PeerBatch batches = 8;
   repeated trogonai.peers.v1alpha1.RecipientReceipt dispositions = 9;
   uint64 next_intake_ordinal = 10;
+  // Cleared when a connector replaces the lease; unset means prompt-only.
+  trogonai.peers.v1alpha1.DeliveryCapability delivery_capability = 11;
 }

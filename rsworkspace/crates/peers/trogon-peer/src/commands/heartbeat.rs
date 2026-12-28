@@ -87,6 +87,15 @@ impl Decider for Heartbeat {
             .or(previous_activity)
             .map(|at| MessageField::some(timestamp_from_datetime(&at)))
             .unwrap_or_default();
+        let previous_capability = state.delivery_capability.and_then(|value| value.as_known());
+        let delivery_capability = Some(
+            command
+                .observation
+                .delivery_capability()
+                .or(previous_capability)
+                .unwrap_or(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)
+                .into(),
+        );
         Ok(Decision::event(PeerEvent {
             event: Some(
                 proto::PeerHeartbeatRecorded {
@@ -94,6 +103,7 @@ impl Decider for Heartbeat {
                     availability: Some(command.observation.availability().into()),
                     condition: command.observation.condition().map(Into::into),
                     active_at,
+                    delivery_capability,
                 }
                 .into(),
             ),

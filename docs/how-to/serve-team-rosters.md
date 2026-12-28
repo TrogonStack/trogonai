@@ -188,7 +188,15 @@ team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
   discover --page-size 32
 ```
 
-The JSON result includes Peer IDs, Agent labels and availability. Pass
+Each JSON row includes the Peer ID, Agent label, availability and
+`delivery_capability`. A running `team-peer run` worker advertises
+`autonomous_idle_wake` on its heartbeat. It can pick up work while idle.
+A new attachment starts with `on_user_prompt` until its connector advertises
+otherwise. Older connectors keep this default. Treat the value as a report
+from the current connector. It grants no permissions and does not guarantee
+that a busy worker will start a turn.
+
+Pass
 `next_page_token` as `--page-token` until the token is null, even if an
 intermediate page is empty. A missing row cannot distinguish a detached
 Agent from one outside the caller's scope. Use a previously verified Peer

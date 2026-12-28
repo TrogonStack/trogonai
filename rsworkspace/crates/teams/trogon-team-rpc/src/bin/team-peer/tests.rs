@@ -33,7 +33,8 @@ fn discovery_preserves_the_cursor_without_exposing_attachment_details() -> Resul
     assert_eq!(page["peers"][0]["peer_id"], id);
     assert_eq!(page["peers"][0]["display_name"], "remy");
     assert_eq!(page["peers"][0]["availability"], "busy");
-    assert_eq!(page["peers"][0].as_object().map(|row| row.len()), Some(3));
+    assert_eq!(page["peers"][0]["delivery_capability"], "on_user_prompt");
+    assert_eq!(page["peers"][0].as_object().map(|row| row.len()), Some(4));
     assert!(discover::project(peer::RosterResponse::default())?["next_page_token"].is_null());
     Ok(())
 }
