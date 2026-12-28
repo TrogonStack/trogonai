@@ -10,9 +10,9 @@ use futures_util::lock::{Mutex, MutexGuard};
 use trogonai_harness_agent::kernel_snapshot::KernelSnapshot;
 use trogonai_harness_agent::portable_journal::JournalError;
 use trogonai_harness_config::MaxAgentSteps;
+use trogonai_harness_contracts::ExecutionPolicy;
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_contracts::provider::ToolChoice;
-use trogonai_harness_contracts::{ExecutionPolicy, ExecutionTerminal};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_permissions::rule::PermissionRuleSet;
@@ -30,7 +30,7 @@ use trogonai_harness_types::history::HistoryTurn;
 use trogonai_harness_types::{ProviderUsage, TurnOperation, UserTurn};
 
 use crate::context_used::ContextUsed;
-use crate::execution_policy::{MAX_RETAINED_OPERATIONS, MemoryExecutionPolicy};
+use crate::execution_policy::{MAX_RETAINED_OPERATIONS, MemoryExecutionPolicy, restore_answer};
 use crate::history_turn_committer::HistoryTurnCommitter;
 use crate::jsonrpc::RequestId;
 use crate::kernel_checkpoint::KernelCheckpointError;
@@ -583,7 +583,7 @@ impl ActiveSessionState {
             // An operation this process never admitted is not retried here.
             let _ = self
                 .execution_policy
-                .complete(&operation.id, operation.fingerprint, ExecutionTerminal::Result(answer))
+                .complete(&operation.id, operation.fingerprint, restore_answer(answer))
                 .await;
         }
     }

@@ -60,6 +60,8 @@ pub enum PromptOutcome {
     PermissionRecoveryFallback,
     /// The provider reported a failure of its own.
     ProviderError,
+    /// The provider may have processed the request before the response was lost.
+    ProviderOutcomeUnknown,
     /// The answer hit the provider's own length ceiling.
     ProviderLength,
     /// A recovery is waiting on a person.
@@ -110,6 +112,7 @@ impl PromptOutcome {
             Self::MalformedToolIdentity => "malformed_tool_identity",
             Self::PermissionRecoveryFallback => "permission_recovery_fallback",
             Self::ProviderError => "provider_error",
+            Self::ProviderOutcomeUnknown => "provider_outcome_unknown",
             Self::ProviderLength => "provider_length",
             Self::RecoveryPaused => "recovery_paused",
             Self::RecoveryStalled => "recovery_stalled",

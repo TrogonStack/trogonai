@@ -4,24 +4,41 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use futures_util::stream;
 use serde_json::{Value, json};
+use trogonai_harness_config::{MaxAgentSteps, MaxTurnTokens};
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderUsage, ToolCall, ToolCallId, ToolName};
+use trogonai_harness_types::{
+    FinishReason, ProviderCompletion, ProviderFailureCause, ProviderUsage, ToolCall, ToolCallId, ToolName,
+};
 
 use crate::fixture::{Collected, active_session, launch_config, server_host};
-use crate::jsonrpc::RequestId;
+use crate::jsonrpc::{ProviderFailure, RequestId, RpcError};
 use crate::prompt::handle_prompt::AcpPromptHandler;
 use crate::prompt_seam::{PromptHandler, PromptHandles, PromptRequest, TerminalOutcome};
 use crate::server::ServerState;
 use crate::wire::StopReason;
 
 struct UsageModel {
-    generations: Mutex<VecDeque<(Option<ToolCall>, ProviderUsage)>>,
+    generations: Mutex<VecDeque<ProviderCompletion>>,
     requests: Mutex<usize>,
 }
 
 impl UsageModel {
     fn new(generations: impl IntoIterator<Item = (Option<ToolCall>, ProviderUsage)>) -> Arc<Self> {
+        Self::scripted(generations.into_iter().map(|(tool_call, usage)| ProviderCompletion {
+            finish_reason: Some(if tool_call.is_some() {
+                FinishReason::ToolCalls
+            } else {
+                FinishReason::Stop
+            }),
+            content: tool_call.is_none().then(|| "done".to_owned()),
+            tool_calls: tool_call.into_iter().collect(),
+            usage,
+            ..ProviderCompletion::default()
+        }))
+    }
+
+    fn scripted(generations: impl IntoIterator<Item = ProviderCompletion>) -> Arc<Self> {
         Arc::new(Self {
             generations: Mutex::new(generations.into_iter().collect()),
             requests: Mutex::new(0),
@@ -37,24 +54,12 @@ impl UsageModel {
 impl StreamProvider for UsageModel {
     async fn stream(&self, _request: ProviderRequest) -> Result<EventStream, ProviderError> {
         *self.requests.lock().expect("model request count not poisoned") += 1;
-        let (tool_call, usage) = self
+        let completion = self
             .generations
             .lock()
             .expect("model generations not poisoned")
             .pop_front()
             .expect("the prompt must not request more generations than scripted");
-        let finish_reason = if tool_call.is_some() {
-            FinishReason::ToolCalls
-        } else {
-            FinishReason::Stop
-        };
-        let completion = ProviderCompletion {
-            content: tool_call.is_none().then(|| "done".to_owned()),
-            tool_calls: tool_call.into_iter().collect(),
-            usage,
-            finish_reason: Some(finish_reason),
-            ..ProviderCompletion::default()
-        };
         Ok(Box::pin(stream::iter([Ok(StreamEvent::Finished(Box::new(
             completion,
         )))])))
@@ -160,6 +165,54 @@ fn usage_response(outcome: TerminalOutcome) -> Value {
     };
     crate::wire::prompt_response(crate::wire::ProtocolVersion::V1, StopReason::EndTurn, Some(usage))
         .expect("version 1 answers a prompt when its turn ends")
+}
+
+#[test]
+fn prompt_ending_distinguishes_step_and_token_limits_without_another_request() {
+    let usage = reported(Some(10), Some(4));
+    for (steps, tokens, reason) in [(1, 0, StopReason::MaxModelTurns), (0, 14, StopReason::MaxOutputTokens)] {
+        let provider = UsageModel::new([(Some(search_call("search-one")), usage)]);
+        let (_sink, handles, _private_dir) = setup(provider.clone());
+        handles.session.settings_mut().agent_step_limit = MaxAgentSteps::from_count(steps);
+        handles.session.settings_mut().turn_tokens = MaxTurnTokens::from_count(tokens);
+
+        let outcome =
+            futures_executor::block_on(AcpPromptHandler.handle_prompt(handles.clone(), prompt_request(&handles)))
+                .expect("prompt handler completes");
+
+        assert_eq!(outcome, TerminalOutcome::StopReasonWithUsage(reason, usage));
+        assert_eq!(provider.request_count(), 1);
+    }
+}
+
+#[test]
+fn prompt_ending_preserves_a_refusal_and_a_typed_provider_failure_without_retrying() {
+    let usage = reported(Some(10), Some(4));
+    for (reason, expected) in [
+        (
+            FinishReason::ContentFilter,
+            TerminalOutcome::StopReasonWithUsage(StopReason::Refused, usage),
+        ),
+        (
+            FinishReason::ProviderError,
+            TerminalOutcome::RpcError(RpcError::provider_failure(ProviderFailure::ProviderError)),
+        ),
+    ] {
+        let provider = UsageModel::scripted([ProviderCompletion {
+            finish_reason: Some(reason),
+            provider_failure_cause: Some(ProviderFailureCause::NonRetryable),
+            usage,
+            ..ProviderCompletion::default()
+        }]);
+        let (_sink, handles, _private_dir) = setup(provider.clone());
+
+        let outcome =
+            futures_executor::block_on(AcpPromptHandler.handle_prompt(handles.clone(), prompt_request(&handles)))
+                .expect("prompt handler completes");
+
+        assert_eq!(outcome, expected, "{reason:?}");
+        assert_eq!(provider.request_count(), 1);
+    }
 }
 
 #[test]

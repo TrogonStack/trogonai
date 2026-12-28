@@ -19,7 +19,7 @@ use std::rc::Rc;
 
 use trogonai_harness_types::TurnOperation;
 
-use crate::execution_policy::MAX_RETAINED_OPERATIONS;
+use crate::execution_policy::{MAX_RETAINED_OPERATIONS, store_answer};
 
 use crate::jsonrpc::{RequestId, RpcError, error_code};
 use crate::prompt_seam::{PromptHandles, TerminalOutcome};
@@ -96,7 +96,7 @@ impl PromptLifecycle {
     ) {
         if let Some(mut own) = self.0.borrow().operation.clone() {
             own.answer = match ended {
-                Some(outcome) => self.answer(version, outcome).replayable().ok(),
+                Some(outcome) => Some(store_answer(self.answer(version, outcome).replayable())),
                 None => self.accepted_message_id().map(|id| v2::prompt_response(&id)),
             };
             operations.retain(|operation| operation.id != own.id);
@@ -259,7 +259,7 @@ pub(crate) fn give_up(operations: &mut [TurnOperation]) {
 /// its message is accepted.
 fn answer_unanswered(operations: &mut [TurnOperation], outcome: &TerminalOutcome) {
     for operation in operations.iter_mut().filter(|operation| operation.answer.is_none()) {
-        operation.answer = held_answer(ProtocolVersion::V1, outcome).ok();
+        operation.answer = Some(store_answer(held_answer(ProtocolVersion::V1, outcome)));
     }
 }
 

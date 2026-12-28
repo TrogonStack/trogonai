@@ -360,6 +360,20 @@ pub async fn settle_failed_attempt(
                 AttemptFailureError::Cancelled => account.diagnostic().clone(),
             };
             seams.answer.flush().await;
+            let outcome = if stalled {
+                PromptOutcome::RecoveryStalled
+            } else if matches!(
+                facts.failure,
+                AttemptFailureError::Provider {
+                    error: ProviderError::OutcomeUnknown(_),
+                    ..
+                }
+            ) {
+                PromptOutcome::ProviderOutcomeUnknown
+            } else {
+                PromptOutcome::ProviderError
+            };
+            seams.finish_trace.finish(outcome);
             let materialized = settle_failed_turn(
                 FailedTurnSeams {
                     clock: seams.clock,
@@ -398,11 +412,6 @@ pub async fn settle_failed_attempt(
                 },
             )
             .await?;
-            let outcome = if stalled {
-                PromptOutcome::RecoveryStalled
-            } else {
-                PromptOutcome::ProviderError
-            };
             if !materialized && seams.finalization.state() == FinalizationState::Open {
                 let assistant_text = if facts.assistant_source.trim().is_empty() {
                     if stalled {
@@ -432,7 +441,6 @@ pub async fn settle_failed_attempt(
                 )
                 .await?;
             }
-            seams.finish_trace.finish(outcome);
             let cleared = match seams.checkpoints {
                 Some(store) => store.clear().await.map_err(CheckpointNotWrittenError::from),
                 None => Ok(()),

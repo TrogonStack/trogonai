@@ -246,11 +246,15 @@ impl Profile {
 
     /// Sets one top-level key in the profile's settings.
     pub fn set_setting(&self, key: &str, value: Value) {
+        self.update_settings(|settings| settings[key] = value);
+    }
+
+    pub fn update_settings(&self, update: impl FnOnce(&mut Value)) {
         let path = self.home.join(".trogonai-agent/settings.json");
         let mut settings: Value =
             serde_json::from_slice(&std::fs::read(&path).expect("retained settings are readable"))
                 .expect("retained settings are JSON");
-        settings[key] = value;
+        update(&mut settings);
         std::fs::write(path, settings.to_string()).expect("retained settings are writable");
     }
 
@@ -397,6 +401,7 @@ fn saved_output_handle<'a>(request: &'a Value, source_call_id: &str) -> &'a str 
 
 pub enum Reply {
     Text(&'static str),
+    DropBeforeHeaders,
     Error(&'static str),
     Refusal(&'static str),
     RateLimited(&'static str),
@@ -419,6 +424,7 @@ pub enum Reply {
         usage: Value,
     },
     PendingStream(&'static str),
+    Interrupted(&'static str),
     HeldText(&'static str),
     HeldTextWithDelayedCompletion {
         text: &'static str,
@@ -500,8 +506,10 @@ impl Reply {
         if let Self::Refusal(message) | Self::RateLimited(message) | Self::RateLimitedForHours(message) = self {
             return json!({"error":{"message":message}}).to_string();
         }
-        if let Self::PendingStream(text) | Self::HeldText(text) | Self::HeldTextWithDelayedCompletion { text, .. } =
-            self
+        if let Self::PendingStream(text)
+        | Self::Interrupted(text)
+        | Self::HeldText(text)
+        | Self::HeldTextWithDelayedCompletion { text, .. } = self
         {
             return format!(
                 "data: {}\n\n",
@@ -513,6 +521,7 @@ impl Reply {
             Self::Text(text) | Self::TextWithUsage(text) | Self::RichUsageText { text, .. } => {
                 (json!({"content":text}), "stop")
             }
+            Self::DropBeforeHeaders => unreachable!("a dropped connection has no response body"),
             Self::Error(_) => unreachable!("error streams have no completion frame"),
             Self::Refusal(_)
             | Self::RateLimited(_)
@@ -521,7 +530,10 @@ impl Reply {
             | Self::QuotaRefusal(_) => {
                 unreachable!("refusals have no stream")
             }
-            Self::PendingStream(_) | Self::HeldText(_) | Self::HeldTextWithDelayedCompletion { .. } => {
+            Self::PendingStream(_)
+            | Self::Interrupted(_)
+            | Self::HeldText(_)
+            | Self::HeldTextWithDelayedCompletion { .. } => {
                 unreachable!("pending streams have no terminal frame")
             }
             Self::Tool { id, name, arguments }
@@ -752,6 +764,7 @@ impl Provider {
                     Reply::Text("Title")
                 } else {
                     match replies.next() {
+                        Some(Reply::DropBeforeHeaders) => continue,
                         Some(reply) => reply,
                         None => {
                             drop(stream);

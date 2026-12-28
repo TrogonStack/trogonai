@@ -725,6 +725,7 @@ fn every_way_a_turn_can_end_has_a_name_of_its_own() {
         PromptOutcome::MalformedToolIdentity,
         PromptOutcome::PermissionRecoveryFallback,
         PromptOutcome::ProviderError,
+        PromptOutcome::ProviderOutcomeUnknown,
         PromptOutcome::ProviderLength,
         PromptOutcome::RecoveryPaused,
         PromptOutcome::RequiredVisionCallMissing,
