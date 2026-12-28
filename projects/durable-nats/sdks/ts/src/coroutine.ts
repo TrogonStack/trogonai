@@ -35,6 +35,7 @@ import type {
   PromiseCreateData,
   PromiseSettleData,
   Task,
+  TaskAcquireData,
   TaskCreateData,
   TaskCreateResponse,
   TaskSuspendData,
@@ -597,10 +598,20 @@ async function fetchPromise(id: string, network: Network): Promise<DurablePromis
  * @param opts       - Engine options.
  * @returns CoroutineResult
  */
-export async function runCoroutine(
+export function runCoroutine(
   promiseId: string,
   gen: Generator<Effect, unknown, unknown>,
   opts: CoroutineOptions,
+): Promise<CoroutineResult> {
+  return runCoroutineWithRegistration(promiseId, gen, opts, undefined);
+}
+
+/** @internal Only the inline client starts a registered handler without a worker lease. */
+export async function runCoroutineWithRegistration(
+  promiseId: string,
+  gen: Generator<Effect, unknown, unknown>,
+  opts: CoroutineOptions,
+  registered: RegisteredFn | undefined,
 ): Promise<CoroutineResult> {
   const trace = opts.trace ?? noOpTrace;
   let replayedSteps = 0;
@@ -1214,7 +1225,7 @@ export async function runCoroutine(
 
         case "compensation": {
           try {
-            const outcome = await executeCompensationEffect(effect, opts);
+            const outcome = await executeCompensationEffect(effect, opts, registered);
             if (outcome.type === "suspended") {
               trace.suspend(promiseId, outcome.awaiting);
               return { type: "suspended", awaiting: outcome.awaiting };
@@ -2073,6 +2084,7 @@ export async function requireCompensationCapability(
 async function resolveCompensationLease(
   opts: CoroutineOptions,
   runId: string,
+  registered: RegisteredFn | undefined,
 ): Promise<CompensationLease> {
   if (opts.taskVersion !== undefined) {
     return { pid: opts.pid, version: opts.taskVersion };
@@ -2116,10 +2128,7 @@ async function resolveCompensationLease(
     return lease;
   }
 
-  const response = await opts.network.send<
-    { id: string; version: number; pid: string; ttl: number },
-    TaskCreateResponse
-  >({
+  const response = await opts.network.send<TaskAcquireData, TaskCreateResponse>({
     kind: "task.acquire",
     head: { corrId: "", version: "" },
     data: {
@@ -2127,6 +2136,9 @@ async function resolveCompensationLease(
       version: task?.version ?? 0,
       pid: opts.pid,
       ttl: opts.ttl,
+      ...(registered?.version !== undefined
+        ? { declaration: [{ function: registered.name, version: registered.version }] }
+        : {}),
     },
   });
   const lease = { pid: opts.pid, version: response.data.task.version };
@@ -2660,6 +2672,7 @@ type CompensationExecution =
 async function executeCompensationEffect(
   effect: CompensationEffect,
   opts: CoroutineOptions,
+  registered: RegisteredFn | undefined,
 ): Promise<CompensationExecution> {
   await requireCompensationCapability(opts);
   const namespace = new CompensationNamespace(opts.network, opts.codec);
@@ -2681,7 +2694,7 @@ async function executeCompensationEffect(
     }
   }
 
-  const lease = await resolveCompensationLease(opts, effect.runId);
+  const lease = await resolveCompensationLease(opts, effect.runId, registered);
   const originalFailure = await resolveOriginalFailureForAttempt(
     effect,
     opts,
