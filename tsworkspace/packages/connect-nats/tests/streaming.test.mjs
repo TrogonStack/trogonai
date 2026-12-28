@@ -49,6 +49,113 @@ test('an early reply stops pulling inputs and closes the producer', { timeout: 5
   assert.equal(reads, 1);
 });
 
+test('an early reply releases a ReadableStream with a pending read', { timeout: 5000 }, async (t) => {
+  const { client } = await serve(t, {
+    async say(requests) {
+      return (await requests[Symbol.asyncIterator]().next()).value;
+    },
+  });
+  const cleanup = Promise.withResolvers();
+  t.after(() => cleanup.resolve());
+  let canceled = 0;
+  const input = new ReadableStream({
+    start(controller) {
+      controller.enqueue({ value: 'first' });
+    },
+    cancel() {
+      canceled++;
+      return cleanup.promise;
+    },
+  });
+  assert.equal((await client.say(input)).value, 'first');
+  assert.equal(input.locked, false);
+  assert.equal(canceled, 1);
+});
+
+test('a completed ReadableStream releases its lock before the responder replies', { timeout: 5000 }, async (t) => {
+  const input = new ReadableStream({
+    start(controller) {
+      controller.enqueue({ value: 'one' });
+      controller.close();
+    },
+  });
+  const { client } = await serve(t, {
+    async say(requests) {
+      const [message] = await Array.fromAsync(requests);
+      assert.equal(input.locked, false);
+      return message;
+    },
+  });
+  assert.equal((await client.say(input)).value, 'one');
+  assert.equal(input.locked, false);
+});
+
+test('aborting a bidirectional call releases a pending ReadableStream read', { timeout: 5000 }, async (t) => {
+  const { client } = await serve(t, {
+    async *watch(requests) {
+      yield* requests;
+    },
+  });
+  const input = new ReadableStream({
+    start(controller) {
+      controller.enqueue({ value: 'first' });
+    },
+  });
+  const abort = new AbortController();
+  const replies = client.watch(input, { signal: abort.signal })[Symbol.asyncIterator]();
+  assert.equal((await replies.next()).value.value, 'first');
+  assert.equal(input.locked, true);
+  abort.abort();
+  await assert.rejects(replies.next(), { code: Code.Canceled });
+  assert.equal(input.locked, false);
+});
+
+test('an early reply closes the original request iterator exactly once', { timeout: 5000 }, async (t) => {
+  const { client } = await serve(t, {
+    async say(requests) {
+      return (await requests[Symbol.asyncIterator]().next()).value;
+    },
+  });
+  let acquired = 0;
+  const closed = [];
+  const pending = Promise.withResolvers();
+  const input = {
+    [Symbol.asyncIterator]() {
+      const id = ++acquired;
+      let sent = false;
+      return {
+        async next() {
+          if (sent) return pending.promise;
+          sent = true;
+          return { value: { value: 'first' }, done: false };
+        },
+        async return() {
+          closed.push(id);
+          pending.resolve({ done: true });
+          return { done: true };
+        },
+      };
+    },
+  };
+  assert.equal((await client.say(input)).value, 'first');
+  assert.deepEqual(closed, [1]);
+  assert.equal(acquired, 1);
+});
+
+test('a failed open leaves the request source untouched', async (t) => {
+  const connection = await startNats(t);
+  const client = createClient(descriptor, createNatsTransport({ connection }));
+  let acquired = 0;
+  const input = {
+    [Symbol.asyncIterator]() {
+      acquired++;
+      return createAsyncIterable([])[Symbol.asyncIterator]();
+    },
+  };
+  await assert.rejects(client.say(input), { code: Code.Unavailable });
+  assert.equal(acquired, 0);
+});
+
 test('breaking out of a bidi loop wakes a handler blocked on output credit', { timeout: 5000 }, async (t) => {
   const ended = Promise.withResolvers();
   const { client } = await serve(

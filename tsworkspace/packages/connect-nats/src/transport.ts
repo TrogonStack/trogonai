@@ -23,6 +23,58 @@ function validateTimeout(ms: number) {
   return ms;
 }
 
+// Connect asks for an iterator again during cleanup. Share the pump's iterator
+// without acquiring an input source for a call that never starts reading.
+function requestMessages<T>(input: AsyncIterable<T>): AsyncIterableIterator<T> {
+  const end = { done: true, value: undefined } as const;
+  const stream = typeof ReadableStream !== 'undefined' && input instanceof ReadableStream ? input : undefined;
+  let iterator: AsyncIterator<T> | undefined;
+  let reader: ReadableStreamDefaultReader<T> | undefined;
+  let closed = false;
+
+  async function close(reason?: unknown) {
+    if (closed) return end;
+    closed = true;
+    if (reader) {
+      // A Web Stream iterator queues return() behind a pending read. Cancel
+      // the reader directly and release its lock even if the producer stalls.
+      const canceled = reader.cancel(reason);
+      reader.releaseLock();
+      await canceled;
+    } else {
+      await iterator?.return?.();
+    }
+    return end;
+  }
+
+  return {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    async next() {
+      if (closed) return end;
+      if (stream) {
+        reader ??= stream.getReader();
+        const result = await reader.read();
+        if (!result.done) return result;
+        if (!closed) reader.releaseLock();
+        closed = true;
+        return end;
+      }
+      iterator ??= input[Symbol.asyncIterator]();
+      const result = await iterator.next();
+      if (result.done) closed = true;
+      return result;
+    },
+    async throw(reason) {
+      if (closed) return end;
+      if (reader) return close(reason);
+      return iterator?.throw?.(reason) ?? end;
+    },
+    return: () => close(),
+  };
+}
+
 async function singleRequest<T>(input: AsyncIterable<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
   const iterator = input[Symbol.asyncIterator]();
@@ -198,7 +250,7 @@ export function prepareTransport(options: NatsTransportOptions, methods: readonl
           url: prepared.url,
           requestMethod: 'PUB',
           header: new Headers(headers),
-          message: input,
+          message: requestMessages(input),
           contextValues,
         },
         next: async (req) => {
