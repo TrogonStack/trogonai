@@ -71,12 +71,36 @@ fn reference(connector: &str, generation: u64) -> AttachmentRef {
     .unwrap()
 }
 fn heartbeat(connector: &str, generation: u64, now: DateTime<Utc>, active_at: Option<DateTime<Utc>>) -> Heartbeat {
+    heartbeat_with_capability(connector, generation, now, active_at, None)
+}
+
+fn heartbeat_with_capability(
+    connector: &str,
+    generation: u64,
+    now: DateTime<Utc>,
+    active_at: Option<DateTime<Utc>>,
+    delivery_capability: Option<proto::DeliveryCapability>,
+) -> Heartbeat {
     Heartbeat::new(
         identity().owner().clone(),
         reference(connector, generation),
-        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_BUSY, None, active_at).unwrap(),
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_BUSY,
+            None,
+            active_at,
+            delivery_capability,
+        )
+        .unwrap(),
         now,
     )
+}
+
+fn prompt_only() -> Option<buffa::EnumValue<proto::DeliveryCapability>> {
+    Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT.into())
+}
+
+fn idle_wake() -> Option<buffa::EnumValue<proto::DeliveryCapability>> {
+    Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into())
 }
 
 #[test]
@@ -90,6 +114,7 @@ fn heartbeat_renews_only_connectivity_without_fabricating_progress() {
             proto::PeerHeartbeatRecorded {
                 attachment: MessageField::some(renewed.clone()),
                 availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                delivery_capability: prompt_only(),
                 ..Default::default()
             }
             .into(),
@@ -97,6 +122,7 @@ fn heartbeat_renews_only_connectivity_without_fabricating_progress() {
     };
     let mut expected = before.clone();
     expected.attachment = MessageField::some(renewed);
+    expected.delivery_capability = prompt_only();
     let command = heartbeat("old_connector", 1, now, None);
     assert_eq!(command.owner(), identity().owner());
     assert_eq!(command.attachment(), &reference("old_connector", 1));
@@ -181,7 +207,7 @@ fn heartbeat_rejects_a_different_authenticated_owner() {
     let command = Heartbeat::new(
         TrustedPeerOwner::new(TenantId::new("tenant").unwrap(), CallerId::new("other").unwrap()),
         reference("old_connector", 1),
-        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
+        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap(),
         start + chrono::Duration::seconds(1),
     );
     TestCase::<Heartbeat>::new()
@@ -215,16 +241,33 @@ fn peer_reference_and_observation_reject_invalid_boundary_values() {
         DateTime::<Utc>::from_timestamp(59, 1_000_000_000).unwrap(),
     ] {
         assert!(matches!(
-            PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, Some(outside)),
+            PeerObservation::new(
+                proto::PeerAvailability::PEER_AVAILABILITY_READY,
+                None,
+                Some(outside),
+                None
+            ),
             Err(PeerObservationError::InvalidActivity)
         ));
     }
-    assert!(PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_UNSPECIFIED, None, None).is_err());
+    assert!(
+        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_UNSPECIFIED, None, None, None).is_err()
+    );
     assert!(
         PeerObservation::new(
             proto::PeerAvailability::PEER_AVAILABILITY_BLOCKED,
             Some(proto::PeerCondition::PEER_CONDITION_UNSPECIFIED),
+            None,
             None
+        )
+        .is_err()
+    );
+    assert!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_READY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_UNSPECIFIED)
         )
         .is_err()
     );
@@ -243,6 +286,7 @@ fn heartbeat_preserves_reported_activity_across_connectivity_only_renewals() {
                 attachment: MessageField::some(renewed.clone()),
                 availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
                 active_at: before.active_at.clone(),
+                delivery_capability: prompt_only(),
                 ..Default::default()
             }
             .into(),
@@ -250,6 +294,7 @@ fn heartbeat_preserves_reported_activity_across_connectivity_only_renewals() {
     };
     let mut expected = before.clone();
     expected.attachment = MessageField::some(renewed);
+    expected.delivery_capability = prompt_only();
     TestCase::<Heartbeat>::new()
         .given_state(before)
         .when(heartbeat("old_connector", 1, now, None))
@@ -263,17 +308,19 @@ fn heartbeat_replay_rejects_unknown_observations_or_loss_of_progress() {
     let now = start + chrono::Duration::seconds(2);
     let mut before = state(start);
     before.active_at = MessageField::some(timestamp_from_datetime(&start));
-    for mutation in 0..3 {
+    for mutation in 0..4 {
         let mut recorded = proto::PeerHeartbeatRecorded {
             attachment: MessageField::some(attachment(&identity(), "old_connector", 1, now)),
             availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
             active_at: before.active_at.clone(),
+            delivery_capability: prompt_only(),
             ..Default::default()
         };
         match mutation {
             0 => recorded.availability = Some(buffa::EnumValue::from(91)),
             1 => recorded.condition = Some(buffa::EnumValue::from(91)),
-            _ => recorded.active_at = MessageField::default(),
+            2 => recorded.active_at = MessageField::default(),
+            _ => recorded.delivery_capability = Some(buffa::EnumValue::from(91)),
         }
         assert!(
             trogon_peer::commands::state::evolve(
@@ -375,7 +422,7 @@ fn heartbeat_replay_cannot_renew_at_the_expiry_boundary_or_change_generation() {
 fn observation_rejects_activity_outside_the_wire_timestamp_range() {
     for at in [DateTime::<Utc>::MIN_UTC, DateTime::<Utc>::MAX_UTC] {
         assert!(matches!(
-            PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, Some(at)),
+            PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, Some(at), None),
             Err(trogon_peer::PeerObservationError::InvalidActivity)
         ));
     }
@@ -424,9 +471,115 @@ fn heartbeat_rejects_a_leap_clock_before_serializing_attachment_observation() {
                         start + chrono::Duration::seconds(2),
                     )),
                     availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: prompt_only(),
                     ..Default::default()
                 }
                 .into(),
             ),
         }]);
+}
+
+#[test]
+fn old_connectors_default_to_prompt_only_delivery_capability() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let before = state(start);
+    let renewed = attachment(&identity(), "old_connector", 1, now);
+    let mut expected = before.clone();
+    expected.attachment = MessageField::some(renewed.clone());
+    expected.delivery_capability = prompt_only();
+    TestCase::<Heartbeat>::new()
+        .given_state(before)
+        .when(heartbeat("old_connector", 1, now, None))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: prompt_only(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(expected);
+}
+
+#[test]
+fn idle_wake_heartbeat_advertises_and_preserves_capability_across_renewals() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let before = state(start);
+    let renewed = attachment(&identity(), "old_connector", 1, now);
+    let mut after_advertise = before.clone();
+    after_advertise.attachment = MessageField::some(renewed.clone());
+    after_advertise.delivery_capability = idle_wake();
+    TestCase::<Heartbeat>::new()
+        .given_state(before)
+        .when(heartbeat_with_capability(
+            "old_connector",
+            1,
+            now,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE),
+        ))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: idle_wake(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(after_advertise.clone());
+
+    let later = now + chrono::Duration::seconds(2);
+    let renewed_again = attachment(&identity(), "old_connector", 1, later);
+    let mut expected = after_advertise.clone();
+    expected.attachment = MessageField::some(renewed_again.clone());
+    TestCase::<Heartbeat>::new()
+        .given_state(after_advertise)
+        .when(heartbeat("old_connector", 1, later, None))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed_again),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: idle_wake(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(expected);
+}
+
+#[test]
+fn heartbeat_replay_rejects_unspecified_or_unknown_delivery_capability() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let before = state(start);
+    for capability in [
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_UNSPECIFIED.into()),
+        Some(buffa::EnumValue::from(91)),
+    ] {
+        let recorded = proto::PeerHeartbeatRecorded {
+            attachment: MessageField::some(attachment(&identity(), "old_connector", 1, now)),
+            availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+            delivery_capability: capability,
+            ..Default::default()
+        };
+        assert!(
+            trogon_peer::commands::state::evolve(
+                before.clone(),
+                &proto::PeerEvent {
+                    event: Some(recorded.into())
+                }
+            )
+            .is_err()
+        );
+    }
 }

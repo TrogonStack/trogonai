@@ -88,6 +88,7 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             state.attachment = MessageField::some(attachment.clone());
             state.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
             state.condition = None;
+            state.delivery_capability = None;
         }
         PeerEventCase::PeerHeartbeatRecorded(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -120,7 +121,11 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
                 .as_option()
                 .map(|at| read_time(Some(at), "active_at"))
                 .transpose()?;
-            super::domain::PeerObservation::new(availability, condition, active_at)
+            let delivery_capability = event
+                .delivery_capability
+                .map(|value| value.as_known().ok_or(EvolveError::InvalidObservation))
+                .transpose()?;
+            super::domain::PeerObservation::new(availability, condition, active_at, delivery_capability)
                 .map_err(EvolveError::InvalidObservationValue)?;
             let previous_active = state
                 .active_at
@@ -136,6 +141,7 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             state.availability = event.availability;
             state.condition = event.condition;
             state.active_at = event.active_at.clone();
+            state.delivery_capability = event.delivery_capability;
         }
         PeerEventCase::PeerDetached(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;

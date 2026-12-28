@@ -5062,6 +5062,78 @@ async fn roster_emits_ready_new_attachments_and_skips_expired_members_on_each_ca
     Ok(())
 }
 
+#[tokio::test]
+async fn roster_defaults_prompt_only_until_idle_wake_is_advertised_and_clears_on_replacement() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let service = PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone());
+    async fn capability(f: &Fixture) -> TestResult<Option<proto::DeliveryCapability>> {
+        let presence = f
+            .app()
+            .roster(
+                &f.alice,
+                proto::RosterRequest {
+                    attachment_ref: f.a.clone().into(),
+                    page_size: Some(64),
+                    ..Default::default()
+                },
+            )
+            .await?
+            .peers
+            .into_iter()
+            .find(|p| p.peer_id == f.a.peer_id)
+            .ok_or(PeerPortError::Integrity)?;
+        Ok(presence.delivery_capability.and_then(|v| v.as_known()))
+    }
+    assert_eq!(
+        capability(&f).await?,
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)
+    );
+    service
+        .heartbeat(
+            &f.alice,
+            proto::HeartbeatRequest {
+                attachment_ref: f.a.clone().into(),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(
+        capability(&f).await?,
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)
+    );
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(2);
+    service
+        .heartbeat(
+            &f.alice,
+            proto::HeartbeatRequest {
+                attachment_ref: f.a.clone().into(),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                delivery_capability: Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(
+        capability(&f).await?,
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE)
+    );
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(10);
+    f.a = service
+        .enroll(&f.alice, Fixture::enrollment("alice"))
+        .await?
+        .attachment
+        .attachment_ref
+        .clone()
+        .into_option()
+        .ok_or(PeerPortError::Integrity)?;
+    assert_eq!(
+        capability(&f).await?,
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)
+    );
+    Ok(())
+}
+
 struct LeaseRenewalDuringSeal<'a>(&'a Fixture);
 
 impl trogon_peer_service::ContentSeal for LeaseRenewalDuringSeal<'_> {

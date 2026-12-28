@@ -5,4 +5,6 @@ package trogonai.peers.v1alpha1;
 enum DeliveryCapability {
   DELIVERY_CAPABILITY_UNSPECIFIED = 0;
   DELIVERY_CAPABILITY_ON_USER_PROMPT = 1;
+  // Connector may start a turn while idle without a user prompt.
+  DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE = 2;
 }

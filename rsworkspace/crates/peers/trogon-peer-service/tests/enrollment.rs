@@ -481,7 +481,7 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
     let heartbeat = trogon_peer::Heartbeat::new(
         owner(),
         reference,
-        trogon_peer::PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap(),
+        trogon_peer::PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap(),
         now(),
     );
     trogon_decider_runtime::CommandExecution::new(&store, &heartbeat)

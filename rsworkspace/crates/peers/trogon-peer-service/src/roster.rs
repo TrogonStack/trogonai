@@ -94,7 +94,13 @@ where
                 display_name: state.enrollment.display_name.clone(),
                 availability: state.availability,
                 condition: state.condition,
-                delivery_capability: Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT.into()),
+                delivery_capability: Some(
+                    state
+                        .delivery_capability
+                        .and_then(|value| value.as_known())
+                        .unwrap_or(proto::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)
+                        .into(),
+                ),
                 observed_at: MessageField::some(timestamp_from_datetime(&now)),
                 expires_at: state.attachment.expires_at.clone(),
                 active_at: state.active_at.clone(),

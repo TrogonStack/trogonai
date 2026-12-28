@@ -34,6 +34,7 @@ pub async fn run_attached(
             heartbeat.tick().await;
             rpc.heartbeat(&peer::HeartbeatRequest {
                 attachment_ref: attachment.clone().into(),
+                delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
                 availability: Some(
                     if busy.load(Ordering::Relaxed) {
                         peer::PeerAvailability::PEER_AVAILABILITY_BUSY

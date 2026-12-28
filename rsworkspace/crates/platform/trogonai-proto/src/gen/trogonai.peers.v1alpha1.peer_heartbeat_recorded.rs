@@ -38,6 +38,16 @@ pub struct PeerHeartbeatRecorded {
         ::buffa_types::google::protobuf::Timestamp,
         ::buffa::Inline<::buffa_types::google::protobuf::Timestamp>,
     >,
+    /// Field 5: `delivery_capability`
+    #[serde(
+        rename = "deliveryCapability",
+        alias = "delivery_capability",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub delivery_capability: ::core::option::Option<
+        ::buffa::EnumValue<DeliveryCapability>,
+    >,
 }
 impl ::core::fmt::Debug for PeerHeartbeatRecorded {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -46,6 +56,7 @@ impl ::core::fmt::Debug for PeerHeartbeatRecorded {
             .field("availability", &self.availability)
             .field("condition", &self.condition)
             .field("active_at", &self.active_at)
+            .field("delivery_capability", &self.delivery_capability)
             .finish()
     }
 }
@@ -75,6 +86,16 @@ impl PeerHeartbeatRecorded {
         value: impl Into<::buffa::EnumValue<PeerCondition>>,
     ) -> Self {
         self.condition = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::delivery_capability`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_delivery_capability(
+        mut self,
+        value: impl Into<::buffa::EnumValue<DeliveryCapability>>,
+    ) -> Self {
+        self.delivery_capability = Some(value.into());
         self
     }
 }
@@ -120,6 +141,9 @@ impl ::buffa::Message for PeerHeartbeatRecorded {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.delivery_capability {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -150,6 +174,9 @@ impl ::buffa::Message for PeerHeartbeatRecorded {
                 buf,
             );
             self.active_at.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.delivery_capability {
+            ::buffa::types::put_int32_field(5u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -203,6 +230,15 @@ impl ::buffa::Message for PeerHeartbeatRecorded {
                     ctx,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.delivery_capability = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -214,6 +250,7 @@ impl ::buffa::Message for PeerHeartbeatRecorded {
         self.availability = ::core::option::Option::None;
         self.condition = ::core::option::Option::None;
         self.active_at = ::buffa::MessageField::none();
+        self.delivery_capability = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PeerHeartbeatRecorded {

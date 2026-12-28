@@ -3,6 +3,7 @@ use anyhow::{Result, ensure};
 use async_nats::jetstream;
 use std::{num::NonZeroU32, time::Duration};
 use trogon_team_rpc::run_attached;
+use trogonai_proto::peers::v1alpha1::{DeliveryCapability, RosterRequest};
 
 #[tokio::test]
 async fn reconnect_skips_committed_reply_and_acknowledges_one_more_turn() -> Result<()> {
@@ -168,6 +169,57 @@ async fn originating_acp_session_consumes_the_exact_reply_without_a_reply_loop()
             .count(),
         1
     );
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn running_worker_advertises_idle_wake_before_any_assignment() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let observed = async || -> Result<DeliveryCapability> {
+        let roster = quinn
+            .roster(&RosterRequest {
+                attachment_ref: lead.attachment.attachment_ref.clone(),
+                ..Default::default()
+            })
+            .await?;
+        roster
+            .peers
+            .iter()
+            .find(|peer| peer.peer_id == reviewer.peer_id)
+            .and_then(|peer| peer.delivery_capability)
+            .and_then(|value| value.as_known())
+            .ok_or_else(|| anyhow::anyhow!("missing reviewer capability"))
+    };
+    assert_eq!(
+        observed().await?,
+        DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT
+    );
+    let worker = run_attached(
+        &remy,
+        &reviewer.attachment.attachment_ref,
+        NonZeroU32::MIN,
+        async |_, _| anyhow::bail!("an empty inbox must not start a turn"),
+    );
+    let advertised = async {
+        while observed().await? != DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::select! {
+        result = worker => anyhow::bail!("idle worker exited unexpectedly: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(6), advertised) => result??,
+    }
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     Ok(())
 }

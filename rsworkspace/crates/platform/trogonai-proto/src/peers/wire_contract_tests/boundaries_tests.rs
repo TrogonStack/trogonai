@@ -251,12 +251,14 @@ fn peer_enum_numbers_and_json_names_are_stable() {
     enum_contract::<proto::DeliveryCapability>(&[
         "DELIVERY_CAPABILITY_UNSPECIFIED",
         "DELIVERY_CAPABILITY_ON_USER_PROMPT",
+        "DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE",
     ]);
     enum_contract::<proto::PreparationOutcome>(&[
         "PREPARATION_OUTCOME_UNSPECIFIED",
         "PREPARATION_OUTCOME_BATCH_PREPARED",
         "PREPARATION_OUTCOME_EXPIRED",
         "PREPARATION_OUTCOME_UNAVAILABLE",
+        "PREPARATION_OUTCOME_CANCELLED",
     ]);
     enum_contract::<proto::ContentAvailability>(&[
         "CONTENT_AVAILABILITY_UNSPECIFIED",
@@ -272,6 +274,7 @@ fn peer_enum_numbers_and_json_names_are_stable() {
         "MESSAGE_STATUS_EXPIRED",
         "MESSAGE_STATUS_UNAVAILABLE",
         "MESSAGE_STATUS_UNRESOLVED",
+        "MESSAGE_STATUS_CANCELLED",
     ]);
 }
 

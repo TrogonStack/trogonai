@@ -623,7 +623,7 @@ async fn public_isolated_fixture_authorizes_real_expired_resume_and_denies_other
 async fn public_fixture_owner_grant_rejects_another_peers_heartbeat_before_storage() -> TestResult {
     let f = Fixture::new().await?;
     let actor = principal(&f.alice)?;
-    let observation = PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None)?;
+    let observation = PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None)?;
     let denied = Heartbeat::new(f.alice.clone(), reference(&f.b)?, observation.clone(), f.clock.now());
     denied_before_storage!(&f, &denied, actor, &f.policy);
     let command = Heartbeat::new(f.alice.clone(), reference(&f.a)?, observation, f.clock.now());
