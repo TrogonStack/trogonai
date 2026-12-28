@@ -22,6 +22,7 @@ mod routes;
 mod store;
 mod subjects;
 pub mod work;
+mod work_limits;
 pub mod workflow;
 
 pub use agent_directory::ProjectAgentDirectory;
@@ -57,6 +58,7 @@ pub use work::{
     WorkApi, WorkDispatchError, WorkJetStreamStore, WorkListError, WorkStoreConfig, WorkStoreError, WorkSubjectError,
     WorkView,
 };
+pub use work_limits::{WorkCeilings, WorkLimit, WorkLimits};
 pub use workflow::{
     WorkflowApi, WorkflowDispatchError, WorkflowJetStreamStore, WorkflowStoreConfig, WorkflowStoreError,
     WorkflowSubjectError, WorkflowView,

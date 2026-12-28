@@ -55,6 +55,9 @@ pub enum WorkPhase {
         offer_evidence: EvidenceRef,
         required_capabilities: Vec<CapabilityId>,
         offer_budget: Budget,
+        /// Older snapshots lack this value. Full event replay always supplies it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        claim_budget: Option<Budget>,
         fencing_token: FencingToken,
         caller: CallerId,
         result_id: ResultId,
@@ -437,6 +440,7 @@ impl Evolve<WorkEvent> for WorkState {
                     offer_budget,
                     fencing_token: current_fence,
                     caller: current_caller,
+                    budget: claim_budget,
                     ..
                 } = &self.0.phase
                 else {
@@ -456,6 +460,7 @@ impl Evolve<WorkEvent> for WorkState {
                     offer_evidence: offer_evidence.clone(),
                     required_capabilities: required_capabilities.clone(),
                     offer_budget: *offer_budget,
+                    claim_budget: Some(*claim_budget),
                     fencing_token: *fencing_token,
                     caller: caller.clone(),
                     result_id: result_id.clone(),

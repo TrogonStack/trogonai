@@ -50,12 +50,13 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
 | `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
+| `TEAM_WORK_LIMITS` | Trusted policy owner via `WorkLimits::publish` | Optional limits on active units, concurrent claims, cumulative units and private role delegation for one Project and Team. |
 | `TEAM_INPUT_GRANTS` | Trusted publisher outside the Team host | Exact Person grant for `review_focus` on one Project, Team and Agent. Exclusive `expires_at` in Unix milliseconds. Rechecked on every signed read or answer. Never substitutes for Project membership or a managed Session. |
 | `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
-Retain delete markers on Session, private offer policy, role and Session-input
+Retain delete markers on Session, private offer policy, Work limit, role and Session-input
 grant keys while corresponding Peer, Work or Session-input history can still
 exist. A delayed write must not recreate a revoked binding.
 
@@ -231,7 +232,7 @@ protect tools with their own idempotency.
 | Private or channel post size | 2,048 UTF-8 bytes |
 | Work or job opaque IDs and evidence refs | 128 bytes, no control characters or surrounding whitespace |
 | Job plan | 64 steps and panels combined. 128 reviewer slots across panels |
-| Claim lease | At most one hour, and never past the role grant deadline |
+| Claim lease | At most one hour, bounded by the role grant and any shared Work policy deadline |
 | Activity page | 100 handoffs. Operator decision pages of 20 |
 | Storage budget | Per resource `--max-bytes`. Full streams reject new writes and keep retained history |
 
@@ -276,6 +277,56 @@ is already scanning, Work history is unavailable, or the scan exceeds
 4,096 tasks or its deadline, the host omits both fields.
 The total measures claim reservations only. It cannot authorize a claim
 or measure provider charges.
+
+### Shared Work accounting
+
+With [shared limits](../how-to/serve-team-rosters.md#set-shared-work-limits-for-a-team)
+enabled, the host reads the version 1 policy at
+`<hex project>.<hex team>` in `TEAM_WORK_LIMITS`. Each segment is
+lowercase hexadecimal of the UTF-8 ID. The record must match the tenant,
+Project and Team. The exclusive `expires_at` deadline bounds new and
+renewed leases alongside the Agent grant and the one-hour lease limit.
+
+| Ceiling | Usage across all Agents in this Team |
+| --- | --- |
+| `team_claims` | Number of unexpired claims |
+| `team_units` | Sum of the budgets of those claims |
+| `cumulative_units` | Active units plus the final claimed budget of each completed task |
+
+A claim needs a positive budget and a free slot. It must fit the remaining Agent capacity and
+both Team unit ceilings. Discovery checks the full offer before paging.
+Private role selection checks the requested budget. Neither selection
+nor an offer reserves units. Ordinary and private claims both recheck
+capacity under the host's admission lock.
+
+Renewal keeps the reservation and can extend the lease at the ceiling.
+A reduction below usage blocks renewals and new claims. Completion
+moves the final claim's units from active to completed exactly once.
+Cancelled claims and expired attempts contribute zero. Reassignment
+charges only the final holder's claim. The host rebuilds these totals
+from retained Work events, including work completed before the policy
+was enabled. Policy replacement, expiry and host restart never reset
+the total. These units do not track provider charges, Session turns or
+message counts.
+
+### Private role delegation limits
+
+With shared limits enabled, `delegations_per_agent` bounds outstanding
+private role requests from each sender Agent in the Team. The host counts
+unsettled role messages across currently authorized Sessions, including
+offline Sessions, and pending requests awaiting assignment. A request
+present in both histories counts once. A settled outbox entry takes
+precedence over a pending record left by an interrupted dispatch.
+
+At the ceiling a new immediate or queued request returns
+`RESOURCE_EXHAUSTED`. Exact retries can still recover their receipts.
+The slot reopens when sender settlement is recorded or the queue records
+expiry. A queued request that becomes an accepted message keeps its slot
+until settlement. Direct messages, replies and Work completion use
+separate rules. A failed scan of the retained directory or Project queue
+blocks new delegations.
+
+### Private role selection
 
 For a role-addressed private send, `SendRequest.private_role` replaces
 `recipient_peer_id`. Replies always use a named recipient. A ready worker
@@ -365,14 +416,15 @@ to 16 histories for replay. It resumes after the last selected key and
 wraps around the sorted list. Once replay confirms acceptance or expiry,
 the host skips that key before counting the 16 histories. Restarting the
 host clears this in-memory record. The host rebuilds it from JetStream.
-Skipping a key never deletes its history or frees a slot.
+Skipping a key never deletes its history or frees a retained key.
 
 If one history cannot be read, the scheduler reports the failure, keeps
 the key eligible for retry and continues with the other selected keys.
 If the Project listing fails or exceeds the limit, the scheduler skips
 the entire queue for that tick. A request gets at most 150 attempts,
 at least two seconds apart. Under load the deadline can pass before a
-worker is selected. A pending receipt never reserves capacity.
+worker is selected. A pending receipt uses a delegation slot when shared limits apply.
+It never reserves Work units or a worker.
 
 Signed Project administrators can read the requested role, budget and
 capabilities in `HandoffActivity.requested_work`. The host reads those terms

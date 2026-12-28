@@ -10,11 +10,25 @@ use trogon_team::{
     CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, PrivateRecipient, ResultId, RoleId, TaskId,
     UnixMillis, WorkError, WorkPhase, WorkScope, WorkStreamId,
 };
+use trogon_team_nats::WorkLimit;
+use trogon_team_nats::work::WorkReservations;
+
 use trogon_team_nats::{
     RoleAssignment, WorkApi, WorkDispatchError, WorkJetStreamStore, WorkListError, WorkStoreConfig,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+fn limit(team_units: u64, team_claims: u64, cumulative_units: u64) -> WorkLimit {
+    WorkLimit {
+        team_units,
+        team_claims,
+        cumulative_units,
+        delegations_per_agent: 4,
+        revision: 1,
+        expires_at: 1_000,
+    }
+}
 
 fn stream() -> WorkStreamId {
     WorkStreamId::try_from(WorkScope::new("tenant", "shop", "checkout", TaskId::new("verify-retry").unwrap()).unwrap())
@@ -455,8 +469,33 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
     drop(api);
     let reopened = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
     assert_eq!(reopened.reserved_budget(&grant, 99, 16).await?, 16);
+    assert_eq!(
+        reopened.reservations(&grant, 99, 16).await?,
+        WorkReservations {
+            agent_units: 16,
+            team_units: 25,
+            team_claims: 4,
+            completed_units: 3,
+        }
+    );
     assert_eq!(reopened.reserved_budget(&grant, 100, 16).await?, 12);
+    assert_eq!(
+        reopened.reservations(&grant, 100, 16).await?,
+        WorkReservations {
+            agent_units: 12,
+            team_units: 21,
+            team_claims: 3,
+            completed_units: 3,
+        }
+    );
     assert_eq!(reopened.reserved_budget(&grant, 500, 16).await?, 0);
+    assert_eq!(
+        reopened.reservations(&grant, 500, 16).await?,
+        WorkReservations {
+            completed_units: 3,
+            ..Default::default()
+        }
+    );
     let overflow = RoleAssignment {
         team_id: "ops".into(),
         ..grant.clone()
@@ -466,7 +505,27 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
         Err(WorkListError::Overflow)
     ));
     assert!(matches!(
+        reopened.reservations(&overflow, 100, 16).await,
+        Err(WorkListError::Overflow)
+    ));
+    assert!(matches!(
         reopened.list_eligible(&overflow, 100, 16).await,
+        Err(WorkListError::Overflow)
+    ));
+    assert!(matches!(
+        reopened
+            .list_eligible_with_limits(&overflow, 100, 16, &limit(u64::MAX, u64::MAX, u64::MAX))
+            .await,
+        Err(WorkListError::Overflow)
+    ));
+    let independent = RoleAssignment {
+        agent_id: "sol".into(),
+        ..overflow.clone()
+    };
+    assert_eq!(reopened.reserved_budget(&independent, 100, 16).await?, 0);
+    assert!(reopened.list_eligible(&independent, 100, 16).await?.is_empty());
+    assert!(matches!(
+        reopened.reservations(&independent, 100, 16).await,
         Err(WorkListError::Overflow)
     ));
     let foreign = RoleAssignment {
@@ -477,6 +536,10 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
         reopened.reserved_budget(&foreign, 100, 16).await,
         Err(WorkListError::InvalidScope)
     ));
+    assert!(matches!(
+        reopened.reservations(&foreign, 100, 16).await,
+        Err(WorkListError::InvalidScope)
+    ));
 
     let listed = reopened.list_eligible(&grant, 100, 16).await?;
     let listed_ids: Vec<_> = listed
@@ -485,6 +548,65 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
         .collect();
     // Eight units remain. The claim expiring at exactly 100 becomes available again.
     assert_eq!(listed_ids, ["affordable", "expired"]);
+    // Eight Team units and one claim slot remain, matching agent headroom.
+    let limited = reopened
+        .list_eligible_with_limits(&grant, 100, 16, &limit(29, 4, u64::MAX))
+        .await?;
+    assert_eq!(
+        limited
+            .iter()
+            .map(|view| view.stream.scope().task_id.as_str().to_string())
+            .collect::<Vec<_>>(),
+        ["affordable", "expired"]
+    );
+    // Seven Team units remain: the eight-unit offer no longer fits.
+    let team_tight = reopened
+        .list_eligible_with_limits(&grant, 100, 16, &limit(28, 10, u64::MAX))
+        .await?;
+    assert_eq!(
+        team_tight
+            .iter()
+            .map(|view| view.stream.scope().task_id.as_str().to_string())
+            .collect::<Vec<_>>(),
+        ["expired"]
+    );
+    // 21 active units plus three completed leave seven available.
+    assert_eq!(
+        reopened
+            .list_eligible_with_limits(&grant, 100, 16, &limit(100, 10, 31))
+            .await?,
+        team_tight
+    );
+    // A Team unit ceiling at current usage freezes new claims.
+    assert!(
+        reopened
+            .list_eligible_with_limits(&grant, 100, 16, &limit(21, 4, u64::MAX))
+            .await?
+            .is_empty()
+    );
+    // A claim-count ceiling already at the live total freezes new claims.
+    assert!(
+        reopened
+            .list_eligible_with_limits(&grant, 100, 16, &limit(100, 3, u64::MAX))
+            .await?
+            .is_empty()
+    );
+    // Zero Team ceilings freeze admissions without changing uncapped list_eligible.
+    assert!(
+        reopened
+            .list_eligible_with_limits(&grant, 100, 16, &limit(0, 0, u64::MAX))
+            .await?
+            .is_empty()
+    );
+    assert_eq!(
+        reopened
+            .list_eligible(&grant, 100, 16)
+            .await?
+            .iter()
+            .map(|view| view.stream.scope().task_id.as_str().to_string())
+            .collect::<Vec<_>>(),
+        ["affordable", "expired"]
+    );
 
     let reduced = RoleAssignment {
         roles: vec!["tester".into()],
@@ -500,6 +622,22 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
 
     let other = assignment_for("sol", &["tester"], &["payments.test"], 20, 1_000);
     assert_eq!(reopened.reserved_budget(&other, 100, 16).await?, 9);
+    assert_eq!(
+        reopened.reservations(&other, 100, 16).await?,
+        WorkReservations {
+            agent_units: 9,
+            team_units: 21,
+            team_claims: 3,
+            completed_units: 3,
+        }
+    );
+    // Sol still has agent headroom, but the shared Team claim ceiling is already full.
+    assert!(
+        reopened
+            .list_eligible_with_limits(&other, 100, 16, &limit(100, 3, u64::MAX))
+            .await?
+            .is_empty()
+    );
     assert!(matches!(
         reopened.reserved_budget(&grant, 100, 4).await,
         Err(WorkListError::Overflow)

@@ -58,6 +58,7 @@ pub(in crate::handoff) struct Selection<'a> {
     binding: &'a Binding,
     attachment: &'a AttachmentRef,
     grant: RoleAssignment,
+    limit: Option<trogon_team_nats::WorkLimit>,
 }
 
 impl Selection<'_> {
@@ -77,6 +78,7 @@ impl Selection<'_> {
                 .resolve(&self.binding.team, &self.binding.agent, now_ms()?)
                 .await?
                 != self.grant
+            || owner.limit(&self.binding.team).await? != self.limit
             || !available(current, target)?
         {
             return Err(Error::Denied);
@@ -94,6 +96,7 @@ impl Host {
         author: Option<&Binding>,
     ) -> Result<Selection<'a>, Error> {
         let owner = self.coordination.as_ref().ok_or(Error::NotFound)?;
+        let limit = owner.limit(&sender.team).await?;
         let mut candidates: Vec<_> = directory
             .0
             .iter()
@@ -128,8 +131,13 @@ impl Host {
             {
                 continue;
             }
-            let reserved = work::reserved_budget(&owner.tasks, &grant, now_ms()?).await?;
-            if grant.claim_capacity.saturating_sub(reserved) >= target.budget() {
+            let capacity = work::Capacity::new(&owner.tasks, limit.as_ref());
+            let remaining = match capacity.remaining(&grant, now_ms()?).await {
+                Ok(Some(units)) => units,
+                Ok(None) | Err(Error::Denied) => continue,
+                Err(error) => return Err(error),
+            };
+            if remaining >= target.budget() {
                 return Ok(Selection {
                     id: member.id().clone(),
                     binding: &member.binding,
@@ -141,6 +149,7 @@ impl Host {
                         .as_option()
                         .ok_or(Error::InvalidHistory)?,
                     grant,
+                    limit,
                 });
             }
         }

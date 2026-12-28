@@ -222,6 +222,10 @@ impl Setup {
         })
     }
 
+    pub async fn pending_roles(&self) -> Result<trogon_team_nats::PendingRoleRequests> {
+        Ok(trogon_team_nats::PendingRoleRequests::open(self.js.clone(), &tenant().value, self.capacity).await?)
+    }
+
     pub async fn peer_store(&self) -> Result<PeerJetStreamStore> {
         let config = PeerStoreConfig::new(
             PeerTenant::new(tenant().value)?,

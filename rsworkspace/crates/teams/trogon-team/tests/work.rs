@@ -70,6 +70,68 @@ fn claimed(revision: u64, fence: u64, caller: &str, expires: u64) -> WorkEvent {
     })
 }
 
+fn completed(revision: u64, fence: u64, caller: &str) -> WorkEvent {
+    WorkEvent::Completed(WorkCompleted {
+        scope: stream().scope().clone(),
+        revision,
+        fencing_token: FencingToken::new(fence).unwrap(),
+        caller: CallerId::new(caller).unwrap(),
+        result_id: ResultId::new("result-1").unwrap(),
+        correlation: CorrelationId::new("corr-result").unwrap(),
+        evidence: EvidenceRef::new("ev-result").unwrap(),
+    })
+}
+
+#[test]
+fn completed_retains_claim_budget_below_offer() {
+    let history = [offered(), claimed(2, 1, "kit", 200), completed(3, 1, "kit")];
+    let state = WorkState::replay(&stream(), &history).unwrap();
+    assert!(matches!(
+        state.phase(),
+        WorkPhase::Completed {
+            offer_budget,
+            claim_budget: Some(claim_budget),
+            ..
+        } if *offer_budget == Budget::new(10) && *claim_budget == Budget::new(5)
+    ));
+    let mut legacy = serde_json::to_value(state.snapshot()).unwrap();
+    legacy["phase"].as_object_mut().unwrap().remove("claim_budget");
+    let snapshot: WorkSnapshot = serde_json::from_value(legacy).unwrap();
+    assert!(matches!(
+        snapshot.phase,
+        WorkPhase::Completed { claim_budget: None, .. }
+    ));
+}
+
+#[test]
+fn completed_retains_replacement_claim_budget_after_expiry() {
+    let mut replacement = claimed(3, 2, "sol", 400);
+    let WorkEvent::Claimed(ref mut claim) = replacement else {
+        unreachable!()
+    };
+    claim.budget = Budget::new(3);
+    let history = [
+        offered(),
+        claimed(2, 1, "kit", 200),
+        replacement,
+        completed(4, 2, "sol"),
+    ];
+    let state = WorkState::replay(&stream(), &history).unwrap();
+    assert!(matches!(
+        state.phase(),
+        WorkPhase::Completed {
+            offer_budget,
+            claim_budget: Some(claim_budget),
+            caller,
+            fencing_token,
+            ..
+        } if *offer_budget == Budget::new(10)
+            && *claim_budget == Budget::new(3)
+            && caller.as_str() == "sol"
+            && fencing_token.get() == 2
+    ));
+}
+
 #[test]
 fn offer_claim_complete_round_trips_and_rejects_late_results() {
     assert_eq!(OfferWork::WRITE_PRECONDITION, WritePrecondition::StreamUnchanged);

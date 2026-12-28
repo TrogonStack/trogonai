@@ -8,6 +8,8 @@ mod claimed_peer_tests;
 mod claimed_recovery_tests;
 mod collaboration_tests;
 mod deferred_role_tests;
+mod delegation_tests;
+use team_limits_tests::limited_delegation_host;
 mod discovery_pages_tests;
 mod hybrid_review_tests;
 mod hybrid_tests;
@@ -25,6 +27,7 @@ mod role_readiness_tests;
 mod role_send_tests;
 mod role_wait_tests;
 mod role_worker_tests;
+mod team_limits_tests;
 
 use super::super::denied;
 use super::*;

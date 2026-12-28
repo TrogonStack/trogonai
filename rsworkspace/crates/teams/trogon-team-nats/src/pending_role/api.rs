@@ -1,6 +1,7 @@
 use std::num::NonZeroU32;
 
 use async_nats::jetstream;
+use futures::{StreamExt as _, stream};
 use trogon_decider_runtime::{
     AppendFailure, CommandError, CommandExecution, CommandId, Decider, Evolve, ReadFrom, ReadStreamRequest,
     ReplayLimit, StreamAppend, read_stream_for_execution,
@@ -122,6 +123,32 @@ impl PendingRoleRequests {
             return Err(PendingRoleError::Invalid);
         }
         self.store.list_keys(project, limit).await
+    }
+
+    /// Replay a bounded Project listing and return only this Agent's pending
+    /// keys. All its Sessions share a single Team delegation allowance.
+    pub async fn pending_for_agent(
+        &self,
+        project: &str,
+        team: &str,
+        agent: &str,
+        limit: usize,
+    ) -> Result<Vec<PendingRoleKey>, PendingRoleError> {
+        let keys = self.list(project, limit).await?;
+        let mut reads = stream::iter(keys.into_iter().filter(|key| key.team_id == team))
+            .map(|key| async move {
+                let view = self.get(&key).await?.ok_or(PendingRoleError::InvalidHistory)?;
+                Ok::<_, PendingRoleError>((key, view))
+            })
+            .buffered(super::constants::DELEGATION_SCAN_CONCURRENCY);
+        let mut pending = Vec::new();
+        while let Some(result) = reads.next().await {
+            let (key, view) = result?;
+            if view.request.agent_id == agent && view.status == super::types::PendingRoleStatus::Pending {
+                pending.push(key);
+            }
+        }
+        Ok(pending)
     }
 
     async fn execute_mutation<C>(&self, command: &C) -> Result<PendingRoleView, PendingRoleError>

@@ -1,0 +1,247 @@
+//! Independent trusted Team Work admission limits (host-owned policy store).
+//!
+//! A trusted policy owner writes exact Team ceilings into the protected
+//! `TEAM_WORK_LIMITS` bucket. Readers revalidate the native bucket profile on
+//! every access and fail closed when a policy is missing, expired, mismatched,
+//! or malformed. Zero `team_units` or `team_claims` explicitly freezes
+//! admissions for that Team.
+//!
+//! # Provisioning contract
+//!
+//! This store never creates or recreates the bucket. A trusted host using
+//! administrative NATS credentials must:
+//!
+//! 1. Create the isolated, durable `TEAM_WORK_LIMITS` KV bucket with the same
+//!    protected profile the reader refuses to open otherwise (file storage,
+//!    no mirror/source/republish, no message TTL, no async persist, retained
+//!    history, delete denied at the stream layer).
+//! 2. Write one exact policy under the key `{hex(project)}.{hex(team)}`, where
+//!    each segment is lowercase hex of the raw UTF-8 id bytes.
+//! 3. Store only the versioned JSON below. Policies carry ceilings only: no
+//!    secret material, no wildcards (`*` / `>`), and no empty or control-bearing
+//!    ids.
+//!
+//! ```json
+//! {
+//!   "version": 1,
+//!   "tenant_id": "<tenant>",
+//!   "project_id": "<project>",
+//!   "team_id": "<team>",
+//!   "team_units": 10,
+//!   "team_claims": 4,
+//!   "cumulative_units": 100,
+//!   "delegations_per_agent": 4,
+//!   "expires_at": 1735689600000
+//! }
+//! ```
+//!
+//! `expires_at` is an exclusive UTC deadline in milliseconds since the Unix
+//! epoch. Publish uses revision-zero CAS for create and exact-revision CAS for
+//! replacement (including when the live policy is already expired). There is
+//! no delete path and no blind overwrite. A missing bucket is Denied (opt-in
+//! authority absent); a backend outage or unsafe profile is Unavailable.
+
+use async_nats::jetstream::{self, kv};
+use serde::{Deserialize, Serialize};
+use trogon_nats::jetstream::{JetStreamKeyValueUpdate, is_get_key_value_not_found};
+use trogon_team_service::TeamServiceError;
+use trogonai_proto::teams::{ProjectId, TenantId};
+
+use crate::{
+    authority::Authority,
+    constants::{TEAM_WORK_LIMITS, VALUE_LIMIT, WORK_LIMIT_VERSION},
+};
+
+/// Trusted ceilings for one Team. Zero closes the corresponding admission path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkCeilings {
+    pub team_units: u64,
+    pub team_claims: u64,
+    pub cumulative_units: u64,
+    pub delegations_per_agent: u64,
+}
+
+/// Live Team Work admission ceilings resolved from `TEAM_WORK_LIMITS`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkLimit {
+    pub team_units: u64,
+    pub team_claims: u64,
+    pub cumulative_units: u64,
+    pub delegations_per_agent: u64,
+    pub revision: u64,
+    pub expires_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkLimitRecord {
+    version: u64,
+    tenant_id: String,
+    project_id: String,
+    team_id: String,
+    team_units: u64,
+    team_claims: u64,
+    cumulative_units: u64,
+    delegations_per_agent: u64,
+    /// Exclusive UTC deadline in milliseconds since the Unix epoch.
+    expires_at: u64,
+}
+
+/// Publishes and resolves Team Work admission limits in `TEAM_WORK_LIMITS`.
+///
+/// Opened against one tenant and project. Only the trusted host owner should
+/// call [`Self::publish`] with administrative NATS credentials. It is not an
+/// unguarded client endpoint.
+pub struct WorkLimits {
+    tenant: TenantId,
+    project: ProjectId,
+    store: Authority,
+}
+
+impl WorkLimits {
+    /// Opens the native `TEAM_WORK_LIMITS` bucket and refuses an unsafe KV profile.
+    ///
+    /// Never creates or recreates the bucket. Absence is Denied; transport or
+    /// profile failure is Unavailable.
+    pub async fn open(js: &jetstream::Context, tenant: TenantId, project: ProjectId) -> Result<Self, TeamServiceError> {
+        if !exact_id(&tenant.value) || !exact_id(&project.value) {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        match js.get_key_value(TEAM_WORK_LIMITS).await {
+            Ok(_) => {}
+            Err(error) if is_get_key_value_not_found(&error) => {
+                return Err(TeamServiceError::Denied);
+            }
+            Err(_) => return Err(TeamServiceError::Unavailable),
+        }
+        Ok(Self {
+            tenant,
+            project,
+            store: Authority::open(js, TEAM_WORK_LIMITS).await?,
+        })
+    }
+
+    /// Resolve the live admission ceilings for an exact Team.
+    ///
+    /// Missing, expired, mismatched, or malformed policies deny access. A live
+    /// policy with zero `team_units` or `team_claims` is returned as-is so the
+    /// host can freeze admissions explicitly.
+    pub async fn resolve(&self, team: &str, now_ms: u64) -> Result<WorkLimit, TeamServiceError> {
+        if !exact_id(team) {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        let key = policy_key(&self.project.value, team);
+        let entry = self.store.read(&key).await?.ok_or(TeamServiceError::Denied)?;
+        let record = WorkLimitRecord::parse(&entry.value)?;
+        if record.tenant_id != self.tenant.value || record.project_id != self.project.value || record.team_id != team {
+            return Err(TeamServiceError::Denied);
+        }
+        if record.expires_at <= now_ms {
+            return Err(TeamServiceError::Denied);
+        }
+        Ok(WorkLimit {
+            team_units: record.team_units,
+            team_claims: record.team_claims,
+            cumulative_units: record.cumulative_units,
+            delegations_per_agent: record.delegations_per_agent,
+            revision: entry.revision,
+            expires_at: record.expires_at,
+        })
+    }
+
+    /// Create or replace a Team Work limit with administrative NATS credentials.
+    ///
+    /// `expected_revision == 0` creates only when the key has no retained
+    /// history. A positive revision replaces that exact revision even when the
+    /// live policy is expired. Wrong revisions conflict; wildcards are refused.
+    pub async fn publish(
+        &self,
+        team: &str,
+        ceilings: WorkCeilings,
+        expires_at: u64,
+        expected_revision: u64,
+    ) -> Result<u64, TeamServiceError> {
+        if !exact_id(team) || expires_at == 0 {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        let desired = WorkLimitRecord {
+            version: WORK_LIMIT_VERSION,
+            tenant_id: self.tenant.value.clone(),
+            project_id: self.project.value.clone(),
+            team_id: team.to_owned(),
+            team_units: ceilings.team_units,
+            team_claims: ceilings.team_claims,
+            cumulative_units: ceilings.cumulative_units,
+            delegations_per_agent: ceilings.delegations_per_agent,
+            expires_at,
+        };
+        desired.validate()?;
+        let key = policy_key(&self.project.value, team);
+        let payload = desired.encode()?;
+        if payload.len() > VALUE_LIMIT {
+            return Err(TeamServiceError::InvalidInput);
+        }
+
+        match self.store.read(&key).await? {
+            None if expected_revision == 0 => {}
+            None => return Err(TeamServiceError::NotFound),
+            Some(current) if current.revision != expected_revision => return Err(TeamServiceError::Conflict),
+            Some(current) => {
+                // Expired records can rotate, foreign scopes cannot.
+                let old = WorkLimitRecord::parse(&current.value)?;
+                if old.tenant_id != desired.tenant_id
+                    || old.project_id != desired.project_id
+                    || old.team_id != desired.team_id
+                {
+                    return Err(TeamServiceError::Denied);
+                }
+            }
+        }
+        JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), expected_revision)
+            .await
+            .map_err(|error| match error.kind() {
+                kv::UpdateErrorKind::WrongLastRevision => TeamServiceError::Conflict,
+                _ => TeamServiceError::Unavailable,
+            })
+    }
+}
+
+impl WorkLimitRecord {
+    fn parse(bytes: &[u8]) -> Result<Self, TeamServiceError> {
+        let record: Self = serde_json::from_slice(bytes).map_err(|_| TeamServiceError::InvalidInput)?;
+        record.validate()?;
+        Ok(record)
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, TeamServiceError> {
+        serde_json::to_vec(self).map_err(|_| TeamServiceError::Unavailable)
+    }
+
+    fn validate(&self) -> Result<(), TeamServiceError> {
+        if self.version != WORK_LIMIT_VERSION
+            || self.expires_at == 0
+            || !exact_id(&self.tenant_id)
+            || !exact_id(&self.project_id)
+            || !exact_id(&self.team_id)
+        {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        Ok(())
+    }
+}
+
+fn policy_key(project: &str, team: &str) -> String {
+    format!("{}.{}", hex::encode(project), hex::encode(team))
+}
+
+/// Exact ids only. Empty, control, and NATS wildcard tokens are refused.
+fn exact_id(value: &str) -> bool {
+    value.len() <= 128
+        && !value.is_empty()
+        && value.trim() == value
+        && !value.contains(['*', '>'])
+        && !value.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+mod tests;

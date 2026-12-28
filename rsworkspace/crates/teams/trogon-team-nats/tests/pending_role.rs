@@ -184,6 +184,18 @@ async fn tenants_are_isolated_and_lists_sort_and_fail_closed() -> TestResult {
     assert!(left.list("shop", 3).await? == listed);
     assert!(matches!(left.list("shop", 2).await, Err(PendingRoleError::Overflow)));
     assert!(left.list("missing", 8).await?.is_empty());
+    assert!(left.pending_for_agent("shop", "checkout", "agent-1", 3).await? == [a.clone(), b.clone()]);
+    assert!(
+        left.pending_for_agent("shop", "checkout", "agent-2", 3)
+            .await?
+            .is_empty()
+    );
+    assert!(matches!(
+        left.pending_for_agent("shop", "checkout", "agent-1", 2).await,
+        Err(PendingRoleError::Overflow)
+    ));
+    left.expire(&b, 1, 10_000).await?;
+    assert!(left.pending_for_agent("shop", "checkout", "agent-1", 3).await? == [a]);
 
     assert!(matches!(
         PendingRoleRequests::open(broker.jetstream().await, "", budget()?).await,

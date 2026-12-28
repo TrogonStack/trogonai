@@ -8,5 +8,9 @@ pub(crate) const VALUE_LIMIT: usize = 4096;
 /// Protected KV bucket holding independent Session input grants.
 pub(crate) const TEAM_INPUT_GRANTS: &str = "TEAM_INPUT_GRANTS";
 
+/// Protected KV bucket holding independent Team Work admission limits.
+pub(crate) const TEAM_WORK_LIMITS: &str = "TEAM_WORK_LIMITS";
+
 pub(crate) const INPUT_GRANT_VERSION: u64 = 1;
+pub(crate) const WORK_LIMIT_VERSION: u64 = 1;
 pub(crate) const PURPOSE_REVIEW_FOCUS: &str = "review_focus";
