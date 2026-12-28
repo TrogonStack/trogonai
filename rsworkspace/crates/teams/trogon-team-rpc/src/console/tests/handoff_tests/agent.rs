@@ -39,6 +39,14 @@ pub(super) async fn lead(
     participant(client, agent, "checkout_lead", "session-quinn", expected).await
 }
 
+pub(super) async fn sage(
+    client: Client,
+    agent: Client,
+    expected: String,
+) -> Result<(AcpTurn, JoinHandle<Result<String>>)> {
+    participant(client, agent, "checkout_sage", "session-sage", expected).await
+}
+
 async fn participant(
     client: Client,
     agent: Client,

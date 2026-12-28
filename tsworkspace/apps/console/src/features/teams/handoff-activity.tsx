@@ -23,6 +23,7 @@ import {
   type HandoffDecision,
   type HandoffEntry,
 } from './activity-client';
+import { AgentPresenceList } from './agent-presence';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
 import { workClient } from './work-client';
@@ -465,14 +466,17 @@ export function HandoffActivityPanel({
           </Button>
         </CardHeader>
         {!loading && activity && (
-          <HandoffPaths
-            entries={activity.entries}
-            selectedId={selectedId}
-            onSelect={(id) => {
-              setSelectedId(id);
-              document.getElementById(listId + id)?.focus();
-            }}
-          />
+          <>
+            <AgentPresenceList agents={activity.agents} />
+            <HandoffPaths
+              entries={activity.entries}
+              selectedId={selectedId}
+              onSelect={(id) => {
+                setSelectedId(id);
+                document.getElementById(listId + id)?.focus();
+              }}
+            />
+          </>
         )}
         <div aria-live="polite">
           {loading ? (

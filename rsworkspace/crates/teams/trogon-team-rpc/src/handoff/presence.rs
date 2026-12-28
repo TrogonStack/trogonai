@@ -1,0 +1,61 @@
+use trogon_team_service::TeamServiceError as Error;
+use trogonai_proto::{
+    convert::datetime_from_timestamp,
+    peers::v1alpha1::{AttachmentStatus, DeliveryCapability, PeerAvailability, PeerCondition},
+    teams::ManagedAgentPresence,
+};
+
+use super::directory::Member;
+
+// One observation per verified binding. Several Sessions may pin different
+// revisions of one Agent. Never combine their availability or wake capability.
+pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresence, Error> {
+    let state = member.history.state();
+    let mut observation = ManagedAgentPresence {
+        agent_id: Some(member.binding.agent.clone()),
+        agent_revision: Some(member.binding.revision),
+        availability: Some("offline".into()),
+        condition: None,
+        delivery_capability: None,
+        expires_at_ms: Some(0),
+    };
+    if state.attachment.status.and_then(|value| value.as_known()) != Some(AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
+    {
+        return Ok(observation);
+    }
+    let expiry = datetime_from_timestamp(state.attachment.expires_at.as_option().ok_or(Error::InvalidHistory)?)
+        .map_err(|_| Error::InvalidHistory)?
+        .timestamp_millis();
+    if expiry <= now_ms {
+        return Ok(observation);
+    }
+    observation.expires_at_ms = Some(expiry);
+    observation.availability = Some(
+        match state.availability.and_then(|value| value.as_known()) {
+            Some(PeerAvailability::PEER_AVAILABILITY_READY) => "ready",
+            Some(PeerAvailability::PEER_AVAILABILITY_BUSY) => "busy",
+            Some(PeerAvailability::PEER_AVAILABILITY_BLOCKED) => "blocked",
+            Some(PeerAvailability::PEER_AVAILABILITY_DRAINING) => "draining",
+            _ => "unknown",
+        }
+        .into(),
+    );
+    observation.condition = match state.condition.and_then(|value| value.as_known()) {
+        Some(PeerCondition::PEER_CONDITION_RATE_LIMIT) => Some("rate_limit"),
+        Some(PeerCondition::PEER_CONDITION_AUTHENTICATION) => Some("authentication"),
+        Some(PeerCondition::PEER_CONDITION_BUDGET) => Some("budget"),
+        Some(PeerCondition::PEER_CONDITION_APPROVAL) => Some("approval"),
+        Some(PeerCondition::PEER_CONDITION_INPUT) => Some("input"),
+        Some(PeerCondition::PEER_CONDITION_FAILED) => Some("failed"),
+        _ => None,
+    }
+    .map(str::to_owned);
+    observation.delivery_capability = Some(
+        match state.delivery_capability.and_then(|value| value.as_known()) {
+            Some(DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE) => "autonomous_idle_wake",
+            _ => "on_user_prompt",
+        }
+        .into(),
+    );
+    Ok(observation)
+}

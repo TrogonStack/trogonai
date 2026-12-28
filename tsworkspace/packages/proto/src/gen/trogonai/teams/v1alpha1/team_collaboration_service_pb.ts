@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_collaboration_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_collaboration_service: GenFile = /*@__PURE__*/
-  fileDesc("Cjh0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NvbGxhYm9yYXRpb25fc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEimgEKEkdldEFjdGl2aXR5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIn4KE0dldEFjdGl2aXR5UmVzcG9uc2USOQoHZW50cmllcxgBIAMoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZBY3Rpdml0eRITCgtjYW5fY29udHJvbBgCIAEoCBIXCg9jYW5fbWFuYWdlX3dvcmsYAyABKAgipAEKD0hhbmRvZmZBY3Rpdml0eRISCgpoYW5kb2ZmX2lkGAEgASgJEhcKD3NlbmRlcl9hZ2VudF9pZBgCIAEoCRIaChJyZWNpcGllbnRfYWdlbnRfaWQYAyABKAkSDgoGc3RhdHVzGAQgASgJEhAKCHJlcGx5X3RvGAUgASgJEhAKCHJldmlzaW9uGAYgASgEEhQKDHRpbWVzdGFtcF9tcxgHIAEoAyLCAgoVQ29udHJvbEhhbmRvZmZSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKaGFuZG9mZl9pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIsCgZhY3Rpb24YBSABKAlCHLpIGXIXUgVwYXVzZVIGcmVzdW1lUgZjYW5jZWwSFwoGcmVhc29uGAYgASgJQge6SARyAhABEhsKCnJlcXVlc3RfaWQYByABKAlCB7pIBHICEAEiWQoWQ29udHJvbEhhbmRvZmZSZXNwb25zZRI/CgVlbnRyeRgBIAEoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZBY3Rpdml0eUIGukgDyAEBItYBChhHZXRIYW5kb2ZmSGlzdG9yeVJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpoYW5kb2ZmX2lkGAMgASgJQge6SARyAhABEhcKD2JlZm9yZV9yZXZpc2lvbhgEIAEoBCJ2ChlHZXRIYW5kb2ZmSGlzdG9yeVJlc3BvbnNlEjsKCWRlY2lzaW9ucxgBIAMoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkhhbmRvZmZEZWNpc2lvbhIcChRuZXh0X2JlZm9yZV9yZXZpc2lvbhgCIAEoBCJrCg9IYW5kb2ZmRGVjaXNpb24SEAoIcmV2aXNpb24YASABKAQSDgoGYWN0aW9uGAIgASgJEhAKCGFjdG9yX2lkGAMgASgJEg4KBnJlYXNvbhgEIAEoCRIUCgx0aW1lc3RhbXBfbXMYBSABKAQy8wIKGFRlYW1Db2xsYWJvcmF0aW9uU2VydmljZRJoCgtHZXRBY3Rpdml0eRIrLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldEFjdGl2aXR5UmVxdWVzdBosLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldEFjdGl2aXR5UmVzcG9uc2UScQoOQ29udHJvbEhhbmRvZmYSLi50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db250cm9sSGFuZG9mZlJlcXVlc3QaLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db250cm9sSGFuZG9mZlJlc3BvbnNlEnoKEUdldEhhbmRvZmZIaXN0b3J5EjEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0SGFuZG9mZkhpc3RvcnlSZXF1ZXN0GjIudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0SGFuZG9mZkhpc3RvcnlSZXNwb25zZWIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("Cjh0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NvbGxhYm9yYXRpb25fc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEimgEKEkdldEFjdGl2aXR5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBIr0BChNHZXRBY3Rpdml0eVJlc3BvbnNlEjkKB2VudHJpZXMYASADKAsyKC50cm9nb25haS50ZWFtcy52MWFscGhhMS5IYW5kb2ZmQWN0aXZpdHkSEwoLY2FuX2NvbnRyb2wYAiABKAgSFwoPY2FuX21hbmFnZV93b3JrGAMgASgIEj0KBmFnZW50cxgEIAMoCzItLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLk1hbmFnZWRBZ2VudFByZXNlbmNlIp0BChRNYW5hZ2VkQWdlbnRQcmVzZW5jZRIQCghhZ2VudF9pZBgBIAEoCRIWCg5hZ2VudF9yZXZpc2lvbhgCIAEoBBIUCgxhdmFpbGFiaWxpdHkYAyABKAkSEQoJY29uZGl0aW9uGAQgASgJEhsKE2RlbGl2ZXJ5X2NhcGFiaWxpdHkYBSABKAkSFQoNZXhwaXJlc19hdF9tcxgGIAEoAyKkAQoPSGFuZG9mZkFjdGl2aXR5EhIKCmhhbmRvZmZfaWQYASABKAkSFwoPc2VuZGVyX2FnZW50X2lkGAIgASgJEhoKEnJlY2lwaWVudF9hZ2VudF9pZBgDIAEoCRIOCgZzdGF0dXMYBCABKAkSEAoIcmVwbHlfdG8YBSABKAkSEAoIcmV2aXNpb24YBiABKAQSFAoMdGltZXN0YW1wX21zGAcgASgDIsICChVDb250cm9sSGFuZG9mZlJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpoYW5kb2ZmX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiwKBmFjdGlvbhgFIAEoCUIcukgZchdSBXBhdXNlUgZyZXN1bWVSBmNhbmNlbBIXCgZyZWFzb24YBiABKAlCB7pIBHICEAESGwoKcmVxdWVzdF9pZBgHIAEoCUIHukgEcgIQASJZChZDb250cm9sSGFuZG9mZlJlc3BvbnNlEj8KBWVudHJ5GAEgASgLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuSGFuZG9mZkFjdGl2aXR5Qga6SAPIAQEi1gEKGEdldEhhbmRvZmZIaXN0b3J5UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmhhbmRvZmZfaWQYAyABKAlCB7pIBHICEAESFwoPYmVmb3JlX3JldmlzaW9uGAQgASgEInYKGUdldEhhbmRvZmZIaXN0b3J5UmVzcG9uc2USOwoJZGVjaXNpb25zGAEgAygLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuSGFuZG9mZkRlY2lzaW9uEhwKFG5leHRfYmVmb3JlX3JldmlzaW9uGAIgASgEImsKD0hhbmRvZmZEZWNpc2lvbhIQCghyZXZpc2lvbhgBIAEoBBIOCgZhY3Rpb24YAiABKAkSEAoIYWN0b3JfaWQYAyABKAkSDgoGcmVhc29uGAQgASgJEhQKDHRpbWVzdGFtcF9tcxgFIAEoBDLzAgoYVGVhbUNvbGxhYm9yYXRpb25TZXJ2aWNlEmgKC0dldEFjdGl2aXR5EisudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0QWN0aXZpdHlSZXF1ZXN0GiwudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0QWN0aXZpdHlSZXNwb25zZRJxCg5Db250cm9sSGFuZG9mZhIuLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNvbnRyb2xIYW5kb2ZmUmVxdWVzdBovLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNvbnRyb2xIYW5kb2ZmUmVzcG9uc2USegoRR2V0SGFuZG9mZkhpc3RvcnkSMS50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRIYW5kb2ZmSGlzdG9yeVJlcXVlc3QaMi50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRIYW5kb2ZmSGlzdG9yeVJlc3BvbnNlYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetActivityRequest
@@ -61,6 +61,13 @@ export type GetActivityResponse = Message<"trogonai.teams.v1alpha1.GetActivityRe
    * @generated from field: bool can_manage_work = 3;
    */
   canManageWork: boolean;
+
+  /**
+   * Observation-only managed Agent presence. Never grants authority.
+   *
+   * @generated from field: repeated trogonai.teams.v1alpha1.ManagedAgentPresence agents = 4;
+   */
+  agents: ManagedAgentPresence[];
 };
 
 /**
@@ -69,6 +76,64 @@ export type GetActivityResponse = Message<"trogonai.teams.v1alpha1.GetActivityRe
  */
 export const GetActivityResponseSchema: GenMessage<GetActivityResponse> = /*@__PURE__*/
   messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 1);
+
+/**
+ * Live observation of one managed Team member. Pins the Agent revision.
+ * Observation-only: never grants authority. Never carries Session IDs or
+ * prompts.
+ *
+ * @generated from message trogonai.teams.v1alpha1.ManagedAgentPresence
+ */
+export type ManagedAgentPresence = Message<"trogonai.teams.v1alpha1.ManagedAgentPresence"> & {
+  /**
+   * @generated from field: string agent_id = 1;
+   */
+  agentId: string;
+
+  /**
+   * Pinned Agent revision for this observation.
+   *
+   * @generated from field: uint64 agent_revision = 2;
+   */
+  agentRevision: bigint;
+
+  /**
+   * offline | unknown | ready | busy | blocked | draining
+   *
+   * @generated from field: string availability = 3;
+   */
+  availability: string;
+
+  /**
+   * empty | rate_limit | authentication | budget | approval | input | failed
+   * Offline clears condition.
+   *
+   * @generated from field: string condition = 4;
+   */
+  condition: string;
+
+  /**
+   * empty | on_user_prompt | autonomous_idle_wake
+   * Offline clears delivery_capability.
+   *
+   * @generated from field: string delivery_capability = 5;
+   */
+  deliveryCapability: string;
+
+  /**
+   * Host clock expiry. Offline uses zero.
+   *
+   * @generated from field: int64 expires_at_ms = 6;
+   */
+  expiresAtMs: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.ManagedAgentPresence.
+ * Use `create(ManagedAgentPresenceSchema)` to create a new message.
+ */
+export const ManagedAgentPresenceSchema: GenMessage<ManagedAgentPresence> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 2);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.HandoffActivity
@@ -119,7 +184,7 @@ export type HandoffActivity = Message<"trogonai.teams.v1alpha1.HandoffActivity">
  * Use `create(HandoffActivitySchema)` to create a new message.
  */
 export const HandoffActivitySchema: GenMessage<HandoffActivity> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 2);
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 3);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ControlHandoffRequest
@@ -168,7 +233,7 @@ export type ControlHandoffRequest = Message<"trogonai.teams.v1alpha1.ControlHand
  * Use `create(ControlHandoffRequestSchema)` to create a new message.
  */
 export const ControlHandoffRequestSchema: GenMessage<ControlHandoffRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 3);
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 4);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ControlHandoffResponse
@@ -185,7 +250,7 @@ export type ControlHandoffResponse = Message<"trogonai.teams.v1alpha1.ControlHan
  * Use `create(ControlHandoffResponseSchema)` to create a new message.
  */
 export const ControlHandoffResponseSchema: GenMessage<ControlHandoffResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 4);
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 5);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetHandoffHistoryRequest
@@ -219,7 +284,7 @@ export type GetHandoffHistoryRequest = Message<"trogonai.teams.v1alpha1.GetHando
  * Use `create(GetHandoffHistoryRequestSchema)` to create a new message.
  */
 export const GetHandoffHistoryRequestSchema: GenMessage<GetHandoffHistoryRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 5);
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 6);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetHandoffHistoryResponse
@@ -245,7 +310,7 @@ export type GetHandoffHistoryResponse = Message<"trogonai.teams.v1alpha1.GetHand
  * Use `create(GetHandoffHistoryResponseSchema)` to create a new message.
  */
 export const GetHandoffHistoryResponseSchema: GenMessage<GetHandoffHistoryResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 6);
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 7);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.HandoffDecision
@@ -282,7 +347,7 @@ export type HandoffDecision = Message<"trogonai.teams.v1alpha1.HandoffDecision">
  * Use `create(HandoffDecisionSchema)` to create a new message.
  */
 export const HandoffDecisionSchema: GenMessage<HandoffDecision> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 7);
+  messageDesc(file_trogonai_teams_v1alpha1_team_collaboration_service, 8);
 
 /**
  * Hosted Console operations for the signed-in Project administrator.

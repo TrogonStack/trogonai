@@ -505,7 +505,7 @@ function historyPage(overrides: Partial<HandoffHistory> = {}): HandoffHistory {
 function mockActivity(partial: Partial<ActivityClient> = {}): ActivityClient {
   const item = entry();
   return {
-    getActivity: vi.fn(async () => ({ entries: [item], canControl: true, canManageWork: false })),
+    getActivity: vi.fn(async () => ({ agents: [], entries: [item], canControl: true, canManageWork: false })),
     controlHandoff: vi.fn(async () => item),
     getHandoffHistory: vi.fn(async () => historyPage()),
     ...partial,
@@ -602,6 +602,7 @@ it('clears decision history when selection changes or the session tag is replace
       entries: [entry({ handoffId: 'handoff-a' }), entry({ handoffId: 'handoff-b', revision: 11n })],
       canControl: true,
       canManageWork: false,
+      agents: [],
     })),
     getHandoffHistory: vi.fn(async ({ handoffId }) => (handoffId === 'handoff-a' ? first : second)),
   });
@@ -628,6 +629,7 @@ it('ignores a late history reply after the selected handoff changes', async () =
       entries: [entry({ handoffId: 'handoff-a' }), entry({ handoffId: 'handoff-b' })],
       canControl: false,
       canManageWork: false,
+      agents: [],
     })),
     getHandoffHistory: vi.fn(async ({ handoffId }) => {
       if (handoffId === 'handoff-a') return pending;
@@ -700,6 +702,7 @@ it('preserves pause and cancel actions while decision history is open', async ()
       entries: [entry({ status: 'paused' }) as HandoffEntry],
       canControl: true,
       canManageWork: false,
+      agents: [],
     })),
   });
   render(panel({ client }));
@@ -717,6 +720,7 @@ it('opens the latest matching decision history from an observed pair and tracks 
       entries: [entry(), entry({ handoffId: 'latest', timestampMs: 1_700_000_000_100n })],
       canControl: true,
       canManageWork: false,
+      agents: [],
     })),
   });
   render(panel({ client }));
@@ -729,4 +733,34 @@ it('opens the latest matching decision history from an observed pair and tracks 
   fireEvent.click(screen.getByRole('button', { name: 'Hide history' }));
   expect(path).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByText('Hold for review')).toBeNull();
+});
+
+it('shows the pinned Agent before a first handoff and removes presence on access loss', async () => {
+  const agents = [
+    {
+      agentId: 'remy',
+      agentRevision: 9007199254740993n,
+      availability: 'blocked',
+      condition: 'approval',
+      deliveryCapability: 'on_user_prompt',
+      expiresAtMs: BigInt(Date.now() + 60_000),
+    },
+  ];
+  const schema = teamCollaboration.GetActivityResponseSchema;
+  const bytes = toBinary(schema, create(schema, { agents }));
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } }))
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  const list = await screen.findByRole('list', { name: 'Agent presence' });
+  expect(within(list).getByText('remy')).toBeVisible();
+  expect(within(list).getByText('Revision 9007199254740993')).toBeVisible();
+  expect(within(list).getByText('Approval')).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('list', { name: 'Agent presence' })).toBeNull();
+  expect(screen.queryByText('remy')).toBeNull();
 });

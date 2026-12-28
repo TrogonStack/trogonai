@@ -83,3 +83,34 @@ it('discards duplicate, overlapping, oversized and misordered pages and invalid 
     });
   }
 });
+
+it('rejects unpinned, unrecognized and contradictory Agent observations', async () => {
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', request);
+  const schema = teamCollaboration.GetActivityResponseSchema;
+  const base = {
+    agentId: 'remy',
+    agentRevision: 1n,
+    availability: 'ready',
+    expiresAtMs: 42n,
+    deliveryCapability: 'on_user_prompt',
+  };
+  for (const invalid of [
+    { agentRevision: 0n },
+    { agentId: ' ' },
+    { availability: 'active' },
+    { condition: 'unexpected' },
+    { deliveryCapability: 'unverified' },
+    { availability: 'offline' },
+    { expiresAtMs: 0n },
+    { availability: 'offline', deliveryCapability: '', expiresAtMs: 0n, condition: 'approval' },
+  ]) {
+    const bytes = toBinary(schema, create(schema, { agents: [{ ...base, ...invalid }] }));
+    request.mockResolvedValueOnce(
+      new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } }),
+    );
+    await expect(
+      activityClient('current').getActivity('shop', 'checkout', new AbortController().signal),
+    ).rejects.toMatchObject({ code: Code.DataLoss });
+  }
+});

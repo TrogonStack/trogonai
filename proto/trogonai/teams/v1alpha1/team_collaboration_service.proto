@@ -24,6 +24,27 @@ message GetActivityResponse {
   bool can_control = 2;
   // The Project administrator may manage role offers and review jobs on this host.
   bool can_manage_work = 3;
+  // Observation-only managed Agent presence. Never grants authority.
+  repeated ManagedAgentPresence agents = 4;
+}
+
+// Live observation of one managed Team member. Pins the Agent revision.
+// Observation-only: never grants authority. Never carries Session IDs or
+// prompts.
+message ManagedAgentPresence {
+  string agent_id = 1;
+  // Pinned Agent revision for this observation.
+  uint64 agent_revision = 2;
+  // offline | unknown | ready | busy | blocked | draining
+  string availability = 3;
+  // empty | rate_limit | authentication | budget | approval | input | failed
+  // Offline clears condition.
+  string condition = 4;
+  // empty | on_user_prompt | autonomous_idle_wake
+  // Offline clears delivery_capability.
+  string delivery_capability = 5;
+  // Host clock expiry. Offline uses zero.
+  int64 expires_at_ms = 6;
 }
 
 message HandoffActivity {

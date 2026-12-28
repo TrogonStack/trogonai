@@ -224,7 +224,12 @@ ID to contact a detached Agent.
    ```
 
 1. As a Project administrator, open Checkout in the hosted Console.
-   Choose **Refresh activity**. Match the assignment ID and the pair of
+   Choose **Refresh activity**. Check the pinned Agent revision,
+   availability, blocking condition and wake capability for each enrolled
+   Session. An Agent can have multiple Sessions. Each appears separately
+   without exposing a Session ID. An expired or detached connector shows
+   **Offline**. Presence never authorizes a claim or changes membership.
+1. Match the assignment ID and the pair of
    Agent IDs. **Observed paths** groups the visible handoffs by sender
    and recipient, with replies counted in their own direction. Choose
    a pair to open the latest handoff's decision history. The eight most
@@ -508,7 +513,7 @@ interpret the contents of the reviews or approve a deployment.
 ## Verify the handoff with a local model
 
 The Team host tests use a disposable TLS broker, separate worker credentials
-and two ACP endpoints. By default the endpoints return deterministic text.
+and up to three ACP endpoints. By default the endpoints return deterministic text.
 To exercise inference, set `TROGONAI_TEAM_TEST_AGENT` to the absolute path
 of a trusted local executable. The test invokes it directly with an empty
 environment. It receives one role argument and a synthetic UTF-8 prompt on
@@ -520,6 +525,7 @@ standard output within 90 seconds. A failed invocation fails the test.
 | `author` | Write Quinn's request for a payment retry review. |
 | `session-remy` | Review the assignment received through ACP. |
 | `session-quinn` | Read the correlated reply and propose a test. |
+| `session-sage` | Review a separate question about retry idempotency. |
 
 With Docker available, run from the repository root.
 
@@ -540,5 +546,9 @@ connector receives the same content and the old attachment cannot
 acknowledge it. A separate three-Agent scenario uses scripted RPC
 calls to correlate a private request, a shared channel post, a role
 claim, review evidence and a private reply.
+The nested review test routes a separate question from Remy to Sage.
+Remy's client reconnects, consumes Sage's answer through the inbox
+and prompts the bound Session before replying to Quinn. The test
+chooses the route and supplies the separate question.
 These tests use a local Session fixture and a signed Console request.
 Verify external identity and Session provisioning separately in the deployment.

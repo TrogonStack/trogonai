@@ -109,6 +109,14 @@ impl Broker {
     pub async fn reviewer(&self) -> Result<async_nats::Client> {
         self.connect(&self.agents[1].1).await
     }
+    pub async fn sage(&self) -> Result<async_nats::Client> {
+        let (_, key) = self
+            .agents
+            .iter()
+            .find(|(name, _)| name == "sage")
+            .ok_or_else(|| anyhow::anyhow!("sage is not in this broker"))?;
+        self.connect(key).await
+    }
     pub async fn service(&self) -> Result<async_nats::Client> {
         self.connect(&self.service).await
     }
