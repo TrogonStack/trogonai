@@ -205,6 +205,7 @@ function WorkSection({
   const [roleId, setRoleId] = useState('');
   const [correlationId, setCorrelationId] = useState('');
   const [selectedHandoffId, setSelectedHandoffId] = useState('');
+  const [appliedFromHandoffId, setAppliedFromHandoffId] = useState('');
   const [evidenceRef, setEvidenceRef] = useState('');
   const [budgetText, setBudgetText] = useState('');
   const [capabilityDraft, setCapabilityDraft] = useState('');
@@ -213,7 +214,17 @@ function WorkSection({
   const [cancelOpen, setCancelOpen] = useState(false);
   const key = useMemo(() => workKey(project, teamId, taskId), [project, teamId, taskId]);
   const eligibleRequests = useMemo(() => eligiblePendingPrivateRequests(activityEntries), [activityEntries]);
+  const selectedRequest = eligibleRequests.find((entry) => entry.handoffId === selectedHandoffId);
+  const requestedWork = selectedRequest?.requestedWork;
   const active = !!taskId;
+
+  const clearAppliedTerms = () => {
+    setRoleId('');
+    setBudgetText('');
+    setCapabilities([]);
+    setCapabilityDraft('');
+    setAppliedFromHandoffId('');
+  };
 
   const query = useQuery({
     queryKey: key,
@@ -295,7 +306,8 @@ function WorkSection({
     if (!staleSelection || offerPending) return;
     setSelectedHandoffId('');
     setCorrelationId('');
-  }, [staleSelection, offerPending]);
+    if (appliedFromHandoffId) clearAppliedTerms();
+  }, [staleSelection, offerPending, appliedFromHandoffId]);
 
   const snapshot = error || reviewing || !taskId ? undefined : query.data;
   const loading = active && (query.isPending || reviewing);
@@ -404,6 +416,7 @@ function WorkSection({
                     ]}
                     onChange={(value) => {
                       resetOfferDraft();
+                      if (appliedFromHandoffId && appliedFromHandoffId !== value) clearAppliedTerms();
                       setSelectedHandoffId(value);
                       setCorrelationId(value);
                     }}
@@ -414,6 +427,62 @@ function WorkSection({
                   No eligible pending private requests in current activity. Enter an opaque correlation ID manually.
                 </p>
               )}
+              {requestedWork && selectedRequest && !staleSelection ? (
+                <section className="grid gap-3 rounded-md border border-dashed p-3" aria-label="Requested work terms">
+                  <p className="text-sm font-medium">Requested work</p>
+                  <p className="text-muted-foreground text-xs">
+                    Check the sender’s request against your policy. Copying these terms only updates the draft.
+                  </p>
+                  <dl className="grid gap-3 sm:grid-cols-2">
+                    <div className="flex flex-col gap-1">
+                      <dt className="micro text-muted-foreground">Requested role</dt>
+                      <dd className="font-mono text-sm wrap-anywhere">
+                        <bdi>{requestedWork.roleId}</bdi>
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <dt className="micro text-muted-foreground">Requested budget</dt>
+                      <dd className="font-mono text-sm wrap-anywhere">
+                        <bdi>{requestedWork.budget.toString()}</bdi>
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <dt className="micro text-muted-foreground">Intended Agent</dt>
+                      <dd className="font-mono text-sm wrap-anywhere">
+                        <bdi>{selectedRequest.recipientAgentId}</bdi>
+                      </dd>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      <dt className="micro text-muted-foreground">Requested capabilities</dt>
+                      <dd className="font-mono text-sm wrap-anywhere">
+                        {requestedWork.requiredCapabilities.length
+                          ? requestedWork.requiredCapabilities.join(', ')
+                          : 'None'}
+                      </dd>
+                    </div>
+                  </dl>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busy || !!offerPending}
+                    onClick={() => {
+                      resetOfferDraft();
+                      setRoleId(requestedWork.roleId);
+                      setBudgetText(requestedWork.budget.toString());
+                      setCapabilities([...requestedWork.requiredCapabilities]);
+                      setCapabilityDraft('');
+                      setAppliedFromHandoffId(selectedRequest.handoffId);
+                    }}
+                  >
+                    Use requested terms for offer draft
+                  </Button>
+                  {appliedFromHandoffId === selectedRequest.handoffId ? (
+                    <p role="status" className="text-muted-foreground text-xs">
+                      Copied the requested terms into this draft. Review any edits before submitting.
+                    </p>
+                  ) : null}
+                </section>
+              ) : null}
               <div className="flex flex-wrap gap-3">
                 <Field
                   label="Role ID"
@@ -431,7 +500,10 @@ function WorkSection({
                   onChange={(value) => {
                     resetOfferDraft();
                     setCorrelationId(value);
-                    setSelectedHandoffId((current) => (current && current !== value ? '' : current));
+                    if (selectedHandoffId && selectedHandoffId !== value) {
+                      if (appliedFromHandoffId) clearAppliedTerms();
+                      setSelectedHandoffId('');
+                    }
                   }}
                 />
                 <Field

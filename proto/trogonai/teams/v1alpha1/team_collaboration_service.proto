@@ -63,6 +63,16 @@ message HandoffActivity {
   // Revision of the operator decisions for this handoff.
   uint64 revision = 6;
   int64 timestamp_ms = 7;
+  // Sender-specified role requirements. The operator must still approve an offer.
+  HandoffWorkRequest requested_work = 8;
+}
+
+// Safe routing metadata for a signed administrator. No message body,
+// storage reference, Session identity or grant data is included.
+message HandoffWorkRequest {
+  string role_id = 1 [(buf.validate.field).string.min_len = 1];
+  uint64 budget = 2 [(buf.validate.field).uint64.gt = 0];
+  repeated string required_capabilities = 3 [(buf.validate.field).repeated.max_items = 16];
 }
 
 message ControlHandoffRequest {

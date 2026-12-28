@@ -4,6 +4,12 @@ import { z } from 'zod';
 
 import { teamTransport } from './team-transport';
 
+export type HandoffRequestedWork = {
+  roleId: string;
+  budget: bigint;
+  requiredCapabilities: string[];
+};
+
 export type HandoffEntry = {
   handoffId: string;
   senderAgentId: string;
@@ -12,7 +18,10 @@ export type HandoffEntry = {
   replyTo: string;
   revision: bigint;
   timestampMs: bigint;
+  requestedWork?: HandoffRequestedWork;
 };
+
+const maxRequiredCapabilities = 16;
 
 const pendingPrivateStatuses = new Set(['accepted', 'queued', 'paused', 'prepared']);
 
@@ -103,6 +112,29 @@ export type ActivityClient = {
 const maxHistoryPage = 20;
 const maxTimestampMs = 8640000000000000n;
 
+function invalidActivity(): never {
+  throw new ConnectError('Invalid activity response.', Code.DataLoss);
+}
+
+function requestedWork(value: HandoffRequestedWork | undefined, replyTo: string): HandoffRequestedWork | undefined {
+  if (value === undefined) return undefined;
+  if (replyTo) invalidActivity();
+  const { roleId, budget, requiredCapabilities } = value;
+  if (
+    !opaqueId(roleId) ||
+    budget <= 0n ||
+    requiredCapabilities.length > maxRequiredCapabilities ||
+    new Set(requiredCapabilities).size !== requiredCapabilities.length ||
+    requiredCapabilities.some((capability) => !opaqueId(capability))
+  )
+    invalidActivity();
+  return {
+    roleId,
+    budget,
+    requiredCapabilities: requiredCapabilities.slice(),
+  };
+}
+
 function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   if (
     !value.handoffId ||
@@ -113,7 +145,8 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     value.timestampMs <= 0n ||
     value.timestampMs > maxTimestampMs
   )
-    throw new ConnectError('Invalid activity response.', Code.DataLoss);
+    invalidActivity();
+  const decoded = requestedWork(value.requestedWork, value.replyTo);
   return {
     handoffId: value.handoffId,
     senderAgentId: value.senderAgentId,
@@ -122,6 +155,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     replyTo: value.replyTo,
     revision: value.revision,
     timestampMs: value.timestampMs,
+    ...(decoded !== undefined ? { requestedWork: decoded } : {}),
   };
 }
 

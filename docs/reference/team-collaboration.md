@@ -142,6 +142,12 @@ An exact retry rechecks access to that Peer. A changed selector conflicts
 with the original request ID. A new Work offer still requires a signed
 administrator command.
 
+Signed Project administrators can read the requested role, budget and
+capabilities in `HandoffActivity.requested_work`. The host reads those terms
+from the sender’s outbox. Named sends and replies omit them. The projection
+excludes the private message, vault reference, Session identity and grant.
+Only a separate Work offer sets the terms a worker can claim.
+
 A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
 Peer ID, connector ID and attachment generation. The host resolves the
 Agent from the authenticated Session and compares the stored offer

@@ -194,6 +194,16 @@ async fn private_role_targeting_retries_and_isolates_inboxes_over_tls() -> Resul
 
     let activity = operator.activity(&setup, &host).await?;
     without_private(&activity.encode_to_vec());
+    assert_eq!(activity.entries.len(), 2);
+    for entry in &activity.entries {
+        let terms = entry
+            .requested_work
+            .as_option()
+            .ok_or_else(|| anyhow::anyhow!("missing role selector"))?;
+        assert_eq!(terms.role_id.as_deref(), Some("reviewer"));
+        assert_eq!(terms.budget, Some(3));
+        assert_eq!(terms.required_capabilities, ["verify"]);
+    }
     assert!(activity.entries.iter().any(|entry| {
         entry.handoff_id.as_deref() == Some(first_id)
             && entry.sender_agent_id.as_deref() == Some("quinn")

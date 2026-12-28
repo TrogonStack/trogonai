@@ -706,9 +706,16 @@ the same request ID, role, capabilities, budget and input once a worker
 becomes available. Keep the same values if the response was lost. The host
 uses the original recipient for an accepted request, even after a restart.
 
-The command prints the accepted message ID. In **Work offers**, select
-that pending request, enter the same role, budget and required capabilities
-and sign the offer. Selection does not create the offer or reserve capacity.
+The command prints the accepted message ID. As a Project administrator,
+open **Work offers** and select that ID under **Pending private request**.
+Check the intended Agent, role, budget and capabilities against your policy.
+Choose **Use requested terms for offer draft** to copy them. Changing the
+selected request clears the copied fields, including edits. For a request
+without role metadata, enter the terms manually.
+
+Enter a task ID and evidence reference, review the draft and choose
+**Offer work** to sign and submit it. Copying terms grants no permissions.
+The claim reserves capacity.
 If the selected worker goes offline, the original private request stays
 addressed to that Session. Inspect it before sending a new assignment.
 
