@@ -46,6 +46,11 @@ export type HandoffEntry = {
   automaticTaskId?: string;
   /** Host Work progress for a verified automatic task. Absent on older replies. */
   automaticWorkStatus?: AutomaticWorkStatus;
+  /**
+   * Host-verified prior managed reply for a cycle review or revision forward.
+   * Absent unless the host already linked that reply on this activity page.
+   */
+  forwardedFrom?: string;
 };
 
 const maxRequiredCapabilities = 16;
@@ -204,6 +209,12 @@ function automaticWorkStatus(
   return result.data;
 }
 
+function forwardedFrom(value: teamCollaboration.HandoffActivity): string | undefined {
+  if (!isFieldSet(value, teamCollaboration.HandoffActivitySchema.field.forwardedFrom)) return undefined;
+  if (value.replyTo || value.forwardedFrom === value.handoffId || !opaqueId(value.forwardedFrom)) invalidActivity();
+  return value.forwardedFrom;
+}
+
 function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   if (
     !value.handoffId ||
@@ -218,6 +229,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   const decoded = requestedWork(value.requestedWork, value.replyTo);
   const taskId = automaticTaskId(value.automaticTaskId, decoded);
   const workStatus = automaticWorkStatus(value, taskId, decoded);
+  const prior = forwardedFrom(value);
   return {
     handoffId: value.handoffId,
     senderAgentId: value.senderAgentId,
@@ -229,6 +241,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     ...(decoded !== undefined ? { requestedWork: decoded } : {}),
     ...(taskId !== undefined ? { automaticTaskId: taskId } : {}),
     ...(workStatus !== undefined ? { automaticWorkStatus: workStatus } : {}),
+    ...(prior !== undefined ? { forwardedFrom: prior } : {}),
   };
 }
 

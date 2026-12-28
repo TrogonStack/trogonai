@@ -1,3 +1,5 @@
+mod forwards;
+
 use std::cmp::Reverse;
 
 use trogon_team_nats::{ControlCommand, ControlError};
@@ -28,6 +30,7 @@ fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<
         recipient_agent_id: Some(recipient.binding.agent.clone()),
         status: Some(recipient.delivery_status(id).into()),
         reply_to: message.reply_to_message_id.clone(),
+        forwarded_from: None,
         timestamp_ms: Some(accepted.timestamp_millis()),
         revision: Some(1),
         automatic_task_id: None,
@@ -75,12 +78,19 @@ impl Host {
                 if recipient.binding.collaboration != sender.binding.collaboration {
                     return Err(Error::InvalidHistory);
                 }
-                entries.push((activity(sender, recipient, entry)?, recipient));
+                entries.push(forwards::Row {
+                    entry: activity(sender, recipient, entry)?,
+                    sender,
+                    recipient,
+                    outbox: entry,
+                    evidence: None,
+                });
             }
         }
-        entries.sort_by_key(|(e, _)| Reverse((e.timestamp_ms, e.handoff_id.clone())));
+        entries.sort_by_key(|row| Reverse((row.entry.timestamp_ms, row.entry.handoff_id.clone())));
         entries.truncate(ACTIVITY_LIMIT);
-        for (entry, recipient) in &mut entries {
+        for row in &mut entries {
+            let entry = &mut row.entry;
             let id = entry.handoff_id.as_deref().ok_or(Error::InvalidHistory)?;
             let control = self
                 .controls
@@ -91,9 +101,10 @@ impl Host {
             // intervention must remain usable during a Work store outage.
             if selected.is_none()
                 && entry.requested_work.is_set()
-                && let Some(task) = self.automatic_task(recipient, id).await?
+                && let Some(task) = self.automatic_task(row.recipient, id).await?
             {
                 entry.automatic_task_id = Some(task.id);
+                row.evidence = task.reply_evidence;
                 entry.automatic_work_status = Some(
                     match task.status {
                         PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED => "offered",
@@ -113,7 +124,10 @@ impl Host {
                 entry.status = Some(control.status);
             }
         }
-        Ok(entries.into_iter().map(|(entry, _)| entry).collect())
+        if selected.is_none() {
+            forwards::link(&mut entries, directory);
+        }
+        Ok(entries.into_iter().map(|row| row.entry).collect())
     }
 
     pub(crate) async fn activity(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<GetActivityResponse, Error> {

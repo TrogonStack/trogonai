@@ -1458,6 +1458,171 @@ it('clears correlated exchange selection when the team changes or access is revo
   expect(screen.queryByRole('list', { name: 'Handoff activity' })).toBeNull();
 });
 
+it('navigates a six-entry review cycle through reply and forward links without extra reads', async () => {
+  const request = entry({ handoffId: 'msg-request-1', replyTo: '', status: 'accepted', revision: 1n });
+  const implementReply = entry({
+    handoffId: 'msg-reply-1',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:quinn',
+    replyTo: 'msg-request-1',
+    status: 'acknowledged',
+    revision: 2n,
+  });
+  const reviewForward = {
+    ...entry({
+      handoffId: 'msg-forward-1',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:sage',
+      replyTo: '',
+      status: 'accepted',
+      revision: 3n,
+    }),
+    forwardedFrom: 'msg-reply-1',
+    automaticTaskId: '0123456789abcdef0123456789abcdef',
+    automaticWorkStatus: 'claimed' as const,
+    requestedWork: { roleId: 'reviewer', budget: 2n, requiredCapabilities: ['verify'] },
+  };
+  const reviewReply = entry({
+    handoffId: 'msg-reply-2',
+    senderAgentId: 'agent:sage',
+    recipientAgentId: 'agent:quinn',
+    replyTo: 'msg-forward-1',
+    status: 'acknowledged',
+    revision: 4n,
+  });
+  const revisionForward = {
+    ...entry({
+      handoffId: 'msg-forward-2',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:remy',
+      replyTo: '',
+      status: 'accepted',
+      revision: 5n,
+    }),
+    forwardedFrom: 'msg-reply-2',
+  };
+  const revisionReply = entry({
+    handoffId: 'msg-reply-3',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:quinn',
+    replyTo: 'msg-forward-2',
+    status: 'queued',
+    revision: 6n,
+  });
+  const entries = [request, implementReply, reviewForward, reviewReply, revisionForward, revisionReply];
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries,
+      canControl: true,
+      canManageWork: true,
+      agents: [],
+    })),
+    getHandoffHistory: vi.fn(async ({ handoffId }) =>
+      historyPage({ decisions: [decision({ reason: `Pause ${handoffId}`, actorId: 'person:ada' })] }),
+    ),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  const activityCalls = vi.mocked(client.getActivity).mock.calls.length;
+  const firstRow = within(list)
+    .getAllByRole('listitem')
+    .find((item) => item.id.endsWith('msg-request-1'));
+  expect(firstRow).toBeTruthy();
+  fireEvent.click(within(firstRow!).getByRole('button', { name: 'Decision history' }));
+  let exchange = await screen.findByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(exchange).getByText('Correlated replies')).toBeVisible();
+  fireEvent.click(within(exchange).getByRole('button', { name: /reply, msg-reply-1, acknowledged/ }));
+  expect(await screen.findByText('Pause msg-reply-1')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(exchange).getByText('Forwarded requests')).toBeVisible();
+  fireEvent.click(
+    within(exchange).getByRole('button', {
+      name: /forwarded request, msg-forward-1, accepted, Work claimed/,
+    }),
+  );
+  expect(await screen.findByText('Pause msg-forward-1')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(exchange).getByText('Previous reply')).toBeVisible();
+  expect(
+    within(exchange).getByRole('button', {
+      name: /previous reply, msg-reply-1, acknowledged, agent:remy to agent:quinn/,
+    }),
+  ).toBeVisible();
+  fireEvent.click(within(exchange).getByRole('button', { name: /reply, msg-reply-2, acknowledged/ }));
+  expect(await screen.findByText('Pause msg-reply-2')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  fireEvent.click(
+    within(exchange).getByRole('button', {
+      name: /forwarded request, msg-forward-2, accepted, agent:quinn to agent:remy/,
+    }),
+  );
+  expect(await screen.findByText('Pause msg-forward-2')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  fireEvent.click(within(exchange).getByRole('button', { name: /reply, msg-reply-3, queued/ }));
+  expect(await screen.findByText('Pause msg-reply-3')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  fireEvent.click(within(exchange).getByRole('button', { name: /original request, msg-forward-2, accepted/ }));
+  expect(await screen.findByText('Pause msg-forward-2')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  fireEvent.click(within(exchange).getByRole('button', { name: /previous reply, msg-reply-2, acknowledged/ }));
+  expect(await screen.findByText('Pause msg-reply-2')).toBeVisible();
+  exchange = screen.getByRole('region', { name: 'Correlated handoff exchange' });
+  fireEvent.click(
+    within(exchange).getByRole('button', {
+      name: /original request, msg-forward-1, accepted, Work claimed/,
+    }),
+  );
+  expect(await screen.findByText('Pause msg-forward-1')).toBeVisible();
+  expect(client.getActivity).toHaveBeenCalledTimes(activityCalls);
+  expect(screen.queryByText(/sealed|message body/i)).toBeNull();
+});
+
+it('hides Work on a forward link when the operator lacks work access', async () => {
+  const reply = entry({
+    handoffId: 'msg-reply-1',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:quinn',
+    replyTo: 'msg-request-1',
+    status: 'acknowledged',
+  });
+  const forward = {
+    ...entry({
+      handoffId: 'msg-forward-1',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:sage',
+      replyTo: '',
+      status: 'accepted',
+    }),
+    forwardedFrom: 'msg-reply-1',
+    automaticTaskId: '0123456789abcdef0123456789abcdef',
+    automaticWorkStatus: 'claimed' as const,
+    requestedWork: { roleId: 'reviewer', budget: 2n, requiredCapabilities: ['verify'] },
+  };
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [entry({ handoffId: 'msg-request-1', replyTo: '', status: 'accepted' }), reply, forward],
+      canControl: false,
+      canManageWork: false,
+      agents: [],
+    })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  const row = within(list)
+    .getAllByRole('listitem')
+    .find((item) => item.id.endsWith('msg-reply-1'));
+  expect(row).toBeTruthy();
+  fireEvent.click(within(row!).getByRole('button', { name: 'Decision history' }));
+  const exchange = await screen.findByRole('region', { name: 'Correlated handoff exchange' });
+  expect(
+    within(exchange).getByRole('button', {
+      name: /forwarded request, msg-forward-1, accepted, agent:quinn to agent:sage/,
+    }),
+  ).toBeVisible();
+  expect(within(exchange).queryByText('Work claimed')).toBeNull();
+  expect(within(exchange).queryByLabelText('Automatic work status')).toBeNull();
+});
+
 it('shows the pinned Agent before a first handoff and removes presence on access loss', async () => {
   const agents = [
     {

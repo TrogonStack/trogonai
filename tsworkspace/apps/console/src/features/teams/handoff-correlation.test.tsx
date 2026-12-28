@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 
 import type { HandoffEntry } from './activity-client';
-import { correlatedFor, HandoffCorrelation } from './handoff-correlation';
+import { correlatedFor, forwardedFor, HandoffCorrelation } from './handoff-correlation';
 
 function entry(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
   return {
@@ -153,4 +153,135 @@ it('states when no correlated replies exist on the page', () => {
 it('states when the original request is absent from the page', () => {
   render(<HandoffCorrelation selected={reply} entries={[reply]} onSelect={vi.fn()} />);
   expect(screen.getByRole('status')).toHaveTextContent('Original request is not on this activity page.');
+});
+
+const reviewForward = entry({
+  handoffId: 'msg-forward-1',
+  senderAgentId: 'agent:quinn',
+  recipientAgentId: 'agent:sage',
+  status: 'accepted',
+  replyTo: '',
+  forwardedFrom: 'msg-reply-9',
+  revision: 7n,
+});
+const reviewReply = entry({
+  handoffId: 'msg-reply-11',
+  senderAgentId: 'agent:sage',
+  recipientAgentId: 'agent:quinn',
+  status: 'queued',
+  replyTo: 'msg-forward-1',
+  revision: 8n,
+});
+
+it('links a forward to its previous reply only with exact id and lead match', () => {
+  const wrongLead = entry({
+    handoffId: 'msg-reply-9',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:ada',
+    replyTo: 'msg-private-9',
+    status: 'queued',
+  });
+  const notAReply = entry({
+    handoffId: 'msg-reply-9',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:quinn',
+    replyTo: '',
+    status: 'queued',
+  });
+  const spoofForward = entry({
+    ...reviewForward,
+    handoffId: 'msg-spoof-forward',
+    replyTo: 'msg-private-9',
+  });
+
+  expect(forwardedFor(reviewForward, [reply, reviewForward]).related.map((item) => item.handoffId)).toEqual([
+    'msg-reply-9',
+  ]);
+  expect(forwardedFor(reviewForward, [wrongLead, reviewForward])).toEqual({
+    kind: 'forward',
+    related: [],
+    missingPrevious: true,
+  });
+  expect(forwardedFor(reviewForward, [notAReply, reviewForward])).toEqual({
+    kind: 'forward',
+    related: [],
+    missingPrevious: true,
+  });
+  expect(forwardedFor(spoofForward, [reply, spoofForward])).toEqual({
+    kind: 'prior',
+    related: [],
+    missingPrevious: false,
+  });
+  expect(forwardedFor(entry({ replyTo: '', forwardedFrom: undefined }), [reply])).toEqual({
+    kind: 'none',
+    related: [],
+    missingPrevious: false,
+  });
+});
+
+it('lists forwarded requests from a reply only for lead-matched originals', () => {
+  const otherLead = entry({
+    ...reviewForward,
+    handoffId: 'msg-other-forward',
+    senderAgentId: 'agent:ada',
+  });
+  expect(forwardedFor(reply, [reply, reviewForward, otherLead]).related.map((item) => item.handoffId)).toEqual([
+    'msg-forward-1',
+  ]);
+});
+
+it('selects previous reply and forwarded request without private bodies or invented work', async () => {
+  const user = userEvent.setup();
+  const onSelect = vi.fn();
+  const priorWithWork = entry({
+    ...reply,
+    automaticTaskId: '0123456789abcdef0123456789abcdef',
+    automaticWorkStatus: 'completed',
+    requestedWork: { roleId: 'reviewer', budget: 3n, requiredCapabilities: ['verify'] },
+  });
+  const first = render(
+    <HandoffCorrelation
+      selected={reviewForward}
+      entries={[priorWithWork, reviewForward, reviewReply]}
+      workEntries={[priorWithWork]}
+      onSelect={onSelect}
+    />,
+  );
+
+  const region = first.getByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(region).getByText('Previous reply')).toBeVisible();
+  expect(within(region).getByText('Correlated replies')).toBeVisible();
+  const previous = within(region).getByRole('button', {
+    name: /previous reply, msg-reply-9, queued, Work completed/,
+  });
+  expect(within(previous).getByLabelText('Automatic work status')).toHaveTextContent('Work completed');
+  expect(within(region).queryByText(/sealed|message body/i)).toBeNull();
+  fireEvent.click(previous);
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('msg-reply-9');
+  first.unmount();
+
+  onSelect.mockClear();
+  const second = render(
+    <HandoffCorrelation
+      selected={reply}
+      entries={[original, reply, reviewForward]}
+      workEntries={[]}
+      onSelect={onSelect}
+    />,
+  );
+  const fromReply = second.getByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(fromReply).getByText('Forwarded requests')).toBeVisible();
+  const forward = within(fromReply).getByRole('button', {
+    name: /forwarded request, msg-forward-1, accepted, agent:quinn to agent:sage/,
+  });
+  expect(within(fromReply).queryByLabelText('Automatic work status')).toBeNull();
+  forward.focus();
+  await user.keyboard('{Enter}');
+  expect(onSelect).toHaveBeenCalledExactlyOnceWith('msg-forward-1');
+});
+
+it('states when the previous reply is absent from the page', () => {
+  render(<HandoffCorrelation selected={reviewForward} entries={[reviewForward]} onSelect={vi.fn()} />);
+  expect(screen.getByText('Previous reply is not on this activity page.')).toBeVisible();
+  expect(screen.getByText('No correlated replies on this activity page.')).toBeVisible();
 });

@@ -5,7 +5,11 @@ use super::{Binding, Code, Directory, Error, ServiceFault, fault, service_fault}
 pub(super) const PREFIX: &str = "cycle-review-";
 
 impl Directory {
-    pub(super) fn review_author(&self, lead: &Binding, key: &str) -> Result<Option<&Binding>, ServiceFault> {
+    pub(in crate::handoff) fn review_author(
+        &self,
+        lead: &Binding,
+        key: &str,
+    ) -> Result<Option<&Binding>, ServiceFault> {
         let Some(id) = key.strip_prefix(PREFIX) else {
             return Ok(None);
         };

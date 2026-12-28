@@ -88,6 +88,10 @@ message HandoffActivity {
       "delivery_failed"
     ]
   }];
+  // Exact message ID of the prior managed reply for a verified cycle review or
+  // revision forward, only when that reply is on the same authorized activity
+  // page. Never a body or an arbitrary idempotency key.
+  string forwarded_from = 11;
 }
 
 // Safe routing metadata for a signed administrator. No message body,

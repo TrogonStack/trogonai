@@ -902,6 +902,17 @@ pub struct HandoffActivity {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub automatic_work_status: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Exact message ID of the prior managed reply for a verified cycle review or
+    /// revision forward, only when that reply is on the same authorized activity
+    /// page. Never a body or an arbitrary idempotency key.
+    ///
+    /// Field 11: `forwarded_from`
+    #[serde(
+        rename = "forwardedFrom",
+        alias = "forwarded_from",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub forwarded_from: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for HandoffActivity {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -916,6 +927,7 @@ impl ::core::fmt::Debug for HandoffActivity {
             .field("requested_work", &self.requested_work)
             .field("automatic_task_id", &self.automatic_task_id)
             .field("automatic_work_status", &self.automatic_work_status)
+            .field("forwarded_from", &self.forwarded_from)
             .finish()
     }
 }
@@ -1011,6 +1023,16 @@ impl HandoffActivity {
         self.automatic_work_status = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::forwarded_from`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_forwarded_from(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.forwarded_from = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(HandoffActivity);
 impl ::buffa::MessageName for HandoffActivity {
@@ -1067,6 +1089,9 @@ impl ::buffa::Message for HandoffActivity {
         if let Some(ref v) = self.automatic_work_status {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.forwarded_from {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1110,6 +1135,9 @@ impl ::buffa::Message for HandoffActivity {
         }
         if let Some(ref v) = self.automatic_work_status {
             ::buffa::types::put_string_field(10u32, v, buf);
+        }
+        if let Some(ref v) = self.forwarded_from {
+            ::buffa::types::put_string_field(11u32, v, buf);
         }
     }
     fn merge_field(
@@ -1234,6 +1262,18 @@ impl ::buffa::Message for HandoffActivity {
                     buf,
                 )?;
             }
+            11u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .forwarded_from
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1251,6 +1291,7 @@ impl ::buffa::Message for HandoffActivity {
         self.requested_work = ::buffa::MessageField::none();
         self.automatic_task_id = ::core::option::Option::None;
         self.automatic_work_status = ::core::option::Option::None;
+        self.forwarded_from = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for HandoffActivity {
