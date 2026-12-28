@@ -22,6 +22,17 @@ const workProgress = z.enum([
 ]);
 export type AutomaticWorkStatus = z.infer<typeof workProgress>;
 
+/** Host-issued automatic Work progress. Absent until the client projects a verified status. */
+export const automaticWorkLabels = {
+  offered: 'Work offered',
+  claimed: 'Work claimed',
+  lease_expired: 'Work lease expired',
+  completed: 'Work completed',
+  cancelled: 'Work cancelled',
+  retries_exhausted: 'Work retries exhausted',
+  delivery_failed: 'Work delivery failed',
+} as const satisfies Record<AutomaticWorkStatus, string>;
+
 export type HandoffEntry = {
   handoffId: string;
   senderAgentId: string;
