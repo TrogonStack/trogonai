@@ -319,6 +319,10 @@ impl Setup {
 
 impl Setup {
     pub async fn work_host(&self) -> Result<Arc<Host>> {
+        self.configured_work_host(false).await
+    }
+
+    pub async fn configured_work_host(&self, manage_roles: bool) -> Result<Arc<Host>> {
         bucket(&self.js, "TEAM_ROLE_ASSIGNMENTS").await?;
         let host = Host::open(
             self.js.clone(),
@@ -330,7 +334,7 @@ impl Setup {
         )
         .await?;
         Ok(Arc::new(
-            host.with_work(self.js.clone(), self.registry.clone(), self.capacity)
+            host.with_work(self.js.clone(), self.registry.clone(), self.capacity, manage_roles)
                 .await?,
         ))
     }

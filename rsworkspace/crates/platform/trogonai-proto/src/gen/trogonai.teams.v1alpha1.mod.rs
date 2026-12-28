@@ -5,6 +5,7 @@ include!("trogonai.teams.v1alpha1.events.rs");
 include!("trogonai.teams.v1alpha1.team_channel_service.rs");
 include!("trogonai.teams.v1alpha1.team_collaboration_service.rs");
 include!("trogonai.teams.v1alpha1.team_job_service.rs");
+include!("trogonai.teams.v1alpha1.team_role_service.rs");
 include!("trogonai.teams.v1alpha1.team_service.rs");
 include!("trogonai.teams.v1alpha1.team_work_service.rs");
 #[allow(
@@ -84,6 +85,13 @@ pub mod __buffa {
         reg.register_json_any(super::__CANCEL_JOB_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_JOB_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_JOB_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__ROLE_GRANT_VIEW_JSON_ANY);
+        reg.register_json_any(super::__GET_ROLE_GRANT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_ROLE_GRANT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__REDUCE_ROLE_GRANT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__REDUCE_ROLE_GRANT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__REVOKE_ROLE_GRANT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__REVOKE_ROLE_GRANT_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TEAM_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_RESPONSE_JSON_ANY);

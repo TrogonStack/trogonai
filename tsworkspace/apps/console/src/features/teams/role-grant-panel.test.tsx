@@ -1,0 +1,284 @@
+import { Code, ConnectError } from '@connectrpc/connect';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import type { AgentPresence } from './activity-client';
+import type { RoleGrant, RoleGrantClient } from './role-grant-client';
+import { RoleGrantPanel } from './role-grant-panel';
+
+const projectId = 'shop.eu';
+const teamId = 'checkout.*';
+
+const agentRevision = 9007199254740993n;
+const grantRevision = 9007199254740993n;
+const expiresAtMs = 4_102_444_800_000n;
+
+function presence(overrides: Partial<AgentPresence> = {}): AgentPresence {
+  return {
+    agentId: 'agent:remy',
+    agentRevision,
+    availability: 'ready',
+    condition: '',
+    deliveryCapability: 'on_user_prompt',
+    expiresAtMs,
+    ...overrides,
+  };
+}
+
+function grant(overrides: Partial<RoleGrant> = {}): RoleGrant {
+  return {
+    agentId: 'agent:remy',
+    agentRevision,
+    revision: grantRevision,
+    roles: ['author', 'reviewer'],
+    capabilities: ['verify', 'ship'],
+    claimCapacity: 8n,
+    expiresAtMs,
+    ...overrides,
+  };
+}
+
+function mockClient(partial: Partial<RoleGrantClient> = {}): RoleGrantClient {
+  return {
+    getRoleGrant: vi.fn(async () => grant()),
+    reduceRoleGrant: vi.fn(async (input) =>
+      grant({
+        revision: input.expectedRevision + 1n,
+        roles: [...input.roles].sort(),
+        capabilities: [...input.capabilities].sort(),
+        claimCapacity: input.claimCapacity,
+        expiresAtMs: input.expiresAtMs,
+        agentId: input.agentId,
+        agentRevision: input.agentRevision,
+      }),
+    ),
+    revokeRoleGrant: vi.fn(async (input) => ({ revision: input.expectedRevision })),
+    ...partial,
+  };
+}
+
+function page({
+  client = mockClient(),
+  project = projectId,
+  team = teamId,
+  agents = [presence(), presence({ agentId: 'agent:sage', agentRevision: 2n })],
+  onUnauthenticated = vi.fn(),
+}: {
+  client?: RoleGrantClient;
+  project?: string;
+  team?: string;
+  agents?: readonly AgentPresence[];
+  onUnauthenticated?: () => void;
+} = {}) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <RoleGrantPanel
+        project={project}
+        teamId={team}
+        tag="current"
+        agents={agents}
+        onUnauthenticated={onUnauthenticated}
+        client={client}
+      />
+    </QueryClientProvider>
+  );
+}
+
+async function loadRemy(client: RoleGrantClient = mockClient()) {
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  await screen.findByRole('region', { name: 'Current role grant' });
+  return client;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  expect(window.localStorage.length).toBe(0);
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it('lists only current Agent revisions and loads a grant on demand', async () => {
+  const client = mockClient();
+  render(page({ client }));
+  expect(client.getRoleGrant).not.toHaveBeenCalled();
+  expect(screen.getByRole('option', { name: /agent:remy · revision 9007199254740993/ })).toBeInTheDocument();
+  expect(screen.getByRole('option', { name: /agent:sage · revision 2/ })).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  expect(client.getRoleGrant).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  const current = within(await screen.findByRole('region', { name: 'Current role grant' }));
+  expect(current.getByText('Current grant')).toBeVisible();
+  expect(current.getByText('agent:remy')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove author' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove verify' })).toBeVisible();
+  expect(client.getRoleGrant).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      teamId,
+      agentId: 'agent:remy',
+      agentRevision,
+    }),
+  );
+});
+
+it('requires confirmation before reducing and binds the exact grant revision', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(grant())
+      .mockResolvedValueOnce(grant({ revision: grantRevision + 1n, roles: ['author'], claimCapacity: 3n })),
+  });
+  await loadRemy(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove reviewer' }));
+  fireEvent.change(screen.getByLabelText('Claim capacity'), { target: { value: '3' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review reduction' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/Grant revision 9007199254740993/)).toBeVisible();
+  expect(client.reduceRoleGrant).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm reduce' }));
+  await waitFor(() => expect(client.reduceRoleGrant).toHaveBeenCalledTimes(1));
+  expect(client.reduceRoleGrant).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      teamId,
+      agentId: 'agent:remy',
+      agentRevision,
+      expectedRevision: grantRevision,
+      roles: ['author'],
+      capabilities: ['verify', 'ship'],
+      claimCapacity: 3n,
+      expiresAtMs,
+    }),
+  );
+  expect(await screen.findByText('Revision 9007199254740994')).toBeVisible();
+});
+
+it('requires clear confirmation before revoke', async () => {
+  const client = mockClient();
+  await loadRemy(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke grant' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/Revoke removes every role/)).toBeVisible();
+  expect(client.revokeRoleGrant).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm revoke' }));
+  await waitFor(() => expect(client.revokeRoleGrant).toHaveBeenCalledTimes(1));
+  expect(client.revokeRoleGrant).toHaveBeenCalledWith(
+    expect.objectContaining({
+      agentId: 'agent:remy',
+      agentRevision,
+      expectedRevision: grantRevision,
+    }),
+  );
+  expect(await screen.findByText(/Revoked grant revision 9007199254740993/)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+});
+
+it('reloads on conflict and clears the confirm dialog', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(grant())
+      .mockResolvedValueOnce(grant({ revision: 9007199254740997n, roles: ['author'], claimCapacity: 2n })),
+    reduceRoleGrant: vi.fn(async () => {
+      throw new ConnectError('conflict', Code.Aborted);
+    }),
+  });
+  await loadRemy(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove ship' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review reduction' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm reduce' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(await screen.findByText('Revision 9007199254740997')).toBeVisible();
+  expect(client.getRoleGrant).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('alert')).toHaveTextContent('role grant changed');
+});
+
+it('fails closed on access loss and signs out when unauthenticated', async () => {
+  const signedOut = vi.fn();
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () => {
+      throw new ConnectError('gone', Code.Unauthenticated);
+    }),
+  });
+  render(page({ client, onUnauthenticated: signedOut }));
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+});
+
+it('fails closed when permission is denied after load', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () => {
+      throw new ConnectError('denied', Code.PermissionDenied);
+    }),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('button', { name: 'Review reduction' })).toBeNull();
+});
+
+it('clears a stale loaded grant when the Agent leaves the listed revisions', async () => {
+  const client = mockClient();
+  const view = render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  await screen.findByRole('region', { name: 'Current role grant' });
+  view.rerender(page({ client, agents: [presence({ agentId: 'agent:sage', agentRevision: 2n })] }));
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+  expect(screen.getByLabelText('Agent revision')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Load current grant' })).toBeDisabled();
+});
+
+it('does not offer reduce when capacity would increase', async () => {
+  const client = mockClient();
+  await loadRemy(client);
+  fireEvent.change(screen.getByLabelText('Claim capacity'), { target: { value: '9' } });
+  expect(screen.getByRole('button', { name: 'Review reduction' })).toBeDisabled();
+  expect(client.reduceRoleGrant).not.toHaveBeenCalled();
+});
+
+it('does not offer reduce after every role is removed', async () => {
+  const client = mockClient();
+  await loadRemy(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove author' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove reviewer' }));
+  expect(screen.getByText(/No roles remain/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Review reduction' })).toBeDisabled();
+  expect(client.reduceRoleGrant).not.toHaveBeenCalled();
+});
+
+it('clears the editor when reduce loses access', async () => {
+  const signedOut = vi.fn();
+  const client = mockClient({
+    reduceRoleGrant: vi.fn(async () => {
+      throw new ConnectError('expired', Code.Unauthenticated);
+    }),
+  });
+  render(page({ client, onUnauthenticated: signedOut }));
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  await screen.findByRole('region', { name: 'Current role grant' });
+  fireEvent.click(screen.getByRole('button', { name: 'Remove ship' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Review reduction' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm reduce' }));
+  await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+});

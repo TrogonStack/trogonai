@@ -32,6 +32,9 @@ struct Options {
     /// Enable role claims and review jobs with a provisioned Team role authority.
     #[arg(long, requires = "managed_peers")]
     managed_work: bool,
+    /// Allow Project administrators to inspect, reduce and revoke existing role grants.
+    #[arg(long, requires = "managed_work")]
+    manage_role_grants: bool,
     #[arg(long)]
     project: String,
     #[arg(long)]
@@ -110,7 +113,13 @@ async fn main() -> Result<()> {
         )
         .await?;
         let host = if options.managed_work {
-            host.with_work(js.clone(), registry.clone(), options.max_bytes).await?
+            host.with_work(
+                js.clone(),
+                registry.clone(),
+                options.max_bytes,
+                options.manage_role_grants,
+            )
+            .await?
         } else {
             host
         };

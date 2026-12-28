@@ -439,8 +439,8 @@ Enable [private assignments](#enable-private-assignments) first. Add
 flag off to run channels and private handoffs without role infrastructure.
 
 1. Provision a protected `TEAM_ROLE_ASSIGNMENTS` bucket with the same KV
-   settings as `TEAM_SESSIONS`. Keep writes with the policy owner and give
-   the host read access. Allow the host to manage the tenant's
+   settings as `TEAM_SESSIONS`. By default the policy owner writes grants
+   and the host only needs read access. Allow the host to manage the tenant's
    `TEAM_WORK_<hex tenant>` and `TEAM_WORKFLOW_<hex tenant>` histories and
    their respective `TEAM_WORK_SNAPSHOTS_<hex tenant>` and
    `TEAM_WORKFLOW_SNAPSHOTS_<hex tenant>` buckets. Each has its own
@@ -573,6 +573,37 @@ claim conflict allows it to try another candidate. If the outcome is
 uncertain, read the reported task with `checkout_work get --task "$TASK_ID"`
 before attempting another claim. A claim reserves work without running a
 model turn or completing the task.
+
+## Reduce or revoke a role grant
+
+Use this option only when Project administrators should be able to limit
+an existing grant. The trusted policy owner still creates grants, adds
+roles or capabilities and extends deadlines.
+
+1. Give the Team host permission to update and delete grant keys under
+   `$KV.TEAM_ROLE_ASSIGNMENTS.<hex tenant>.<hex project>.>`. Keep the
+   stream protected from purge and eviction. Do not give this permission
+   to the browser or Agent connections.
+1. Start the single active host with `--managed-peers --managed-work
+   --manage-role-grants`. Without the last flag the host registers no
+   role administration routes.
+1. Sign in to the hosted Console as a Project administrator. Open the
+   Team and select a listed **Agent revision** in **Role grants**. Choose
+   **Load current grant**. Multiple Sessions of the same Agent revision
+   share that grant.
+1. Remove roles or capabilities, or lower **Claim capacity**. Keep at
+   least one role. Choose **Review reduction**, check the revision and
+   remaining authority, then choose **Confirm reduce**. The Console
+   reloads the stored grant. If another administrator changed it, review
+   the new revision before trying again.
+1. To remove all role permissions, choose **Revoke grant** and confirm.
+   The receipt identifies the grant revision removed. Retain the deletion
+   marker to prevent a delayed assignment from restoring access.
+
+A grant change can prevent a worker from renewing or completing an
+existing claim. It does not cancel the task or remove private messages.
+Inspect the task before cancelling or reassigning it. If the connection
+drops during a change, reload the grant before retrying.
 
 ## Complete a role claim with a private reply
 

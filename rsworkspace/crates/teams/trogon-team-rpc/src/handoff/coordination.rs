@@ -1,3 +1,5 @@
+mod roles;
+
 use std::num::NonZeroU32;
 
 use super::{Host, job, work};
@@ -20,6 +22,7 @@ pub(super) struct Coordination {
     // across task streams. Only retained Work events carry reservations.
     admission: tokio::sync::Mutex<()>,
     roles: ManagedRoleAccess,
+    manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,
     jobs: WorkflowApi<WorkflowJetStreamStore>,
     roster: TeamJetStreamStore,
@@ -31,6 +34,7 @@ impl Host {
         js: jetstream::Context,
         registry: AgentRevisionHistoryConfig,
         capacity: NonZeroU32,
+        manages_roles: bool,
     ) -> anyhow::Result<Self> {
         let tenant = TenantId {
             value: self.tenant.as_str().into(),
@@ -46,11 +50,16 @@ impl Host {
         self.coordination = Some(Coordination {
             admission: tokio::sync::Mutex::new(()),
             roles,
+            manages_roles,
             tasks,
             jobs,
             roster,
         });
         Ok(self)
+    }
+
+    pub(crate) fn manages_roles(&self) -> bool {
+        self.coordination.as_ref().is_some_and(|owner| owner.manages_roles)
     }
 
     pub(crate) fn work_enabled(&self) -> bool {

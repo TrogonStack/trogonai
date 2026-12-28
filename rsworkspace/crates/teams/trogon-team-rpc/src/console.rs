@@ -53,6 +53,11 @@ pub(super) fn router(
                 }
             }
         }
+        if peers.as_ref().is_some_and(|host| host.manages_roles()) {
+            for method in ["GetRoleGrant", "ReduceRoleGrant", "RevokeRoleGrant"] {
+                routes = routes.route(&format!("{}{method}", constants::ROLE), post(handle));
+            }
+        }
         for method in constants::CHANNEL_METHODS {
             routes = routes.route(&format!("{}{method}", constants::CHANNEL), post(handle));
         }
@@ -143,6 +148,15 @@ impl Gateway {
             .or_else(|| path.strip_prefix(constants::JOB))
         {
             return peers.person_work(&self.service, caller, method, body).await;
+        }
+        if let Some(method) = path.strip_prefix(constants::ROLE) {
+            return peers
+                .person_role(&self.service, caller, method, body)
+                .await
+                .map_err(|error| match error {
+                    TeamServiceError::AgentUnavailable => TeamServiceError::Denied,
+                    other => other,
+                });
         }
         if let Some(method) = path.strip_prefix(constants::CHANNEL) {
             return peers.person_channel(&self.service, caller, method, body).await;

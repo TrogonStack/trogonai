@@ -5,7 +5,7 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { teamChannel, teamJob, teams, teamWork, workflowManagement } from '@trogonai/proto';
+import { teamChannel, teamJob, teamRole, teams, teamWork, workflowManagement } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
@@ -18,6 +18,8 @@ import {
   teamCollaborationService,
   teamJobPaths,
   teamJobService,
+  teamRolePaths,
+  teamRoleService,
   teamWorkPaths,
   teamWorkService,
   workflowPaths,
@@ -1260,6 +1262,21 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamRoleService + '/GetRoleGrant',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamRoleService + '/ReduceRoleGrant',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamRoleService + '/RevokeRoleGrant',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamWorkService + '/OfferWork',
     option: 'teamUpstream',
   },
@@ -1336,6 +1353,10 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
     teamChannelPaths,
   );
   expect(channels.methods.every((method) => method.methodKind === 'unary')).toBe(true);
+  const roles = teamRole.TeamRoleService;
+  expect(roles.typeName).toBe(teamRoleService);
+  expect(new Set(roles.methods.map((method) => '/' + roles.typeName + '/' + method.name))).toEqual(teamRolePaths);
+  expect(roles.methods.every((method) => method.methodKind === 'unary')).toBe(true);
   const work = teamWork.TeamWorkService;
   expect(work.typeName).toBe(teamWorkService);
   expect(teamWorkPaths).toEqual(
@@ -1420,6 +1441,7 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['CreateTeam', 'AddMember', 'RemoveMember'].map((name) => getTeamPath.replace('GetTeam', name)),
     ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
     ...['CreateChannel', 'ReadChannel', 'ListChannels'].map((name) => '/' + teamChannelService + '/' + name + '/'),
+    ...['AssignRoleGrant', 'GetRoleGrant/', 'RevokeRoleGrant/'].map((name) => '/' + teamRoleService + '/' + name),
     ...['ClaimWork', 'RenewWork', 'CompleteWork'].map((name) => '/' + teamWorkService + '/' + name),
     ...['OfferWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
     ...['SubmitStepResult', 'SubmitReview'].map((name) => '/' + teamJobService + '/' + name),

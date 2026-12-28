@@ -38,6 +38,7 @@ pub enum TeamOperation<'a> {
     ManageHandoffs,
     ManageChannels,
     ManageWork,
+    ManageRoles,
     ParticipateInChannels,
     Get,
     Add(&'a AgentId),

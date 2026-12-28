@@ -160,6 +160,7 @@ export { ErrorInfoSchema, type ErrorInfo } from '@buf/googleapis_googleapis.bufb
 export * as teamChannel from './gen/trogonai/teams/v1alpha1/team_channel_service_pb';
 export * as teamCollaboration from './gen/trogonai/teams/v1alpha1/team_collaboration_service_pb';
 export * as teamJob from './gen/trogonai/teams/v1alpha1/team_job_service_pb';
+export * as teamRole from './gen/trogonai/teams/v1alpha1/team_role_service_pb';
 export * as teams from './gen/trogonai/teams/v1alpha1/team_service_pb';
 export * as teamWork from './gen/trogonai/teams/v1alpha1/team_work_service_pb';
 export * as workflowManagement from './gen/trogonai/workflow_management/v1alpha1/workflow_management_pb';
