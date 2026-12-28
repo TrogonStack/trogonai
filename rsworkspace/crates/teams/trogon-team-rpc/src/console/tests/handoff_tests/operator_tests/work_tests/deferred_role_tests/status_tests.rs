@@ -21,6 +21,7 @@ fn assert_queued_receipt(status: &peer::StatusResponse, queued_until_ms: Option<
         Some(peer::MessageStatus::MESSAGE_STATUS_UNRESOLVED)
     );
     assert_eq!(status.queued_until_ms, queued_until_ms);
+    assert_eq!((status.reserved_turns, status.turn_limit), (None, None));
     assert!(!status.message.is_set());
     assert!(!status.request_batch.is_set());
     assert!(status.observed_at.is_set());
@@ -32,6 +33,7 @@ fn assert_expired_receipt(status: &peer::StatusResponse, queued_until_ms: Option
         Some(peer::MessageStatus::MESSAGE_STATUS_EXPIRED)
     );
     assert_eq!(status.queued_until_ms, queued_until_ms);
+    assert_eq!((status.reserved_turns, status.turn_limit), (None, None));
     assert!(!status.message.is_set());
     assert!(!status.request_batch.is_set());
     assert!(status.observed_at.is_set());

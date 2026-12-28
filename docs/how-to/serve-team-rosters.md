@@ -866,6 +866,13 @@ The deadline is Unix time in milliseconds. The status lookup does not
 extend it or keep the sender attached. A live attachment can let the
 scheduler dispatch a pending request even during this brief check.
 
+On an accepted assignment, `reserved_turns` counts automatic turn
+reservations and `turn_limit` gives the maximum. The count survives a
+worker restart. At the limit, a turn may still be running or its reply
+may be waiting for acknowledgment. Check the recipient Session before
+repeating any action. An absent pair means the count is unknown.
+Queued requests have no recipient and omit both fields.
+
 For a private role assignment under a standing policy, the same command
 can report a separate `work_status`. For example, a worker can prepare
 the message and then lose its claim before sending a reply.
@@ -874,7 +881,9 @@ the message and then lose its claim before sending a reply.
 {
   "status": "batch_prepared",
   "message_id": "example-review-id",
-  "work_status": "lease_expired"
+  "work_status": "lease_expired",
+  "reserved_turns": 1,
+  "turn_limit": 3
 }
 ```
 

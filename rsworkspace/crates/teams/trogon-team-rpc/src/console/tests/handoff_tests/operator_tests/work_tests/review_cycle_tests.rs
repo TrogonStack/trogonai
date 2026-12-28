@@ -231,6 +231,13 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
         without_private(&wire, answer);
     }
     assert_eq!(activity.entries.len(), 6);
+    for entry in &activity.entries {
+        // Only the final reply starts a lead turn. The two intermediate
+        // replies are forwarded without prompting the lead.
+        let prompted = entry.reply_to.is_none() || entry.reply_to.as_deref() == Some(revision_id);
+        assert_eq!(entry.reserved_turns, Some(u32::from(prompted)));
+        assert_eq!(entry.turn_limit, Some(3));
+    }
     let forwarded = |id: &str| {
         activity
             .entries

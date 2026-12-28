@@ -31,4 +31,11 @@ message StatusResponse {
   // Present with managed_reply_id. True only after the original sender
   // acknowledged the singleton presentation of that exact reply.
   bool managed_reply_acknowledged = 8;
+  // Confirmed automatic ACP reservations for a verified incoming message on a
+  // managed recipient. Present only as a pair on a currently authorized
+  // original sender lookup. Independent of Work and application
+  // acknowledgment. Omitted for queue and reply receipts. Neither permission
+  // nor outcome is implied; an explicit zero is meaningful.
+  uint32 reserved_turns = 9;
+  uint32 turn_limit = 10;
 }

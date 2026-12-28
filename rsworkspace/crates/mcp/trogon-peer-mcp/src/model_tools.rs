@@ -177,11 +177,13 @@ pub(crate) async fn status<B: ReadPeerMessageStatus>(
 /// Projects an accepted message receipt or a deferred role-queue receipt.
 ///
 /// Queued receipts require a missing message, a positive `queued_until_ms`, no
-/// `request_batch`, no `work_status`, a valid `observed_at`, and either
-/// `MESSAGE_STATUS_UNRESOLVED` or `MESSAGE_STATUS_EXPIRED`. Accepted message
-/// receipts may include a known `work_status` when `request_batch` is absent;
-/// work progress on a queue or reply shape is rejected. Mixed or incomplete
-/// shapes are rejected; accepted message output stays metadata-only.
+/// `request_batch`, no `work_status`, no turn counters, a valid `observed_at`,
+/// and either `MESSAGE_STATUS_UNRESOLVED` or `MESSAGE_STATUS_EXPIRED`. Accepted
+/// original receipts may include a known `work_status` and a paired
+/// `reserved_turns`/`turn_limit` when `request_batch` and reply identity are
+/// absent; work progress or turn counters on a queue, reply, or request_batch
+/// shape are rejected. Mixed or incomplete shapes are rejected; accepted
+/// message output stays metadata-only.
 fn status_metadata(
     response: v1::StatusResponse,
     attachment: &AttachmentRef,
@@ -196,6 +198,7 @@ fn status_metadata(
         return Err(PeerMcpError::InvalidMetadata);
     }
     let work_status = optional_work_status(&response)?;
+    let turn_usage = optional_turn_usage(&response)?;
     let queued_until_ms = match response.queued_until_ms {
         Some(deadline) if deadline > 0 => Some(deadline),
         Some(_) => return Err(PeerMcpError::InvalidMetadata),
@@ -205,7 +208,7 @@ fn status_metadata(
     let has_batch = response.request_batch.is_set();
     match (has_message, queued_until_ms, has_batch) {
         (false, Some(queued_until_ms), false) => {
-            if work_status.is_some() {
+            if work_status.is_some() || turn_usage.is_some() {
                 return Err(PeerMcpError::InvalidMetadata);
             }
             match status {
@@ -219,13 +222,17 @@ fn status_metadata(
             })
         }
         (true, None, _) => {
-            if work_status.is_some() && (has_batch || response.message.reply_to_message_id.is_some()) {
+            let is_reply = has_batch || response.message.reply_to_message_id.is_some();
+            if is_reply && (work_status.is_some() || turn_usage.is_some()) {
                 return Err(PeerMcpError::InvalidMetadata);
             }
+            let (reserved_turns, turn_limit) = turn_usage.unzip();
             Ok(StatusMetadataProjection::Accepted {
                 message: message_metadata(response.message.as_option(), attachment, config)?,
                 status,
                 work_status,
+                reserved_turns,
+                turn_limit,
                 observed_at: timestamp_metadata(response.observed_at.as_option())?,
             })
         }
@@ -245,6 +252,17 @@ fn optional_work_status(response: &v1::StatusResponse) -> Result<Option<v1::Priv
         return Err(PeerMcpError::InvalidMetadata);
     }
     Ok(Some(status))
+}
+
+/// Paired automatic turn reservation counters for an original sender receipt.
+/// Both absent preserves older receipts. Half-present pairs, a zero limit, or
+/// used-above-limit values are rejected. Counters describe reservations only.
+fn optional_turn_usage(response: &v1::StatusResponse) -> Result<Option<(u32, u32)>, PeerMcpError> {
+    match (response.reserved_turns, response.turn_limit) {
+        (None, None) => Ok(None),
+        (Some(reserved), Some(limit)) if limit > 0 && reserved <= limit => Ok(Some((reserved, limit))),
+        _ => Err(PeerMcpError::InvalidMetadata),
+    }
 }
 
 /// `pending` is the batch this connector last delivered and has not seen acknowledged.

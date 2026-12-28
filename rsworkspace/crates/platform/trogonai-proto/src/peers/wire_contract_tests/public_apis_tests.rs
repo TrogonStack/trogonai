@@ -316,6 +316,11 @@ fn registered_rpc_pairs_keep_correlation_and_application_evidence_in_proto_json(
         json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED}),
         &["message_outgoing", "status", "observed_at"],
     );
+    public_contract::<proto::StatusResponse>(
+        &registry,
+        json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED, "reservedTurns": 1, "turnLimit": 3}),
+        &["message_outgoing", "reserved_turns", "turn_limit"],
+    );
     public_contract::<proto::PrepareBatchRequest>(
         &registry,
         json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha", "expectedRequestId": "message_incoming_one"}),

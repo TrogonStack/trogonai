@@ -21,7 +21,9 @@ pub(crate) fn model_tool(name: &str) -> Option<Tool> {
         "peer_status" => Some(tool::<StatusInput>(
             "peer_status",
             "Look up a send by its original idempotency_key. Accepted receipts may include work_status for \
-             verified private work progress. Pending and expired queue receipts return only status, \
+             verified private work progress, and may include reserved_turns with turn_limit as reservation \
+             counts for verified original sends. Those counters describe reservations only, not success, \
+             permission, or spending. Pending and expired queue receipts return only status, \
              queued_until_ms, and observed_at. This tool never returns replies or message text. Replies from \
              peers are delivered to you automatically.",
         )),

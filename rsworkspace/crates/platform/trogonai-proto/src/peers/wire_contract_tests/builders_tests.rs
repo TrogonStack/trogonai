@@ -197,6 +197,12 @@ fn message_rpc_builders_keep_target_retry_key_and_batch_coordinates() {
         status.with_status(proto::MessageStatus::MESSAGE_STATUS_BATCH_PREPARED),
         json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED}),
     );
+    assert_builder(
+        proto::StatusResponse::default()
+            .with_reserved_turns(1)
+            .with_turn_limit(3),
+        json!({"reservedTurns": 1, "turnLimit": 3}),
+    );
     let prepare: proto::PrepareBatchRequest = nested(json!({"attachmentRef": fixtures::attachment_ref()}));
     assert_builder(
         prepare
@@ -251,6 +257,12 @@ fn scalar_builders_preserve_present_zero_and_empty_values_instead_of_absence() {
     assert_builder(
         state::PeerState::default().with_next_intake_ordinal(0),
         json!({"nextIntakeOrdinal": "0"}),
+    );
+    assert_builder(
+        proto::StatusResponse::default()
+            .with_reserved_turns(0)
+            .with_turn_limit(0),
+        json!({"reservedTurns": 0, "turnLimit": 0}),
     );
 }
 

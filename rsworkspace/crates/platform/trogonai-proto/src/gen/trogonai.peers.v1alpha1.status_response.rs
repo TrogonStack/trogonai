@@ -87,6 +87,28 @@ pub struct StatusResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub managed_reply_acknowledged: ::core::option::Option<bool>,
+    /// Confirmed automatic ACP reservations for a verified incoming message on a
+    /// managed recipient. Present only as a pair on a currently authorized
+    /// original sender lookup. Independent of Work and application
+    /// acknowledgment. Omitted for queue and reply receipts. Neither permission
+    /// nor outcome is implied; an explicit zero is meaningful.
+    ///
+    /// Field 9: `reserved_turns`
+    #[serde(
+        rename = "reservedTurns",
+        alias = "reserved_turns",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reserved_turns: ::core::option::Option<u32>,
+    /// Field 10: `turn_limit`
+    #[serde(
+        rename = "turnLimit",
+        alias = "turn_limit",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub turn_limit: ::core::option::Option<u32>,
 }
 impl ::core::fmt::Debug for StatusResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -99,6 +121,8 @@ impl ::core::fmt::Debug for StatusResponse {
             .field("work_status", &self.work_status)
             .field("managed_reply_id", &self.managed_reply_id)
             .field("managed_reply_acknowledged", &self.managed_reply_acknowledged)
+            .field("reserved_turns", &self.reserved_turns)
+            .field("turn_limit", &self.turn_limit)
             .finish()
     }
 }
@@ -152,6 +176,20 @@ impl StatusResponse {
     ///Sets [`Self::managed_reply_acknowledged`] to `Some(value)`, consuming and returning `self`.
     pub fn with_managed_reply_acknowledged(mut self, value: bool) -> Self {
         self.managed_reply_acknowledged = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reserved_turns`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reserved_turns(mut self, value: u32) -> Self {
+        self.reserved_turns = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::turn_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_turn_limit(mut self, value: u32) -> Self {
+        self.turn_limit = Some(value);
         self
     }
 }
@@ -214,6 +252,12 @@ impl ::buffa::Message for StatusResponse {
         if self.managed_reply_acknowledged.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if let Some(v) = self.reserved_turns {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.turn_limit {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -261,6 +305,12 @@ impl ::buffa::Message for StatusResponse {
         }
         if let Some(v) = self.managed_reply_acknowledged {
             ::buffa::types::put_bool_field(8u32, v, buf);
+        }
+        if let Some(v) = self.reserved_turns {
+            ::buffa::types::put_uint32_field(9u32, v, buf);
+        }
+        if let Some(v) = self.turn_limit {
+            ::buffa::types::put_uint32_field(10u32, v, buf);
         }
     }
     fn merge_field(
@@ -355,6 +405,24 @@ impl ::buffa::Message for StatusResponse {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.reserved_turns = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            10u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.turn_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -370,6 +438,8 @@ impl ::buffa::Message for StatusResponse {
         self.work_status = ::core::option::Option::None;
         self.managed_reply_id = ::core::option::Option::None;
         self.managed_reply_acknowledged = ::core::option::Option::None;
+        self.reserved_turns = ::core::option::Option::None;
+        self.turn_limit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StatusResponse {

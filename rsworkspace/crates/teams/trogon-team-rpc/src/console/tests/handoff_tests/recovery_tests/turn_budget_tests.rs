@@ -115,6 +115,23 @@ async fn three_failed_acp_turns_stay_exhausted_after_worker_and_host_restart() -
         "expected turn budget exhaustion, got {err}"
     );
 
+    let quinn = broker.rpc("quinn").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let receipt = quinn
+        .status(&peer::StatusRequest {
+            attachment_ref: lead.attachment.attachment_ref.clone(),
+            idempotency_key: Some("turn-budget-1".into()),
+        })
+        .await?;
+    assert_eq!(receipt.message.message_id.as_deref(), Some(handoff_id.as_str()));
+    assert_eq!((receipt.reserved_turns, receipt.turn_limit), (Some(3), Some(3)));
+    assert_eq!(
+        receipt.status.and_then(|s| s.as_known()),
+        Some(peer::MessageStatus::MESSAGE_STATUS_BATCH_PREPARED)
+    );
+    assert!(receipt.managed_reply_id.is_none());
+    assert!(receipt.work_status.is_none());
+
     let activity = setup.activity(&host).await?;
     assert_eq!(activity.entries.len(), 1);
     assert_eq!(activity.entries[0].reserved_turns, Some(3));

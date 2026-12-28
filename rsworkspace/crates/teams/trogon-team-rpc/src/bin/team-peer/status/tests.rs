@@ -84,6 +84,8 @@ fn accepted_message_projects_lowercase_status_and_id_for_caller() -> Result<()> 
         assert_eq!(document["status"], label);
         assert_eq!(document["message_id"], id);
         assert!(document.get("work_status").is_none());
+        assert!(document.get("reserved_turns").is_none());
+        assert!(document.get("turn_limit").is_none());
         assert_eq!(document.as_object().map(|row| row.len()), Some(2));
     }
     Ok(())
@@ -118,8 +120,112 @@ fn accepted_message_projects_optional_work_status() -> Result<()> {
         assert_eq!(document["status"], "accepted");
         assert_eq!(document["message_id"], id);
         assert_eq!(document["work_status"], label);
+        assert!(document.get("reserved_turns").is_none());
+        assert!(document.get("turn_limit").is_none());
         assert_eq!(document.as_object().map(|row| row.len()), Some(3));
     }
+    Ok(())
+}
+
+#[test]
+fn accepted_message_projects_verified_turn_usage_including_zero() -> Result<()> {
+    let caller = PeerId::parse("a".repeat(64))?;
+    let id = message_id();
+    let cases = [(0, 3), (1, 3), (3, 3), (0, 1)];
+    for (reserved, limit) in cases {
+        let mut response = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+        response.reserved_turns = Some(reserved);
+        response.turn_limit = Some(limit);
+        let document = project(response, &caller)?;
+        assert_eq!(document["status"], "accepted");
+        assert_eq!(document["message_id"], id);
+        assert_eq!(document["reserved_turns"], reserved);
+        assert_eq!(document["turn_limit"], limit);
+        assert!(document.get("work_status").is_none());
+        assert_eq!(document.as_object().map(|row| row.len()), Some(4));
+    }
+
+    let mut with_work = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+    with_work.work_status = Some(peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED.into());
+    with_work.reserved_turns = Some(2);
+    with_work.turn_limit = Some(3);
+    let document = project(with_work, &caller)?;
+    assert_eq!(document["work_status"], "claimed");
+    assert_eq!(document["reserved_turns"], 2);
+    assert_eq!(document["turn_limit"], 3);
+    assert_eq!(document.as_object().map(|row| row.len()), Some(5));
+    Ok(())
+}
+
+#[test]
+fn omits_absent_turn_usage_without_inventing_counts() -> Result<()> {
+    let caller = PeerId::parse("a".repeat(64))?;
+    let document = project(
+        accepted(
+            peer::MessageStatus::MESSAGE_STATUS_ACCEPTED,
+            &caller,
+            Some(message_id()),
+        ),
+        &caller,
+    )?;
+    assert!(document.get("reserved_turns").is_none());
+    assert!(document.get("turn_limit").is_none());
+    Ok(())
+}
+
+#[test]
+fn rejects_incomplete_or_invalid_turn_usage() -> Result<()> {
+    let caller = PeerId::parse("a".repeat(64))?;
+    let id = message_id();
+
+    let mut reserved_only = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+    reserved_only.reserved_turns = Some(1);
+    assert!(project(reserved_only, &caller).is_err());
+
+    let mut limit_only = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+    limit_only.turn_limit = Some(3);
+    assert!(project(limit_only, &caller).is_err());
+
+    let mut zero_limit = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+    zero_limit.reserved_turns = Some(0);
+    zero_limit.turn_limit = Some(0);
+    assert!(project(zero_limit, &caller).is_err());
+
+    let mut above_limit = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id));
+    above_limit.reserved_turns = Some(4);
+    above_limit.turn_limit = Some(3);
+    assert!(project(above_limit, &caller).is_err());
+
+    let mut reply = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(message_id()));
+    reply.message.get_or_insert_default().reply_to_message_id = Some(message_id());
+    reply.reserved_turns = Some(0);
+    reply.turn_limit = Some(3);
+    assert!(project(reply, &caller).is_err());
+    Ok(())
+}
+
+#[test]
+fn rejects_queue_receipts_that_carry_turn_fields() -> Result<()> {
+    let caller = PeerId::parse("a".repeat(64))?;
+    let until = 1_700_000_000_000;
+
+    let mut queued_reserved = queued(peer::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(until));
+    queued_reserved.reserved_turns = Some(1);
+    assert!(project(queued_reserved, &caller).is_err());
+
+    let mut queued_limit = queued(peer::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(until));
+    queued_limit.turn_limit = Some(3);
+    assert!(project(queued_limit, &caller).is_err());
+
+    let mut queued_pair = queued(peer::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(until));
+    queued_pair.reserved_turns = Some(0);
+    queued_pair.turn_limit = Some(3);
+    assert!(project(queued_pair, &caller).is_err());
+
+    let mut expired_pair = queued(peer::MessageStatus::MESSAGE_STATUS_EXPIRED, Some(until));
+    expired_pair.reserved_turns = Some(1);
+    expired_pair.turn_limit = Some(3);
+    assert!(project(expired_pair, &caller).is_err());
     Ok(())
 }
 

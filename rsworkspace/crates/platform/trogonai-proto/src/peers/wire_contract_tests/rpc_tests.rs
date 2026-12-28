@@ -48,6 +48,9 @@ fn send_and_status_pairs_preserve_original_message_and_retry_key() {
     assert_json_codec::<proto::StatusResponse>(
         json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED, "requestBatch": fixtures::batch()}),
     );
+    assert_json_codec::<proto::StatusResponse>(
+        json!({"message": fixtures::metadata(), "status": "MESSAGE_STATUS_BATCH_PREPARED", "observedAt": fixtures::PREPARED, "reservedTurns": 1, "turnLimit": 3}),
+    );
 }
 
 #[test]

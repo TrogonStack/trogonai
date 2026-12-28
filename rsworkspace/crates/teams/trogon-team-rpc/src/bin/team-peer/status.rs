@@ -61,6 +61,17 @@ fn known_work_status(response: &StatusResponse) -> Result<Option<&'static str>> 
     }
 }
 
+/// Paired automatic ACP turn usage. Both absent on older hosts; incomplete
+/// pairs, a zero limit, or reserved above the limit fail closed. Explicit zero
+/// reserved is kept.
+fn turn_usage(response: &StatusResponse) -> Result<Option<(u32, u32)>> {
+    match (response.reserved_turns, response.turn_limit) {
+        (None, None) => Ok(None),
+        (Some(reserved), Some(limit)) if limit > 0 && reserved <= limit => Ok(Some((reserved, limit))),
+        _ => Err(unavailable()),
+    }
+}
+
 pub(super) enum Receipt {
     Queued(u64),
     QueueExpired(u64),
@@ -68,6 +79,7 @@ pub(super) enum Receipt {
         id: MessageId,
         status: &'static str,
         work_status: Option<&'static str>,
+        turns: Option<(u32, u32)>,
     },
 }
 
@@ -89,13 +101,18 @@ impl Serialize for Receipt {
                 id,
                 status,
                 work_status,
+                turns,
             } => {
-                let fields = 2 + usize::from(work_status.is_some());
+                let fields = 2 + usize::from(work_status.is_some()) + if turns.is_some() { 2 } else { 0 };
                 let mut row = serializer.serialize_struct("Receipt", fields)?;
                 row.serialize_field("status", status)?;
                 row.serialize_field("message_id", id.as_str())?;
                 if let Some(work_status) = work_status {
                     row.serialize_field("work_status", work_status)?;
+                }
+                if let Some((reserved, limit)) = turns {
+                    row.serialize_field("reserved_turns", reserved)?;
+                    row.serialize_field("turn_limit", limit)?;
                 }
                 row.end()
             }
@@ -107,9 +124,10 @@ fn receipt(response: StatusResponse, caller: &PeerId) -> Result<Receipt> {
     ensure!(!response.request_batch.is_set(), "status unavailable");
     let status = known_status(&response)?;
     let work_status = known_work_status(&response)?;
+    let turns = turn_usage(&response)?;
     match (response.message.as_option(), response.queued_until_ms) {
         (None, Some(until)) if until > 0 => {
-            ensure!(work_status.is_none(), "status unavailable");
+            ensure!(work_status.is_none() && turns.is_none(), "status unavailable");
             match status {
                 MessageStatus::MESSAGE_STATUS_UNRESOLVED => Ok(Receipt::Queued(until)),
                 MessageStatus::MESSAGE_STATUS_EXPIRED => Ok(Receipt::QueueExpired(until)),
@@ -119,7 +137,7 @@ fn receipt(response: StatusResponse, caller: &PeerId) -> Result<Receipt> {
         (Some(message), None) => {
             ensure!(
                 message.sender_peer_id.as_deref() == Some(caller.as_str())
-                    && (work_status.is_none() || message.reply_to_message_id.is_none()),
+                    && (message.reply_to_message_id.is_none() || (work_status.is_none() && turns.is_none())),
                 "status unavailable"
             );
             let id =
@@ -128,6 +146,7 @@ fn receipt(response: StatusResponse, caller: &PeerId) -> Result<Receipt> {
                 id,
                 status: accepted_label(status)?,
                 work_status,
+                turns,
             })
         }
         _ => Err(unavailable()),
