@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeftIcon, BriefcaseIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -28,6 +28,7 @@ import { AgentPresenceList } from './agent-presence';
 import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
+import { roleGrantClient } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
@@ -467,6 +468,9 @@ export function HandoffActivityPanel({
       queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
     };
   }, [tag, project, teamId, queries, expired, denied, query.error]);
+  const grants = useMemo(() => roleGrantClient(tag), [tag]);
+  const [grantEpoch, setGrantEpoch] = useState(0);
+  const clearInspection = useCallback(() => setGrantEpoch((epoch) => epoch + 1), []);
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
   const activity = error || reviewing || expired ? undefined : query.data;
@@ -509,7 +513,22 @@ export function HandoffActivityPanel({
         </CardHeader>
         {!loading && activity && (
           <>
-            <AgentPresenceList agents={activity.agents} />
+            <AgentPresenceList
+              key={grantEpoch}
+              agents={activity.agents}
+              grants={
+                activity.canManageRoles && activity.canManageWork
+                  ? {
+                      tag,
+                      projectId: project,
+                      teamId,
+                      memberIds,
+                      client: grants,
+                      onUnauthenticated,
+                    }
+                  : undefined
+              }
+            />
             <HandoffPaths
               entries={activity.entries}
               selectedId={selectedId}
@@ -635,6 +654,8 @@ export function HandoffActivityPanel({
       )}
       {activity?.canManageRoles && activity.canManageWork && (
         <RoleGrantPanel
+          client={grants}
+          onGrantInvalidated={clearInspection}
           key={JSON.stringify([tag, project, teamId])}
           tag={tag}
           project={project}

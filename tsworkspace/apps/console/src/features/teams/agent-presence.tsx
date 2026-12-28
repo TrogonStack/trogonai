@@ -1,9 +1,21 @@
 import { useEffect, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 import type { AgentPresence } from './activity-client';
+import { AgentGrantInspection } from './agent-grant-inspection';
+import type { RoleGrantClient } from './role-grant-client';
+
+type GrantAccess = {
+  tag: string;
+  projectId: string;
+  teamId: string;
+  client: RoleGrantClient;
+  memberIds?: readonly string[];
+  onUnauthenticated: () => void;
+};
 
 const maxTimer = 2_147_483_647;
 
@@ -80,10 +92,28 @@ function advertisedTerms(
  * transport and authorization. Local expiry drops stale live fields even when
  * refresh hangs.
  */
-export function AgentPresenceList({ agents }: { agents: readonly AgentPresence[] }) {
+export function AgentPresenceList({ agents, grants }: { agents: readonly AgentPresence[]; grants?: GrantAccess }) {
+  const [selected, setSelected] = useState<string>();
+
   const [nowMs, setNowMs] = useState(() => Date.now());
   const visible = agents.filter((agent) => agent.agentId.trim() !== '');
   const deadline = nextDeadlineMs(visible, nowMs);
+  const keys = visible.map((agent, index) =>
+    grants && agent.agentRevision > 0n && (!grants.memberIds || grants.memberIds.includes(agent.agentId))
+      ? JSON.stringify([
+          grants.tag,
+          grants.projectId,
+          grants.teamId,
+          agent.agentId,
+          agent.agentRevision.toString(),
+          index,
+        ])
+      : undefined,
+  );
+  const active = selected && keys.includes(selected) ? selected : undefined;
+  useEffect(() => {
+    if (!active) setSelected(undefined);
+  }, [active]);
 
   useEffect(() => {
     if (deadline === undefined) return;
@@ -114,6 +144,8 @@ export function AgentPresenceList({ agents }: { agents: readonly AgentPresence[]
         const live = liveFields(agent, nowMs);
         const offline = live.availability === 'offline';
         const terms = advertisedTerms(agent, live);
+        const key = keys[index];
+        const inspectionOpen = !!key && key === active;
         return (
           <li
             key={JSON.stringify([agent.agentId, agent.agentRevision.toString(), index])}
@@ -149,6 +181,34 @@ export function AgentPresenceList({ agents }: { agents: readonly AgentPresence[]
                 </span>
               </>
             ) : null}
+            {grants && key && (
+              <Button
+                type="button"
+                className="ml-auto"
+                size="sm"
+                variant="outline"
+                aria-expanded={inspectionOpen}
+                onClick={() => setSelected(inspectionOpen ? undefined : key)}
+              >
+                {inspectionOpen ? 'Hide grant' : 'Inspect grant'}
+              </Button>
+            )}
+            {grants && inspectionOpen && (
+              <div className="w-full">
+                <AgentGrantInspection
+                  key={key}
+                  tag={grants.tag}
+                  scope={{
+                    projectId: grants.projectId,
+                    teamId: grants.teamId,
+                    agentId: agent.agentId,
+                    agentRevision: agent.agentRevision,
+                  }}
+                  client={grants.client}
+                  onUnauthenticated={grants.onUnauthenticated}
+                />
+              </div>
+            )}
           </li>
         );
       })}

@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { KeyRoundIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { NativeSelect } from '@/components/field';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +20,7 @@ import { Label } from '@/components/ui/label';
 
 import type { AgentPresence } from './activity-client';
 import { roleGrantClient, type RoleGrant, type RoleGrantClient, type RoleGrantRef } from './role-grant-client';
+import { formatExpiry, grantExpired, grantFailure, useGrantExpired } from './role-grant-display';
 
 type AgentChoice = {
   agentId: string;
@@ -28,24 +29,6 @@ type AgentChoice = {
 
 function grantKey(tag: string, project: string, teamId: string, agentId: string, agentRevision: bigint) {
   return ['team-role-grant', tag, project, teamId, agentId, agentRevision.toString()] as const;
-}
-
-function failure(code: Code) {
-  switch (code) {
-    case Code.PermissionDenied:
-      return 'You do not have access to role grants for this team.';
-    case Code.NotFound:
-      return 'No role grant found for that Agent revision.';
-    case Code.InvalidArgument:
-      return 'Check the selected Agent and the proposed reduction.';
-    case Code.FailedPrecondition:
-    case Code.Aborted:
-      return 'This role grant changed. Load it again before trying again.';
-    case Code.DataLoss:
-      return 'The role grant response could not be verified.';
-    default:
-      return 'Role grants are unavailable. Try again.';
-  }
 }
 
 function choiceKey(choice: AgentChoice) {
@@ -65,19 +48,13 @@ function listedAgents(agents: readonly AgentPresence[]): AgentChoice[] {
   return listed;
 }
 
-function formatExpiry(expiresAtMs: bigint): string {
-  if (expiresAtMs > BigInt(Number.MAX_SAFE_INTEGER)) return `${expiresAtMs.toString()} ms UTC`;
-  const date = new Date(Number(expiresAtMs));
-  if (Number.isNaN(date.getTime())) return `${expiresAtMs.toString()} ms UTC`;
-  return date.toISOString();
-}
-
 type PanelProps = {
   project: string;
   teamId: string;
   tag: string;
   agents: readonly AgentPresence[];
   onUnauthenticated: () => void;
+  onGrantInvalidated?: () => void;
   client?: RoleGrantClient;
 };
 
@@ -85,23 +62,31 @@ export function RoleGrantPanel(props: PanelProps) {
   return <RoleGrantView key={JSON.stringify([props.tag, props.project, props.teamId])} {...props} />;
 }
 
-function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, client }: PanelProps) {
+function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, onGrantInvalidated, client }: PanelProps) {
   const transport = useMemo(() => client ?? roleGrantClient(tag), [client, tag]);
   const choices = listedAgents(agents);
   const [selection, select] = useState('');
   const selected = choices.find((agent) => choiceKey(agent) === selection);
   const [loaded, setLoaded] = useState(false);
   const [denied, setDenied] = useState<Code>();
+  const deniedOnce = useRef(false);
   useEffect(() => {
     if (!selected) {
       select('');
       setLoaded(false);
     }
   }, [selected]);
-  function refuse(code: Code) {
-    setDenied(code);
-    if (code === Code.Unauthenticated) onUnauthenticated();
-  }
+  const refuse = useCallback(
+    (code: Code) => {
+      setDenied(code);
+      if (!deniedOnce.current) {
+        deniedOnce.current = true;
+        onGrantInvalidated?.();
+      }
+      if (code === Code.Unauthenticated) onUnauthenticated();
+    },
+    [onGrantInvalidated, onUnauthenticated],
+  );
   if (denied === Code.Unauthenticated) return null;
   return (
     <Card>
@@ -113,7 +98,7 @@ function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, client
       </CardHeader>
       <div className="grid gap-4 p-4">
         {denied ? (
-          <p role="alert">{failure(denied)}</p>
+          <p role="alert">{grantFailure(denied)}</p>
         ) : !choices.length ? (
           <p role="status">No current Agent revisions are listed for this team.</p>
         ) : (
@@ -148,6 +133,7 @@ function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, client
                 scope={{ projectId: project, teamId, ...selected }}
                 client={transport}
                 refuse={refuse}
+                onGrantInvalidated={onGrantInvalidated}
               />
             )}
           </>
@@ -162,9 +148,10 @@ type ReaderProps = {
   scope: RoleGrantRef;
   client: RoleGrantClient;
   refuse: (code: Code) => void;
+  onGrantInvalidated?: () => void;
 };
 
-function GrantReader({ tag, scope, client, refuse }: ReaderProps) {
+function GrantReader({ tag, scope, client, refuse, onGrantInvalidated }: ReaderProps) {
   const [revoked, setRevoked] = useState<bigint>();
   const [conflict, setConflict] = useState(false);
   const query = useQuery({
@@ -180,32 +167,45 @@ function GrantReader({ tag, scope, client, refuse }: ReaderProps) {
   useEffect(() => {
     if (code === Code.Unauthenticated || code === Code.PermissionDenied) refuse(code);
   }, [code, refuse]);
+  const current = query.data;
+  const expired = useGrantExpired(current?.expiresAtMs);
   if (revoked !== undefined) return <p role="status">Revoked grant revision {revoked.toString()}.</p>;
   if (query.isFetching) return <p role="status">Loading role grant…</p>;
   const refresh = (changed: boolean) => {
     setConflict(changed);
     void query.refetch();
   };
-  if (code || !query.data)
+  if (code || !current)
     return (
       <>
-        <p role="alert">{failure(code || Code.Unavailable)}</p>
+        <p role="alert">{grantFailure(code || Code.Unavailable)}</p>
         <Button type="button" onClick={() => refresh(false)}>
           Refresh grant
         </Button>
       </>
     );
+  if (expired) {
+    return (
+      <>
+        <p role="status">Observed grant expired. Refresh to check for renewal.</p>
+        <Button type="button" onClick={() => refresh(false)}>
+          Refresh grant
+        </Button>
+      </>
+    );
+  }
   return (
     <>
       {conflict && <p role="alert">This role grant changed. Review the current grant before trying again.</p>}
       <GrantEditor
-        key={query.data.revision.toString()}
-        current={query.data}
+        key={current.revision.toString()}
+        current={current}
         client={client}
         scope={scope}
         refresh={refresh}
         refuse={refuse}
         revoked={setRevoked}
+        onGrantInvalidated={onGrantInvalidated}
       />
     </>
   );
@@ -217,7 +217,7 @@ type EditorProps = Omit<ReaderProps, 'tag'> & {
   revoked: (revision: bigint) => void;
 };
 
-function GrantEditor({ current, client, scope, refresh, refuse, revoked }: EditorProps) {
+function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrantInvalidated }: EditorProps) {
   const [roles, setRoles] = useState(current.roles);
   const [capabilities, setCapabilities] = useState(current.capabilities);
   const [capacity, setCapacity] = useState(current.claimCapacity.toString());
@@ -231,7 +231,11 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked }: Edito
       capabilities.length < current.capabilities.length ||
       parsed < current.claimCapacity);
   const command = useMutation({
+    onSuccess: onGrantInvalidated,
     mutationFn: async (operation: 'reduce' | 'revoke') => {
+      if (grantExpired(current.expiresAtMs, Date.now())) {
+        throw new ConnectError('Role grant expired.', Code.FailedPrecondition);
+      }
       const input = { ...scope, expectedRevision: current.revision };
       if (operation === 'revoke') return client.revokeRoleGrant(input);
       if (!canReduce || parsed === undefined) throw new ConnectError('Invalid reduction.', Code.InvalidArgument);
@@ -244,8 +248,18 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked }: Edito
       });
     },
   });
+  function begin(operation: 'reduce' | 'revoke') {
+    command.reset();
+    onGrantInvalidated?.();
+    setAction(operation);
+  }
   function confirm() {
     if (!action || command.isPending) return;
+    if (grantExpired(current.expiresAtMs, Date.now())) {
+      setAction(undefined);
+      refresh(false);
+      return;
+    }
     command.mutate(action, {
       onSuccess: (result, operation) => {
         setAction(undefined);
@@ -257,6 +271,7 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked }: Edito
         if (code === Code.PermissionDenied || code === Code.Unauthenticated) refuse(code);
         else if (code === Code.Aborted || code === Code.FailedPrecondition) {
           setAction(undefined);
+          onGrantInvalidated?.();
           refresh(true);
         }
       },
@@ -293,25 +308,10 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked }: Edito
         />
       </Label>
       <div className="flex flex-wrap items-center gap-3">
-        <Button
-          type="button"
-          disabled={!canReduce || command.isPending}
-          onClick={() => {
-            command.reset();
-            setAction('reduce');
-          }}
-        >
+        <Button type="button" disabled={!canReduce || command.isPending} onClick={() => begin('reduce')}>
           Review reduction
         </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={command.isPending}
-          onClick={() => {
-            command.reset();
-            setAction('revoke');
-          }}
-        >
+        <Button type="button" variant="destructive" disabled={command.isPending} onClick={() => begin('revoke')}>
           Revoke grant
         </Button>
       </div>
@@ -342,7 +342,7 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked }: Edito
                 {capacity}. Expiry stays {formatExpiry(current.expiresAtMs)}.
               </p>
             )}
-            {command.error && <p role="alert">{failure(ConnectError.from(command.error).code)}</p>}
+            {command.error && <p role="alert">{grantFailure(ConnectError.from(command.error).code)}</p>}
             <DialogFooter>
               <Button type="button" variant="outline" disabled={command.isPending} onClick={() => setAction(undefined)}>
                 Cancel

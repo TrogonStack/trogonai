@@ -658,9 +658,14 @@ roles or capabilities and extends deadlines.
    --manage-role-grants`. Without the last flag the host registers no
    role administration routes.
 1. Sign in to the hosted Console as a Project administrator. Open the
-   Team and select a listed **Agent revision** in **Role grants**. Choose
-   **Load current grant**. Multiple Sessions of the same Agent revision
-   share that grant.
+   Team and choose **Inspect grant** beside an Agent in **Handoff activity**.
+   Check the granted roles, capabilities, claim capacity and expiry.
+   Compare them with the role and maximum budget the worker advertises.
+   A heartbeat cannot grant a capability. Multiple Sessions of the same
+   Agent revision share one grant.
+1. To change the grant, select the same **Agent revision** in **Role grants**.
+   Choose **Load current grant**. If the grant expires during review,
+   refresh it before making a change.
 1. Remove roles or capabilities, or lower **Claim capacity**. Keep at
    least one role. Choose **Review reduction**, check the revision and
    remaining authority, then choose **Confirm reduce**. The Console
