@@ -232,13 +232,6 @@ export class VersionMarkerError extends TransientError {
   }
 }
 
-export class TaskCreateError extends TransientError {
-  constructor(childId: string, cause: unknown) {
-    super(`task for ${childId} could not be created`, childId, cause);
-    this.name = "TaskCreateError";
-  }
-}
-
 export class ValueDecodeError extends Error {
   constructor(readonly promiseId: string, readonly field: "param" | "value", cause: unknown) {
     super(`stored ${field} of ${promiseId} could not be decoded`, { cause });

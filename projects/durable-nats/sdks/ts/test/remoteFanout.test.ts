@@ -126,7 +126,7 @@ describe("durable futures", () => {
     class RejectBeforeDispatchReturns extends SpyNetwork {
       override async send<D, R>(env: RequestEnvelope<D>) {
         const reply = await super.send<D, R>(env);
-        if (env.kind === "task.create") {
+        if (env.kind === "promise.create" && (env.data as { id?: string }).id === "parent.0") {
           await settlePromise(this, "parent.0", "rejected", defaultCodec.encode("denied"));
         }
         return reply;
@@ -140,7 +140,7 @@ describe("durable futures", () => {
     expect(await run()).toEqual({ type: "suspended", awaiting: ["parent.0"] });
     expect((await getPromise(network, "parent.0"))?.state).toBe("rejected");
     expect(await run()).toEqual({ type: "error", error: "denied" });
-    expect(network.kinds.filter((kind) => kind === "task.create")).toHaveLength(1);
+    expect(network.created.filter((id) => id === "parent.0")).toHaveLength(1);
   });
 
   it("rejects a fabricated future even with the right child ID", async () => {

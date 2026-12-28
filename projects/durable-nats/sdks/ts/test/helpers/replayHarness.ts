@@ -18,6 +18,8 @@ export type Workflow = (ctx: Context, ...args: unknown[]) => Generator<Effect, u
 /** Records every request kind that reaches the in-process server. */
 export class SpyNetwork extends LocalNetwork {
   readonly kinds: string[] = [];
+  /** IDs passed to `promise.create`, in order. */
+  readonly created: string[] = [];
   private interceptor: ((env: RequestEnvelope<unknown>) => ResponseEnvelope<unknown> | undefined) | undefined;
 
   intercept(fn: (env: RequestEnvelope<unknown>) => ResponseEnvelope<unknown> | undefined): void {
@@ -26,6 +28,7 @@ export class SpyNetwork extends LocalNetwork {
 
   override async send<D, R>(env: RequestEnvelope<D>): Promise<ResponseEnvelope<R>> {
     this.kinds.push(env.kind);
+    if (env.kind === "promise.create") this.created.push((env.data as PromiseCreateData).id);
     const replaced = this.interceptor?.(env as RequestEnvelope<unknown>);
     if (replaced) return replaced as ResponseEnvelope<R>;
     return super.send(env);

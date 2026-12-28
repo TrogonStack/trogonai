@@ -1131,18 +1131,6 @@ function registerGeneratorSleep(
   return undefined;
 }
 
-function registerGeneratorDetached(
-  worker: Worker,
-  calls: { count: number },
-): undefined {
-  worker.register("wf", function* (ctx) {
-    calls.count++;
-    yield* ctx.detached("remoteChild");
-    return "done";
-  });
-  return undefined;
-}
-
 function registerGatedHandler(
   worker: Worker,
   calls: { count: number },
@@ -1173,7 +1161,6 @@ const OPERATIONS: OperationSpec[] = [
   { kind: "promise.settle", expectedHandlerCalls: 1, register: registerGeneratorNow },
   { kind: "promise.create", expectedHandlerCalls: 1, register: registerGeneratorChild },
   { kind: "promise.get", expectedHandlerCalls: 0, register: registerGeneratorJournal },
-  { kind: "task.create", expectedHandlerCalls: 1, register: registerGeneratorDetached },
 ];
 
 const OTHER_OPERATION: Record<string, string> = {
@@ -1843,6 +1830,16 @@ describe("unrecognized replies never authorize an irreversible effect", () => {
           await assertNoSettlement(result);
         });
       }
+    }
+  }
+
+  // The worker never sends task.create, but a direct caller can.
+  for (const variant of BAD_VARIANTS) {
+    for (const transport of ["nats", "http"] as const) {
+      it(`task.create ${variant.name} on ${transport} is rejected`, async () => {
+        await expect(targetFor("task.create", variant, transport).send(requestFor("task.create")))
+          .rejects.toBeInstanceOf(UnrecognizedReplyError);
+      });
     }
   }
 

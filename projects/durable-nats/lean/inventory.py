@@ -49,6 +49,14 @@ GROUPS = {
             "handler.decode_task_fulfill protocol.TaskFulfillData"
         ),
     ),
+    "handoff": (
+        "Lease",
+        "offerTaken heldUntilExpiry",
+        (
+            "promises.apply_promise_create tasks.handle_task_create tasks.handle_task_acquire "
+            "tasks.acquire_task tasks.handle_task_timeout"
+        ),
+    ),
     "id_reuse": (
         "Lease",
         "reusedId",
@@ -100,6 +108,7 @@ REQUIRED_CONTROLS = {
     "expiry": "reverseDeadline reverseId inputOrder",
     "revocation": "earlyWake oldVersion oldDeadline lateWake pendingFulfill",
     "ownership": "revokeWinner reuseVersion staleFulfill expiredRoot",
+    "handoff": "stealLease earlyHandoff",
     "id_reuse": "reuseOffer",
     "receipt": "fractionalTick overflow",
     "availability": "ageLimit stale future rttLimit excess negativeRtt losePrior receiptAge",
