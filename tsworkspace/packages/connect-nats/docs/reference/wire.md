@@ -91,6 +91,14 @@ protobuf message. Controls must have an empty body.
 `Nats-Rpc-Call` is a single token of 8 to 64 letters, digits, `_` or `-`.
 The `_rpc` token is reserved under each multi-input method subject.
 
+Before the client receives `ack`, it sends `cancel` to
+`{methodSubject}._rpc.cancel` with the original `Nats-Rpc-Call` and
+`Nats-Rpc-Token`. Each replica listens without a queue group. Only the
+replica with a matching method, call id and token aborts the call. The
+match stays valid if the acknowledgement is in flight. After receiving
+`ack`, the client sends `cancel` to the per-call subject, including after
+half-close. Retries use the original cancellation subject and headers.
+
 `Nats-Rpc-Token` is a fresh, randomly generated lowercase UUIDv4 distinct
 from the call id. The responder rejects an open without a valid token.
 On the call subject it ignores frames with missing, repeated or mismatched

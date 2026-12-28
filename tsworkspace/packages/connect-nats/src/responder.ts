@@ -16,12 +16,13 @@ import {
   Match,
   type MsgHdrs,
   type NatsConnection,
+  type Subscription,
 } from '@nats-io/nats-core';
 import { type Service, ServiceErrorCodeHeader, ServiceErrorHeader, type ServiceMsg, Svcm } from '@nats-io/services';
 
 import { maxTimerMs, readTimeout } from './deadline.js';
 import { Metadata } from './metadata.js';
-import { hasStreamControl } from './protocol.js';
+import { hasStreamControl, openCancelSubject, readControl, streamIdentity } from './protocol.js';
 import {
   claimSubject,
   prepareEncoding,
@@ -107,13 +108,15 @@ export async function registerNatsService<S extends DescService>(
     encoding: prepareEncoding(descriptor, discovery),
     maxPendingMessages,
     maxConcurrentStreams,
-    activeStreams: 0,
+    activeStreams: new Map(),
   };
 
   // Reserve before the first await so concurrent registrations cannot race.
   registrations.set(connection, active);
   for (const { subject } of endpoints) active.add(subject);
+  const cancellations: Subscription[] = [];
   function release() {
+    for (const sub of cancellations) sub.unsubscribe();
     for (const { subject } of endpoints) active.delete(subject);
     shutdown.abort(new ConnectError('NATS service stopped', Code.Unavailable));
   }
@@ -129,6 +132,9 @@ export async function registerNatsService<S extends DescService>(
     });
     void service.stopped.then(release);
     for (const { spec, subject, metadata, url } of endpoints) {
+      if (spec.kind === 'client_streaming' || spec.kind === 'bidi_streaming') {
+        cancellations.push(listenForOpenCancels(config, subject));
+      }
       service.addEndpoint(spec.method.name, {
         subject,
         metadata,
@@ -158,7 +164,7 @@ interface ResponderConfig extends WireOptions {
   maxTimeoutMs: number;
   maxPendingMessages: number;
   maxConcurrentStreams: number;
-  activeStreams: number;
+  activeStreams: Map<string, { token: string; context: Call['context'] }>;
   shutdownSignal: AbortSignal;
 }
 
@@ -167,6 +173,27 @@ interface Call {
   encoding: Encoding;
   context: ReturnType<typeof createHandlerContext>;
   sent: number;
+}
+
+// The open is queue-balanced, but its cancellation must reach the winning replica
+// even while an interceptor is waiting to authorize the per-call subscription.
+function listenForOpenCancels({ connection, activeStreams }: ResponderConfig, methodSubject: string) {
+  return connection.subscribe(openCancelSubject(methodSubject), {
+    callback(error, msg) {
+      if (error) return;
+      let identity;
+      try {
+        if (readControl(msg.headers, msg.data) !== 'cancel') return;
+        identity = streamIdentity(methodSubject, msg.headers);
+      } catch {
+        // Invalid controls on this shared subject cannot be attributed to a call.
+        return;
+      }
+      const active = activeStreams.get(identity.subject);
+      if (active?.token === identity.token)
+        active.context.abort(new ConnectError('NATS stream canceled', Code.Canceled));
+    },
+  });
 }
 
 async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: ResponderConfig, url: string, subject: string) {
@@ -180,7 +207,7 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     if (!streamingInput && hasStreamControl(msg.headers)) {
       throw new ConnectError('NATS stream controls require a multi-input method', Code.InvalidArgument);
     }
-    if (streamingInput && options.activeStreams >= options.maxConcurrentStreams) {
+    if (streamingInput && options.activeStreams.size >= options.maxConcurrentStreams) {
       throw new ConnectError('Too many concurrent request streams', Code.ResourceExhausted);
     }
     const context = createHandlerContext({
@@ -194,10 +221,17 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
       shutdownSignal: options.shutdownSignal,
     });
     call = { msg, encoding, context, sent: 0 };
-    if (streamingInput) options.activeStreams++;
     // A handler may ignore cancellation. End its RPC promptly and fence any late replies.
     const { signal } = context;
     signal.throwIfAborted();
+    if (streamingInput) {
+      const identity = streamIdentity(subject, msg.headers);
+      if (options.activeStreams.has(identity.subject)) {
+        throw new ConnectError('NATS stream call id is already bound', Code.AlreadyExists);
+      }
+      options.activeStreams.set(identity.subject, { token: identity.token, context });
+      signal.addEventListener('abort', () => options.activeStreams.delete(identity.subject), { once: true });
+    }
     const aborted = new Promise<never>((_, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
@@ -215,7 +249,6 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     sendError(msg, headers, data, encoding);
   } finally {
     call?.context.abort();
-    if (call && streamingInput) options.activeStreams--;
   }
 }
 
@@ -279,7 +312,10 @@ async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig
     // Header-only interceptors can reject before we bind a subject. Reading
     // input, invoking the handler and replying directly all need the same ack.
     let opening: Promise<ServerStream> | undefined;
-    const open = () => (opening ??= acceptServerStream(options, msg, streamSubject, encoding, context));
+    const open = () => {
+      context.signal.throwIfAborted();
+      return (opening ??= acceptServerStream(options, msg, streamSubject, encoding, context));
+    };
     async function* inputs() {
       yield* (await open()).inputs();
     }
@@ -290,7 +326,16 @@ async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig
     };
     const run = transformInvokeImplementation(spec, context, [...options.interceptors, beforeHandler]);
     responses = await untilFirst(run(decodeInputs(inputs(), spec, encoding, options.registry)));
-    stream = await open();
+    try {
+      stream = await open();
+    } catch (error) {
+      // A short-circuiting interceptor may have yielded a reply after cancellation.
+      // The response loop won't get a chance to close its iterator.
+      void responses[Symbol.asyncIterator]()
+        .return?.()
+        .catch(() => {});
+      throw error;
+    }
   } else {
     const run = transformInvokeImplementation(spec, context, options.interceptors);
     responses = run(decodeInputs(createAsyncIterable([msg.data]), spec, encoding, options.registry));

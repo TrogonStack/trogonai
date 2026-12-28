@@ -39,7 +39,11 @@ eight-digit limit, the transport rounds down to whole seconds.
 Cancellation and early loop exit release the local inbox. For an open
 client-streaming or bidirectional call, the transport also sends a
 best-effort cancel to the responder, even after the client finishes
-sending input. A disconnect fails the local call with `Code.Unavailable`.
+sending input. Before acknowledgement, cancellation uses
+`{methodSubject}._rpc.cancel` so it can reach a responder still checking
+authorization. After acknowledgement it uses the call subject. Both
+subjects fall under the same `{methodSubject}._rpc.*` publish grant.
+A disconnect fails the local call with `Code.Unavailable`.
 
 If an interceptor replaces the request stream, cleanup closes the active
 input and any original input the interceptor started reading. A pending

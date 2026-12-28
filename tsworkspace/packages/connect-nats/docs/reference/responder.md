@@ -36,9 +36,15 @@ client finishes sending. When no slot is available, the responder returns
 the call subject. Unary and server-streaming calls use no slots.
 
 An interceptor can reject a call from the request headers before the
-responder subscribes. Reading input starts the handshake, as does forwarding
-the request to the handler. A successful response supplied directly by an
-interceptor also requires the handshake.
+responder subscribes to the per-call subject. Reading input starts the
+handshake, as does forwarding the request to the handler. A successful
+response supplied directly by an interceptor also requires the handshake.
+
+Each registration listens on `{methodSubject}._rpc.cancel` for each
+multi-input method until the service stops. This lets a client cancel
+while an interceptor is waiting for authorization. A matching cancel
+aborts the request signal and releases the slot immediately. Pass
+`request.signal` to work started by an interceptor so it can stop too.
 
 ## Service errors
 

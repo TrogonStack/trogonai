@@ -462,6 +462,122 @@ test('an authorization failure rejects an open before binding a call subject', {
   );
 });
 
+for (const read of [false, true]) {
+  test(
+    `cancel ${read ? 'after' : 'before'} an interceptor reads input frees its stream slot`,
+    { timeout: 5000 },
+    async (t) => {
+      const entered = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const exited = Promise.withResolvers();
+      t.after(() => resume.resolve());
+      let handled = false;
+      const { connection } = await serve(
+        t,
+        {
+          async say() {
+            handled = true;
+            return { value: 'late' };
+          },
+          async *watch() {},
+        },
+        {
+          maxConcurrentStreams: 1,
+          interceptors: [
+            (next) => async (req) => {
+              if (req.method.name !== 'Say') return next(req);
+              if (read) await req.message[Symbol.asyncIterator]().next();
+              entered.resolve(req.signal);
+              await resume.promise;
+              try {
+                return await next(req);
+              } finally {
+                exited.resolve();
+              }
+            },
+          ],
+        },
+      );
+      const client = createClient(descriptor, createNatsTransport({ connection, timeoutMs: 30_000 }));
+      const abort = new AbortController();
+      const first = client.say(createAsyncIterable([{ value: 'first' }]), { signal: abort.signal });
+      const signal = await entered.promise;
+      abort.abort();
+      await assert.rejects(first, { code: Code.Canceled });
+      await connection.flush();
+      assert.deepEqual(await Array.fromAsync(client.watch(createAsyncIterable([]))), []);
+      assert.equal(signal.reason?.code, Code.Canceled);
+      resume.resolve();
+      await exited.promise;
+      assert.equal(handled, false);
+    },
+  );
+}
+
+test(
+  'a pending open accepts only a matching cancel and closes a late interceptor reply',
+  { timeout: 5000 },
+  async (t) => {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    const closed = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    async function* lateReply() {
+      try {
+        yield create(StringValueSchema, { value: 'late' });
+      } finally {
+        closed.resolve();
+      }
+    }
+    const connection = await startNats(t);
+    const subscribe = t.mock.method(connection, 'subscribe');
+    const { service } = await serve(
+      t,
+      {},
+      {
+        connection,
+        interceptors: [
+          () => async (req) => {
+            entered.resolve(req.signal);
+            await resume.promise;
+            return { ...req, message: lateReply(), trailer: new Headers() };
+          },
+        ],
+      },
+    );
+    const id = crypto.randomUUID();
+    const token = crypto.randomUUID();
+    function frame(verb, value = token) {
+      const h = headers();
+      h.set('Nats-Rpc-Stream', verb);
+      h.set('Nats-Rpc-Call', id);
+      h.set('Nats-Rpc-Token', value);
+      return h;
+    }
+    const open = frame('open');
+    open.set('Nats-Rpc-Window', '1');
+    const reply = connection.request('echo.say', undefined, { headers: open, timeout: 3000 });
+    const signal = await entered.promise;
+    const subject = 'echo.say._rpc.cancel';
+    const repeated = frame('cancel');
+    repeated.append('Nats-Rpc-Token', token);
+    connection.publish(subject, undefined, { headers: repeated });
+    connection.publish(subject, undefined, { headers: frame('cancel', crypto.randomUUID()) });
+    connection.publish(subject, Uint8Array.of(1), { headers: frame('cancel') });
+    connection.publish('example.echo.v1.Watch._rpc.cancel', undefined, { headers: frame('cancel') });
+    await connection.flush();
+    assert.equal(signal.aborted, false);
+    connection.publish(subject, undefined, { headers: frame('cancel') });
+    assert.equal((await reply).headers.get('Nats-Service-Error-Code'), String(Code.Canceled));
+    resume.resolve();
+    await closed.promise;
+    await service.stop();
+    const listeners = subscribe.mock.calls.filter((call) => call.arguments[0].endsWith('._rpc.cancel'));
+    assert.equal(listeners.length, 2);
+    assert.ok(listeners.every((call) => !call.arguments[1].queue && call.result.isClosed()));
+  },
+);
+
 test('an interceptor can read input before delegating and can return its own reply', { timeout: 5000 }, async (t) => {
   const { connection } = await serve(
     t,
