@@ -36,6 +36,8 @@ fn read() -> ReadChannelRequest {
 
 fn list() -> ListChannelsRequest {
     ListChannelsRequest {
+        page_size: None,
+        after_channel_id: None,
         project_id: setup::project().into(),
         team_id: setup::team().into(),
     }
@@ -388,6 +390,95 @@ async fn signed_person_and_managed_agent_list_authorized_channel_summaries() -> 
     );
     setup.remove_remy().await?;
     assert!(agent.list_channels(&list()).await.is_err_and(denied));
+    channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn channel_pages_cross_the_legacy_limit_and_recheck_both_callers() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let app = operator.router(&setup, &host);
+    for n in (0..129).rev() {
+        let create = CreateChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: Some(format!("room-{n:03}")),
+        };
+        invoke(&app, &operator, "CreateChannel", &create, StatusCode::OK).await?;
+    }
+    invoke(&app, &operator, "ListChannels", &list(), StatusCode::TOO_MANY_REQUESTS).await?;
+    for (size, after) in [
+        (None, Some("room-000")),
+        (Some(0), None),
+        (Some(129), None),
+        (Some(1), Some(" ")),
+    ] {
+        let invalid = ListChannelsRequest {
+            page_size: size,
+            after_channel_id: after.map(str::to_owned),
+            ..list()
+        };
+        invoke(&app, &operator, "ListChannels", &invalid, StatusCode::BAD_REQUEST).await?;
+    }
+    let start = ListChannelsRequest {
+        page_size: Some(128),
+        ..list()
+    };
+    let first = ListChannelsResponse::decode_from_slice(
+        &invoke(&app, &operator, "ListChannels", &start, StatusCode::OK).await?,
+    )?;
+    assert_eq!(first.channels.len(), 128);
+    for (n, row) in first.channels.iter().enumerate() {
+        assert_eq!(row.channel_id, Some(format!("room-{n:03}")));
+    }
+    assert_eq!(first.next_after_channel_id.as_deref(), Some("room-127"));
+    let next = ListChannelsRequest {
+        after_channel_id: first.next_after_channel_id,
+        ..start
+    };
+    let last = ListChannelsResponse::decode_from_slice(
+        &invoke(&app, &operator, "ListChannels", &next, StatusCode::OK).await?,
+    )?;
+    assert_eq!(last.channels.len(), 1);
+    assert_eq!(last.channels[0].channel_id.as_deref(), Some("room-128"));
+    assert_eq!(last.next_after_channel_id, None);
+    broker.rpc("remy").await?.enroll(&enrollment("remy", "one")).await?;
+    let agent = broker.channels("remy").await?;
+    assert_eq!(agent.list_channels(&next).await?, last);
+    if let Some(mut cli) = broker.channel_process("remy")? {
+        cli.args(["list", "--page-size", "1", "--after-channel-id", "room-126"]);
+        let output = run_command(cli, None).await?;
+        assert!(output.status.success());
+        #[derive(serde::Deserialize)]
+        struct DirectoryPage {
+            next_after_channel_id: String,
+            channels: Vec<DirectoryRow>,
+        }
+        #[derive(serde::Deserialize)]
+        struct DirectoryRow {
+            channel_id: String,
+        }
+        let page: DirectoryPage = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(page.next_after_channel_id, "room-127");
+        assert_eq!(page.channels.len(), 1);
+        assert_eq!(page.channels[0].channel_id, "room-127");
+    }
+    setup.roles.delete(&operator.key).await?;
+    invoke(&app, &operator, "ListChannels", &next, StatusCode::FORBIDDEN).await?;
+    setup.remove_remy().await?;
+    assert!(agent.list_channels(&next).await.is_err_and(denied));
     channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())

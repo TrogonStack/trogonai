@@ -38,11 +38,17 @@ pub(crate) fn channel_summaries(response: ListChannelsResponse) -> Result<Value,
         return Err(PeerMcpError::InvalidMetadata);
     }
     let mut channels = Vec::with_capacity(response.channels.len());
+    let mut last_channel_id = None;
     for channel in response.channels {
         let channel_id = OpaqueId::new(channel.channel_id.ok_or(PeerMcpError::InvalidMetadata)?)
-            .map_err(|_| PeerMcpError::InvalidMetadata)?;
+            .map_err(|_| PeerMcpError::InvalidMetadata)?
+            .into_string();
+        if last_channel_id.as_ref().is_some_and(|previous| previous >= &channel_id) {
+            return Err(PeerMcpError::InvalidMetadata);
+        }
+        last_channel_id = Some(channel_id.clone());
         channels.push(Value::Object(Map::from_iter([
-            ("channel_id".into(), channel_id.into_string().into()),
+            ("channel_id".into(), channel_id.into()),
             (
                 "revision".into(),
                 channel
@@ -61,10 +67,17 @@ pub(crate) fn channel_summaries(response: ListChannelsResponse) -> Result<Value,
             ),
         ])));
     }
-    Ok(Value::Object(Map::from_iter([(
-        "channels".into(),
-        Value::Array(channels),
-    )])))
+    let mut page = Map::from_iter([("channels".into(), Value::Array(channels))]);
+    if let Some(next) = response.next_after_channel_id {
+        let next = OpaqueId::new(next)
+            .map_err(|_| PeerMcpError::InvalidMetadata)?
+            .into_string();
+        if last_channel_id.as_deref() != Some(next.as_str()) {
+            return Err(PeerMcpError::InvalidMetadata);
+        }
+        page.insert("next_after_channel_id".into(), next.into());
+    }
+    Ok(Value::Object(page))
 }
 
 pub(crate) fn revision_page(revision: Option<u64>) -> Value {
@@ -120,7 +133,7 @@ pub(crate) fn offers_page(response: ListEligibleWorkResponse) -> Result<Value, P
         last_task_id = Some(task_id.clone());
         let role_id = OpaqueId::new(offer.role_id.ok_or(PeerMcpError::InvalidMetadata)?)
             .map_err(|_| PeerMcpError::InvalidMetadata)?;
-        offers.push(Value::Object(Map::from_iter([
+        let mut row = Map::from_iter([
             ("task_id".into(), task_id.into()),
             (
                 "revision".into(),
@@ -139,7 +152,11 @@ pub(crate) fn offers_page(response: ListEligibleWorkResponse) -> Result<Value, P
                     .ok_or(PeerMcpError::InvalidMetadata)?
                     .into(),
             ),
-        ])));
+        ]);
+        if offer.private_only == Some(true) {
+            row.insert("private_only".into(), true.into());
+        }
+        offers.push(Value::Object(row));
     }
     let mut page = Map::from_iter([("offers".into(), Value::Array(offers))]);
     if let Some(next) = response.next_after_task_id {

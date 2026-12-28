@@ -11,3 +11,8 @@ pub(super) const MAX_LEASE_MS: u64 = 60 * 60 * 1000;
 pub(super) const ELIGIBLE_PAGE_LIMIT: usize = 128;
 // Never interpret an incomplete reservation scan as spare capacity.
 pub(super) const RESERVATION_SCAN_LIMIT: usize = 4_096;
+
+/// Legacy ListChannels and explicit page_size both cap returned summaries here.
+pub(super) const CHANNEL_PAGE_LIMIT: usize = 128;
+/// Keyset discovery scans this many sorted channel IDs before slicing a page.
+pub(super) const CHANNEL_SCAN_LIMIT: usize = 4_096;

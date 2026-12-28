@@ -94,7 +94,11 @@ it('sends only the selected IDs over session-bound Connect and preserves the exa
   const channelInit = request.mock.calls.find(([path]) => path === channelRoute)?.[1];
   expect(new Headers(channelInit?.headers).get('trogonai-session')).toBe('current');
   expect(fromBinary(teamChannel.ListChannelsRequestSchema, channelInit?.body as Uint8Array)).toEqual(
-    create(teamChannel.ListChannelsRequestSchema, { projectId: { value: projectId }, teamId: { value: teamId } }),
+    create(teamChannel.ListChannelsRequestSchema, {
+      projectId: { value: projectId },
+      teamId: { value: teamId },
+      pageSize: 128,
+    }),
   );
   expect(upstream).toHaveBeenCalledExactlyOnceWith(
     route,

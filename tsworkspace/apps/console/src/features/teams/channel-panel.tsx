@@ -17,6 +17,7 @@ import {
   textByteLength,
   type ChannelClient,
   type ChannelSnapshot,
+  type ChannelSummary,
 } from './channel-client';
 
 /** Domain `ChannelState::validate_references` mention cardinality. */
@@ -376,24 +377,7 @@ function ChannelView({
           ) : listLoading && !channels ? (
             <p role="status">Loading channels…</p>
           ) : channels?.length ? (
-            <ul className="divide-y rounded-md border" aria-label="Discovered channels">
-              {channels.map((item) => (
-                <li key={item.channelId} className="flex flex-wrap items-center gap-2 px-3 py-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={channelId === item.channelId ? 'default' : 'outline'}
-                    disabled={busy}
-                    onClick={() => selectChannel(item.channelId)}
-                  >
-                    <bdi className="font-mono wrap-anywhere">{item.channelId}</bdi>
-                  </Button>
-                  <Badge variant="secondary">rev {item.revision.toString()}</Badge>
-                  {item.joined && <Badge variant="secondary">Joined</Badge>}
-                  {item.archived && <Badge variant="secondary">Archived</Badge>}
-                </li>
-              ))}
-            </ul>
+            <ChannelDirectory channels={channels} channelId={channelId} busy={busy} selectChannel={selectChannel} />
           ) : (
             <p className="text-muted-foreground text-sm">No channels discovered for this team yet.</p>
           )}
@@ -662,5 +646,93 @@ function ChannelView({
         </div>
       </div>
     </Card>
+  );
+}
+
+function ChannelDirectory({
+  channels,
+  channelId,
+  busy,
+  selectChannel,
+}: {
+  channels: ChannelSummary[];
+  channelId: string;
+  busy: boolean;
+  selectChannel: (id: string) => void;
+}) {
+  const pageSize = 12;
+  const [filter, setFilter] = useState('');
+  const [page, setPage] = useState(0);
+  const search = filter.trim().toLowerCase();
+  const matches = search ? channels.filter((row) => row.channelId.toLowerCase().includes(search)) : channels;
+  const current = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
+  const start = current * pageSize;
+  return (
+    <>
+      {(channels.length > pageSize || filter) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            className="w-full sm:max-w-xs"
+            aria-label="Filter channels"
+            placeholder="Filter channels"
+            value={filter}
+            onChange={(event) => {
+              setFilter(event.target.value);
+              setPage(0);
+            }}
+          />
+          {matches.length > 0 && (
+            <span className="text-muted-foreground text-sm">
+              {start + 1} to {Math.min(start + pageSize, matches.length)} of {matches.length}
+            </span>
+          )}
+          {matches.length > pageSize && (
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!current}
+                onClick={() => setPage(current - 1)}
+              >
+                Previous channels
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={start + pageSize >= matches.length}
+                onClick={() => setPage(current + 1)}
+              >
+                Next channels
+              </Button>
+            </>
+          )}
+        </div>
+      )}
+      {matches.length ? (
+        <ul className="divide-y rounded-md border" aria-label="Discovered channels">
+          {matches.slice(start, start + pageSize).map((item) => (
+            <li key={item.channelId} className="flex flex-wrap items-center gap-2 px-3 py-2">
+              <Button
+                type="button"
+                size="sm"
+                variant={channelId === item.channelId ? 'default' : 'outline'}
+                disabled={busy}
+                onClick={() => selectChannel(item.channelId)}
+              >
+                <bdi className="font-mono wrap-anywhere">{item.channelId}</bdi>
+              </Button>
+              <Badge variant="secondary">rev {item.revision.toString()}</Badge>
+              {item.joined && <Badge variant="secondary">Joined</Badge>}
+              {item.archived && <Badge variant="secondary">Archived</Badge>}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-muted-foreground text-sm">No matching channels.</p>
+      )}
+    </>
   );
 }

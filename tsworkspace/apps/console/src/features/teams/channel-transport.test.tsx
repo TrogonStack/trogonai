@@ -36,6 +36,7 @@ function listed(
   channels: Array<{ channelId: string; revision: bigint; joined?: boolean; archived?: boolean }> = [
     { channelId: 'reviews', revision: 3n, joined: true },
   ],
+  nextAfterChannelId = '',
 ) {
   return response(
     toBinary(
@@ -49,9 +50,18 @@ function listed(
             archived: channel.archived ?? false,
           }),
         ),
+        ...(nextAfterChannelId ? { nextAfterChannelId } : {}),
       }),
     ),
   );
+}
+
+function listRequest(afterChannelId = '') {
+  return create(wire.ListChannelsRequestSchema, {
+    ...teamScope,
+    pageSize: 128,
+    ...(afterChannelId ? { afterChannelId } : {}),
+  });
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -96,7 +106,7 @@ it('lists, reads and posts over session-bound Connect and drops stale content on
     expect(headers.has('authorization')).toBe(false);
   }
   expect(fromBinary(wire.ListChannelsRequestSchema, request.mock.calls[0][1]!.body as Uint8Array)).toEqual(
-    create(wire.ListChannelsRequestSchema, teamScope),
+    listRequest(),
   );
   expect(fromBinary(wire.ReadChannelRequestSchema, request.mock.calls[1][1]!.body as Uint8Array)).toEqual(
     create(wire.ReadChannelRequestSchema, scope),
@@ -163,4 +173,119 @@ it.each([' ops', 'ops\nname', 'é'.repeat(65)])('rejects invalid channel IDs in 
   await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).rejects.toMatchObject({
     code: Code.DataLoss,
   });
+});
+
+it('pages channel discovery until the exclusive cursor ends', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(listed([{ channelId: 'alpha', revision: 1n }], 'alpha'))
+    .mockResolvedValueOnce(
+      listed([
+        { channelId: 'beta', revision: 2n },
+        { channelId: 'gamma', revision: 3n },
+      ]),
+    );
+  vi.stubGlobal('fetch', request);
+  await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).resolves.toEqual([
+    { channelId: 'alpha', revision: 1n, joined: false, archived: false },
+    { channelId: 'beta', revision: 2n, joined: false, archived: false },
+    { channelId: 'gamma', revision: 3n, joined: false, archived: false },
+  ]);
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(fromBinary(wire.ListChannelsRequestSchema, request.mock.calls[0][1]!.body as Uint8Array)).toEqual(
+    listRequest(),
+  );
+  expect(fromBinary(wire.ListChannelsRequestSchema, request.mock.calls[1][1]!.body as Uint8Array)).toEqual(
+    listRequest('alpha'),
+  );
+});
+
+it('rejects duplicate, non-advancing or malformed channel page boundaries without partial results', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(listed([], 'alpha'))
+    .mockResolvedValueOnce(listed([{ channelId: 'alpha', revision: 1n }], 'beta'))
+    .mockResolvedValueOnce(
+      listed([
+        { channelId: 'b', revision: 1n },
+        { channelId: 'a', revision: 2n },
+      ]),
+    )
+    .mockResolvedValueOnce(listed([{ channelId: 'alpha', revision: 1n }], 'alpha'))
+    .mockResolvedValueOnce(listed([{ channelId: 'alpha', revision: 2n }]))
+    .mockResolvedValueOnce(listed([{ channelId: 'beta', revision: 1n }], 'beta'))
+    .mockResolvedValueOnce(listed([{ channelId: 'alpha', revision: 2n }]));
+  vi.stubGlobal('fetch', request);
+  const client = channelClient('verified');
+  for (let index = 0; index < 5; index++) {
+    await expect(client.listChannels({ project: 'shop', teamId: 'checkout' })).rejects.toMatchObject({
+      code: Code.DataLoss,
+    });
+  }
+  expect(request).toHaveBeenCalledTimes(7);
+});
+
+it('rejects discovery that does not finish within the page budget', async () => {
+  const request = vi.fn<typeof fetch>();
+  for (let index = 0; index < 32; index++) {
+    const id = `c${index.toString().padStart(3, '0')}`;
+    request.mockResolvedValueOnce(listed([{ channelId: id, revision: 1n }], id));
+  }
+  vi.stubGlobal('fetch', request);
+  await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).rejects.toMatchObject({
+    code: Code.DataLoss,
+  });
+  expect(request).toHaveBeenCalledTimes(32);
+});
+
+it('aborts or fails channel discovery without returning earlier pages', async () => {
+  const abort = new AbortController();
+  abort.abort();
+  await expect(
+    channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout', signal: abort.signal }),
+  ).rejects.toMatchObject({ code: Code.Canceled });
+
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(listed([{ channelId: 'alpha', revision: 1n }], 'alpha'))
+    .mockRejectedValueOnce(new TypeError('offline'));
+  vi.stubGlobal('fetch', request);
+  await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).rejects.toMatchObject({
+    code: Code.Unknown,
+    rawMessage: 'offline',
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('uses the host UTF-8 order across the supplementary character boundary', async () => {
+  const rows = [
+    { channelId: '\uE000', revision: 1n },
+    { channelId: '\u{10000}', revision: 2n },
+  ];
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(listed(rows)));
+  await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).resolves.toMatchObject(
+    rows,
+  );
+});
+
+it('collects 4096 summaries in 32 requests and does not return a partial directory after revocation', async () => {
+  const request = vi.fn<typeof fetch>();
+  for (let page = 0; page < 32; page++) {
+    const rows = Array.from({ length: 128 }, (_, offset) => ({
+      channelId: 'room-' + String(page * 128 + offset).padStart(4, '0'),
+      revision: 1n,
+    }));
+    request.mockResolvedValueOnce(listed(rows, page === 31 ? undefined : rows.at(-1)?.channelId));
+  }
+  vi.stubGlobal('fetch', request);
+  const client = channelClient('verified');
+  const input = { project: 'shop', teamId: 'checkout' };
+  const directory = await client.listChannels(input);
+  expect(directory).toHaveLength(4096);
+  expect(directory.at(-1)?.channelId).toBe('room-4095');
+  expect(request).toHaveBeenCalledTimes(32);
+  request
+    .mockResolvedValueOnce(listed([{ channelId: 'room-0000', revision: 1n }], 'room-0000'))
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  await expect(client.listChannels(input)).rejects.toMatchObject({ code: Code.PermissionDenied });
 });

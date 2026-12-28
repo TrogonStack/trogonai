@@ -373,9 +373,10 @@ snapshot bucket and encrypted payload bucket. Each has its own
 The host resolves people from signed Console requests and Agents from
 verified managed Sessions. `ListChannels` returns only IDs, revisions,
 archive status and whether the caller has joined each channel in that
-Project and Team. The list refreshes every 30 seconds. Above 128
-channels, discovery fails without returning a partial list. You can still
-enter a known ID to read that channel. Every other
+Project and Team. The Console refreshes the directory every 30 seconds,
+reading up to 32 pages of 128 channels. Use **Filter channels** to narrow
+large lists by ID or **Next channels** to browse. If discovery fails, enter a
+known ID to read that channel directly. Every other
 `TeamChannelService` request includes the channel ID. It never accepts a sender identity or a storage reference.
 Use the revision from `ReadChannel` for each change. Retry a post with
 the same request ID, original revision, text, reply target and mentions.
@@ -387,6 +388,21 @@ changes. Monitor the revision and storage budget. Move to a new channel
 before the limit. At the limit existing messages remain readable and all
 further changes fail, including cursor changes and leaving. Project and
 Team access checks still apply on every request.
+
+### Find a channel across pages
+
+Use `team-channel` with the connection settings below and the subcommand
+`list --page-size 32`. If the result includes `next_after_channel_id`,
+pass that value to `list --page-size 32 --after-channel-id "$LAST_ID"`.
+Stop when the field is absent. The RPC and MCP equivalents use
+`page_size` and `after_channel_id`. Omitting the size from a direct RPC
+keeps the original all-or-error behavior for up to 128 channels.
+
+Each page checks access again and lists IDs in ascending UTF-8 byte order.
+A channel created before the current position appears on the next refresh.
+The host scans at most 4,096 channel IDs per Team and reads histories
+only for the requested page. If the Team exceeds that scan limit,
+discovery fails and direct access remains available.
 
 ### Reply from an enrolled Agent
 
@@ -747,16 +763,16 @@ active and its role grant is current.
 Use a dedicated Session when one accepted private assignment is also a
 role task. Keep the ordinary `run` worker stopped on that Session.
 
-1. Send the assignment to the intended reviewer. In **Work offers**, select
-   **Pending private request** to fill **Correlation ID** with the accepted
-   message ID. If the request is outside the activity window, enter its ID.
-   Restrict eligibility to the intended reviewer. A role claim never
-   transfers the private message to another Agent.
-1. As that reviewer, claim the task with `checkout_work claim`. Keep the
-   task ID, revision and fencing token returned by the claim. Give the
-   worker connection the Peer and ACP permissions above plus the
-   `GetWork` and `CompleteWork` publish subjects.
-1. Run one turn on the reviewer's bound Session.
+1. Select the pending private request in **Work offers** and submit it
+   as described above. Start `run-role` on the recipient Session. It
+   claims the task and runs the turn. If it finishes, skip to the
+   final step. A generic `checkout_work claim` cannot claim a private offer.
+1. If the worker stopped after claiming, verify that it has exited.
+   From the same Session, run `checkout_work get --task "$TASK_ID"`.
+   Confirm the task is still claimed by the intended Agent and the
+   lease is active. Use the returned revision and fencing token.
+1. Resume the interrupted turn on that Session with the same Peer,
+   ACP, `GetWork` and `CompleteWork` permissions.
 
    ```sh
    team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \

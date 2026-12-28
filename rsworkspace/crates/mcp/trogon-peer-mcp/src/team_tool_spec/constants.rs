@@ -2,8 +2,21 @@ use crate::model_tool_spec::{FieldKind, FieldSpec, ModelToolSpec};
 
 pub(crate) const CHANNEL_LIST: ModelToolSpec = ModelToolSpec {
     name: "team_channel_list",
-    fields: &[],
-    example: "{}",
+    fields: &[
+        FieldSpec {
+            name: "page_size",
+            required: false,
+            kind: FieldKind::Count,
+            aliases: &["limit"],
+        },
+        FieldSpec {
+            name: "after_channel_id",
+            required: false,
+            kind: FieldKind::Text,
+            aliases: &["after", "cursor"],
+        },
+    ],
+    example: r#"{"page_size":32}"#,
 };
 
 pub(crate) const CHANNEL_READ: ModelToolSpec = ModelToolSpec {

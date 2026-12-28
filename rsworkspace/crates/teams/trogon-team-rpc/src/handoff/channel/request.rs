@@ -16,8 +16,16 @@ pub(super) enum Action {
 }
 
 pub(super) enum Request {
-    List { project: String, team: String },
-    Named { stream: ChannelStreamId, action: Action },
+    List {
+        project: String,
+        team: String,
+        page_size: Option<u32>,
+        after_channel_id: Option<String>,
+    },
+    Named {
+        stream: ChannelStreamId,
+        action: Action,
+    },
 }
 
 fn revision(value: Option<u64>) -> Result<NonZeroU64, Error> {
@@ -58,7 +66,7 @@ impl Request {
 
     pub(super) fn team_id(&self) -> &str {
         match self {
-            Self::List { team, .. } => team,
+            Self::List { team, .. } => team.as_str(),
             Self::Named { stream, .. } => &stream.scope().team_id,
         }
     }
@@ -147,6 +155,8 @@ impl Request {
                 Self::List {
                     project: project.value.clone(),
                     team: team_id.to_owned(),
+                    page_size: r.page_size,
+                    after_channel_id: r.after_channel_id,
                 }
             }
             _ => return Err(Error::NotFound),

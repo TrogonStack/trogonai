@@ -120,11 +120,14 @@ When enabled, channel tools are `team_channel_list`, `team_channel_read`,
 They reuse authenticated `ChannelRpcClient`, `WorkRpcClient` and `JobRpcClient` with the connector's
 requester identity. Tool arguments never accept caller, actor, project, team,
 tenant or connection overrides. Both lists return summaries without message content.
-Call `team_channel_list` without arguments. For `team_work_list`, use `{}`
-for up to 128 offers or request a page with `{"page_size":32}`. If the
-response includes `next_after_task_id`, pass its value as `after_task_id`
-alongside `page_size` to continue. Each page rechecks eligibility. Reading a channel does not advance
-the cursor. These tools cannot start a turn or perform administration.
+For `team_channel_list` and `team_work_list`, use `{}` for the legacy full list of
+at most 128 entries, or request a page with `{"page_size":32}`. If the response
+includes `next_after_channel_id` or `next_after_task_id`, pass its value as
+`after_channel_id` or `after_task_id` alongside `page_size` to continue. Each page
+rechecks access or eligibility. Reading a channel does not advance the cursor.
+A work row with `private_only: true` requires the recipient Session's
+`team-peer run-role` worker. The generic `team_work_claim` cannot take it.
+These tools cannot start a turn or perform administration.
 
 `NATS_URL`, `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`,
 `NATS_JWT`, `NATS_SEED`, `NATS_CA`, `NATS_CERT`, `NATS_KEY` and

@@ -11,8 +11,10 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
         "team_channel_list" => Some(tool::<ChannelListInput>(
             "team_channel_list",
             "List authorized Team channel summaries for the configured Project and Team. Returns channel_id, \
-             revision, joined and archived only; never message content. Call with no arguments. Does not start a \
-             turn or perform administration.",
+             revision, joined and archived. Excludes message content. next_after_channel_id appears only when \
+             another page exists. Omit page_size for the legacy full list. Pass page_size (1..=128) to page. \
+             after_channel_id is an exclusive cursor from a prior next_after_channel_id and requires page_size. \
+             Does not start a turn or perform administration.",
         )),
         "team_channel_read" => Some(tool::<ChannelReadInput>(
             "team_channel_read",
@@ -43,10 +45,11 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
         "team_work_list" => Some(tool::<WorkListInput>(
             "team_work_list",
             "List eligible Team work offers for this authenticated Agent in the configured Project and Team. Returns \
-             task_id, revision, role_id and offer_budget only; next_after_task_id appears only when another page \
-             exists. Omit page_size for the legacy full list. Pass page_size (1..=128) to page; after_task_id is an \
-             exclusive cursor from a prior next_after_task_id and requires page_size. Does not claim work or start a \
-             turn.",
+             task_id, revision, role_id and offer_budget. The field private_only is true only on Session-bound private offers. \
+             Those require the dedicated team-peer run-role worker. The generic team_work_claim cannot claim them. \
+             next_after_task_id appears only when another page exists. Omit page_size for the legacy full list. Pass \
+             page_size (1..=128) to page. The field after_task_id is an exclusive cursor from a prior next_after_task_id and \
+             requires page_size. Does not claim work or start a turn.",
         )),
         "team_work_get" => Some(tool::<WorkGetInput>(
             "team_work_get",
@@ -55,8 +58,9 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
         )),
         "team_work_claim" => Some(tool::<WorkClaimInput>(
             "team_work_claim",
-            "Claim offered Team role work for this authenticated Agent. Use the revision from team_work_get. \
-             Project and Team come from connector configuration. Never pass caller or actor identities.",
+            "Claim offered Team role work for this authenticated Agent. Use the revision from team_work_get. Cannot \
+             claim private_only offers. Those require the dedicated team-peer run-role worker. Project and Team come \
+             from connector configuration. Never pass caller or actor identities.",
         )),
         "team_work_renew" => Some(tool::<WorkRenewInput>(
             "team_work_renew",

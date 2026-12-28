@@ -3079,12 +3079,34 @@ pub struct ListChannelsRequest {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Request 1 to 128 summaries. Omitting this retains the original complete
+    /// list contract, which fails when more than 128 channels exist.
+    ///
+    /// Field 3: `page_size`
+    #[serde(
+        rename = "pageSize",
+        alias = "page_size",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub page_size: ::core::option::Option<u32>,
+    /// Exclusive channel ID in ascending UTF-8 byte order. Requires page_size.
+    ///
+    /// Field 4: `after_channel_id`
+    #[serde(
+        rename = "afterChannelId",
+        alias = "after_channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub after_channel_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ListChannelsRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("ListChannelsRequest")
             .field("project_id", &self.project_id)
             .field("team_id", &self.team_id)
+            .field("page_size", &self.page_size)
+            .field("after_channel_id", &self.after_channel_id)
             .finish()
     }
 }
@@ -3094,6 +3116,25 @@ impl ListChannelsRequest {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ListChannelsRequest";
+}
+impl ListChannelsRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::page_size`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_page_size(mut self, value: u32) -> Self {
+        self.page_size = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::after_channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_after_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.after_channel_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ListChannelsRequest);
 impl ::buffa::MessageName for ListChannelsRequest {
@@ -3131,6 +3172,12 @@ impl ::buffa::Message for ListChannelsRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(v) = self.page_size {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.after_channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3155,6 +3202,12 @@ impl ::buffa::Message for ListChannelsRequest {
                 buf,
             );
             self.team_id.write_to(__cache, buf);
+        }
+        if let Some(v) = self.page_size {
+            ::buffa::types::put_uint32_field(3u32, v, buf);
+        }
+        if let Some(ref v) = self.after_channel_id {
+            ::buffa::types::put_string_field(4u32, v, buf);
         }
     }
     fn merge_field(
@@ -3190,6 +3243,27 @@ impl ::buffa::Message for ListChannelsRequest {
                     ctx,
                 )?;
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.page_size = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .after_channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3199,6 +3273,8 @@ impl ::buffa::Message for ListChannelsRequest {
     fn clear(&mut self) {
         self.project_id = ::buffa::MessageField::none();
         self.team_id = ::buffa::MessageField::none();
+        self.page_size = ::core::option::Option::None;
+        self.after_channel_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ListChannelsRequest {
@@ -3447,10 +3523,22 @@ pub struct ListChannelsResponse {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub channels: ::buffa::alloc::vec::Vec<ChannelSummary>,
+    /// Last emitted ID when another page exists. Each request checks access again.
+    ///
+    /// Field 2: `next_after_channel_id`
+    #[serde(
+        rename = "nextAfterChannelId",
+        alias = "next_after_channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub next_after_channel_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ListChannelsResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("ListChannelsResponse").field("channels", &self.channels).finish()
+        f.debug_struct("ListChannelsResponse")
+            .field("channels", &self.channels)
+            .field("next_after_channel_id", &self.next_after_channel_id)
+            .finish()
     }
 }
 impl ListChannelsResponse {
@@ -3459,6 +3547,18 @@ impl ListChannelsResponse {
     ///
     /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
     pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ListChannelsResponse";
+}
+impl ListChannelsResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::next_after_channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_next_after_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.next_after_channel_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ListChannelsResponse);
 impl ::buffa::MessageName for ListChannelsResponse {
@@ -3488,6 +3588,9 @@ impl ::buffa::Message for ListChannelsResponse {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.next_after_channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3504,6 +3607,9 @@ impl ::buffa::Message for ListChannelsResponse {
                 buf,
             );
             v.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.next_after_channel_id {
+            ::buffa::types::put_string_field(2u32, v, buf);
         }
     }
     fn merge_field(
@@ -3529,6 +3635,18 @@ impl ::buffa::Message for ListChannelsResponse {
                 ::buffa::Message::merge_length_delimited(&mut elem, buf, ctx)?;
                 self.channels.push(elem);
             }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .next_after_channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3537,6 +3655,7 @@ impl ::buffa::Message for ListChannelsResponse {
     }
     fn clear(&mut self) {
         self.channels.clear();
+        self.next_after_channel_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ListChannelsResponse {

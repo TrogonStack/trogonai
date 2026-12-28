@@ -594,3 +594,25 @@ it('keeps a named channel readable if only discovery is unavailable', async () =
   expect(screen.queryByText('No channels discovered for this team yet.')).toBeNull();
   expect(screen.getByText('Ship the patch')).toBeVisible();
 });
+
+it('browses and filters a large directory without opening a channel until selection', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () =>
+      Array.from({ length: 129 }, (_, i) => summary({ channelId: 'room-' + String(i).padStart(3, '0') })),
+    ),
+  });
+  render(page({ client }));
+  const list = await screen.findByRole('list', { name: 'Discovered channels' });
+  expect(within(list).getAllByRole('button')).toHaveLength(12);
+  fireEvent.click(screen.getByRole('button', { name: 'Next channels' }));
+  expect(within(list).getByRole('button', { name: 'room-012' })).toBeVisible();
+  const filter = screen.getByRole('searchbox', { name: 'Filter channels' });
+  fireEvent.change(filter, { target: { value: 'missing' } });
+  expect(screen.getByText('No matching channels.')).toBeVisible();
+  fireEvent.change(filter, { target: { value: 'ROOM-128' } });
+  expect(client.readChannel).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'room-128' }));
+  await waitFor(() =>
+    expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'room-128' })),
+  );
+});
