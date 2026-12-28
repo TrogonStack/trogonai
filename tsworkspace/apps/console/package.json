@@ -5,15 +5,16 @@
   "scripts": {
     "dev": "vite dev --port 3000",
     "generate-routes": "tsr generate",
-    "build": "vite build",
+    "build": "vite build && pnpm build:board-nats",
+    "build:board-nats": "vite build --config vite.board-nats.config.ts",
     "preview": "vite preview",
     "serve:relay": "sh src/server/start-provider-relay.sh",
-    "serve:oauth": "vite build && node src/server/start-provider-console.ts --mkcert",
+    "serve:oauth": "pnpm build && node src/server/start-provider-console.ts --mkcert",
     "serve:oauth:backend": "cd ../../.. && mise run provider-demo:up",
     "serve:oauth:local": "cd ../../.. && mise run provider-demo:up",
     "open:oauth": "sh src/server/open-local-oauth.sh relay",
     "open:oauth:local": "sh src/server/open-local-oauth.sh local",
-    "serve:settings": "vite build && node src/server/start-provider-console.ts",
+    "serve:settings": "pnpm build && node src/server/start-provider-console.ts",
     "test": "vitest run",
     "typecheck": "tsr generate && tsc --noEmit",
     "check:primitives": "sh -c '! grep -q \"@radix-ui/\" ../../pnpm-lock.yaml'",
@@ -23,9 +24,11 @@
     "@base-ui/react": "1.6.0",
     "@bufbuild/protobuf": "2.16.0",
     "@connectrpc/connect": "2.4.1",
+    "@connectrpc/connect-node": "2.4.1",
     "@connectrpc/connect-web": "2.4.1",
     "@fontsource-variable/geist": "5.3.0",
     "@fontsource-variable/geist-mono": "5.3.0",
+    "@nats-io/nats-core": "3.5.0",
     "@nats-io/transport-node": "3.5.0",
     "@opentelemetry/api": "1.10.0",
     "@opentelemetry/exporter-trace-otlp-http": "0.302.0",
@@ -41,6 +44,7 @@
     "@tanstack/react-table": "8.21.3",
     "@tanstack/router-plugin": "1.168.19",
     "@trogonai/proto": "workspace:*",
+    "@trogonstack/connect-nats": "workspace:*",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "lucide-react": "0.545.0",
@@ -73,11 +77,17 @@
     "@types/react": "19.2.17",
     "@types/react-dom": "19.2.3",
     "@vitejs/plugin-react": "6.0.3",
+    "jiti": "2.7.0",
     "jsdom": "28.1.0",
     "shadcn": "4.13.0",
     "typescript": "6.0.3",
     "vite": "8.4.2",
     "vitest": "5.0.0"
+  },
+  "dependenciesMeta": {
+    "@trogonstack/connect-nats": {
+      "injected": true
+    }
   },
   "engines": {
     "node": ">=26.15.1"

@@ -5,6 +5,15 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
     },
+    "@trogonai/console#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**", "server/dist/**"]
+    },
+    "@trogonstack/connect-nats#build": {
+      "dependsOn": ["^build"],
+      "outputs": ["dist/**"],
+      "cache": false
+    },
     "@trogonai/board-hosting#build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"],
