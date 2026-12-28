@@ -3,26 +3,33 @@ mod discover;
 mod watch;
 
 use anyhow::{Result, anyhow, ensure};
+use buffa::Enumeration as _;
 use clap::{ArgGroup, Parser, Subcommand};
 use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
+use tokio::time::{Instant, sleep_until, timeout_at};
 use trogon_peer::{IdempotencyKey, PeerId};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
-    PeerTenant,
+    PeerRpcClientError, PeerTenant,
 };
 use trogon_team_rpc::{
     AcpTurn, ClaimedAssignment, PrivateRole, WorkRpcClient, authenticated_worker, run_attached, run_claimed,
     wait_for_private_role,
 };
-use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, PrivateRoleTarget, SendRequest};
+use trogonai_proto::google::rpc::Code;
+use trogonai_proto::peers::v1alpha1::{
+    AttachmentRef, DetachRequest, EnrollRequest, PrivateRoleTarget, SendRequest, SendResponse,
+};
 use trogonai_proto::teams::{GetWorkRequest, ProjectId, TeamId};
 use uuid::Uuid;
 
-use constants::{MAX_OPAQUE_BYTES, MAX_REQUIRED_CAPABILITIES, MAX_WAIT_SECONDS};
+use constants::{
+    MAX_OPAQUE_BYTES, MAX_REQUIRED_CAPABILITIES, MAX_WAIT_SECONDS, NO_ELIGIBLE_WORKER, SENDER_HEARTBEAT, WORKER_BACKOFF,
+};
 
 /// Connect a managed Agent to its existing ACP Session and process private assignments.
 #[derive(Parser)]
@@ -54,7 +61,7 @@ enum Operation {
     #[command(group(ArgGroup::new("address").required(true).args(["to", "role"])))]
     Send {
         /// Direct peer recipient. Exclusive with `--role`.
-        #[arg(long, conflicts_with_all = ["role", "budget", "require_capability"])]
+        #[arg(long, conflicts_with_all = ["role", "budget", "require_capability", "wait_for_worker_seconds"])]
         to: Option<String>,
         /// Private role target. Exclusive with `--to`; requires `--budget`.
         #[arg(long, requires = "budget", conflicts_with = "to")]
@@ -68,6 +75,14 @@ enum Operation {
         /// Reuse the original key and identical input bytes on retry.
         #[arg(long = "request-id", alias = "key")]
         key: String,
+        /// Retry only an explicit no-eligible-worker fault until a worker appears or this many seconds elapse.
+        #[arg(
+            long = "wait-for-worker-seconds",
+            requires = "role",
+            conflicts_with = "to",
+            value_parser = clap::value_parser!(u64).range(1..=MAX_WAIT_SECONDS)
+        )]
+        wait_for_worker_seconds: Option<u64>,
     },
     /// Deliver assignments and correlated replies to this dedicated ACP Session.
     Run {
@@ -171,6 +186,7 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
         budget,
         require_capability,
         key,
+        wait_for_worker_seconds: _,
     } = operation
     else {
         return Ok(None);
@@ -207,6 +223,80 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
     }
 }
 
+/// True only for the host's explicit empty private-role selection. Auth,
+/// conflicts and transport ambiguity must never match.
+fn is_no_eligible_worker(code: i32, message: &str) -> bool {
+    code == Code::NOT_FOUND.to_i32() && message == NO_ELIGIBLE_WORKER
+}
+
+fn no_eligible_worker(error: &PeerRpcClientError) -> bool {
+    match error {
+        PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault)) => {
+            is_no_eligible_worker(fault.status().code, fault.message())
+        }
+        _ => false,
+    }
+}
+
+fn unconfirmed() -> anyhow::Error {
+    anyhow!("assignment unconfirmed, retry with the same request ID")
+}
+
+/// Reuse the same request bytes and key until acceptance, an absolute deadline,
+/// a lost lease, cancellation, or any non-retryable fault.
+async fn wait_for_role_worker(
+    rpc: &PeerRpcClient,
+    reference: &AttachmentRef,
+    request: &SendRequest,
+    wait: Duration,
+) -> Result<SendResponse> {
+    let deadline = Instant::now() + wait;
+    let mut renew_at = Instant::now() + SENDER_HEARTBEAT;
+    loop {
+        // A timeout during a write is ambiguous. Never retry it automatically.
+        match timeout_at(deadline, rpc.send(request)).await {
+            Ok(Ok(accepted)) => return Ok(accepted),
+            Ok(Err(error)) if no_eligible_worker(&error) => {}
+            _ => return Err(unconfirmed()),
+        }
+        sleep_until(deadline.min(Instant::now() + WORKER_BACKOFF)).await;
+        if Instant::now() >= deadline {
+            return Err(anyhow!(NO_ELIGIBLE_WORKER));
+        }
+        // Heartbeats and sends append to the same Peer. Serialize them.
+        if Instant::now() >= renew_at {
+            timeout_at(deadline, watch::heartbeat(rpc, reference))
+                .await
+                .map_err(|_| anyhow!(NO_ELIGIBLE_WORKER))??;
+            renew_at = Instant::now() + SENDER_HEARTBEAT;
+        }
+    }
+}
+
+async fn send_assignment(
+    rpc: &PeerRpcClient,
+    reference: &AttachmentRef,
+    mut request: SendRequest,
+    wait_for_worker_seconds: Option<u64>,
+) -> Result<()> {
+    request.attachment_ref = reference.clone().into();
+    let accepted = match wait_for_worker_seconds {
+        None => rpc.send(&request).await.map_err(|_| unconfirmed())?,
+        Some(seconds) => wait_for_role_worker(rpc, reference, &request, Duration::from_secs(seconds)).await?,
+    };
+    let id = accepted
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("missing assignment ID"))?;
+    writeln!(
+        std::io::stdout().lock(),
+        "{}",
+        trogon_peer::MessageId::new(id)?.as_str()
+    )?;
+    Ok(())
+}
+
 async fn execute(
     rpc: &PeerRpcClient,
     client: async_nats::Client,
@@ -221,23 +311,12 @@ async fn execute(
             let peer = PeerId::parse(reference.peer_id.as_deref().ok_or_else(|| anyhow!("missing peer ID"))?)?;
             writeln!(std::io::stdout().lock(), "{peer}")?;
         }
-        Operation::Send { .. } => {
-            let mut request = assignment.ok_or_else(|| anyhow!("missing assignment"))?;
-            request.attachment_ref = reference.clone().into();
-            let accepted = rpc
-                .send(&request)
-                .await
-                .map_err(|_| anyhow!("assignment unconfirmed, retry with the same request ID"))?;
-            let id = accepted
-                .message
-                .message_id
-                .as_deref()
-                .ok_or_else(|| anyhow!("missing assignment ID"))?;
-            writeln!(
-                std::io::stdout().lock(),
-                "{}",
-                trogon_peer::MessageId::new(id)?.as_str()
-            )?;
+        Operation::Send {
+            wait_for_worker_seconds,
+            ..
+        } => {
+            let request = assignment.ok_or_else(|| anyhow!("missing assignment"))?;
+            send_assignment(rpc, reference, request, wait_for_worker_seconds).await?;
         }
         Operation::Run { acp_prefix, max_turns } => {
             let mut turn = AcpTurn::connect(client, &acp_prefix, session).await?;
@@ -352,9 +431,13 @@ async fn main() -> Result<()> {
         .attachment_ref
         .as_option()
         .ok_or_else(|| anyhow!("missing attachment"))?;
+    let sending = assignment.is_some();
     let outcome = tokio::select! {
         outcome = execute(&rpc, client.clone(), config, reference, &options.session, options.operation, assignment) => outcome,
-        signal = tokio::signal::ctrl_c() => signal.map_err(Into::into),
+        signal = tokio::signal::ctrl_c() => {
+            signal?;
+            if sending { Err(unconfirmed()) } else { Ok(()) }
+        },
     };
     let detach = rpc
         .detach(&DetachRequest {

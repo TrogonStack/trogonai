@@ -63,7 +63,12 @@ impl Host {
         let selected = self
             .select_private_recipient(&sender, &directory, &target)
             .await
-            .map_err(fault)?;
+            .map_err(|error| match error {
+                // Only a fresh, authorized selection with no match may
+                // invite another attempt. Do not disclose candidate details.
+                Error::NotFound => service_fault(Code::NOT_FOUND, "no eligible worker"),
+                other => fault(other),
+            })?;
         let _gate = self.preparation.write().await;
         let (current, fresh, application) = self.permit(owner).await?;
         if current != sender {

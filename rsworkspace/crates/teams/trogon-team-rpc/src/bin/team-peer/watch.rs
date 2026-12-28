@@ -157,7 +157,7 @@ async fn fetch_roster(rpc: &PeerRpcClient, reference: &AttachmentRef, page_size:
     Err(anyhow!("roster exceeded page bound"))
 }
 
-async fn heartbeat(rpc: &PeerRpcClient, reference: &AttachmentRef) -> Result<()> {
+pub(super) async fn heartbeat(rpc: &PeerRpcClient, reference: &AttachmentRef) -> Result<()> {
     rpc.heartbeat(&HeartbeatRequest {
         attachment_ref: reference.clone().into(),
         availability: Some(PeerAvailability::PEER_AVAILABILITY_READY.into()),

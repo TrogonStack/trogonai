@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use buffa::Message;
 use trogon_team_nats::{RouteCommand, RouteError, RouteState};
 use trogon_team_service::{TeamCaller, TeamServiceError as Error};
@@ -40,7 +42,23 @@ impl Host {
             .await
             .map_err(failure)?;
         let mut directory = self.directory(Some(&binding.team)).await?;
+        // Two reports may both send to the supervisor without seeing one
+        // another. Keep only the congestion signal when filtering the senders.
+        let mut pending = BTreeSet::new();
+        for sender in &directory.0 {
+            if sender.binding.collaboration != binding.collaboration {
+                continue;
+            }
+            for entry in &sender.history.state().outbox {
+                if !entry.settlement.is_set() {
+                    pending.insert(entry.message.recipient_peer_id.clone().ok_or(Error::InvalidHistory)?);
+                }
+            }
+        }
         directory.0.retain(|member| allowed(&routes, binding, &member.binding));
+        for member in &mut directory.0 {
+            member.pending_delivery = pending.contains(member.id().as_str());
+        }
         Ok(directory)
     }
 

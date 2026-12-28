@@ -1,5 +1,14 @@
-/// Upper bound for `run-role --wait-seconds`.
+use std::time::Duration;
+
+/// Upper bound for `run-role --wait-seconds` and `send --wait-for-worker-seconds`.
 pub(super) const MAX_WAIT_SECONDS: u64 = 300;
 pub(super) const MAX_OPAQUE_BYTES: usize = 128;
 /// Upper bound for `send --require-capability` values on one private role target.
 pub(super) const MAX_REQUIRED_CAPABILITIES: usize = 16;
+/// Host message for an explicit empty private-role selection. The only send fault
+/// `team-peer send --role --wait-for-worker-seconds` may retry.
+pub(super) const NO_ELIGIBLE_WORKER: &str = "no eligible worker";
+/// Delay between identical role-send retries while waiting for a worker.
+pub(super) const WORKER_BACKOFF: Duration = Duration::from_secs(1);
+/// How often a waiting sender renews its attachment lease.
+pub(super) const SENDER_HEARTBEAT: Duration = Duration::from_secs(3);

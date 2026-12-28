@@ -700,11 +700,22 @@ printf '%s' 'Review the payment retry after a timeout' |
 ```
 
 The host checks the direct route, live role grant, capabilities, available
-capacity and the worker’s advertised budget. It skips busy inboxes. If no
-worker qualifies, the command fails before accepting a message. Retry with
-the same request ID, role, capabilities, budget and input once a worker
-becomes available. Keep the same values if the response was lost. The host
-uses the original recipient for an accepted request, even after a restart.
+capacity and the worker’s advertised budget. It skips busy inboxes and
+assignments still in transit. If no worker qualifies, the default command
+fails before accepting a message.
+
+Add `--wait-for-worker-seconds 30` to the role send if the reviewer may
+come online shortly. Choose 1 to 300 seconds. The sender keeps its lease
+alive and retries the same request once per second only when the host
+reports no eligible worker. Upgrade the host first. Older hosts report
+a denial, which stops the wait.
+
+The sender must stay running until a worker qualifies. There is no
+queued assignment before acceptance. If the wait expires, the connection
+drops or the sender stops without an ID, use the same request ID, role,
+capabilities, budget and input when retrying. A write can succeed before
+the reply arrives. The host reuses the original recipient for an accepted
+request, even after a restart.
 
 The command prints the accepted message ID. As a Project administrator,
 open **Work offers** and select that ID under **Pending private request**.

@@ -18,6 +18,7 @@ pub(super) struct Binding {
 pub(super) struct Member {
     pub binding: Binding,
     pub history: PeerHistory,
+    pub pending_delivery: bool,
 }
 
 impl Member {
@@ -61,7 +62,11 @@ impl Host {
         if facts.identity() != &binding.identity || facts.collaboration() != &binding.collaboration {
             return Err(Error::Denied);
         }
-        Ok(Member { binding, history })
+        Ok(Member {
+            binding,
+            history,
+            pending_delivery: false,
+        })
     }
 
     pub(super) async fn binding(&self, owner: &TrustedPeerOwner) -> Result<Binding, Error> {
@@ -102,7 +107,11 @@ impl Host {
             {
                 continue;
             }
-            members.push(Member { binding, history });
+            members.push(Member {
+                binding,
+                history,
+                pending_delivery: false,
+            });
         }
         Ok(Directory(members))
     }
