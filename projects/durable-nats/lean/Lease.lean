@@ -28,6 +28,19 @@ def acquire (t : Task) (v owner : Nat) (deadline : Int) : Task :=
   | pending current => if current = v then acquired (current + 1) owner deadline else t
   | _ => t
 
+def afterEviction (floor removed : Nat) : Nat :=
+  max floor (removed + 1)
+
+theorem reusedId (floor removed stale owner : Nat) (deadline now root : Int)
+    (prior : stale ≤ removed) :
+    let fresh := afterEviction floor removed
+    acquire (pending fresh) stale owner deadline = pending fresh ∧
+    fulfill (acquire (pending fresh) fresh owner deadline) stale now root =
+      acquired (fresh + 1) owner deadline := by
+  have offer : afterEviction floor removed ≠ stale := by unfold afterEviction; omega
+  have lease : afterEviction floor removed + 1 ≠ stale := by unfold afterEviction; omega
+  simp [acquire, fulfill, offer, lease]
+
 theorem early (v owner : Nat) (deadline now : Int) (before : now < deadline) :
     wake (acquired v owner deadline) v deadline now = acquired v owner deadline := by
   simp [wake, Int.not_le.mpr before]

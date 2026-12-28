@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ConnectNetwork } from "../src/connectNetwork.js";
+import { ConnectNetwork, reconstructResponse } from "../src/connectNetwork.js";
 import { VERSION } from "../src/wire.js";
 import type { RequestEnvelope } from "../src/wire.js";
 
@@ -502,6 +502,34 @@ describe("ConnectNetwork", () => {
   });
 
   describe("error mapping", () => {
+    it("restores 410 from the typed Gone detail on Connect HTTP 400", async () => {
+      const body = {
+        code: "failed_precondition",
+        message: "opaque",
+        details: [{ type: "durable_nats.v1.GoneErrorDetail", value: "" }],
+      };
+      expect(reconstructResponse("promise.get", "corr", 400, body)).toMatchObject({
+        head: { status: 410 }, data: "opaque",
+      });
+      mockFetchError(400, body);
+      await expect(makeNetwork().send(env("promise.get", { id: "p1" }))).rejects.toMatchObject({
+        response: { head: { status: 410 }, data: "opaque" },
+      });
+    });
+
+    it("ignores a malformed Gone detail even when the error says gone", async () => {
+      const body = {
+        code: "failed_precondition",
+        message: "gone",
+        details: [{ type: "durable_nats.v1.GoneErrorDetail", value: "bad" }],
+      };
+      expect(reconstructResponse("promise.get", "corr", 400, body).head.status).toBe(422);
+      mockFetchError(400, body);
+      await expect(makeNetwork().send(env("promise.get", { id: "p1" }))).rejects.toMatchObject({
+        name: "UnrecognizedReplyError", reason: "status",
+      });
+    });
+
     const cases: Array<[string, number]> = [
       ["invalid_argument", 400],
       ["not_found", 404],

@@ -63,6 +63,27 @@ describe("durable futures", () => {
     expect(invoke).toHaveBeenCalledOnce();
   });
 
+  it("throws a local rejection at awaitFuture on first execution and at beginStep on replay", async () => {
+    const invoke = vi.fn(async () => { throw new Error("denied"); });
+    const { network, run } = setup(function* (ctx) {
+      let future: Future<unknown>;
+      try {
+        future = yield* ctx.beginStep(invoke);
+      } catch (error) {
+        return { at: "beginStep", error };
+      }
+      try {
+        return yield* ctx.awaitFuture(future);
+      } catch (error) {
+        return { at: "awaitFuture", error };
+      }
+    });
+    expect(await run()).toMatchObject({ type: "done", value: { at: "awaitFuture", error: { message: "denied" } } });
+    expect((await getPromise(network, "parent.0"))?.state).toBe("rejected");
+    expect(await run()).toMatchObject({ type: "done", value: { at: "beginStep", error: { message: "denied" } } });
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+
   it("throws a stored rejected remote outcome back at beginRpc", async () => {
     const { network, run } = setup(function* (ctx) {
       const future = yield* ctx.beginRpc("compute");

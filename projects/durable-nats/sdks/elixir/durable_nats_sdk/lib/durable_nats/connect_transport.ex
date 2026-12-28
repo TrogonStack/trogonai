@@ -430,7 +430,6 @@ defmodule DurableNats.ConnectTransport do
   def reconstruct_response(kind, corr_id, http_status, body, request_data \\ %{}) do
     if http_status >= 400 do
       body_map = if is_map(body), do: body, else: %{}
-      code = body_map["code"]
       message = body_map["message"] || "http error"
 
       signal_data =
@@ -438,7 +437,7 @@ defmodule DurableNats.ConnectTransport do
           SignalWire.error_data_for_http(body_map["details"], message, http_status)
         end
 
-      status = error_status(kind, code, message, http_status, signal_data)
+      status = error_status(kind, body_map, message, http_status, signal_data)
 
       data =
         cond do
@@ -479,17 +478,39 @@ defmodule DurableNats.ConnectTransport do
     end
   end
 
-  defp error_status(kind, code, message, http_status, signal_data) do
-    if SignalWire.signal_kind?(kind) do
-      signal_error_status(kind, code, message, http_status, signal_data)
-    else
-      case Map.get(@connect_error_code_to_status, code) do
-        nil when kind == "engine.info" -> http_status
-        nil -> 500
-        mapped -> mapped
-      end
+  defp error_status(kind, body, message, http_status, signal_data) do
+    code = body["code"]
+
+    cond do
+      SignalWire.signal_kind?(kind) ->
+        signal_error_status(kind, code, message, http_status, signal_data)
+
+      http_status == 400 and code == "failed_precondition" and gone_detail?(body["details"]) ->
+        410
+
+      true ->
+        Map.get(
+          @connect_error_code_to_status,
+          code,
+          if(kind == "engine.info", do: http_status, else: 500)
+        )
     end
   end
+
+  defp gone_detail?(details) when is_list(details) do
+    Enum.any?(details, fn
+      %{"type" => type, "value" => ""} ->
+        type in [
+          "durable_nats.v1.GoneErrorDetail",
+          "type.googleapis.com/durable_nats.v1.GoneErrorDetail"
+        ]
+
+      _ ->
+        false
+    end)
+  end
+
+  defp gone_detail?(_details), do: false
 
   defp signal_error_status(kind, code, message, http_status, signal_data) do
     case signal_data do

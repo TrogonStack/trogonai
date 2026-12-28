@@ -177,6 +177,19 @@ defmodule DurableNats.ConnectTransportTest do
       assert resp.data == "conflict"
     end
 
+    test "restores 410 only for a typed Gone detail on failed_precondition" do
+      detail = %{"type" => "durable_nats.v1.GoneErrorDetail", "value" => ""}
+      body = %{"code" => "failed_precondition", "message" => "opaque", "details" => [detail]}
+      resp = ConnectTransport.reconstruct_response("promise.get", "c1", 400, body)
+      assert resp.head.status == 410
+      assert resp.data == "opaque"
+
+      malformed = %{body | "details" => [%{detail | "value" => "bad"}]}
+
+      assert ConnectTransport.reconstruct_response("promise.get", "c1", 400, malformed).head.status ==
+               422
+    end
+
     test "maps failed_precondition to 422" do
       resp =
         ConnectTransport.reconstruct_response("promise.create", "c1", 422, %{

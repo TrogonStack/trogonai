@@ -205,3 +205,48 @@ async fn two_engines_share_one_partition_and_redeliver_after_loss() -> anyhow::R
     second.kill().await?;
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires Docker"]
+async fn added_engines_receive_work_without_repartitioning() -> anyhow::Result<()> {
+    let broker = RestartableTestServer::start_with_jetstream().await;
+    let url = format!("nats://{}", broker.address());
+    let nc = trogon_nats::test_support::connect_nats_when_ready!(&url)?;
+    let js = async_nats::jetstream::new(nc.clone());
+    let mut engines = Vec::new();
+    for _ in 0..3 {
+        engines.push(start_engine(&url).await?);
+    }
+    let stream = js.get_stream(STREAM_NAME).await?;
+    let mut consumer: PullConsumer = stream
+        .get_consumer("workflow-consumer-0")
+        .await
+        .map_err(anyhow::Error::from_boxed)?;
+    wait_for_pulls(&mut consumer, 3).await?;
+    let before = timeout(START_TIMEOUT, responders(&nc)).await??;
+    assert_eq!(before.len(), 3);
+
+    let mut observed = before.clone();
+    timeout(START_TIMEOUT * 4, async {
+        for expected in 4..=6 {
+            let traffic = async {
+                while observed.len() < expected {
+                    observed.extend(responders(&nc).await?);
+                }
+                Ok::<_, anyhow::Error>(())
+            };
+            let (engine, ()) = tokio::try_join!(start_engine(&url), traffic)?;
+            engines.push(engine);
+            assert_eq!(observed.len(), expected);
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await??;
+    assert_eq!(observed.difference(&before).count(), 3);
+    wait_for_pulls(&mut consumer, 6).await?;
+    assert_eq!(stream.get_info().await?.state.consumer_count, 1);
+    for mut engine in engines {
+        engine.kill().await?;
+    }
+    Ok(())
+}
