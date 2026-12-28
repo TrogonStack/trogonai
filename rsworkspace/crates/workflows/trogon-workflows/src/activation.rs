@@ -162,6 +162,7 @@ impl On {
         for (name, path) in &self.inputs {
             let value = lookup(&event.payload, path)
                 .filter(|value| scalar(value))
+                .context(ContextRejected("invalid event input"))
                 .with_context(|| format!("missing or non-scalar event input at {path}"))?;
             inputs.insert(name.clone(), value.clone());
         }
@@ -171,7 +172,11 @@ impl On {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     let value = connector.resolve(event, key)?;
-                    ensure!(scalar(&value), "expected scalar context input {name}");
+                    ensure!(
+                        scalar(&value),
+                        anyhow::Error::msg(ContextRejected("invalid context input"))
+                            .context(format!("expected scalar context input {name}"))
+                    );
                     entry.insert(value)
                 }
             };

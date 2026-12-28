@@ -134,9 +134,18 @@ impl Engine {
                         }
                     }
                 };
-                self.journal
-                    .handle(&job.plan, start, &job.profile, &sessions, self.connector.as_ref())?
-                    .context("unmatched event")?
+                let result = self
+                    .journal
+                    .handle(&job.plan, start, &job.profile, &sessions, self.connector.as_ref());
+                // A replay after a lost catalog update no longer carries the original input error.
+                if result.is_err()
+                    && matches!(job.trigger, Trigger::Delivery(_))
+                    && let Ok(state) = self.journal.inspect(&job.id)
+                    && state.status == RunStatus::Rejected
+                {
+                    return self.project(job, state);
+                }
+                result?.context("unmatched event")?
             }
             Work::Publish(accepted) => return self.publish(job, *accepted),
             other => {
