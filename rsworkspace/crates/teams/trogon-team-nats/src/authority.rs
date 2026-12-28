@@ -1,0 +1,64 @@
+use std::{num::NonZeroUsize, time::Duration};
+
+use async_nats::jetstream::{self, kv, stream};
+use trogon_nats::{
+    NatsToken,
+    jetstream::{NativeKvScope, StrictNativeKvStore},
+};
+use trogon_team_service::TeamServiceError;
+
+use crate::profile::isolated;
+
+/// Read the leader's current value. A direct read from a replica could still see a revoked grant.
+pub(crate) struct Authority(StrictNativeKvStore);
+
+impl Authority {
+    pub(crate) async fn open(js: &jetstream::Context, bucket: &str) -> Result<Self, TeamServiceError> {
+        let name = NatsToken::new(bucket).map_err(|_| TeamServiceError::InvalidInput)?;
+        let scope = NativeKvScope::new(name).map_err(|_| TeamServiceError::InvalidInput)?;
+        let limit = NonZeroUsize::new(4096).ok_or(TeamServiceError::InvalidInput)?;
+        let reader = StrictNativeKvStore::new(js.clone(), scope, limit, Duration::from_secs(5))
+            .await
+            .map_err(|_| TeamServiceError::Unavailable)?;
+        let authority = Self(reader);
+        authority.validate(&authority.0.bucket().stream.cached_info().config)?;
+        Ok(authority)
+    }
+
+    fn validate(&self, config: &stream::Config) -> Result<(), TeamServiceError> {
+        let bucket = self.0.bucket();
+        if config.name != bucket.stream_name
+            || config.subjects != [format!("$KV.{}.>", bucket.name)]
+            || !isolated(config)
+            || config.storage != stream::StorageType::File
+            || config.persist_mode == Some(stream::PersistenceMode::Async)
+            || config.retention != stream::RetentionPolicy::Limits
+            || !config.deny_delete
+            || !config.max_age.is_zero()
+            || config.allow_message_ttl
+            || config.allow_message_counter
+            || config.sealed
+            || config.no_ack
+        {
+            return Err(TeamServiceError::Unavailable);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn read(&self, key: &str) -> Result<Option<kv::Entry>, TeamServiceError> {
+        let current = self
+            .0
+            .bucket()
+            .stream
+            .get_info()
+            .await
+            .map_err(|_| TeamServiceError::Unavailable)?;
+        self.validate(&current.config)?;
+        let entry = self
+            .0
+            .read_entry(key)
+            .await
+            .map_err(|_| TeamServiceError::Unavailable)?;
+        Ok(entry.filter(|entry| entry.operation == kv::Operation::Put))
+    }
+}

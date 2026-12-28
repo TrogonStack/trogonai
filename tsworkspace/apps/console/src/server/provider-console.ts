@@ -32,10 +32,10 @@ import {
   sessionTag,
 } from './console-sign-in.ts';
 import { consoleFeatures } from './dashboard-features.ts';
+import { forwardRpc, rpcPort, upstreamPort } from './hosted-rpc.ts';
 import { gatewayPath, type gatewayProbe } from './llm-gateway.ts';
 import type { localOAuth } from './local-oauth.ts';
 import { consoleOrigin, type ConsoleAuthMode } from './provider-relay.ts';
-import { forwardWorkflow, workflowPaths, workflowPort } from './workflow-gateway.ts';
 
 const callbacks = new Set(['/auth/callback', '/auth/provider/callback']);
 const workerPosts = new Set(['/auth/chatgpt/workers', '/auth/chatgpt/worker-access']);
@@ -95,6 +95,7 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
 const featureEntries: Partial<Record<DashboardFeature, string[]>> = {
   board: ['src/board-console.tsx'],
   workflows: ['src/board-console.tsx'],
+  teams: ['src/features/teams/team-roster.tsx'],
   'provider-settings': ['src/features/provider-settings/provider-settings.tsx'],
   gateway: ['src/features/gateway-dashboard/gateway-dashboard.tsx'],
   setup: ['src/features/gateway-dashboard/account-launcher.tsx'],
@@ -161,7 +162,7 @@ function settingsFiles(
     '<head>' +
       (local ? localMarker : relayMarker + (proxy ? proxyMarker : signInMarker)) +
       (compose ? signInMarker : '') +
-      (proxy && features.has('workflows')
+      (proxy && (features.has('workflows') || features.has('teams'))
         ? '<meta name="trogonai-modules" content="' + [...features].join(',') + '">'
         : ''),
   );
@@ -347,6 +348,7 @@ type Backend =
       boardUpstream?: URL;
       boardNats?: BoardNats;
       workflowUpstream?: string;
+      teamUpstream?: string;
       boardTerminalUpstream?: URL;
       sandboxApiKey?: string;
     }
@@ -361,6 +363,13 @@ type Backend =
 
 export type UpgradeHandler = (req: IncomingMessage, socket: Duplex, head: Buffer) => void;
 type ConsoleHandler = (req: ConsoleRequest, res: ConsoleResponse) => void;
+
+function landingPage(published: ReadonlySet<DashboardFeature>, boardPages: boolean) {
+  if (published.has('board')) return '/boards';
+  if (published.has('workflows')) return '/workflows';
+  if (published.has('teams')) return '/teams';
+  if (boardPages) return '/boards';
+}
 
 export function providerConsole(
   options: { dist: string; origin: string; features?: ReadonlySet<DashboardFeature> } & Backend,
@@ -389,12 +398,14 @@ export function providerConsole(
   const boardConfigured = local
     ? compose && ('boardConfigured' in options ? options.boardConfigured === true : options.board !== undefined)
     : options.boardUpstream !== undefined || options.boardTerminalUpstream !== undefined;
-  const workflow = local ? undefined : workflowPort(options.workflowUpstream);
+  const workflow = local ? undefined : upstreamPort('WORKFLOWS', options.workflowUpstream);
+  const teams = local ? undefined : upstreamPort('TEAMS', options.teamUpstream);
   const features = consoleFeatures(
     options.features ?? new Set<DashboardFeature>(),
     compose ? 'compose' : local ? 'local' : 'relay',
     boardConfigured,
     workflow !== undefined,
+    teams !== undefined,
   );
   const publishedFeatures = boardConfigured
     ? features
@@ -402,8 +413,7 @@ export function providerConsole(
   const capabilities = JSON.stringify({ kind: 'DashboardFeatures', spec: { enabled: [...publishedFeatures] } });
   const discovery = compose ? composeAuthentication(origin, options.composeIssuer) : undefined;
   const boardPages = features.has('board');
-  const entry =
-    features.has('workflows') && !publishedFeatures.has('board') ? '/workflows' : boardPages ? '/boards' : undefined;
+  const entry = landingPage(publishedFeatures, boardPages);
   const files = features.size ? settingsFiles(dist, local, compose, proxy, features) : undefined;
   const session = local
     ? options.localOAuth.session
@@ -446,9 +456,14 @@ export function providerConsole(
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
-    if (!local && workflow && features.has('workflows') && workflowPaths.has(target)) {
+    const upstream = rpcPort(
+      target,
+      features.has('workflows') ? workflow : undefined,
+      features.has('teams') ? teams : undefined,
+    );
+    if (!local && upstream) {
       if (!sameOrigin(req as IncomingMessage)) return res.writeHead(403).end();
-      return forwardWorkflow(req, res, workflow, async (tag) => {
+      return forwardRpc(req, res, upstream, async (tag) => {
         if (proxy) {
           const state = await proxySession(req, options.relayPort, tag);
           return state === 'current' ? proxyAuthorization(req) : state === 'changed' ? 'changed' : undefined;
@@ -477,15 +492,20 @@ export function providerConsole(
         .writeHead(303, { Location: compose ? '/provider-settings?view=personal' : (entry ?? '/provider-settings') })
         .end();
     }
-    const feature = dashboardFeature(path) ?? (isBoardPath(path) ? 'board' : undefined);
+    const feature = dashboardFeature(path, !local) ?? (isBoardPath(path) ? 'board' : undefined);
     // The relay returns sign-in to Provider Settings even when that page is disabled.
     if (read && entry && feature === 'provider-settings' && !features.has(feature)) {
       return res.writeHead(303, { Location: entry }).end();
     }
     if (feature && !features.has(feature)) return res.writeHead(404).end();
     const dashboard =
-      read && feature && feature !== 'provider-settings' && feature !== 'board' && feature !== 'workflows';
-    const hostedPage = read && (feature === 'workflows' || (boardPages && isBoardPath(path)));
+      read &&
+      feature &&
+      feature !== 'provider-settings' &&
+      feature !== 'board' &&
+      feature !== 'workflows' &&
+      feature !== 'teams';
+    const hostedPage = read && (feature === 'teams' || feature === 'workflows' || (boardPages && isBoardPath(path)));
     const file = read ? files.get(dashboard || hostedPage ? '/provider-settings' : path) : undefined;
     const listener = features.has('gateway') && path === gatewayPath;
     const capabilitiesRequest = path === capabilitiesPath;

@@ -484,3 +484,22 @@ describe('a deployed Console', () => {
     });
   });
 });
+
+it('mounts the hosted Team roster after sign-in without loading the Checkout example', async () => {
+  configure(relay, signIn);
+  const session = new Response(null, {
+    status: 204,
+    headers: { 'x-trogonai-session-seconds': '3600', 'trogonai-session': 'shown' },
+  });
+  const request = vi
+    .fn()
+    .mockResolvedValueOnce(session)
+    .mockResolvedValueOnce(Response.json({ kind: 'DashboardFeatures', spec: { enabled: ['teams'] } }));
+  vi.stubGlobal('fetch', request);
+  await openConsole('/teams', async () => {
+    expect(await screen.findByRole('button', { name: 'View roster' })).toBeVisible();
+    expect(screen.queryByText('Checkout team')).toBeNull();
+    expect(loadBackend).not.toHaveBeenCalled();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session', '/api/capabilities']);
+  });
+});

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { BirdIcon, KanbanIcon, PlugZapIcon, WorkflowIcon } from 'lucide-react';
+import { BirdIcon, KanbanIcon, PlugZapIcon, UsersRoundIcon, WorkflowIcon } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { ThemeToggle } from '@/components/app-shell';
@@ -40,6 +40,12 @@ export function BoardShell({ children }: { children: ReactNode }) {
               <WorkflowIcon className="size-4 shrink-0" aria-hidden="true" />
               Workflows
             </Link>
+          )}
+          {features.has('teams') && (
+            <a href="/teams" className={navLink}>
+              <UsersRoundIcon className="size-4 shrink-0" aria-hidden="true" />
+              Agent teams
+            </a>
           )}
           {providerSettings && (
             <a href="/provider-settings" className={navLink}>

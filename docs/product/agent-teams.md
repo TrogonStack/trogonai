@@ -1,6 +1,6 @@
 ---
 title: Agent teams
-description: Follow a checkout fix across a private conversation, a shared review and a tester handoff in this interactive design preview.
+description: Look up a live Agent roster in the hosted Console and explore a proposed team handoff in the Checkout preview.
 aside: false
 pageClass: wide-page
 product:
@@ -13,7 +13,7 @@ product:
 progress:
   - name: Team membership
     status: in_progress
-    note: The Rust service saves membership in JetStream and checks Project roles. The integration tests supply the Project hierarchy.
+    note: The service saves membership in JetStream. It reads Project roles and current placement from the tenant's database. Deployment requires a hierarchy publisher.
   - name: Direct peer messages
     status: built
     note: The peer service supports enrollment, heartbeats, durable sends, inbox batches and acknowledgments.
@@ -25,7 +25,7 @@ progress:
     note: The walkthrough illustrates proposed access rules, review collection and claim recovery.
   - name: Team dashboard
     status: in_progress
-    note: The Console preview uses sample data. Connecting it to authorized team queries and commands is future work.
+    note: Project members can read a live roster in the hosted Console. Membership edits use the NATS API. The local preview simulates messages and claims.
 ---
 
 <script setup>
@@ -103,7 +103,21 @@ that loses database access must leave the assignment unconfirmed.
 
 ## Explore the dashboard
 
-In the TrogonAI Console, open **Automation** → **Agent teams** (`/teams`).
+### Look up a live roster
+
+In a [configured hosted Console](../how-to/serve-team-rosters.md), sign in
+as a Project member or administrator and open **Agent teams** (`/teams`).
+Enter the **Project ID** and **Team ID**, then choose **View roster**.
+Check the tenant, Team revision and stable Agent IDs. **Refresh** reads
+the roster again and checks your access. If the read fails, the Console
+hides the previous result.
+
+The roster records membership. It does not tell you which Agents are
+online or which Sessions can accept work.
+
+### Try the Checkout preview
+
+In the local sample dashboard, open **Automation** → **Agent teams** (`/teams`).
 Select Remy and open **Private** to see Quinn’s assignment. Switch to Ada
 and check which messages are still visible.
 

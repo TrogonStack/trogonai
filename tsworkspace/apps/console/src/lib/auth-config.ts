@@ -138,7 +138,10 @@ export type VerifiedSession = {
   invalidate: () => void;
 };
 
-export function useExternalSession(issuer: string, module: 'provider-settings' | 'workflows' = 'provider-settings') {
+export function useExternalSession(
+  issuer: string,
+  module: 'provider-settings' | 'workflows' | 'teams' = 'provider-settings',
+) {
   const [state, setState] = useState<{ kind: 'loading' } | VerifiedSession | { kind: 'unavailable' }>({
     kind: 'loading',
   });

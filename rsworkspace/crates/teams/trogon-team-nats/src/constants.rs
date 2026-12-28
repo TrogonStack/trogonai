@@ -1,0 +1,1 @@
+pub(crate) const RESOURCE_HIERARCHY: &str = "RESOURCE_HIERARCHY";

@@ -17,7 +17,7 @@ import {
 } from '@/lib/dashboard-return';
 
 // Hosted areas can run independently of Provider Settings.
-const hostedModules: readonly DashboardFeature[] = ['provider-settings', 'board', 'workflows'];
+const hostedModules: readonly DashboardFeature[] = ['provider-settings', 'board', 'workflows', 'teams'];
 
 type Session =
   | 'checking'
@@ -172,6 +172,7 @@ export function ConsoleSignOut() {
 function signInHeader(hosted: boolean, page: DashboardFeature | undefined) {
   if (!hosted) return { title: 'LLM Gateway', description: 'Sign in to manage provider connections.' };
   if (page === 'board') return { title: 'Board', description: 'Sign in to view your boards and track issues.' };
+  if (page === 'teams') return { title: 'Agent teams', description: 'Sign in to look up team membership.' };
   if (page === 'workflows')
     return { title: 'Workflows', description: 'Sign in to manage recipes and review workflow runs.' };
   return { title: 'Provider settings', description: 'Sign in to manage provider connections and project credentials.' };
@@ -179,7 +180,7 @@ function signInHeader(hosted: boolean, page: DashboardFeature | undefined) {
 
 export function ConsoleSession({ children, hosted = false }: { children: ReactNode; hosted?: boolean }) {
   const { session, tag, logout, retry } = useConsoleSession(hosted);
-  const page = dashboardFeature(window.location.pathname);
+  const page = dashboardFeature(window.location.pathname, hosted);
   if (typeof session === 'object') {
     const { features } = session;
     return (
@@ -195,8 +196,11 @@ export function ConsoleSession({ children, hosted = false }: { children: ReactNo
                   Provider settings
                 </a>
               ) : (
-                <a href={features.has('board') ? '/boards' : '/workflows'} className="underline">
-                  {features.has('board') ? 'Board' : 'Workflows'}
+                <a
+                  href={features.has('board') ? '/boards' : features.has('workflows') ? '/workflows' : '/teams'}
+                  className="underline"
+                >
+                  {features.has('board') ? 'Board' : features.has('workflows') ? 'Workflows' : 'Agent teams'}
                 </a>
               )}
               <ConsoleSignOut />

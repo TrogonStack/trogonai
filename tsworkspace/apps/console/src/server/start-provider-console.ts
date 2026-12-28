@@ -47,6 +47,7 @@ async function start() {
     proxyCAFile,
     boardUpstream: board,
     boardNats,
+    teamUpstream: process.env.TROGONAI_TEAMS_UPSTREAM_URL,
     workflowUpstream: process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
     sandboxApiKey: sandboxApiKey(),
@@ -64,6 +65,8 @@ async function start() {
   });
   server.listen(port, host, () => {
     if (!features.size) return console.log('Console disabled in dashboard configuration.');
+    if (features.has('teams') && process.env.TROGONAI_TEAMS_UPSTREAM_URL)
+      console.log('Open Agent teams at %s/teams', origin);
     if (features.has('workflows') && process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL)
       console.log('Open Workflows at %s/workflows', origin);
     if (features.has('provider-settings'))

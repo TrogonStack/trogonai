@@ -16,6 +16,7 @@ hex = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
+trogon-nats = { workspace = true }
 trogon-team = { path = "../trogon-team" }
 trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams-runtime"] }
@@ -23,4 +24,4 @@ trogonai-proto = { workspace = true, features = ["teams-runtime"] }
 [dev-dependencies]
 buffa = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
-trogon-nats = { path = "../../platform/trogon-nats", features = ["test-support"] }
+trogon-nats = { workspace = true, features = ["test-support"] }

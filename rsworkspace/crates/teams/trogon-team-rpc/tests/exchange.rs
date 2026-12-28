@@ -17,37 +17,24 @@ use trogon_session_plan::{
     AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId,
     provision_agent_revision_history_stream, wire::agent,
 };
-use trogon_team_nats::{ProjectAgentDirectory, ProjectTeamPolicy, TeamHierarchy, TeamJetStreamStore, TeamStoreConfig};
+use trogon_team_nats::{
+    LiveTeamHierarchy, ProjectAgentDirectory, ProjectTeamPolicy, TeamJetStreamStore, TeamStoreConfig,
+};
 use trogon_team_rpc::serve_team_rpc;
-use trogon_team_service::{TeamService, TeamServiceError};
+use trogon_team_service::TeamService;
 use trogonai_proto::teams::{
     AddMemberRequest, AddMemberResponse, AgentId, CreateTeamRequest, CreateTeamResponse, GetTeamRequest,
     GetTeamResponse, ProjectId, RemoveMemberRequest, RemoveMemberResponse, TeamId, TenantId,
 };
 
-struct CheckoutHierarchy;
-
-impl TeamHierarchy for CheckoutHierarchy {
-    async fn project_is_live(&self, tenant: &TenantId, project: &ProjectId) -> Result<bool, TeamServiceError> {
-        Ok(tenant.value == "demo" && project.value == "shop")
-    }
-
-    async fn agent_belongs_to_project(
-        &self,
-        tenant: &TenantId,
-        project: &ProjectId,
-        agent: &AgentId,
-    ) -> Result<bool, TeamServiceError> {
-        Ok(self.project_is_live(tenant, project).await? && agent.value == "sol")
-    }
-}
-
 async fn register(client: &Client, registry: &AgentRevisionHistoryConfig) -> TestResult<async_nats::service::Service> {
     let js = jetstream::new(client.clone());
     let tenant = TenantId { value: "demo".into() };
-    let policy = ProjectTeamPolicy::open(tenant.clone(), &js, CheckoutHierarchy).await?;
+    let project = ProjectId { value: "shop".into() };
+    let hierarchy = LiveTeamHierarchy::open(&js, tenant.clone(), project.clone()).await?;
+    let policy = ProjectTeamPolicy::open(tenant.clone(), &js, hierarchy).await?;
     let reader = AgentRevisionReader::open(js.clone(), registry.clone()).await?;
-    let directory = ProjectAgentDirectory::new(tenant.clone(), ProjectId { value: "shop".into() }, reader)?;
+    let directory = ProjectAgentDirectory::new(tenant.clone(), project, reader)?;
     let config = TeamStoreConfig::new(tenant.clone(), NonZeroU32::new(1_048_576).ok_or("budget")?)?;
     let store = TeamJetStreamStore::open(js.clone(), &config).await?;
     let registration = serve_team_rpc(client, tenant, Arc::new(TeamService::new(store, policy, directory))).await?;
@@ -147,6 +134,15 @@ async fn authenticated_clients_recover_checkout_and_lose_access_on_revocation() 
     let js = jetstream::new(broker.service().await?);
     let registry = AgentRevisionHistoryConfig::new("TEAM_AGENT_REGISTRY", "fixture.team.registry", 1)?;
     provision_agent(&js, &registry).await?;
+    let placements = js
+        .create_key_value(jetstream::kv::Config {
+            bucket: "RESOURCE_HIERARCHY".into(),
+            ..Default::default()
+        })
+        .await?;
+    placements.put("projects.64656d6f.73686f70", "live".into()).await?;
+    let sol = "agents.64656d6f.736f6c";
+    placements.put(sol, "other".into()).await?;
     let roles = js
         .create_key_value(jetstream::kv::Config {
             bucket: PROJECT_MEMBERSHIP_BUCKET.into(),
@@ -184,6 +180,11 @@ async fn authenticated_clients_recover_checkout_and_lose_access_on_revocation() 
         agent_id: MessageField::some(AgentId { value: "sol".into() }),
         expected_revision: Some(1),
     };
+    assert_eq!(
+        error_code(&request(&quinn, "quinn", "AddMember", &add).await?),
+        Some("7")
+    );
+    placements.put(sol, "shop".into()).await?;
     let reply = request(&quinn, "quinn", "AddMember", &add).await?;
     assert_eq!(error_code(&reply), None);
     let team = AddMemberResponse::decode_from_slice(&reply.payload)?.team;
@@ -206,6 +207,9 @@ async fn authenticated_clients_recover_checkout_and_lose_access_on_revocation() 
     assert_eq!(error_code(&reply), None);
     assert_eq!(GetTeamResponse::decode_from_slice(&reply.payload)?.team, team);
 
+    placements.delete("projects.64656d6f.73686f70").await?;
+    assert_eq!(error_code(&request(&remy, "remy", "GetTeam", &get()).await?), Some("7"));
+    placements.put("projects.64656d6f.73686f70", "live".into()).await?;
     roles.delete(&reader_key).await?;
     assert_eq!(error_code(&request(&remy, "remy", "GetTeam", &get()).await?), Some("7"));
     record_agent(

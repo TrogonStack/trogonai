@@ -3,7 +3,7 @@ use trogon_decider_nats::require_protected_history;
 
 use crate::TeamStoreError;
 
-fn isolated(config: &stream::Config) -> bool {
+pub(crate) fn isolated(config: &stream::Config) -> bool {
     config.mirror.is_none()
         && config.sources.as_ref().is_none_or(Vec::is_empty)
         && config.republish.is_none()

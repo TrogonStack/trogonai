@@ -146,10 +146,18 @@ A single membership stream serializes concurrent edits to the same team.
 An editor whose change conflicts must reload before submitting a new
 decision. A membership change never requires a new Agent revision.
 
-The integration tests replace the service against the same database and
-read the same revision from a second authenticated client. They supply a
-test hierarchy. A deployed host still needs a live hierarchy authority,
-broker grants and a fresh-host recovery test. Managed peer admission and
-revocation on delivery remain separate work. The
-[Console preview](../product/agent-teams.md#explore-the-dashboard) uses
-sample data.
+The [Team host](../how-to/serve-team-rosters.md) binds one Project per
+tenant account. The NATS subscription identifies the tenant and caller
+but carries no Project ID. Two hosts for different Projects in that
+account could answer the same request.
+
+The hosted Console exposes only `GetTeam`. The host verifies the signed
+credential and derives the same person principal used for NATS admission.
+The local [Checkout preview](../product/agent-teams.md#explore-the-dashboard)
+uses sample data.
+
+Integration tests replace the service against the same database, read
+the same revision from a second authenticated client and change the
+hierarchy in JetStream. Deployment still needs an external hierarchy
+publisher, broker grants and a fresh-host recovery test. Managed peer
+admission and revocation on delivery remain separate work.
