@@ -128,3 +128,51 @@ async fn lost_worker_reclaim_rejects_late_result_and_commits_once_over_recovered
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())
 }
+
+#[tokio::test]
+async fn idle_reviewer_claims_an_offer_posted_after_an_empty_scan() -> Result<()> {
+    use futures::StreamExt;
+
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    let work = host.register_work(&service).await?;
+    let mut scans = service
+        .subscribe("peer.v1.remy.TeamWorkService.ListEligibleWork")
+        .await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    operator.activity(&setup, &host).await?;
+    broker.rpc("remy").await?.enroll(&enrollment("remy", "one")).await?;
+    setup.grant("remy").await?;
+    let remy = broker.work("remy").await?;
+    let worker = trogon_team_rpc::wait_for_role(
+        &remy,
+        setup::project(),
+        setup::team(),
+        "reviewer",
+        3,
+        Duration::from_secs(10),
+    );
+    let publish = async {
+        // The second discovery request proves the first completed without work.
+        for _ in 0..2 {
+            tokio::time::timeout(Duration::from_secs(5), scans.next())
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("missing discovery request"))?;
+        }
+        send(&app, &operator, WORK, "OfferWork", &offer(), StatusCode::OK).await
+    };
+    let (claim, offered) = tokio::join!(worker, publish);
+    offered?;
+    let claim = claim?.ok_or_else(|| anyhow::anyhow!("worker missed the new offer"))?;
+    assert_eq!(claim.task_id, offer().task_id);
+    assert_eq!(claim.holder_id.as_deref(), Some("remy"));
+    assert_eq!(claim.fencing_token, Some(1));
+    work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}

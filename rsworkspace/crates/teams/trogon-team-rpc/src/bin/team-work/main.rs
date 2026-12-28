@@ -5,6 +5,7 @@ use anyhow::{Result, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Map, Value};
 use std::num::NonZeroU64;
+use std::time::Duration;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
 };
@@ -46,6 +47,9 @@ enum Operation {
         /// Only claim work whose full offered budget fits this limit.
         #[arg(long)]
         max_budget: NonZeroU64,
+        /// Keep scanning until a claim, an error, or this many seconds elapse.
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=constants::MAX_WAIT_SECONDS))]
+        wait_seconds: Option<u64>,
     },
     /// Read safe work status without claiming.
     Get {
@@ -325,18 +329,25 @@ async fn execute(
                 .await?;
             Ok(offers_page(response))
         }
-        Operation::ClaimNext { role, max_budget } => {
+        Operation::ClaimNext {
+            role,
+            max_budget,
+            wait_seconds,
+        } => {
             let role = opaque("role", role)?;
-            let claim = trogon_team_rpc::claim_next_for_role(
+            let project = ProjectId {
+                value: scope.project_id.clone(),
+            };
+            let team = TeamId {
+                value: Some(scope.team_id.clone()),
+            };
+            let claim = trogon_team_rpc::wait_for_role(
                 work_rpc,
-                ProjectId {
-                    value: scope.project_id.clone(),
-                },
-                TeamId {
-                    value: Some(scope.team_id.clone()),
-                },
+                project,
+                team,
                 &role,
                 max_budget.get(),
+                Duration::from_secs(wait_seconds.unwrap_or_default()),
             )
             .await?;
             Ok(claim

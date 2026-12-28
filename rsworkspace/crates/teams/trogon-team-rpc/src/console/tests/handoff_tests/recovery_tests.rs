@@ -1,3 +1,5 @@
+mod restart_tests;
+
 use super::{Broker, Setup, assignment, denied, enrollment, receive};
 use anyhow::{Result, ensure};
 use async_nats::jetstream;

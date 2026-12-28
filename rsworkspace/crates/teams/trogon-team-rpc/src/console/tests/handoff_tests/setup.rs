@@ -149,9 +149,7 @@ impl Setup {
                         project_id: project().into(),
                         team_id: team().into(),
                         expected_revision: Some(revision),
-                        agent_id: MessageField::some(AgentId {
-                            value: (*name).into(),
-                        }),
+                        agent_id: MessageField::some(AgentId { value: (*name).into() }),
                     },
                 )
                 .await?;

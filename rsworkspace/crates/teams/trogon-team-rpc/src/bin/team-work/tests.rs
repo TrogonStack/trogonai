@@ -73,6 +73,21 @@ fn agent_work_access_requires_scope_and_rejects_administration_or_browser_identi
     assert!(parse(&["claim-next", "--role", "reviewer"]).is_err());
     assert!(parse(&["claim-next", "--max-budget", "3"]).is_err());
     assert!(parse(&["claim-next", "--role", "reviewer", "--max-budget", "0"]).is_err());
+    for (seconds, valid) in [("0", false), ("1", true), ("300", true), ("301", false)] {
+        assert_eq!(
+            parse(&[
+                "claim-next",
+                "--role",
+                "reviewer",
+                "--max-budget",
+                "3",
+                "--wait-seconds",
+                seconds
+            ])
+            .is_ok(),
+            valid
+        );
+    }
     assert!(
         parse(&[
             "claim-next",
