@@ -1,19 +1,18 @@
 # NATS transport
 
-`createNatsTransport(options)` returns a Connect `Transport` for unary and
-server-streaming methods. Client-streaming and bidirectional methods fail
-with `Code.Unimplemented` before publication.
+`createNatsTransport(options)` returns a Connect `Transport` for unary,
+server-streaming, client-streaming and bidirectional methods.
 
 ## Options
 
-| Option               | Default         | Meaning                                                                        |
-| -------------------- | --------------- | ------------------------------------------------------------------------------ |
-| `connection`         | Required        | Caller-owned NATS.js connection.                                               |
-| `inboxPrefix`        | `_INBOX`        | Reply namespace. Each RPC uses a fresh inbox.                                  |
-| `timeoutMs`          | `30_000`        | Default deadline in milliseconds. Per-call timeouts take precedence.           |
-| `maxPendingMessages` | `256`           | Maximum unread replies per call. Overflow fails with `Code.ResourceExhausted`. |
-| `encoding`           | Service default | Binary protobuf or protobuf JSON, subject to the service restriction.          |
-| `interceptors`       | None            | Connect client interceptors.                                                   |
+| Option               | Default         | Meaning                                                                                                                |
+| -------------------- | --------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `connection`         | Required        | Caller-owned NATS.js connection.                                                                                       |
+| `inboxPrefix`        | `_INBOX`        | Reply namespace. Each RPC uses a fresh inbox.                                                                          |
+| `timeoutMs`          | `30_000`        | Default deadline in milliseconds. Per-call timeouts take precedence.                                                   |
+| `maxPendingMessages` | `256`           | Maximum unread replies per call. Also the advertised multi-input window. Overflow fails with `Code.ResourceExhausted`. |
+| `encoding`           | Service default | Binary protobuf or protobuf JSON, subject to the service restriction.                                                  |
+| `interceptors`       | None            | Connect client interceptors.                                                                                           |
 
 The transport also accepts [routing options](routing.md) and the
 [wire options](wire.md) `allowedHeaders` and `registry`.
@@ -28,10 +27,21 @@ Distinct methods on one transport must resolve to distinct subjects.
 | `transport.unary(...)`  | Promise               | A response with `message`, `header` and `trailer`.                                                                    |
 | `transport.stream(...)` | Promise               | The first reply makes `header` and the `message` async iterable available. The `trailer` is complete after iteration. |
 
+Unary `say` still takes one request message. A client-streaming `say` takes
+an async iterable and resolves to one response. A bidirectional `watch`
+takes an async iterable and yields responses as they arrive, including
+before the request stream ends.
+
 The transport accepts positive timeouts up to 2,147,483,647 ms and forwards
 the remaining time as `grpc-timeout`. When milliseconds exceed the header's
 eight-digit limit, the transport rounds down to whole seconds.
 
-Cancellation and early loop exit release the local inbox. Core NATS cannot
-cancel a running remote handler. A timed-out write may already have taken
-effect. The transport provides no automatic retries or stream resumption.
+Cancellation and early loop exit release the local inbox and send a
+multi-input cancel when a stream call is still open. Core NATS cannot
+cancel a unary or server-streaming remote handler. A timed-out write may
+already have taken effect. The transport provides no automatic retries or
+stream resumption.
+
+Multi-input calls publish later inputs to `{methodSubject}._rpc.{callId}`.
+Grant the client permission to publish to that per-call namespace and to
+subscribe to its reply inbox. See the [wire handshake](wire.md#multi-input-streams).

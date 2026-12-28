@@ -6,6 +6,7 @@ import { maxTimerMs, remainingTimeout } from './deadline.js';
 import { type InboxOptions, monitorConnection, replies } from './inbox.js';
 import { Metadata } from './metadata.js';
 import { createMethodResolver, type PreparedMethod, type RoutingOptions, validateSubject } from './routing.js';
+import { streamRequests } from './session.js';
 import { decode, encode, type Encoding, readError, type WireOptions } from './wire.js';
 
 export interface NatsTransportOptions extends InboxOptions, RoutingOptions, WireOptions {
@@ -52,18 +53,29 @@ async function* exchange<I extends DescMessage, O extends DescMessage>(
     signal,
     header: requestHeader,
   }: { method: DescMethod & { input: I; output: O }; signal: AbortSignal; header: Headers },
-  request: MessageShape<I>,
+  request: { single: MessageShape<I> } | { inputs: AsyncIterable<MessageShape<I>> },
   { subject, encoding }: PreparedMethod,
   deadline: number,
   { header, trailer }: { header: Headers; trailer: Headers },
 ): AsyncGenerator<MessageShape<O>> {
-  const stream = rpc.methodKind === 'server_streaming';
+  const stream = rpc.methodKind === 'server_streaming' || rpc.methodKind === 'bidi_streaming';
   const outgoing = options.metadata.toNats(requestHeader);
   outgoing.set('Content-Type', encoding);
-  const payload = encode(rpc.input, request, encoding, options.registry);
+  const payload =
+    'single' in request ? encode(rpc.input, request.single, encoding, options.registry) : new Uint8Array();
+  const requests =
+    'inputs' in request
+      ? streamRequests(
+          options,
+          subject,
+          encodedInputs(rpc.input, request.inputs, encoding, options.registry, signal),
+          encoding,
+          outgoing,
+        )
+      : undefined;
   outgoing.set('grpc-timeout', remainingTimeout(deadline));
   let first = true;
-  for await (const reply of replies(options, subject, payload, outgoing, signal, stream)) {
+  for await (const reply of replies(options, subject, payload, outgoing, signal, stream, requests)) {
     const { headers, data, status, failed, contentType } = reply;
     if (failed) {
       const fault = readError(headers, data, encoding, options);
@@ -93,6 +105,19 @@ async function* exchange<I extends DescMessage, O extends DescMessage>(
     first = false;
   }
   throw new ConnectError('Incomplete NATS response', Code.Unavailable);
+}
+
+async function* encodedInputs<I extends DescMessage>(
+  schema: I,
+  input: AsyncIterable<MessageShape<I>>,
+  encoding: Encoding,
+  registry: WireOptions['registry'],
+  signal: AbortSignal,
+) {
+  for await (const message of input) {
+    signal.throwIfAborted();
+    yield encode(schema, message, encoding, registry);
+  }
 }
 
 /** Use with Connect's createClient. The caller owns the connection and its credentials. */
@@ -141,7 +166,7 @@ export function prepareTransport(options: NatsTransportOptions, methods: readonl
         },
         next: async (req) => {
           const response = { method, service: method.parent, header: new Headers(), trailer: new Headers() };
-          for await (const message of exchange(config, req, req.message, prepared, deadline, response)) {
+          for await (const message of exchange(config, req, { single: req.message }, prepared, deadline, response)) {
             return { ...response, stream: false, message };
           }
           throw new ConnectError('Missing unary reply', Code.DataLoss);
@@ -150,8 +175,12 @@ export function prepareTransport(options: NatsTransportOptions, methods: readonl
     },
 
     async stream(method, signal, timeout, headers, input, contextValues = createContextValues()) {
-      if (method.methodKind !== 'server_streaming') {
-        throw new ConnectError('NATS requires a single request message', Code.Unimplemented);
+      if (
+        method.methodKind !== 'server_streaming' &&
+        method.methodKind !== 'client_streaming' &&
+        method.methodKind !== 'bidi_streaming'
+      ) {
+        throw new ConnectError('Expected a streaming RPC', Code.Unimplemented);
       }
       const prepared = route(method);
       const ms = validateTimeout(timeout ?? timeoutMs);
@@ -171,8 +200,11 @@ export function prepareTransport(options: NatsTransportOptions, methods: readonl
           contextValues,
         },
         next: async (req) => {
-          const request = await singleRequest(req.message, req.signal);
           const response = { method, service: method.parent, header: new Headers(), trailer: new Headers() };
+          const request =
+            method.methodKind === 'server_streaming'
+              ? { single: await singleRequest(req.message, req.signal) }
+              : { inputs: req.message };
           const message = await untilFirst(exchange(config, req, request, prepared, deadline, response));
           return { ...response, stream: true, message };
         },

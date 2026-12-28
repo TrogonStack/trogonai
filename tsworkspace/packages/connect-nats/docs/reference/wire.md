@@ -23,7 +23,7 @@ contain only printable ASCII characters.
 
 The binding reserves `Content-Type`, `grpc-timeout`, `grpc-status` and names
 starting with `Nats-` or `Trailer-`. Listing them cannot override the wire
-format, deadline, reply status or trailer framing.
+format, deadline, reply status, trailer framing or stream controls.
 
 Every other valid name is eligible, including `Authorization` and `Cookie`.
 For example, `allowedHeaders: ['X-Request-Id']` forwards only `x-request-id`.
@@ -38,10 +38,10 @@ are safe to share in both directions.
 
 ## Native RPC replies
 
-A request carries one input message and a reply inbox. NATS carries the
-serialized messages directly, without HTTP framing. A missing `Content-Type`
-on a request or data reply means binary protobuf. Data replies must match
-the request encoding.
+A unary or server-streaming request carries one input message and a reply
+inbox. NATS carries the serialized messages directly, without HTTP framing.
+A missing `Content-Type` on a request or data reply means binary protobuf.
+Data replies must match the request encoding.
 
 | Reply                             | Protocol headers                                   | Body                                    |
 | --------------------------------- | -------------------------------------------------- | --------------------------------------- |
@@ -56,6 +56,44 @@ code takes precedence over a conflicting success status.
 Unary and zero-item stream replies carry initial metadata and prefix
 trailing fields with `Trailer-`. For nonempty streams, the first item
 carries initial metadata and the terminal reply carries trailers.
+A client-streaming success is one data reply with the same header and
+`Trailer-` layout as unary.
+
+## Multi-input streams
+
+Client-streaming and bidirectional methods use a separate handshake so one
+queue replica owns the call. Unary and server-streaming requests keep the
+single-message wire above and reject `Nats-Rpc-Stream` controls.
+
+1. The client publishes an empty `open` request to the method subject. The
+   reply inbox is the existing call inbox. The client sets
+   `Nats-Rpc-Stream: open`, a fresh `Nats-Rpc-Call` token and `Nats-Rpc-Window`.
+2. The replica that receives the open binds `{methodSubject}._rpc.{callId}`
+   and replies with an empty `ack` that repeats the negotiated window.
+3. The client publishes later inputs only to the subject it derived from
+   its own call id. A reply cannot name a different subject.
+4. Results, service errors and the bidirectional `grpc-status: 0`
+   terminator still use the original reply inbox.
+
+| Control                   | Direction              | Meaning                                     |
+| ------------------------- | ---------------------- | ------------------------------------------- |
+| `Nats-Rpc-Stream: open`   | Client to method       | Start one call and advertise the window.    |
+| `Nats-Rpc-Stream: ack`    | Replica to inbox       | Confirm the bind and the negotiated window. |
+| `Nats-Rpc-Stream: end`    | Client to call subject | Half-close the request stream.              |
+| `Nats-Rpc-Stream: cancel` | Either direction       | Abort the call.                             |
+| `Nats-Rpc-Stream: credit` | Either direction       | Allow the peer to send more data.           |
+
+A data message has no `Nats-Rpc-Stream` header. An empty body is a valid
+protobuf message. Controls must have an empty body.
+`Nats-Rpc-Call` is a single token of 8 to 64 letters, digits, `_` or `-`.
+The `_rpc` token is reserved under each multi-input method subject.
+
+Each side starts with the negotiated window of outstanding data messages
+and sends `Nats-Rpc-Credit: 1` after consuming a data message. A credit
+lets the peer send another message. The window is the smaller of the
+two `maxPendingMessages` values, capped at 65,536. A peer that exceeds the
+window fails the call with `Code.ResourceExhausted`. Terminal replies and
+service errors do not consume output credit.
 
 ## Service errors
 

@@ -1,0 +1,250 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { create, toBinary } from '@bufbuild/protobuf';
+import { StringValueSchema } from '@bufbuild/protobuf/wkt';
+import { Code, ConnectError, createClient } from '@connectrpc/connect';
+import { createAsyncIterable } from '@connectrpc/connect/protocol';
+import { headers } from '@nats-io/nats-core';
+import { connect } from '@nats-io/transport-node';
+import { createNatsTransport, registerNatsService } from '@trogonstack/connect-nats';
+
+import { fixture } from './fixture.mjs';
+import { startNats } from './server.mjs';
+
+const descriptor = fixture({ streamingInput: true });
+
+function body(value) {
+  return toBinary(StringValueSchema, create(StringValueSchema, { value }));
+}
+
+async function serve(t, implementation, options = {}) {
+  const connection = options.connection ?? (await startNats(t));
+  const service = await registerNatsService({ ...options, connection }, descriptor, implementation);
+  t.after(() => service.stop());
+  return { connection, service, client: createClient(descriptor, createNatsTransport({ connection, ...options })) };
+}
+
+test('an early reply stops pulling inputs and closes the producer', { timeout: 5000 }, async (t) => {
+  const finished = Promise.withResolvers();
+  const { client } = await serve(
+    t,
+    {
+      async say(requests) {
+        return (await requests[Symbol.asyncIterator]().next()).value;
+      },
+    },
+    { maxPendingMessages: 1 },
+  );
+  let reads = 0;
+  async function* input() {
+    try {
+      while (true) yield { value: String(++reads) };
+    } finally {
+      finished.resolve();
+    }
+  }
+  assert.equal((await client.say(input())).value, '1');
+  await finished.promise;
+  assert.equal(reads, 1);
+});
+
+test('breaking out of a bidi loop wakes a handler blocked on output credit', { timeout: 5000 }, async (t) => {
+  const ended = Promise.withResolvers();
+  const { client } = await serve(
+    t,
+    {
+      async *watch(_requests, context) {
+        try {
+          while (!context.signal.aborted) yield { value: 'item' };
+        } finally {
+          ended.resolve();
+        }
+      },
+    },
+    { maxPendingMessages: 1 },
+  );
+  for await (const response of client.watch(createAsyncIterable([]))) {
+    assert.equal(response.value, 'item');
+    break;
+  }
+  await ended.promise;
+});
+
+test('a failing producer cancels a pending handler and preserves the local error', { timeout: 5000 }, async (t) => {
+  const stopped = Promise.withResolvers();
+  const { client } = await serve(
+    t,
+    {
+      async say(requests, context) {
+        context.signal.addEventListener('abort', () => stopped.resolve(), { once: true });
+        for await (const request of requests) assert.equal(request.value, 'start');
+        return { value: 'unexpected' };
+      },
+    },
+    { maxPendingMessages: 1 },
+  );
+  async function* input() {
+    yield { value: 'start' };
+    throw new ConnectError('input failed', Code.Aborted);
+  }
+  await assert.rejects(client.say(input()), { code: Code.Aborted, rawMessage: 'input failed' });
+  await stopped.promise;
+});
+
+test('service shutdown aborts a pending input stream and leaves the connection open', { timeout: 5000 }, async (t) => {
+  const started = Promise.withResolvers();
+  const { service, connection, client } = await serve(t, {
+    async say(inputs) {
+      started.resolve();
+      for await (const item of inputs) return item;
+      return { value: 'unexpected' };
+    },
+  });
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  async function* input() {
+    await gate.promise;
+    yield { value: 'late' };
+  }
+  const result = assert.rejects(client.say(input()), { code: Code.Unavailable });
+  await started.promise;
+  await service.stop();
+  await result;
+  assert.equal(connection.isClosed(), false);
+});
+
+test('multi-input calls preserve JSON, interceptors, typed errors and cancellation', async (t) => {
+  const intercepted = [];
+  const connection = await startNats(t);
+  const implementation = {
+    async say(requests) {
+      for await (const request of requests) {
+        if (request.value === 'fail') throw new ConnectError('denied', Code.PermissionDenied);
+      }
+      return { value: 'ok' };
+    },
+    async *watch(requests, context) {
+      for await (const request of requests) {
+        if (request.value === 'fail') throw new ConnectError('denied', Code.PermissionDenied);
+        yield request;
+        if (request.value === 'hold') {
+          await new Promise((_, reject) => {
+            context.signal.addEventListener('abort', () => reject(context.signal.reason), { once: true });
+          });
+        }
+      }
+    },
+  };
+  const service = await registerNatsService(
+    {
+      connection,
+      interceptors: [
+        (next) => (request) => {
+          intercepted.push(request.method.name);
+          return next(request);
+        },
+      ],
+    },
+    descriptor,
+    implementation,
+  );
+  t.after(() => service.stop());
+  const client = createClient(descriptor, createNatsTransport({ connection, encoding: 'application/json' }));
+  assert.equal((await client.say(createAsyncIterable([{ value: 'json' }]))).value, 'ok');
+  await assert.rejects(client.say(createAsyncIterable([{ value: 'fail' }])), {
+    code: Code.PermissionDenied,
+    rawMessage: 'denied',
+  });
+  await assert.rejects(Array.fromAsync(client.watch(createAsyncIterable([{ value: 'fail' }]))), {
+    code: Code.PermissionDenied,
+  });
+  const abort = new AbortController();
+  const held = client.watch(createAsyncIterable([{ value: 'hold' }]), { signal: abort.signal })[Symbol.asyncIterator]();
+  assert.equal((await held.next()).value.value, 'hold');
+  abort.abort();
+  await assert.rejects(held.next(), { code: Code.Canceled });
+  assert.deepEqual(intercepted.slice(0, 3), ['Say', 'Say', 'Watch']);
+  assert.equal(connection.isClosed(), false);
+});
+
+test('one replica handles an upload longer than the negotiated window', async (t) => {
+  const connection = await startNats(t);
+  const seen = [];
+  const implementation = {
+    async say(requests) {
+      let count = 0;
+      for await (const request of requests) {
+        count += 1;
+        seen.push(request.value);
+      }
+      return { value: String(count) };
+    },
+    async *watch() {},
+  };
+  const replica = await connect({ servers: connection.getServer() });
+  t.after(() => replica.close());
+  const first = await registerNatsService({ connection, queue: 'echo' }, descriptor, implementation);
+  const second = await registerNatsService({ connection: replica, queue: 'echo' }, descriptor, implementation);
+  t.after(() => Promise.all([first.stop(), second.stop()]));
+  const client = createClient(descriptor, createNatsTransport({ connection, maxPendingMessages: 4 }));
+
+  async function* input() {
+    for (let i = 0; i < 20; i++) yield { value: String(i) };
+  }
+  assert.equal((await client.say(input())).value, '20');
+  assert.equal(seen.length, 20);
+});
+
+test('native open requests reject a redirected call id and a missing handshake', async (t) => {
+  const connection = await startNats(t);
+  const service = await registerNatsService({ connection }, descriptor, {
+    async say() {
+      return { value: 'ok' };
+    },
+    async *watch() {},
+  });
+  t.after(() => service.stop());
+  const invalid = headers();
+  invalid.set('Nats-Rpc-Stream', 'open');
+  invalid.set('Nats-Rpc-Call', 'not a token');
+  invalid.set('Nats-Rpc-Window', '4');
+  const reply = await connection.request('echo.say', undefined, { headers: invalid });
+  assert.equal(reply.headers.get('Nats-Service-Error-Code'), '3');
+
+  const unary = headers();
+  unary.set('Nats-Rpc-Stream', 'open');
+  const plain = await startNats(t);
+  const echo = fixture();
+  const single = await registerNatsService({ connection: plain }, echo, {
+    say: (request) => request,
+    async *watch(request) {
+      yield request;
+    },
+  });
+  t.after(() => single.stop());
+  const rejected = await plain.request('echo.say', body('hello'), { headers: unary });
+  assert.equal(rejected.headers.get('Nats-Service-Error-Code'), '3');
+});
+
+for (const operation of ['publish', 'subscribe']) {
+  test(`denied ${operation} on the per-call subject fails before the deadline`, { timeout: 5000 }, async (t) => {
+    const connection = await startNats(
+      t,
+      `no_auth_user: guest
+authorization { users: [{user: guest, permissions: { ${operation}: { deny: ["echo.say._rpc.*"] } }}] }`,
+    );
+    const { client } = await serve(
+      t,
+      {
+        async say(inputs) {
+          for await (const input of inputs) return input;
+          return { value: 'empty' };
+        },
+      },
+      { connection },
+    );
+    await assert.rejects(client.say(createAsyncIterable([{ value: 'hi' }])), { code: Code.PermissionDenied });
+    assert.equal(connection.isClosed(), false);
+  });
+}

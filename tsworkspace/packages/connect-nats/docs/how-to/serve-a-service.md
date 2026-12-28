@@ -8,9 +8,10 @@ set the same `subjectPrefix` on the responder and client.
 
 ## Configure permissions
 
-Grant the service permission to subscribe to its RPC subjects and publish
-replies under the clients' inbox namespace. Keep the two namespaces
-separate. Allow enough replies for server streams and their terminal messages.
+Grant the service permission to subscribe to its RPC subjects and, for
+multi-input methods, to `{methodSubject}._rpc.*`. Publish replies under the
+clients' inbox namespace. Keep the method and inbox namespaces separate.
+Allow enough replies for streams and their terminal messages.
 Set `inboxPrefix` if the clients use a custom reply namespace.
 
 Authorize calls in your application and enforce inbox ownership at the
@@ -36,6 +37,10 @@ const service = await registerNatsService(
   },
 );
 ```
+
+A client-streaming handler receives an async iterable and returns one
+message. A bidirectional handler receives an async iterable and may yield
+before that iterable ends.
 
 Call `say` from the client and check that the reply repeats the input.
 The `watch` handler yields the input once and then finishes. The responder

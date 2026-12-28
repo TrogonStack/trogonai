@@ -21,6 +21,7 @@ import { type Service, ServiceErrorCodeHeader, ServiceErrorHeader, type ServiceM
 
 import { maxTimerMs, readTimeout } from './deadline.js';
 import { Metadata } from './metadata.js';
+import { hasStreamControl } from './protocol.js';
 import {
   claimSubject,
   prepareEncoding,
@@ -29,6 +30,7 @@ import {
   serviceOptions,
   validateSubject,
 } from './routing.js';
+import { acceptServerStream, type ServerStream } from './session.js';
 import { decode, encode, type Encoding, type WireOptions, writeError } from './wire.js';
 
 export interface NatsServiceOptions extends RoutingOptions, WireOptions {
@@ -41,6 +43,8 @@ export interface NatsServiceOptions extends RoutingOptions, WireOptions {
   queue?: string;
   /** Maximum handler lifetime, including requests without a deadline. Defaults to five minutes. */
   maxTimeoutMs?: number;
+  /** Maximum unread stream inputs or outputs per call. Defaults to 256. */
+  maxPendingMessages?: number;
   interceptors?: Interceptor[];
 }
 
@@ -52,12 +56,15 @@ export async function registerNatsService<S extends DescService>(
   descriptor: S,
   implementation: ServiceImpl<S>,
 ): Promise<Service> {
-  const { connection, inboxPrefix = '_INBOX', maxTimeoutMs = 300_000 } = options;
+  const { connection, inboxPrefix = '_INBOX', maxTimeoutMs = 300_000, maxPendingMessages = 256 } = options;
   validateSubject(inboxPrefix, { minTokens: 1, maxTokens: 63, maxBytes: 1000 });
   if (!Number.isInteger(maxTimeoutMs) || maxTimeoutMs < 1 || maxTimeoutMs > maxTimerMs) {
     throw new RangeError('maxTimeoutMs must be a positive 32-bit timer interval');
   }
   if (options.queue === '') throw new TypeError('RPC replicas require a nonempty queue group');
+  if (!Number.isSafeInteger(maxPendingMessages) || maxPendingMessages < 1) {
+    throw new ConnectError('Invalid pending message limit', Code.InvalidArgument);
+  }
   if (connection.isClosed() || connection.isDraining()) {
     throw new ConnectError('NATS connection is unavailable', Code.Unavailable);
   }
@@ -67,9 +74,6 @@ export async function registerNatsService<S extends DescService>(
   const active = registrations.get(connection) ?? new Set<string>();
   const replyPrefix = `${inboxPrefix}.`;
   const endpoints = Object.values(methods).map((spec) => {
-    if (spec.kind !== 'unary' && spec.kind !== 'server_streaming') {
-      throw new ConnectError('NATS requires a single request message', Code.Unimplemented);
-    }
     const { subject, metadata } = prepareEndpoint(spec.method, discovery, options);
     claimSubject(subjects, subject, spec.method);
     if (subject.startsWith(replyPrefix)) {
@@ -89,6 +93,7 @@ export async function registerNatsService<S extends DescService>(
     metadata: new Metadata(options.allowedHeaders),
     allowedHeaders: options.allowedHeaders?.slice(),
     encoding: prepareEncoding(descriptor, discovery),
+    maxPendingMessages,
   };
 
   // Reserve before the first await so concurrent registrations cannot race.
@@ -116,7 +121,7 @@ export async function registerNatsService<S extends DescService>(
         handler: (_, msg) => {
           // Never let a caller redirect a service reply to another endpoint.
           if (msg.reply?.startsWith(replyPrefix)) {
-            return respond(msg, spec, config, url);
+            return respond(msg, spec, config, url, subject);
           }
         },
       });
@@ -137,6 +142,7 @@ interface ResponderConfig extends WireOptions {
   interceptors: Interceptor[];
   encoding: ReturnType<typeof prepareEncoding>;
   maxTimeoutMs: number;
+  maxPendingMessages: number;
   shutdownSignal: AbortSignal;
 }
 
@@ -147,13 +153,18 @@ interface Call {
   sent: number;
 }
 
-async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: ResponderConfig, url: string) {
+async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: ResponderConfig, url: string, subject: string) {
+  let stream: ServerStream | undefined;
   let encoding = options.encoding.defaultEncoding;
   let call: Call | undefined;
   try {
     const types = msg.headers?.values('Content-Type', Match.IgnoreCase) ?? [];
     if (types.length > 1) throw new ConnectError('Multiple Content-Type headers', Code.InvalidArgument);
     encoding = options.encoding.select(types[0] ?? 'application/protobuf');
+    const streamingInput = spec.kind === 'client_streaming' || spec.kind === 'bidi_streaming';
+    if (!streamingInput && hasStreamControl(msg.headers)) {
+      throw new ConnectError('NATS stream controls require a multi-input method', Code.InvalidArgument);
+    }
     const context = createHandlerContext({
       service: spec.method.parent,
       method: spec.method,
@@ -168,10 +179,14 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     // A handler may ignore cancellation. End its RPC promptly and fence any late replies.
     const { signal } = context;
     signal.throwIfAborted();
+    if (streamingInput) {
+      stream = await acceptServerStream(options, msg, subject, encoding, context);
+      signal.throwIfAborted();
+    }
     const aborted = new Promise<never>((_, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
-    await Promise.race([invoke(call, spec, options), aborted]);
+    await Promise.race([invoke(call, spec, options, stream), aborted]);
   } catch (reason) {
     if (options.connection.isClosed() || options.connection.isDraining()) return;
     const { headers, data } = encodeServiceError(reason, encoding, options);
@@ -184,6 +199,7 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     }
     sendError(msg, headers, data, encoding);
   } finally {
+    stream?.close();
     call?.context.abort();
   }
 }
@@ -225,17 +241,43 @@ function send(msg: ServiceMsg, headers: MsgHdrs, data?: Uint8Array) {
   }
 }
 
-async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig) {
-  const { msg, context, encoding } = call;
-  let request;
-  try {
-    request = decode(spec.method.input, msg.data, encoding, options.registry);
-  } catch {
-    throw new ConnectError('Malformed request message', Code.InvalidArgument);
+async function* decodeInputs(
+  inputs: AsyncIterable<Uint8Array>,
+  spec: MethodImplSpec,
+  encoding: Encoding,
+  registry: WireOptions['registry'],
+) {
+  for await (const data of inputs) {
+    try {
+      yield decode(spec.method.input, data, encoding, registry);
+    } catch {
+      throw new ConnectError('Malformed request message', Code.InvalidArgument);
+    }
   }
+}
+
+async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig, stream?: ServerStream) {
+  const { msg, context, encoding } = call;
   const run = transformInvokeImplementation(spec, context, options.interceptors);
+  const inputs = stream ? stream.inputs() : createAsyncIterable([msg.data]);
+  const responses = run(decodeInputs(inputs, spec, encoding, options.registry));
+  if (spec.kind === 'client_streaming') {
+    let response;
+    for await (const item of responses) {
+      if (response !== undefined) throw new ConnectError('Client stream requires exactly one response', Code.Internal);
+      response = item;
+    }
+    if (response === undefined) throw new ConnectError('Client stream requires exactly one response', Code.Internal);
+    context.signal.throwIfAborted();
+    const headers = options.metadata.toNats(context.responseHeader);
+    headers.set('Content-Type', encoding);
+    options.metadata.appendTrailers(headers, context.responseTrailer);
+    send(msg, headers, encode(spec.method.output, response, encoding, options.registry));
+    return;
+  }
   let itemHeaders: MsgHdrs | undefined;
-  for await (const response of run(createAsyncIterable([request]))) {
+  for await (const response of responses) {
+    if (stream) await stream.takeCredit();
     context.signal.throwIfAborted();
     const data = encode(spec.method.output, response, encoding, options.registry);
     if (call.sent === 0) {
@@ -253,7 +295,7 @@ async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig
     // Let I/O and deadlines run even for an immediately ready, unbounded generator.
     if (++call.sent % 64 === 0) await options.connection.flush();
   }
-  if (spec.kind === 'server_streaming') {
+  if (spec.kind === 'server_streaming' || spec.kind === 'bidi_streaming') {
     context.signal.throwIfAborted();
     const headers = options.metadata.toNats(call.sent === 0 ? context.responseHeader : context.responseTrailer);
     if (call.sent === 0) options.metadata.appendTrailers(headers, context.responseTrailer);

@@ -22,6 +22,7 @@ export function fixture({
   contentType,
   annotated = true,
   streamingInput = false,
+  includeJoinAndChat = false,
 } = {}) {
   const discovery = create(ServiceOptionsSchema);
   const endpoint = create(MethodOptionsSchema);
@@ -60,6 +61,12 @@ export function fixture({
         method: [
           { ...message, name: 'Say', options: endpoint },
           { ...message, name: 'Watch', serverStreaming: true },
+          ...(includeJoinAndChat
+            ? [
+                { ...message, name: 'Join', clientStreaming: true },
+                { ...message, name: 'Chat', clientStreaming: true, serverStreaming: true },
+              ]
+            : []),
         ],
       },
     ],

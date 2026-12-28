@@ -3,6 +3,8 @@
 Use this guide with a generated protobuf-es service and a running NATS
 responder. The example uses an unannotated `EchoService` with unary `Say`
 and server-streaming `Watch` methods. Both accept and return a string wrapper.
+Client-streaming and bidirectional methods use the same client. Pass an
+async iterable of request messages instead of one message.
 
 ## Prepare the client
 
@@ -13,8 +15,9 @@ The application supplies `@bufbuild/protobuf`, `@connectrpc/connect` and `@nats-
 Pass an established NATS.js `connection` from `wsconnect()` in a browser or
 `connect()` from `@nats-io/transport-node` in Node. Use TLS and keep
 credentials out of RPC headers. Grant the client permission to publish to
-its RPC subjects and subscribe to its own reply namespace. If the broker
-scopes that namespace, set `inboxPrefix` to match.
+its RPC subjects and, for multi-input methods, to `{methodSubject}._rpc.*`.
+Subscribe to its own reply namespace. If the broker scopes that namespace,
+set `inboxPrefix` to match.
 
 The transport uses the protobuf package (`example.echo.v1`) as the default
 subject prefix. Set `subjectPrefix` only if the responder uses a different
@@ -46,6 +49,10 @@ for await (const item of client.watch({ value: 'updates' })) {
   console.log(item.value);
 }
 ```
+
+If the service defines a client-streaming or bidirectional method, pass an
+async iterable of request messages. A bidirectional call can yield a reply
+before that iterable ends.
 
 The calls publish to `example.echo.v1.EchoService.Say` and
 `example.echo.v1.EchoService.Watch`. If the call reports no responders,

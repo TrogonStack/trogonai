@@ -1,4 +1,4 @@
-# When the transport prepares a method
+# How a call reaches a NATS responder
 
 The mapping from an RPC to a subject depends on both the protobuf descriptor
 and the application's routing options. Two transports can use the same
@@ -23,6 +23,24 @@ content type means binary protobuf.
 A prepared route can be shared by concurrent calls. Each call still needs
 its own inbox, deadline, headers and trailers. A unique inbox separates
 the replies. Broker permissions control who can subscribe to it.
+
+## Why a request stream stays with one responder
+
+A queue group distributes publications across replicas. If a client sent
+each chunk of an upload to the method subject, different replicas could
+receive different parts of the same upload.
+
+For client-streaming and bidirectional calls, the client contacts the
+method subject once. The selected responder opens a subject for that
+call's input. The client sends the chunks there and receives responses
+on its own reply inbox. Unary and server-streaming calls still send their
+single input directly to the method subject.
+
+Finishing the input stream tells the handler that all chunks have arrived.
+The reply inbox stays open so the handler can return a result. In a
+bidirectional call, the handler can also reply while the client is still
+sending. For example, a client can wait for the server to acknowledge the
+first chunk before producing the next one.
 
 ## Per reply
 

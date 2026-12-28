@@ -250,12 +250,16 @@ test('unavailable endpoints, oversize payloads and a disconnected stream have ex
 test('rejects unsupported RPCs, invalid input counts, collisions and aborted calls before publish', async (t) => {
   const connection = await startNats(t);
   const transport = createNatsTransport({ connection });
-  const before = connection.stats().outMsgs;
+  const streaming = createNatsTransport({ connection });
   for (const method of fixture({ streamingInput: true }).methods) {
-    await assert.rejects(transport.stream(method, undefined, 2000, undefined, createAsyncIterable([])), {
-      code: Code.Unimplemented,
+    await assert.rejects(streaming.stream(method, undefined, 2000, undefined, createAsyncIterable([])), {
+      code: Code.Unavailable,
     });
   }
+  const before = connection.stats().outMsgs;
+  await assert.rejects(transport.stream(echo.method.say, undefined, 2000, undefined, createAsyncIterable([])), {
+    code: Code.Unimplemented,
+  });
   for (const items of [[], [{}, {}]]) {
     await assert.rejects(transport.stream(echo.method.watch, undefined, 2000, undefined, createAsyncIterable(items)), {
       code: Code.InvalidArgument,
