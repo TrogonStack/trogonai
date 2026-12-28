@@ -1,4 +1,5 @@
 mod constants;
+mod cycle;
 mod discover;
 mod status;
 mod watch;
@@ -94,6 +95,8 @@ enum Operation {
         )]
         queue_for_seconds: Option<u32>,
     },
+    /// Run one implementation, private review and revision, then deliver the final reply to this Session.
+    ReviewCycle(cycle::Options),
     /// Deliver assignments and correlated replies to this dedicated ACP Session.
     Run {
         #[arg(long)]
@@ -196,6 +199,9 @@ fn read_private_body(input: impl Read) -> Result<String> {
 }
 
 fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<SendRequest>> {
+    if let Operation::ReviewCycle(options) = operation {
+        return Ok(Some(options.assignment(read_private_body(input)?)?));
+    }
     let Operation::Send {
         to,
         role,
@@ -367,6 +373,17 @@ async fn execute(
         } => {
             let request = assignment.ok_or_else(|| anyhow!("missing assignment"))?;
             send_assignment(rpc, reference, request, wait_for_worker_seconds).await?;
+        }
+        Operation::ReviewCycle(options) => {
+            cycle::run(
+                rpc,
+                reference,
+                client,
+                session,
+                options,
+                assignment.ok_or_else(unconfirmed)?,
+            )
+            .await?;
         }
         Operation::Run { acp_prefix, max_turns } => {
             let mut turn = AcpTurn::connect(client, &acp_prefix, session).await?;

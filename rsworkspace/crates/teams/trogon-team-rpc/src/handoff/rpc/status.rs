@@ -7,32 +7,28 @@ use trogon_team_nats::PendingRoleStatus;
 use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1::PrivateWorkStatus};
 
 impl Host {
-    // Only the sender's original outbox entry can identify a policy-issued
-    // task. Never follow a task ID or a correlation supplied by the caller.
-    async fn work_status(
+    // Derive both directions from authenticated Peer histories. For role
+    // work, wait for the fenced result to name this exact managed reply.
+    async fn enrich_receipt(
         &self,
         directory: &Directory,
         binding: &Binding,
-        message: &peer::MessageMetadata,
-    ) -> Result<Option<PrivateWorkStatus>, Error> {
+        receipt: &mut peer::StatusResponse,
+    ) -> Result<(), Error> {
+        let message = &receipt.message;
         let sender_id = binding.identity.peer_id().as_str();
-        let sender = directory.target(sender_id).ok_or(Error::Denied)?;
         if message.sender_peer_id.as_deref() != Some(sender_id) || message.reply_to_message_id.is_some() {
-            return Ok(None);
+            return Ok(());
         }
-        let Some(entry) = sender
-            .history
-            .state()
-            .outbox
-            .iter()
-            .find(|entry| entry.message.as_option() == Some(message))
-        else {
+        let sender = directory
+            .target(sender_id)
+            .filter(|member| &member.binding == binding)
+            .ok_or(Error::Denied)?;
+        let state = sender.history.state();
+        let Some(original) = state.outbox.iter().find(|entry| entry.message == *message) else {
             // The send may have committed after the directory snapshot.
-            return Ok(None);
+            return Ok(());
         };
-        if !entry.private_role.is_set() {
-            return Ok(None);
-        }
         let id = message.message_id.as_deref().ok_or(Error::InvalidHistory)?;
         let recipient = message
             .recipient_peer_id
@@ -40,7 +36,56 @@ impl Host {
             .and_then(|id| directory.target(id))
             .filter(|member| member.binding.collaboration == binding.collaboration)
             .ok_or(Error::Denied)?;
-        Ok(self.automatic_task(recipient, id).await?.map(|task| task.status))
+        let task = if original.private_role.is_set() {
+            let Some(task) = self.automatic_task(recipient, id).await? else {
+                return Ok(());
+            };
+            receipt.work_status = Some(task.status.into());
+            if task.status != PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED {
+                return Ok(());
+            }
+            Some(task)
+        } else {
+            None
+        };
+        let key = format!("managed-reply-{id}");
+        let Some(entry) = recipient
+            .history
+            .state()
+            .outbox
+            .iter()
+            .find(|entry| entry.idempotency_key.as_deref() == Some(key.as_str()))
+        else {
+            return Ok(());
+        };
+        let reply = entry.message.as_option().ok_or(Error::InvalidHistory)?;
+        let reply_id = reply.message_id.as_deref().ok_or(Error::InvalidHistory)?;
+        if reply.reply_to_message_id.as_deref() != Some(id)
+            || reply.sender_peer_id != message.recipient_peer_id
+            || reply.recipient_peer_id != message.sender_peer_id
+            || reply.collaboration_ref != message.collaboration_ref
+        {
+            return Err(Error::InvalidHistory);
+        }
+        if task.is_some_and(|task| task.reply_evidence.as_deref() != Some(reply_id)) {
+            return Ok(());
+        }
+        let Some(intake) = state
+            .inbox
+            .iter()
+            .find(|entry| entry.message.as_option() == Some(reply))
+        else {
+            return Ok(());
+        };
+        let acknowledged = state.batches.iter().any(|batch| {
+            batch.batch_id.is_some()
+                && batch.batch_id == intake.disposition.batch_id
+                && batch.message_ids == [reply_id]
+                && batch.acknowledged_at.is_set()
+        });
+        receipt.managed_reply_id = Some(reply_id.to_owned());
+        receipt.managed_reply_acknowledged = Some(acknowledged);
+        Ok(())
     }
 
     async fn queued_status(&self, sender: &Binding, id: &str) -> Result<peer::StatusResponse, ServiceFault> {
@@ -89,11 +134,9 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
             let id = request.idempotency_key.clone().unwrap_or_default();
             return match application.status_if_accepted(owner, request).await? {
                 Some(mut receipt) => {
-                    receipt.work_status = self
-                        .work_status(&directory, &binding, &receipt.message)
+                    self.enrich_receipt(&directory, &binding, &mut receipt)
                         .await
-                        .map_err(fault)?
-                        .map(Into::into);
+                        .map_err(fault)?;
                     Ok(receipt)
                 }
                 None => self.queued_status(&binding, &id).await,

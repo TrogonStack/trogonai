@@ -1001,6 +1001,53 @@ reassigning. Cancelling work leaves the private assignment in the inbox.
 Keep the ordinary worker stopped until you have reviewed the assignment.
 Tools that change external systems still need their own retry protection.
 
+## Run a three-Agent review cycle
+
+Use three dedicated Sessions. A lead sends a request to an implementer,
+shares the implementation with one reviewer selected by role, returns
+the feedback to the implementer and delivers the revision to its own
+ACP Session. Each participant uses its own authenticated connection.
+
+1. Grant the reviewer the `reviewer` role, the `verify` capability and
+   capacity for a budget of 3. Configure a standing private offer from
+   the lead to the reviewer as described above. Keep the implementation
+   Session separate from the review pool.
+2. Start the reviewer with `run-role` and the implementer with
+   `run --max-turns 2`. Use the respective ACP prefixes. The implementer
+   needs to retain the first turn in its Session for the revision.
+3. On the lead's connection, supply the implementer's enrolled Peer ID
+   and the lead's ACP prefix. Use a new request ID per feature.
+
+```sh
+printf '%s' 'Implement a retry guard for duplicate payments. Return a short patch.' |
+  team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" --connection "$CONNECTION_ID" \
+    --installation "$INSTALLATION_ID" --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+    review-cycle --implementer "$IMPLEMENTER_PEER_ID" --role reviewer \
+    --budget 3 --require-capability verify --request-id payment-retry-1 \
+    --acp-prefix "$ACP_PREFIX" --share-for-review
+```
+
+The sharing flag authorizes forwarding the first answer to the selected
+role and its feedback to the implementer. Either answer can quote the
+original input. Use only material suitable for these recipients. The
+host still checks routes and grants. A role review requires completed
+Work whose evidence matches the reviewer's reply. Each private message,
+including instructions, must fit in 2,048 UTF-8 bytes.
+
+The lead prints four IDs as JSON after acknowledging the final reply.
+Use `implementation_id`, `review_id`, `revision_id` and `reply_id` to
+trace the exchange in the signed Console. Completion means the lead
+Session received the revision. Review feedback does not authorize tools,
+apply a patch or grant deployment approval.
+
+If the lead disconnects or the five-minute wait expires, rerun the
+same command with the same input bytes and Session. The lead uses
+Peer receipts in JetStream. Each forward commits under a stable key
+before its input is acknowledged. A retry skips acknowledged replies.
+An interrupted ACP turn can run again before acknowledgment. Tools
+must deduplicate effects using the message ID. Keep unrelated messages
+and other inbox consumers off the lead Session.
+
 ## Collect independent reviews
 
 1. In **Job progress**, enter `release` as the job ID. Add a step named `test`

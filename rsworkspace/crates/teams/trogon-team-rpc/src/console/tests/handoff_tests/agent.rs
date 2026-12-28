@@ -191,23 +191,35 @@ async fn respond_with_effect_retry(
             ready.send(resume).map_err(|_| anyhow!("claim observer dropped"))?;
             wait.await?;
         }
-        let reply = model::respond(native_id, text).await?;
-        let proxy = NatsClientProxy::new(agent, session.clone(), prefix.clone(), Duration::from_secs(3));
-        proxy
-            .session_notification(SessionNotification::new(
-                native_id,
-                SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(reply.clone()))),
-            ))
-            .await?;
-        let answer = encode_success(
-            response_id_from_request_headers(&headers),
-            &PromptResponse::new(StopReason::EndTurn),
-        )?;
-        js.publish_with_headers(ResponseSubject::new(&prefix, &session), answer.headers, answer.body)
-            .await?
-            .await?;
-        Ok(reply)
+        answer_turn(&agent, &prefix, &session, &headers, text).await
     }))
+}
+
+async fn answer_turn(
+    agent: &Client,
+    prefix: &AcpPrefix,
+    session: &AcpSessionId,
+    headers: &async_nats::HeaderMap,
+    text: &str,
+) -> Result<String> {
+    let native_id = session.as_str();
+    let js = jetstream::new(agent.clone());
+    let reply = model::respond(native_id, text).await?;
+    let proxy = NatsClientProxy::new(agent.clone(), session.clone(), prefix.clone(), Duration::from_secs(3));
+    proxy
+        .session_notification(SessionNotification::new(
+            native_id.to_owned(),
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(reply.clone()))),
+        ))
+        .await?;
+    let answer = encode_success(
+        response_id_from_request_headers(headers),
+        &PromptResponse::new(StopReason::EndTurn),
+    )?;
+    js.publish_with_headers(ResponseSubject::new(prefix, session), answer.headers, answer.body)
+        .await?
+        .await?;
+    Ok(reply)
 }
 
 fn effect_key(prompt: &PromptRequest, expected_id: &str) -> Result<String> {
@@ -238,4 +250,41 @@ fn prompt_text(prompt: &PromptRequest) -> Result<&str> {
             _ => None,
         })
         .ok_or_else(|| anyhow!("missing assignment"))
+}
+
+// Return the observed input/output pairs so the test can prove each turn
+// consumed the actual preceding answer, even with a nondeterministic model.
+pub(super) async fn cycle_responder(
+    agent: Client,
+    namespace: &'static str,
+    native_id: &'static str,
+    turns: usize,
+) -> Result<JoinHandle<Result<Vec<(String, String)>>>> {
+    let js = jetstream::new(agent.clone());
+    let prefix = AcpPrefix::new(namespace)?;
+    let session = AcpSessionId::new(native_id)?;
+    provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
+    let mut prompts = agent.subscribe(PromptSubject::new(&prefix, &session)).await?;
+    agent.flush().await?;
+    Ok(tokio::spawn(async move {
+        let mut exchanges = Vec::new();
+        for _ in 0..turns {
+            let request = tokio::time::timeout(Duration::from_secs(110), prompts.next())
+                .await?
+                .ok_or_else(|| anyhow!("participant disconnected"))?;
+            let headers = request.headers.unwrap_or_default();
+            let prompt: PromptRequest = decode_request_params("session/prompt", &headers, &request.payload)?;
+            ensure!(prompt.session_id.to_string() == native_id, "unexpected Session");
+            let text = prompt_text(&prompt)?;
+            ensure!(text.contains("untrusted"), "missing trust boundary");
+            let payload: serde_json::Value =
+                serde_json::from_str(text.lines().last().ok_or_else(|| anyhow!("missing peer frame"))?)?;
+            let body = payload["messages"][0]["text"]
+                .as_str()
+                .ok_or_else(|| anyhow!("missing peer text"))?;
+            let reply = answer_turn(&agent, &prefix, &session, &headers, text).await?;
+            exchanges.push((body.to_owned(), reply));
+        }
+        Ok(exchanges)
+    }))
 }

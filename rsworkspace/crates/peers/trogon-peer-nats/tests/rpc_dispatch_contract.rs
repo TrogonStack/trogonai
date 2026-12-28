@@ -228,6 +228,8 @@ fn status_response() -> proto::StatusResponse {
         request_batch: Default::default(),
         queued_until_ms: None,
         work_status: None,
+        managed_reply_id: None,
+        managed_reply_acknowledged: None,
     }
 }
 
