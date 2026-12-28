@@ -51,10 +51,16 @@ function controlReply(value = entry({ status: 'paused', revision: 90071992547409
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
 }
 
-function page(onUnauthenticated = vi.fn()) {
+function page(onUnauthenticated = vi.fn(), memberIds?: string[]) {
   return (
     <QueryClientProvider client={new QueryClient()}>
-      <HandoffActivityPanel project={projectId} teamId={teamId} tag="current" onUnauthenticated={onUnauthenticated} />
+      <HandoffActivityPanel
+        project={projectId}
+        teamId={teamId}
+        tag="current"
+        memberIds={memberIds}
+        onUnauthenticated={onUnauthenticated}
+      />
     </QueryClientProvider>
   );
 }
@@ -481,6 +487,35 @@ it('shows work and job controls only while the signed host allows them', async (
   await screen.findByText('handoff-1');
   expect(screen.queryByText('Work offers')).toBeNull();
   expect(screen.queryByText('Job progress')).toBeNull();
+});
+
+it('lets an authorized operator choose a pending private request as the work correlation id', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockResolvedValueOnce(
+      activityReply({
+        canManageWork: true,
+        entries: [
+          entry({ handoffId: 'msg-removed-9', recipientAgentId: 'agent:removed', replyTo: '', status: 'queued' }),
+          entry({ handoffId: 'msg-private-9', replyTo: '', status: 'accepted' }),
+          entry({ handoffId: 'msg-reply-9', replyTo: 'msg-private-9', status: 'queued' }),
+          entry({ handoffId: 'msg-cancelled-9', replyTo: '', status: 'cancelled' }),
+        ],
+      }),
+    ),
+  );
+  render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
+  expect(await screen.findByText('Work offers')).toBeVisible();
+  const picker = screen.getByRole('combobox', { name: 'Pending private request' });
+  expect(
+    within(picker).getByRole('option', { name: /agent:quinn → agent:remy · accepted · msg-private-9/ }),
+  ).toBeVisible();
+  expect(within(picker).queryByRole('option', { name: /msg-removed-9/ })).toBeNull();
+  expect(within(picker).queryByRole('option', { name: /msg-reply-9/ })).toBeNull();
+  expect(within(picker).queryByRole('option', { name: /msg-cancelled-9/ })).toBeNull();
+  fireEvent.change(picker, { target: { value: 'msg-private-9' } });
+  expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-private-9');
+  expect(screen.queryByText(/private body|sealed|ciphertext/i)).toBeNull();
 });
 
 function decision(overrides: Partial<HandoffDecision> = {}): HandoffDecision {

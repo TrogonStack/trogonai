@@ -150,6 +150,8 @@ The [Team host](../how-to/serve-team-rosters.md) binds one Project per
 tenant account. The NATS subscription identifies the tenant and caller
 but carries no Project ID. Two hosts for different Projects in that
 account could answer the same request.
+[Team collaboration ownership](../reference/team-collaboration.md)
+separates Decider histories, vaults and rebuildable presence.
 
 The hosted Console exposes `GetTeam` to Project members. With managed
 delivery enabled it also exposes `GetActivity` and `ControlHandoff` to

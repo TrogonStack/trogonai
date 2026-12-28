@@ -181,6 +181,7 @@ where
             message: MessageField::some(evidence.metadata().clone()),
             status: Some(status.into()),
             observed_at: MessageField::some(timestamp_from_datetime(&observed_at)),
+            request_batch: Default::default(),
         })
     }
 }

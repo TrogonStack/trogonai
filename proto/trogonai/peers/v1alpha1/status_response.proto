@@ -5,9 +5,14 @@ package trogonai.peers.v1alpha1;
 import "google/protobuf/timestamp.proto";
 import "trogonai/peers/v1alpha1/message_metadata.proto";
 import "trogonai/peers/v1alpha1/message_status.proto";
+import "trogonai/peers/v1alpha1/peer_batch.proto";
 
 message StatusResponse {
   MessageMetadata message = 1;
   MessageStatus status = 2;
   google.protobuf.Timestamp observed_at = 3;
+  // For a managed reply, the caller's single-request presentation. A retry
+  // can acknowledge that presentation without preparing the next assignment.
+  // Omitted for ordinary lookups and multi-message batches.
+  PeerBatch request_batch = 4;
 }

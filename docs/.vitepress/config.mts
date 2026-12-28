@@ -117,6 +117,16 @@ export default async () => {
                   { text: "Sandbox Client", link: "/architecture/sandbox-foundation" },
                 ],
               },
+              {
+                text: "How-to",
+                items: [{ text: "Serve Team rosters", link: "/how-to/serve-team-rosters" }],
+              },
+              {
+                text: "Reference",
+                items: [
+                  { text: "Team collaboration ownership", link: "/reference/team-collaboration" },
+                ],
+              },
             ],
           },
           {

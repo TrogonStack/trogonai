@@ -14,6 +14,9 @@ what the team can check before coding, against the implementation and after depl
 [Follow a checkout fix](./product/agent-teams.md) through a private handoff,
 a review channel and a tester reassignment. The interactive example uses
 sample data to explain the proposed coordination model.
+[Serve Team rosters](./how-to/serve-team-rosters.md) configures the hosted
+Console against JetStream. [Team collaboration ownership](./reference/team-collaboration.md)
+lists which Decider streams and vaults survive host replacement.
 
 Read [Supervising running agents](./research/agent-platform/agent-supervision.md)
 to see what a Board reviewer can learn from a task, who can answer a

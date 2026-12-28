@@ -14,6 +14,30 @@ export type HandoffEntry = {
   timestampMs: bigint;
 };
 
+const pendingPrivateStatuses = new Set(['accepted', 'queued', 'paused', 'prepared']);
+
+/** Opaque IDs match the Team host: non-empty, trimmed, at most 128 UTF-8 bytes, no controls. */
+export function opaqueId(value: string): boolean {
+  return (
+    value.length > 0 &&
+    value.trim() === value &&
+    new TextEncoder().encode(value).length <= 128 &&
+    !/\p{Cc}/u.test(value)
+  );
+}
+
+/** Pending private requests eligible as Work offer correlation IDs for run-claimed. */
+export function eligiblePendingPrivateRequests(entries: readonly HandoffEntry[]): HandoffEntry[] {
+  return entries.filter(
+    (entry) =>
+      !entry.replyTo &&
+      pendingPrivateStatuses.has(entry.status) &&
+      /^[A-Za-z0-9_-]{1,128}$/.test(entry.handoffId) &&
+      opaqueId(entry.senderAgentId) &&
+      opaqueId(entry.recipientAgentId),
+  );
+}
+
 const presence = z
   .object({
     agentId: z.string().refine((id) => id.trim().length > 0),

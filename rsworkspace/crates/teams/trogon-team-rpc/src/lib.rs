@@ -22,7 +22,7 @@ pub use channel_client::{
     work_publish_subjects,
 };
 pub use connection::{authenticated_client, authenticated_worker};
-pub use connector::run_attached;
+pub use connector::{ClaimedAssignment, run_attached, run_claimed};
 pub use constants::{
     TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME,
     TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,

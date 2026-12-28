@@ -20,26 +20,37 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
         };
         // A missing reply is permission to start work only while the original
         // sender is still a member and its assignment has been prepared.
-        let sender = directory
+        let member = directory
             .target(binding.identity.peer_id().as_str())
             .filter(|member| member.binding == binding)
-            .and_then(|member| {
-                member.history.state().inbox.iter().find(|entry| {
-                    entry.message.message_id.as_deref() == Some(parent)
-                        && entry.message.reply_to_message_id.is_none()
-                        && entry.disposition.batch_id.is_some()
-                })
+            .ok_or_else(|| fault(Error::Denied))?;
+        let state = member.history.state();
+        let entry = state
+            .inbox
+            .iter()
+            .find(|entry| {
+                entry.message.message_id.as_deref() == Some(parent)
+                    && entry.message.reply_to_message_id.is_none()
+                    && entry.disposition.batch_id.is_some()
             })
-            .and_then(|entry| entry.message.sender_peer_id.as_deref())
+            .ok_or_else(|| fault(Error::Denied))?;
+        let sender = entry
+            .message
+            .sender_peer_id
+            .as_deref()
             .and_then(|id| directory.target(id))
             .ok_or_else(|| fault(Error::Denied))?;
         if sender.binding.collaboration != binding.collaboration {
             return Err(fault(Error::Denied));
         }
         self.active(&binding.team, parent).await?;
+        let original = state
+            .batches
+            .iter()
+            .find(|batch| batch.batch_id == entry.disposition.batch_id && batch.message_ids == [parent]);
         // Only a verified absence permits starting a turn. Keep the standard
         // Peer fault contract for ordinary status lookups.
-        application
+        let mut response = application
             .application()
             .status(owner, request)
             .await
@@ -49,6 +60,10 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
                 }
                 PeerApplicationError::Denied(_) | PeerApplicationError::Scope => fault(Error::Denied),
                 _ => fault(Error::Unavailable),
-            })
+            })?;
+        if let Some(batch) = original {
+            response.request_batch = batch.clone().into();
+        }
+        Ok(response)
     }
 }

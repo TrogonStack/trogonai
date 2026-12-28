@@ -152,5 +152,8 @@ show why Kit’s answer was rejected and which result the team kept.
 <BuildProgress :items="$frontmatter.progress" />
 
 Explore [agent definitions](./agents.md), [session recovery](./sessions.md)
-and [workflows](../architecture/workflows.md). For the existing connector
-test and its limits, see [native peer host acceptance](../how-to/run-peer-native-host-acceptance.md).
+and [workflows](../architecture/workflows.md). Look up
+[Team collaboration ownership](../reference/team-collaboration.md) for
+stream names, restore behavior and current limits. For the existing
+connector test and its limits, see
+[native peer host acceptance](../how-to/run-peer-native-host-acceptance.md).
