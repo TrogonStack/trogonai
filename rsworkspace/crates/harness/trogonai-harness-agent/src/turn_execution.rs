@@ -1001,6 +1001,73 @@ async fn append_completed_step_status(
     }
 }
 
+async fn interrupt_before_dispatch(
+    seams: &TurnRunSeams<'_, '_>,
+    turn: &TurnRun<'_>,
+    state: &TurnLoopState,
+    open: &mut OpenTurn<'_>,
+    suffix: &TurnSuffix<'_>,
+) -> Result<(), TurnExecutionError> {
+    let model = turn.job.route.model.clone();
+    let mut route = crate::checkpoint::RecoveryRoute::new(
+        model.clone(),
+        turn.config.settings.fast_mode,
+        state.recovery.route_fast_mode,
+    );
+    route.authority = Some(seams.credential.authority(turn.job.provider, model));
+    let saved_source = turn
+        .job
+        .recovery
+        .as_ref()
+        .filter(|_| state.recovery.restore_source)
+        .and_then(|recovery| recovery.checkpoint.assistant_source.as_str())
+        .unwrap_or_default();
+    crate::checkpoint::persist_terminal_checkpoint(
+        seams.checkpoints,
+        seams.clock,
+        crate::checkpoint::InterruptedTurn {
+            turn_id: NonZeroU64::new(open.turn_id.get()).ok_or(TurnExecutionError::Unnamed)?,
+            user: open.user.clone(),
+            current_turn_messages: suffix.messages(),
+        },
+        crate::checkpoint::RecoveryDecision {
+            cause: state.recovery.cause,
+            strategy: Some(crate::recovery::Strategy::Stop),
+            tool_state: state.recovery.tool_evidence,
+            assistant_source: open.stop_state.checkpoint_assistant_source(saved_source).into_owned(),
+            route,
+            attempts: crate::checkpoint::RecoveryAttempts::new(state.recovery.attempt_limit, state.recovery.attempt)
+                .settled(),
+        },
+        seams.tracer,
+        state.last_step_context,
+    )
+    .await?;
+    interrupt_turn(
+        InterruptSeams {
+            clock: seams.clock,
+            tracer: seams.tracer,
+            context: state.last_step_context,
+            recovery_line: &mut open.recovery_line,
+            statuses: seams.statuses,
+            finalization: &mut open.finalization,
+            finish_trace: &mut open.finish_trace,
+            record: &mut open.record,
+        },
+        InterruptedTurn {
+            user: open.user,
+            partial_assistant: None,
+            active_tool_call: None,
+            completed_tool_names: suffix.completed_tool_names(),
+            current_turn_messages: suffix.messages(),
+            retained_candidate: open.stop_state.retained_candidate.as_deref(),
+        },
+    )
+    .await?;
+    clear_recovery_checkpoint_on_user_cancel(seams.checkpoints).await;
+    Ok(())
+}
+
 /// Takes steps until one of them ends the turn or the turn runs out of them.
 async fn run_step_loop(
     seams: &mut TurnRunSeams<'_, '_>,
@@ -1242,66 +1309,7 @@ async fn run_step_loop(
             {
                 Ok(opened) => opened,
                 Err(TurnCancelledError) => {
-                    let model = turn.job.route.model.clone();
-                    let mut route = crate::checkpoint::RecoveryRoute::new(
-                        model.clone(),
-                        config.settings.fast_mode,
-                        state.recovery.route_fast_mode,
-                    );
-                    route.authority = Some(seams.credential.authority(turn.job.provider, model));
-                    let saved_source = turn
-                        .job
-                        .recovery
-                        .as_ref()
-                        .filter(|_| state.recovery.restore_source)
-                        .and_then(|recovery| recovery.checkpoint.assistant_source.as_str())
-                        .unwrap_or_default();
-                    crate::checkpoint::persist_terminal_checkpoint(
-                        seams.checkpoints,
-                        seams.clock,
-                        crate::checkpoint::InterruptedTurn {
-                            turn_id: NonZeroU64::new(open.turn_id.get()).ok_or(TurnExecutionError::Unnamed)?,
-                            user: open.user.clone(),
-                            current_turn_messages: suffix.messages(),
-                        },
-                        crate::checkpoint::RecoveryDecision {
-                            cause: state.recovery.cause,
-                            strategy: Some(crate::recovery::Strategy::Stop),
-                            tool_state: state.recovery.tool_evidence,
-                            assistant_source: open.stop_state.checkpoint_assistant_source(saved_source).into_owned(),
-                            route,
-                            attempts: crate::checkpoint::RecoveryAttempts::new(
-                                state.recovery.attempt_limit,
-                                state.recovery.attempt,
-                            )
-                            .settled(),
-                        },
-                        seams.tracer,
-                        state.last_step_context,
-                    )
-                    .await?;
-                    interrupt_turn(
-                        InterruptSeams {
-                            clock: seams.clock,
-                            tracer: seams.tracer,
-                            context: state.last_step_context,
-                            recovery_line: &mut open.recovery_line,
-                            statuses: seams.statuses,
-                            finalization: &mut open.finalization,
-                            finish_trace: &mut open.finish_trace,
-                            record: &mut open.record,
-                        },
-                        InterruptedTurn {
-                            user: open.user,
-                            partial_assistant: None,
-                            active_tool_call: None,
-                            completed_tool_names: suffix.completed_tool_names(),
-                            current_turn_messages: suffix.messages(),
-                            retained_candidate: open.stop_state.retained_candidate.as_deref(),
-                        },
-                    )
-                    .await?;
-                    clear_recovery_checkpoint_on_user_cancel(seams.checkpoints).await;
+                    interrupt_before_dispatch(seams, turn, state, open, suffix).await?;
                     break 'step StepFlow::Over;
                 }
             };
@@ -1436,6 +1444,16 @@ async fn run_step_loop(
 
             let answered = match end {
                 AttemptLoopEnd::Over => break 'step StepFlow::Over,
+                AttemptLoopEnd::Aborted => {
+                    if config.cancel.is_cancelled() {
+                        interrupt_before_dispatch(seams, turn, state, open, suffix).await?;
+                    } else {
+                        open.recovery_line.take_down(seams.statuses).await;
+                        finish_exhausted_turn(seams, config, open, suffix, ExhaustedTurn::step_limit(&config.steps))
+                            .await?;
+                    }
+                    break 'step StepFlow::Over;
+                }
                 // The loop head sees the spent budget and ends the turn on it.
                 AttemptLoopEnd::TokenBudgetSpent => {
                     open.recovery_line.take_down(seams.statuses).await;
@@ -2529,6 +2547,16 @@ async fn run_step_loop(
         );
         exhausted_turn(suffix.messages(), &config.steps, step)
     };
+    finish_exhausted_turn(seams, config, open, suffix, exhausted).await
+}
+
+async fn finish_exhausted_turn(
+    seams: &TurnRunSeams<'_, '_>,
+    config: &RuntimeConfig,
+    open: &mut OpenTurn<'_>,
+    suffix: &TurnSuffix<'_>,
+    exhausted: ExhaustedTurn<'_>,
+) -> Result<(), TurnExecutionError> {
     if matches!(
         config.steps.on_limit,
         crate::runtime_config::StepLimitPolicy::ReturnNotice(_)
