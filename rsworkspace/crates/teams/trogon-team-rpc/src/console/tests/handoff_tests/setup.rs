@@ -234,10 +234,22 @@ impl Setup {
     }
 
     pub async fn set_grant(&self, agent: &str, capabilities: &[&str], capacity: u64, ttl_ms: i64) -> Result<()> {
+        self.set_role_grant(agent, "reviewer", capabilities, capacity, ttl_ms)
+            .await
+    }
+
+    pub async fn set_role_grant(
+        &self,
+        agent: &str,
+        role: &str,
+        capabilities: &[&str],
+        capacity: u64,
+        ttl_ms: i64,
+    ) -> Result<()> {
         let key = ["demo", "shop", "checkout", agent].map(hex::encode).join(".");
         let record = json!({
           "version":1,"tenant_id":"demo","project_id":"shop","team_id":"checkout","agent_id":agent,
-          "agent_revision":1,"roles":["reviewer"],"capabilities":capabilities,"claim_capacity":capacity,
+          "agent_revision":1,"roles":[role],"capabilities":capabilities,"claim_capacity":capacity,
           "expires_at":chrono::Utc::now().timestamp_millis()+ttl_ms
         });
         self.js

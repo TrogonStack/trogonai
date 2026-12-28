@@ -8,9 +8,10 @@ use trogon_peer_nats::{
 };
 use trogon_team_rpc::{JobRpcClient, WorkRpcClient, authenticated_worker};
 use trogonai_proto::teams::{
-    ClaimWorkRequest, CompleteWorkRequest, GetJobRequest, GetWorkRequest, JobDependency, JobDependencyTarget,
-    JobPanelDef, JobPanelView, JobPlan, JobReviewView, JobStepDef, JobStepView, JobView, ProjectId, RenewWorkRequest,
-    SubmitReviewRequest, SubmitStepResultRequest, TeamId, WorkView,
+    ClaimWorkRequest, CompleteWorkRequest, EligibleWork, GetJobRequest, GetWorkRequest, JobDependency,
+    JobDependencyTarget, JobPanelDef, JobPanelView, JobPlan, JobReviewView, JobStepDef, JobStepView, JobView,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId, RenewWorkRequest, SubmitReviewRequest,
+    SubmitStepResultRequest, TeamId, WorkView,
 };
 
 mod constants;
@@ -34,6 +35,8 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Operation {
+    /// Discover eligible role offers without claiming.
+    List,
     /// Read safe work status without claiming.
     Get {
         #[arg(long)]
@@ -172,6 +175,22 @@ fn work_page(work: WorkView) -> Value {
     Value::Object(page)
 }
 
+fn offer_page(offer: EligibleWork) -> Value {
+    Value::Object(Map::from_iter([
+        ("task_id".into(), Value::from(offer.task_id)),
+        ("revision".into(), Value::from(offer.revision)),
+        ("role_id".into(), Value::from(offer.role_id)),
+        ("offer_budget".into(), Value::from(offer.offer_budget)),
+    ]))
+}
+
+fn offers_page(response: ListEligibleWorkResponse) -> Value {
+    Value::Object(Map::from_iter([(
+        "offers".into(),
+        Value::Array(response.offers.into_iter().map(offer_page).collect()),
+    )]))
+}
+
 fn dependency(dep: JobDependency) -> Value {
     match dep.target {
         Some(JobDependencyTarget::StepId(id)) => Value::Object(Map::from_iter([("step_id".into(), id.into())])),
@@ -287,6 +306,15 @@ async fn execute(
     operation: Operation,
 ) -> Result<Value> {
     match operation {
+        Operation::List => {
+            let response = work_rpc
+                .list_eligible_work(&ListEligibleWorkRequest {
+                    project_id: project_id(scope),
+                    team_id: team_id(scope),
+                })
+                .await?;
+            Ok(offers_page(response))
+        }
         Operation::Get { task } => {
             let task_id = opaque("task", task)?;
             let response = work_rpc

@@ -204,17 +204,22 @@ impl Host {
         if grant.agent_revision != binding.revision {
             return Err(Error::Denied);
         }
-        let context = work::Context::agent(&grant, &self.project, now_ms()?)?;
-        let reply = work::dispatch(
-            &owner
-                .tasks
-                .clone()
-                .with_headers(audit(PrincipalKind::Agent, &binding.agent)?),
-            &context,
-            method,
-            body,
-        )
-        .await?;
+        let now = now_ms()?;
+        let context = work::Context::agent(&grant, &self.project, now)?;
+        let reply = if method == "ListEligibleWork" {
+            work::list_eligible(&owner.tasks, &grant, now, body).await?
+        } else {
+            work::dispatch(
+                &owner
+                    .tasks
+                    .clone()
+                    .with_headers(audit(PrincipalKind::Agent, &binding.agent)?),
+                &context,
+                method,
+                body,
+            )
+            .await?
+        };
         if self.enrolled_binding(caller).await? != binding
             || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
         {

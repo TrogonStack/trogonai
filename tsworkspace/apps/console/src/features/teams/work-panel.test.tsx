@@ -183,7 +183,9 @@ it('offers work with a stable offer id across retries and structured capabilitie
   fireEvent.change(screen.getByLabelText('Role ID'), { target: { value: 'tester' } });
   fireEvent.change(screen.getByLabelText('Correlation ID'), { target: { value: 'corr-1' } });
   fireEvent.change(screen.getByLabelText('Evidence reference'), { target: { value: 'ev-1' } });
+  expect(screen.getByText(/blank or zero budget/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '30' } });
+  expect(screen.getByText(/Agents can discover this offer/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Required capability'), { target: { value: 'payments.test' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add capability' }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));

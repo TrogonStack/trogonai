@@ -1,3 +1,4 @@
+use super::super::denied;
 use super::*;
 use crate::console::constants::{JOB, WORK};
 
@@ -32,6 +33,24 @@ fn offer() -> OfferWorkRequest {
         evidence_ref: Some("input-1".into()),
         required_capabilities: vec!["verify".into()],
         budget: Some(3),
+    }
+}
+
+fn list() -> ListEligibleWorkRequest {
+    ListEligibleWorkRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+    }
+}
+
+fn expected_offers(revision: u64) -> ListEligibleWorkResponse {
+    ListEligibleWorkResponse {
+        offers: vec![EligibleWork {
+            task_id: Some("task-1".into()),
+            revision: Some(revision),
+            role_id: Some("reviewer".into()),
+            offer_budget: Some(3),
+        }],
     }
 }
 
@@ -292,6 +311,68 @@ async fn operator_cancels_a_reassigned_claim_and_neither_holder_can_complete() -
     assert!(remy.complete_work(&result).await.is_err());
     result.fencing_token = accepted.work.fencing_token;
     assert!(quinn.complete_work(&result).await.is_err());
+    work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn agents_discover_only_eligible_open_or_expired_work_over_tls() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    let work = host.register_work(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    operator.activity(&setup, &host).await?;
+    send(&app, &operator, WORK, "OfferWork", &offer(), StatusCode::OK).await?;
+    for name in ["quinn", "remy"] {
+        broker.rpc(name).await?.enroll(&enrollment(name, "one")).await?;
+    }
+    let quinn = broker.work("quinn").await?;
+    let remy = broker.work("remy").await?;
+    assert!(quinn.list_eligible_work(&list()).await.is_err_and(denied));
+    setup.set_grant("quinn", &["other"], 3, 300_000).await?;
+    assert!(quinn.list_eligible_work(&list()).await?.offers.is_empty());
+    setup.set_role_grant("quinn", "author", &["verify"], 3, 300_000).await?;
+    assert!(quinn.list_eligible_work(&list()).await?.offers.is_empty());
+    setup.set_grant("quinn", &["verify"], 2, 300_000).await?;
+    assert!(quinn.list_eligible_work(&list()).await?.offers.is_empty());
+    for name in ["quinn", "remy"] {
+        setup.grant(name).await?;
+    }
+    let mut foreign = list();
+    foreign.team_id = TeamId {
+        value: Some("other".into()),
+    }
+    .into();
+    assert!(quinn.list_eligible_work(&foreign).await.is_err_and(denied));
+    let mut foreign = list();
+    foreign.project_id = ProjectId { value: "other".into() }.into();
+    assert!(quinn.list_eligible_work(&foreign).await.is_err_and(denied));
+    let expected = expected_offers(1);
+    assert_eq!(quinn.list_eligible_work(&list()).await?, expected);
+    assert_eq!(remy.list_eligible_work(&list()).await?, expected);
+    setup.expired_claim().await?;
+    let reclaimable = expected_offers(2);
+    assert_eq!(quinn.list_eligible_work(&list()).await?, reclaimable);
+    assert_eq!(remy.list_eligible_work(&list()).await?, reclaimable);
+    let claim = ClaimWorkRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        task_id: offer().task_id,
+        role_id: offer().role_id,
+        budget: Some(3),
+        expected_revision: Some(2),
+    };
+    quinn.claim_work(&claim).await?;
+    assert!(quinn.list_eligible_work(&list()).await?.offers.is_empty());
+    assert!(remy.list_eligible_work(&list()).await?.offers.is_empty());
+    setup.remove_remy().await?;
+    assert!(remy.list_eligible_work(&list()).await.is_err_and(denied));
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())
