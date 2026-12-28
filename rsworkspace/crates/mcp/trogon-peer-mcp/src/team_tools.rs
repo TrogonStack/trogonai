@@ -5,7 +5,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, ClaimWorkRequest, CompleteWorkRequest, GetWorkRequest, JoinChannelRequest,
-    LeaveChannelRequest, PostToChannelRequest, ProjectId, ReadChannelRequest, RenewWorkRequest, TeamId, WorkView,
+    LeaveChannelRequest, ListChannelsRequest, ListEligibleWorkRequest, PostToChannelRequest, ProjectId,
+    ReadChannelRequest, RenewWorkRequest, TeamId, WorkView,
 };
 
 use crate::argument_issue::ArgumentIssue;
@@ -13,17 +14,33 @@ use crate::model_tool_spec::ModelToolSpec;
 use crate::team_backend::{TeamChannelBackend, TeamWorkBackend};
 use crate::team_channel_text::ChannelPostText;
 use crate::team_inputs::{
-    ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, WorkClaimInput, WorkCompleteInput,
-    WorkGetInput, WorkRenewInput,
+    ChannelListInput, ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, WorkClaimInput,
+    WorkCompleteInput, WorkGetInput, WorkListInput, WorkRenewInput,
 };
 use crate::team_opaque::OpaqueId;
-use crate::team_outputs::{channel_page, post_page, revision_page, work_page};
+use crate::team_outputs::{channel_page, channel_summaries, offers_page, post_page, revision_page, work_page};
 use crate::team_scope::TeamProjectScope;
 use crate::team_tool_spec::constants::{
-    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM, WORK_COMPLETE, WORK_GET,
-    WORK_RENEW,
+    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_LIST, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM,
+    WORK_COMPLETE, WORK_GET, WORK_LIST, WORK_RENEW,
 };
 use crate::{PeerMcpError, ToolArgumentError};
+
+pub(crate) async fn channel_list<B: TeamChannelBackend>(
+    backend: &B,
+    scope: &TeamProjectScope,
+    request: CallToolRequestParams,
+) -> Result<CallToolResult, PeerMcpError> {
+    let _: ChannelListInput = parse_input(request, &CHANNEL_LIST)?;
+    let response = backend
+        .list_channels(&ListChannelsRequest {
+            project_id: project_id(scope),
+            team_id: team_id(scope),
+        })
+        .await
+        .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;
+    json_result(channel_summaries(response)?)
+}
 
 pub(crate) async fn channel_read<B: TeamChannelBackend>(
     backend: &B,
@@ -168,6 +185,22 @@ pub(crate) async fn channel_post<B: TeamChannelBackend>(
         .await
         .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;
     json_result(post_page(response.revision, response.message_id))
+}
+
+pub(crate) async fn work_list<B: TeamWorkBackend>(
+    backend: &B,
+    scope: &TeamProjectScope,
+    request: CallToolRequestParams,
+) -> Result<CallToolResult, PeerMcpError> {
+    let _: WorkListInput = parse_input(request, &WORK_LIST)?;
+    let response = backend
+        .list_eligible_work(&ListEligibleWorkRequest {
+            project_id: project_id(scope),
+            team_id: team_id(scope),
+        })
+        .await
+        .map_err(|error| PeerMcpError::TeamWork(Box::new(error)))?;
+    json_result(offers_page(response)?)
 }
 
 pub(crate) async fn work_get<B: TeamWorkBackend>(

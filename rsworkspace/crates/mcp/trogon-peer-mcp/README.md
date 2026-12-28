@@ -111,14 +111,15 @@ invalid identity, routing, availability and anonymous authentication settings.
 | `PEER_TEAM_PROJECT_ID` | Required when either Team opt-in is enabled. Trusted Project scope; never a tool argument. |
 | `PEER_TEAM_ID` | Required when either Team opt-in is enabled. Trusted Team scope; never a tool argument. |
 
-When enabled, channel tools are `team_channel_read`, `team_channel_join`,
-`team_channel_leave`, `team_channel_mark_read` and `team_channel_post`. Work
-tools are `team_work_get`, `team_work_claim`, `team_work_renew` and
-`team_work_complete`. They reuse authenticated `ChannelRpcClient` and
-`WorkRpcClient` with the connector's requester identity. Tool arguments never
-accept caller, actor, project, team, tenant or connection overrides. Reading a
-channel does not advance the cursor. Neither surface starts a turn or performs
-administration.
+When enabled, channel tools are `team_channel_list`, `team_channel_read`,
+`team_channel_join`, `team_channel_leave`, `team_channel_mark_read` and
+`team_channel_post`. Work tools are `team_work_list`, `team_work_get`,
+`team_work_claim`, `team_work_renew` and `team_work_complete`. They reuse
+authenticated `ChannelRpcClient` and `WorkRpcClient` with the connector's
+requester identity. Tool arguments never accept caller, actor, project, team,
+tenant or connection overrides. Channel and work lists take no arguments and
+return summaries without message content. Reading a channel does not advance
+the cursor. Neither surface starts a turn or performs administration.
 
 `NATS_URL`, `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`,
 `NATS_JWT`, `NATS_SEED`, `NATS_CA`, `NATS_CERT`, `NATS_KEY` and

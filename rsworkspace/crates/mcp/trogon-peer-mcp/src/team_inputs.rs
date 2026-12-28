@@ -2,6 +2,10 @@ use serde::Deserialize;
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct ChannelListInput {}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct ChannelReadInput {
     #[schemars(length(min = 1, max = 128), description = "Channel ID within the configured Team.")]
     pub(crate) channel: String,
@@ -66,6 +70,10 @@ pub(crate) struct ChannelPostInput {
     #[schemars(description = "Optional distinct member mentions; at most 128.")]
     pub(crate) mentions: Option<Vec<String>>,
 }
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct WorkListInput {}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

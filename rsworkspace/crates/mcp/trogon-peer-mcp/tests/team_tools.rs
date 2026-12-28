@@ -13,14 +13,16 @@ use trogon_peer_mcp::{
 };
 use trogonai_proto::peers::v1alpha1 as v1;
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
-    CompleteWorkResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest, JoinChannelResponse,
-    LeaveChannelRequest, LeaveChannelResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
+    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ChannelSummary, ClaimWorkRequest, ClaimWorkResponse,
+    CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
+    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
     ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, WorkView,
 };
 
 #[derive(Clone, Debug, PartialEq)]
 enum ChannelCall {
+    List(ListChannelsRequest),
     Read(ReadChannelRequest),
     Join(JoinChannelRequest),
     Leave(LeaveChannelRequest),
@@ -30,6 +32,7 @@ enum ChannelCall {
 
 #[derive(Clone, Debug, PartialEq)]
 enum WorkCall {
+    List(ListEligibleWorkRequest),
     Get(GetWorkRequest),
     Claim(ClaimWorkRequest),
     Renew(RenewWorkRequest),
@@ -39,11 +42,13 @@ enum WorkCall {
 #[derive(Clone)]
 struct ChannelBackend {
     calls: Arc<Mutex<Vec<ChannelCall>>>,
+    list_response: Arc<Mutex<ListChannelsResponse>>,
 }
 
 #[derive(Clone)]
 struct WorkBackend {
     calls: Arc<Mutex<Vec<WorkCall>>>,
+    list_response: Arc<Mutex<ListEligibleWorkResponse>>,
 }
 
 #[derive(Clone)]
@@ -186,6 +191,14 @@ impl DetachPeer for PeerBackend {
 impl TeamChannelBackend for ChannelBackend {
     type Error = std::io::Error;
 
+    async fn list_channels(&self, request: &ListChannelsRequest) -> Result<ListChannelsResponse, Self::Error> {
+        self.calls
+            .lock()
+            .expect("calls")
+            .push(ChannelCall::List(request.clone()));
+        Ok(self.list_response.lock().expect("list").clone())
+    }
+
     async fn join_channel(&self, request: &JoinChannelRequest) -> Result<JoinChannelResponse, Self::Error> {
         self.calls
             .lock()
@@ -252,6 +265,14 @@ impl TeamChannelBackend for ChannelBackend {
 impl TeamWorkBackend for WorkBackend {
     type Error = Infallible;
 
+    async fn list_eligible_work(
+        &self,
+        request: &ListEligibleWorkRequest,
+    ) -> Result<ListEligibleWorkResponse, Self::Error> {
+        self.calls.lock().expect("calls").push(WorkCall::List(request.clone()));
+        Ok(self.list_response.lock().expect("list").clone())
+    }
+
     async fn get_work(&self, request: &GetWorkRequest) -> Result<GetWorkResponse, Self::Error> {
         self.calls.lock().expect("calls").push(WorkCall::Get(request.clone()));
         Ok(GetWorkResponse {
@@ -305,6 +326,42 @@ fn work_view() -> WorkView {
     }
 }
 
+fn channel_backend(list: ListChannelsResponse) -> ChannelBackend {
+    ChannelBackend {
+        calls: Arc::new(Mutex::new(Vec::new())),
+        list_response: Arc::new(Mutex::new(list)),
+    }
+}
+
+fn work_backend(list: ListEligibleWorkResponse) -> WorkBackend {
+    WorkBackend {
+        calls: Arc::new(Mutex::new(Vec::new())),
+        list_response: Arc::new(Mutex::new(list)),
+    }
+}
+
+fn default_channel_list() -> ListChannelsResponse {
+    ListChannelsResponse {
+        channels: vec![ChannelSummary {
+            channel_id: Some("reviews".into()),
+            revision: Some(2),
+            joined: Some(true),
+            archived: Some(false),
+        }],
+    }
+}
+
+fn default_work_list() -> ListEligibleWorkResponse {
+    ListEligibleWorkResponse {
+        offers: vec![EligibleWork {
+            task_id: Some("verify-retry".into()),
+            revision: Some(2),
+            role_id: Some("reviewer".into()),
+            offer_budget: Some(3),
+        }],
+    }
+}
+
 fn team_adapter(
     channel: Option<ChannelBackend>,
     work: Option<WorkBackend>,
@@ -316,8 +373,10 @@ fn team_adapter(
 async fn peer_defaults_omit_team_tools_until_opted_in() {
     let adapter = PeerMcp::new(PeerBackend, config()).expect("config");
     for name in [
+        "team_channel_list",
         "team_channel_read",
         "team_channel_post",
+        "team_work_list",
         "team_work_get",
         "team_work_complete",
     ] {
@@ -333,13 +392,12 @@ async fn peer_defaults_omit_team_tools_until_opted_in() {
 
 #[tokio::test]
 async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
-    let channel = ChannelBackend {
-        calls: Arc::new(Mutex::new(Vec::new())),
-    };
+    let channel = channel_backend(default_channel_list());
     let calls = channel.calls.clone();
     let adapter = team_adapter(Some(channel), None);
     bind(&adapter).await;
     for name in [
+        "team_channel_list",
         "team_channel_read",
         "team_channel_join",
         "team_channel_leave",
@@ -348,14 +406,28 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
     ] {
         let tool = ServerHandler::get_tool(&adapter, name).expect(name);
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)));
+        let properties = tool.input_schema.get("properties").and_then(Value::as_object);
         for field in ["caller", "actor", "sender", "project", "team", "tenant", "connection"] {
             assert!(
-                tool.input_schema["properties"].get(field).is_none(),
+                properties.is_none_or(|properties| properties.get(field).is_none()),
                 "{name} exposes {field}"
             );
         }
     }
     assert!(ServerHandler::get_tool(&adapter, "team_work_get").is_none());
+    assert!(ServerHandler::get_tool(&adapter, "team_work_list").is_none());
+
+    let listed = result_json(
+        adapter
+            .invoke(request("team_channel_list", json!({})))
+            .await
+            .expect("list"),
+    );
+    assert_eq!(listed["channels"].as_array().expect("channels").len(), 1);
+    assert_eq!(listed["channels"][0]["channel_id"], "reviews");
+    assert!(listed["channels"][0].get("text").is_none());
+    assert!(listed["channels"][0].get("posts").is_none());
+    assert!(listed["channels"][0].get("message_id").is_none());
 
     let page = result_json(
         adapter
@@ -407,8 +479,16 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
 
     {
         let recorded = calls.lock().expect("calls");
-        assert_eq!(recorded.len(), 4);
-        let ChannelCall::Read(read) = &recorded[0] else {
+        assert_eq!(recorded.len(), 5);
+        let ChannelCall::List(list) = &recorded[0] else {
+            panic!("expected list");
+        };
+        assert_eq!(list.project_id.as_option().map(|id| id.value.as_str()), Some("shop"));
+        assert_eq!(
+            list.team_id.as_option().and_then(|id| id.value.as_deref()),
+            Some("checkout")
+        );
+        let ChannelCall::Read(read) = &recorded[1] else {
             panic!("expected read");
         };
         assert_eq!(read.project_id.as_option().map(|id| id.value.as_str()), Some("shop"));
@@ -418,7 +498,7 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
         );
         assert_eq!(read.channel_id.as_deref(), Some("reviews"));
         assert_eq!(read.limit, Some(16));
-        let ChannelCall::Post(post) = &recorded[2] else {
+        let ChannelCall::Post(post) = &recorded[3] else {
             panic!("expected post");
         };
         assert_eq!(post.text.as_deref(), Some("Retry released"));
@@ -434,7 +514,7 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
         .await
         .expect_err("duplicate mention");
     assert_eq!(duplicate.code(), PeerMcpErrorCode::InvalidArguments);
-    assert_eq!(calls.lock().expect("calls").len(), 4);
+    assert_eq!(calls.lock().expect("calls").len(), 5);
     let rejected = adapter
         .invoke(request(
             "team_channel_post",
@@ -452,27 +532,42 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
 
 #[tokio::test]
 async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
-    let work = WorkBackend {
-        calls: Arc::new(Mutex::new(Vec::new())),
-    };
+    let work = work_backend(default_work_list());
     let calls = work.calls.clone();
     let adapter = team_adapter(None, Some(work));
     bind(&adapter).await;
     for name in [
+        "team_work_list",
         "team_work_get",
         "team_work_claim",
         "team_work_renew",
         "team_work_complete",
     ] {
         let tool = ServerHandler::get_tool(&adapter, name).expect(name);
+        let properties = tool.input_schema.get("properties").and_then(Value::as_object);
         for field in ["caller", "actor", "sender", "project", "team", "tenant", "connection"] {
             assert!(
-                tool.input_schema["properties"].get(field).is_none(),
+                properties.is_none_or(|properties| properties.get(field).is_none()),
                 "{name} exposes {field}"
             );
         }
     }
     assert!(ServerHandler::get_tool(&adapter, "team_channel_read").is_none());
+    assert!(ServerHandler::get_tool(&adapter, "team_channel_list").is_none());
+
+    let listed = result_json(
+        adapter
+            .invoke(request("team_work_list", json!({})))
+            .await
+            .expect("list"),
+    );
+    assert_eq!(listed["offers"].as_array().expect("offers").len(), 1);
+    assert_eq!(listed["offers"][0]["task_id"], "verify-retry");
+    assert_eq!(listed["offers"][0]["role_id"], "reviewer");
+    assert_eq!(listed["offers"][0]["offer_budget"], 3);
+    assert!(listed["offers"][0].get("correlation_id").is_none());
+    assert!(listed["offers"][0].get("evidence_ref").is_none());
+    assert!(listed["offers"][0].get("text").is_none());
 
     let page = result_json(
         adapter
@@ -550,8 +645,16 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     );
 
     let recorded = calls.lock().expect("calls");
-    assert_eq!(recorded.len(), 4);
-    let WorkCall::Claim(claim) = &recorded[1] else {
+    assert_eq!(recorded.len(), 5);
+    let WorkCall::List(list) = &recorded[0] else {
+        panic!("expected list");
+    };
+    assert_eq!(list.project_id.as_option().map(|id| id.value.as_str()), Some("shop"));
+    assert_eq!(
+        list.team_id.as_option().and_then(|id| id.value.as_deref()),
+        Some("checkout")
+    );
+    let WorkCall::Claim(claim) = &recorded[2] else {
         panic!("expected claim");
     };
     assert_eq!(claim.project_id.as_option().map(|id| id.value.as_str()), Some("shop"));
@@ -565,10 +668,85 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
 }
 
 #[tokio::test]
-async fn channel_read_does_not_advance_cursor() {
-    let channel = ChannelBackend {
-        calls: Arc::new(Mutex::new(Vec::new())),
+async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
+    let channel = channel_backend(default_channel_list());
+    let channel_calls = channel.calls.clone();
+    let channel_list = channel.list_response.clone();
+    let work = work_backend(default_work_list());
+    let work_calls = work.calls.clone();
+    let work_list = work.list_response.clone();
+    let adapter = team_adapter(Some(channel), Some(work));
+    bind(&adapter).await;
+
+    for (name, args) in [
+        ("team_channel_list", json!({"project":"other"})),
+        ("team_channel_list", json!({"team":"ops"})),
+        ("team_channel_list", json!({"caller":"intruder"})),
+        ("team_channel_list", json!({"channel":"reviews"})),
+        ("team_work_list", json!({"project":"other"})),
+        ("team_work_list", json!({"actor":"intruder"})),
+        ("team_work_list", json!({"task":"verify-retry"})),
+        ("team_work_list", json!({"connection":"foreign"})),
+    ] {
+        let error = adapter.invoke(request(name, args)).await.expect_err(name);
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidArguments, "{name}");
+    }
+    assert!(channel_calls.lock().expect("calls").is_empty());
+    assert!(work_calls.lock().expect("calls").is_empty());
+
+    *channel_list.lock().expect("list") = ListChannelsResponse {
+        channels: (0..129)
+            .map(|index| ChannelSummary {
+                channel_id: Some(format!("channel-{index}")),
+                revision: Some(1),
+                joined: Some(false),
+                archived: Some(false),
+            })
+            .collect(),
     };
+    let overflow = adapter
+        .invoke(request("team_channel_list", json!({})))
+        .await
+        .expect_err("overflow");
+    assert_eq!(overflow.code(), PeerMcpErrorCode::InvalidMetadata);
+
+    *work_list.lock().expect("list") = ListEligibleWorkResponse {
+        offers: vec![EligibleWork {
+            task_id: Some("bad\nid".into()),
+            revision: Some(1),
+            role_id: Some("reviewer".into()),
+            offer_budget: Some(1),
+        }],
+    };
+    let invalid = adapter
+        .invoke(request("team_work_list", json!({})))
+        .await
+        .expect_err("opaque");
+    assert_eq!(invalid.code(), PeerMcpErrorCode::InvalidMetadata);
+
+    for value in [None, Some(0)] {
+        let mut incomplete = default_work_list();
+        incomplete.offers[0].offer_budget = value;
+        *work_list.lock().expect("list") = incomplete;
+        let error = adapter
+            .invoke(request("team_work_list", json!({})))
+            .await
+            .expect_err("missing budget");
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidMetadata);
+        let mut incomplete = default_channel_list();
+        incomplete.channels[0].revision = value;
+        *channel_list.lock().expect("list") = incomplete;
+        let error = adapter
+            .invoke(request("team_channel_list", json!({})))
+            .await
+            .expect_err("missing revision");
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidMetadata);
+    }
+}
+
+#[tokio::test]
+async fn channel_read_does_not_advance_cursor() {
+    let channel = channel_backend(default_channel_list());
     let calls = channel.calls.clone();
     let adapter = team_adapter(Some(channel), None);
     bind(&adapter).await;
@@ -590,7 +768,7 @@ fn team_channel_errors_omit_source_text_from_display() {
 
 #[tokio::test]
 async fn served_team_errors_redact_post_text_and_backend_sources() {
-    let adapter = team_adapter(Some(ChannelBackend { calls: Arc::default() }), None);
+    let adapter = team_adapter(Some(channel_backend(default_channel_list())), None);
     bind(&adapter).await;
     let (server_transport, client_transport) = tokio::io::duplex(32 * 1024);
     let server = tokio::spawn(async move {

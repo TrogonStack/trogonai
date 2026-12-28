@@ -1,12 +1,18 @@
 use rmcp::model::Tool;
 
 use crate::team_inputs::{
-    ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, WorkClaimInput, WorkCompleteInput,
-    WorkGetInput, WorkRenewInput,
+    ChannelListInput, ChannelMarkReadInput, ChannelPostInput, ChannelReadInput, ChannelRevisionInput, WorkClaimInput,
+    WorkCompleteInput, WorkGetInput, WorkListInput, WorkRenewInput,
 };
 
 pub(crate) fn team_tool(name: &str) -> Option<Tool> {
     match name {
+        "team_channel_list" => Some(tool::<ChannelListInput>(
+            "team_channel_list",
+            "List authorized Team channel summaries for the configured Project and Team. Returns channel_id, \
+             revision, joined and archived only; never message content. Call with no arguments. Does not start a \
+             turn or perform administration.",
+        )),
         "team_channel_read" => Some(tool::<ChannelReadInput>(
             "team_channel_read",
             "Read Team channel membership, revision and unread posts without acknowledging them. Project and Team \
@@ -32,6 +38,12 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
             "Publish UTF-8 text to a Team channel. Retry with the same request_id, revision, text, reply_to and \
              mentions. Mentions are references and do not wake a turn. Project and Team come from connector \
              configuration. Never pass caller or actor identities.",
+        )),
+        "team_work_list" => Some(tool::<WorkListInput>(
+            "team_work_list",
+            "List eligible Team work offers for this authenticated Agent in the configured Project and Team. Returns \
+             task_id, revision, role_id and offer_budget only. Call with no arguments. Does not claim work or start \
+             a turn.",
         )),
         "team_work_get" => Some(tool::<WorkGetInput>(
             "team_work_get",

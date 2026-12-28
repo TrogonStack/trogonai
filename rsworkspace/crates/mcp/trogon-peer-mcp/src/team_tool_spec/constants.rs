@@ -1,5 +1,11 @@
 use crate::model_tool_spec::{FieldKind, FieldSpec, ModelToolSpec};
 
+pub(crate) const CHANNEL_LIST: ModelToolSpec = ModelToolSpec {
+    name: "team_channel_list",
+    fields: &[],
+    example: "{}",
+};
+
 pub(crate) const CHANNEL_READ: ModelToolSpec = ModelToolSpec {
     name: "team_channel_read",
     fields: &[
@@ -125,6 +131,12 @@ pub(crate) const CHANNEL_POST: ModelToolSpec = ModelToolSpec {
     example: r#"{"channel":"reviews","revision":2,"request_id":"review-1","text":"Retry released"}"#,
 };
 
+pub(crate) const WORK_LIST: ModelToolSpec = ModelToolSpec {
+    name: "team_work_list",
+    fields: &[],
+    example: "{}",
+};
+
 pub(crate) const WORK_GET: ModelToolSpec = ModelToolSpec {
     name: "team_work_get",
     fields: &[FieldSpec {
@@ -236,6 +248,7 @@ pub(crate) const WORK_COMPLETE: ModelToolSpec = ModelToolSpec {
 };
 
 pub(crate) const CHANNEL_TOOL_NAMES: &[&str] = &[
+    "team_channel_list",
     "team_channel_read",
     "team_channel_join",
     "team_channel_leave",
@@ -244,6 +257,7 @@ pub(crate) const CHANNEL_TOOL_NAMES: &[&str] = &[
 ];
 
 pub(crate) const WORK_TOOL_NAMES: &[&str] = &[
+    "team_work_list",
     "team_work_get",
     "team_work_claim",
     "team_work_renew",

@@ -97,6 +97,10 @@ where
 
     async fn invoke(&self, name: &str, request: CallToolRequestParams) -> Result<CallToolResult, PeerMcpError> {
         match name {
+            "team_channel_list" => {
+                let backend = self.channel.as_ref().ok_or(PeerMcpError::UnsupportedTool)?;
+                team_tools::channel_list(backend, &self.scope, request).await
+            }
             "team_channel_read" => {
                 let backend = self.channel.as_ref().ok_or(PeerMcpError::UnsupportedTool)?;
                 team_tools::channel_read(backend, &self.scope, request).await
@@ -116,6 +120,10 @@ where
             "team_channel_post" => {
                 let backend = self.channel.as_ref().ok_or(PeerMcpError::UnsupportedTool)?;
                 team_tools::channel_post(backend, &self.scope, request).await
+            }
+            "team_work_list" => {
+                let backend = self.work.as_ref().ok_or(PeerMcpError::UnsupportedTool)?;
+                team_tools::work_list(backend, &self.scope, request).await
             }
             "team_work_get" => {
                 let backend = self.work.as_ref().ok_or(PeerMcpError::UnsupportedTool)?;

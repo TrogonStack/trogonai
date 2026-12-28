@@ -16,3 +16,4 @@ pub(crate) const DIRECTORY_BUDGET: Duration = Duration::from_millis(500);
 pub(crate) const DIRECTORY_MARGIN: Duration = Duration::from_millis(100);
 
 pub(crate) const MAX_OPAQUE_BYTES: usize = 128;
+pub(crate) const MAX_LIST_ENTRIES: usize = 128;

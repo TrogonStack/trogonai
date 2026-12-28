@@ -7,8 +7,8 @@ use super::constants::{ACKNOWLEDGE, ROSTER, SEND, STATUS};
 use crate::model_tool_definitions::model_tool;
 use crate::team_tool_definitions::team_tool;
 use crate::team_tool_spec::constants::{
-    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM, WORK_COMPLETE, WORK_GET,
-    WORK_RENEW,
+    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_LIST, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM,
+    WORK_COMPLETE, WORK_GET, WORK_LIST, WORK_RENEW,
 };
 
 #[test]
@@ -18,6 +18,10 @@ fn argument_specs_match_the_advertised_input_schemas() {
         (&SEND, model_tool(SEND.name).map(|tool| tool.input_schema)),
         (&STATUS, model_tool(STATUS.name).map(|tool| tool.input_schema)),
         (&ACKNOWLEDGE, model_tool(ACKNOWLEDGE.name).map(|tool| tool.input_schema)),
+        (
+            &CHANNEL_LIST,
+            team_tool(CHANNEL_LIST.name).map(|tool| tool.input_schema),
+        ),
         (
             &CHANNEL_READ,
             team_tool(CHANNEL_READ.name).map(|tool| tool.input_schema),
@@ -38,6 +42,7 @@ fn argument_specs_match_the_advertised_input_schemas() {
             &CHANNEL_POST,
             team_tool(CHANNEL_POST.name).map(|tool| tool.input_schema),
         ),
+        (&WORK_LIST, team_tool(WORK_LIST.name).map(|tool| tool.input_schema)),
         (&WORK_GET, team_tool(WORK_GET.name).map(|tool| tool.input_schema)),
         (&WORK_CLAIM, team_tool(WORK_CLAIM.name).map(|tool| tool.input_schema)),
         (&WORK_RENEW, team_tool(WORK_RENEW.name).map(|tool| tool.input_schema)),

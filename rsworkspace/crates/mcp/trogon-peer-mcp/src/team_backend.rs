@@ -6,13 +6,19 @@ use trogon_team_rpc::{ChannelRpcClient, WorkRpcClient};
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
     CompleteWorkResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest, JoinChannelResponse,
-    LeaveChannelRequest, LeaveChannelResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
-    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse,
+    LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest,
+    ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse,
+    RenewWorkRequest, RenewWorkResponse,
 };
 
 /// Agent Team channel RPCs used by opt-in MCP tools.
 pub trait TeamChannelBackend: Send + Sync + 'static {
     type Error: Error + Send + Sync + 'static;
+
+    fn list_channels(
+        &self,
+        request: &ListChannelsRequest,
+    ) -> impl Future<Output = Result<ListChannelsResponse, Self::Error>> + Send;
 
     fn join_channel(
         &self,
@@ -44,6 +50,11 @@ pub trait TeamChannelBackend: Send + Sync + 'static {
 pub trait TeamWorkBackend: Send + Sync + 'static {
     type Error: Error + Send + Sync + 'static;
 
+    fn list_eligible_work(
+        &self,
+        request: &ListEligibleWorkRequest,
+    ) -> impl Future<Output = Result<ListEligibleWorkResponse, Self::Error>> + Send;
+
     fn get_work(&self, request: &GetWorkRequest) -> impl Future<Output = Result<GetWorkResponse, Self::Error>> + Send;
 
     fn claim_work(
@@ -64,6 +75,10 @@ pub trait TeamWorkBackend: Send + Sync + 'static {
 
 impl TeamChannelBackend for ChannelRpcClient {
     type Error = PeerRpcClientError;
+
+    async fn list_channels(&self, request: &ListChannelsRequest) -> Result<ListChannelsResponse, Self::Error> {
+        ChannelRpcClient::list_channels(self, request).await
+    }
 
     async fn join_channel(&self, request: &JoinChannelRequest) -> Result<JoinChannelResponse, Self::Error> {
         ChannelRpcClient::join_channel(self, request).await
@@ -91,6 +106,13 @@ impl TeamChannelBackend for ChannelRpcClient {
 
 impl TeamWorkBackend for WorkRpcClient {
     type Error = PeerRpcClientError;
+
+    async fn list_eligible_work(
+        &self,
+        request: &ListEligibleWorkRequest,
+    ) -> Result<ListEligibleWorkResponse, Self::Error> {
+        WorkRpcClient::list_eligible_work(self, request).await
+    }
 
     async fn get_work(&self, request: &GetWorkRequest) -> Result<GetWorkResponse, Self::Error> {
         WorkRpcClient::get_work(self, request).await
