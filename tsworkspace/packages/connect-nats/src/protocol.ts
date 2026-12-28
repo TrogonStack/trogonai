@@ -3,6 +3,7 @@ import { headers, Match, type MsgHdrs } from '@nats-io/nats-core';
 
 const streamHeader = 'Nats-Rpc-Stream';
 const callHeader = 'Nats-Rpc-Call';
+export const tokenHeader = 'Nats-Rpc-Token';
 export const windowHeader = 'Nats-Rpc-Window';
 export const creditHeader = 'Nats-Rpc-Credit';
 const streamToken = '_rpc';
@@ -69,6 +70,18 @@ export function readCallId(source: MsgHdrs | undefined): string {
   return assertCallId(value);
 }
 
+export function readStreamToken(source: MsgHdrs | undefined, callId: string): string {
+  const token = single(source, tokenHeader);
+  if (
+    !token ||
+    token === callId ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(token)
+  ) {
+    invalid('Invalid NATS stream token');
+  }
+  return token;
+}
+
 export function readWindow(source: MsgHdrs | undefined, max = maxStreamWindow): number {
   const value = single(source, windowHeader);
   if (value === undefined) dataLoss('Missing NATS stream window');
@@ -88,9 +101,10 @@ export function controlHeaders(verb: StreamVerb, extra: Record<string, string> =
   return target;
 }
 
-export function openHeaders(callId: string, window: number, base: MsgHdrs): MsgHdrs {
+export function openHeaders(callId: string, token: string, window: number, base: MsgHdrs): MsgHdrs {
   base.set(streamHeader, 'open');
   base.set(callHeader, assertCallId(callId));
+  base.set(tokenHeader, token);
   base.set(windowHeader, String(window));
   return base;
 }

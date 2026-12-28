@@ -21,7 +21,9 @@ import {
   readCallId,
   readControl,
   readCredit,
+  readStreamToken,
   readWindow,
+  tokenHeader,
   windowHeader,
 } from './protocol.js';
 import type { Encoding } from './wire.js';
@@ -76,9 +78,10 @@ export function streamRequests(
   headers: MsgHdrs,
 ): RequestStream {
   const id = createCallId();
+  const token = crypto.randomUUID();
   const subject = callRequestSubject(methodSubject, id);
   const limit = negotiatedWindow(maxPendingMessages, maxStreamWindow);
-  openHeaders(id, limit, headers);
+  openHeaders(id, token, limit, headers);
   let credits: Credits | undefined;
   let remaining = 0;
   let closed = false;
@@ -87,6 +90,7 @@ export function streamRequests(
   async function pump(window: Credits) {
     const dataHeaders = natsHeaders();
     dataHeaders.set('Content-Type', encoding);
+    dataHeaders.set(tokenHeader, token);
     iterator = input[Symbol.asyncIterator]();
     while (await window.take()) {
       if (closed) return;
@@ -94,7 +98,7 @@ export function streamRequests(
       if (closed) return;
       if (item.done) {
         iterator = undefined;
-        connection.publish(subject, undefined, { headers: controlHeaders('end') });
+        connection.publish(subject, undefined, { headers: controlHeaders('end', { [tokenHeader]: token }) });
         return;
       }
       connection.publish(subject, item.value, { headers: dataHeaders });
@@ -103,6 +107,7 @@ export function streamRequests(
 
   return {
     subject,
+    token,
     handle({ headers, data, status }, fail) {
       const verb = readControl(headers, data);
       if (verb && status !== undefined) throw new ConnectError('Conflicting NATS stream status', Code.DataLoss);
@@ -132,7 +137,9 @@ export function streamRequests(
     },
     consumed() {
       remaining++;
-      connection.publish(subject, undefined, { headers: credit() });
+      const grant = credit();
+      grant.set(tokenHeader, token);
+      connection.publish(subject, undefined, { headers: grant });
     },
     close() {
       closed = true;
@@ -161,7 +168,9 @@ export async function acceptServerStream(
   if (readControl(msg.headers, msg.data) !== 'open' || !msg.reply) {
     throw new ConnectError('NATS stream requires an open request and reply inbox', Code.InvalidArgument);
   }
-  const subject = callRequestSubject(methodSubject, readCallId(msg.headers));
+  const id = readCallId(msg.headers);
+  const token = readStreamToken(msg.headers, id);
+  const subject = callRequestSubject(methodSubject, id);
   const window = negotiatedWindow(maxPendingMessages, readWindow(msg.headers));
   const active = activeCalls.get(connection) ?? new Set<string>();
   if (active.has(subject)) throw new ConnectError('NATS stream call id is already bound', Code.AlreadyExists);
@@ -186,6 +195,9 @@ export async function acceptServerStream(
         );
         return;
       }
+      // A publisher that knows the subject must not be able to alter or end the call.
+      const tokens = incoming.headers?.values(tokenHeader, Match.IgnoreCase);
+      if (tokens?.length !== 1 || tokens[0] !== token) return;
       try {
         const control = readControl(incoming.headers, incoming.data);
         if (control === 'credit') {

@@ -109,6 +109,57 @@ test(
   },
 );
 
+test('knowing the call subject alone cannot send data or control the stream', { timeout: 5000 }, async (t) => {
+  const connection = await startNats(t);
+  const other = await connect({ servers: connection.getServer() });
+  t.after(() => other.close());
+  const opens = connection.subscribe('echo.say')[Symbol.asyncIterator]();
+  const ready = Promise.withResolvers();
+  t.after(() => ready.resolve());
+  async function* input() {
+    await ready.promise;
+    yield Uint8Array.of(7);
+  }
+  const { session, responses } = exchange(connection, input());
+  const completed = Array.fromAsync(responses);
+  const { value: open } = await opens.next();
+  const controller = new AbortController();
+  const stream = await acceptServerStream({ connection }, open, 'echo.say', 'application/protobuf', controller);
+  t.after(() => stream.close());
+  const wrong = { 'Nats-Rpc-Token': crypto.randomUUID() };
+  other.publish(session.subject, Uint8Array.of(1));
+  other.publish(session.subject, Uint8Array.of(2), { headers: fields(wrong) });
+  for (const verb of ['end', 'cancel', 'credit']) {
+    other.publish(session.subject, undefined, { headers: controlHeaders(verb, wrong) });
+  }
+  await other.flush();
+  ready.resolve();
+  const received = await Array.fromAsync(stream.inputs(), (data) => data[0]);
+  assert.deepEqual(received, [7]);
+  open.respond(undefined, { headers: fields({ 'grpc-status': '0' }) });
+  await completed;
+});
+
+test('an open needs a separate continuation token before subscribing', async (t) => {
+  const connection = await startNats(t);
+  const opens = connection.subscribe('echo.say')[Symbol.asyncIterator]();
+  const subscribe = t.mock.method(connection, 'subscribe');
+  const id = createCallId();
+  for (const token of [undefined, 'invalid', id]) {
+    const request = controlHeaders('open', { 'Nats-Rpc-Window': '1', 'Nats-Rpc-Call': id });
+    if (token) request.set('Nats-Rpc-Token', token);
+    connection.publish('echo.say', undefined, { headers: request, reply: '_INBOX.test' });
+    const { value: open } = await opens.next();
+    await assert.rejects(
+      acceptServerStream({ connection }, open, 'echo.say', 'application/protobuf', new AbortController()),
+      {
+        code: Code.InvalidArgument,
+      },
+    );
+  }
+  assert.equal(subscribe.mock.callCount(), 0);
+});
+
 test('the ack cannot redirect inputs to another subject', { timeout: 5000 }, async (t) => {
   const connection = await startNats(t);
   const opens = connection.subscribe('echo.say')[Symbol.asyncIterator]();
