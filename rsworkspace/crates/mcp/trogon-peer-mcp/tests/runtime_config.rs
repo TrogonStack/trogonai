@@ -79,10 +79,11 @@ fn runtime_config_enables_team_tools_independently_with_trusted_scope() -> Resul
     assert!(channel_only.team_channel_tools());
     assert!(!channel_only.team_work_tools());
     assert!(!channel_only.team_job_tools());
-    assert_eq!(channel_only.team_scope().expect("scope").project_id(), "shop");
-    assert_eq!(channel_only.team_scope().expect("scope").team_id(), "checkout");
+    let scope = channel_only.team_scope().ok_or("missing Team scope")?;
+    assert_eq!(scope.project_id(), "shop");
+    assert_eq!(scope.team_id(), "checkout");
     assert_eq!(
-        format!("{:?}", channel_only.team_scope().expect("scope")),
+        format!("{:?}", scope),
         "TeamProjectScope { project_bytes: 4, team_bytes: 8, .. }"
     );
 
