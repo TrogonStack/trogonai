@@ -15,4 +15,9 @@ message StatusResponse {
   // can acknowledge that presentation without preparing the next assignment.
   // Omitted for ordinary lookups and multi-message batches.
   PeerBatch request_batch = 4;
+  // Original queue deadline in Unix milliseconds for an unaccepted private
+  // role request. UNRESOLVED means the queue has no final decision yet.
+  // EXPIRED means the queue closed without an accepted message. Both omit
+  // message and request_batch. Accepted messages omit this field.
+  uint64 queued_until_ms = 5;
 }

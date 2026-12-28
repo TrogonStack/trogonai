@@ -1,4 +1,5 @@
 mod fairness_tests;
+mod status_tests;
 
 use super::super::super::{denied, receive};
 use super::claimed_fixture::PRIVATE;
@@ -358,7 +359,13 @@ async fn revoked_sender_cannot_dispatch_a_queued_role_request() -> Result<()> {
     let recipient = quinn.enroll(&enrollment("quinn", "one")).await?;
     let request = deferred_role_send(&sender, "revoked-sender", 60);
     assert_deferred(&remy.send(&request).await?);
+    let check = peer::StatusRequest {
+        attachment_ref: sender.attachment.attachment_ref.clone(),
+        idempotency_key: request.idempotency_key.clone(),
+    };
+    assert!(remy.status(&check).await?.queued_until_ms.is_some());
     setup.remove_remy().await?;
+    assert!(remy.status(&check).await.is_err_and(denied));
     setup.grant("quinn").await?;
     quinn.heartbeat(&ready_role(&recipient, "reviewer", 3)).await?;
     host.reconcile(0).await?;

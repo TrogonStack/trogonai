@@ -766,12 +766,16 @@ sender Session and keep it attached while waiting.
 
 If no worker qualifies, the host seals the body in the Peer vault and
 records the role, budget, capabilities and deadline in a separate history.
-The sender renews its lease and checks the same request every two seconds.
+The sender renews its lease and checks status every two seconds. After
+the queue confirms the request, those checks send only the attachment
+and request ID. An older host without queue status can leave the sender
+with an unconfirmed outcome.
 A queued receipt has no message ID. It does not reserve a worker, create
 a Work offer or grant permission to run a turn.
 
-After a disconnect, use the same Session, request ID, input bytes,
-queue duration and role terms. The original deadline still applies.
+To resume waiting after a disconnect, repeat the send with the same
+Session, request ID, input bytes, queue duration and role terms.
+The original deadline still applies.
 A detached Session cannot dispatch. Reconnecting that Session before
 expiry lets the host try again after checking membership, route, grants
 and available capacity. A different Session cannot resume the request.
@@ -786,6 +790,32 @@ requests have closed by replaying up to 16 histories every two seconds.
 Accepted and expired requests still count toward the Project limit of
 4,096 keys. Restarting the host does not restore queue capacity. Keep
 the histories intact so retries can recover their original outcome.
+
+### Check an assignment after disconnecting
+
+Use the original sender Session and request ID. Run this command after
+the sender exits. It attaches to the Session briefly and detaches on exit.
+Do not start a second connector on a Session with a running worker.
+
+```sh
+team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+  --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+  status --request-id checkout-review-1
+```
+
+The command reads no private input. It prints one JSON object.
+
+| Result | What to do |
+| --- | --- |
+| `queued` with `queued_until_ms` | Resume waiting with the original send if time remains. After the deadline, check again until the host records a decision. |
+| `queue_expired` with `queued_until_ms` | The request closed without assignment. Use a new ID for a new attempt. |
+| A delivery status with `message_id` | The host accepted the message. Keep its ID to trace delivery. `application_acknowledged` confirms acknowledgment. Check the separate Work result for completion. |
+| Command error | Check the connection, Session and permissions. The outcome is still unknown. Keep the original request ID. |
+
+The deadline is Unix time in milliseconds. The status lookup does not
+extend it or keep the sender attached. A live attachment can let the
+scheduler dispatch a pending request even during this brief check.
 
 ### Authorize private offers in advance
 

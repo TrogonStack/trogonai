@@ -138,6 +138,23 @@ where
             .await
             .map_err(crate::rpc_fault::application)
     }
+
+    /// Only a verified absence in the authorized sender's outbox permits a
+    /// managed host to consult its deferred queue. A stale attachment, an
+    /// inaccessible recipient or an unreadable history remains an RPC fault.
+    pub async fn status_if_accepted(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: proto::StatusRequest,
+    ) -> Result<Option<proto::StatusResponse>, ServiceFault> {
+        match self.application.status(owner, request).await {
+            Ok(receipt) => Ok(Some(receipt)),
+            Err(trogon_peer_service::PeerApplicationError::Evidence(trogon_peer::MessageError::MessageNotFound)) => {
+                Ok(None)
+            }
+            Err(error) => Err(crate::rpc_fault::application(error)),
+        }
+    }
 }
 
 impl<S, P, C, Content, Cache, Ids, Catalog> PeerRpcOperation<proto::SendRequest>
