@@ -6,7 +6,7 @@ import { RelayStartupError } from './provider-relay.ts';
 export const getTeamPath = '/trogonai.teams.v1alpha1.TeamService/GetTeam';
 export const teamCollaborationService = 'trogonai.teams.v1alpha1.TeamCollaborationService';
 export const teamCollaborationPaths: ReadonlySet<string> = new Set(
-  ['GetActivity', 'ControlHandoff'].map((method) => '/' + teamCollaborationService + '/' + method),
+  ['GetActivity', 'ControlHandoff', 'GetHandoffHistory'].map((method) => '/' + teamCollaborationService + '/' + method),
 );
 export const teamChannelService = 'trogonai.teams.v1alpha1.TeamChannelService';
 export const teamChannelPaths: ReadonlySet<string> = new Set(

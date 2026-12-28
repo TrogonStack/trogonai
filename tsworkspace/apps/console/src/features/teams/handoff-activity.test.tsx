@@ -1,9 +1,11 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { teamCollaboration } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import type { ActivityClient, HandoffDecision, HandoffEntry, HandoffHistory } from './activity-client';
 import { activityRefresh, HandoffActivityPanel } from './handoff-activity';
 
 const pollMs = 30;
@@ -475,4 +477,231 @@ it('shows work and job controls only while the signed host allows them', async (
   await screen.findByText('handoff-1');
   expect(screen.queryByText('Work offers')).toBeNull();
   expect(screen.queryByText('Job progress')).toBeNull();
+});
+
+function decision(overrides: Partial<HandoffDecision> = {}): HandoffDecision {
+  return {
+    revision: 9007199254740993n,
+    action: 'pause',
+    actorId: 'person:ada',
+    reason: 'Hold for review',
+    timestampMs: 1_700_000_000_100n,
+    ...overrides,
+  };
+}
+
+function historyPage(overrides: Partial<HandoffHistory> = {}): HandoffHistory {
+  return {
+    decisions: [decision()],
+    nextBeforeRevision: 0n,
+    ...overrides,
+  };
+}
+
+function mockActivity(partial: Partial<ActivityClient> = {}): ActivityClient {
+  const item = entry();
+  return {
+    getActivity: vi.fn(async () => ({ entries: [item], canControl: true, canManageWork: false })),
+    controlHandoff: vi.fn(async () => item),
+    getHandoffHistory: vi.fn(async () => historyPage()),
+    ...partial,
+  };
+}
+
+function panel({
+  client,
+  project = projectId,
+  team = teamId,
+  tag = 'current',
+  onUnauthenticated = vi.fn(),
+}: {
+  client: ActivityClient;
+  project?: string;
+  team?: string;
+  tag?: string;
+  onUnauthenticated?: () => void;
+}) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <HandoffActivityPanel
+        project={project}
+        teamId={team}
+        tag={tag}
+        onUnauthenticated={onUnauthenticated}
+        client={client}
+      />
+    </QueryClientProvider>
+  );
+}
+
+it('loads decision history on demand for the selected handoff and shows actor and reason only there', async () => {
+  const client = mockActivity();
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  expect(client.getHandoffHistory).not.toHaveBeenCalled();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  const list = await screen.findByRole('list', { name: 'Handoff decision history' });
+  await waitFor(() =>
+    expect(client.getHandoffHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ project: projectId, teamId, handoffId: 'handoff-1' }),
+    ),
+  );
+  expect(
+    vi.mocked(client.getHandoffHistory).mock.calls.every(([{ beforeRevision }]) => beforeRevision === undefined),
+  ).toBe(true);
+  expect(within(list).getByText('person:ada')).toBeVisible();
+  expect(within(list).getByText('Hold for review')).toBeVisible();
+  expect(within(list).getByText('pause')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  expect(screen.queryByText(/private|sealed|body/i)).toBeNull();
+});
+
+it('pages earlier decisions with an exclusive beforeRevision cursor', async () => {
+  const client = mockActivity({
+    getHandoffHistory: vi.fn<ActivityClient['getHandoffHistory']>(async ({ beforeRevision }) => {
+      if (beforeRevision === 40n) {
+        return historyPage({
+          decisions: [decision({ revision: 20n, action: 'cancel', reason: 'Earlier cancel' })],
+          nextBeforeRevision: 0n,
+        });
+      }
+      return historyPage({
+        decisions: [decision({ revision: 40n, reason: 'Newest pause' })],
+        nextBeforeRevision: 40n,
+      });
+    }),
+  });
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByText('Newest pause')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Load earlier decisions' }));
+  await waitFor(() =>
+    expect(client.getHandoffHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ handoffId: 'handoff-1', beforeRevision: 40n }),
+    ),
+  );
+  expect(await screen.findByText('Earlier cancel')).toBeVisible();
+  expect(screen.getByText('Newest pause')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Load earlier decisions' })).toBeNull();
+});
+
+it('clears decision history when selection changes or the session tag is replaced', async () => {
+  const first = historyPage({ decisions: [decision({ reason: 'First handoff pause' })] });
+  const second = historyPage({
+    decisions: [decision({ revision: 11n, reason: 'Second handoff pause', actorId: 'person:kit' })],
+  });
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [entry({ handoffId: 'handoff-a' }), entry({ handoffId: 'handoff-b', revision: 11n })],
+      canControl: true,
+      canManageWork: false,
+    })),
+    getHandoffHistory: vi.fn(async ({ handoffId }) => (handoffId === 'handoff-a' ? first : second)),
+  });
+  const view = render(panel({ client }));
+  await screen.findByText('handoff-a');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Decision history' })[0]!);
+  expect(await screen.findByText('First handoff pause')).toBeVisible();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Decision history' })[0]!);
+  expect(await screen.findByText('Second handoff pause')).toBeVisible();
+  expect(screen.queryByText('First handoff pause')).toBeNull();
+  view.rerender(panel({ client, tag: 'rotated' }));
+  await screen.findByText('handoff-a');
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  expect(screen.queryByText('Second handoff pause')).toBeNull();
+});
+
+it('ignores a late history reply after the selected handoff changes', async () => {
+  let respond!: (value: HandoffHistory) => void;
+  const pending = new Promise<HandoffHistory>((resolve) => {
+    respond = resolve;
+  });
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [entry({ handoffId: 'handoff-a' }), entry({ handoffId: 'handoff-b' })],
+      canControl: false,
+      canManageWork: false,
+    })),
+    getHandoffHistory: vi.fn(async ({ handoffId }) => {
+      if (handoffId === 'handoff-a') return pending;
+      return historyPage({
+        decisions: [decision({ revision: 7n, reason: 'Current selection', actorId: 'person:remy' })],
+      });
+    }),
+  });
+  render(panel({ client }));
+  await screen.findByText('handoff-a');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Decision history' })[0]!);
+  expect(await screen.findByText('Loading decision history…')).toBeVisible();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Decision history' })[0]!);
+  expect(await screen.findByText('Current selection')).toBeVisible();
+  respond(historyPage({ decisions: [decision({ reason: 'Stale selection' })] }));
+  await act(() => Promise.resolve());
+  expect(screen.queryByText('Stale selection')).toBeNull();
+  expect(screen.getByText('Current selection')).toBeVisible();
+});
+
+it('clears history and activity when decision history access is revoked', async () => {
+  const client = mockActivity({
+    getHandoffHistory: vi
+      .fn<ActivityClient['getHandoffHistory']>()
+      .mockRejectedValue(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+});
+
+it('ends the session and drops history when the history credential expires', async () => {
+  const signedOut = vi.fn();
+  const client = mockActivity({
+    getHandoffHistory: vi
+      .fn<ActivityClient['getHandoffHistory']>()
+      .mockRejectedValue(new ConnectError('expired', Code.Unauthenticated)),
+  });
+  render(panel({ client, onUnauthenticated: signedOut }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+});
+
+it('does not retain history after hide and does not fetch until opened again', async () => {
+  const client = mockActivity();
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByText('Hold for review')).toBeVisible();
+  const callsWhileOpen = vi.mocked(client.getHandoffHistory).mock.calls.length;
+  expect(callsWhileOpen).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide history' }));
+  expect(screen.queryByText('Hold for review')).toBeNull();
+  expect(client.getHandoffHistory).toHaveBeenCalledTimes(callsWhileOpen);
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByText('Hold for review')).toBeVisible();
+  expect(vi.mocked(client.getHandoffHistory).mock.calls.length).toBeGreaterThan(callsWhileOpen);
+});
+
+it('preserves pause and cancel actions while decision history is open', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      entries: [entry({ status: 'paused' }) as HandoffEntry],
+      canControl: true,
+      canManageWork: false,
+    })),
+  });
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
+  await screen.findByText('Hold for review');
+  expect(screen.getByRole('button', { name: 'Resume' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
 });

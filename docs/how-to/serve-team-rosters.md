@@ -229,6 +229,11 @@ ID to contact a detached Agent.
    and confirm. A paused assignment stays at its position in the inbox.
    Choose **Resume** before continuing. **Cancel** ends pending delivery
    permanently. Once the batch is prepared, these controls are unavailable.
+1. Choose **Decision history** on that assignment. Check the action,
+   revision, time, administrator ID and reason. Decisions appear newest
+   first. Use **Load earlier decisions** to retrieve the next 20 when
+   available. Only current Project administrators can inspect reasons.
+   Keep message text and credentials out of the reason field.
 1. Restart the Team host against the same database. As Remy, run the
    worker for one turn.
 

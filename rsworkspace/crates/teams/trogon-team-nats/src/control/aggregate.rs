@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use trogon_decider_runtime::Evolve;
 
 use super::event::ControlEvent;
-use super::types::{ControlCommand, ControlState};
+use super::types::{ControlCommand, ControlDecision, ControlState};
 use super::{ControlError, action};
 
 /// Replay of one handoff's control history. Default is an untouched active handoff.
@@ -11,6 +11,8 @@ pub(crate) struct ControlAggregate {
     pub revision: u64,
     pub status: String,
     pub decisions: HashMap<String, ControlCommand>,
+    /// Durable decisions in append order (oldest first).
+    pub history: Vec<ControlDecision>,
 }
 
 impl Default for ControlAggregate {
@@ -19,6 +21,7 @@ impl Default for ControlAggregate {
             revision: 1,
             status: super::constants::ACTIVE.into(),
             decisions: HashMap::new(),
+            history: Vec::new(),
         }
     }
 }
@@ -54,6 +57,13 @@ impl Evolve<ControlEvent> for ControlAggregate {
         if self.decisions.insert(event.request_id.clone(), command).is_some() {
             return Err(ControlError::Invalid);
         }
+        self.history.push(ControlDecision {
+            revision: event.revision,
+            action: event.action.clone(),
+            actor_id: event.actor.clone(),
+            reason: event.reason.clone(),
+            timestamp_ms: event.at_unix_ms,
+        });
         self.revision = event.revision;
         self.status = event.status.clone();
         Ok(self)

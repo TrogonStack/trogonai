@@ -5,7 +5,10 @@ use trogon_team_service::{TeamCaller, TeamOperation, TeamPolicy, TeamServiceErro
 use trogonai_proto::{
     convert::datetime_from_timestamp,
     peers::v1alpha1::{MessageMetadata, PreparationOutcome},
-    teams::{ControlHandoffRequest, ControlHandoffResponse, GetActivityResponse, HandoffActivity, TeamScope},
+    teams::{
+        ControlHandoffRequest, ControlHandoffResponse, GetActivityResponse, GetHandoffHistoryResponse, HandoffActivity,
+        HandoffDecision, TeamScope,
+    },
 };
 
 use super::{Host, constants::ACTIVITY_LIMIT, directory::Member};
@@ -109,6 +112,47 @@ impl Host {
             entries,
             can_control: Some(true),
             can_manage_work: Some(self.work_enabled()),
+        })
+    }
+
+    pub(crate) async fn history(
+        &self,
+        caller: &TeamCaller,
+        scope: &TeamScope,
+        handoff_id: Option<&str>,
+        before_revision: Option<u64>,
+    ) -> Result<GetHandoffHistoryResponse, Error> {
+        self.admin(caller, scope).await?;
+        let team = scope.team_id.value.as_deref().ok_or(Error::InvalidInput)?;
+        let id = handoff_id
+            .filter(|value| super::opaque(value))
+            .ok_or(Error::InvalidInput)?;
+        if before_revision == Some(0) {
+            return Err(Error::InvalidInput);
+        }
+        // A control stream is not proof that both participants are still visible in this Team.
+        if self.entries(team, Some(id)).await?.len() != 1 {
+            return Err(Error::NotFound);
+        }
+        let page = self
+            .controls
+            .history(&self.project.value, team, id, before_revision)
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        self.admin(caller, scope).await?;
+        Ok(GetHandoffHistoryResponse {
+            decisions: page
+                .decisions
+                .into_iter()
+                .map(|decision| HandoffDecision {
+                    revision: Some(decision.revision),
+                    action: Some(decision.action),
+                    actor_id: Some(decision.actor_id),
+                    reason: Some(decision.reason),
+                    timestamp_ms: Some(decision.timestamp_ms),
+                })
+                .collect(),
+            next_before_revision: Some(page.next_before_revision),
         })
     }
 

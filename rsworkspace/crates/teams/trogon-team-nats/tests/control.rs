@@ -3,7 +3,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_team_nats::{ControlCommand, ControlError, ControlState, HandoffControls};
+use trogon_team_nats::{
+    ControlCommand, ControlDecision, ControlError, ControlHistoryPage, ControlState, HandoffControls,
+};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -319,5 +321,179 @@ async fn retry_binds_every_command_field_across_later_decisions() -> TestResult 
         );
     }
     assert_eq!(controls.read("shop", "checkout", "one").await?, active);
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_is_newest_first_survives_restart_and_ignores_idempotent_retries() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let controls = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+    assert_eq!(
+        controls.history("shop", "checkout", "handoff-1", None).await?,
+        ControlHistoryPage {
+            decisions: Vec::new(),
+            next_before_revision: 0,
+        }
+    );
+
+    let pause = command("admin", 1, &uuid_request(0x50), "pause");
+    controls.decide("shop", "checkout", "handoff-1", pause.clone()).await?;
+    controls.decide("shop", "checkout", "handoff-1", pause).await?;
+    let resumed = controls
+        .decide(
+            "shop",
+            "checkout",
+            "handoff-1",
+            command("admin", 2, &uuid_request(0x51), "resume"),
+        )
+        .await?;
+    let cancelled = controls
+        .decide(
+            "shop",
+            "checkout",
+            "handoff-1",
+            command("reviewer", 3, &uuid_request(0x52), "cancel"),
+        )
+        .await?;
+    assert_eq!(cancelled.status, "cancelled");
+    assert_eq!(resumed.revision, 3);
+
+    let page = controls.history("shop", "checkout", "handoff-1", None).await?;
+    assert_eq!(page.next_before_revision, 0);
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|decision| (decision.revision, decision.action.as_str(), decision.actor_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(4, "cancel", "reviewer"), (3, "resume", "admin"), (2, "pause", "admin")]
+    );
+    assert!(page.decisions.iter().all(|decision| {
+        decision.timestamp_ms > 0 && decision.reason == "operator review" && !decision.actor_id.is_empty()
+    }));
+
+    let reopened = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+    assert_eq!(reopened.history("shop", "checkout", "handoff-1", None).await?, page);
+    assert_eq!(
+        reopened.history("shop", "checkout", "handoff-1", Some(4)).await?,
+        ControlHistoryPage {
+            decisions: page.decisions[1..].to_vec(),
+            next_before_revision: 0,
+        }
+    );
+    assert_eq!(
+        reopened.history("shop", "checkout", "handoff-1", Some(2)).await?,
+        ControlHistoryPage {
+            decisions: Vec::new(),
+            next_before_revision: 0,
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn history_pages_newest_first_with_exclusive_before_revision() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let controls = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+    let mut expected = Vec::new();
+    let mut revision = 1;
+    for index in 0..25u8 {
+        let action = if index % 2 == 0 { "pause" } else { "resume" };
+        let actor = format!("admin-{index}");
+        let reason = format!("cycle-{index}");
+        let state = controls
+            .decide(
+                "shop",
+                "checkout",
+                "paged",
+                ControlCommand {
+                    actor: actor.clone(),
+                    expected_revision: revision,
+                    request_id: uuid_request(0x60 + index),
+                    action: action.into(),
+                    reason: reason.clone(),
+                },
+            )
+            .await?;
+        revision = state.revision;
+        expected.push(ControlDecision {
+            revision,
+            action: action.into(),
+            actor_id: actor,
+            reason,
+            timestamp_ms: 0,
+        });
+    }
+    expected.reverse();
+
+    let first = controls.history("shop", "checkout", "paged", None).await?;
+    assert_eq!(first.decisions.len(), 20);
+    assert_eq!(first.next_before_revision, expected[19].revision);
+    assert_eq!(
+        first
+            .decisions
+            .iter()
+            .map(|decision| (
+                decision.revision,
+                decision.action.as_str(),
+                decision.actor_id.as_str(),
+                decision.reason.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        expected[..20]
+            .iter()
+            .map(|decision| (
+                decision.revision,
+                decision.action.as_str(),
+                decision.actor_id.as_str(),
+                decision.reason.as_str()
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert!(first.decisions.iter().all(|decision| decision.timestamp_ms > 0));
+
+    let second = controls
+        .history("shop", "checkout", "paged", Some(first.next_before_revision))
+        .await?;
+    assert_eq!(second.decisions.len(), 5);
+    assert_eq!(second.next_before_revision, 0);
+    assert_eq!(
+        second
+            .decisions
+            .iter()
+            .map(|decision| (
+                decision.revision,
+                decision.action.as_str(),
+                decision.actor_id.as_str(),
+                decision.reason.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        expected[20..]
+            .iter()
+            .map(|decision| (
+                decision.revision,
+                decision.action.as_str(),
+                decision.actor_id.as_str(),
+                decision.reason.as_str()
+            ))
+            .collect::<Vec<_>>()
+    );
+
+    let oldest = second
+        .decisions
+        .last()
+        .ok_or("expected a final history page with decisions")?
+        .revision;
+    let empty = controls.history("shop", "checkout", "paged", Some(oldest)).await?;
+    assert_eq!(
+        empty,
+        ControlHistoryPage {
+            decisions: Vec::new(),
+            next_before_revision: 0,
+        }
+    );
+    assert!(matches!(
+        controls.history("", "checkout", "paged", None).await,
+        Err(ControlError::Invalid)
+    ));
     Ok(())
 }

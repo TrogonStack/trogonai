@@ -3,7 +3,7 @@ mod work_tests;
 
 use super::super::{router, viewer};
 use super::{Broker, Setup, assignment, enrollment, setup};
-use crate::console::constants::{ACTIVITY, CONTROL};
+use crate::console::constants::{ACTIVITY, CONTROL, HISTORY};
 use crate::handoff::Host;
 use anyhow::Result;
 use async_nats::jetstream;
@@ -105,6 +105,12 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
     let app = operator.router(&setup, &host);
     let post = |path: &str, body: Vec<u8>| operator.post(path, body);
     let query = query();
+    let history = |before_revision| GetHandoffHistoryRequest {
+        project_id: query.project_id.clone(),
+        team_id: query.team_id.clone(),
+        handoff_id: accepted.message.message_id.clone(),
+        before_revision,
+    };
     let control = |revision, action: &str| ControlHandoffRequest {
         project_id: query.project_id.clone(),
         team_id: query.team_id.clone(),
@@ -115,6 +121,13 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
         request_id: Some(format!("operator-{action}-{revision}")),
     };
     setup.roles.put(key, ProjectRole::Member.as_str().into()).await?;
+    assert_eq!(
+        app.clone()
+            .oneshot(post(HISTORY, history(None).encode_to_vec())?)
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     let pause = control(1, "pause").encode_to_vec();
     assert_eq!(
         app.clone().oneshot(post(CONTROL, pause.clone())?).await?.status(),
@@ -191,7 +204,69 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
             .status(),
         StatusCode::CONFLICT
     );
+    let history_page = async |cursor| -> Result<GetHandoffHistoryResponse> {
+        let response = app
+            .clone()
+            .oneshot(post(HISTORY, history(cursor).encode_to_vec())?)
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let bytes = to_bytes(response.into_body(), 65536).await?;
+        let raw = String::from_utf8_lossy(&bytes);
+        assert!(!raw.contains("Review the payment retry after a timeout"));
+        assert!(!raw.contains("operator-pause-"));
+        Ok(GetHandoffHistoryResponse::decode_from_slice(&bytes)?)
+    };
+    let page = history_page(None).await?;
+    assert_eq!(page.next_before_revision, Some(0));
+    assert_eq!(page.decisions.len(), 4);
+    for (decision, (revision, action)) in
+        page.decisions
+            .iter()
+            .zip([(5, "cancel"), (4, "pause"), (3, "resume"), (2, "pause")])
+    {
+        assert_eq!(decision.revision, Some(revision));
+        assert_eq!(decision.action.as_deref(), Some(action));
+        assert_eq!(decision.reason.as_deref(), Some("Review payment retry"));
+        assert_eq!(
+            &membership_key_for(
+                "shop",
+                decision
+                    .actor_id
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("missing decision actor"))?
+            ),
+            key
+        );
+        assert!(decision.timestamp_ms.is_some_and(|value| value > 0));
+    }
+    assert_eq!(history_page(Some(4)).await?.decisions, page.decisions[2..]);
+    assert_eq!(
+        app.clone()
+            .oneshot(post(HISTORY, history(Some(0)).encode_to_vec())?)
+            .await?
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    let unknown = GetHandoffHistoryRequest {
+        handoff_id: Some("missing".into()),
+        ..history(None)
+    };
+    assert_eq!(
+        app.clone()
+            .oneshot(post(HISTORY, unknown.encode_to_vec())?)
+            .await?
+            .status(),
+        StatusCode::NOT_FOUND
+    );
     setup.roles.delete(key).await?;
+    assert_eq!(
+        app.clone()
+            .oneshot(post(HISTORY, history(None).encode_to_vec())?)
+            .await?
+            .status(),
+        StatusCode::FORBIDDEN
+    );
     assert_eq!(
         app.oneshot(post(ACTIVITY, query.encode_to_vec())?).await?.status(),
         StatusCode::FORBIDDEN

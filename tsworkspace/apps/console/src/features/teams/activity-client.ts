@@ -21,6 +21,43 @@ export type HandoffActivity = {
 
 export type HandoffAction = 'pause' | 'resume' | 'cancel';
 
+export type HandoffDecision = {
+  revision: bigint;
+  action: HandoffAction;
+  actorId: string;
+  reason: string;
+  timestampMs: bigint;
+};
+
+export type HandoffHistory = {
+  decisions: HandoffDecision[];
+  nextBeforeRevision: bigint;
+};
+
+export type ActivityClient = {
+  getActivity(project: string, teamId: string, signal: AbortSignal): Promise<HandoffActivity>;
+  controlHandoff(input: {
+    project: string;
+    teamId: string;
+    handoffId: string;
+    expectedRevision: bigint;
+    action: HandoffAction;
+    reason: string;
+    requestId: string;
+    signal?: AbortSignal;
+  }): Promise<HandoffEntry>;
+  getHandoffHistory(input: {
+    project: string;
+    teamId: string;
+    handoffId: string;
+    beforeRevision?: bigint;
+    signal?: AbortSignal;
+  }): Promise<HandoffHistory>;
+};
+
+const maxHistoryPage = 20;
+const maxTimestampMs = 8640000000000000n;
+
 function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   if (
     !value.handoffId ||
@@ -29,7 +66,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     !value.status ||
     !value.revision ||
     value.timestampMs <= 0n ||
-    value.timestampMs > 8640000000000000n
+    value.timestampMs > maxTimestampMs
   )
     throw new ConnectError('Invalid activity response.', Code.DataLoss);
   return {
@@ -43,9 +80,47 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   };
 }
 
-export function activityClient(tag: string) {
-  const client = createClient(teamCollaboration.TeamCollaborationService, teamTransport(tag));
+function decision(value: teamCollaboration.HandoffDecision): HandoffDecision {
+  if (
+    value.revision < 2n ||
+    (value.action !== 'pause' && value.action !== 'resume' && value.action !== 'cancel') ||
+    !value.actorId.trim() ||
+    !value.reason.trim() ||
+    value.timestampMs <= 0n ||
+    value.timestampMs > maxTimestampMs
+  )
+    throw new ConnectError('Invalid history response.', Code.DataLoss);
+  return {
+    revision: value.revision,
+    action: value.action,
+    actorId: value.actorId,
+    reason: value.reason,
+    timestampMs: value.timestampMs,
+  };
+}
 
+function history(value: teamCollaboration.GetHandoffHistoryResponse, before?: bigint): HandoffHistory {
+  if (value.decisions.length > maxHistoryPage) throw new ConnectError('Invalid history response.', Code.DataLoss);
+  const decisions = value.decisions.map(decision);
+  let previous = before;
+  for (const item of decisions) {
+    if (previous !== undefined && item.revision >= previous)
+      throw new ConnectError('Invalid history response.', Code.DataLoss);
+    previous = item.revision;
+  }
+  const nextBeforeRevision = value.nextBeforeRevision;
+  if (nextBeforeRevision < 0n) throw new ConnectError('Invalid history response.', Code.DataLoss);
+  if (nextBeforeRevision !== 0n) {
+    const oldest = decisions.at(-1)?.revision;
+    // Exclusive cursor for the next page is the oldest revision in this page.
+    if (oldest === undefined || nextBeforeRevision !== oldest)
+      throw new ConnectError('Invalid history response.', Code.DataLoss);
+  }
+  return { decisions, nextBeforeRevision };
+}
+
+export function activityClient(tag: string): ActivityClient {
+  const client = createClient(teamCollaboration.TeamCollaborationService, teamTransport(tag));
   return {
     async getActivity(project: string, teamId: string, signal: AbortSignal): Promise<HandoffActivity> {
       const response = await client.getActivity(
@@ -86,6 +161,28 @@ export function activityClient(tag: string) {
       if (!verified || verified.handoffId !== input.handoffId)
         throw new ConnectError('Invalid control response.', Code.DataLoss);
       return verified;
+    },
+
+    async getHandoffHistory(input: {
+      project: string;
+      teamId: string;
+      handoffId: string;
+      beforeRevision?: bigint;
+      signal?: AbortSignal;
+    }): Promise<HandoffHistory> {
+      if (!input.handoffId) throw new ConnectError('Invalid history request.', Code.InvalidArgument);
+      if (input.beforeRevision !== undefined && input.beforeRevision <= 0n)
+        throw new ConnectError('Invalid history request.', Code.InvalidArgument);
+      const response = await client.getHandoffHistory(
+        {
+          projectId: { value: input.project },
+          teamId: { value: input.teamId },
+          handoffId: input.handoffId,
+          ...(input.beforeRevision !== undefined ? { beforeRevision: input.beforeRevision } : {}),
+        },
+        { signal: input.signal },
+      );
+      return history(response, input.beforeRevision);
     },
   };
 }

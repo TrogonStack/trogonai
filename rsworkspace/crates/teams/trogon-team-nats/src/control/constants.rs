@@ -10,6 +10,9 @@ pub(crate) const CANCELLED: &str = "cancelled";
 
 pub(super) const LIMIT: NonZeroU64 = NonZeroU64::MIN.saturating_add(4095);
 
+/// Newest-first page size for operator decision history.
+pub(super) const HISTORY_PAGE: usize = 20;
+
 /// Namespace for deriving stable command ids from operator `request_id` values.
 pub(super) const COMMAND_NAMESPACE: Uuid = Uuid::from_bytes([
     0x11, 0x8e, 0x4c, 0x2a, 0x9f, 0x70, 0x5b, 0x1d, 0x8c, 0x3e, 0x7a, 0x91, 0x02, 0x64, 0xdf, 0xb5,

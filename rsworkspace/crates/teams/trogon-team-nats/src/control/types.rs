@@ -24,6 +24,30 @@ pub struct ControlState {
     /// One of `active`, `paused`, or `cancelled`.
     pub status: String,
 }
+
+/// One durable operator decision. No request ID or peer body.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlDecision {
+    /// Domain revision after this decision was applied.
+    pub revision: u64,
+    /// One of `pause`, `resume`, or `cancel`.
+    pub action: String,
+    /// Authenticated actor recorded with the decision.
+    pub actor_id: String,
+    /// Human-readable reason recorded with the decision.
+    pub reason: String,
+    /// Wall-clock time the decision was appended, in Unix milliseconds.
+    pub timestamp_ms: u64,
+}
+
+/// Newest-first page of operator decisions for one handoff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ControlHistoryPage {
+    /// At most 20 decisions, newest first.
+    pub decisions: Vec<ControlDecision>,
+    /// Oldest revision in this page when earlier decisions remain; otherwise `0`.
+    pub next_before_revision: u64,
+}
 impl ControlCommand {
     pub(super) fn validate(&self) -> Result<(), ControlError> {
         if self.expected_revision == 0
