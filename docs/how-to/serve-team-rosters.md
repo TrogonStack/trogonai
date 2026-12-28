@@ -1114,6 +1114,14 @@ across a forward. The Console shows these links only on the current
 authorized activity page. A revision link requires the completed
 review's matching result. No link exposes the private text.
 
+If the messages span pages, find the role request by its `review_id`.
+Open **Decision history** and choose **View review cycle**. The timeline
+shows the assignment, implementation, review request, feedback, revision
+request and final reply in that order. All six messages must be
+acknowledged. If the timeline is unavailable, check that the review
+has completed under a standing policy and that all three Agents still
+belong to the Team.
+
 Completion means the lead Session received the revision. Review feedback does not authorize tools,
 apply a patch or grant deployment approval.
 

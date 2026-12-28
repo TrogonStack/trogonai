@@ -15,6 +15,8 @@ service TeamCollaborationService {
   // Versioned Team direct-message routing. Default is mesh.
   rpc GetDirectRoutes(GetDirectRoutesRequest) returns (GetDirectRoutesResponse);
   rpc SetDirectRoutes(SetDirectRoutesRequest) returns (SetDirectRoutesResponse);
+  // Expand one verified private role review into its closed six-message cycle.
+  rpc GetReviewCycle(GetReviewCycleRequest) returns (GetReviewCycleResponse);
 }
 
 message GetActivityRequest {
@@ -225,4 +227,30 @@ message SetDirectRoutesResponse {
   string mode = 2;
   // Required when mode is supervisor; absent in mesh.
   trogonai.agents.agents.v1alpha1.AgentId supervisor_agent_id = 3;
+}
+
+// Read the closed review cycle for one private role review request.
+// Caller and tenant come from the authenticated host session, never from
+// the request. The handoff must be the private role review request only.
+message GetReviewCycleRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  // Private role review request ID. Required; never a reply or revision.
+  string review_handoff_id = 3 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string.pattern = "^[A-Za-z0-9_-]{1,128}$"
+  ];
+}
+
+message GetReviewCycleResponse {
+  // Exactly six acknowledged HandoffActivity rows in causal order:
+  // original direct, implementation reply, role review, feedback reply,
+  // revision request, final reply. Two verified forwarded_from links
+  // connect the role review to the implementation reply and the revision
+  // request to the feedback reply. No private message body or sealed
+  // content reference.
+  repeated HandoffActivity entries = 1 [(buf.validate.field).repeated = {
+    min_items: 6
+    max_items: 6
+  }];
 }

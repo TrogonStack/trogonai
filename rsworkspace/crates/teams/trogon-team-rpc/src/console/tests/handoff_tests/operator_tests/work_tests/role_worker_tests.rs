@@ -367,6 +367,22 @@ async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
     without_private(&wire);
     assert!(!wire.windows(reply.len()).any(|part| part == reply.as_bytes()));
     let expected_task = automatic.then(|| crate::handoff::automatic_task_id(&request_id));
+    // A completed standalone role assignment is not a three-Agent review.
+    let missing = send(
+        &app,
+        &operator,
+        crate::console::constants::REVIEW_CYCLE,
+        "",
+        &GetReviewCycleRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            review_handoff_id: Some(request_id.clone()),
+        },
+        StatusCode::NOT_FOUND,
+    )
+    .await?;
+    without_private(&missing);
+    assert!(!String::from_utf8_lossy(&missing).contains(reply_id));
     assert!(activity.entries.iter().any(|entry| {
         entry.handoff_id.as_deref() == Some(request_id.as_str())
             && entry.automatic_task_id == expected_task

@@ -1,5 +1,6 @@
 pub(super) const GET_TEAM: &str = "/trogonai.teams.v1alpha1.TeamService/GetTeam";
 pub(super) const ACTIVITY: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity";
+pub(super) const REVIEW_CYCLE: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetReviewCycle";
 pub(super) const HISTORY: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetHandoffHistory";
 pub(super) const GET_ROUTES: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetDirectRoutes";
 pub(super) const SET_ROUTES: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/SetDirectRoutes";

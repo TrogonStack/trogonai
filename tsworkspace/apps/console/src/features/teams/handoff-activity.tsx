@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRightLeftIcon, BriefcaseIcon, HistoryIcon, RefreshCwIcon } from 'lucide-react';
+import { ArrowRightLeftIcon, BriefcaseIcon, HistoryIcon, ListOrderedIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
@@ -31,6 +31,7 @@ import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffCorrelation } from './handoff-correlation';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
+import { canOpenReviewCycle, hasReviewCycle, ReviewCyclePanel } from './review-cycle';
 import { roleGrantClient } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 import { workClient } from './work-client';
@@ -454,14 +455,17 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   const [reviewing, setReviewing] = useState(false);
   const listId = useId();
   const [selectedId, setSelectedId] = useState<string>();
+  const [reviewCycleId, setReviewCycleId] = useState<string>();
   function selectHandoff(id: string) {
     setSelectedId(id);
+    setReviewCycleId(undefined);
     document.getElementById(listId + id)?.focus();
   }
   const [inspectTaskId, setInspectTaskId] = useState<string>();
   const workPanelId = useId();
   const clearTransient = useCallback(() => {
     setSelectedId(undefined);
+    setReviewCycleId(undefined);
     setInspectTaskId(undefined);
   }, []);
   const query = useQuery({
@@ -514,6 +518,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       stop();
       clearTransient();
       queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
+      queries.removeQueries({ queryKey: ['handoff-review-cycle', tag, project, teamId] });
     };
   }, [tag, project, teamId, queries, expired, denied, query.error, activityPrefix, clearTransient]);
   const grants = useMemo(() => roleGrantClient(tag), [tag]);
@@ -533,8 +538,12 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   useEffect(() => {
     if (selectedId && activity && !activity.entries.some((item) => item.handoffId === selectedId)) {
       setSelectedId(undefined);
+      setReviewCycleId(undefined);
     }
   }, [selectedId, activity]);
+  useEffect(() => {
+    if (reviewCycleId && reviewCycleId !== selectedId) setReviewCycleId(undefined);
+  }, [reviewCycleId, selectedId]);
   function changePage(cursor?: string) {
     clearTransient();
     setBeforeHandoffId(cursor);
@@ -734,6 +743,40 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                           onUnauthenticated();
                         }}
                       />
+                      {hasReviewCycle(client) && canOpenReviewCycle(item) && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={reviewCycleId === item.handoffId ? 'default' : 'outline'}
+                            aria-pressed={reviewCycleId === item.handoffId}
+                            onClick={() =>
+                              setReviewCycleId((current) => (current === item.handoffId ? undefined : item.handoffId))
+                            }
+                          >
+                            <ListOrderedIcon aria-hidden />
+                            {reviewCycleId === item.handoffId ? 'Hide review cycle' : 'View review cycle'}
+                          </Button>
+                        </div>
+                      )}
+                      {reviewCycleId === item.handoffId && canOpenReviewCycle(item) && hasReviewCycle(client) && (
+                        <ReviewCyclePanel
+                          project={project}
+                          teamId={teamId}
+                          tag={tag}
+                          reviewHandoffId={item.handoffId}
+                          client={client}
+                          onDenied={() => {
+                            setDenied(true);
+                            clearTransient();
+                          }}
+                          onUnauthenticated={() => {
+                            setExpired(true);
+                            clearTransient();
+                            onUnauthenticated();
+                          }}
+                        />
+                      )}
                     </>
                   )}
                 </li>

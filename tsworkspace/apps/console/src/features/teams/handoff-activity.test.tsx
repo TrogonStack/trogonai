@@ -2159,3 +2159,232 @@ it('keeps polling the exclusive cursor page while it stays visible', async () =>
   expect(screen.getByText('msg-older')).toBeVisible();
   expect(screen.queryByText('msg-newest')).toBeNull();
 });
+
+const reviewTaskId = '0123456789abcdef0123456789abcdef';
+
+function completeReviewRequest(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
+  return {
+    ...entry({
+      handoffId: 'msg-forward-1',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:sage',
+      status: 'acknowledged',
+      replyTo: '',
+    }),
+    forwardedFrom: 'msg-reply-1',
+    automaticTaskId: reviewTaskId,
+    automaticWorkStatus: 'completed',
+    requestedWork: { roleId: 'reviewer', budget: 3n, requiredCapabilities: ['verify'] },
+    ...overrides,
+  };
+}
+
+function sixStepReviewCycle(review: HandoffEntry = completeReviewRequest()): HandoffEntry[] {
+  return [
+    entry({
+      handoffId: 'msg-request-1',
+      senderAgentId: 'agent:quinn',
+      recipientAgentId: 'agent:remy',
+      status: 'acknowledged',
+      replyTo: '',
+      revision: 1n,
+    }),
+    entry({
+      handoffId: 'msg-reply-1',
+      senderAgentId: 'agent:remy',
+      recipientAgentId: 'agent:quinn',
+      status: 'acknowledged',
+      replyTo: 'msg-request-1',
+      revision: 2n,
+    }),
+    review,
+    entry({
+      handoffId: 'msg-reply-2',
+      senderAgentId: 'agent:sage',
+      recipientAgentId: 'agent:quinn',
+      status: 'acknowledged',
+      replyTo: review.handoffId,
+      revision: 4n,
+    }),
+    {
+      ...entry({
+        handoffId: 'msg-forward-2',
+        senderAgentId: 'agent:quinn',
+        recipientAgentId: 'agent:remy',
+        status: 'acknowledged',
+        replyTo: '',
+        revision: 5n,
+      }),
+      forwardedFrom: 'msg-reply-2',
+    },
+    entry({
+      handoffId: 'msg-reply-3',
+      senderAgentId: 'agent:remy',
+      recipientAgentId: 'agent:quinn',
+      status: 'acknowledged',
+      replyTo: 'msg-forward-2',
+      revision: 6n,
+    }),
+  ];
+}
+
+it('offers View review cycle only for selected acknowledged role requests with completed Work', async () => {
+  const review = completeReviewRequest();
+  const claimed = completeReviewRequest({
+    handoffId: 'msg-claimed',
+    automaticWorkStatus: 'claimed',
+  });
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: true,
+      entries: [review, claimed, entry({ handoffId: 'msg-plain', status: 'acknowledged', replyTo: '' })],
+    })),
+    getReviewCycle: vi.fn(async () => sixStepReviewCycle(review)),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(screen.queryByRole('button', { name: 'View review cycle' })).toBeNull();
+
+  const reviewRow = within(list)
+    .getAllByRole('listitem')
+    .find((item) => item.id.endsWith('msg-forward-1'));
+  fireEvent.click(within(reviewRow!).getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByRole('button', { name: 'View review cycle' })).toBeVisible();
+
+  fireEvent.click(within(reviewRow!).getByRole('button', { name: 'Hide history' }));
+  expect(screen.queryByRole('button', { name: 'View review cycle' })).toBeNull();
+
+  const claimedRow = within(list)
+    .getAllByRole('listitem')
+    .find((item) => item.id.endsWith('msg-claimed'));
+  fireEvent.click(within(claimedRow!).getByRole('button', { name: 'Decision history' }));
+  expect(screen.queryByRole('button', { name: 'View review cycle' })).toBeNull();
+});
+
+it('hides View review cycle when the client has no getReviewCycle method', async () => {
+  const review = completeReviewRequest();
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: true,
+      entries: [review],
+    })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(list).getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByRole('region', { name: 'Correlated handoff exchange' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'View review cycle' })).toBeNull();
+});
+
+it('loads a six-step review cycle from the selected role request without private bodies', async () => {
+  const review = completeReviewRequest();
+  const cycle = sixStepReviewCycle(review);
+  const getReviewCycle = vi.fn(async () => cycle);
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: true,
+      entries: [review],
+    })),
+    getReviewCycle,
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(list).getByRole('button', { name: 'Decision history' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View review cycle' }));
+  const steps = await screen.findByRole('list', { name: 'Review cycle steps' });
+  for (const label of [
+    'Original assignment',
+    'Implementation',
+    'Review request',
+    'Feedback',
+    'Revision request',
+    'Final reply',
+  ]) {
+    expect(within(steps).getByText(label)).toBeVisible();
+  }
+  expect(within(steps).getByText('msg-request-1')).toBeVisible();
+  expect(within(steps).getByText('msg-reply-3')).toBeVisible();
+  expect(getReviewCycle).toHaveBeenCalled();
+  expect(getReviewCycle).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      project: projectId,
+      teamId,
+      reviewHandoffId: 'msg-forward-1',
+    }),
+  );
+  expect(screen.queryByText(/sealed|message body/i)).toBeNull();
+});
+
+it('clears an open review cycle on paging and when the tab is hidden', async () => {
+  const review = completeReviewRequest();
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, _team, _signal, before) => {
+      if (before === 'msg-forward-1') {
+        return {
+          agents: [],
+          entries: [entry({ handoffId: 'msg-older', status: 'acknowledged', replyTo: '' })],
+          canControl: false,
+          canManageWork: true,
+        };
+      }
+      return {
+        agents: [],
+        entries: [review],
+        canControl: false,
+        canManageWork: true,
+        nextBeforeHandoffId: 'msg-forward-1',
+      };
+    }),
+    getReviewCycle: vi.fn(async () => sixStepReviewCycle(review)),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(list).getByRole('button', { name: 'Decision history' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View review cycle' }));
+  expect(await screen.findByRole('list', { name: 'Review cycle steps' })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Older handoffs' }));
+  expect(await screen.findByText('msg-older')).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Review cycle steps' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'View review cycle' })).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Latest handoffs' }));
+  const latest = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(latest).getByRole('button', { name: 'Decision history' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View review cycle' }));
+  expect(await screen.findByRole('list', { name: 'Review cycle steps' })).toBeVisible();
+
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  expect(screen.queryByRole('list', { name: 'Review cycle steps' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'View review cycle' })).toBeNull();
+  visibility.mockReturnValue('visible');
+});
+
+it('propagates review-cycle permission loss through the parent activity handlers', async () => {
+  const review = completeReviewRequest();
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: true,
+      entries: [review],
+    })),
+    getReviewCycle: vi.fn(async () => {
+      throw new ConnectError('denied', Code.PermissionDenied);
+    }),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  fireEvent.click(within(list).getByRole('button', { name: 'Decision history' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'View review cycle' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('list', { name: 'Handoff activity' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Review cycle steps' })).toBeNull();
+});
