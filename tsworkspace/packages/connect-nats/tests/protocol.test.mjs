@@ -236,7 +236,13 @@ for (const earlyAbort of [false, true]) {
   });
 }
 
-async function retryAfterDisconnect(t, timeouts, elapsed) {
+function canceledSubjects(publish) {
+  return publish.mock.calls
+    .filter(({ arguments: args }) => args[2]?.headers.get('Nats-Rpc-Stream') === 'cancel')
+    .map(({ arguments: args }) => args[0]);
+}
+
+async function retryAfterDisconnect(t, timeouts, elapsed, interruptRetry = false) {
   const connection = await startNats(t);
   connection.subscribe('echo.say');
   const disconnect = Promise.withResolvers();
@@ -247,6 +253,11 @@ async function retryAfterDisconnect(t, timeouts, elapsed) {
     yield { type: 'disconnect' };
     await reconnect.promise;
     yield { type: 'reconnect' };
+    // A second disconnect may arrive before the broker confirms the first retry.
+    if (!interruptRetry) await connection.flush();
+    yield { type: 'disconnect' };
+    yield { type: 'reconnect' };
+    await connection.flush();
     yield { type: 'disconnect' };
     yield { type: 'reconnect' };
     replayed.resolve();
@@ -254,10 +265,6 @@ async function retryAfterDisconnect(t, timeouts, elapsed) {
   let now = performance.now();
   t.mock.method(performance, 'now', () => now);
   const publish = t.mock.method(connection, 'publish');
-  const canceled = () =>
-    publish.mock.calls
-      .filter(({ arguments: args }) => args[2]?.headers.get('Nats-Rpc-Stream') === 'cancel')
-      .map(({ arguments: args }) => args[0]);
 
   const controller = new AbortController();
   const confirmed = exchange(connection, (async function* () {})(), { signal: controller.signal });
@@ -265,7 +272,7 @@ async function retryAfterDisconnect(t, timeouts, elapsed) {
   controller.abort(new ConnectError('stopped', Code.Canceled));
   await stopped;
   await connection.flush();
-  assert.deepEqual(canceled(), [confirmed.session.subject]);
+  assert.deepEqual(canceledSubjects(publish), [confirmed.session.subject]);
 
   const calls = timeouts.map((timeout) => {
     const { session, responses } = exchange(connection, (async function* () {})(), { timeout });
@@ -277,13 +284,55 @@ async function retryAfterDisconnect(t, timeouts, elapsed) {
   reconnect.resolve();
   await replayed.promise;
   const subjects = calls.map((call) => call.subject);
-  return canceled()
+  return canceledSubjects(publish)
     .slice(1)
     .map((subject) => subjects.indexOf(subject));
 }
 
-test('reconnect retries only unconfirmed cancels before their deadline, once', async (t) => {
+test('reconnect retries only unconfirmed cancels before their deadline', async (t) => {
   assert.deepEqual(await retryAfterDisconnect(t, ['100m', '5S'], 101), [1]);
+});
+
+test('a second disconnect before the retry is confirmed keeps the cancel pending', async (t) => {
+  assert.deepEqual(await retryAfterDisconnect(t, ['5S'], 0, true), [0, 0]);
+});
+
+test('a stale flush cannot block confirmation of a new cancel after reconnect', { timeout: 5000 }, async (t) => {
+  const server = await startNats(t);
+  server.subscribe('echo.say');
+  await server.flush();
+  const connection = await connect({ servers: server.getServer(), reconnectDelayHandler: () => 10 });
+  t.after(() => connection.close());
+  const stale = Promise.withResolvers();
+  t.after(() => stale.resolve());
+  const flush = connection.flush.bind(connection);
+  t.mock.method(connection, 'flush', () => stale.promise, { times: 1 });
+  const publish = t.mock.method(connection, 'publish');
+
+  async function cancel() {
+    const controller = new AbortController();
+    const { session, responses } = exchange(connection, (async function* () {})(), { signal: controller.signal });
+    const stopped = assert.rejects(responses.next(), { code: Code.Canceled });
+    controller.abort(new ConnectError('stopped', Code.Canceled));
+    await stopped;
+    return session.subject;
+  }
+
+  async function reconnect() {
+    const status = connection.status();
+    await connection.reconnect();
+    for await (const event of status) {
+      if (event.type === 'reconnect') break;
+    }
+    await flush();
+  }
+
+  const original = await cancel();
+  await reconnect();
+  const fresh = await cancel();
+  await flush();
+  await reconnect();
+  assert.deepEqual(canceledSubjects(publish), [original, original, fresh]);
 });
 
 test('reconnect drops cancels older than 30 seconds even for long calls', async (t) => {

@@ -18,7 +18,7 @@ type Monitor = {
   connected: boolean;
   calls: Set<Pending>;
   canceled: Map<string, { expires: number; timer: ReturnType<typeof setTimeout> }>;
-  confirming: boolean;
+  confirming?: symbol;
 };
 const maxPendingCancels = 256;
 const cancelRetryMs = 30_000;
@@ -30,6 +30,8 @@ function unavailable(cause?: unknown) {
 
 function disconnected(monitor: Monitor) {
   monitor.connected = false;
+  // A late flush from this connection must not clear a later dial's batch.
+  monitor.confirming = undefined;
   for (const call of monitor.calls) call.fail(unavailable());
 }
 
@@ -42,7 +44,6 @@ export function monitorConnection(connection: NatsConnection): Monitor {
     connected: !connection.isClosed(),
     calls: new Set(),
     canceled: new Map(),
-    confirming: false,
   };
   monitors.set(connection, monitor);
   if (monitor.connected) {
@@ -71,17 +72,20 @@ function forgetCancel(monitor: Monitor, subject: string) {
 // A disconnect can precede its status event. Only the broker's PONG confirms
 // that a buffered cancel survived. Share one outstanding flush across calls.
 async function confirmCancels(connection: NatsConnection, monitor: Monitor) {
-  monitor.confirming = true;
+  if (monitor.confirming || !monitor.canceled.size) return;
+  const confirmation = Symbol();
+  monitor.confirming = confirmation;
   try {
     while (monitor.connected && monitor.canceled.size) {
       const batch = [...monitor.canceled.keys()];
       await connection.flush();
+      if (monitor.confirming !== confirmation) return;
       for (const subject of batch) forgetCancel(monitor, subject);
     }
   } catch {
     // A failed dial resets buffered writes and rejects the pending flush.
   } finally {
-    monitor.confirming = false;
+    if (monitor.confirming === confirmation) monitor.confirming = undefined;
   }
 }
 
@@ -95,7 +99,7 @@ function cancelStream(connection: NatsConnection, monitor: Monitor, subject: str
   }
   if (monitor.connected) {
     sendCancel(connection, subject);
-    if (!monitor.confirming) void confirmCancels(connection, monitor);
+    void confirmCancels(connection, monitor);
   }
 }
 
@@ -108,10 +112,13 @@ async function observe(connection: NatsConnection, monitor: Monitor) {
       monitor.connected = true;
       // NATS.js resets pending writes on each dial. Only retry cancellation, never RPC data.
       for (const [subject, { expires }] of monitor.canceled) {
-        forgetCancel(monitor, subject);
-        if (expires > performance.now() && !connection.isDraining() && !connection.isClosed())
+        if (expires <= performance.now() || connection.isDraining() || connection.isClosed()) {
+          forgetCancel(monitor, subject);
+        } else {
           sendCancel(connection, subject);
+        }
       }
+      void confirmCancels(connection, monitor);
     } else if (
       event.type === 'error' &&
       event.error instanceof PermissionViolationError &&
