@@ -108,6 +108,7 @@ impl Host {
         Ok(GetActivityResponse {
             entries,
             can_control: Some(true),
+            can_manage_work: Some(self.work_enabled()),
         })
     }
 

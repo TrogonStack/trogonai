@@ -337,6 +337,112 @@ Run `review_channel mark-read --revision "$CHANNEL_REVISION" --cursor "$LAST_POS
 This advances only Remy's cursor. Removing Remy from Checkout revokes
 further channel reads and writes even with a connected client.
 
+## Offer work to a role
+
+Enable [private assignments](#enable-private-assignments) first. Add
+`--managed-work` alongside `--managed-peers` on the Team host. Leave the
+flag off to run channels and private handoffs without role infrastructure.
+
+1. Provision a protected `TEAM_ROLE_ASSIGNMENTS` bucket with the same KV
+   settings as `TEAM_SESSIONS`. Keep writes with the policy owner and give
+   the host read access. Allow the host to manage the tenant's
+   `TEAM_WORK_<hex tenant>` and `TEAM_WORKFLOW_<hex tenant>` histories and
+   their respective `TEAM_WORK_SNAPSHOTS_<hex tenant>` and
+   `TEAM_WORKFLOW_SNAPSHOTS_<hex tenant>` buckets. Each has its own
+   `--max-bytes` limit. Each task or job accepts up to 16,384 events.
+1. From the trusted policy owner, call `TeamRolePublisher::assign` with
+   the verified Ready plan and a `TrustedTeamRoleGrant`. Set the effective
+   roles and capabilities separately. For example, give both Quinn and
+   Remy the role `reviewer`, capability `verify` and a per-claim capacity
+   of 3. Set `expires_at` in Unix milliseconds. Each claim or renewal lasts
+   up to one hour and ends no later than the grant deadline. The publisher writes a
+   version 1 record under
+   `<hex tenant>.<hex project>.<hex team>.<hex agent>`.
+1. Keep the returned revision. Use `replace` with the prior grant and
+   revision to rotate policy or extend the deadline for the same Agent
+   revision. Use `revoke` to end access. Retain delete markers so a delayed
+   assignment cannot recreate the grant. The host checks the live grant,
+   placement, Agent revision, Team membership and Session enrollment.
+1. Sign in as a Project administrator and open the Team on `/teams`.
+   Refresh activity. In **Work offers**, enter task ID `verify-retry`,
+   role ID `reviewer`, correlation ID `checkout-1`, evidence reference
+   `input-1` and budget `3`. Enter `verify`, choose **Add capability**,
+   then **Offer work**. Use opaque IDs for evidence. Store the contents
+   and access rules with the system that owns the evidence.
+1. Give the two enrolled Agents the same task ID. Have both read the
+   offer with `GetWork` and call `ClaimWork` with the same revision.
+   Only one claim succeeds. Choose **View work** to check the holder,
+   claim budget, deadline and fencing token. A missing grant or capability
+   leaves the offer available to another qualified Agent.
+1. The holder uses the current revision and fencing token for `RenewWork`
+   or `CompleteWork`. On timeout read the task before retrying. A replacement
+   can claim an expired task with the latest revision and receives a new
+   token. A late result from the former holder fails. To stop a claim,
+   cancel it from the Console with the current revision and token.
+
+The task history owns claims and results. A Peer receipt records inbox
+delivery. A successful ACP prompt records a turn. Neither completes the
+task. Offering work does not wake a pool or start a turn. Protect any
+external effect with its own idempotency key before retrying a task.
+
+### Claim from an enrolled Agent
+
+Use a dedicated connection and reply inbox as for `team-channel`. Add the
+exact publish subjects from `trogon_team_rpc::work_publish_subjects` to
+the worker's permissions. Use `job_publish_subjects` for job participants.
+Grant these independently. Neither set includes the administrator methods.
+
+In a tenant account the subject is
+`peer.v1.<caller>.<service>.<method>`. Use `TeamWorkService` for
+`GetWork`, `ClaimWork`, `RenewWork` and `CompleteWork`. Use
+`TeamJobService` for `GetJob`, `SubmitStepResult` and `SubmitReview`.
+
+```sh
+checkout_work() {
+  team-work --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+    --connection "$WORK_CONNECTION_ID" --project "$PROJECT_ID" \
+    --team checkout "$@"
+}
+
+checkout_work get --task verify-retry
+checkout_work claim --task verify-retry --role reviewer --budget 3 \
+  --revision "$OFFER_REVISION"
+```
+
+Use the returned `revision` and `fencing_token` for the next operation.
+If you renew, use the revision returned by that renewal. Complete only
+after the evidence owner has accepted the result.
+
+```sh
+checkout_work complete --task verify-retry --revision "$CLAIM_REVISION" \
+  --fencing-token "$FENCING_TOKEN" --result-id result-1 \
+  --correlation-id checkout-1 --evidence-ref report-1
+```
+
+## Collect independent reviews
+
+1. In **Job progress**, enter a new job ID. Add a step named `test`
+   assigned to `remy`. Use the stable Agent IDs from the Team roster.
+1. Add a review panel named `review` with required reviewers
+   `quinn,remy` and quorum `2`. Select `test` as a dependency of
+   `review` and choose **Open job**.
+1. Have Remy read the job with `GetJob` and submit the active step's
+   result with `SubmitStepResult`. The panel stays pending until all
+   prerequisites finish. One submission can advance several revisions
+   when it also activates a panel or another step.
+1. Have each named reviewer read the current revision and call
+   `SubmitReview` with a distinct review ID and evidence reference.
+   Choose **Refresh job**. Verify that the panel is satisfied only after
+   both reviews arrive. A duplicate submission cannot fill a second slot.
+
+A plan allows up to 64 steps and panels combined and 128 reviewer slots
+across all panels. Work and job IDs and evidence references must fit in
+128 bytes, without control characters or surrounding whitespace.
+
+The plan is immutable. To change assignments, cancel the job and open
+another with a new ID. A panel counts distinct submissions. It does not
+interpret the contents of the reviews or approve a deployment.
+
 ## Verify the handoff with a local model
 
 The Team host tests use a disposable TLS broker, separate worker credentials

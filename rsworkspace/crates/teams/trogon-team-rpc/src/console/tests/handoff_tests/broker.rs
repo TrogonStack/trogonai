@@ -32,6 +32,8 @@ impl Broker {
             let grants = PeerPermissions::for_connection(&account()?, &principal, &PeerConnectionId::new("conn")?)?;
             let mut publish = grants.publish_allow().to_vec();
             publish.extend(trogon_team_rpc::channel_publish_subjects(&account()?, &principal)?);
+            publish.extend(trogon_team_rpc::work_publish_subjects(&account()?, &principal)?);
+            publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();
             let prefix = if caller == "remy" {
                 "checkout_reviewer"
@@ -114,6 +116,14 @@ impl Broker {
     pub async fn channels(&self, caller: &str) -> Result<trogon_team_rpc::ChannelRpcClient> {
         let (client, config) = self.requester(caller).await?;
         Ok(trogon_team_rpc::ChannelRpcClient::new(client, config))
+    }
+    pub async fn work(&self, caller: &str) -> Result<trogon_team_rpc::WorkRpcClient> {
+        let (client, config) = self.requester(caller).await?;
+        Ok(trogon_team_rpc::WorkRpcClient::new(client, config))
+    }
+    pub async fn jobs(&self, caller: &str) -> Result<trogon_team_rpc::JobRpcClient> {
+        let (client, config) = self.requester(caller).await?;
+        Ok(trogon_team_rpc::JobRpcClient::new(client, config))
     }
     pub async fn rpc(&self, caller: &str) -> Result<PeerRpcClient> {
         let (client, config) = self.requester(caller).await?;

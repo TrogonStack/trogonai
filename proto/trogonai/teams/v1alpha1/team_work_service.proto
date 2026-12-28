@@ -1,0 +1,125 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Hosted Console and Agent operations for role-based anycast work.
+// The authenticated context supplies the caller, tenant, live membership,
+// capabilities, capacity and trusted time. Requests never carry caller,
+// authority, time, capacity or granted capabilities, and never carry
+// freeform private message text.
+service TeamWorkService {
+  rpc OfferWork(OfferWorkRequest) returns (OfferWorkResponse);
+  rpc ClaimWork(ClaimWorkRequest) returns (ClaimWorkResponse);
+  rpc RenewWork(RenewWorkRequest) returns (RenewWorkResponse);
+  rpc CompleteWork(CompleteWorkRequest) returns (CompleteWorkResponse);
+  rpc CancelWork(CancelWorkRequest) returns (CancelWorkResponse);
+  rpc GetWork(GetWorkRequest) returns (GetWorkResponse);
+}
+
+// Safe status for one task. Evidence and correlation stay opaque IDs.
+message WorkView {
+  string task_id = 1;
+  uint64 revision = 2;
+  // missing | offered | claimed | completed | cancelled
+  string status = 3;
+  string offer_id = 4;
+  string role_id = 5;
+  string correlation_id = 6;
+  string evidence_ref = 7;
+  repeated string required_capabilities = 8;
+  uint64 offer_budget = 9;
+  uint64 fencing_token = 10;
+  string holder_id = 11;
+  string result_id = 12;
+  string result_correlation_id = 13;
+  string result_evidence_ref = 14;
+  // Host clock deadline for the active claim, absent for other phases.
+  uint64 claim_expires_at_ms = 15;
+  uint64 claim_budget = 16;
+}
+
+message OfferWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string task_id = 3 [(buf.validate.field).string.min_len = 1];
+  // Preserve this ID on retry.
+  string offer_id = 4 [(buf.validate.field).string.min_len = 1];
+  string role_id = 5 [(buf.validate.field).string.min_len = 1];
+  string correlation_id = 6 [(buf.validate.field).string.min_len = 1];
+  string evidence_ref = 7 [(buf.validate.field).string.min_len = 1];
+  repeated string required_capabilities = 8;
+  uint64 budget = 9;
+}
+
+message OfferWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+message ClaimWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string task_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  string role_id = 5 [(buf.validate.field).string.min_len = 1];
+  // Requested claim budget. Must not exceed the offer budget.
+  uint64 budget = 6;
+}
+
+message ClaimWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+message RenewWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string task_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 fencing_token = 5 [(buf.validate.field).uint64.gt = 0];
+}
+
+message RenewWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+message CompleteWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string task_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 fencing_token = 5 [(buf.validate.field).uint64.gt = 0];
+  // Preserve this ID and the expected revision on retry.
+  string result_id = 6 [(buf.validate.field).string.min_len = 1];
+  string correlation_id = 7 [(buf.validate.field).string.min_len = 1];
+  string evidence_ref = 8 [(buf.validate.field).string.min_len = 1];
+}
+
+message CompleteWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+message CancelWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string task_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  // Required while claimed. Leave unset while the work is only offered.
+  uint64 fencing_token = 5;
+}
+
+message CancelWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+message GetWorkRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string task_id = 3 [(buf.validate.field).string.min_len = 1];
+}
+
+message GetWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}

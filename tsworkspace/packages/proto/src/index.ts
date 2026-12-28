@@ -159,5 +159,7 @@ export * from './gen/trogonai/agent_vault/service/v1alpha1/agent_vault_request_p
 export { ErrorInfoSchema, type ErrorInfo } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/error_details_pb.js';
 export * as teamChannel from './gen/trogonai/teams/v1alpha1/team_channel_service_pb';
 export * as teamCollaboration from './gen/trogonai/teams/v1alpha1/team_collaboration_service_pb';
+export * as teamJob from './gen/trogonai/teams/v1alpha1/team_job_service_pb';
 export * as teams from './gen/trogonai/teams/v1alpha1/team_service_pb';
+export * as teamWork from './gen/trogonai/teams/v1alpha1/team_work_service_pb';
 export * as workflowManagement from './gen/trogonai/workflow_management/v1alpha1/workflow_management_pb';

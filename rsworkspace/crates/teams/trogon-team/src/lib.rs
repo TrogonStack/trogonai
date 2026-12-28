@@ -2,6 +2,8 @@
 
 mod channel;
 mod commands;
+pub mod work;
+pub mod workflow;
 
 pub use channel::{
     AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, ChannelArchived, ChannelCreated, ChannelError,
@@ -10,3 +12,21 @@ pub use channel::{
     PostToChannel, PostedMeta, ReaderCursorAdvanced, SealedPayloadRef, filter_visible_events,
 };
 pub use commands::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
+pub use work::{
+    Budget, CallerId, CancelWork, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams,
+    CorrelationId, FencingToken, OfferId, OfferWork, RenewWork, RoleId, TaskId, UnixMillis, WORK_HISTORY_LIMIT,
+    WorkCancelled, WorkClaimed, WorkCompleted, WorkError, WorkEvent, WorkOffered, WorkPhase, WorkRenewed, WorkScope,
+    WorkSnapshot, WorkState, WorkStreamId,
+};
+pub use work::{EvidenceRef as WorkEvidenceRef, ResultId as WorkResultId};
+pub use workflow::{
+    AgentId, CancelJob, Dependency, JobCancelled, JobId, JobOpened, JobPlan, JobScope, OpenJob, PanelActivated,
+    PanelDef, PanelId, PanelSatisfied, PanelStatus, RequestId, ReviewId, ReviewRecorded, StepActivated, StepDef,
+    StepId, StepResultAccepted, StepStatus, SubmitReview, SubmitStepResult, WORKFLOW_HISTORY_LIMIT, WorkflowError,
+    WorkflowEvent, WorkflowPhase, WorkflowSnapshot, WorkflowState, WorkflowStreamId,
+};
+pub use workflow::{EvidenceRef as WorkflowEvidenceRef, ResultId as WorkflowResultId};
+
+// Compatibility aliases matching the standalone commit APIs. Prefer the Work*
+// / Workflow* names at the crate root when both domains are in scope.
+pub use work::{EvidenceRef, ResultId};

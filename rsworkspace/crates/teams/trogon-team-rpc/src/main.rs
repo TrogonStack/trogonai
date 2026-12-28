@@ -28,6 +28,9 @@ struct Options {
     /// Require managed Session authority and enable peer handoff and operator controls.
     #[arg(long)]
     managed_peers: bool,
+    /// Enable role claims and review jobs with a provisioned Team role authority.
+    #[arg(long, requires = "managed_peers")]
+    managed_work: bool,
     #[arg(long)]
     project: String,
     #[arg(long)]
@@ -90,27 +93,35 @@ async fn main() -> Result<()> {
     let client = authenticated_client().await?;
     let js = jetstream::new(client.clone());
     let peers = if options.managed_peers {
-        Some(Arc::new(
-            handoff::Host::open(
-                js.clone(),
-                tenant.clone(),
-                project.clone(),
-                registry.clone(),
-                options.max_bytes,
-                handoff::vault_key(&SystemEnv)?,
-            )
-            .await?,
-        ))
+        let host = handoff::Host::open(
+            js.clone(),
+            tenant.clone(),
+            project.clone(),
+            registry.clone(),
+            options.max_bytes,
+            handoff::vault_key(&SystemEnv)?,
+        )
+        .await?;
+        let host = if options.managed_work {
+            host.with_work(js.clone(), registry.clone(), options.max_bytes).await?
+        } else {
+            host
+        };
+        Some(Arc::new(host))
     } else {
         None
     };
     let service = open(js, tenant.clone(), project, registry, options.max_bytes).await?;
     let router = console::router(service.clone(), proxy, options.origin, tenant.clone(), peers.clone());
-    let peer_registration = if let Some(host) = &peers {
-        Some((host.register(&client).await?, host.register_channels(&client).await?))
-    } else {
-        None
-    };
+    let mut registrations = Vec::new();
+    if let Some(host) = &peers {
+        registrations.push(("Peer", host.register(&client).await?));
+        registrations.push(("channel", host.register_channels(&client).await?));
+        if host.work_enabled() {
+            registrations.push(("work", host.register_work(&client).await?));
+            registrations.push(("job", host.register_jobs(&client).await?));
+        }
+    }
     let registration = serve_team_rpc(&client, tenant, service).await?;
     let http = axum::serve(listener, router).with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
@@ -124,15 +135,11 @@ async fn main() -> Result<()> {
     } else {
         http.await
     };
-    if let Some((registration, channels)) = peer_registration {
-        channels
+    for (name, service) in registrations.into_iter().rev() {
+        service
             .stop()
             .await
-            .map_err(|_| anyhow::anyhow!("cannot stop channel RPC"))?;
-        registration
-            .stop()
-            .await
-            .map_err(|_| anyhow::anyhow!("cannot stop Peer RPC"))?;
+            .map_err(|_| anyhow::anyhow!("cannot stop {name} RPC"))?;
     }
     registration
         .stop()

@@ -4,7 +4,9 @@ include!("trogonai.teams.v1alpha1.identity.rs");
 include!("trogonai.teams.v1alpha1.events.rs");
 include!("trogonai.teams.v1alpha1.team_channel_service.rs");
 include!("trogonai.teams.v1alpha1.team_collaboration_service.rs");
+include!("trogonai.teams.v1alpha1.team_job_service.rs");
 include!("trogonai.teams.v1alpha1.team_service.rs");
+include!("trogonai.teams.v1alpha1.team_work_service.rs");
 #[allow(
     non_camel_case_types,
     dead_code,
@@ -23,6 +25,7 @@ pub mod __buffa {
         #[allow(unused_imports)]
         use super::*;
         include!("trogonai.teams.v1alpha1.events.__oneof.rs");
+        include!("trogonai.teams.v1alpha1.team_job_service.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
     pub fn register_types(reg: &mut ::buffa::type_registry::TypeRegistry) {
@@ -52,6 +55,24 @@ pub mod __buffa {
         reg.register_json_any(super::__HANDOFF_ACTIVITY_JSON_ANY);
         reg.register_json_any(super::__CONTROL_HANDOFF_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CONTROL_HANDOFF_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__JOB_DEPENDENCY_JSON_ANY);
+        reg.register_json_any(super::__JOB_STEP_DEF_JSON_ANY);
+        reg.register_json_any(super::__JOB_PANEL_DEF_JSON_ANY);
+        reg.register_json_any(super::__JOB_PLAN_JSON_ANY);
+        reg.register_json_any(super::__JOB_STEP_VIEW_JSON_ANY);
+        reg.register_json_any(super::__JOB_REVIEW_VIEW_JSON_ANY);
+        reg.register_json_any(super::__JOB_PANEL_VIEW_JSON_ANY);
+        reg.register_json_any(super::__JOB_VIEW_JSON_ANY);
+        reg.register_json_any(super::__OPEN_JOB_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__OPEN_JOB_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SUBMIT_STEP_RESULT_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SUBMIT_STEP_RESULT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SUBMIT_REVIEW_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SUBMIT_REVIEW_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CANCEL_JOB_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__CANCEL_JOB_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_JOB_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_JOB_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TEAM_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_RESPONSE_JSON_ANY);
@@ -61,6 +82,19 @@ pub mod __buffa {
         reg.register_json_any(super::__REMOVE_MEMBER_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_TEAM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_TEAM_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__WORK_VIEW_JSON_ANY);
+        reg.register_json_any(super::__OFFER_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__OFFER_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CLAIM_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__CLAIM_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__RENEW_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__RENEW_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__COMPLETE_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__COMPLETE_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CANCEL_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__CANCEL_WORK_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GET_WORK_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_WORK_RESPONSE_JSON_ANY);
     }
 }
 #[doc(inline)]

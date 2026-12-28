@@ -2,10 +2,13 @@ mod activity;
 mod channel;
 mod channel_rpc;
 mod constants;
+mod coordination;
 mod directory;
+mod job;
 mod rpc;
 mod runtime;
 mod scheduler;
+mod work;
 
 use std::{num::NonZeroU32, sync::Arc};
 
@@ -40,6 +43,7 @@ pub(crate) struct Host {
     access: ManagedTeamAccess,
     vault: PeerVault,
     controls: HandoffControls,
+    coordination: Option<coordination::Coordination>,
     channels: channel::Channels,
     // One active host per tenant. Serialize operator decisions with the
     // check and append of each preparation. Authority lives in JetStream.
@@ -72,6 +76,7 @@ impl Host {
             access,
             vault,
             controls,
+            coordination: None,
             channels,
             preparation: tokio::sync::RwLock::new(()),
             administrators,
@@ -103,4 +108,8 @@ impl Host {
             .single_message_batches(),
         )
     }
+}
+
+fn opaque(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && value.len() <= 128 && !value.chars().any(char::is_control)
 }

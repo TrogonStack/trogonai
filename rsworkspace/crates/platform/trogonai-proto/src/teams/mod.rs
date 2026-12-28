@@ -8,14 +8,20 @@ pub use crate::r#gen::trogon::hierarchy::v1alpha1::NodeId as TenantId;
 pub use crate::r#gen::trogonai::agents::agents::v1alpha1::AgentId;
 pub use crate::r#gen::trogonai::projects::projects::v1alpha1::ProjectId;
 pub use crate::r#gen::trogonai::teams::state::v1alpha1::TeamStateSnapshot;
+pub use crate::r#gen::trogonai::teams::v1alpha1::__buffa::oneof::job_dependency::Target as JobDependencyTarget;
 pub use crate::r#gen::trogonai::teams::v1alpha1::{
     __buffa::oneof::team_event::Event, AddMemberRequest, AddMemberResponse, AdvanceReaderCursorRequest,
-    AdvanceReaderCursorResponse, ArchiveChannelRequest, ArchiveChannelResponse, ChannelPost, ControlHandoffRequest,
-    ControlHandoffResponse, CreateChannelRequest, CreateChannelResponse, CreateTeamRequest, CreateTeamResponse,
-    GetActivityRequest, GetActivityResponse, GetTeamRequest, GetTeamResponse, HandoffActivity, JoinChannelRequest,
-    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, MemberAdded, MemberRemoved, PostToChannelRequest,
-    PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RemoveMemberRequest, RemoveMemberResponse, Team,
-    TeamCreated, TeamEvent, TeamId, TeamScope,
+    AdvanceReaderCursorResponse, ArchiveChannelRequest, ArchiveChannelResponse, CancelJobRequest, CancelJobResponse,
+    CancelWorkRequest, CancelWorkResponse, ChannelPost, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
+    CompleteWorkResponse, ControlHandoffRequest, ControlHandoffResponse, CreateChannelRequest, CreateChannelResponse,
+    CreateTeamRequest, CreateTeamResponse, GetActivityRequest, GetActivityResponse, GetJobRequest, GetJobResponse,
+    GetTeamRequest, GetTeamResponse, GetWorkRequest, GetWorkResponse, HandoffActivity, JobDependency, JobPanelDef,
+    JobPanelView, JobPlan, JobReviewView, JobStepDef, JobStepView, JobView, JoinChannelRequest, JoinChannelResponse,
+    LeaveChannelRequest, LeaveChannelResponse, MemberAdded, MemberRemoved, OfferWorkRequest, OfferWorkResponse,
+    OpenJobRequest, OpenJobResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
+    ReadChannelResponse, RemoveMemberRequest, RemoveMemberResponse, RenewWorkRequest, RenewWorkResponse,
+    SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse, Team, TeamCreated,
+    TeamEvent, TeamId, TeamScope, WorkView,
 };
 #[cfg(feature = "session-contracts")]
 pub use crate::session_gen::trogonai::agents::agents::v1alpha1::AgentLifecycle;

@@ -5,7 +5,7 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { teamChannel, teams, workflowManagement } from '@trogonai/proto';
+import { teamChannel, teamJob, teams, teamWork, workflowManagement } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
@@ -16,6 +16,10 @@ import {
   teamChannelService,
   teamCollaborationPaths,
   teamCollaborationService,
+  teamJobPaths,
+  teamJobService,
+  teamWorkPaths,
+  teamWorkService,
   workflowPaths,
   upstreamPort,
   workflowService,
@@ -1239,6 +1243,36 @@ it.each([
     path: '/' + teamChannelService + '/ReadChannel',
     option: 'teamUpstream',
   },
+  {
+    feature: 'teams',
+    path: '/' + teamWorkService + '/OfferWork',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamWorkService + '/CancelWork',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamWorkService + '/GetWork',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamJobService + '/OpenJob',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamJobService + '/CancelJob',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamJobService + '/GetJob',
+    option: 'teamUpstream',
+  },
 ] as const)(
   'uses only the session credential for $feature $path and rejects a stale tab',
   async ({ feature, path, option }) => {
@@ -1270,7 +1304,7 @@ it.each([
   },
 );
 
-it('exposes GetTeam, TeamCollaboration and TeamChannel methods only with both teams opt-ins', async () => {
+it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job methods only with both teams opt-ins', async () => {
   const service = teams.TeamService;
   expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
   expect(service.method.getTeam.methodKind).toBe('unary');
@@ -1283,6 +1317,30 @@ it('exposes GetTeam, TeamCollaboration and TeamChannel methods only with both te
     teamChannelPaths,
   );
   expect(channels.methods.every((method) => method.methodKind === 'unary')).toBe(true);
+  const work = teamWork.TeamWorkService;
+  expect(work.typeName).toBe(teamWorkService);
+  expect(teamWorkPaths).toEqual(
+    new Set(['OfferWork', 'CancelWork', 'GetWork'].map((method) => '/' + teamWorkService + '/' + method)),
+  );
+  expect(
+    ['offerWork', 'cancelWork', 'getWork'].every(
+      (name) => work.method[name as 'offerWork' | 'cancelWork' | 'getWork'].methodKind === 'unary',
+    ),
+  ).toBe(true);
+  expect(work.method.claimWork.methodKind).toBe('unary');
+  expect(teamWorkPaths.has('/' + teamWorkService + '/ClaimWork')).toBe(false);
+  const jobs = teamJob.TeamJobService;
+  expect(jobs.typeName).toBe(teamJobService);
+  expect(teamJobPaths).toEqual(
+    new Set(['OpenJob', 'CancelJob', 'GetJob'].map((method) => '/' + teamJobService + '/' + method)),
+  );
+  expect(
+    ['openJob', 'cancelJob', 'getJob'].every(
+      (name) => jobs.method[name as 'openJob' | 'cancelJob' | 'getJob'].methodKind === 'unary',
+    ),
+  ).toBe(true);
+  expect(jobs.method.submitStepResult.methodKind).toBe('unary');
+  expect(teamJobPaths.has('/' + teamJobService + '/SubmitStepResult')).toBe(false);
   expect(() => upstreamPort('TEAMS', 'https://other.example:443')).toThrow(/TEAMS/);
   const relayPort = await listen((_, res) => res.writeHead(500).end());
   for (const config of [
@@ -1293,7 +1351,7 @@ it('exposes GetTeam, TeamCollaboration and TeamChannel methods only with both te
     expect((await call('GET', '/teams')).status).toBe(404);
     expect((await call('GET', '/assets/team-roster.js')).status).toBe(404);
     expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(404);
-    for (const path of [...teamCollaborationPaths, ...teamChannelPaths])
+    for (const path of [...teamCollaborationPaths, ...teamChannelPaths, ...teamWorkPaths, ...teamJobPaths])
       expect((await call('POST', path, workflowHeaders)).status).toBe(404);
   }
 });
@@ -1335,7 +1393,7 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     'x-tenant': 'fake',
     'x-forwarded-user': 'other',
   };
-  const teamRpcPaths = [getTeamPath, ...teamCollaborationPaths, ...teamChannelPaths];
+  const teamRpcPaths = [getTeamPath, ...teamCollaborationPaths, ...teamChannelPaths, ...teamWorkPaths, ...teamJobPaths];
   for (const target of [
     workflowRpc,
     getTeamPath + '?x',
@@ -1344,6 +1402,10 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
     ...['CreateChannel', 'ReadChannel'].map((name) => '/' + teamChannelService + '/' + name + '/'),
     '/' + teamChannelService + '/ListChannels',
+    ...['ClaimWork', 'RenewWork', 'CompleteWork'].map((name) => '/' + teamWorkService + '/' + name),
+    ...['OfferWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
+    ...['SubmitStepResult', 'SubmitReview'].map((name) => '/' + teamJobService + '/' + name),
+    ...['OpenJob', 'GetJob'].map((name) => '/' + teamJobService + '/' + name + '/'),
   ])
     expect((await call('POST', target, headers)).status).toBe(404);
   for (const path of teamRpcPaths) {

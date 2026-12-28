@@ -184,12 +184,22 @@ pub struct GetActivityResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub can_control: ::core::option::Option<bool>,
+    /// The Project administrator may manage role offers and review jobs on this host.
+    ///
+    /// Field 3: `can_manage_work`
+    #[serde(
+        rename = "canManageWork",
+        alias = "can_manage_work",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub can_manage_work: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for GetActivityResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
         f.debug_struct("GetActivityResponse")
             .field("entries", &self.entries)
             .field("can_control", &self.can_control)
+            .field("can_manage_work", &self.can_manage_work)
             .finish()
     }
 }
@@ -206,6 +216,13 @@ impl GetActivityResponse {
     ///Sets [`Self::can_control`] to `Some(value)`, consuming and returning `self`.
     pub fn with_can_control(mut self, value: bool) -> Self {
         self.can_control = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::can_manage_work`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_can_manage_work(mut self, value: bool) -> Self {
+        self.can_manage_work = Some(value);
         self
     }
 }
@@ -240,6 +257,9 @@ impl ::buffa::Message for GetActivityResponse {
         if self.can_control.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if self.can_manage_work.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -259,6 +279,9 @@ impl ::buffa::Message for GetActivityResponse {
         }
         if let Some(v) = self.can_control {
             ::buffa::types::put_bool_field(2u32, v, buf);
+        }
+        if let Some(v) = self.can_manage_work {
+            ::buffa::types::put_bool_field(3u32, v, buf);
         }
     }
     fn merge_field(
@@ -293,6 +316,15 @@ impl ::buffa::Message for GetActivityResponse {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.can_manage_work = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -302,6 +334,7 @@ impl ::buffa::Message for GetActivityResponse {
     fn clear(&mut self) {
         self.entries.clear();
         self.can_control = ::core::option::Option::None;
+        self.can_manage_work = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for GetActivityResponse {

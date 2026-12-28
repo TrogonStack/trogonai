@@ -17,6 +17,9 @@ import {
 import { Textarea } from '@/components/ui/textarea';
 
 import { activityClient, type HandoffAction, type HandoffEntry } from './activity-client';
+import { jobClient } from './job-client';
+import { workClient } from './work-client';
+import { TeamWorkPanel } from './work-panel';
 
 // Keep the live Team view current without overlapping GetActivity calls.
 export const activityRefresh = { intervalMs: 5_000 };
@@ -266,81 +269,96 @@ export function HandoffActivityPanel({
       stop();
     };
   }, [tag, project, teamId, queries, expired, denied, query.error]);
+  const work = useMemo(() => workClient(tag), [tag]);
+  const jobs = useMemo(() => jobClient(tag), [tag]);
   if (expired || error === Code.Unauthenticated) return null;
   const activity = error || reviewing ? undefined : query.data;
   const loading = (!denied && query.isPending) || reviewing;
   return (
-    <Card>
-      <CardHeader className="flex-wrap">
-        <CardTitle className="flex items-center gap-2">
-          <ArrowRightLeftIcon aria-hidden className="text-primary-ink size-4" /> Handoff activity
-          {!loading && activity && <Badge variant="secondary">{activity.entries.length}</Badge>}
-        </CardTitle>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={query.isFetching || reviewing}
-          onClick={() => {
-            setReviewing(true);
-            setDenied(false);
-            void query.refetch().finally(() => setReviewing(false));
-          }}
-        >
-          <RefreshCwIcon aria-hidden /> Refresh activity
-        </Button>
-      </CardHeader>
-      <div aria-live="polite">
-        {loading ? (
-          <p role="status" className="p-4">
-            Loading handoff activity…
-          </p>
-        ) : error ? (
-          <p role="alert" className="text-danger-ink p-4">
-            {failure(error)}
-          </p>
-        ) : activity?.entries.length ? (
-          <ul className="divide-y" aria-label="Handoff activity">
-            {activity.entries.map((item) => (
-              <li key={item.handoffId} className="grid gap-3 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="secondary">{item.status}</Badge>
-                  <bdi className="font-mono text-xs wrap-anywhere">{item.handoffId}</bdi>
-                  <span className="text-muted-foreground font-mono text-xs">Revision {item.revision.toString()}</span>
-                </div>
-                <p className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">
-                  <bdi>{item.senderAgentId}</bdi>
-                  {' → '}
-                  <bdi>{item.recipientAgentId}</bdi>
-                </p>
-                {item.replyTo && (
-                  <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
-                    Reply to <bdi>{item.replyTo}</bdi>
+    <>
+      <Card>
+        <CardHeader className="flex-wrap">
+          <CardTitle className="flex items-center gap-2">
+            <ArrowRightLeftIcon aria-hidden className="text-primary-ink size-4" /> Handoff activity
+            {!loading && activity && <Badge variant="secondary">{activity.entries.length}</Badge>}
+          </CardTitle>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={query.isFetching || reviewing}
+            onClick={() => {
+              setReviewing(true);
+              setDenied(false);
+              void query.refetch().finally(() => setReviewing(false));
+            }}
+          >
+            <RefreshCwIcon aria-hidden /> Refresh activity
+          </Button>
+        </CardHeader>
+        <div aria-live="polite">
+          {loading ? (
+            <p role="status" className="p-4">
+              Loading handoff activity…
+            </p>
+          ) : error ? (
+            <p role="alert" className="text-danger-ink p-4">
+              {failure(error)}
+            </p>
+          ) : activity?.entries.length ? (
+            <ul className="divide-y" aria-label="Handoff activity">
+              {activity.entries.map((item) => (
+                <li key={item.handoffId} className="grid gap-3 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="secondary">{item.status}</Badge>
+                    <bdi className="font-mono text-xs wrap-anywhere">{item.handoffId}</bdi>
+                    <span className="text-muted-foreground font-mono text-xs">Revision {item.revision.toString()}</span>
+                  </div>
+                  <p className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">
+                    <bdi>{item.senderAgentId}</bdi>
+                    {' → '}
+                    <bdi>{item.recipientAgentId}</bdi>
                   </p>
-                )}
-                <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
-                  {when(item.timestampMs)}
-                </time>
-                <Controls
-                  key={item.handoffId}
-                  entry={item}
-                  canControl={activity.canControl}
-                  project={project}
-                  teamId={teamId}
-                  tag={tag}
-                  onDenied={() => setDenied(true)}
-                  onUnauthenticated={() => {
-                    setExpired(true);
-                    onUnauthenticated();
-                  }}
-                />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-muted-foreground p-6 text-center text-sm">No handoff activity for this team.</p>
-        )}
-      </div>
-    </Card>
+                  {item.replyTo && (
+                    <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
+                      Reply to <bdi>{item.replyTo}</bdi>
+                    </p>
+                  )}
+                  <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
+                    {when(item.timestampMs)}
+                  </time>
+                  <Controls
+                    key={item.handoffId}
+                    entry={item}
+                    canControl={activity.canControl}
+                    project={project}
+                    teamId={teamId}
+                    tag={tag}
+                    onDenied={() => setDenied(true)}
+                    onUnauthenticated={() => {
+                      setExpired(true);
+                      onUnauthenticated();
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-muted-foreground p-6 text-center text-sm">No handoff activity for this team.</p>
+          )}
+        </div>
+      </Card>
+      {activity?.canManageWork && (
+        <TeamWorkPanel
+          key={tag}
+          project={project}
+          teamId={teamId}
+          admin
+          work={work}
+          jobs={jobs}
+          onUnauthenticated={onUnauthenticated}
+        />
+      )}
+    </>
   );
 }

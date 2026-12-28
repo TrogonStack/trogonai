@@ -38,6 +38,16 @@ pub(super) fn router(
         routes = routes
             .route(constants::ACTIVITY, post(handle))
             .route(constants::CONTROL, post(handle));
+        if peers.as_ref().is_some_and(|host| host.work_enabled()) {
+            for (prefix, methods) in [
+                (constants::WORK, ["OfferWork", "GetWork", "CancelWork"]),
+                (constants::JOB, ["OpenJob", "GetJob", "CancelJob"]),
+            ] {
+                for method in methods {
+                    routes = routes.route(&format!("{prefix}{method}"), post(handle));
+                }
+            }
+        }
         for method in constants::CHANNEL_METHODS {
             routes = routes.route(&format!("{}{method}", constants::CHANNEL), post(handle));
         }
@@ -123,6 +133,12 @@ impl Gateway {
             return Ok(self.service.get_team(caller, request).await?.encode_to_vec());
         }
         let peers = self.peers.as_ref().ok_or(TeamServiceError::NotFound)?;
+        if let Some(method) = path
+            .strip_prefix(constants::WORK)
+            .or_else(|| path.strip_prefix(constants::JOB))
+        {
+            return peers.person_work(&self.service, caller, method, body).await;
+        }
         if let Some(method) = path.strip_prefix(constants::CHANNEL) {
             return peers.person_channel(&self.service, caller, method, body).await;
         }

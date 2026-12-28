@@ -13,8 +13,11 @@ mod managed;
 mod policy;
 mod profile;
 mod publisher;
+mod role_authority;
 mod store;
 mod subjects;
+pub mod work;
+pub mod workflow;
 
 pub use agent_directory::ProjectAgentDirectory;
 pub use channel::{
@@ -29,5 +32,15 @@ pub use hierarchy::LiveTeamHierarchy;
 pub use managed::{ManagedSession, ManagedTeamAccess};
 pub use policy::{ProjectTeamPolicy, TeamHierarchy};
 pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
+pub use role_authority::{
+    ManagedRoleAccess, RoleAssignment, TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
+};
 pub use store::TeamJetStreamStore;
 pub use subjects::TeamSubjectError;
+pub use work::{
+    WorkApi, WorkDispatchError, WorkJetStreamStore, WorkStoreConfig, WorkStoreError, WorkSubjectError, WorkView,
+};
+pub use workflow::{
+    WorkflowApi, WorkflowDispatchError, WorkflowJetStreamStore, WorkflowStoreConfig, WorkflowStoreError,
+    WorkflowSubjectError, WorkflowView,
+};
