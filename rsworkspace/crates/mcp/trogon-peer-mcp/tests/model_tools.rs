@@ -764,7 +764,128 @@ async fn accepted_status_output_omits_queue_deadline_fields() {
     assert_eq!(status["message_id"], "outgoing_1");
     assert_eq!(status["status"], "MESSAGE_STATUS_BATCH_PREPARED");
     assert!(status.get("queued_until_ms").is_none());
+    assert!(status.get("work_status").is_none());
     assert_metadata_only(&status);
+}
+
+#[tokio::test]
+async fn accepted_status_projects_optional_known_work_status() {
+    for (work_status, label) in [
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED,
+            "PRIVATE_WORK_STATUS_OFFERED",
+        ),
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED,
+            "PRIVATE_WORK_STATUS_CLAIMED",
+        ),
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED,
+            "PRIVATE_WORK_STATUS_LEASE_EXPIRED",
+        ),
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED,
+            "PRIVATE_WORK_STATUS_COMPLETED",
+        ),
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED,
+            "PRIVATE_WORK_STATUS_CANCELLED",
+        ),
+    ] {
+        let mut backend = backend();
+        backend.status_response.work_status = Some(work_status.into());
+        let adapter = PeerMcp::new(backend, config()).expect("config");
+        bind(&adapter).await;
+        let output = result_json(
+            adapter
+                .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+                .await
+                .expect("accepted status with work progress"),
+        );
+        assert_eq!(output["message_id"], "outgoing_1");
+        assert_eq!(output["status"], "MESSAGE_STATUS_BATCH_PREPARED");
+        assert_eq!(output["work_status"], label);
+        assert!(output.get("queued_until_ms").is_none());
+        assert_metadata_only(&output);
+    }
+}
+
+#[tokio::test]
+async fn accepted_reply_receipt_without_work_status_remains_compatible() {
+    let mut backend = backend();
+    backend.status_response.request_batch = v1::PeerBatch {
+        batch_id: Some("batch_1".into()),
+        ..Default::default()
+    }
+    .into();
+    let adapter = PeerMcp::new(backend, config()).expect("config");
+    bind(&adapter).await;
+    let status = result_json(
+        adapter
+            .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+            .await
+            .expect("accepted reply receipt"),
+    );
+    assert_eq!(status["message_id"], "outgoing_1");
+    assert_eq!(status["status"], "MESSAGE_STATUS_BATCH_PREPARED");
+    assert!(status.get("work_status").is_none());
+    assert_metadata_only(&status);
+}
+
+#[tokio::test]
+async fn unspecified_unknown_or_misplaced_work_status_is_rejected() {
+    for mutation in 0..6 {
+        let mut backend = backend();
+        backend.status_response = match mutation {
+            0 => {
+                let mut response = backend.status_response;
+                response.work_status = Some(v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED.into());
+                response
+            }
+            1 => {
+                let mut response = serde_json::to_value(&backend.status_response).expect("status response");
+                response["workStatus"] = json!(999);
+                serde_json::from_value(response).expect("wire response")
+            }
+            2 => {
+                let mut response = queued_status(v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(1_700_000_000_000));
+                response.work_status = Some(v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED.into());
+                response
+            }
+            3 => {
+                let mut response = queued_status(v1::MessageStatus::MESSAGE_STATUS_EXPIRED, Some(1_700_000_000_000));
+                response.work_status = Some(v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED.into());
+                response
+            }
+            4 => {
+                let mut response = backend.status_response;
+                response.message.get_or_insert_default().reply_to_message_id = Some("incoming_1".into());
+                response.work_status = Some(v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED.into());
+                response
+            }
+            _ => {
+                let mut response = backend.status_response;
+                response.request_batch = v1::PeerBatch {
+                    batch_id: Some("batch_1".into()),
+                    ..Default::default()
+                }
+                .into();
+                response.work_status = Some(v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED.into());
+                response
+            }
+        };
+        let adapter = PeerMcp::new(backend, config()).expect("config");
+        bind(&adapter).await;
+        assert!(
+            matches!(
+                adapter
+                    .invoke(request("peer_status", json!({"idempotency_key":"send_1"})))
+                    .await,
+                Err(PeerMcpError::InvalidMetadata)
+            ),
+            "accepted work_status mutation {mutation}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1216,12 +1337,10 @@ fn model_tool_descriptions_say_how_to_address_and_receive_peers() {
             .is_some_and(|text| text.contains("not a display name"))
     );
     let status = ServerHandler::get_tool(&adapter, "peer_status").expect("status tool");
-    assert!(
-        status
-            .description
-            .as_deref()
-            .is_some_and(|text| text.contains("queued_until_ms"))
-    );
+    let status_description = status.description.as_deref().expect("status description");
+    for phrase in ["queued_until_ms", "work_status"] {
+        assert!(status_description.contains(phrase), "{phrase}");
+    }
     let acknowledge = ServerHandler::get_tool(&adapter, "peer_acknowledge_batch").expect("acknowledge tool");
     assert!(
         acknowledge

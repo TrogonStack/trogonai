@@ -1,11 +1,48 @@
 use super::{
-    Binding, Code, Error, Host, PeerRpcOperation, ServiceFault, TrustedPeerOwner, deferred, fault, peer, service_fault,
+    Binding, Code, Directory, Error, Host, PeerRpcOperation, ServiceFault, TrustedPeerOwner, deferred, fault, peer,
+    service_fault,
 };
 use trogon_peer_service::PeerApplicationError;
 use trogon_team_nats::PendingRoleStatus;
-use trogonai_proto::convert::timestamp_from_datetime;
+use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1::PrivateWorkStatus};
 
 impl Host {
+    // Only the sender's original outbox entry can identify a policy-issued
+    // task. Never follow a task ID or a correlation supplied by the caller.
+    async fn work_status(
+        &self,
+        directory: &Directory,
+        binding: &Binding,
+        message: &peer::MessageMetadata,
+    ) -> Result<Option<PrivateWorkStatus>, Error> {
+        let sender_id = binding.identity.peer_id().as_str();
+        let sender = directory.target(sender_id).ok_or(Error::Denied)?;
+        if message.sender_peer_id.as_deref() != Some(sender_id) || message.reply_to_message_id.is_some() {
+            return Ok(None);
+        }
+        let Some(entry) = sender
+            .history
+            .state()
+            .outbox
+            .iter()
+            .find(|entry| entry.message.as_option() == Some(message))
+        else {
+            // The send may have committed after the directory snapshot.
+            return Ok(None);
+        };
+        if !entry.private_role.is_set() {
+            return Ok(None);
+        }
+        let id = message.message_id.as_deref().ok_or(Error::InvalidHistory)?;
+        let recipient = message
+            .recipient_peer_id
+            .as_deref()
+            .and_then(|id| directory.target(id))
+            .filter(|member| member.binding.collaboration == binding.collaboration)
+            .ok_or(Error::Denied)?;
+        Ok(self.automatic_task(recipient, id).await?.map(|task| task.status))
+    }
+
     async fn queued_status(&self, sender: &Binding, id: &str) -> Result<peer::StatusResponse, ServiceFault> {
         let missing = || service_fault(Code::FAILED_PRECONDITION, "peer precondition failed");
         let coordination = self.coordination.as_ref().ok_or_else(missing)?;
@@ -51,7 +88,14 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
         else {
             let id = request.idempotency_key.clone().unwrap_or_default();
             return match application.status_if_accepted(owner, request).await? {
-                Some(receipt) => Ok(receipt),
+                Some(mut receipt) => {
+                    receipt.work_status = self
+                        .work_status(&directory, &binding, &receipt.message)
+                        .await
+                        .map_err(fault)?
+                        .map(Into::into);
+                    Ok(receipt)
+                }
                 None => self.queued_status(&binding, &id).await,
             };
         };

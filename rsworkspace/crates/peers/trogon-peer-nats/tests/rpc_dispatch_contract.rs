@@ -227,6 +227,7 @@ fn status_response() -> proto::StatusResponse {
         observed_at: at(1_700_000_003),
         request_batch: Default::default(),
         queued_until_ms: None,
+        work_status: None,
     }
 }
 

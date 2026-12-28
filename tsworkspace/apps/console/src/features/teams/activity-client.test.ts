@@ -7,6 +7,7 @@ import {
   activityClient,
   eligiblePendingPrivateRequests,
   opaqueId,
+  type AutomaticWorkStatus,
   type HandoffEntry,
   type HandoffRequestedWork,
 } from './activity-client';
@@ -215,7 +216,7 @@ function workRequest(overrides: Partial<HandoffRequestedWork> = {}): HandoffRequ
   };
 }
 
-function readActivity(entry: HandoffEntry) {
+function readActivity(entry: Omit<HandoffEntry, 'automaticWorkStatus'> & { automaticWorkStatus?: string }) {
   const schema = teamCollaboration.GetActivityResponseSchema;
   const bytes = toBinary(schema, create(schema, { entries: [entry] }));
   vi.stubGlobal(
@@ -294,4 +295,50 @@ it.each([
 
 it('rejects automatic work on a named handoff', async () => {
   await expect(readActivity(privateRequest({ automaticTaskId }))).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it.each(['offered', 'claimed', 'lease_expired', 'completed', 'cancelled'] as const)(
+  'preserves verified automatic work status %s',
+  async (automaticWorkStatus: AutomaticWorkStatus) => {
+    const input = privateRequest({ automaticTaskId, requestedWork: workRequest(), automaticWorkStatus });
+    const activity = await readActivity(input);
+    expect(activity.entries).toEqual([input]);
+    expect(activity.entries[0]).toMatchObject({ automaticTaskId, automaticWorkStatus });
+  },
+);
+
+it('omits an absent automatic work status without inventing one', async () => {
+  const input = privateRequest({ automaticTaskId, requestedWork: workRequest() });
+  const activity = await readActivity(input);
+  expect(activity.entries[0]).not.toHaveProperty('automaticWorkStatus');
+});
+
+it.each([
+  {
+    name: 'without automatic task',
+    entry: privateRequest({ requestedWork: workRequest(), automaticWorkStatus: 'offered' }),
+  },
+  {
+    name: 'without requested work',
+    entry: privateRequest({ automaticTaskId, automaticWorkStatus: 'claimed' }),
+  },
+  {
+    name: 'reply metadata',
+    entry: privateRequest({
+      automaticTaskId,
+      requestedWork: workRequest(),
+      replyTo: 'msg-private-0',
+      automaticWorkStatus: 'completed',
+    }),
+  },
+])('rejects invalid automatic work status for $name', async ({ entry }) => {
+  await expect(readActivity(entry)).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it.each([
+  { name: 'empty status', automaticWorkStatus: '' },
+  { name: 'unknown status', automaticWorkStatus: 'missing' },
+])('rejects an explicitly present $name', async ({ automaticWorkStatus }) => {
+  const entry = { ...privateRequest({ automaticTaskId, requestedWork: workRequest() }), automaticWorkStatus };
+  await expect(readActivity(entry)).rejects.toMatchObject({ code: Code.DataLoss });
 });

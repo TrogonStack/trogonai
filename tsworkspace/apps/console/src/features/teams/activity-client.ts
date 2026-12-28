@@ -11,6 +11,9 @@ export type HandoffRequestedWork = {
   requiredCapabilities: string[];
 };
 
+const workProgress = z.enum(['offered', 'claimed', 'lease_expired', 'completed', 'cancelled']);
+export type AutomaticWorkStatus = z.infer<typeof workProgress>;
+
 export type HandoffEntry = {
   handoffId: string;
   senderAgentId: string;
@@ -22,6 +25,8 @@ export type HandoffEntry = {
   requestedWork?: HandoffRequestedWork;
   /** Verified host-issued private Work task ID. Absent unless the host already offered it. */
   automaticTaskId?: string;
+  /** Host Work progress for a verified automatic task. Absent on older replies. */
+  automaticWorkStatus?: AutomaticWorkStatus;
 };
 
 const maxRequiredCapabilities = 16;
@@ -162,6 +167,19 @@ function automaticTaskId(value: string, requested: HandoffRequestedWork | undefi
   return value;
 }
 
+/** Optional host Work progress: only with verified automatic task + requested terms. */
+function automaticWorkStatus(
+  value: teamCollaboration.HandoffActivity,
+  taskId: string | undefined,
+  requested: HandoffRequestedWork | undefined,
+): AutomaticWorkStatus | undefined {
+  const field = teamCollaboration.HandoffActivitySchema.field.automaticWorkStatus;
+  if (!isFieldSet(value, field)) return undefined;
+  const result = workProgress.safeParse(value.automaticWorkStatus);
+  if (!taskId || !requested || value.replyTo || !result.success) invalidActivity();
+  return result.data;
+}
+
 function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   if (
     !value.handoffId ||
@@ -175,6 +193,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     invalidActivity();
   const decoded = requestedWork(value.requestedWork, value.replyTo);
   const taskId = automaticTaskId(value.automaticTaskId, decoded);
+  const workStatus = automaticWorkStatus(value, taskId, decoded);
   return {
     handoffId: value.handoffId,
     senderAgentId: value.senderAgentId,
@@ -185,6 +204,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     timestampMs: value.timestampMs,
     ...(decoded !== undefined ? { requestedWork: decoded } : {}),
     ...(taskId !== undefined ? { automaticTaskId: taskId } : {}),
+    ...(workStatus !== undefined ? { automaticWorkStatus: workStatus } : {}),
   };
 }
 

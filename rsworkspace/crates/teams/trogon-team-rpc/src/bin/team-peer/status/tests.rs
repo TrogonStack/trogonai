@@ -82,7 +82,34 @@ fn accepted_message_projects_lowercase_status_and_id_for_caller() -> Result<()> 
         let document = project(accepted(status, &caller, Some(id.clone())), &caller)?;
         assert_eq!(document["status"], label);
         assert_eq!(document["message_id"], id);
+        assert!(document.get("work_status").is_none());
         assert_eq!(document.as_object().map(|row| row.len()), Some(2));
+    }
+    Ok(())
+}
+
+#[test]
+fn accepted_message_projects_optional_work_status() -> Result<()> {
+    let caller = PeerId::parse("a".repeat(64))?;
+    let id = message_id();
+    let cases = [
+        (peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED, "offered"),
+        (peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED, "claimed"),
+        (
+            peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED,
+            "lease_expired",
+        ),
+        (peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED, "completed"),
+        (peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED, "cancelled"),
+    ];
+    for (work_status, label) in cases {
+        let mut response = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+        response.work_status = Some(work_status.into());
+        let document = project(response, &caller)?;
+        assert_eq!(document["status"], "accepted");
+        assert_eq!(document["message_id"], id);
+        assert_eq!(document["work_status"], label);
+        assert_eq!(document.as_object().map(|row| row.len()), Some(3));
     }
     Ok(())
 }
@@ -163,5 +190,40 @@ fn rejects_batches_foreign_senders_and_ambiguous_shapes() -> Result<()> {
         ..Default::default()
     };
     assert!(project(unknown, &caller).is_err());
+    Ok(())
+}
+
+#[test]
+fn rejects_unknown_unspecified_or_misplaced_work_status() -> Result<()> {
+    let caller = PeerId::parse("a".repeat(64))?;
+    let id = message_id();
+
+    let mut unspecified = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+    unspecified.work_status = Some(peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED.into());
+    assert!(project(unspecified, &caller).is_err());
+
+    let mut unknown = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id.clone()));
+    unknown.work_status = Some(buffa::EnumValue::from(999));
+    assert!(project(unknown, &caller).is_err());
+
+    let mut queued_with_work = queued(peer::MessageStatus::MESSAGE_STATUS_UNRESOLVED, Some(1_700_000_000_000));
+    queued_with_work.work_status = Some(peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED.into());
+    assert!(project(queued_with_work, &caller).is_err());
+
+    let mut expired_with_work = queued(peer::MessageStatus::MESSAGE_STATUS_EXPIRED, Some(1_700_000_000_000));
+    expired_with_work.work_status = Some(peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED.into());
+    assert!(project(expired_with_work, &caller).is_err());
+
+    let mut reply = accepted(peer::MessageStatus::MESSAGE_STATUS_ACCEPTED, &caller, Some(id));
+    reply.message.get_or_insert_default().reply_to_message_id = Some(message_id());
+    reply.work_status = Some(peer::PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED.into());
+    assert!(project(reply.clone(), &caller).is_err());
+    reply.message.get_or_insert_default().reply_to_message_id = None;
+    reply.request_batch = peer::PeerBatch {
+        batch_id: Some("batch".into()),
+        ..Default::default()
+    }
+    .into();
+    assert!(project(reply, &caller).is_err());
     Ok(())
 }

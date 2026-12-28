@@ -5,7 +5,13 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { teamCollaboration, teamRole, teamWork } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { ActivityClient, HandoffDecision, HandoffEntry, HandoffHistory } from './activity-client';
+import type {
+  ActivityClient,
+  AutomaticWorkStatus,
+  HandoffDecision,
+  HandoffEntry,
+  HandoffHistory,
+} from './activity-client';
 import { activityRefresh, HandoffActivityPanel } from './handoff-activity';
 
 const pollMs = 30;
@@ -840,6 +846,108 @@ function panel({
     </QueryClientProvider>
   );
 }
+
+const automaticWorkLabels = {
+  offered: 'Work offered',
+  claimed: 'Work claimed',
+  lease_expired: 'Work lease expired',
+  completed: 'Work completed',
+  cancelled: 'Work cancelled',
+} as const satisfies Record<AutomaticWorkStatus, string>;
+
+function automaticEntry(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
+  return {
+    ...entry({ handoffId: 'msg-automatic', replyTo: '', status: 'queued' }),
+    automaticTaskId,
+    requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+    ...overrides,
+  };
+}
+
+it.each(Object.entries(automaticWorkLabels) as [AutomaticWorkStatus, string][])(
+  'shows verified automatic work status %s separately from delivery',
+  async (status, label) => {
+    const client = mockActivity({
+      getActivity: vi.fn(async () => ({
+        agents: [],
+        canControl: false,
+        canManageWork: true,
+        entries: [automaticEntry({ status: 'accepted', automaticWorkStatus: status })],
+      })),
+    });
+    render(panel({ client }));
+    const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+    expect(within(activity).getByText('accepted')).toBeVisible();
+    expect(within(activity).getByLabelText('Automatic work status')).toHaveTextContent(label);
+    expect(within(activity).getByLabelText('Automatic task ID')).toHaveTextContent(automaticTaskId);
+    expect(within(activity).getByRole('button', { name: 'Inspect work' })).toBeVisible();
+    expect(within(activity).queryByText(new RegExp(`^${status}$`))).toBeNull();
+  },
+);
+
+it('keeps a verified automatic task without inventing work status from delivery', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: true,
+      entries: [automaticEntry({ status: 'accepted' })],
+    })),
+  });
+  render(panel({ client }));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activity).getByText('accepted')).toBeVisible();
+  expect(within(activity).getByLabelText('Automatic task ID')).toHaveTextContent(automaticTaskId);
+  expect(within(activity).getByRole('button', { name: 'Inspect work' })).toBeVisible();
+  expect(within(activity).queryByLabelText('Automatic work status')).toBeNull();
+  for (const label of Object.values(automaticWorkLabels)) {
+    expect(within(activity).queryByText(label)).toBeNull();
+  }
+});
+
+it('hides automatic work status and task link without work management authority', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: false,
+      entries: [automaticEntry({ automaticWorkStatus: 'claimed' })],
+    })),
+  });
+  render(panel({ client }));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activity).getByText('queued')).toBeVisible();
+  expect(within(activity).queryByLabelText('Automatic work status')).toBeNull();
+  expect(within(activity).queryByLabelText('Automatic task ID')).toBeNull();
+  expect(within(activity).queryByRole('button', { name: 'Inspect work' })).toBeNull();
+  expect(screen.queryByText('Work claimed')).toBeNull();
+});
+
+it('refreshes automatic work status and drops it when work authority is lost', async () => {
+  let workStatus: AutomaticWorkStatus = 'claimed';
+  let canManageWork = true;
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork,
+      entries: [automaticEntry({ automaticWorkStatus: workStatus })],
+    })),
+  });
+  render(panel({ client }));
+  expect(await screen.findByLabelText('Automatic work status')).toHaveTextContent('Work claimed');
+  expect(screen.getByRole('button', { name: 'Inspect work' })).toBeVisible();
+  workStatus = 'lease_expired';
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.getByLabelText('Automatic work status')).toHaveTextContent('Work lease expired'));
+  expect(screen.getByRole('button', { name: 'Inspect work' })).toBeVisible();
+  canManageWork = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByLabelText('Automatic work status')).toBeNull());
+  expect(screen.queryByLabelText('Automatic task ID')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Inspect work' })).toBeNull();
+  expect(screen.queryByText('Work lease expired')).toBeNull();
+});
 
 it('loads decision history on demand for the selected handoff and shows actor and reason only there', async () => {
   const client = mockActivity();

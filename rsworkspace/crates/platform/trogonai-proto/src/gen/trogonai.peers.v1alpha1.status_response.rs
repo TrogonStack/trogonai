@@ -55,6 +55,18 @@ pub struct StatusResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub queued_until_ms: ::core::option::Option<u64>,
+    /// Independent of message delivery. Present only for an original sender
+    /// with a verified policy-issued task and matching recipient Session.
+    /// Omitted for queue receipts, replies and manual offers.
+    ///
+    /// Field 6: `work_status`
+    #[serde(
+        rename = "workStatus",
+        alias = "work_status",
+        with = "::buffa::json_helpers::opt_enum",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub work_status: ::core::option::Option<::buffa::EnumValue<PrivateWorkStatus>>,
 }
 impl ::core::fmt::Debug for StatusResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -64,6 +76,7 @@ impl ::core::fmt::Debug for StatusResponse {
             .field("observed_at", &self.observed_at)
             .field("request_batch", &self.request_batch)
             .field("queued_until_ms", &self.queued_until_ms)
+            .field("work_status", &self.work_status)
             .finish()
     }
 }
@@ -90,6 +103,16 @@ impl StatusResponse {
     ///Sets [`Self::queued_until_ms`] to `Some(value)`, consuming and returning `self`.
     pub fn with_queued_until_ms(mut self, value: u64) -> Self {
         self.queued_until_ms = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::work_status`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_work_status(
+        mut self,
+        value: impl Into<::buffa::EnumValue<PrivateWorkStatus>>,
+    ) -> Self {
+        self.work_status = Some(value.into());
         self
     }
 }
@@ -143,6 +166,9 @@ impl ::buffa::Message for StatusResponse {
         if let Some(v) = self.queued_until_ms {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.work_status {
+            size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -181,6 +207,9 @@ impl ::buffa::Message for StatusResponse {
         }
         if let Some(v) = self.queued_until_ms {
             ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+        if let Some(ref v) = self.work_status {
+            ::buffa::types::put_int32_field(6u32, v.to_i32(), buf);
         }
     }
     fn merge_field(
@@ -245,6 +274,15 @@ impl ::buffa::Message for StatusResponse {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.work_status = ::core::option::Option::Some(
+                    ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -257,6 +295,7 @@ impl ::buffa::Message for StatusResponse {
         self.observed_at = ::buffa::MessageField::none();
         self.request_batch = ::buffa::MessageField::none();
         self.queued_until_ms = ::core::option::Option::None;
+        self.work_status = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for StatusResponse {

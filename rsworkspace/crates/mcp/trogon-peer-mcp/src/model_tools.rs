@@ -177,8 +177,10 @@ pub(crate) async fn status<B: ReadPeerMessageStatus>(
 /// Projects an accepted message receipt or a deferred role-queue receipt.
 ///
 /// Queued receipts require a missing message, a positive `queued_until_ms`, no
-/// `request_batch`, a valid `observed_at`, and either
-/// `MESSAGE_STATUS_UNRESOLVED` or `MESSAGE_STATUS_EXPIRED`. Mixed or incomplete
+/// `request_batch`, no `work_status`, a valid `observed_at`, and either
+/// `MESSAGE_STATUS_UNRESOLVED` or `MESSAGE_STATUS_EXPIRED`. Accepted message
+/// receipts may include a known `work_status` when `request_batch` is absent;
+/// work progress on a queue or reply shape is rejected. Mixed or incomplete
 /// shapes are rejected; accepted message output stays metadata-only.
 fn status_metadata(
     response: v1::StatusResponse,
@@ -193,6 +195,7 @@ fn status_metadata(
     if status == v1::MessageStatus::MESSAGE_STATUS_UNSPECIFIED {
         return Err(PeerMcpError::InvalidMetadata);
     }
+    let work_status = optional_work_status(&response)?;
     let queued_until_ms = match response.queued_until_ms {
         Some(deadline) if deadline > 0 => Some(deadline),
         Some(_) => return Err(PeerMcpError::InvalidMetadata),
@@ -202,6 +205,9 @@ fn status_metadata(
     let has_batch = response.request_batch.is_set();
     match (has_message, queued_until_ms, has_batch) {
         (false, Some(queued_until_ms), false) => {
+            if work_status.is_some() {
+                return Err(PeerMcpError::InvalidMetadata);
+            }
             match status {
                 v1::MessageStatus::MESSAGE_STATUS_UNRESOLVED | v1::MessageStatus::MESSAGE_STATUS_EXPIRED => {}
                 _ => return Err(PeerMcpError::InvalidMetadata),
@@ -212,13 +218,33 @@ fn status_metadata(
                 observed_at: timestamp_metadata(response.observed_at.as_option())?,
             })
         }
-        (true, None, _) => Ok(StatusMetadataProjection::Accepted {
-            message: message_metadata(response.message.as_option(), attachment, config)?,
-            status,
-            observed_at: timestamp_metadata(response.observed_at.as_option())?,
-        }),
+        (true, None, _) => {
+            if work_status.is_some() && (has_batch || response.message.reply_to_message_id.is_some()) {
+                return Err(PeerMcpError::InvalidMetadata);
+            }
+            Ok(StatusMetadataProjection::Accepted {
+                message: message_metadata(response.message.as_option(), attachment, config)?,
+                status,
+                work_status,
+                observed_at: timestamp_metadata(response.observed_at.as_option())?,
+            })
+        }
         _ => Err(PeerMcpError::InvalidMetadata),
     }
+}
+
+/// Known private work progress for an accepted sender receipt. Absent is fine;
+/// unknown or unspecified values are rejected so they are never presented as
+/// outcomes.
+fn optional_work_status(response: &v1::StatusResponse) -> Result<Option<v1::PrivateWorkStatus>, PeerMcpError> {
+    let Some(value) = response.work_status.as_ref() else {
+        return Ok(None);
+    };
+    let status = value.as_known().ok_or(PeerMcpError::InvalidMetadata)?;
+    if status == v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED {
+        return Err(PeerMcpError::InvalidMetadata);
+    }
+    Ok(Some(status))
 }
 
 /// `pending` is the batch this connector last delivered and has not seen acknowledged.

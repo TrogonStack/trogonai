@@ -813,12 +813,35 @@ The command reads no private input. It prints one JSON object.
 | --- | --- |
 | `queued` with `queued_until_ms` | Resume waiting with the original send if time remains. After the deadline, check again until the host records a decision. |
 | `queue_expired` with `queued_until_ms` | The request closed without assignment. Use a new ID for a new attempt. |
-| A delivery status with `message_id` | The host accepted the message. Keep its ID to trace delivery. `application_acknowledged` confirms acknowledgment. Check the separate Work result for completion. |
+| A delivery status with `message_id` | Keep the ID to trace delivery. `application_acknowledged` confirms acknowledgment. Look for `work_status` to track a policy-issued task. |
 | Command error | Check the connection, Session and permissions. The outcome is still unknown. Keep the original request ID. |
 
 The deadline is Unix time in milliseconds. The status lookup does not
 extend it or keep the sender attached. A live attachment can let the
 scheduler dispatch a pending request even during this brief check.
+
+For a private role assignment under a standing policy, the same command
+can report a separate `work_status`. For example, a worker can prepare
+the message and then lose its claim before sending a reply.
+
+```json
+{
+  "status": "batch_prepared",
+  "message_id": "example-review-id",
+  "work_status": "lease_expired"
+}
+```
+
+| `work_status` | What to do |
+| --- | --- |
+| `offered` | Check that the assigned Session has a worker running with the requested role and budget. |
+| `claimed` | A worker holds a live claim. Keep the request ID. |
+| `lease_expired` | Restore the assigned worker and its grant. The same Session can reclaim the task with a new fencing token. |
+| `completed` | Work recorded a result. Read the private reply through the sender's inbox. |
+| `cancelled` | An operator cancelled Work. Check message delivery separately. |
+
+If the field is absent, the receipt gives no Work outcome. For a manual
+offer, ask an authorized operator to inspect the task directly.
 
 ### Authorize private offers in advance
 
@@ -861,7 +884,10 @@ The policy does not authorize tools or change their approval requirements.
 ### Inspect an automatic offer
 
 As a Project administrator, choose **Refresh activity**. Find the accepted
-message ID in **Handoff activity** and choose **Inspect work**. The Console
+message ID in **Handoff activity**. The Work badge beside the automatic
+task ID shows the last observed task state. For example, **Work lease
+expired** means the worker lost its claim. The delivery status can still
+show a prepared message. Choose **Inspect work** for details. The Console
 opens **Automatic private work** without replacing your manual offer draft.
 The host verifies the original service offer before showing the link.
 The request no longer appears under **Pending private request**.
@@ -1041,6 +1067,16 @@ one synthetic tool record in a separate JetStream bucket before the kill.
 On the replacement prompt, it retries the same operation and verifies
 that the record still has revision one. Check for one committed reply
 after recovery. This test depends on the tool’s atomic create operation.
+
+To interrupt a worker holding a private claim, replace
+`--test_arg=handoff_tests` with
+`--test_arg=packaged_worker_reclaims_standing_assignment_after_crash_over_tls`.
+The test kills `team-peer run-role` after the synthetic operation succeeds
+and before ACP answers. The sender checks the same request ID while the
+claim is live, after both leases expire and after recovery. The replacement
+uses the original Session and a higher fencing token. The test checks
+that the stale claim cannot commit and that the sender gets one reply.
+An external tool needs its own durable idempotency guarantee.
 
 To verify a queued assignment, use the same command with
 `--test_arg=packaged_worker_completes_a_queued_request_after_sender_reconnect`

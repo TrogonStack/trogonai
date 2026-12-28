@@ -16,7 +16,7 @@ use agent_client_protocol::v1::schema::{
 use anyhow::{Result, anyhow, ensure};
 use async_nats::{Client, jetstream};
 use futures::StreamExt;
-use tokio::task::JoinHandle;
+use tokio::{sync::oneshot, task::JoinHandle};
 use trogon_team_rpc::AcpTurn;
 
 /// Separate from Team/Peer fixture buckets. Holds one synthetic tool effect per
@@ -27,13 +27,21 @@ const EFFECT_ACTION: &str = "payment-retry";
 /// Opaque marker for the synthetic operation. Not peer text or secrets.
 const EFFECT_VALUE: &[u8] = b"1";
 
-pub(super) async fn review_prompt(agent: Client, retry: Option<String>) -> Result<JoinHandle<Result<String>>> {
+// A test can hold an ACP answer until it has probed the replacement claim.
+type BeforeAnswer = oneshot::Sender<oneshot::Sender<()>>;
+
+pub(super) async fn review_prompt(
+    agent: Client,
+    retry: Option<String>,
+    before_answer: Option<BeforeAnswer>,
+) -> Result<JoinHandle<Result<String>>> {
     respond_with_effect_retry(
         agent,
         "checkout_reviewer",
         "session-remy",
         "Review the payment retry after a timeout".into(),
         retry,
+        before_answer,
     )
     .await
 }
@@ -143,7 +151,7 @@ pub(super) async fn responder(
     native_id: &'static str,
     expected: String,
 ) -> Result<JoinHandle<Result<String>>> {
-    respond_with_effect_retry(agent, namespace, native_id, expected, None).await
+    respond_with_effect_retry(agent, namespace, native_id, expected, None, None).await
 }
 
 async fn respond_with_effect_retry(
@@ -152,6 +160,7 @@ async fn respond_with_effect_retry(
     native_id: &'static str,
     expected: String,
     retry: Option<String>,
+    before_answer: Option<BeforeAnswer>,
 ) -> Result<JoinHandle<Result<String>>> {
     let js = jetstream::new(agent.clone());
     let prefix = AcpPrefix::new(namespace)?;
@@ -176,6 +185,11 @@ async fn respond_with_effect_retry(
         );
         if let Some(expected_id) = retry {
             retry_effect(&js, &prompt, &expected_id).await?;
+        }
+        if let Some(ready) = before_answer {
+            let (resume, wait) = oneshot::channel();
+            ready.send(resume).map_err(|_| anyhow!("claim observer dropped"))?;
+            wait.await?;
         }
         let reply = model::respond(native_id, text).await?;
         let proxy = NatsClientProxy::new(agent, session.clone(), prefix.clone(), Duration::from_secs(3));

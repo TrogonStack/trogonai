@@ -129,9 +129,26 @@ where
         stream: &WorkStreamId,
         correlation: &str,
     ) -> Result<Option<trogon_team::PrivateRecipient>, WorkDispatchError> {
+        Ok(self
+            .automatic_work(stream, correlation)
+            .await?
+            .and_then(|view| view.snapshot.private_recipient))
+    }
+
+    /// Validate the original policy offer and read its current state in one replay.
+    /// Cancellation does not retain the correlation in the terminal phase.
+    pub async fn automatic_work(
+        &self,
+        stream: &WorkStreamId,
+        correlation: &str,
+    ) -> Result<Option<WorkView>, WorkDispatchError> {
         match self.load_validated(stream).await {
-            Ok((view, Some(origin))) if origin.automatic && origin.correlation.as_str() == correlation => {
-                Ok(view.snapshot.private_recipient)
+            Ok((view, Some(origin)))
+                if origin.automatic
+                    && origin.correlation.as_str() == correlation
+                    && view.snapshot.private_recipient.is_some() =>
+            {
+                Ok(Some(view))
             }
             Ok(_) | Err(WorkDispatchError::Decide(WorkError::MissingWork)) => Ok(None),
             Err(error) => Err(error),
