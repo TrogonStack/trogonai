@@ -58,6 +58,7 @@ pub mod __buffa {
         reg.register_json_any(super::__GET_ACTIVITY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__MANAGED_AGENT_PRESENCE_JSON_ANY);
         reg.register_json_any(super::__HANDOFF_ACTIVITY_JSON_ANY);
+        reg.register_json_any(super::__HANDOFF_WORK_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CONTROL_HANDOFF_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CONTROL_HANDOFF_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_HANDOFF_HISTORY_REQUEST_JSON_ANY);

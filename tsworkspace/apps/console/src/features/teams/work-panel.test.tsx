@@ -222,10 +222,117 @@ it('fills correlation from an eligible pending private request without offering 
   expect(screen.queryByText(/private body|sealed|ciphertext/i)).toBeNull();
   fireEvent.change(picker, { target: { value: 'msg-private-1' } });
   expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-private-1');
+  expect(screen.getByLabelText('Role ID')).toHaveValue('');
+  expect(screen.getByLabelText('Budget')).toHaveValue('');
+  expect(screen.queryByLabelText('Requested work terms')).toBeNull();
   expect(work.offerWork).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText('Correlation ID'), { target: { value: 'manual-corr' } });
   expect(screen.getByLabelText('Correlation ID')).toHaveValue('manual-corr');
   expect(picker).toHaveValue('');
+  expect(work.offerWork).not.toHaveBeenCalled();
+});
+
+it('shows read-only requested work and copies it into the offer draft only on explicit action', async () => {
+  const work = mockWork({
+    getWork: vi.fn(async () =>
+      workSnapshot({ status: 'missing', revision: 0n, offerId: '', roleId: '', correlationId: '', evidenceRef: '' }),
+    ),
+  });
+  const entries = [
+    activityEntry({
+      requestedWork: { roleId: 'reviewer', budget: 40n, requiredCapabilities: ['payments.review'] },
+    }),
+    activityEntry({
+      handoffId: 'msg-empty-caps',
+      senderAgentId: 'agent:ada',
+      recipientAgentId: 'agent:sol',
+      status: 'queued',
+      requestedWork: { roleId: 'scribe', budget: 1n, requiredCapabilities: [] },
+    }),
+  ];
+  render(page({ work, activityEntries: entries }));
+  const picker = screen.getByRole('combobox', { name: 'Pending private request' });
+  fireEvent.change(picker, { target: { value: 'msg-private-1' } });
+  expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-private-1');
+  expect(screen.getByLabelText('Role ID')).toHaveValue('');
+  expect(screen.getByLabelText('Budget')).toHaveValue('');
+  expect(work.offerWork).not.toHaveBeenCalled();
+  const terms = screen.getByLabelText('Requested work terms');
+  expect(within(terms).getByText('Requested role')).toBeVisible();
+  expect(within(terms).getByText('reviewer')).toBeVisible();
+  expect(within(terms).getByText('Requested budget')).toBeVisible();
+  expect(within(terms).getByText('40')).toBeVisible();
+  expect(within(terms).getByText('Intended Agent')).toBeVisible();
+  expect(within(terms).getByText('agent:remy')).toBeVisible();
+  expect(within(terms).getByText('Requested capabilities')).toBeVisible();
+  expect(within(terms).getByText('payments.review')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Use requested terms for offer draft' }));
+  expect(screen.getByLabelText('Role ID')).toHaveValue('reviewer');
+  expect(screen.getByLabelText('Budget')).toHaveValue('40');
+  expect(screen.getByRole('button', { name: 'Remove payments.review' })).toBeVisible();
+  expect(screen.getByText(/Copied the requested terms/)).toBeVisible();
+  expect(work.offerWork).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '20' } });
+  fireEvent.change(picker, { target: { value: 'msg-empty-caps' } });
+  expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-empty-caps');
+  expect(screen.getByLabelText('Role ID')).toHaveValue('');
+  expect(screen.getByLabelText('Budget')).toHaveValue('');
+  expect(screen.queryByRole('button', { name: 'Remove payments.review' })).toBeNull();
+  expect(screen.queryByText(/Copied the requested terms/)).toBeNull();
+  const emptyTerms = screen.getByLabelText('Requested work terms');
+  expect(within(emptyTerms).getByText('scribe')).toBeVisible();
+  expect(within(emptyTerms).getByText('1')).toBeVisible();
+  expect(within(emptyTerms).getByText('agent:sol')).toBeVisible();
+  expect(within(emptyTerms).getByText('None')).toBeVisible();
+  expect(work.offerWork).not.toHaveBeenCalled();
+});
+
+it('clears applied requested terms when the selected request leaves activity', async () => {
+  const work = mockWork();
+  const queries = new QueryClient();
+  const withRequest = [
+    activityEntry({
+      requestedWork: { roleId: 'reviewer', budget: 12n, requiredCapabilities: ['cap.a'] },
+    }),
+  ];
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={work}
+        jobs={mockJobs()}
+        activityEntries={withRequest}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pending private request' }), {
+    target: { value: 'msg-private-1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Use requested terms for offer draft' }));
+  expect(screen.getByLabelText('Role ID')).toHaveValue('reviewer');
+  expect(screen.getByLabelText('Budget')).toHaveValue('12');
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={work}
+        jobs={mockJobs()}
+        activityEntries={[activityEntry({ handoffId: 'msg-private-1', status: 'acknowledged' })]}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  await waitFor(() => expect(screen.getByLabelText('Correlation ID')).toHaveValue(''));
+  expect(screen.queryByLabelText('Requested work terms')).toBeNull();
+  expect(screen.getByLabelText('Role ID')).toHaveValue('');
+  expect(screen.getByLabelText('Budget')).toHaveValue('');
+  expect(screen.queryByRole('button', { name: 'Remove cap.a' })).toBeNull();
+  expect(screen.queryByText(/Copied the requested terms/)).toBeNull();
   expect(work.offerWork).not.toHaveBeenCalled();
 });
 
@@ -293,6 +400,51 @@ it('retains the offer identity when activity changes during an unconfirmed submi
   expect(screen.getByText('Offer ID ' + submitted.offerId)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Offer work' })).toBeDisabled();
   view.rerender(page({ work, activityEntries: [activityEntry()] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
+  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(work.offerWork).mock.calls[1][0]).toEqual(submitted);
+});
+
+it('offers copied requested terms with stable retries while a pending request goes stale', async () => {
+  let fail!: (reason: ConnectError) => void;
+  const result = new Promise<WorkSnapshot>((_, reject) => {
+    fail = reject;
+  });
+  const work = mockWork({
+    offerWork: vi.fn().mockReturnValueOnce(result).mockResolvedValueOnce(workSnapshot()),
+    getWork: vi.fn(async () =>
+      workSnapshot({ status: 'missing', revision: 0n, offerId: '', roleId: '', correlationId: '', evidenceRef: '' }),
+    ),
+  });
+  const entry = activityEntry({
+    requestedWork: { roleId: 'reviewer', budget: 40n, requiredCapabilities: ['payments.review'] },
+  });
+  const view = render(page({ work, activityEntries: [entry] }));
+  fireEvent.change(screen.getByLabelText('Task ID'), { target: { value: taskId } });
+  fireEvent.change(screen.getByLabelText('Evidence reference'), { target: { value: 'ev-1' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pending private request' }), {
+    target: { value: 'msg-private-1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Use requested terms for offer draft' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
+  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(1));
+  const submitted = vi.mocked(work.offerWork).mock.calls[0][0];
+  expect(submitted).toMatchObject({
+    roleId: 'reviewer',
+    correlationId: 'msg-private-1',
+    evidenceRef: 'ev-1',
+    requiredCapabilities: ['payments.review'],
+    budget: 40n,
+  });
+  view.rerender(page({ work, activityEntries: [] }));
+  expect(screen.getByLabelText('Role ID')).toHaveValue('reviewer');
+  expect(screen.getByLabelText('Budget')).toHaveValue('40');
+  expect(screen.getByText(/This request left/)).toBeVisible();
+  expect(screen.queryByLabelText('Requested work terms')).toBeNull();
+  fail(new ConnectError('temporary', Code.Unavailable));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  expect(screen.getByText('Offer ID ' + submitted.offerId)).toBeVisible();
+  view.rerender(page({ work, activityEntries: [entry] }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
   await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(2));
   expect(vi.mocked(work.offerWork).mock.calls[1][0]).toEqual(submitted);

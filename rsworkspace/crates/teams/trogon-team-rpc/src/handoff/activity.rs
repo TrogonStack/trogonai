@@ -4,10 +4,10 @@ use trogon_team_nats::{ControlCommand, ControlError};
 use trogon_team_service::{TeamCaller, TeamServiceError as Error};
 use trogonai_proto::{
     convert::datetime_from_timestamp,
-    peers::v1alpha1::{MessageMetadata, PreparationOutcome},
+    peers::v1alpha1::{OutboxEntry, PreparationOutcome},
     teams::{
         ControlHandoffRequest, ControlHandoffResponse, GetActivityResponse, GetHandoffHistoryResponse, HandoffActivity,
-        HandoffDecision, TeamScope,
+        HandoffDecision, HandoffWorkRequest, TeamScope,
     },
 };
 
@@ -45,7 +45,8 @@ fn status(target: &Member, id: &str) -> &'static str {
     }
 }
 
-fn activity(sender: &Member, recipient: &Member, message: &MessageMetadata) -> Result<HandoffActivity, Error> {
+fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<HandoffActivity, Error> {
+    let message = entry.message.as_option().ok_or(Error::InvalidHistory)?;
     let id = message.message_id.as_deref().ok_or(Error::InvalidHistory)?;
     let accepted = datetime_from_timestamp(message.accepted_at.as_option().ok_or(Error::InvalidHistory)?)
         .map_err(|_| Error::InvalidHistory)?;
@@ -57,6 +58,17 @@ fn activity(sender: &Member, recipient: &Member, message: &MessageMetadata) -> R
         reply_to: message.reply_to_message_id.clone(),
         timestamp_ms: Some(accepted.timestamp_millis()),
         revision: Some(1),
+        requested_work: entry
+            .private_role
+            .as_option()
+            .map(|role| {
+                buffa::MessageField::some(HandoffWorkRequest {
+                    role_id: role.role_id.clone(),
+                    budget: role.budget,
+                    required_capabilities: role.required_capabilities.clone(),
+                })
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -89,7 +101,7 @@ impl Host {
                 if recipient.binding.collaboration != sender.binding.collaboration {
                     return Err(Error::InvalidHistory);
                 }
-                entries.push(activity(sender, recipient, &entry.message)?);
+                entries.push(activity(sender, recipient, entry)?);
             }
         }
         entries.sort_by_key(|e| Reverse((e.timestamp_ms, e.handoff_id.clone())));

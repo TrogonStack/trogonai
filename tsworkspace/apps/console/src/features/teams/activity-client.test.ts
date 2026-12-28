@@ -3,7 +3,13 @@ import { Code } from '@connectrpc/connect';
 import { teamCollaboration } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { activityClient, eligiblePendingPrivateRequests, opaqueId, type HandoffEntry } from './activity-client';
+import {
+  activityClient,
+  eligiblePendingPrivateRequests,
+  opaqueId,
+  type HandoffEntry,
+  type HandoffRequestedWork,
+} from './activity-client';
 
 function privateRequest(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
   return {
@@ -169,4 +175,64 @@ it.each([
   expect(activity.canControl).toBe(false);
   expect(activity.canManageWork).toBe(false);
   expect(activity.canManageRoles).toBeUndefined();
+});
+
+function workRequest(overrides: Partial<HandoffRequestedWork> = {}): HandoffRequestedWork {
+  return {
+    roleId: 'reviewer',
+    budget: 42n,
+    requiredCapabilities: ['payments.test'],
+    ...overrides,
+  };
+}
+
+function readActivity(entry: HandoffEntry) {
+  const schema = teamCollaboration.GetActivityResponseSchema;
+  const bytes = toBinary(schema, create(schema, { entries: [entry] }));
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } }),
+      ),
+  );
+  return activityClient('current').getActivity('shop', 'checkout', new AbortController().signal);
+}
+
+it('preserves a legacy handoff without requested terms', async () => {
+  const activity = await readActivity(privateRequest());
+  expect(activity.entries).toEqual([privateRequest()]);
+  expect(activity.entries[0]).not.toHaveProperty('requestedWork');
+});
+
+it.each([workRequest({ budget: 9007199254740995n }), workRequest({ requiredCapabilities: [] })])(
+  'reads requested terms without inferring authorization',
+  async (requestedWork) => {
+    const input = privateRequest({ requestedWork });
+    const activity = await readActivity(input);
+    expect(activity.entries).toEqual([input]);
+    expect(activity.canManageWork).toBe(false);
+    expect(activity.canControl).toBe(false);
+  },
+);
+
+it.each([
+  { name: 'reply metadata', requestedWork: workRequest(), replyTo: 'msg-private-0' },
+  { name: 'non-opaque role', requestedWork: workRequest({ roleId: ' bad' }) },
+  { name: 'empty role', requestedWork: workRequest({ roleId: '' }) },
+  { name: 'non-positive budget', requestedWork: workRequest({ budget: 0n }) },
+  { name: 'duplicate capabilities', requestedWork: workRequest({ requiredCapabilities: ['review', 'review'] }) },
+  {
+    name: 'too many capabilities',
+    requestedWork: workRequest({
+      requiredCapabilities: Array.from({ length: 17 }, (_, i) => `cap-${i}`),
+    }),
+  },
+  { name: 'non-opaque capability', requestedWork: workRequest({ requiredCapabilities: ['bad\nid'] }) },
+  { name: 'empty capability', requestedWork: workRequest({ requiredCapabilities: [''] }) },
+])('rejects invalid requested work for $name', async ({ requestedWork, replyTo }) => {
+  await expect(readActivity(privateRequest({ requestedWork, replyTo: replyTo ?? '' }))).rejects.toMatchObject({
+    code: Code.DataLoss,
+  });
 });

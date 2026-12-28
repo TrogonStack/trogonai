@@ -798,6 +798,18 @@ pub struct HandoffActivity {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub timestamp_ms: ::core::option::Option<i64>,
+    /// Sender-specified role requirements. The operator must still approve an offer.
+    ///
+    /// Field 8: `requested_work`
+    #[serde(
+        rename = "requestedWork",
+        alias = "requested_work",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub requested_work: ::buffa::MessageField<
+        HandoffWorkRequest,
+        ::buffa::Inline<HandoffWorkRequest>,
+    >,
 }
 impl ::core::fmt::Debug for HandoffActivity {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -809,6 +821,7 @@ impl ::core::fmt::Debug for HandoffActivity {
             .field("reply_to", &self.reply_to)
             .field("revision", &self.revision)
             .field("timestamp_ms", &self.timestamp_ms)
+            .field("requested_work", &self.requested_work)
             .finish()
     }
 }
@@ -901,7 +914,7 @@ impl ::buffa::Message for HandoffActivity {
     /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
     /// points reject, never a silently wrapped size.
     #[allow(clippy::let_and_return)]
-    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
         #[allow(unused_imports)]
         use ::buffa::Enumeration as _;
         let mut size = 0u64;
@@ -926,11 +939,19 @@ impl ::buffa::Message for HandoffActivity {
         if let Some(v) = self.timestamp_ms {
             size += 1u64 + ::buffa::types::int64_encoded_len(v) as u64;
         }
+        if self.requested_work.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.requested_work.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
         &self,
-        _cache: &mut ::buffa::SizeCache,
+        __cache: &mut ::buffa::SizeCache,
         buf: &mut impl ::buffa::EncodeSink,
     ) {
         #[allow(unused_imports)]
@@ -955,6 +976,14 @@ impl ::buffa::Message for HandoffActivity {
         }
         if let Some(v) = self.timestamp_ms {
             ::buffa::types::put_int64_field(7u32, v, buf);
+        }
+        if self.requested_work.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                8u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.requested_work.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -1044,6 +1073,17 @@ impl ::buffa::Message for HandoffActivity {
                     ::buffa::types::decode_int64(buf)?,
                 );
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.requested_work.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1058,6 +1098,7 @@ impl ::buffa::Message for HandoffActivity {
         self.reply_to = ::core::option::Option::None;
         self.revision = ::core::option::Option::None;
         self.timestamp_ms = ::core::option::Option::None;
+        self.requested_work = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for HandoffActivity {
@@ -1078,6 +1119,191 @@ pub const __HANDOFF_ACTIVITY_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::
     type_url: "type.googleapis.com/trogonai.teams.v1alpha1.HandoffActivity",
     to_json: ::buffa::type_registry::any_to_json::<HandoffActivity>,
     from_json: ::buffa::type_registry::any_from_json::<HandoffActivity>,
+    is_wkt: false,
+};
+/// Safe routing metadata for a signed administrator. No message body,
+/// storage reference, Session identity or grant data is included.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct HandoffWorkRequest {
+    /// Field 1: `role_id`
+    #[serde(
+        rename = "roleId",
+        alias = "role_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub role_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 2: `budget`
+    #[serde(
+        rename = "budget",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub budget: ::core::option::Option<u64>,
+    /// Field 3: `required_capabilities`
+    #[serde(
+        rename = "requiredCapabilities",
+        alias = "required_capabilities",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub required_capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+}
+impl ::core::fmt::Debug for HandoffWorkRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("HandoffWorkRequest")
+            .field("role_id", &self.role_id)
+            .field("budget", &self.budget)
+            .field("required_capabilities", &self.required_capabilities)
+            .finish()
+    }
+}
+impl HandoffWorkRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.HandoffWorkRequest";
+}
+impl HandoffWorkRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::role_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_role_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.role_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::budget`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_budget(mut self, value: u64) -> Self {
+        self.budget = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(HandoffWorkRequest);
+impl ::buffa::MessageName for HandoffWorkRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "HandoffWorkRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.HandoffWorkRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.HandoffWorkRequest";
+}
+impl ::buffa::Message for HandoffWorkRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(ref v) = self.role_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.budget {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        for v in &self.required_capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(ref v) = self.role_id {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if let Some(v) = self.budget {
+            ::buffa::types::put_uint64_field(2u32, v, buf);
+        }
+        for v in &self.required_capabilities {
+            ::buffa::types::put_string_field(3u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.role_id.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.budget = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.required_capabilities.push(__elem);
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.role_id = ::core::option::Option::None;
+        self.budget = ::core::option::Option::None;
+        self.required_capabilities.clear();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for HandoffWorkRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __HANDOFF_WORK_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.HandoffWorkRequest",
+    to_json: ::buffa::type_registry::any_to_json::<HandoffWorkRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<HandoffWorkRequest>,
     is_wkt: false,
 };
 #[derive(Clone, PartialEq, Default)]

@@ -294,7 +294,8 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
             .entries
             .iter()
             .filter(|entry| {
-                entry.reply_to.as_deref() == Some(request_id.as_str())
+                !entry.requested_work.is_set()
+                    && entry.reply_to.as_deref() == Some(request_id.as_str())
                     && entry.sender_agent_id.as_deref() == Some("review-agent")
                     && entry.recipient_agent_id.as_deref() == Some("quinn")
                     && entry.status.as_deref() == Some("acknowledged")
