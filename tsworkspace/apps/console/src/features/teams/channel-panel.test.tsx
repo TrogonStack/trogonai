@@ -1,0 +1,289 @@
+import { Code, ConnectError } from '@connectrpc/connect';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import type { ChannelClient, ChannelSnapshot } from './channel-client';
+import { MAX_CHANNEL_TEXT_BYTES } from './channel-client';
+import { TeamChannelPanel } from './channel-panel';
+
+const projectId = 'shop.eu';
+const teamId = 'checkout.*';
+const channelId = 'releases';
+
+function snapshot(overrides: Partial<ChannelSnapshot> = {}): ChannelSnapshot {
+  return {
+    revision: 9007199254740993n,
+    joined: true,
+    archived: false,
+    cursor: 2n,
+    posts: [
+      {
+        revision: 5n,
+        messageId: 'msg-1',
+        sender: 'agent:quinn',
+        text: 'Ship the patch',
+        mentions: ['agent:remy'],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+function mockClient(partial: Partial<ChannelClient> = {}): ChannelClient {
+  return {
+    readChannel: vi.fn(async () => snapshot()),
+    createChannel: vi.fn(async () => ({ revision: 1n })),
+    joinChannel: vi.fn(async () => ({ revision: 3n })),
+    leaveChannel: vi.fn(async () => ({ revision: 4n })),
+    archiveChannel: vi.fn(async () => ({ revision: 6n })),
+    postToChannel: vi.fn(async () => ({ revision: 7n, messageId: 'msg-2' })),
+    advanceReaderCursor: vi.fn(async () => ({ revision: 8n })),
+    ...partial,
+  };
+}
+
+function page({
+  client = mockClient(),
+  project = projectId,
+  team = teamId,
+  onUnauthenticated = vi.fn(),
+}: {
+  client?: ChannelClient;
+  project?: string;
+  team?: string;
+  onUnauthenticated?: () => void;
+} = {}) {
+  return (
+    <QueryClientProvider client={new QueryClient()}>
+      <TeamChannelPanel
+        project={project}
+        teamId={team}
+        tag="current"
+        onUnauthenticated={onUnauthenticated}
+        client={client}
+      />
+    </QueryClientProvider>
+  );
+}
+
+async function openChannel(client: ChannelClient, id = channelId) {
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: id } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  await screen.findByRole('list', { name: 'Channel posts' });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  expect(window.localStorage.length).toBe(0);
+  expect(window.sessionStorage.length).toBe(0);
+});
+
+it('reads the selected channel through the injected client seam', async () => {
+  const client = mockClient();
+  await openChannel(client);
+  expect(client.readChannel).toHaveBeenCalledWith(
+    expect.objectContaining({ project: projectId, teamId, channelId }),
+  );
+  const list = screen.getByRole('list', { name: 'Channel posts' });
+  expect(within(list).getByText('Ship the patch')).toBeVisible();
+  expect(within(list).getByText(/agent:quinn/)).toBeVisible();
+  expect(within(list).getByText(/msg-1/)).toBeVisible();
+  expect(screen.getByText(/Joined/)).toBeVisible();
+});
+
+it('creates a channel without an observed revision', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ revision: 1n, joined: false, cursor: 0n, posts: [] })),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create channel' }));
+  await waitFor(() =>
+    expect(client.createChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ project: projectId, teamId, channelId }),
+    ),
+  );
+  expect(vi.mocked(client.createChannel).mock.calls[0][0]).not.toHaveProperty('expectedRevision');
+  expect(await screen.findByText('No posts in this channel view.')).toBeVisible();
+});
+
+it('joins and leaves with the observed revision', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ joined: false, posts: [] }))
+      .mockResolvedValueOnce(snapshot({ joined: true, posts: [] }))
+      .mockResolvedValueOnce(snapshot({ joined: false, posts: [] })),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Join' }));
+  await waitFor(() =>
+    expect(client.joinChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId, expectedRevision: 9007199254740993n }),
+    ),
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave' }));
+  await waitFor(() =>
+    expect(client.leaveChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId, expectedRevision: 9007199254740993n }),
+    ),
+  );
+});
+
+it('archives with the observed revision as an admin action', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot())
+      .mockResolvedValueOnce(snapshot({ archived: true })),
+  });
+  await openChannel(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+  await waitFor(() =>
+    expect(client.archiveChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRevision: 9007199254740993n }),
+    ),
+  );
+  expect(await screen.findByText('Archived')).toBeVisible();
+});
+
+it('sends text with a stable request id across retries and rejects oversized payloads', async () => {
+  const client = mockClient({
+    postToChannel: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('temporary', Code.Unavailable))
+      .mockResolvedValueOnce({ revision: 7n, messageId: 'msg-2' }),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot())
+      .mockResolvedValueOnce(snapshot({ revision: 7n, posts: [] })),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hold the line' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(client.postToChannel).mock.calls;
+  const first = calls[0][0];
+  const second = calls[1][0];
+  expect(first).toMatchObject({
+    text: 'Hold the line',
+    expectedRevision: 9007199254740993n,
+  });
+  expect(first.requestId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(second.requestId).toBe(first.requestId);
+
+  fireEvent.change(screen.getByLabelText('Message'), {
+    target: { value: 'x'.repeat(MAX_CHANNEL_TEXT_BYTES + 1) },
+  });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+});
+
+it('marks read through the last displayed post revision', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ cursor: 2n, posts: [{ ...snapshot().posts[0], revision: 5n }] }))
+      .mockResolvedValueOnce(snapshot({ cursor: 5n, posts: [] })),
+  });
+  await openChannel(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read through 5' }));
+  await waitFor(() =>
+    expect(client.advanceReaderCursor).toHaveBeenCalledWith(
+      expect.objectContaining({
+        expectedRevision: 9007199254740993n,
+        cursor: 5n,
+      }),
+    ),
+  );
+});
+
+it('clears channel content immediately when authentication fails', async () => {
+  const signedOut = vi.fn();
+  const client = mockClient({
+    readChannel: vi.fn(async () => {
+      throw new ConnectError('Sign in again.', Code.Unauthenticated);
+    }),
+  });
+  render(page({ client, onUnauthenticated: signedOut }));
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('list', { name: 'Channel posts' })).toBeNull();
+  expect(screen.queryByText('Ship the patch')).toBeNull();
+});
+
+it('does not leak posts across team selection changes', async () => {
+  let release!: (value: ChannelSnapshot) => void;
+  const pending = new Promise<ChannelSnapshot>((resolve) => {
+    release = resolve;
+  });
+  const client = mockClient({
+    readChannel: vi.fn(async (input) => {
+      if (input.teamId === 'team-a') return pending;
+      return snapshot({
+        posts: [{ revision: 9n, messageId: 'msg-b', sender: 'agent:remy', text: 'Team B only', mentions: [] }],
+      });
+    }),
+  });
+  const queries = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel
+        project={projectId}
+        teamId="team-a"
+        tag="current"
+        onUnauthenticated={vi.fn()}
+        client={client}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByText('Loading channel…')).toBeVisible();
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel
+        project={projectId}
+        teamId="team-b"
+        tag="current"
+        onUnauthenticated={vi.fn()}
+        client={client}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByText('Team B only')).toBeVisible();
+  await act(async () => {
+    release(
+      snapshot({
+        posts: [{ revision: 3n, messageId: 'msg-a', sender: 'agent:quinn', text: 'Team A stale', mentions: [] }],
+      }),
+    );
+  });
+  expect(screen.queryByText('Team A stale')).toBeNull();
+  expect(screen.getByText('Team B only')).toBeVisible();
+});
+
+it('clears channel content when a membership command is denied', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ joined: false, posts: [] })),
+    joinChannel: vi.fn(async () => {
+      throw new ConnectError('denied', Code.PermissionDenied);
+    }),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Join' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+  expect(screen.queryByText(/rev /)).toBeNull();
+});
+
