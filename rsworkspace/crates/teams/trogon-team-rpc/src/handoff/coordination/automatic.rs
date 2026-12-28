@@ -6,11 +6,14 @@ use super::{Host, now_ms, work};
 use trogon_decider_runtime::{CommandId, Headers, PrincipalKind};
 use trogon_peer::PrivateRoleTarget;
 use trogon_team::{
-    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, OfferId, OfferWork, PrivateRecipient, RoleId,
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, OfferId, OfferWork, PrivateRecipient, RoleId, WorkPhase,
 };
 use trogon_team_nats::{PrivateOfferPolicies, PrivateOfferPolicy, PrivateOfferScope};
 use trogon_team_service::TeamServiceError as Error;
-use trogonai_proto::{convert::datetime_from_timestamp, peers::v1alpha1::OutboxEntry};
+use trogonai_proto::{
+    convert::datetime_from_timestamp,
+    peers::v1alpha1::{OutboxEntry, PrivateWorkStatus},
+};
 
 pub(crate) fn automatic_task_id(id: &str) -> String {
     let key = format!("team-private-offer/{id}");
@@ -18,6 +21,11 @@ pub(crate) fn automatic_task_id(id: &str) -> String {
         .as_uuid()
         .simple()
         .to_string()
+}
+
+pub(in crate::handoff) struct AutomaticTask {
+    pub(in crate::handoff) id: String,
+    pub(in crate::handoff) status: PrivateWorkStatus,
 }
 
 impl Host {
@@ -31,7 +39,7 @@ impl Host {
         &self,
         recipient: &Member,
         id: &str,
-    ) -> Result<Option<String>, Error> {
+    ) -> Result<Option<AutomaticTask>, Error> {
         let Some(owner) = &self.coordination else {
             return Ok(None);
         };
@@ -42,18 +50,29 @@ impl Host {
             &recipient.binding.team,
             &task,
         )?;
-        let pin = owner
-            .tasks
-            .automatic_recipient(&stream, id)
-            .await
-            .map_err(work::rejected)?;
-        Ok(pin
-            .filter(|pin| {
+        let view = owner.tasks.automatic_work(&stream, id).await.map_err(work::rejected)?;
+        let Some(view) = view.filter(|view| {
+            view.snapshot.private_recipient.as_ref().is_some_and(|pin| {
                 pin.caller().as_str() == recipient.binding.agent
                     && pin.peer_id() == recipient.id().as_str()
                     && pin.agent_revision() == recipient.binding.revision
             })
-            .map(|_| task))
+        }) else {
+            return Ok(None);
+        };
+        let status = match view.phase() {
+            WorkPhase::Offered { .. } => PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED,
+            WorkPhase::Claimed { expires_at, .. } if expires_at.get() <= now_ms()? => {
+                PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED
+            }
+            WorkPhase::Claimed { .. } => PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED,
+            WorkPhase::Completed { correlation, .. } if correlation.as_str() == id => {
+                PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED
+            }
+            WorkPhase::Cancelled { .. } => PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED,
+            WorkPhase::Missing | WorkPhase::Completed { .. } => return Err(Error::InvalidHistory),
+        };
+        Ok(Some(AutomaticTask { id: task, status }))
     }
 
     pub(in crate::handoff) fn automatic_offers(&self) -> bool {

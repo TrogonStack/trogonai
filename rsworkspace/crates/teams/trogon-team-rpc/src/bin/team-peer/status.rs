@@ -3,7 +3,7 @@ use anyhow::{Result, anyhow, ensure};
 use serde::{Serialize, Serializer, ser::SerializeStruct};
 use trogon_peer::{IdempotencyKey, MessageId, PeerId};
 use trogon_peer_nats::PeerRpcClient;
-use trogonai_proto::peers::v1alpha1::{AttachmentRef, MessageStatus, StatusRequest, StatusResponse};
+use trogonai_proto::peers::v1alpha1::{AttachmentRef, MessageStatus, PrivateWorkStatus, StatusRequest, StatusResponse};
 
 #[cfg(test)]
 mod tests;
@@ -41,17 +41,36 @@ fn accepted_label(status: MessageStatus) -> Result<&'static str> {
     }
 }
 
+fn known_work_status(response: &StatusResponse) -> Result<Option<&'static str>> {
+    let Some(value) = response.work_status.as_ref() else {
+        return Ok(None);
+    };
+    let status = value.as_known().ok_or_else(unavailable)?;
+    match status {
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED => Ok(Some("offered")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED => Ok(Some("claimed")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED => Ok(Some("lease_expired")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED => Ok(Some("completed")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED => Ok(Some("cancelled")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED => Err(unavailable()),
+    }
+}
+
 pub(super) enum Receipt {
     Queued(u64),
     QueueExpired(u64),
-    Message { id: MessageId, status: &'static str },
+    Message {
+        id: MessageId,
+        status: &'static str,
+        work_status: Option<&'static str>,
+    },
 }
 
 impl Serialize for Receipt {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut row = serializer.serialize_struct("Receipt", 2)?;
         match self {
             Self::Queued(until) | Self::QueueExpired(until) => {
+                let mut row = serializer.serialize_struct("Receipt", 2)?;
                 let status = if matches!(self, Self::Queued(_)) {
                     "queued"
                 } else {
@@ -59,28 +78,43 @@ impl Serialize for Receipt {
                 };
                 row.serialize_field("status", status)?;
                 row.serialize_field("queued_until_ms", until)?;
+                row.end()
             }
-            Self::Message { id, status } => {
+            Self::Message {
+                id,
+                status,
+                work_status,
+            } => {
+                let fields = 2 + usize::from(work_status.is_some());
+                let mut row = serializer.serialize_struct("Receipt", fields)?;
                 row.serialize_field("status", status)?;
                 row.serialize_field("message_id", id.as_str())?;
+                if let Some(work_status) = work_status {
+                    row.serialize_field("work_status", work_status)?;
+                }
+                row.end()
             }
         }
-        row.end()
     }
 }
 
 fn receipt(response: StatusResponse, caller: &PeerId) -> Result<Receipt> {
     ensure!(!response.request_batch.is_set(), "status unavailable");
     let status = known_status(&response)?;
+    let work_status = known_work_status(&response)?;
     match (response.message.as_option(), response.queued_until_ms) {
-        (None, Some(until)) if until > 0 => match status {
-            MessageStatus::MESSAGE_STATUS_UNRESOLVED => Ok(Receipt::Queued(until)),
-            MessageStatus::MESSAGE_STATUS_EXPIRED => Ok(Receipt::QueueExpired(until)),
-            _ => Err(unavailable()),
-        },
+        (None, Some(until)) if until > 0 => {
+            ensure!(work_status.is_none(), "status unavailable");
+            match status {
+                MessageStatus::MESSAGE_STATUS_UNRESOLVED => Ok(Receipt::Queued(until)),
+                MessageStatus::MESSAGE_STATUS_EXPIRED => Ok(Receipt::QueueExpired(until)),
+                _ => Err(unavailable()),
+            }
+        }
         (Some(message), None) => {
             ensure!(
-                message.sender_peer_id.as_deref() == Some(caller.as_str()),
+                message.sender_peer_id.as_deref() == Some(caller.as_str())
+                    && (work_status.is_none() || message.reply_to_message_id.is_none()),
                 "status unavailable"
             );
             let id =
@@ -88,6 +122,7 @@ fn receipt(response: StatusResponse, caller: &PeerId) -> Result<Receipt> {
             Ok(Receipt::Message {
                 id,
                 status: accepted_label(status)?,
+                work_status,
             })
         }
         _ => Err(unavailable()),

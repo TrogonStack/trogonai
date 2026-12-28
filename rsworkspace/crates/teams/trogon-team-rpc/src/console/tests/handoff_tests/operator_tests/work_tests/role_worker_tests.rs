@@ -8,6 +8,8 @@ use trogonai_proto::peers::v1alpha1 as peer;
 
 use super::claimed_fixture::PRIVATE;
 
+mod recovery_tests;
+
 fn generic_offer() -> OfferWorkRequest {
     OfferWorkRequest {
         task_id: Some("generic-1".into()),

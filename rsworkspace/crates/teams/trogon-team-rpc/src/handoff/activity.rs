@@ -4,7 +4,7 @@ use trogon_team_nats::{ControlCommand, ControlError};
 use trogon_team_service::{TeamCaller, TeamServiceError as Error};
 use trogonai_proto::{
     convert::datetime_from_timestamp,
-    peers::v1alpha1::OutboxEntry,
+    peers::v1alpha1::{OutboxEntry, PrivateWorkStatus},
     teams::{
         ControlHandoffRequest, ControlHandoffResponse, GetActivityResponse, GetHandoffHistoryResponse, HandoffActivity,
         HandoffDecision, HandoffWorkRequest, TeamScope,
@@ -31,6 +31,7 @@ fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<
         timestamp_ms: Some(accepted.timestamp_millis()),
         revision: Some(1),
         automatic_task_id: None,
+        automatic_work_status: None,
         requested_work: entry
             .private_role
             .as_option()
@@ -88,8 +89,22 @@ impl Host {
                 .map_err(|_| Error::Unavailable)?;
             // Enrich only the bounded signed activity page. History and
             // intervention must remain usable during a Work store outage.
-            if selected.is_none() && entry.requested_work.is_set() {
-                entry.automatic_task_id = self.automatic_task(recipient, id).await?;
+            if selected.is_none()
+                && entry.requested_work.is_set()
+                && let Some(task) = self.automatic_task(recipient, id).await?
+            {
+                entry.automatic_task_id = Some(task.id);
+                entry.automatic_work_status = Some(
+                    match task.status {
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED => "offered",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_CLAIMED => "claimed",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED => "lease_expired",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED => "completed",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED => "cancelled",
+                        PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED => return Err(Error::InvalidHistory),
+                    }
+                    .into(),
+                );
             }
             entry.revision = Some(control.revision);
             if control.status != "active" {

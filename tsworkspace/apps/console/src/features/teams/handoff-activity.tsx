@@ -21,6 +21,7 @@ import {
   type ActivityClient,
   type HandoffAction,
   type HandoffDecision,
+  type AutomaticWorkStatus,
   type HandoffEntry,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
@@ -247,6 +248,34 @@ function Controls({
 function when(ms: bigint) {
   const date = new Date(Number(ms));
   return Number.isFinite(date.getTime()) ? date.toISOString() : ms.toString();
+}
+
+/** Host-issued automatic Work progress. Absent until the client projects a verified status. */
+const automaticWorkLabels = {
+  offered: 'Work offered',
+  claimed: 'Work claimed',
+  lease_expired: 'Work lease expired',
+  completed: 'Work completed',
+  cancelled: 'Work cancelled',
+} as const satisfies Record<AutomaticWorkStatus, string>;
+
+function AutomaticWorkRow({ entry, onInspect }: { entry: HandoffEntry; onInspect: () => void }) {
+  const workStatus = entry.automaticWorkStatus;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {workStatus && (
+        <Badge variant="outline" aria-label="Automatic work status" className="gap-1">
+          {automaticWorkLabels[workStatus]}
+        </Badge>
+      )}
+      <p aria-label="Automatic task ID" className="text-muted-foreground text-xs wrap-anywhere">
+        Automatic task <bdi className="font-mono">{entry.automaticTaskId}</bdi>
+      </p>
+      <Button type="button" size="sm" variant="outline" onClick={onInspect}>
+        <BriefcaseIcon aria-hidden /> Inspect work
+      </Button>
+    </div>
+  );
 }
 
 function DecisionList({ decisions }: { decisions: HandoffDecision[] }) {
@@ -525,22 +554,13 @@ export function HandoffActivityPanel({
                     </p>
                   )}
                   {activity.canManageWork && item.automaticTaskId && visibleForWork(item) && (
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p aria-label="Automatic task ID" className="text-muted-foreground text-xs wrap-anywhere">
-                        Automatic task <bdi className="font-mono">{item.automaticTaskId}</bdi>
-                      </p>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => {
-                          setInspectTaskId(item.automaticTaskId);
-                          document.getElementById(workPanelId)?.focus();
-                        }}
-                      >
-                        <BriefcaseIcon aria-hidden /> Inspect work
-                      </Button>
-                    </div>
+                    <AutomaticWorkRow
+                      entry={item}
+                      onInspect={() => {
+                        setInspectTaskId(item.automaticTaskId);
+                        document.getElementById(workPanelId)?.focus();
+                      }}
+                    />
                   )}
                   <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
                     {when(item.timestampMs)}

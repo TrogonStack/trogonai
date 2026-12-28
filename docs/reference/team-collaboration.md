@@ -171,12 +171,26 @@ or a denied recipient read cannot fall back to queue history.
 | --- | --- | --- |
 | Awaiting a decision, even past the deadline | `MESSAGE_STATUS_UNRESOLVED` | `queued_until_ms`, `observed_at` |
 | Expired before acceptance | `MESSAGE_STATUS_EXPIRED` | `queued_until_ms`, `observed_at` |
-| Accepted in the Peer outbox | Current message delivery status | `message`, `observed_at` |
+| Accepted in the Peer outbox | Current message delivery status | `message`, `observed_at`, optional `work_status` |
 
 An expired message with a message ID reached acceptance before expiry.
 An expired queue receipt has no message ID. The MCP `peer_status` tool
 returns only the status, deadline and observation time for queue receipts.
 See [Check an assignment after disconnecting](../how-to/serve-team-rosters.md#check-an-assignment-after-disconnecting).
+
+For the original sender of a private role request, the host verifies the
+offer's service identity, policy revision, original correlation and recipient
+Agent, revision and Peer against the authorized route. It reads the Work
+phase from the same validated history. Queue receipts, replies and manual
+offers omit `work_status`, even if a manual task uses the derived task ID.
+
+The protobuf and MCP values use the prefix `PRIVATE_WORK_STATUS_` with
+`OFFERED`, `CLAIMED`, `LEASE_EXPIRED`, `COMPLETED` or `CANCELLED`.
+The CLI prints the lowercase suffix. Lease expiry is an observation
+that can change on reclaim. Completion requires the result correlation
+to match the original message. The field carries no task ID, holder,
+fencing token, evidence or reply content. Work completion and message
+acknowledgment are independent.
 
 The tenant stream `PENDING_ROLE_<hex-tenant>` retains sealed references,
 request terms and decisions. The host provisions the matching
@@ -205,7 +219,8 @@ excludes the private message, vault reference, Session identity and grant.
 Only a separate Work offer sets the terms a worker can claim.
 
 For an offer issued under a standing policy, `GetActivity` returns
-`HandoffActivity.automatic_task_id` on the original request. The host
+`HandoffActivity.automatic_task_id` and `automatic_work_status` on the
+original request. The status uses the CLI labels above. The host
 checks the first private Work event for the service actor, policy revision
 and handoff correlation. The recipient Agent, revision and Peer must match.
 A manually assigned task with the same ID does not qualify. The link

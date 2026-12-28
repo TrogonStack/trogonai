@@ -48,6 +48,7 @@ include!("trogonai.peers.v1alpha1.roster_response.rs");
 include!("trogonai.peers.v1alpha1.send_request.rs");
 include!("trogonai.peers.v1alpha1.send_response.rs");
 include!("trogonai.peers.v1alpha1.status_request.rs");
+include!("trogonai.peers.v1alpha1.private_work_status.rs");
 include!("trogonai.peers.v1alpha1.status_response.rs");
 #[allow(
     non_camel_case_types,

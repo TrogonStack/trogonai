@@ -150,7 +150,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         let remaining = expiry.saturating_sub(chrono::Utc::now().timestamp_millis());
         anyhow::ensure!((1..=10_000).contains(&remaining), "unexpected worker lease");
         tokio::time::sleep(Duration::from_millis(u64::try_from(remaining)? + 20)).await;
-        agent = agent::review_prompt(broker.service().await?, Some(message_id)).await?;
+        agent = agent::review_prompt(broker.service().await?, Some(message_id), None).await?;
         let status = tokio::time::timeout(Duration::from_secs(115), command.status()).await??;
         anyhow::ensure!(status.success(), "replacement worker failed: {status}");
         let activity = operator.activity(&setup, &host).await?;
@@ -159,7 +159,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         }));
     } else {
         let current = remy.enroll(&enrollment("remy", "three")).await?;
-        agent = agent::review_prompt(broker.service().await?, None).await?;
+        agent = agent::review_prompt(broker.service().await?, None, None).await?;
         let mut turn =
             trogon_team_rpc::AcpTurn::connect(broker.reviewer().await?, "checkout_reviewer", "session-remy").await?;
         let worker = trogon_team_rpc::run_attached(

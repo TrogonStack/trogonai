@@ -420,6 +420,7 @@ where
             observed_at: MessageField::some(timestamp_from_datetime(&observed_at)),
             request_batch: Default::default(),
             queued_until_ms: None,
+            work_status: None,
         })
     }
 }

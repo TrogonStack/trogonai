@@ -1,0 +1,14 @@
+edition = "2024";
+
+package trogonai.peers.v1alpha1;
+
+// Progress of the policy-issued task for one private role request.
+// A lease can expire before a replacement claims the same task.
+enum PrivateWorkStatus {
+  PRIVATE_WORK_STATUS_UNSPECIFIED = 0;
+  PRIVATE_WORK_STATUS_OFFERED = 1;
+  PRIVATE_WORK_STATUS_CLAIMED = 2;
+  PRIVATE_WORK_STATUS_LEASE_EXPIRED = 3;
+  PRIVATE_WORK_STATUS_COMPLETED = 4;
+  PRIVATE_WORK_STATUS_CANCELLED = 5;
+}

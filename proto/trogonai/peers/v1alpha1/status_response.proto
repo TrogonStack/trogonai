@@ -6,6 +6,7 @@ import "google/protobuf/timestamp.proto";
 import "trogonai/peers/v1alpha1/message_metadata.proto";
 import "trogonai/peers/v1alpha1/message_status.proto";
 import "trogonai/peers/v1alpha1/peer_batch.proto";
+import "trogonai/peers/v1alpha1/private_work_status.proto";
 
 message StatusResponse {
   MessageMetadata message = 1;
@@ -20,4 +21,8 @@ message StatusResponse {
   // EXPIRED means the queue closed without an accepted message. Both omit
   // message and request_batch. Accepted messages omit this field.
   uint64 queued_until_ms = 5;
+  // Independent of message delivery. Present only for an original sender
+  // with a verified policy-issued task and matching recipient Session.
+  // Omitted for queue receipts, replies and manual offers.
+  PrivateWorkStatus work_status = 6;
 }

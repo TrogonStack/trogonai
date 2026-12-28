@@ -75,6 +75,16 @@ message HandoffActivity {
   // Task ID only for verified host-issued private Work. Absent for named,
   // unoffered, manual or unverified.
   string automatic_task_id = 9 [(buf.validate.field).string.pattern = "^[0-9a-f]{32}$"];
+  // Observed Work progress for automatic_task_id, separate from delivery.
+  string automatic_work_status = 10 [(buf.validate.field).string = {
+    in: [
+      "offered",
+      "claimed",
+      "lease_expired",
+      "completed",
+      "cancelled"
+    ]
+  }];
 }
 
 // Safe routing metadata for a signed administrator. No message body,

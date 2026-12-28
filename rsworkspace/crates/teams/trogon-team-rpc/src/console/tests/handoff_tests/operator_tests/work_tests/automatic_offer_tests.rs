@@ -1,3 +1,5 @@
+mod status_tests;
+
 use super::claimed_fixture::PRIVATE;
 use super::*;
 use crate::console::constants::CONTROL;
@@ -121,6 +123,7 @@ async fn verify_recovery(revoke: bool) -> Result<()> {
         .find(|e| e.handoff_id.as_deref() == Some(&id))
         .ok_or_else(|| anyhow::anyhow!("missing activity"))?;
     assert_eq!(entry.automatic_task_id.as_deref(), (!revoke).then_some(task.as_str()));
+    assert_eq!(entry.automatic_work_status.as_deref(), (!revoke).then_some("offered"));
     let actors = setup.task_actors(&task).await?;
     let offers = broker.work("remy").await?.list_eligible_work(&list()).await?;
     assert!(
@@ -153,7 +156,19 @@ async fn verify_recovery(revoke: bool) -> Result<()> {
     send(&app, &operator, WORK, "OfferPrivateWork", &manual, expected).await?;
     if revoke {
         let activity = operator.activity(&setup, &host).await?;
-        assert!(activity.entries.iter().all(|e| e.automatic_task_id.is_none()));
+        assert!(
+            activity
+                .entries
+                .iter()
+                .all(|e| e.automatic_task_id.is_none() && e.automatic_work_status.is_none())
+        );
+        let current = quinn
+            .status(&peer::StatusRequest {
+                attachment_ref: lead.attachment.attachment_ref.clone(),
+                idempotency_key: request.idempotency_key.clone(),
+            })
+            .await?;
+        assert!(current.work_status.is_none());
     }
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
