@@ -329,6 +329,10 @@ impl Setup {
     }
 
     pub async fn configured_work_host(&self, manage_roles: bool) -> Result<Arc<Host>> {
+        self.work_host_options(manage_roles, false).await
+    }
+
+    pub async fn work_host_options(&self, manage_roles: bool, automatic_offers: bool) -> Result<Arc<Host>> {
         bucket(&self.js, "TEAM_ROLE_ASSIGNMENTS").await?;
         let host = Host::open(
             self.js.clone(),
@@ -339,10 +343,15 @@ impl Setup {
             self.key,
         )
         .await?;
-        Ok(Arc::new(
-            host.with_work(self.js.clone(), self.registry.clone(), self.capacity, manage_roles)
-                .await?,
-        ))
+        let host = host
+            .with_work(self.js.clone(), self.registry.clone(), self.capacity, manage_roles)
+            .await?;
+        Ok(Arc::new(if automatic_offers {
+            bucket(&self.js, "TEAM_PRIVATE_OFFER_POLICIES").await?;
+            host.with_private_offers(&self.js).await?
+        } else {
+            host
+        }))
     }
 
     pub async fn grant(&self, agent: &str) -> Result<()> {
@@ -379,9 +388,13 @@ impl Setup {
 
 impl Setup {
     pub async fn work_actors(&self) -> Result<Vec<(String, String)>> {
+        self.task_actors("task-1").await
+    }
+
+    pub async fn task_actors(&self, task: &str) -> Result<Vec<(String, String)>> {
         let config = WorkStoreConfig::new(tenant(), self.capacity)?;
         let history = WorkJetStreamStore::open(self.js.clone(), &config).await?;
-        let scope = WorkScope::new("demo", "shop", "checkout", TaskId::new("task-1")?)?;
+        let scope = WorkScope::new("demo", "shop", "checkout", TaskId::new(task)?)?;
         let stream = WorkStreamId::try_from(scope)?;
         let events = history
             .read_stream_bounded(

@@ -752,6 +752,36 @@ recovers the original recipient and message ID. If the queue deadline
 passed without acceptance, use a new request ID for a new attempt.
 Avoid starting a second assignment while the first outcome is uncertain.
 
+### Authorize private offers in advance
+
+By default a Project administrator offers each accepted assignment.
+To let an idle `team-peer run-role` worker answer an approved class of
+requests without another prompt, enable `--automatic-private-offers`
+alongside `--managed-peers --managed-work` on the single active host.
+
+1. Provision `TEAM_PRIVATE_OFFER_POLICIES` with the same protected KV
+   profile as `TEAM_ROLE_ASSIGNMENTS`. Give the host read access. Only the
+   trusted policy publisher needs write access. Keep both off Agent clients.
+2. Use `PrivateOfferPolicies::publish` with the exact tenant, Project, Team,
+   sender Agent, recipient Agent and role in `PrivateOfferScope`. Set both
+   Agent revision pins, a positive maximum budget per offer, the exact sorted
+   capability set and the start and end in Unix milliseconds. Retain the
+   returned revision for revocation. Set the start to the time from which
+   accepted requests may qualify.
+3. Start the worker and send by role. The host checks the original acceptance
+   time and current time, live recipient grant, bindings, route and human
+   controls. It records a private offer before delivery and retries from the
+   sender history after a restart. The Work event records the service actor
+   and policy revision. The claim still requires the original Session Peer,
+   an active request and enough available grant capacity.
+4. Call `PrivateOfferPolicies::revoke` with the original policy and revision
+   to prevent future automatic offers. A revoked key cannot be recreated.
+   Cancel existing Work and handoffs separately when needed.
+
+A missing or mismatched policy leaves the signed manual flow available.
+A policy read failure suspends automatic processing until the store recovers.
+The policy does not authorize tools or change their approval requirements.
+
 ### Approve the accepted assignment
 
 The command prints the accepted message ID. As a Project administrator,

@@ -12,6 +12,7 @@ mod hierarchy;
 mod managed;
 mod pending_role;
 mod policy;
+mod private_offer_policies;
 mod profile;
 mod publisher;
 mod role_authority;
@@ -36,6 +37,7 @@ pub use pending_role::{
     PendingRoleError, PendingRoleKey, PendingRoleRequest, PendingRoleRequests, PendingRoleStatus, PendingRoleView,
 };
 pub use policy::{ProjectTeamPolicy, TeamHierarchy};
+pub use private_offer_policies::{PrivateOfferPolicies, PrivateOfferPolicy, PrivateOfferScope};
 pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 pub use role_authority::{
     ManagedRoleAccess, ReduceRoleGrant, RevokeRoleGrant, RoleAssignment, RoleGrantView, TeamRoleGrantApi,

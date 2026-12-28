@@ -6,8 +6,8 @@ use std::sync::Arc;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_team::{
     Budget, CallerId, CancelWork, CapabilityId, ClaimWork, ClaimWorkParams, CompleteWork, CompleteWorkParams,
-    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, ResultId, RoleId, TaskId, UnixMillis, WorkError,
-    WorkPhase, WorkScope, WorkStreamId,
+    CorrelationId, EvidenceRef, FencingToken, OfferId, OfferWork, PrivateRecipient, ResultId, RoleId, TaskId,
+    UnixMillis, WorkError, WorkPhase, WorkScope, WorkStreamId,
 };
 use trogon_team_nats::{
     RoleAssignment, WorkApi, WorkDispatchError, WorkJetStreamStore, WorkListError, WorkStoreConfig,
@@ -503,5 +503,133 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
         reopened.reserved_budget(&grant, 100, 4).await,
         Err(WorkListError::Overflow)
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn has_offer_for_matches_original_correlation_across_lifecycle_and_bounds() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let config = config()?;
+    let api = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+
+    assert!(!api.has_offer_for("shop", "checkout", "corr-manual", 8).await?);
+
+    let live = work("shop", "checkout", "live");
+    api.offer(OfferWork::new(
+        live,
+        OfferId::new("o-live")?,
+        RoleId::new("tester")?,
+        CorrelationId::new("corr-manual")?,
+        EvidenceRef::new("ev-live")?,
+        vec![],
+        Budget::new(1),
+    ))
+    .await?;
+    assert!(api.has_offer_for("shop", "checkout", "corr-manual", 8).await?);
+    assert!(!api.has_offer_for("shop", "checkout", "corr-other", 8).await?);
+
+    let peer = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let private = work("shop", "checkout", "private");
+    api.offer(
+        OfferWork::new(
+            private,
+            OfferId::new("o-private")?,
+            RoleId::new("tester")?,
+            CorrelationId::new("corr-private")?,
+            EvidenceRef::new("ev-private")?,
+            vec![],
+            Budget::new(1),
+        )
+        .with_private_recipient(PrivateRecipient::new(CallerId::new("kit")?, peer.into(), 1)?),
+    )
+    .await?;
+    assert!(api.has_offer_for("shop", "checkout", "corr-private", 8).await?);
+
+    let cancelled = work("shop", "checkout", "cancelled");
+    let cancelled_view = api
+        .offer(OfferWork::new(
+            cancelled.clone(),
+            OfferId::new("o-cancelled")?,
+            RoleId::new("tester")?,
+            CorrelationId::new("corr-cancelled")?,
+            EvidenceRef::new("ev-cancelled")?,
+            vec![],
+            Budget::new(1),
+        ))
+        .await?;
+    api.cancel(CancelWork::offered(
+        cancelled,
+        NonZeroU64::new(cancelled_view.revision().ok_or("cancel offer")?).ok_or("revision")?,
+        UnixMillis::new(50),
+    ))
+    .await?;
+    assert!(
+        api.has_offer_for("shop", "checkout", "corr-cancelled", 8).await?,
+        "cancelled work still carries the original offer correlation"
+    );
+
+    let completed = work("shop", "checkout", "completed");
+    let completed_view = api
+        .offer(OfferWork::new(
+            completed.clone(),
+            OfferId::new("o-completed")?,
+            RoleId::new("tester")?,
+            CorrelationId::new("corr-offer")?,
+            EvidenceRef::new("ev-offer")?,
+            vec![CapabilityId::new("payments.test")?],
+            Budget::new(5),
+        ))
+        .await?;
+    let claimed = api
+        .claim(ClaimWork::new(ClaimWorkParams {
+            stream: completed.clone(),
+            expected_revision: NonZeroU64::new(completed_view.revision().ok_or("offer")?).ok_or("revision")?,
+            caller: CallerId::new("kit")?,
+            role: RoleId::new("tester")?,
+            live_roles: [RoleId::new("tester")?].into(),
+            capabilities: [CapabilityId::new("payments.test")?].into(),
+            capacity: Budget::new(20),
+            budget: Budget::new(5),
+            now: UnixMillis::new(50),
+            expires_at: UnixMillis::new(200),
+        }))
+        .await?;
+    api.complete(CompleteWork::new(CompleteWorkParams {
+        stream: completed,
+        expected_revision: NonZeroU64::new(claimed.revision().ok_or("claim")?).ok_or("revision")?,
+        fencing_token: claimed.fencing_token().ok_or("fence")?,
+        caller: CallerId::new("kit")?,
+        result_id: ResultId::new("done")?,
+        correlation: CorrelationId::new("corr-result")?,
+        evidence: EvidenceRef::new("ev-result")?,
+        now: UnixMillis::new(60),
+    }))
+    .await?;
+    assert!(api.has_offer_for("shop", "checkout", "corr-offer", 8).await?);
+    assert!(
+        !api.has_offer_for("shop", "checkout", "corr-result", 8).await?,
+        "result correlation must not count as an original offer"
+    );
+
+    api.offer(offer_for(work("shop", "ops", "elsewhere"), "o-ops", "tester", &[], 1))
+        .await?;
+    assert!(
+        !api.has_offer_for("shop", "ops", "corr-manual", 8).await?,
+        "lookup stays inside the requested team"
+    );
+
+    // Four checkout tasks already exist. At max=4 with no match, another offer
+    // cannot be added safely, so the host must fail closed.
+    assert!(matches!(
+        api.has_offer_for("shop", "checkout", "corr-missing", 4).await,
+        Err(WorkListError::Overflow)
+    ));
+    assert!(!api.has_offer_for("shop", "checkout", "corr-missing", 8).await?);
+
+    drop(api);
+    let reopened = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config).await?);
+    assert!(reopened.has_offer_for("shop", "checkout", "corr-cancelled", 8).await?);
+    assert!(reopened.has_offer_for("shop", "checkout", "corr-offer", 8).await?);
+    assert!(reopened.has_offer_for("shop", "checkout", "corr-private", 8).await?);
     Ok(())
 }
