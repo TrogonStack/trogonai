@@ -1373,8 +1373,6 @@ export class LocalNetwork implements Network {
       case "task.acquire": {
         const req = data as TaskAcquireData;
         let st = this.tasks.get(req.id);
-        // Inline local compensation creates its own lease without a worker declaration.
-        const inlineLease = !st && req.declaration === undefined;
         if (!st) {
           const sp = this.promises.get(req.id);
           if (sp && sp.state === "pending" && sp.timeoutAt > now && this.hasTarget(sp)) {
@@ -1412,10 +1410,8 @@ export class LocalNetwork implements Network {
           throw this.statusError(409, "conflict");
         }
         const promise = this.promises.get(req.id)!;
-        if (!inlineLease) {
-          this.checkTaskVersion(promise, (fn, version) =>
-            req.declaration?.some((pair) => pair.function === fn && pair.version === version) ?? false);
-        }
+        this.checkTaskVersion(promise, (fn, version) =>
+          req.declaration?.some((pair) => pair.function === fn && pair.version === version) ?? false);
         st.state = "acquired";
         st.version += 1;
         st.resumes = [];
