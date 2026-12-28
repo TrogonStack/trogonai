@@ -1,5 +1,6 @@
 mod activity;
 mod channel;
+mod channel_rpc;
 mod constants;
 mod directory;
 mod rpc;

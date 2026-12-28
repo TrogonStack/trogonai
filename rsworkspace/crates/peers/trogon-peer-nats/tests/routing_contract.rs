@@ -28,6 +28,32 @@ fn shared_subject_derives_the_principal_and_method() {
 }
 
 #[test]
+fn bound_channel_subjects_share_the_authenticated_peer_grammar() {
+    let service = "TeamChannelService";
+    let (owner, method) = shared()
+        .parse_bound("tenant_a.peer.v1.caller_a.TeamChannelService.JoinChannel", service)
+        .expect("channel subjects reuse the peer principal grammar");
+    assert_eq!(owner, principal("tenant_a", "caller_a"));
+    assert_eq!(method, "JoinChannel");
+    let rendered = shared()
+        .subject_bound(&owner, service, "ReadChannel")
+        .expect("valid channel route");
+    assert_eq!(rendered, "tenant_a.peer.v1.caller_a.TeamChannelService.ReadChannel");
+    assert!(
+        shared()
+            .parse_bound("tenant_a.peer.v1.caller_a.TeamChannelService.CreateChannel", service,)
+            .is_ok(),
+        "ingress admits terminals; Agent grant lists exclude CreateChannel"
+    );
+    assert!(
+        shared()
+            .parse("tenant_a.peer.v1.caller_a.TeamChannelService.JoinChannel")
+            .is_err(),
+        "PeerService parse must not accept channel subjects"
+    );
+}
+
+#[test]
 fn tenant_account_uses_its_configured_tenant() {
     let ingress = PeerIngress::new(PeerAccount::TenantAccount {
         tenant: PeerTenant::new("tenant_a").expect("valid tenant"),

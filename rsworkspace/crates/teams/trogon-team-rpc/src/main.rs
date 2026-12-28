@@ -107,7 +107,7 @@ async fn main() -> Result<()> {
     let service = open(js, tenant.clone(), project, registry, options.max_bytes).await?;
     let router = console::router(service.clone(), proxy, options.origin, tenant.clone(), peers.clone());
     let peer_registration = if let Some(host) = &peers {
-        Some(host.register(&client).await?)
+        Some((host.register(&client).await?, host.register_channels(&client).await?))
     } else {
         None
     };
@@ -124,7 +124,11 @@ async fn main() -> Result<()> {
     } else {
         http.await
     };
-    if let Some(registration) = peer_registration {
+    if let Some((registration, channels)) = peer_registration {
+        channels
+            .stop()
+            .await
+            .map_err(|_| anyhow::anyhow!("cannot stop channel RPC"))?;
         registration
             .stop()
             .await

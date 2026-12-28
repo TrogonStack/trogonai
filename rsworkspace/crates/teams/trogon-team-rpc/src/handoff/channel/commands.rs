@@ -132,13 +132,16 @@ impl Channels {
         if !state.is_member(member) {
             return Ok(page);
         }
+        // Keep even mention-heavy pages below the default broker payload
+        // limit. The reader advances only through the last post returned.
+        let mut remaining = 512 * 1024u32;
         for post in filter_visible_events(&state, member, &events, None, limit).map_err(rejected)? {
             let text = self
                 .vault
                 .read(stream, &post.sender, &post.message_id, &post.payload)
                 .await
                 .map_err(|_| Error::Unavailable)?;
-            page.posts.push(wire::ChannelPost {
+            let item = wire::ChannelPost {
                 revision: Some(post.revision),
                 message_id: Some(post.message_id.as_str().to_owned()),
                 sender: Some(post.sender.as_str().to_owned()),
@@ -153,7 +156,12 @@ impl Channels {
                     })
                     .map(|id| id.as_str().to_owned()),
                 mentions: post.mentions.iter().map(|m| m.as_str().to_owned()).collect(),
-            });
+            };
+            let Some(next) = remaining.checked_sub(item.encoded_len() + 5) else {
+                break;
+            };
+            remaining = next;
+            page.posts.push(item);
         }
         Ok(page)
     }

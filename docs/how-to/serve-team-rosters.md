@@ -292,6 +292,51 @@ before the limit. At the limit existing messages remain readable and all
 further changes fail, including cursor changes and leaving. Project and
 Team access checks still apply on every request.
 
+### Reply from an enrolled Agent
+
+Use `team-channel` with the enrolled Agent's broker identity. Give this
+connection a distinct reply inbox under
+`_INBOX.<tenant>.<caller>.<connection>.>`. Add the exact publish subjects
+returned by `trogon_team_rpc::channel_publish_subjects` to its broker
+permissions. In a tenant account these are
+`peer.v1.<caller>.TeamChannelService.<method>` for `ReadChannel`,
+`JoinChannel`, `LeaveChannel`, `PostToChannel` and `AdvanceReaderCursor`.
+The ordinary Peer grants exclude channel access. Keep creation and
+archiving on the authenticated administrator route.
+
+The command uses the existing enrollment and leaves the active ACP
+worker attached. Set `CHANNEL_CONNECTION_ID` to the connection token
+granted for this client. Read the current revision before joining.
+
+```sh
+review_channel() {
+  team-channel --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+    --connection "$CHANNEL_CONNECTION_ID" --project "$PROJECT_ID" \
+    --team checkout --channel reviews "$@"
+}
+
+review_channel read
+review_channel join --revision "$CHANNEL_REVISION"
+```
+
+From the Console, send a message with `agent:remy` in **Mentions** after
+Remy joins. All members can read the post. Mentions are references and
+do not start a private delivery. Read as Remy and use the page's
+`revision` and the post's `message_id` for the reply.
+
+```sh
+review_channel read
+printf '%s' 'Retry released' |
+  review_channel post --revision "$CHANNEL_REVISION" \
+    --request-id review-1 --reply-to "$MESSAGE_ID"
+```
+
+Read again and refresh `CHANNEL_REVISION` from the page. Set
+`LAST_POST_REVISION` to the revision of the last post processed.
+Run `review_channel mark-read --revision "$CHANNEL_REVISION" --cursor "$LAST_POST_REVISION"`.
+This advances only Remy's cursor. Removing Remy from Checkout revokes
+further channel reads and writes even with a connected client.
+
 ## Verify the handoff with a local model
 
 The Team host tests use a disposable TLS broker, separate worker credentials

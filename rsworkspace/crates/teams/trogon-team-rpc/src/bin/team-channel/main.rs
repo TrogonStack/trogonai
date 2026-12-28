@@ -1,0 +1,206 @@
+use anyhow::{Result, anyhow, ensure};
+use clap::{Parser, Subcommand};
+use serde_json::{Map, Value};
+use std::io::{Read, Write};
+use std::num::NonZeroU64;
+use trogon_peer_nats::{
+    PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
+};
+use trogon_team::ChannelScope;
+use trogon_team_rpc::{ChannelRpcClient, authenticated_worker};
+use trogonai_proto::teams::{
+    AdvanceReaderCursorRequest, JoinChannelRequest, LeaveChannelRequest, PostToChannelRequest, ProjectId,
+    ReadChannelRequest, ReadChannelResponse, TeamId,
+};
+
+/// Participate in a public Team channel as an enrolled Agent without replacing its connector.
+#[derive(Parser)]
+struct Options {
+    #[arg(long)]
+    tenant: String,
+    #[arg(long)]
+    caller: String,
+    #[arg(long)]
+    connection: String,
+    #[arg(long)]
+    project: String,
+    #[arg(long)]
+    team: String,
+    #[arg(long)]
+    channel: String,
+    #[command(subcommand)]
+    operation: Operation,
+}
+
+#[derive(Subcommand)]
+enum Operation {
+    /// Read membership, current revision and unread posts without acknowledging them.
+    Read {
+        #[arg(long, default_value = "32", value_parser = clap::value_parser!(u32).range(1..=128))]
+        limit: u32,
+    },
+    Join {
+        #[arg(long)]
+        revision: NonZeroU64,
+    },
+    Leave {
+        #[arg(long)]
+        revision: NonZeroU64,
+    },
+    /// Advance only this Agent's cursor through a displayed post.
+    MarkRead {
+        #[arg(long)]
+        revision: NonZeroU64,
+        #[arg(long)]
+        cursor: NonZeroU64,
+    },
+    /// Publish UTF-8 text from standard input. Keep every argument and byte identical on retry.
+    Post {
+        #[arg(long)]
+        revision: NonZeroU64,
+        #[arg(long)]
+        request_id: String,
+        #[arg(long)]
+        reply_to: Option<String>,
+        #[arg(long)]
+        mention: Vec<String>,
+    },
+}
+
+fn read_text(input: impl Read) -> Result<String> {
+    let mut text = String::new();
+    input
+        .take(2049)
+        .read_to_string(&mut text)
+        .map_err(|_| anyhow!("cannot read UTF-8 post"))?;
+    ensure!(!text.trim().is_empty() && text.len() <= 2048, "invalid post size");
+    Ok(text)
+}
+
+fn page(response: ReadChannelResponse) -> Value {
+    let posts = response
+        .posts
+        .into_iter()
+        .map(|post| {
+            Value::Object(Map::from_iter([
+                ("revision".into(), post.revision.into()),
+                ("message_id".into(), post.message_id.into()),
+                ("sender".into(), post.sender.into()),
+                ("text".into(), post.text.into()),
+                ("reply_to".into(), post.reply_to.into()),
+                ("mentions".into(), post.mentions.into()),
+            ]))
+        })
+        .collect();
+    Value::Object(Map::from_iter([
+        ("revision".into(), response.revision.into()),
+        ("joined".into(), response.joined.into()),
+        ("archived".into(), response.archived.into()),
+        ("cursor".into(), response.cursor.into()),
+        ("posts".into(), Value::Array(posts)),
+    ]))
+}
+
+async fn execute(rpc: &ChannelRpcClient, scope: ChannelScope, operation: Operation) -> Result<Value> {
+    let project_id = ProjectId {
+        value: scope.project_id,
+    }
+    .into();
+    let team_id = TeamId {
+        value: Some(scope.team_id),
+    }
+    .into();
+    let channel_id = Some(scope.channel_id);
+    let revision = match operation {
+        Operation::Read { limit } => {
+            let response = rpc
+                .read_channel(&ReadChannelRequest {
+                    project_id,
+                    team_id,
+                    channel_id,
+                    limit: Some(limit),
+                })
+                .await?;
+            return Ok(page(response));
+        }
+        Operation::Join { revision } => {
+            rpc.join_channel(&JoinChannelRequest {
+                project_id,
+                team_id,
+                channel_id,
+                expected_revision: Some(revision.get()),
+            })
+            .await?
+            .revision
+        }
+        Operation::Leave { revision } => {
+            rpc.leave_channel(&LeaveChannelRequest {
+                project_id,
+                team_id,
+                channel_id,
+                expected_revision: Some(revision.get()),
+            })
+            .await?
+            .revision
+        }
+        Operation::MarkRead { revision, cursor } => {
+            rpc.advance_reader_cursor(&AdvanceReaderCursorRequest {
+                project_id,
+                team_id,
+                channel_id,
+                expected_revision: Some(revision.get()),
+                cursor: Some(cursor.get()),
+            })
+            .await?
+            .revision
+        }
+        Operation::Post {
+            revision,
+            request_id,
+            reply_to,
+            mention,
+        } => {
+            let text = read_text(std::io::stdin().lock())?;
+            let response = rpc
+                .post_to_channel(&PostToChannelRequest {
+                    project_id,
+                    team_id,
+                    channel_id,
+                    expected_revision: Some(revision.get()),
+                    request_id: Some(request_id),
+                    text: Some(text),
+                    reply_to,
+                    mentions: mention,
+                })
+                .await?;
+            return Ok(Value::Object(Map::from_iter([
+                ("revision".into(), response.revision.into()),
+                ("message_id".into(), response.message_id.into()),
+            ])));
+        }
+    };
+    Ok(Value::Object(Map::from_iter([("revision".into(), revision.into())])))
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let options = Options::parse();
+    let scope = ChannelScope::new(&options.tenant, options.project, options.team, options.channel)?;
+    let config = PeerRequesterConfig::new(
+        PeerAccount::TenantAccount {
+            tenant: PeerTenant::new(options.tenant)?,
+        },
+        PeerCaller::new(options.caller)?,
+        PeerConnectionId::new(options.connection)?,
+        PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
+    );
+    let client = authenticated_worker(&config).await?;
+    let rpc = ChannelRpcClient::new(client.clone(), config);
+    let result = execute(&rpc, scope, options.operation).await;
+    client.drain().await?;
+    writeln!(std::io::stdout().lock(), "{}", result?)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

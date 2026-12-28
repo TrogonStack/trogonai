@@ -8,19 +8,23 @@ Collaboration and command authorization remain injected application policies.
 The request grammar is:
 
 ```text
-shared-account fixture: {tenant}.peer.v1.{caller}.PeerService.{Method}
-tenant account:         peer.v1.{caller}.PeerService.{Method}
+shared-account fixture: {tenant}.peer.v1.{caller}.{Service}.{Method}
+tenant account:         peer.v1.{caller}.{Service}.{Method}
 ```
 
-`PeerIngress` is configured with an explicit account mode and tenant. It rejects
-other tenants, malformed principals, unknown methods, and subjects outside this
-grammar. Call it on the received NATS subject before decoding the request body.
-In a tenant account, the configured tenant is the account's identity. In a shared
-fixture, the broker's publish grant must fix both tenant and caller positions.
-Parsing a string supplied by an untrusted client does not authenticate it.
+`PeerService` and Agent `TeamChannelService` share that grammar. `PeerIngress`
+parses PeerService terminals through `parse` / `subject`, and any bound service
+through `parse_bound` / `subject_bound`. It rejects other tenants, malformed
+principals, unknown PeerService methods, and subjects outside this grammar. Call
+it on the received NATS subject before decoding the request body. In a tenant
+account, the configured tenant is the account's identity. In a shared fixture,
+the broker's publish grant must fix both tenant and caller positions. Parsing a
+string supplied by an untrusted client does not authenticate it.
 
-`PeerPermissions::for_connection` produces exact method publish grants for the
-configured caller and a subscription grant for:
+`PeerPermissions::for_connection` produces only PeerService method publish
+grants for the configured caller and a subscription grant for the following
+inbox. Grant channel access separately with
+`trogon_team_rpc::channel_publish_subjects`.
 
 ```text
 _INBOX.{tenant}.{caller}.{connection}.>
