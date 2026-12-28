@@ -25,6 +25,9 @@ pub(crate) struct FieldSpec {
 pub(crate) enum FieldKind {
     Text,
     Count,
+    /// Non-negative integer without the u32 ceiling used by peer roster page sizes.
+    Quantity,
+    TextList,
 }
 
 impl ModelToolSpec {
@@ -48,12 +51,17 @@ impl ModelToolSpec {
                 }
                 (None | Some(Value::Null), _) | (Some(Value::String(_)), FieldKind::Text) => {}
                 (Some(value), FieldKind::Count) if value.as_u64().is_some_and(|n| u32::try_from(n).is_ok()) => {}
+                (Some(value), FieldKind::Quantity) if value.as_u64().is_some() => {}
+                (Some(Value::Array(items)), FieldKind::TextList)
+                    if items.iter().all(Value::is_string) && items.len() <= 128 => {}
                 (Some(_), kind) => {
                     return Err(ArgumentIssue::WrongType {
                         field: field.name,
                         expected: match kind {
                             FieldKind::Text => "a string",
                             FieldKind::Count => "a non-negative integer",
+                            FieldKind::Quantity => "a non-negative integer",
+                            FieldKind::TextList => "an array of at most 128 strings",
                         },
                     });
                 }

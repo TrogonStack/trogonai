@@ -5,11 +5,47 @@ use serde_json::Value;
 use super::ModelToolSpec;
 use super::constants::{ACKNOWLEDGE, ROSTER, SEND, STATUS};
 use crate::model_tool_definitions::model_tool;
+use crate::team_tool_definitions::team_tool;
+use crate::team_tool_spec::constants::{
+    CHANNEL_JOIN, CHANNEL_LEAVE, CHANNEL_MARK_READ, CHANNEL_POST, CHANNEL_READ, WORK_CLAIM, WORK_COMPLETE, WORK_GET,
+    WORK_RENEW,
+};
 
 #[test]
 fn argument_specs_match_the_advertised_input_schemas() {
-    for spec in [&ROSTER, &SEND, &STATUS, &ACKNOWLEDGE] {
-        let schema = model_tool(spec.name).map(|tool| tool.input_schema);
+    for (spec, schema) in [
+        (&ROSTER, model_tool(ROSTER.name).map(|tool| tool.input_schema)),
+        (&SEND, model_tool(SEND.name).map(|tool| tool.input_schema)),
+        (&STATUS, model_tool(STATUS.name).map(|tool| tool.input_schema)),
+        (&ACKNOWLEDGE, model_tool(ACKNOWLEDGE.name).map(|tool| tool.input_schema)),
+        (
+            &CHANNEL_READ,
+            team_tool(CHANNEL_READ.name).map(|tool| tool.input_schema),
+        ),
+        (
+            &CHANNEL_JOIN,
+            team_tool(CHANNEL_JOIN.name).map(|tool| tool.input_schema),
+        ),
+        (
+            &CHANNEL_LEAVE,
+            team_tool(CHANNEL_LEAVE.name).map(|tool| tool.input_schema),
+        ),
+        (
+            &CHANNEL_MARK_READ,
+            team_tool(CHANNEL_MARK_READ.name).map(|tool| tool.input_schema),
+        ),
+        (
+            &CHANNEL_POST,
+            team_tool(CHANNEL_POST.name).map(|tool| tool.input_schema),
+        ),
+        (&WORK_GET, team_tool(WORK_GET.name).map(|tool| tool.input_schema)),
+        (&WORK_CLAIM, team_tool(WORK_CLAIM.name).map(|tool| tool.input_schema)),
+        (&WORK_RENEW, team_tool(WORK_RENEW.name).map(|tool| tool.input_schema)),
+        (
+            &WORK_COMPLETE,
+            team_tool(WORK_COMPLETE.name).map(|tool| tool.input_schema),
+        ),
+    ] {
         let schema = schema.as_deref();
         let properties: BTreeSet<&str> = schema
             .and_then(|schema| schema.get("properties"))

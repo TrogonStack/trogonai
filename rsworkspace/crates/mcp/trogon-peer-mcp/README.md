@@ -106,6 +106,19 @@ invalid identity, routing, availability and anonymous authentication settings.
 | `PEER_COLLABORATION_REF` | Authorized collaboration reference |
 | `PEER_DISPLAY_NAME` | Bounded peer display name |
 | `PEER_AVAILABILITY` | `ready`, `busy`, `blocked`, or `draining` observation |
+| `PEER_TEAM_CHANNEL` | Optional; set to `1` to advertise Team channel tools. Off by default. |
+| `PEER_TEAM_WORK` | Optional; set to `1` to advertise Team work tools. Off by default. Independent of channel. |
+| `PEER_TEAM_PROJECT_ID` | Required when either Team opt-in is enabled. Trusted Project scope; never a tool argument. |
+| `PEER_TEAM_ID` | Required when either Team opt-in is enabled. Trusted Team scope; never a tool argument. |
+
+When enabled, channel tools are `team_channel_read`, `team_channel_join`,
+`team_channel_leave`, `team_channel_mark_read` and `team_channel_post`. Work
+tools are `team_work_get`, `team_work_claim`, `team_work_renew` and
+`team_work_complete`. They reuse authenticated `ChannelRpcClient` and
+`WorkRpcClient` with the connector's requester identity. Tool arguments never
+accept caller, actor, project, team, tenant or connection overrides. Reading a
+channel does not advance the cursor. Neither surface starts a turn or performs
+administration.
 
 `NATS_URL`, `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`,
 `NATS_JWT`, `NATS_SEED`, `NATS_CA`, `NATS_CERT`, `NATS_KEY` and

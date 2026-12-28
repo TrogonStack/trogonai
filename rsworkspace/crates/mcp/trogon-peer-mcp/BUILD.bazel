@@ -31,5 +31,6 @@ workspace_crate(
             "data": [":trogon-peer-mcp_bin"],
             "rustc_env": {"CARGO_BIN_EXE_trogon-peer-mcp": "$(rootpath :trogon-peer-mcp_bin)"},
         },
+        "team_tools": {},
     },
 )

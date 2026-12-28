@@ -8,6 +8,7 @@ use rmcp::service::RoleServer;
 use rmcp::transport::IntoTransport;
 use tokio_util::sync::CancellationToken;
 use trogon_peer_nats::{PeerRequester, PeerRpcClient};
+use trogon_team_rpc::{ChannelRpcClient, WorkRpcClient};
 
 use crate::availability_observation::AvailabilityObservation;
 use crate::backend::{
@@ -19,6 +20,7 @@ use crate::peer_mcp::PeerMcp;
 use crate::rpc_peer_backend::RpcPeerBackend;
 use crate::runtime_config::RuntimeConfig;
 use crate::runtime_error::RuntimeError;
+use crate::team_host::{TeamToolHost, TeamTools};
 
 pub async fn run_stdio<F: Future<Output = ()> + Send>(config: RuntimeConfig, shutdown: F) -> Result<(), RuntimeError> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
@@ -34,21 +36,36 @@ pub async fn run_stdio<F: Future<Output = ()> + Send>(config: RuntimeConfig, shu
         PeerRequester::new(client.clone(), config.requester().clone()),
         ContentType::Protobuf,
     );
-    let adapter =
-        Arc::new(PeerMcp::new(RpcPeerBackend::new(rpc), config.connector_input()).map_err(RuntimeError::Configure)?);
-    let result = serve_connector(
-        adapter,
-        crate::stdio_transport::native_stdio().map_err(RuntimeError::Stdio)?,
-        config.availability(),
-        shutdown,
-    )
-    .await;
+    let backend = RpcPeerBackend::new(rpc);
+    let connector = config.connector_input();
+    let transport = crate::stdio_transport::native_stdio().map_err(RuntimeError::Stdio)?;
+    let availability = config.availability();
+    let result = if config.team_channel_tools() || config.team_work_tools() {
+        let scope = config
+            .team_scope()
+            .cloned()
+            .ok_or(RuntimeError::Configure(crate::PeerMcpError::UnsupportedTool))?;
+        let channel = config
+            .team_channel_tools()
+            .then(|| ChannelRpcClient::new(client.clone(), config.requester().clone()));
+        let work = config
+            .team_work_tools()
+            .then(|| WorkRpcClient::new(client.clone(), config.requester().clone()));
+        let adapter = Arc::new(
+            PeerMcp::with_team(backend, connector, TeamTools::new(scope, channel, work))
+                .map_err(RuntimeError::Configure)?,
+        );
+        serve_connector(adapter, transport, availability, shutdown).await
+    } else {
+        let adapter = Arc::new(PeerMcp::new(backend, connector).map_err(RuntimeError::Configure)?);
+        serve_connector(adapter, transport, availability, shutdown).await
+    };
     let _drained = tokio::time::timeout(Duration::from_secs(1), client.drain()).await;
     result
 }
 
-pub async fn serve_connector<B, T, E, A, F>(
-    adapter: Arc<PeerMcp<B>>,
+pub async fn serve_connector<B, Team, T, E, A, F>(
+    adapter: Arc<PeerMcp<B, Team>>,
     transport: T,
     availability: AvailabilityObservation,
     shutdown: F,
@@ -62,6 +79,7 @@ where
         + AcknowledgePeerBatch
         + HeartbeatPeer
         + DetachPeer,
+    Team: TeamToolHost,
     T: IntoTransport<RoleServer, E, A>,
     E: std::error::Error + Send + Sync + 'static,
     F: Future<Output = ()> + Send,

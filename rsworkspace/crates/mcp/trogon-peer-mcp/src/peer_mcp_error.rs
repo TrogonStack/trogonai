@@ -87,6 +87,10 @@ pub enum PeerMcpError {
     Send(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("Peer metadata is unavailable.")]
     Status(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("Team channel operation was not confirmed; retry with the same identifiers.")]
+    TeamChannel(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("Team work operation was not confirmed; retry with the same identifiers.")]
+    TeamWork(#[source] Box<dyn std::error::Error + Send + Sync>),
 }
 
 impl std::fmt::Debug for PeerMcpError {
@@ -128,6 +132,8 @@ impl PeerMcpError {
             Self::Roster(_) => PeerMcpErrorCode::Roster,
             Self::Send(_) => PeerMcpErrorCode::Send,
             Self::Status(_) => PeerMcpErrorCode::Status,
+            Self::TeamChannel(_) => PeerMcpErrorCode::TeamChannel,
+            Self::TeamWork(_) => PeerMcpErrorCode::TeamWork,
         }
     }
 }

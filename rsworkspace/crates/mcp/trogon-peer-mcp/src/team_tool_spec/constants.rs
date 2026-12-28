@@ -1,0 +1,251 @@
+use crate::model_tool_spec::{FieldKind, FieldSpec, ModelToolSpec};
+
+pub(crate) const CHANNEL_READ: ModelToolSpec = ModelToolSpec {
+    name: "team_channel_read",
+    fields: &[
+        FieldSpec {
+            name: "channel",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["channel_id", "id"],
+        },
+        FieldSpec {
+            name: "limit",
+            required: false,
+            kind: FieldKind::Count,
+            aliases: &["page_size"],
+        },
+    ],
+    example: r#"{"channel":"reviews","limit":32}"#,
+};
+
+pub(crate) const CHANNEL_JOIN: ModelToolSpec = ModelToolSpec {
+    name: "team_channel_join",
+    fields: &[
+        FieldSpec {
+            name: "channel",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["channel_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+    ],
+    example: r#"{"channel":"reviews","revision":2}"#,
+};
+
+pub(crate) const CHANNEL_LEAVE: ModelToolSpec = ModelToolSpec {
+    name: "team_channel_leave",
+    fields: &[
+        FieldSpec {
+            name: "channel",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["channel_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+    ],
+    example: r#"{"channel":"reviews","revision":3}"#,
+};
+
+pub(crate) const CHANNEL_MARK_READ: ModelToolSpec = ModelToolSpec {
+    name: "team_channel_mark_read",
+    fields: &[
+        FieldSpec {
+            name: "channel",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["channel_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "cursor",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["message_revision", "last_read"],
+        },
+    ],
+    example: r#"{"channel":"reviews","revision":5,"cursor":4}"#,
+};
+
+pub(crate) const CHANNEL_POST: ModelToolSpec = ModelToolSpec {
+    name: "team_channel_post",
+    fields: &[
+        FieldSpec {
+            name: "channel",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["channel_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "request_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["idempotency_key", "key"],
+        },
+        FieldSpec {
+            name: "text",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["content", "message", "body"],
+        },
+        FieldSpec {
+            name: "reply_to",
+            required: false,
+            kind: FieldKind::Text,
+            aliases: &["reply_to_message_id", "in_reply_to"],
+        },
+        FieldSpec {
+            name: "mentions",
+            required: false,
+            kind: FieldKind::TextList,
+            aliases: &["mention"],
+        },
+    ],
+    example: r#"{"channel":"reviews","revision":2,"request_id":"review-1","text":"Retry released"}"#,
+};
+
+pub(crate) const WORK_GET: ModelToolSpec = ModelToolSpec {
+    name: "team_work_get",
+    fields: &[FieldSpec {
+        name: "task",
+        required: true,
+        kind: FieldKind::Text,
+        aliases: &["task_id", "id"],
+    }],
+    example: r#"{"task":"verify-retry"}"#,
+};
+
+pub(crate) const WORK_CLAIM: ModelToolSpec = ModelToolSpec {
+    name: "team_work_claim",
+    fields: &[
+        FieldSpec {
+            name: "task",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["task_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "role",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["role_id"],
+        },
+        FieldSpec {
+            name: "budget",
+            required: false,
+            kind: FieldKind::Quantity,
+            aliases: &["claim_budget"],
+        },
+    ],
+    example: r#"{"task":"verify-retry","revision":2,"role":"reviewer","budget":3}"#,
+};
+
+pub(crate) const WORK_RENEW: ModelToolSpec = ModelToolSpec {
+    name: "team_work_renew",
+    fields: &[
+        FieldSpec {
+            name: "task",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["task_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "fencing_token",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["token"],
+        },
+    ],
+    example: r#"{"task":"verify-retry","revision":3,"fencing_token":1}"#,
+};
+
+pub(crate) const WORK_COMPLETE: ModelToolSpec = ModelToolSpec {
+    name: "team_work_complete",
+    fields: &[
+        FieldSpec {
+            name: "task",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["task_id", "id"],
+        },
+        FieldSpec {
+            name: "revision",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["expected_revision"],
+        },
+        FieldSpec {
+            name: "fencing_token",
+            required: true,
+            kind: FieldKind::Quantity,
+            aliases: &["token"],
+        },
+        FieldSpec {
+            name: "result_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["result"],
+        },
+        FieldSpec {
+            name: "correlation_id",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["correlation"],
+        },
+        FieldSpec {
+            name: "evidence_ref",
+            required: true,
+            kind: FieldKind::Text,
+            aliases: &["evidence"],
+        },
+    ],
+    example: r#"{"task":"verify-retry","revision":4,"fencing_token":1,"result_id":"result-1","correlation_id":"checkout-1","evidence_ref":"report-1"}"#,
+};
+
+pub(crate) const CHANNEL_TOOL_NAMES: &[&str] = &[
+    "team_channel_read",
+    "team_channel_join",
+    "team_channel_leave",
+    "team_channel_mark_read",
+    "team_channel_post",
+];
+
+pub(crate) const WORK_TOOL_NAMES: &[&str] = &[
+    "team_work_get",
+    "team_work_claim",
+    "team_work_renew",
+    "team_work_complete",
+];
