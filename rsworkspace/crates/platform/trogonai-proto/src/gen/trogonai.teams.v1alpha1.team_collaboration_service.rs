@@ -798,7 +798,7 @@ pub struct HandoffActivity {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub timestamp_ms: ::core::option::Option<i64>,
-    /// Sender-specified role requirements. The operator must still approve an offer.
+    /// Requested role terms. Work needs a signed offer or a matching standing policy.
     ///
     /// Field 8: `requested_work`
     #[serde(
@@ -810,6 +810,16 @@ pub struct HandoffActivity {
         HandoffWorkRequest,
         ::buffa::Inline<HandoffWorkRequest>,
     >,
+    /// Task ID only for verified host-issued private Work. Absent for named,
+    /// unoffered, manual or unverified.
+    ///
+    /// Field 9: `automatic_task_id`
+    #[serde(
+        rename = "automaticTaskId",
+        alias = "automatic_task_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub automatic_task_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for HandoffActivity {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -822,6 +832,7 @@ impl ::core::fmt::Debug for HandoffActivity {
             .field("revision", &self.revision)
             .field("timestamp_ms", &self.timestamp_ms)
             .field("requested_work", &self.requested_work)
+            .field("automatic_task_id", &self.automatic_task_id)
             .finish()
     }
 }
@@ -897,6 +908,16 @@ impl HandoffActivity {
         self.timestamp_ms = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::automatic_task_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_automatic_task_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.automatic_task_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(HandoffActivity);
 impl ::buffa::MessageName for HandoffActivity {
@@ -947,6 +968,9 @@ impl ::buffa::Message for HandoffActivity {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(ref v) = self.automatic_task_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -984,6 +1008,9 @@ impl ::buffa::Message for HandoffActivity {
                 buf,
             );
             self.requested_work.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.automatic_task_id {
+            ::buffa::types::put_string_field(9u32, v, buf);
         }
     }
     fn merge_field(
@@ -1084,6 +1111,18 @@ impl ::buffa::Message for HandoffActivity {
                     ctx,
                 )?;
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .automatic_task_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1099,6 +1138,7 @@ impl ::buffa::Message for HandoffActivity {
         self.revision = ::core::option::Option::None;
         self.timestamp_ms = ::core::option::Option::None;
         self.requested_work = ::buffa::MessageField::none();
+        self.automatic_task_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for HandoffActivity {

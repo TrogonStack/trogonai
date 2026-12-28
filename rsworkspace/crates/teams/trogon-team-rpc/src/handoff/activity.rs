@@ -30,6 +30,7 @@ fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<
         reply_to: message.reply_to_message_id.clone(),
         timestamp_ms: Some(accepted.timestamp_millis()),
         revision: Some(1),
+        automatic_task_id: None,
         requested_work: entry
             .private_role
             .as_option()
@@ -73,24 +74,29 @@ impl Host {
                 if recipient.binding.collaboration != sender.binding.collaboration {
                     return Err(Error::InvalidHistory);
                 }
-                entries.push(activity(sender, recipient, entry)?);
+                entries.push((activity(sender, recipient, entry)?, recipient));
             }
         }
-        entries.sort_by_key(|e| Reverse((e.timestamp_ms, e.handoff_id.clone())));
+        entries.sort_by_key(|(e, _)| Reverse((e.timestamp_ms, e.handoff_id.clone())));
         entries.truncate(ACTIVITY_LIMIT);
-        for entry in &mut entries {
+        for (entry, recipient) in &mut entries {
             let id = entry.handoff_id.as_deref().ok_or(Error::InvalidHistory)?;
             let control = self
                 .controls
                 .read(&self.project.value, team, id)
                 .await
                 .map_err(|_| Error::Unavailable)?;
+            // Enrich only the bounded signed activity page. History and
+            // intervention must remain usable during a Work store outage.
+            if selected.is_none() && entry.requested_work.is_set() {
+                entry.automatic_task_id = self.automatic_task(recipient, id).await?;
+            }
             entry.revision = Some(control.revision);
             if control.status != "active" {
                 entry.status = Some(control.status);
             }
         }
-        Ok(entries)
+        Ok(entries.into_iter().map(|(entry, _)| entry).collect())
     }
 
     pub(crate) async fn activity(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<GetActivityResponse, Error> {

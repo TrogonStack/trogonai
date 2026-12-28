@@ -114,6 +114,13 @@ async fn verify_recovery(revoke: bool) -> Result<()> {
     host.reconcile(1).await?;
     assert_eq!(quinn.send(&request).await?, receipt);
     host.reconcile(2).await?;
+    let activity = operator.activity(&setup, &host).await?;
+    let entry = activity
+        .entries
+        .iter()
+        .find(|e| e.handoff_id.as_deref() == Some(&id))
+        .ok_or_else(|| anyhow::anyhow!("missing activity"))?;
+    assert_eq!(entry.automatic_task_id.as_deref(), (!revoke).then_some(task.as_str()));
     let actors = setup.task_actors(&task).await?;
     let offers = broker.work("remy").await?.list_eligible_work(&list()).await?;
     assert!(
@@ -132,9 +139,11 @@ async fn verify_recovery(revoke: bool) -> Result<()> {
         assert_eq!(offers.offers[0].private_only, Some(true));
         assert_eq!(offers.offers[0].private_request_ready, Some(true));
     }
+    // A human using the same deterministic task ID must never appear as the service.
     let manual = OfferPrivateWorkRequest {
         offer: OfferWorkRequest {
-            correlation_id: Some(id),
+            correlation_id: Some(id.clone()),
+            task_id: if revoke { Some(task) } else { offer().task_id },
             ..offer()
         }
         .into(),
@@ -142,6 +151,10 @@ async fn verify_recovery(revoke: bool) -> Result<()> {
     };
     let expected = if revoke { StatusCode::OK } else { StatusCode::CONFLICT };
     send(&app, &operator, WORK, "OfferPrivateWork", &manual, expected).await?;
+    if revoke {
+        let activity = operator.activity(&setup, &host).await?;
+        assert!(activity.entries.iter().all(|e| e.automatic_task_id.is_none()));
+    }
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())

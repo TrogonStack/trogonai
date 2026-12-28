@@ -319,8 +319,10 @@ async fn verify_packaged_worker(automatic: bool) -> Result<()> {
     let wire = activity.encode_to_vec();
     without_private(&wire);
     assert!(!wire.windows(reply.len()).any(|part| part == reply.as_bytes()));
+    let expected_task = automatic.then(|| crate::handoff::automatic_task_id(&request_id));
     assert!(activity.entries.iter().any(|entry| {
         entry.handoff_id.as_deref() == Some(request_id.as_str())
+            && entry.automatic_task_id == expected_task
             && entry.sender_agent_id.as_deref() == Some("quinn")
             && entry.recipient_agent_id.as_deref() == Some("review-agent")
             && entry.status.as_deref() == Some("acknowledged")
@@ -331,6 +333,7 @@ async fn verify_packaged_worker(automatic: bool) -> Result<()> {
             .iter()
             .filter(|entry| {
                 !entry.requested_work.is_set()
+                    && entry.automatic_task_id.is_none()
                     && entry.reply_to.as_deref() == Some(request_id.as_str())
                     && entry.sender_agent_id.as_deref() == Some("review-agent")
                     && entry.recipient_agent_id.as_deref() == Some("quinn")

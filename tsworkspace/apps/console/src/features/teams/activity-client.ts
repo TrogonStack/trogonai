@@ -19,9 +19,12 @@ export type HandoffEntry = {
   revision: bigint;
   timestampMs: bigint;
   requestedWork?: HandoffRequestedWork;
+  /** Verified host-issued private Work task ID. Absent unless the host already offered it. */
+  automaticTaskId?: string;
 };
 
 const maxRequiredCapabilities = 16;
+const automaticTaskIdPattern = /^[0-9a-f]{32}$/;
 
 const pendingPrivateStatuses = new Set(['accepted', 'queued', 'paused', 'prepared']);
 
@@ -40,6 +43,7 @@ export function eligiblePendingPrivateRequests(entries: readonly HandoffEntry[])
   return entries.filter(
     (entry) =>
       !entry.replyTo &&
+      !entry.automaticTaskId &&
       pendingPrivateStatuses.has(entry.status) &&
       /^[A-Za-z0-9_-]{1,128}$/.test(entry.handoffId) &&
       opaqueId(entry.senderAgentId) &&
@@ -135,6 +139,13 @@ function requestedWork(value: HandoffRequestedWork | undefined, replyTo: string)
   };
 }
 
+/** Host-issued private Work only: 32 lowercase hex chars, never on replies. */
+function automaticTaskId(value: string, requested: HandoffRequestedWork | undefined): string | undefined {
+  if (!value) return undefined;
+  if (!requested || !automaticTaskIdPattern.test(value)) invalidActivity();
+  return value;
+}
+
 function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   if (
     !value.handoffId ||
@@ -147,6 +158,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
   )
     invalidActivity();
   const decoded = requestedWork(value.requestedWork, value.replyTo);
+  const taskId = automaticTaskId(value.automaticTaskId, decoded);
   return {
     handoffId: value.handoffId,
     senderAgentId: value.senderAgentId,
@@ -156,6 +168,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
     revision: value.revision,
     timestampMs: value.timestampMs,
     ...(decoded !== undefined ? { requestedWork: decoded } : {}),
+    ...(taskId !== undefined ? { automaticTaskId: taskId } : {}),
   };
 }
 

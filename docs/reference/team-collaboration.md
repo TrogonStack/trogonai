@@ -65,7 +65,7 @@ connection carries requests and replies without owning business state.
 | View | Source | Limits and recovery |
 | --- | --- | --- |
 | Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds). A private role worker waits for an eligible assignment. A general worker can wake for any permitted inbox turn | Lease expiry, detach, host that cannot read Peer history |
-| Console activity list | Peer delivery state, presence and control decisions. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
+| Console activity list | Peer delivery state, presence, control decisions and verified automatic Work IDs. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel summaries for one Project and Team, ordered by channel ID. Resume after `next_after_channel_id` with `after_channel_id` | Known channel IDs remain readable by direct request |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
@@ -167,6 +167,18 @@ capabilities in `HandoffActivity.requested_work`. The host reads those terms
 from the sender’s outbox. Named sends and replies omit them. The projection
 excludes the private message, vault reference, Session identity and grant.
 Only a separate Work offer sets the terms a worker can claim.
+
+For an offer issued under a standing policy, `GetActivity` returns
+`HandoffActivity.automatic_task_id` on the original request. The host
+checks the first private Work event for the service actor, policy revision
+and handoff correlation. The recipient Agent, revision and Peer must match.
+A manually assigned task with the same ID does not qualify. The link
+remains after completion. Replies omit it.
+
+Use the ID with `GetWork` to check the current claim and task status.
+Delivery acknowledgment and Work completion are separate decisions.
+If the host cannot verify Work history, refresh activity after recovery.
+The handoff history and control operations do not require this lookup.
 
 A signed `OfferPrivateWork` names a pending handoff through its correlation
 ID and asserts the expected recipient Agent. The host resolves the exact

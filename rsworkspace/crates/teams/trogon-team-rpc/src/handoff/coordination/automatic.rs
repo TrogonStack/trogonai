@@ -27,6 +27,35 @@ impl Host {
         Ok(self)
     }
 
+    pub(in crate::handoff) async fn automatic_task(
+        &self,
+        recipient: &Member,
+        id: &str,
+    ) -> Result<Option<String>, Error> {
+        let Some(owner) = &self.coordination else {
+            return Ok(None);
+        };
+        let task = automatic_task_id(id);
+        let stream = work::stream(
+            self.tenant.as_str(),
+            &self.project.value,
+            &recipient.binding.team,
+            &task,
+        )?;
+        let pin = owner
+            .tasks
+            .automatic_recipient(&stream, id)
+            .await
+            .map_err(work::rejected)?;
+        Ok(pin
+            .filter(|pin| {
+                pin.caller().as_str() == recipient.binding.agent
+                    && pin.peer_id() == recipient.id().as_str()
+                    && pin.agent_revision() == recipient.binding.revision
+            })
+            .map(|_| task))
+    }
+
     pub(in crate::handoff) fn automatic_offers(&self) -> bool {
         self.coordination.as_ref().is_some_and(|c| c.private_offers.is_some())
     }

@@ -24,7 +24,9 @@ function privateRequest(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
   };
 }
 
-it('keeps only opaque pending private requests that are not replies or terminal', () => {
+const automaticTaskId = 'a'.repeat(32);
+
+it('keeps only opaque pending private requests that are not replies, terminal, or host-issued', () => {
   expect(opaqueId('msg-1')).toBe(true);
   expect(opaqueId('')).toBe(false);
   expect(opaqueId(' spaced')).toBe(false);
@@ -44,6 +46,7 @@ it('keeps only opaque pending private requests that are not replies or terminal'
     privateRequest({ handoffId: 'paused-1', status: 'paused' }),
     privateRequest({ handoffId: 'prepared-1', status: 'prepared' }),
     privateRequest({ handoffId: ' invalid', status: 'accepted' }),
+    privateRequest({ handoffId: 'auto-1', automaticTaskId }),
   ]);
   expect(eligible.map((entry) => entry.handoffId)).toEqual(['msg-private-1', 'queued-1', 'paused-1', 'prepared-1']);
 });
@@ -235,4 +238,34 @@ it.each([
   await expect(readActivity(privateRequest({ requestedWork, replyTo: replyTo ?? '' }))).rejects.toMatchObject({
     code: Code.DataLoss,
   });
+});
+
+it('preserves a verified automatic task id on private activity', async () => {
+  const input = privateRequest({ automaticTaskId, requestedWork: workRequest() });
+  const activity = await readActivity(input);
+  expect(activity.entries).toEqual([input]);
+  expect(activity.entries[0]).toMatchObject({ automaticTaskId });
+});
+
+it('omits an absent automatic task id without inventing one', async () => {
+  const activity = await readActivity(privateRequest({ automaticTaskId: '' }));
+  expect(activity.entries[0]).not.toHaveProperty('automaticTaskId');
+});
+
+it.each([
+  { name: 'uppercase hex', automaticTaskId: 'A'.repeat(32) },
+  { name: 'short id', automaticTaskId: 'a'.repeat(31) },
+  { name: 'long id', automaticTaskId: 'a'.repeat(33) },
+  { name: 'non-hex', automaticTaskId: 'g'.repeat(32) },
+  { name: 'reply metadata', automaticTaskId, replyTo: 'msg-private-0' },
+])('rejects invalid automatic task id for $name', async ({ automaticTaskId: id, replyTo }) => {
+  await expect(
+    readActivity(privateRequest({ automaticTaskId: id, requestedWork: workRequest(), replyTo: replyTo ?? '' })),
+  ).rejects.toMatchObject({
+    code: Code.DataLoss,
+  });
+});
+
+it('rejects automatic work on a named handoff', async () => {
+  await expect(readActivity(privateRequest({ automaticTaskId }))).rejects.toMatchObject({ code: Code.DataLoss });
 });

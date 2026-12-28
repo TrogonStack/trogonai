@@ -100,6 +100,8 @@ export function TeamWorkPanel(props: {
   work: WorkClient;
   jobs: JobClient;
   activityEntries?: readonly HandoffEntry[];
+  inspection?: HandoffEntry;
+  onCloseInspection?: () => void;
   onUnauthenticated: () => void;
 }) {
   return <WorkPanelView key={JSON.stringify([props.project, props.teamId])} {...props} />;
@@ -112,6 +114,8 @@ function WorkPanelView({
   work,
   jobs,
   activityEntries = [],
+  inspection,
+  onCloseInspection,
   onUnauthenticated,
 }: {
   project: string;
@@ -120,6 +124,8 @@ function WorkPanelView({
   work: WorkClient;
   jobs: JobClient;
   activityEntries?: readonly HandoffEntry[];
+  inspection?: HandoffEntry;
+  onCloseInspection?: () => void;
   onUnauthenticated: () => void;
 }) {
   const queries = useQueryClient();
@@ -162,6 +168,8 @@ function WorkPanelView({
         admin={admin}
         client={work}
         activityEntries={activityEntries}
+        inspection={admin ? inspection : undefined}
+        onCloseInspection={onCloseInspection}
         onDenied={() => setDenied(true)}
         onAuthFailure={onAuthFailure}
       />
@@ -187,6 +195,8 @@ function WorkSection({
   admin,
   client,
   activityEntries,
+  inspection,
+  onCloseInspection,
   onDenied,
   onAuthFailure,
 }: {
@@ -195,12 +205,15 @@ function WorkSection({
   admin: boolean;
   client: WorkClient;
   activityEntries: readonly HandoffEntry[];
+  inspection?: HandoffEntry;
+  onCloseInspection?: () => void;
   onDenied: () => void;
   onAuthFailure: (code: Code) => boolean;
 }) {
   const queries = useQueryClient();
   const [draftTaskId, setDraftTaskId] = useState('');
-  const [taskId, setTaskId] = useState('');
+  const [manualTaskId, setTaskId] = useState('');
+  const taskId = inspection?.automaticTaskId ?? manualTaskId;
   const [reviewing, setReviewing] = useState(false);
   const [roleId, setRoleId] = useState('');
   const [correlationId, setCorrelationId] = useState('');
@@ -315,7 +328,12 @@ function WorkSection({
     if (appliedFromHandoffId) clearAppliedTerms();
   }, [staleSelection, offerPending, appliedFromHandoffId]);
 
-  const snapshot = error || reviewing || !taskId ? undefined : query.data;
+  const mismatch =
+    inspection &&
+    query.data &&
+    (query.data.privateRecipientAgentId !== inspection.recipientAgentId ||
+      (query.data.status !== 'cancelled' && query.data.correlationId !== inspection.handoffId));
+  const snapshot = error || reviewing || !taskId || mismatch ? undefined : query.data;
   const loading = active && (query.isPending || reviewing);
   const budget = parseBudget(budgetText);
   const canOffer =
@@ -327,8 +345,15 @@ function WorkSection({
     !!evidenceRef.trim() &&
     budget !== undefined;
   const busy = offer.isPending || cancel.isPending || query.isFetching || reviewing;
-  const commandError = offer.error || cancel.error || queryFailure;
-  const commandCode = commandError && !reviewing ? ConnectError.from(commandError).code : undefined;
+  const commandError = (!inspection && offer.error) || cancel.error || queryFailure;
+  const commandCode = mismatch
+    ? Code.DataLoss
+    : commandError && !reviewing
+      ? ConnectError.from(commandError).code
+      : undefined;
+  useEffect(() => {
+    setCancelTarget(undefined);
+  }, [taskId]);
   const cancelChanged = cancelTarget?.taskId !== snapshot?.taskId || cancelTarget?.revision !== snapshot?.revision;
   const canCancel = admin && !!snapshot && (snapshot.status === 'offered' || snapshot.status === 'claimed') && !busy;
 
@@ -336,7 +361,8 @@ function WorkSection({
     <Card>
       <CardHeader className="flex-wrap">
         <CardTitle className="flex items-center gap-2">
-          <BriefcaseIcon aria-hidden className="text-primary-ink size-4" /> Work offers
+          <BriefcaseIcon aria-hidden className="text-primary-ink size-4" />{' '}
+          {inspection ? 'Automatic private work' : 'Work offers'}
           {snapshot && snapshot.status !== 'missing' && (
             <Badge variant="secondary">rev {snapshot.revision.toString()}</Badge>
           )}
@@ -349,34 +375,45 @@ function WorkSection({
         ) : null}
       </CardHeader>
       <div className="grid gap-4 p-4">
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const next = draftTaskId.trim();
-            if (!next) return;
-            offer.reset();
-            cancel.reset();
-            setCancelTarget(undefined);
-            if (taskId === next) refresh();
-            else setTaskId(next);
-          }}
-        >
-          <Field
-            label="Task ID"
-            value={draftTaskId}
-            disabled={busy}
-            onChange={(value) => {
-              resetOfferDraft();
-              setDraftTaskId(value);
+        {inspection ? (
+          <div className="flex flex-wrap items-end gap-3">
+            <Label className="grid min-w-[10rem] flex-1 gap-2 text-sm">
+              Task ID
+              <Input className="font-mono" readOnly value={taskId} />
+            </Label>
+            <Button type="button" variant="outline" disabled={cancel.isPending} onClick={onCloseInspection}>
+              Back to work offers
+            </Button>
+          </div>
+        ) : (
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const next = draftTaskId.trim();
+              if (!next) return;
+              offer.reset();
+              cancel.reset();
+              setCancelTarget(undefined);
+              if (taskId === next) refresh();
+              else setTaskId(next);
             }}
-          />
-          <Button type="submit" disabled={!draftTaskId.trim() || busy}>
-            View work
-          </Button>
-        </form>
-
-        {admin && (
+          >
+            <Field
+              label="Task ID"
+              value={draftTaskId}
+              disabled={busy}
+              onChange={(value) => {
+                resetOfferDraft();
+                setDraftTaskId(value);
+              }}
+            />
+            <Button type="submit" disabled={!draftTaskId.trim() || busy}>
+              View work
+            </Button>
+          </form>
+        )}
+        {admin && !inspection && (
           <form
             className="grid gap-3 rounded-md border p-3"
             onSubmit={(event) => {
@@ -638,7 +675,7 @@ function WorkSection({
         </div>
       </div>
 
-      {cancelTarget && snapshot && (
+      {cancelTarget && snapshot && cancelTarget.taskId === taskId && (
         <Dialog
           open
           onOpenChange={(open) => {

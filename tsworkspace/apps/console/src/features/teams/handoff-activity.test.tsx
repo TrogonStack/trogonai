@@ -2,7 +2,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { teamCollaboration, teamRole } from '@trogonai/proto';
+import { teamCollaboration, teamRole, teamWork } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { ActivityClient, HandoffDecision, HandoffEntry, HandoffHistory } from './activity-client';
@@ -627,6 +627,34 @@ it('clears a loaded role grant when the selected team changes', async () => {
   expect(screen.getByRole('button', { name: 'Load current grant' })).toBeDisabled();
 });
 
+it('shows the verified automatic task only with Work access and both participants on the roster', async () => {
+  const row = {
+    ...entry({ replyTo: '', status: 'acknowledged' }),
+    requestedWork: { roleId: 'reviewer', budget: 3n, requiredCapabilities: ['verify'] },
+    automaticTaskId: '0123456789abcdef0123456789abcdef',
+  };
+  const removed = {
+    ...row,
+    handoffId: 'other-request',
+    recipientAgentId: 'removed',
+    automaticTaskId: 'f'.repeat(32),
+  };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ canControl: false, canManageWork: true, entries: [row, removed] }))
+    .mockResolvedValueOnce(activityReply({ canControl: false, canManageWork: false, entries: [row] }));
+  vi.stubGlobal('fetch', request);
+  render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(list).getByText(row.automaticTaskId)).toBeVisible();
+  expect(screen.queryByText(removed.automaticTaskId)).toBeNull();
+  expect(request).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(screen.queryByText(row.automaticTaskId)).toBeNull();
+  expect(screen.queryByText('Work offers')).toBeNull();
+});
+
 it('lets an authorized operator choose a pending private request as the work correlation id', async () => {
   vi.stubGlobal(
     'fetch',
@@ -654,6 +682,108 @@ it('lets an authorized operator choose a pending private request as the work cor
   fireEvent.change(picker, { target: { value: 'msg-private-9' } });
   expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-private-9');
   expect(screen.queryByText(/private body|sealed|ciphertext/i)).toBeNull();
+});
+
+const automaticTaskId = 'c'.repeat(32);
+
+function workReply(taskId: string) {
+  const body = toBinary(
+    teamWork.GetWorkResponseSchema,
+    create(teamWork.GetWorkResponseSchema, {
+      work: {
+        taskId,
+        revision: 3n,
+        status: 'offered',
+        offerId: 'offer-auto',
+        roleId: 'reviewer',
+        correlationId: 'msg-automatic',
+        evidenceRef: 'ev-auto',
+        offerBudget: 10n,
+        privateRecipientAgentId: 'agent:remy',
+      },
+    }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
+
+it('shows a verified automatic task id and inspects it from signed activity', async () => {
+  const item = {
+    ...entry({ handoffId: 'msg-automatic', replyTo: '', status: 'queued' }),
+    automaticTaskId,
+    requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+  };
+  const request = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+    const url = String(input);
+    if (url.endsWith('/GetActivity')) {
+      return activityReply({
+        canManageWork: true,
+        canControl: false,
+        entries: [item, entry({ handoffId: 'msg-manual', replyTo: '', status: 'accepted' })],
+      });
+    }
+    if (url.endsWith('/GetWork')) return workReply(automaticTaskId);
+    return Response.json({ code: 'unimplemented' }, { status: 501 });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activity).getByLabelText('Automatic task ID')).toHaveTextContent(automaticTaskId);
+  const picker = screen.getByRole('combobox', { name: 'Pending private request' });
+  expect(within(picker).queryByRole('option', { name: /msg-automatic/ })).toBeNull();
+  expect(within(picker).getByRole('option', { name: /msg-manual/ })).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Task ID'), { target: { value: 'draft' } });
+  fireEvent.click(within(activity).getByRole('button', { name: 'Inspect work' }));
+  expect(await screen.findByRole('textbox', { name: 'Task ID' })).toHaveValue(automaticTaskId);
+  expect(await screen.findByText('offer-auto')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Cancel work' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Offer work' })).toBeNull();
+  expect(request.mock.calls.some(([url]) => String(url).endsWith('/GetWork'))).toBe(true);
+  expect(screen.queryByText(/private body|sealed|ciphertext/i)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Back to work offers' }));
+  expect(screen.getByLabelText('Task ID')).toHaveValue('draft');
+});
+
+it('refuses a task that belongs to a different handoff', async () => {
+  const item = {
+    ...entry({ handoffId: 'other', replyTo: '' }),
+    automaticTaskId,
+    requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(activityReply({ canManageWork: true, canControl: false, entries: [item] }))
+      .mockResolvedValueOnce(workReply(automaticTaskId)),
+  );
+  render(page());
+  fireEvent.click(await screen.findByRole('button', { name: 'Inspect work' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified');
+  expect(screen.queryByRole('button', { name: 'Cancel work' })).toBeNull();
+  expect(screen.queryByText('offer-auto')).toBeNull();
+});
+
+it('hides automatic task inspection when work management access is lost', async () => {
+  const item = {
+    ...entry({ handoffId: 'msg-automatic', replyTo: '', status: 'queued' }),
+    automaticTaskId,
+    requestedWork: { roleId: 'reviewer', budget: 10n, requiredCapabilities: [] },
+  };
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ canManageWork: true, canControl: false, entries: [item] }))
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  vi.stubGlobal('fetch', request);
+  render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activity).getByLabelText('Automatic task ID')).toHaveTextContent(automaticTaskId);
+  expect(within(activity).getByRole('button', { name: 'Inspect work' })).toBeVisible();
+  expect(screen.getByText('Work offers')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByLabelText('Automatic task ID')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Inspect work' })).toBeNull();
+  expect(screen.queryByText('Work offers')).toBeNull();
 });
 
 function decision(overrides: Partial<HandoffDecision> = {}): HandoffDecision {

@@ -507,6 +507,55 @@ async fn reserved_budget_sums_live_claims_and_shapes_eligibility() -> TestResult
 }
 
 #[tokio::test]
+async fn automatic_recipient_requires_the_original_service_policy_and_correlation() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let api = WorkApi::new(WorkJetStreamStore::open(broker.jetstream().await, &config()?).await?);
+    let pin = PrivateRecipient::new(CallerId::new("kit")?, "a".repeat(64), 7)?;
+    let service = "team-private-offers";
+    let headers = |kind, actor, revision| {
+        trogon_decider_runtime::Headers::from_entries([
+            ("actor-kind", kind),
+            ("actor-id", actor),
+            ("policy-revision", revision),
+        ])
+    };
+    for (task, kind, actor, revision, verified) in [
+        ("operator", "user", service, "2", false),
+        ("other", "service", "other", "2", false),
+        ("zero", "service", service, "0", false),
+        ("invalid", "service", service, "unknown", false),
+        ("automatic", "service", service, "2", true),
+    ] {
+        let id = work("shop", "checkout", task);
+        let offer = OfferWork::new(
+            id.clone(),
+            OfferId::new(task)?,
+            RoleId::new("tester")?,
+            CorrelationId::new("request")?,
+            EvidenceRef::new(task)?,
+            vec![],
+            Budget::new(1),
+        )
+        .with_private_recipient(pin.clone());
+        api.clone()
+            .with_headers(headers(kind, actor, revision)?)
+            .offer(offer)
+            .await?;
+        // A subsequent service event cannot turn a manual offer into an automatic one.
+        api.clone()
+            .with_headers(headers("service", service, "3")?)
+            .cancel(CancelWork::offered(id.clone(), NonZeroU64::MIN, UnixMillis::new(50)))
+            .await?;
+        assert_eq!(api.automatic_recipient(&id, "other").await?, None);
+        assert_eq!(
+            api.automatic_recipient(&id, "request").await?,
+            verified.then(|| pin.clone())
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn has_offer_for_matches_original_correlation_across_lifecycle_and_bounds() -> TestResult {
     let broker = JetStreamTestServer::start_with_atomic_batches().await;
     let config = config()?;
