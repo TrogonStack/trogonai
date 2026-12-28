@@ -191,7 +191,11 @@ async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
     let service = Issuer::new().await;
     let tenant = tenant();
     let console_member = ClaimMatcher::new(WellKnownClaim::Groups, "console-member");
-    let claim_policy = ClaimPolicy::require(console_member).require_verified_email();
+    let claim_policy = ClaimPolicy::default()
+        .require(console_member)
+        .require(ClaimMatcher::new(WellKnownClaim::Amr, "pwd"))
+        .require(ClaimMatcher::new(WellKnownClaim::Amr, "otp"))
+        .require_verified_email();
     let config = direct_oidc_config_with_policy(&service.issuer, CLIENT, CONSOLE, &claim_policy).unwrap();
     let (console, _) = tokio::join!(
         ConsoleIdentity::discover_with_config(&config, CONSOLE, &tenant, claim_policy, Some(service.ca.as_bytes())),
@@ -210,6 +214,7 @@ async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
             token["email"] = json!("person@example");
             token["email_verified"] = json!(true);
             token["groups"] = json!(["other", "console-member"]);
+            token["amr"] = json!(["otp", "pwd"]);
             token
                 .as_object_mut()
                 .unwrap()
@@ -227,6 +232,8 @@ async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
         json!({"email": " "}),
         json!({"email_verified": false}),
         json!({"email_verified": "true"}),
+        json!({"amr": ["pwd"]}),
+        json!({"amr": ["otp"]}),
         json!({"groups": null, "roles": ["console-member"]}),
         json!({"groups": {"roles": ["console-member"]}}),
         json!({"groups": ["console-member-admin"]}),
@@ -242,7 +249,7 @@ async fn sign_in_can_require_a_standard_authentication_method_without_email() {
     let service = Issuer::new().await;
     let tenant = tenant();
     let otp = ClaimMatcher::new(WellKnownClaim::Amr, "otp");
-    let claim_policy = ClaimPolicy::require(otp);
+    let claim_policy = ClaimPolicy::default().require(otp);
     let config = direct_oidc_config(&service.issuer, CLIENT, CONSOLE).unwrap();
     let (console, _) = tokio::join!(
         ConsoleIdentity::discover_with_config(&config, CONSOLE, &tenant, claim_policy, Some(service.ca.as_bytes())),

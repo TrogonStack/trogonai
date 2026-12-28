@@ -3,6 +3,15 @@
   "title": "Console deployment values",
   "type": "object",
   "additionalProperties": false,
+  "definitions": {
+    "claimRule": {
+      "type": "string",
+      "pattern": "^[^=]+=.+$",
+      "not": {
+        "pattern": "[\\x00-\\x1f\\x7f-\\x9f]"
+      }
+    }
+  },
   "properties": {
     "nameOverride": {
       "type": "string",
@@ -182,12 +191,17 @@
               "type": "string",
               "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
             },
-            "requiredClaim": {
-              "type": "string",
-              "pattern": "^$|^[^=]+=.+$",
-              "not": {
-                "pattern": "[\\x00-\\x1f\\x7f-\\x9f]"
+            "requiredClaims": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/claimRule"
               }
+            },
+            "requiredClaim": {
+              "oneOf": [
+                { "const": "" },
+                { "$ref": "#/definitions/claimRule" }
+              ]
             },
             "requireVerifiedEmail": {
               "type": "boolean"
@@ -197,7 +211,6 @@
             "issuer",
             "clientId",
             "proxyAudience",
-            "requiredClaim",
             "requireVerifiedEmail"
           ]
         },

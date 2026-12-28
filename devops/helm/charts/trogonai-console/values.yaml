@@ -42,8 +42,10 @@ relay:
     # Board must accept the selected audience.
     clientId: ""
     proxyAudience: ""
-    # Optional direct sign-in checks on the verified ID token.
-    # Use NAME=VALUE (e.g. groups=console-users) for a string or an entry in a string array.
+    # Direct sign-in checks every NAME=VALUE rule against the same verified ID token.
+    # For example, [groups=console-users, amr=otp] requires both a group and a login method.
+    requiredClaims: []
+    # A legacy single rule is enforced in addition to requiredClaims.
     requiredClaim: ""
     requireVerifiedEmail: false
   nats:

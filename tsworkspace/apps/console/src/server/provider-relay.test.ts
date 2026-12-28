@@ -163,9 +163,9 @@ it('launches the relay with exactly the selected login mode and public origin', 
     writeFileSync(join(bin, 'trogon-provider-gateway'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${received}'\n`, {
       mode: 0o700,
     });
-    const launch = (options: NodeJS.ProcessEnv) => {
+    const launch = (options: NodeJS.ProcessEnv, ...args: string[]) => {
       rmSync(received, { force: true });
-      const { status } = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
+      const { status } = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh'), ...args], {
         env: {
           PATH: bin,
           OIDC_ISSUER: 'https://identity.example',
@@ -219,6 +219,10 @@ it('launches the relay with exactly the selected login mode and public origin', 
     const claim = 'https://identity.example/groups=Console users=admin';
     expect(launch({ ...hosted, OIDC_REQUIRED_CLAIM: claim, OIDC_REQUIRE_VERIFIED_EMAIL: 'true' })).toEqual(
       launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct, '--require-claim=' + claim, '--require-verified-email'),
+    );
+    const rules = ['--require-claim', 'groups=Console users', '--require-claim=amr=otp'];
+    expect(launch({ ...hosted, OIDC_REQUIRED_CLAIM: claim }, ...rules)).toEqual(
+      launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct, ...rules, '--require-claim=' + claim),
     );
     expect(launch(proxy)).toEqual(
       launched(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, 'trusted-proxy', '--proxy-audience=api'),
