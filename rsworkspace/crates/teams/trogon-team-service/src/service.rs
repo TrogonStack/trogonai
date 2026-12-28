@@ -3,7 +3,7 @@ use std::num::NonZeroU64;
 use buffa::{Inline, MessageField};
 use trogon_decider_runtime::{
     AppendFailure, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal,
-    Decider, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, read_stream_for_execution,
+    Decider, ReplayLimit,
 };
 use trogon_team::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
 use trogonai_proto::teams::{
@@ -13,6 +13,7 @@ use trogonai_proto::teams::{
 };
 
 use crate::constants::HISTORY_LIMIT;
+use crate::replay::{replay_team, team};
 use crate::{AgentDirectory, ScopedTeamStore, TeamCaller, TeamOperation, TeamPolicy, TeamServiceError as Error};
 
 pub struct TeamService<S, P, D> {
@@ -138,43 +139,8 @@ impl<S: ScopedTeamStore, P: TeamPolicy, D: AgentDirectory> TeamService<S, P, D> 
         self.policy
             .authorize(caller.principal(), stream.scope(), TeamOperation::Get)
             .await?;
-        // A command can append one more event after replaying the maximum allowed history.
-        let max = HISTORY_LIMIT.get() + 1;
-        let read = read_stream_for_execution(
-            &self.store,
-            ReadStreamRequest {
-                stream_id: &stream,
-                from: ReadFrom::Beginning,
-            },
-            Some(max + 1),
-        )
-        .await
-        .map_err(|_| Error::Unavailable)?;
-        if read.events.len() as u64 > max {
-            return Err(Error::HistoryLimit);
-        }
-        let mut state = TeamState::default();
-        let mut previous = None;
-        for event in read.events {
-            if event.stream_id() != stream.as_ref() || previous.is_some_and(|p| p >= event.stream_position) {
-                return Err(Error::InvalidHistory);
-            }
-            previous = Some(event.stream_position);
-            let decoded = event
-                .decode::<TeamEvent>()
-                .map_err(|_| Error::InvalidHistory)?
-                .into_decoded()
-                .ok_or(Error::InvalidHistory)?;
-            state = state.evolve(&decoded).map_err(|_| Error::InvalidHistory)?;
-        }
-        if previous != read.current_position {
-            return Err(Error::InvalidHistory);
-        }
-        if previous.is_none() {
-            return Err(Error::NotFound);
-        }
         Ok(GetTeamResponse {
-            team: MessageField::some(team(state, &stream)?),
+            team: MessageField::some(replay_team(&self.store, &stream).await?),
         })
     }
 }
@@ -185,18 +151,6 @@ fn revision(value: Option<u64>) -> Result<NonZeroU64, Error> {
 
 fn member(value: MessageField<AgentId, Inline<AgentId>>) -> Result<MemberId, Error> {
     MemberId::try_from(value.into_option().ok_or(Error::InvalidInput)?).map_err(|_| Error::InvalidInput)
-}
-
-fn team(state: TeamState, stream: &TeamStreamId) -> Result<Team, Error> {
-    let snapshot = state.as_ref();
-    if snapshot.scope.as_option() != Some(stream.scope()) {
-        return Err(Error::InvalidHistory);
-    }
-    Ok(Team {
-        scope: snapshot.scope.clone(),
-        revision: snapshot.revision,
-        member_ids: snapshot.member_ids.clone(),
-    })
 }
 
 trait MembershipCommand:

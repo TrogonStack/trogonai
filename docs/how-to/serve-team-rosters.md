@@ -100,7 +100,6 @@ the page and the RPC. No membership data goes in the dashboard configuration.
    access and clear the roster. If storage is unavailable, it should show
    an error without displaying a previous result.
 
-
 ## Enable private assignments
 
 Use one active Team host for a tenant account. Stop the old host before
@@ -110,11 +109,41 @@ preparation within that process. Keep the host and worker credentials separate.
 1. Provision the Checkout Team and add Quinn and Remy by their stable Agent
    IDs. Give each a dedicated ACP Session with its own prefix, a running
    agent, and provisioned command, response and client operation streams.
-1. Have the trusted Session owner publish the binding for each caller to
-   `TEAM_SESSIONS`, using the same KV protections as the hierarchy buckets.
-   Key each record by `<hex tenant>.<hex caller>`. Remove it when the Session
-   ends. Reserve writes for the Session owner. Never reassign an existing
-   caller and native Session pair to a different Agent.
+1. Reserve writes to `TEAM_SESSIONS` for the trusted Session owner. Use the
+   same KV protections as the hierarchy buckets. Keep delete markers and
+   prevent purges or eviction while any corresponding Peer history exists.
+   Issue a new caller ID for each Session.
+1. From the Session owner, open `trogon_team_nats::TeamSessionPublisher`.
+   For an active Ready attempt, call `publish` with its
+   `ManagedReadyPlanIdentity` and `TrustedTeamSessionRuntime`. The owner
+   supplies the tenant, Team, installation, native Session, broker caller
+   and collaboration reference from authenticated runtime state. The
+   admitted plan supplies the other identity fields. Retain the returned
+   revision for `revoke` when the Session ends. Retrying the same active
+   binding returns its current revision. A revoked caller cannot enroll again.
+
+   The publisher writes version 1 JSON under the lowercase hex key
+   `<hex tenant>.<hex caller>`. For Quinn the record looks like this.
+
+   ```json
+   {
+     "version": 1,
+     "tenant_id": "demo",
+     "project_id": "shop",
+     "team_id": "checkout",
+     "agent_id": "quinn",
+     "session_id": "managed-quinn",
+     "agent_revision": 1,
+     "collaboration_ref": "checkout",
+     "installation_id": "installation-quinn",
+     "native_session_id": "session-quinn",
+     "caller_id": "quinn"
+   }
+   ```
+
+   The host checks current membership, placement and Agent lifecycle
+   when reading a binding. A pinned revision does not keep an archived
+   Agent active.
 1. Grant each worker only its own Peer methods on
    `peer.v1.<caller>.PeerService.<method>` and replies under
    `_INBOX.<tenant>.<caller>.<connection>.>`. Generate the exact grants with

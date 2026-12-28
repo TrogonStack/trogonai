@@ -9,6 +9,8 @@ use trogon_team_service::TeamServiceError;
 
 use crate::profile::isolated;
 
+pub(crate) const VALUE_LIMIT: usize = 4096;
+
 /// Read the leader's current value. A direct read from a replica could still see a revoked grant.
 pub(crate) struct Authority(StrictNativeKvStore);
 
@@ -16,13 +18,17 @@ impl Authority {
     pub(crate) async fn open(js: &jetstream::Context, bucket: &str) -> Result<Self, TeamServiceError> {
         let name = NatsToken::new(bucket).map_err(|_| TeamServiceError::InvalidInput)?;
         let scope = NativeKvScope::new(name).map_err(|_| TeamServiceError::InvalidInput)?;
-        let limit = NonZeroUsize::new(4096).ok_or(TeamServiceError::InvalidInput)?;
+        let limit = NonZeroUsize::new(VALUE_LIMIT).ok_or(TeamServiceError::InvalidInput)?;
         let reader = StrictNativeKvStore::new(js.clone(), scope, limit, Duration::from_secs(5))
             .await
             .map_err(|_| TeamServiceError::Unavailable)?;
         let authority = Self(reader);
         authority.validate(&authority.0.bucket().stream.cached_info().config)?;
         Ok(authority)
+    }
+
+    pub(crate) fn bucket(&self) -> &kv::Store {
+        self.0.bucket()
     }
 
     fn validate(&self, config: &stream::Config) -> Result<(), TeamServiceError> {

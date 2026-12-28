@@ -180,7 +180,7 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
     assert_eq!(delivered.messages[0].metadata, next.message);
     let mut too_late = control(1, "cancel");
     too_late.request_id = Some("cancel-after-preparation".to_owned());
-    too_late.handoff_id = next.message.message_id;
+    too_late.handoff_id = next.message.message_id.clone();
     assert_eq!(
         app.clone()
             .oneshot(post(CONTROL, too_late.encode_to_vec())?)
