@@ -17,14 +17,16 @@ thiserror = { workspace = true }
 tokio = { workspace = true, features = ["sync", "time", "macros", "io-std", "rt-multi-thread", "signal"] }
 trogon-peer = { path = "../../peers/trogon-peer" }
 trogon-peer-context = { path = "../../peers/trogon-peer-context" }
-trogonai-proto = { path = "../../platform/trogonai-proto", features = ["peers"] }
+trogonai-proto = { path = "../../platform/trogonai-proto", features = ["peers", "teams"] }
 
 tokio-util = { workspace = true }
 
+buffa = { workspace = true }
 grpc-nats-micro = { workspace = true }
 trogon-nats = { path = "../../platform/trogon-nats" }
 trogon-peer-nats = { path = "../../peers/trogon-peer-nats" }
 trogon-std = { workspace = true, features = ["signal"] }
+trogon-team-rpc = { path = "../../teams/trogon-team-rpc" }
 uuid = { workspace = true }
 
 tracing = { workspace = true }
@@ -32,7 +34,6 @@ tracing-subscriber = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-buffa = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "io-util", "test-util", "net"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 trogon-peer-nats = { path = "../../peers/trogon-peer-nats", features = ["test-support"] }

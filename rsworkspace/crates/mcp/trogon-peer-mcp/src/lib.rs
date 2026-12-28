@@ -62,6 +62,20 @@ pub use rpc_peer_backend::RpcPeerBackend;
 pub use runtime::{run_stdio, serve_connector};
 pub use runtime_error::RuntimeError;
 
+mod team_backend;
+mod team_channel_text;
+mod team_host;
+mod team_inputs;
+mod team_opaque;
+mod team_outputs;
+mod team_scope;
+mod team_tool_definitions;
+mod team_tool_spec;
+mod team_tools;
+pub use team_backend::{TeamChannelBackend, TeamJobBackend, TeamWorkBackend};
+pub use team_host::{NoTeam, TeamToolHost, TeamTools};
+pub use team_scope::TeamProjectScope;
+
 #[cfg(unix)]
 mod native_pipe;
 mod stdio_transport;

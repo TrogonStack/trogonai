@@ -13619,6 +13619,7 @@ dependencies = [
  "trogon-peer-nats",
  "trogon-peer-service",
  "trogon-std",
+ "trogon-team-rpc",
  "trogonai-proto",
  "uuid",
 ]

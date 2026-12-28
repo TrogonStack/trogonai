@@ -34,6 +34,10 @@ fn runtime_config_requires_explicit_typed_identity_and_never_debugs_settings() -
     assert_eq!(first.requester().account().tenant().as_str(), "tenant");
     assert_eq!(first.requester().caller().as_str(), "caller");
     assert_eq!(first.requester().connection().as_str(), "issued_connection");
+    assert!(!first.team_channel_tools());
+    assert!(!first.team_work_tools());
+    assert!(!first.team_job_tools());
+    assert!(first.team_scope().is_none());
     assert_ne!(
         first.connector_input().connector_id,
         second.connector_input().connector_id
@@ -61,6 +65,60 @@ fn runtime_config_requires_explicit_typed_identity_and_never_debugs_settings() -
         env.set(name, "");
         assert!(RuntimeConfig::from_env(&env).is_err(), "empty {name} admitted");
     }
+    Ok(())
+}
+
+#[test]
+fn runtime_config_enables_team_tools_independently_with_trusted_scope() -> Result<(), Box<dyn std::error::Error>> {
+    let env = settings();
+    env.set("PEER_TEAM_CHANNEL", "1");
+    assert!(RuntimeConfig::from_env(&env).is_err(), "channel opt-in without scope");
+    env.set("PEER_TEAM_PROJECT_ID", "shop");
+    env.set("PEER_TEAM_ID", "checkout");
+    let channel_only = RuntimeConfig::from_env(&env)?;
+    assert!(channel_only.team_channel_tools());
+    assert!(!channel_only.team_work_tools());
+    assert!(!channel_only.team_job_tools());
+    let scope = channel_only.team_scope().ok_or("missing Team scope")?;
+    assert_eq!(scope.project_id(), "shop");
+    assert_eq!(scope.team_id(), "checkout");
+    assert_eq!(
+        format!("{:?}", scope),
+        "TeamProjectScope { project_bytes: 4, team_bytes: 8, .. }"
+    );
+
+    let env = settings();
+    env.set("PEER_TEAM_WORK", "1");
+    env.set("PEER_TEAM_PROJECT_ID", "shop");
+    env.set("PEER_TEAM_ID", "checkout");
+    let work_only = RuntimeConfig::from_env(&env)?;
+    assert!(!work_only.team_channel_tools());
+    assert!(work_only.team_work_tools());
+    assert!(!work_only.team_job_tools());
+
+    let env = settings();
+    env.set("PEER_TEAM_JOB", "1");
+    env.set("PEER_TEAM_PROJECT_ID", "shop");
+    env.set("PEER_TEAM_ID", "checkout");
+    let job_only = RuntimeConfig::from_env(&env)?;
+    assert!(!job_only.team_channel_tools());
+    assert!(!job_only.team_work_tools());
+    assert!(job_only.team_job_tools());
+
+    let env = settings();
+    env.set("PEER_TEAM_CHANNEL", "true");
+    assert!(RuntimeConfig::from_env(&env).is_err(), "non-1 channel opt-in");
+    let env = settings();
+    env.set("PEER_TEAM_WORK", "yes");
+    assert!(RuntimeConfig::from_env(&env).is_err(), "non-1 work opt-in");
+    let env = settings();
+    env.set("PEER_TEAM_JOB", "yes");
+    assert!(RuntimeConfig::from_env(&env).is_err(), "non-1 job opt-in");
+    let env = settings();
+    env.set("PEER_TEAM_CHANNEL", "1");
+    env.set("PEER_TEAM_PROJECT_ID", " leading");
+    env.set("PEER_TEAM_ID", "checkout");
+    assert!(RuntimeConfig::from_env(&env).is_err(), "invalid team scope");
     Ok(())
 }
 

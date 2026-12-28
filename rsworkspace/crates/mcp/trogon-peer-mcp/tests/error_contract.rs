@@ -577,6 +577,21 @@ fn typed_error_codes_have_distinct_stable_wire_names_without_serializing_sources
             PeerMcpErrorCode::Prepare,
             "prepare",
         ),
+        (
+            PeerMcpError::TeamChannel(Box::new(BackendError)),
+            PeerMcpErrorCode::TeamChannel,
+            "team_channel",
+        ),
+        (
+            PeerMcpError::TeamWork(Box::new(BackendError)),
+            PeerMcpErrorCode::TeamWork,
+            "team_work",
+        ),
+        (
+            PeerMcpError::TeamJob(Box::new(BackendError)),
+            PeerMcpErrorCode::TeamJob,
+            "team_job",
+        ),
     ];
     let mut names = std::collections::BTreeSet::new();
     for (error, code, name) in errors {

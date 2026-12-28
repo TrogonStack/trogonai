@@ -106,6 +106,22 @@ invalid identity, routing, availability and anonymous authentication settings.
 | `PEER_COLLABORATION_REF` | Authorized collaboration reference |
 | `PEER_DISPLAY_NAME` | Bounded peer display name |
 | `PEER_AVAILABILITY` | `ready`, `busy`, `blocked`, or `draining` observation |
+| `PEER_TEAM_CHANNEL` | Optional; set to `1` to advertise Team channel tools. Off by default. |
+| `PEER_TEAM_WORK` | Optional; set to `1` to advertise Team work tools. Off by default. Independent of channel. |
+| `PEER_TEAM_JOB` | Optional; set to `1` to advertise Team job tools. Off by default. Independent of channel and work. |
+| `PEER_TEAM_PROJECT_ID` | Required when any Team opt-in is enabled. Trusted Project scope; never a tool argument. |
+| `PEER_TEAM_ID` | Required when any Team opt-in is enabled. Trusted Team scope; never a tool argument. |
+
+When enabled, channel tools are `team_channel_list`, `team_channel_read`,
+`team_channel_join`, `team_channel_leave`, `team_channel_mark_read` and
+`team_channel_post`. Work tools are `team_work_list`, `team_work_get`,
+`team_work_claim`, `team_work_renew` and `team_work_complete`. Job tools are
+`team_job_get`, `team_job_submit_step_result` and `team_job_submit_review`.
+They reuse authenticated `ChannelRpcClient`, `WorkRpcClient` and `JobRpcClient` with the connector's
+requester identity. Tool arguments never accept caller, actor, project, team,
+tenant or connection overrides. Channel and work lists take no arguments and
+return summaries without message content. Reading a channel does not advance
+the cursor. These tools cannot start a turn or perform administration.
 
 `NATS_URL`, `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`,
 `NATS_JWT`, `NATS_SEED`, `NATS_CA`, `NATS_CERT`, `NATS_KEY` and

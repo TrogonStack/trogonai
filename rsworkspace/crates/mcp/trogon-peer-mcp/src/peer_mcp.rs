@@ -33,6 +33,7 @@ use crate::prompt_hook_event::PromptHookEvent;
 use crate::prompt_hook_input::PromptHookInput;
 use crate::prompt_hook_output::PromptHookOutput;
 use crate::prompt_tool::prompt_tool;
+use crate::team_host::{NoTeam, TeamToolHost, TeamTools};
 use crate::{
     AcknowledgePeerBatch, ConnectorConfigInput, EnrollPeer, PeerMcpError, PreparePeerBatch, ReadPeerMessageStatus,
     ReadPeerRoster, SendPeerMessage,
@@ -41,8 +42,9 @@ use crate::{
 #[cfg(test)]
 mod tests;
 
-pub struct PeerMcp<B> {
+pub struct PeerMcp<B, Team = NoTeam> {
     backend: B,
+    team: Team,
     config: ConnectorConfig,
     binding: OnceCell<Mutex<NativeBinding>>,
     operation: Mutex<()>,
@@ -53,13 +55,13 @@ pub struct PeerMcp<B> {
     pending_batch: Mutex<Option<BatchId>>,
 }
 
-impl<B> fmt::Debug for PeerMcp<B> {
+impl<B, Team> fmt::Debug for PeerMcp<B, Team> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.debug_struct("PeerMcp").finish_non_exhaustive()
     }
 }
 
-impl<B> PeerMcp<B>
+impl<B> PeerMcp<B, NoTeam>
 where
     B: EnrollPeer
         + PreparePeerBatch
@@ -71,9 +73,44 @@ where
         + DetachPeer,
 {
     pub fn new(backend: B, config: ConnectorConfigInput) -> Result<Self, PeerMcpError> {
+        Self::build(backend, NoTeam, config)
+    }
+}
+
+impl<B, C, W, J> PeerMcp<B, TeamTools<C, W, J>>
+where
+    B: EnrollPeer
+        + PreparePeerBatch
+        + ReadPeerRoster
+        + SendPeerMessage
+        + ReadPeerMessageStatus
+        + AcknowledgePeerBatch
+        + HeartbeatPeer
+        + DetachPeer,
+    TeamTools<C, W, J>: TeamToolHost,
+{
+    pub fn with_team(backend: B, config: ConnectorConfigInput, team: TeamTools<C, W, J>) -> Result<Self, PeerMcpError> {
+        Self::build(backend, team, config)
+    }
+}
+
+impl<B, Team> PeerMcp<B, Team>
+where
+    B: EnrollPeer
+        + PreparePeerBatch
+        + ReadPeerRoster
+        + SendPeerMessage
+        + ReadPeerMessageStatus
+        + AcknowledgePeerBatch
+        + HeartbeatPeer
+        + DetachPeer,
+    Team: TeamToolHost,
+{
+    fn build(backend: B, team: Team, config: ConnectorConfigInput) -> Result<Self, PeerMcpError> {
         let config = ConnectorConfig::try_from(config).map_err(PeerMcpError::InvalidConfig)?;
         Ok(Self {
             backend,
+            team,
             config,
             binding: OnceCell::new(),
             operation: Mutex::new(()),
@@ -195,7 +232,8 @@ where
     }
 
     pub async fn invoke(&self, request: CallToolRequestParams) -> Result<CallToolResult, PeerMcpError> {
-        let operation = match request.name.as_ref() {
+        let tool_name = request.name.clone();
+        let operation = match tool_name.as_ref() {
             "peer_prompt_hook" => {
                 let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
                 return tokio::select! {
@@ -215,6 +253,7 @@ where
             "peer_send" => ModelOperation::Send,
             "peer_status" => ModelOperation::Status,
             "peer_acknowledge_batch" => ModelOperation::Acknowledge,
+            name if self.team.get_tool(name).is_some() => ModelOperation::Team,
             _ => return Err(PeerMcpError::UnsupportedTool),
         };
         if self.stopped.is_cancelled() {
@@ -231,6 +270,7 @@ where
             .attachment()
             .ok_or(PeerMcpError::EnrollmentUncertain)?;
         match operation {
+            ModelOperation::Team => self.team.invoke(tool_name.as_ref(), request).await,
             ModelOperation::Roster => model_tools::roster(&self.backend, request, &attachment, &self.directory).await,
             ModelOperation::Send => {
                 model_tools::send(&self.backend, request, &attachment, &self.config, &self.directory).await
@@ -365,7 +405,7 @@ where
     }
 }
 
-impl<B: ReadPeerRoster> PeerMcp<B> {
+impl<B: ReadPeerRoster, Team> PeerMcp<B, Team> {
     /// Connector-written lines ahead of the batch: who sent it, how to answer, and what to acknowledge.
     async fn reply_guide(
         &self,
@@ -415,7 +455,7 @@ fn contract_error() -> PeerMcpError {
     PeerMcpError::InvalidBatch(PeerContextError::ContractViolation)
 }
 
-impl<B> ServerHandler for PeerMcp<B>
+impl<B, Team> ServerHandler for PeerMcp<B, Team>
 where
     B: EnrollPeer
         + PreparePeerBatch
@@ -425,6 +465,7 @@ where
         + AcknowledgePeerBatch
         + HeartbeatPeer
         + DetachPeer,
+    Team: TeamToolHost,
 {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
@@ -436,7 +477,7 @@ where
         } else if name == "peer_detach_hook" {
             Some(detach_tool())
         } else {
-            model_tool(name)
+            model_tool(name).or_else(|| self.team.get_tool(name))
         }
     }
 
@@ -451,6 +492,7 @@ where
                 .into_iter()
                 .filter_map(model_tool),
         );
+        tools.extend(self.team.tools());
         Ok(ListToolsResult::with_all_items(tools))
     }
 

@@ -14,4 +14,8 @@ pub enum RuntimeConfigError {
     Availability,
     #[error("peer connector requires NATS credentials")]
     Anonymous,
+    #[error("peer Team tool opt-in is invalid: {0}")]
+    OptIn(&'static str),
+    #[error("peer Team scope setting is invalid")]
+    TeamScope,
 }

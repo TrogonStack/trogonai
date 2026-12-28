@@ -13,12 +13,17 @@ use crate::availability_observation::AvailabilityObservation;
 use crate::connector_config::ConnectorConfig;
 use crate::connector_config_input::ConnectorConfigInput;
 use crate::runtime_config_error::RuntimeConfigError;
+use crate::team_scope::TeamProjectScope;
 
 pub struct RuntimeConfig {
     requester: PeerRequesterConfig,
     connector: ConnectorConfig,
     nats: NatsConfig,
     availability: AvailabilityObservation,
+    team_channel_tools: bool,
+    team_work_tools: bool,
+    team_job_tools: bool,
+    team_scope: Option<TeamProjectScope>,
 }
 
 impl fmt::Debug for RuntimeConfig {
@@ -56,11 +61,26 @@ impl RuntimeConfig {
             return Err(RuntimeConfigError::Anonymous);
         }
         let timeout = PeerRequestTimeout::new(Duration::from_secs(2)).map_err(RuntimeConfigError::Timeout)?;
+        let team_channel_tools = opt_in(env, "PEER_TEAM_CHANNEL")?;
+        let team_work_tools = opt_in(env, "PEER_TEAM_WORK")?;
+        let team_job_tools = opt_in(env, "PEER_TEAM_JOB")?;
+        let team_scope = if team_channel_tools || team_work_tools || team_job_tools {
+            Some(
+                TeamProjectScope::new(required(env, "PEER_TEAM_PROJECT_ID")?, required(env, "PEER_TEAM_ID")?)
+                    .map_err(|_| RuntimeConfigError::TeamScope)?,
+            )
+        } else {
+            None
+        };
         Ok(Self {
             requester: PeerRequesterConfig::new(account, caller, connection, timeout),
             connector,
             nats,
             availability,
+            team_channel_tools,
+            team_work_tools,
+            team_job_tools,
+            team_scope,
         })
     }
 
@@ -72,6 +92,18 @@ impl RuntimeConfig {
     }
     pub fn availability(&self) -> AvailabilityObservation {
         self.availability
+    }
+    pub fn team_channel_tools(&self) -> bool {
+        self.team_channel_tools
+    }
+    pub fn team_work_tools(&self) -> bool {
+        self.team_work_tools
+    }
+    pub fn team_job_tools(&self) -> bool {
+        self.team_job_tools
+    }
+    pub fn team_scope(&self) -> Option<&TeamProjectScope> {
+        self.team_scope.as_ref()
     }
     pub fn connector_input(&self) -> ConnectorConfigInput {
         ConnectorConfigInput {
@@ -88,4 +120,13 @@ fn required<E: ReadEnv>(env: &E, setting: &'static str) -> Result<String, Runtim
         .ok()
         .filter(|value| !value.is_empty())
         .ok_or(RuntimeConfigError::Missing(setting))
+}
+
+fn opt_in<E: ReadEnv>(env: &E, setting: &'static str) -> Result<bool, RuntimeConfigError> {
+    match env.var(setting) {
+        Err(_) => Ok(false),
+        Ok(value) if value.is_empty() => Ok(false),
+        Ok(value) if value == "1" => Ok(true),
+        Ok(_) => Err(RuntimeConfigError::OptIn(setting)),
+    }
 }
