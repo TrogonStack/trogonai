@@ -11,6 +11,7 @@ workspace = true
 
 [features]
 test-support = []
+team-sessions = ["dep:trogon-team-nats"]
 
 [dependencies]
 async-nats = { workspace = true }
@@ -50,6 +51,7 @@ trogon-secrets-client = { workspace = true }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 trogon-session-store = { path = "../../session/trogon-session-store" }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
+trogon-team-nats = { path = "../../teams/trogon-team-nats", optional = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-host = { workspace = true }
@@ -63,6 +65,8 @@ webpki-roots = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
+trogon-team-service = { path = "../../teams/trogon-team-service" }
 trogon-decider-runtime = { workspace = true, features = ["test-support"] }
 nkeys = { workspace = true }
 rand_core = { workspace = true }

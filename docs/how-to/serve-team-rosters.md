@@ -116,10 +116,10 @@ Use one active Team host for a tenant account. Stop the old host before
 starting a replacement. The host serializes operator decisions with batch
 preparation within that process. Keep the host and worker credentials separate.
 
-The packaged Team host reads Session bindings. It does not provision
-them. The following steps require a Session owner that can verify both
-the active Ready attempt and the runtime assignment. The repository
-does not yet ship a service that connects these two sources.
+The packaged Team host reads Session bindings. Provision them in your
+Session owner with the `team-sessions` feature of `trogon-model-access`.
+Your deployment still supplies the authenticated runtime inventory,
+launch authority and dedicated ACP Sessions.
 
 1. Provision the Checkout Team and add Quinn and Remy by their stable Agent
    IDs. Give each a dedicated ACP Session with its own prefix, a running
@@ -130,24 +130,48 @@ does not yet ship a service that connects these two sources.
    Issue a new caller ID for each Session. The grant and claim belong to
    the Agent. A broker caller ID identifies its Session and can differ
    from that Agent ID.
-1. From the Session owner, open `trogon_team_nats::TeamSessionPublisher`.
-   For an active Ready attempt, call `publish` with its
-   `ManagedReadyPlanIdentity` and `TrustedTeamSessionRuntime`. The owner
-   supplies the tenant, Team, installation, native Session, broker caller
-   and collaboration reference from authenticated runtime state. The
-   admitted plan supplies the other identity fields. Retain the returned
-   revision for `revoke` when the Session ends. Retrying the same active
-   binding returns its current revision. A revoked caller cannot enroll again.
+1. Provision `TEAM_SESSION_ASSIGNMENTS` with the same KV protections.
+   Only the trusted runtime can write assignments. Give the Session
+   owner and Team host read access. Keep both buckets private from
+   workers. Upgrade the Team host before publishing version 2 bindings.
+1. In the runtime, verify the active attempt with `SessionRoutes::verify_ready`.
+   Open `trogon_team_nats::TeamSessionAssignmentPublisher` and call
+   `create` with the verified plan identity, broker account from the
+   launch, a `ReadyAttemptPin` from the attempt ID and start digest,
+   and a `TrustedTeamSessionRuntime`. Set a short absolute expiry in
+   Unix milliseconds within the deployment's authorization window.
 
-   Verify the Ready attempt again before a retry. A previously admitted
-   plan cannot establish that the launch is still active. Resolve the
-   logical tenant from the authenticated account mapping. Never use a
-   broker account key as the logical tenant ID or copy enrollment flags
-   into the runtime assignment. If either source is unavailable, leave
-   the Session unpublished.
+   Resolve the logical tenant, Team, installation, native ACP Session,
+   caller and collaboration reference from authenticated runtime state.
+   Never use a broker account key as the logical tenant ID or copy
+   worker enrollment flags into the assignment. Keep the returned
+   inventory revision for revocation. Retrying identical inputs returns
+   that revision. A replacement needs a new attempt and caller.
+1. Run one owner per attempt. Call `SessionRoutes::bind_team_session`
+   with the Session runtime, approved primary access and the owner's
+   JetStream context. It verifies Ready again and publishes a version 2
+   binding pinned to the assignment revision and Agent configuration.
+   If either source is unavailable, leave the worker stopped.
 
-   The publisher writes version 1 JSON under the lowercase hex key
-   `<hex tenant>.<hex caller>`. For Quinn the record looks like this.
+   Keep the returned `TeamBinding` alive. Await `stop()` when the Session
+   ends to confirm removal of that exact binding. Launch or primary
+   approval withdrawal and assignment expiry also trigger removal.
+   The owner rechecks Ready
+   and the binding every five seconds. Dropping the handle requests
+   cleanup without waiting for confirmation.
+
+   To stop access independently, revoke the assignment at its original
+   revision with the original plan, broker account, attempt and runtime.
+   The Team host checks the assignment during each authorization,
+   including after reading membership. An expired, changed or missing
+   assignment blocks access even if the owner crashed. A crash alone
+   does not revoke access before expiry.
+
+   Existing version 1 bindings remain readable without the inventory.
+   They require explicit revocation by the original publisher and have
+   no assignment expiry. For migration, revoke the old binding and issue
+   a fresh caller. A version 1 record for Quinn under the lowercase hex
+   key `<hex tenant>.<hex caller>` looks like this.
 
    ```json
    {

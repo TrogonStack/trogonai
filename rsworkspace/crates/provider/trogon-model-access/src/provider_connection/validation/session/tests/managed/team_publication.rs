@@ -6,7 +6,7 @@ use trogon_team_nats::{TeamSessionPublisher, TrustedTeamSessionRuntime};
 
 use super::{ManagedSession, Routes, SessionRouteError};
 
-fn fixture_runtime() -> TrustedTeamSessionRuntime {
+pub(super) fn fixture_runtime() -> TrustedTeamSessionRuntime {
     TrustedTeamSessionRuntime {
         tenant_id: "demo".into(),
         team_id: "checkout".into(),

@@ -22,6 +22,10 @@ impl VerifiedTeamSessionPlan for FixturePlan {
         self.session_id
     }
 
+    fn namespace(&self) -> &str {
+        "demo"
+    }
+
     fn project_id(&self) -> &str {
         self.project_id
     }
@@ -32,6 +36,14 @@ impl VerifiedTeamSessionPlan for FixturePlan {
 
     fn agent_revision(&self) -> u64 {
         self.agent_revision
+    }
+
+    fn plan_digest(&self) -> &[u8; 32] {
+        &[0x11; 32]
+    }
+
+    fn configuration_digest(&self) -> &[u8; 32] {
+        &[0x22; 32]
     }
 }
 

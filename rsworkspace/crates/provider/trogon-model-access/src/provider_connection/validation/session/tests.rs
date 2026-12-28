@@ -47,6 +47,56 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
 }
 
 #[tokio::test]
+async fn ready_assignment_resolves_membership_until_launch_withdrawal() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::AssignedBinding(managed::EndBinding::Launch),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_assignment_ends_on_primary_approval_loss() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::AssignedBinding(managed::EndBinding::Approval),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_assignment_checks_live_inventory_before_owner_cleanup() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::AssignedBinding(managed::EndBinding::Assignment),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_assignment_expires_while_authority_remains_live() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::AssignedBinding(managed::EndBinding::Expiry),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_assignment_stops_at_the_published_revision() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::AssignedBinding(managed::EndBinding::Stop),
+    ))
+    .await;
+}
+
+#[tokio::test]
 async fn verified_ready_identity_publishes_and_revokes_a_team_session_binding() {
     Box::pin(run_managed_session(None, Endpoint::OpenAi, Check::TeamPublication)).await;
 }
@@ -271,6 +321,7 @@ async fn managed_session_delivers_through_bound_guest() {
 
 /// What happens in an activated Session before its connection is revoked for good.
 enum Check {
+    AssignedBinding(managed::EndBinding),
     TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
@@ -479,6 +530,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             .unwrap();
     });
     match check {
+        Check::AssignedBinding(end) => {
+            session.check_assigned_binding(&routes, model, end).await;
+            revoke.await;
+        }
         Check::TeamPublication => {
             session.check_team_publication(&routes).await;
             revoke.await;

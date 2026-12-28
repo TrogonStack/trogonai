@@ -38,6 +38,7 @@ pub use pending_role::{
 };
 pub use policy::{ProjectTeamPolicy, TeamHierarchy};
 pub use private_offer_policies::{PrivateOfferPolicies, PrivateOfferPolicy, PrivateOfferScope};
+pub use publisher::{AssignedSessionBinding, ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount};
 pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 pub use role_authority::{
     ManagedRoleAccess, ReduceRoleGrant, RevokeRoleGrant, RoleAssignment, RoleGrantView, TeamRoleGrantApi,
