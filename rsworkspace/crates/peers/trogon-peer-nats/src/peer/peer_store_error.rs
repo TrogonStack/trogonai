@@ -1,5 +1,7 @@
 use trogon_decider_nats::{EnsureBucketError, EnsureStreamError, ProtectedHistoryError};
 
+use super::{PeerSnapshotConfigMismatchError, PeerStreamConfigMismatchError};
+
 #[derive(Debug, thiserror::Error)]
 pub enum PeerStoreError {
     #[error("peer store tenant identity is invalid")]
@@ -8,6 +10,10 @@ pub enum PeerStoreError {
     Stream(#[from] EnsureStreamError),
     #[error("peer snapshot bucket provisioning failed: {0}")]
     Bucket(#[from] EnsureBucketError),
+    #[error("peer event stream has unsafe existing configuration: {0}")]
+    UnsafeConfig(#[from] PeerStreamConfigMismatchError),
+    #[error("peer snapshot bucket has unsafe existing configuration: {0}")]
+    UnsafeSnapshotConfig(#[from] PeerSnapshotConfigMismatchError),
     #[error("unsafe peer history configuration: {0}")]
     History(#[from] ProtectedHistoryError),
     #[error("peer event stream settings do not match the tenant and capacity")]

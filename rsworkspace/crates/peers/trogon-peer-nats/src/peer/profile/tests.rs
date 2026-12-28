@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use std::time::Duration;
 
 use async_nats::jetstream::stream;

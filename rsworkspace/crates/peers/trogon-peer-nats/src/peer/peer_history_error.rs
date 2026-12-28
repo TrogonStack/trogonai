@@ -16,6 +16,8 @@ pub enum PeerHistoryError {
     UnknownEvent,
     #[error("peer history does not reach its announced high watermark")]
     Incomplete,
+    #[error("peer history does not belong to this tenant and peer")]
+    Scope,
     #[error("peer history replay failed")]
     Evolve(#[source] EvolveError),
 }

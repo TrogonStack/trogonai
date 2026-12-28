@@ -27,6 +27,7 @@ fn status(target: &Member, id: &str) -> &'static str {
                 }
             }
             Some(PreparationOutcome::PREPARATION_OUTCOME_EXPIRED) => "expired",
+            Some(PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => "cancelled",
             _ => "unavailable",
         };
     }

@@ -23,7 +23,7 @@ where
         + Sync,
     C: PeerClock,
 {
-    /// Settles a trusted managed-human cancellation for one sender obligation.
+    /// Settles a pending delivery after an authorized operator cancels it.
     ///
     /// The parent host must verify durable cancellation and scope before invoking this.
     /// Cancellation never opens message content and does not require a live recipient.
@@ -38,20 +38,18 @@ where
         if history.enrollment.caller_id.as_deref() != Some(owner.caller().as_str()) {
             return Err(PeerApplicationError::Scope);
         }
-        if let Some(entry) = history
+        let cancelled = Some(proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED);
+        if let Some(settlement) = history
             .outbox
             .iter()
             .find(|entry| entry.message.message_id.as_deref() == Some(id.as_str()))
+            .and_then(|entry| entry.settlement.as_option())
         {
-            if let Some(settlement) = entry.settlement.as_option() {
-                return match settlement.outcome.and_then(|outcome| outcome.as_known()) {
-                    Some(proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => Ok(()),
-                    Some(proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => {
-                        Err(PeerApplicationError::Scope)
-                    }
-                    _ => Err(PeerApplicationError::Scope),
-                };
-            }
+            return if settlement.outcome.and_then(|value| value.as_known()) == cancelled {
+                Ok(())
+            } else {
+                Err(PeerApplicationError::Scope)
+            };
         }
         let evidence = AcceptedMessage::from_sender_history(&history, id)?;
         let recipient = evidence.recipient().clone();
@@ -60,42 +58,23 @@ where
         if target.collaboration() != history.collaboration() {
             return Err(PeerApplicationError::Scope);
         }
-        if let Some(receipt) = target
+        if !target
             .dispositions
             .iter()
-            .find(|receipt| receipt.message_id.as_deref() == Some(id.as_str()))
+            .any(|receipt| receipt.message_id.as_deref() == Some(id.as_str()))
         {
-            match receipt.outcome.and_then(|outcome| outcome.as_known()) {
-                Some(proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => {}
-                Some(proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => {
-                    return Err(PeerApplicationError::Scope);
-                }
-                _ => return Err(PeerApplicationError::Scope),
-            }
-        } else {
-            let observed_at = self.clock.now();
-            match self
-                .execute_message(
-                    owner,
-                    &DisposeMessage::new(evidence, TerminalDisposition::Cancelled, observed_at),
-                )
-                .await
-            {
-                Ok(_) => {}
-                Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyDisposed(receipt)))) => {
-                    match receipt.outcome.and_then(|outcome| outcome.as_known()) {
-                        Some(proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED) => {}
-                        Some(proto::PreparationOutcome::PREPARATION_OUTCOME_BATCH_PREPARED) => {
-                            return Err(PeerApplicationError::Scope);
-                        }
-                        _ => return Err(PeerApplicationError::Scope),
-                    }
-                }
+            let command = DisposeMessage::new(evidence, TerminalDisposition::Cancelled, self.clock.now());
+            match self.execute_message(owner, &command).await {
+                Ok(_) | Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyDisposed(_)))) => {}
                 Err(error) => return Err(error),
             }
         }
+        // Preparation may have won the race. Settle only an authoritative cancellation.
         let winner = self.load(owner, &recipient).await?;
         let receipt = AuthoritativeReceipt::from_recipient_history(&winner, id)?;
+        if receipt.receipt().outcome.and_then(|value| value.as_known()) != cancelled {
+            return Err(PeerApplicationError::Scope);
+        }
         match self
             .execute_message(owner, &SettleMessage::new(sender.clone(), receipt))
             .await

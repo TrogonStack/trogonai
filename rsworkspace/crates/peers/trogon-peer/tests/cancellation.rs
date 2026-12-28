@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)]
 mod support;
 use support::*;
-use trogon_decider::WritePrecondition;
+use trogon_decider::{Decider, WritePrecondition};
 use trogon_peer::*;
 use trogonai_proto::peers::v1alpha1 as proto;
 
@@ -16,10 +16,7 @@ fn cancelled_disposal_works_before_expiry_and_is_idempotent() {
         Some(proto::PreparationOutcome::PREPARATION_OUTCOME_CANCELLED)
     );
     assert!(disposed.dispositions[0].batch_id.is_none());
-    assert!(matches!(
-        error(disposed, &command),
-        MessageError::AlreadyDisposed(_)
-    ));
+    assert!(matches!(error(disposed, &command), MessageError::AlreadyDisposed(_)));
 }
 
 #[test]

@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use crate::{
     PeerAccess, PeerCatalog, PeerOperation, WorkLimit,
     managed_policy::{ManagedPeerPolicy, ManagedPeerPolicyError},
@@ -172,7 +173,7 @@ fn enroll_and_attach_require_exact_identity_and_collaboration() {
 fn heartbeat_and_detach_bind_current_peer_only() {
     let alice = identity("alice", "session-a");
     let bob = identity("bob", "session-b");
-    let permit = policy(alice.clone(), &[bob.clone()]);
+    let permit = policy(alice.clone(), std::slice::from_ref(&bob));
     let principal = principal_for(&alice);
     let observation = PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None).unwrap();
     let heartbeat = Heartbeat::new(alice.owner().clone(), attachment(&alice), observation, time());
@@ -195,7 +196,7 @@ fn send_allows_visible_destination_and_denies_others() {
     let alice = identity("alice", "session-a");
     let bob = identity("bob", "session-b");
     let carol = identity("carol", "session-c");
-    let permit = policy(alice.clone(), &[bob.clone()]);
+    let permit = policy(alice.clone(), std::slice::from_ref(&bob));
     let principal = principal_for(&alice);
     let allowed = SendMessage::new(
         alice.owner().clone(),
@@ -229,7 +230,7 @@ fn peer_access_reads_visible_peers_and_owns_current_operations() {
     let alice = identity("alice", "session-a");
     let bob = identity("bob", "session-b");
     let carol = identity("carol", "session-c");
-    let permit = policy(alice.clone(), &[bob.clone()]);
+    let permit = policy(alice.clone(), std::slice::from_ref(&bob));
     let principal = principal_for(&alice);
 
     assert!(
@@ -271,7 +272,7 @@ fn intake_and_dispose_authorize_sender_acting_for_visible_recipient() {
     let alice = identity("alice", "session-a");
     let bob = identity("bob", "session-b");
     let carol = identity("carol", "session-c");
-    let permit = policy(alice.clone(), &[bob.clone()]);
+    let permit = policy(alice.clone(), std::slice::from_ref(&bob));
     let principal = principal_for(&alice);
     let evidence = accepted(&alice, &bob);
     assert!(CommandAuthorizer::authorize(&permit, &principal, &IntakeMessage::new(evidence.clone(), time())).is_ok());
@@ -298,7 +299,7 @@ fn intake_and_dispose_authorize_sender_acting_for_visible_recipient() {
 fn prepare_acknowledge_and_settle_bind_current_peer() {
     let alice = identity("alice", "session-a");
     let bob = identity("bob", "session-b");
-    let permit = policy(alice.clone(), &[bob.clone()]);
+    let permit = policy(alice.clone(), std::slice::from_ref(&bob));
     let principal = principal_for(&alice);
     let prepare = PrepareBatch::new(
         alice.owner().clone(),

@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 use trogon_peer::{MessageId, PeerId, TrustedPeerOwner};
-use trogon_peer_service::PeerApplicationError;
+use trogon_peer_service::{PeerApplicationError, PeerPortError, WorkLimit};
 use trogonai_proto::peers::v1alpha1 as proto;
 mod support;
 use support::*;
@@ -62,10 +62,7 @@ async fn cancel_pending_is_idempotent_and_leaves_later_messages_preparable() -> 
     let prepared = f.app().prepare_batch(&f.bob, f.prepare()).await?;
     assert_eq!(prepared.messages.len(), 1);
     assert_eq!(prepared.messages[0].metadata.message_id, kept.message.message_id);
-    assert_eq!(
-        prepared.messages[0].text.as_deref(),
-        Some("deliver me")
-    );
+    assert_eq!(prepared.messages[0].text.as_deref(), Some("deliver me"));
     Ok(())
 }
 
@@ -94,12 +91,7 @@ async fn cancel_pending_rejects_prepared_or_settled_success_and_crossed_scope() 
     settled.app().prepare_batch(&settled.bob, settled.prepare()).await?;
     settled
         .app()
-        .reconcile(
-            &settled.alice,
-            &sender,
-            std::slice::from_ref(&id),
-            WorkLimit::new(1)?,
-        )
+        .reconcile(&settled.alice, &sender, std::slice::from_ref(&id), WorkLimit::new(1)?)
         .await?;
     assert_eq!(
         settled.history(&sender).await?.outbox[0]

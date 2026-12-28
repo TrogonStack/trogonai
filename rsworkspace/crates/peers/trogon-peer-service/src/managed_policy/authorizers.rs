@@ -57,6 +57,7 @@ impl CommandAuthorizer<PeerAccess> for ManagedPeerPolicy {
             | PeerOperation::Prepare
             | PeerOperation::Acknowledge
             | PeerOperation::Roster
+            | PeerOperation::Cancel
             | PeerOperation::Reconcile => self.require_current_peer(command.peer()),
         }
     }

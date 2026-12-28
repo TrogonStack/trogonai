@@ -61,6 +61,10 @@ impl PeerJetStreamStore {
                 .ok_or(PeerHistoryError::UnknownEvent)?;
             result = result.evolve(&decoded).map_err(PeerHistoryError::Evolve)?;
         }
+        let identity = result.enrollment().ok_or(PeerHistoryError::Scope)?.identity();
+        if identity.peer_id() != peer || identity.owner().tenant() != &self.tenant {
+            return Err(PeerHistoryError::Scope);
+        }
         Ok(result)
     }
 
