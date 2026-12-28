@@ -88,6 +88,7 @@ it('shows the selected channel and its sender, message ID and mentions', async (
   expect(within(list).getByText('Ship the patch')).toBeVisible();
   expect(within(list).getByText('agent:quinn')).toBeVisible();
   expect(within(list).getByText(/msg-1/)).toBeVisible();
+  expect(within(list).getByText(/Mentions agent:remy/)).toBeVisible();
   expect(screen.getByText(/Joined/)).toBeVisible();
 });
 
@@ -312,4 +313,140 @@ it('links a public reply to the displayed post without changing its audience', a
     ),
   );
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel reply' })).toBeNull());
+});
+
+it('sends explicit mentions and preserves them with the original revision across retries', async () => {
+  const client = mockClient({
+    postToChannel: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('temporary', Code.Unavailable))
+      .mockResolvedValueOnce({ revision: 7n, messageId: 'msg-2' }),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot())
+      .mockResolvedValueOnce(snapshot({ revision: 7n, posts: [] })),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Need a review' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), {
+    target: { value: 'agent:remy, person:ada' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  await screen.findByText('rev 7');
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(client.postToChannel).mock.calls;
+  expect(calls[0][0]).toMatchObject({
+    text: 'Need a review',
+    expectedRevision: 9007199254740993n,
+    mentions: ['agent:remy', 'person:ada'],
+  });
+  expect(calls[1][0]).toEqual(calls[0][0]);
+});
+
+it('resets the stable request when mentions are edited after a failed send', async () => {
+  const client = mockClient({
+    postToChannel: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('temporary', Code.Unavailable))
+      .mockResolvedValueOnce({ revision: 7n, messageId: 'msg-2' }),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Ping remy' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByRole('alert');
+  fireEvent.change(screen.getByLabelText('Mentions'), {
+    target: { value: 'agent:remy, person:ada' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(client.postToChannel).mock.calls;
+  expect(calls[0][0].mentions).toEqual(['agent:remy']);
+  expect(calls[1][0].mentions).toEqual(['agent:remy', 'person:ada']);
+  expect(calls[1][0].requestId).not.toBe(calls[0][0].requestId);
+});
+
+it('rejects oversized or malformed mention drafts before send', async () => {
+  const client = mockClient();
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hold' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'remy' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Mentions'), {
+    target: { value: Array.from({ length: 129 }, (_, i) => `agent:a${i}`).join(', ') },
+  });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
+it('clears authored mentions when access is denied', async () => {
+  const client = mockClient({
+    postToChannel: vi.fn(async () => {
+      throw new ConnectError('denied', Code.PermissionDenied);
+    }),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Secret' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByLabelText('Message')).toBeNull();
+  expect(screen.queryByLabelText('Mentions')).toBeNull();
+  expect(screen.queryByText('Ship the patch')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Channel posts' })).toBeNull();
+});
+
+it('clears authored mentions when switching channels', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async (input) =>
+      snapshot({
+        posts: [
+          {
+            revision: 5n,
+            messageId: `msg-${input.channelId}`,
+            sender: 'agent:quinn',
+            text: `In ${input.channelId}`,
+            mentions: [],
+          },
+        ],
+      }),
+    ),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: 'ops' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByText('In ops')).toBeVisible();
+  expect(screen.getByLabelText('Message')).toHaveValue('');
+  expect(screen.getByLabelText('Mentions')).toHaveValue('');
+});
+
+it('clears authored mentions when switching teams', async () => {
+  const client = mockClient();
+  const queries = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel project={projectId} teamId="team-a" tag="current" onUnauthenticated={vi.fn()} client={client} />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  await screen.findByRole('list', { name: 'Channel posts' });
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Team A draft' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'person:ada' } });
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel project={projectId} teamId="team-b" tag="current" onUnauthenticated={vi.fn()} client={client} />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  await screen.findByRole('list', { name: 'Channel posts' });
+  expect(screen.getByLabelText('Message')).toHaveValue('');
+  expect(screen.getByLabelText('Mentions')).toHaveValue('');
 });

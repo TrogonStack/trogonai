@@ -18,8 +18,43 @@ import {
   type ChannelSnapshot,
 } from './channel-client';
 
+/** Domain `ChannelState::validate_references` mention cardinality. */
+const MAX_CHANNEL_MENTIONS = 128;
+/** Domain `ChannelPrincipal` max length. */
+const MAX_CHANNEL_PRINCIPAL_CHARS = 1024;
+
 function channelKey(tag: string, project: string, teamId: string, channelId: string) {
   return ['team-channel', tag, project, teamId, channelId] as const;
+}
+
+function hasControlChar(value: string) {
+  for (const char of value) {
+    const code = char.codePointAt(0);
+    if (code !== undefined && (code <= 0x1f || (code >= 0x7f && code <= 0x9f))) return true;
+  }
+  return false;
+}
+
+/** Parse human-authored `agent:` / `person:` targets; `undefined` when outside domain limits. */
+function parseMentions(draft: string): string[] | undefined {
+  const parts = draft
+    .split(/[\s,]+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (parts.length > MAX_CHANNEL_MENTIONS) return undefined;
+  const seen = new Set<string>();
+  for (const part of parts) {
+    const target = part.startsWith('agent:')
+      ? part.slice('agent:'.length)
+      : part.startsWith('person:')
+        ? part.slice('person:'.length)
+        : undefined;
+    if (!target || part.length > MAX_CHANNEL_PRINCIPAL_CHARS || hasControlChar(part) || seen.has(part)) {
+      return undefined;
+    }
+    seen.add(part);
+  }
+  return parts;
 }
 
 function failure(code: Code) {
@@ -76,9 +111,17 @@ function ChannelView({
   const [reviewing, setReviewing] = useState(false);
   const [reply, setReply] = useState<{ id: string; sender: string }>();
   const [compose, setCompose] = useState('');
+  const [mentions, setMentions] = useState('');
   const [pending, setPending] = useState<{ requestId: string; expectedRevision: bigint }>();
   const key = useMemo(() => channelKey(tag, project, teamId, channelId), [tag, project, teamId, channelId]);
   const active = !!channelId && !expired && !denied;
+
+  const clearCompose = () => {
+    setReply(undefined);
+    setCompose('');
+    setMentions('');
+    setPending(undefined);
+  };
 
   const query = useQuery({
     queryKey: key,
@@ -97,23 +140,29 @@ function ChannelView({
 
   useEffect(() => {
     if (error === Code.Unauthenticated) {
+      clearCompose();
       setExpired(true);
       queries.removeQueries({ queryKey: key });
       onUnauthenticated();
+      return;
     }
-  }, [error, onUnauthenticated, queries, key]);
+    if (error === Code.PermissionDenied && queryFailure) {
+      clearCompose();
+      setDenied(true);
+      queries.removeQueries({ queryKey: key });
+    }
+  }, [error, onUnauthenticated, queries, key, queryFailure]);
 
   const onAuthFailure = (code: Code) => {
     if (code === Code.Unauthenticated) {
+      clearCompose();
       setExpired(true);
       queries.removeQueries({ queryKey: key });
       onUnauthenticated();
       return true;
     }
     if (code === Code.PermissionDenied) {
-      setReply(undefined);
-      setCompose('');
-      setPending(undefined);
+      clearCompose();
       setDenied(true);
       queries.removeQueries({ queryKey: key });
       return true;
@@ -146,9 +195,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: async (_result, nextChannelId) => {
-      setReply(undefined);
-      setCompose('');
-      setPending(undefined);
+      clearCompose();
       setChannelId(nextChannelId);
       setDraftId(nextChannelId);
       setDenied(false);
@@ -172,9 +219,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
-      setReply(undefined);
-      setCompose('');
-      setPending(undefined);
+      clearCompose();
       queries.removeQueries({ queryKey: key });
       void query.refetch();
     },
@@ -196,10 +241,12 @@ function ChannelView({
       expectedRevision,
       requestId,
       text,
+      mentions: nextMentions,
     }: {
       expectedRevision: bigint;
       requestId: string;
       text: string;
+      mentions?: string[];
     }) =>
       transport.postToChannel({
         project,
@@ -209,15 +256,14 @@ function ChannelView({
         requestId,
         text,
         replyTo: reply?.id,
+        mentions: nextMentions,
       }),
     onError: (err) => {
       if (ConnectError.from(err).code === Code.Aborted) setPending(undefined);
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
-      setReply(undefined);
-      setCompose('');
-      setPending(undefined);
+      clearCompose();
       void queries.invalidateQueries({ queryKey: key });
     },
   });
@@ -238,7 +284,9 @@ function ChannelView({
   const snapshot = error || reviewing || !channelId || leave.isPending ? undefined : query.data;
   const loading = active && (query.isPending || reviewing || leave.isPending);
   const composeBytes = textByteLength(compose);
-  const composeValid = compose.trim().length > 0 && composeBytes <= MAX_CHANNEL_TEXT_BYTES;
+  const parsedMentions = parseMentions(mentions);
+  const composeValid =
+    compose.trim().length > 0 && composeBytes <= MAX_CHANNEL_TEXT_BYTES && parsedMentions !== undefined;
   const displayed = snapshot ? lastDisplayedRevision(snapshot) : undefined;
   const canMarkRead =
     !!snapshot?.joined && displayed !== undefined && displayed > snapshot.cursor && displayed <= snapshot.revision;
@@ -288,9 +336,7 @@ function ChannelView({
             archive.reset();
             post.reset();
             markRead.reset();
-            setReply(undefined);
-            setCompose('');
-            setPending(undefined);
+            clearCompose();
             setDenied(false);
             setExpired(false);
             if (channelId === next) refresh();
@@ -495,19 +541,42 @@ function ChannelView({
                       rows={3}
                     />
                   </Label>
+                  <Label className="grid gap-2 text-sm">
+                    Mentions
+                    <Input
+                      value={mentions}
+                      onChange={(event) => {
+                        post.reset();
+                        setMentions(event.target.value);
+                        setPending(undefined);
+                      }}
+                      placeholder="agent:remy, person:…"
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={post.isPending}
+                    />
+                  </Label>
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <span className="text-muted-foreground font-mono text-xs">
                       {composeBytes}/{MAX_CHANNEL_TEXT_BYTES} bytes
+                      {parsedMentions
+                        ? ` · ${parsedMentions.length}/${MAX_CHANNEL_MENTIONS} mentions`
+                        : ' · mentions invalid'}
                     </span>
                     <Button
-                      disabled={!composeValid || busy}
+                      disabled={!composeValid || busy || !parsedMentions}
                       onClick={() => {
+                        if (!parsedMentions) return;
                         const stable = pending ?? {
                           requestId: crypto.randomUUID(),
                           expectedRevision: snapshot.revision,
                         };
                         setPending(stable);
-                        post.mutate({ ...stable, text: compose });
+                        post.mutate({
+                          ...stable,
+                          text: compose,
+                          ...(parsedMentions.length ? { mentions: parsedMentions } : {}),
+                        });
                       }}
                     >
                       {post.isPending ? 'Sending…' : 'Send'}
