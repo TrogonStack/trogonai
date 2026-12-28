@@ -5,7 +5,15 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { teamChannel, teamJob, teamRole, teams, teamWork, workflowManagement } from '@trogonai/proto';
+import {
+  teamChannel,
+  teamCollaboration,
+  teamJob,
+  teamRole,
+  teams,
+  teamWork,
+  workflowManagement,
+} from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
@@ -1227,6 +1235,11 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamCollaborationService + '/GetReviewCycle',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamChannelService + '/CreateChannel',
     option: 'teamUpstream',
   },
@@ -1345,13 +1358,13 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   const service = teams.TeamService;
   expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
   expect(service.method.getTeam.methodKind).toBe('unary');
-  expect(teamCollaborationPaths).toEqual(
-    new Set(
-      ['GetActivity', 'ControlHandoff', 'GetHandoffHistory', 'GetDirectRoutes', 'SetDirectRoutes'].map(
-        (method) => '/' + teamCollaborationService + '/' + method,
-      ),
-    ),
+  const collaboration = teamCollaboration.TeamCollaborationService;
+  expect(collaboration.typeName).toBe(teamCollaborationService);
+  expect(new Set(collaboration.methods.map((method) => '/' + collaboration.typeName + '/' + method.name))).toEqual(
+    teamCollaborationPaths,
   );
+  expect(collaboration.methods.every((method) => method.methodKind === 'unary')).toBe(true);
+  expect(collaboration.method.getReviewCycle.methodKind).toBe('unary');
   const channels = teamChannel.TeamChannelService;
   expect(channels.typeName).toBe(teamChannelService);
   expect(new Set(channels.methods.map((method) => '/' + channels.typeName + '/' + method.name))).toEqual(

@@ -18,7 +18,7 @@ impl Row<'_> {
         self.outbox.idempotency_key.as_deref()
     }
 
-    fn managed_reply_to(&self, request: &Self) -> bool {
+    pub(super) fn managed_reply_to(&self, request: &Self) -> bool {
         let Some(parent) = request.entry.handoff_id.as_deref() else {
             return false;
         };

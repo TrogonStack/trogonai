@@ -204,6 +204,16 @@ export type ActivityClient = {
     beforeRevision?: bigint;
     signal?: AbortSignal;
   }): Promise<HandoffHistory>;
+  /**
+   * Closed six-message review cycle anchored on the private role review request.
+   * Absent on clients that do not yet expose GetReviewCycle.
+   */
+  getReviewCycle?(input: {
+    project: string;
+    teamId: string;
+    reviewHandoffId: string;
+    signal?: AbortSignal;
+  }): Promise<HandoffEntry[]>;
 };
 
 const maxHistoryPage = 20;
@@ -348,6 +358,49 @@ function history(value: teamCollaboration.GetHandoffHistoryResponse, before?: bi
   return { decisions, nextBeforeRevision };
 }
 
+function repliesTo(reply: HandoffEntry, request: HandoffEntry) {
+  return (
+    !request.replyTo &&
+    reply.replyTo === request.handoffId &&
+    reply.senderAgentId === request.recipientAgentId &&
+    reply.recipientAgentId === request.senderAgentId &&
+    !reply.requestedWork &&
+    !reply.forwardedFrom
+  );
+}
+
+// The host orders these pairs by their verified relationships, independent of clocks.
+function reviewCycle(wire: teamCollaboration.HandoffActivity[], reviewHandoffId: string): HandoffEntry[] {
+  if (wire.length !== 6) invalidActivity();
+  const entries = wire.map(entry);
+  if (new Set(entries.map((item) => item.handoffId)).size !== 6) invalidActivity();
+  if (entries.some((item) => item.status !== 'acknowledged' || !messageId.test(item.handoffId))) invalidActivity();
+
+  const [original, implementation, review, feedback, revision, finalReply] = entries;
+  if (!original || !implementation || !review || !feedback || !revision || !finalReply) invalidActivity();
+  const agents = [original.senderAgentId, original.recipientAgentId, review.recipientAgentId];
+  if (new Set(agents).size !== 3 || !agents.every(opaqueId)) invalidActivity();
+  if (
+    !repliesTo(implementation, original) ||
+    !repliesTo(feedback, review) ||
+    !repliesTo(finalReply, revision) ||
+    original.forwardedFrom ||
+    original.requestedWork ||
+    review.handoffId !== reviewHandoffId ||
+    review.forwardedFrom !== implementation.handoffId ||
+    !review.requestedWork ||
+    !review.automaticTaskId ||
+    review.automaticWorkStatus !== 'completed' ||
+    review.senderAgentId !== original.senderAgentId ||
+    revision.forwardedFrom !== feedback.handoffId ||
+    revision.requestedWork ||
+    revision.senderAgentId !== original.senderAgentId ||
+    revision.recipientAgentId !== original.recipientAgentId
+  )
+    invalidActivity();
+  return entries;
+}
+
 export function activityClient(tag: string): ActivityClient {
   const client = createClient(teamCollaboration.TeamCollaborationService, teamTransport(tag));
   return {
@@ -458,6 +511,25 @@ export function activityClient(tag: string): ActivityClient {
         { signal: input.signal },
       );
       return history(response, input.beforeRevision);
+    },
+
+    async getReviewCycle(input: {
+      project: string;
+      teamId: string;
+      reviewHandoffId: string;
+      signal?: AbortSignal;
+    }): Promise<HandoffEntry[]> {
+      if (!messageId.test(input.reviewHandoffId))
+        throw new ConnectError('Invalid review cycle request.', Code.InvalidArgument);
+      const response = await client.getReviewCycle(
+        {
+          projectId: { value: input.project },
+          teamId: { value: input.teamId },
+          reviewHandoffId: input.reviewHandoffId,
+        },
+        { signal: input.signal },
+      );
+      return reviewCycle(response.entries, input.reviewHandoffId);
     },
   };
 }

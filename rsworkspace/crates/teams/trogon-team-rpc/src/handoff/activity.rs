@@ -1,3 +1,4 @@
+mod cycle;
 mod forwards;
 mod page;
 mod retirement;
@@ -66,8 +67,20 @@ impl Host {
         directory: &Directory,
     ) -> Result<Page, Error> {
         let (mut entries, next_before_handoff_id) = page::visible(directory, selection)?;
+        self.enrich(team, &mut entries, matches!(selection, Selection::Page { .. }))
+            .await?;
+        if matches!(selection, Selection::Page { .. }) {
+            forwards::link(&mut entries, directory);
+        }
+        Ok(Page {
+            entries: entries.into_iter().map(|row| row.entry).collect(),
+            next_before_handoff_id,
+        })
+    }
+
+    async fn enrich(&self, team: &str, entries: &mut [forwards::Row<'_>], include_work: bool) -> Result<(), Error> {
         let mut candidates = BTreeSet::new();
-        for row in &mut entries {
+        for row in entries.iter_mut() {
             let entry = &mut row.entry;
             let id = entry.handoff_id.as_deref().ok_or(Error::InvalidHistory)?;
             let control = self
@@ -77,7 +90,7 @@ impl Host {
                 .map_err(|_| Error::Unavailable)?;
             // Enrich only the bounded signed activity page. History and
             // intervention must remain usable during a Work store outage.
-            if matches!(selection, Selection::Page { .. })
+            if include_work
                 && entry.requested_work.is_set()
                 && let Some(task) = self.automatic_task(row.recipient, id).await?
             {
@@ -119,19 +132,13 @@ impl Host {
         }
         if !candidates.is_empty() {
             let ready = self.without_work_offers(team, candidates).await;
-            for row in &mut entries {
+            for row in entries {
                 if row.entry.handoff_id.as_ref().is_some_and(|id| ready.contains(id)) {
                     row.entry.status = Some("retirement_ready".into());
                 }
             }
         }
-        if matches!(selection, Selection::Page { .. }) {
-            forwards::link(&mut entries, directory);
-        }
-        Ok(Page {
-            entries: entries.into_iter().map(|row| row.entry).collect(),
-            next_before_handoff_id,
-        })
+        Ok(())
     }
 
     pub(crate) async fn activity(

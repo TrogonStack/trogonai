@@ -1,3 +1,4 @@
+mod trace;
 use super::super::super::agent;
 use super::*;
 use anyhow::{Context as _, ensure};
@@ -152,7 +153,9 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
                 }
                 lead.kill().await?;
                 // A new connector cannot take the prior connector's ten-second lease.
-                tokio::time::sleep(Duration::from_secs(agent::CYCLE_RESTART_SECS)).await;
+                let restart = tokio::time::sleep(Duration::from_secs(agent::CYCLE_RESTART_SECS));
+                trace::verify_incomplete(&app, &operator).await?;
+                restart.await;
                 let mut replacement = broker.peer_process("quinn")?.context("lead restart")?;
                 replacement.args(cycle_args(&remy_id));
                 invoke_cycle(replacement, Some(&feature)).await
@@ -309,6 +312,32 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
             && entry.recipient_agent_id.as_deref() == Some("quinn")
     }));
 
+    let feedback_id = read.work.result_evidence_ref.as_deref().context("feedback")?;
+    let trace = trace::verify_trace(
+        &app,
+        &operator,
+        &setup,
+        [
+            implementation_id,
+            implementation_reply,
+            review_id,
+            feedback_id,
+            revision_id,
+            reply_id,
+        ],
+        &activity,
+    )
+    .await?;
+    for private in [
+        &feature,
+        &remy_turns[0].1,
+        &sage_turns[0].1,
+        &remy_turns[1].1,
+        &quinn_turns[0].1,
+    ] {
+        without_private(&trace, private);
+    }
+
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     drop(app);
@@ -317,6 +346,14 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
 
     let replacement = broker.service().await?;
     let setup = setup.reopen(jetstream::new(replacement.clone())).await?;
+    {
+        // Peer history alone cannot attest to a reviewer completing Work.
+        let peer_only = setup.host().await?;
+        let app = operator.router(&setup, &peer_only);
+        let unavailable = trace::read_trace(&app, &operator, review_id, StatusCode::NOT_FOUND).await?;
+        without_private(&unavailable, implementation_reply);
+        without_private(&unavailable, feedback_id);
+    }
     let host = setup.work_host_options(false, true).await?;
     let peers = host.register(&replacement).await?;
     let work = host.register_work(&replacement).await?;
@@ -357,9 +394,16 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
     };
 
     assert_eq!(operator.activity(&setup, &host).await?.entries, activity.entries);
+    assert_eq!(
+        trace::read_trace(&app, &operator, review_id, StatusCode::OK).await?,
+        trace
+    );
     // The archived implementing Agent must disappear from the remaining
     // lead / reviewer exchange, including the link back to its private reply.
     setup.archive_agent("remy").await?;
+    let denied = trace::read_trace(&app, &operator, review_id, StatusCode::NOT_FOUND).await?;
+    without_private(&denied, implementation_reply);
+    without_private(&denied, "remy");
     let visible = operator.activity(&setup, &host).await?;
     assert_eq!(visible.entries.len(), 2);
     assert!(visible.entries.iter().all(|row| row.forwarded_from.is_none()));

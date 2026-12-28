@@ -90,6 +90,23 @@ is no longer visible, the host returns `not_found`. Restart from the newest
 page. A verified review or revision link appears only when the related
 handoffs are on the same page.
 
+## Inspect a completed review cycle
+
+`GetReviewCycle` accepts a Project ID, Team ID and `review_handoff_id`.
+Use the role request ID from `team-peer review-cycle`. The signed Project
+administrator receives six acknowledged handoffs in causal order, even
+when the messages span activity pages.
+
+The host checks each request against its reply and both Session bindings.
+The reviewer must be a different Agent from the lead and implementer.
+The standing Work offer must pin the reviewer, and the completed Work
+result must identify the feedback that led to the revision. The revision
+must return to the original implementer Session.
+
+An incomplete cycle, an unrelated ID or a participant who is no longer
+visible produces `not_found` without partial results. The response omits
+message bodies, Session IDs, vault references and idempotency keys.
+
 ## Review a pending delivery
 
 A Project administrator can use `ControlHandoff` to manage pending

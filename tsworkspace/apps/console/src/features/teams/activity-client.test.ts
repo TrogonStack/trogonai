@@ -608,3 +608,226 @@ it('discards oversized pages, short pages with a cursor, mismatched cursors, rep
     nextBeforeHandoffId: oldest,
   });
 });
+
+const lead = 'agent:quinn';
+const implementer = 'agent:remy';
+const reviewer = 'agent:sage';
+const reviewHandoffId = 'msg-forward-1';
+
+function reviewCycleEntries(overrides: Partial<Record<number, Partial<HandoffEntry>>> = {}): HandoffEntry[] {
+  const base: HandoffEntry[] = [
+    privateRequest({
+      handoffId: 'msg-request-1',
+      senderAgentId: lead,
+      recipientAgentId: implementer,
+      status: 'acknowledged',
+      replyTo: '',
+      revision: 1n,
+      timestampMs: 1_700_000_000_001n,
+    }),
+    privateRequest({
+      handoffId: 'msg-reply-1',
+      senderAgentId: implementer,
+      recipientAgentId: lead,
+      status: 'acknowledged',
+      replyTo: 'msg-request-1',
+      revision: 1n,
+      timestampMs: 1_700_000_000_002n,
+    }),
+    privateRequest({
+      handoffId: reviewHandoffId,
+      senderAgentId: lead,
+      recipientAgentId: reviewer,
+      status: 'acknowledged',
+      replyTo: '',
+      revision: 1n,
+      timestampMs: 1_700_000_000_003n,
+      forwardedFrom: 'msg-reply-1',
+      automaticTaskId,
+      automaticWorkStatus: 'completed',
+      requestedWork: workRequest({ roleId: 'reviewer', budget: 3n, requiredCapabilities: ['verify'] }),
+    }),
+    privateRequest({
+      handoffId: 'msg-reply-2',
+      senderAgentId: reviewer,
+      recipientAgentId: lead,
+      status: 'acknowledged',
+      replyTo: reviewHandoffId,
+      revision: 1n,
+      timestampMs: 1_700_000_000_004n,
+    }),
+    privateRequest({
+      handoffId: 'msg-forward-2',
+      senderAgentId: lead,
+      recipientAgentId: implementer,
+      status: 'acknowledged',
+      replyTo: '',
+      revision: 1n,
+      timestampMs: 1_700_000_000_005n,
+      forwardedFrom: 'msg-reply-2',
+    }),
+    privateRequest({
+      handoffId: 'msg-reply-3',
+      senderAgentId: implementer,
+      recipientAgentId: lead,
+      status: 'acknowledged',
+      replyTo: 'msg-forward-2',
+      revision: 1n,
+      timestampMs: 1_700_000_000_006n,
+    }),
+  ];
+  return base.map((entry, index) => ({ ...entry, ...overrides[index] }));
+}
+
+function reviewCycleResponse(entries: HandoffEntry[]) {
+  const schema = teamCollaboration.GetReviewCycleResponseSchema;
+  return new Response(Uint8Array.from(toBinary(schema, create(schema, { entries }))), {
+    headers: { 'content-type': 'application/proto' },
+  });
+}
+
+it('rejects empty or malformed review cycle anchors before calling the host', async () => {
+  const request = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', request);
+  const client = activityClient('current');
+  for (const reviewHandoffId of ['', 'a'.repeat(129), 'space here', 'é', 'line\nbreak']) {
+    await expect(
+      client.getReviewCycle!({ project: 'shop.eu', teamId: 'checkout.*', reviewHandoffId }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('reads a verified review cycle using the selected session without inferring order from timestamps', async () => {
+  const entries = reviewCycleEntries({
+    // Deliberately scramble timestamps relative to causal order.
+    0: { timestampMs: 9_000n },
+    1: { timestampMs: 1n },
+    2: { timestampMs: 8_000n },
+    3: { timestampMs: 2n },
+    4: { timestampMs: 7_000n },
+    5: { timestampMs: 3n },
+  });
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(reviewCycleResponse(entries));
+  vi.stubGlobal('fetch', request);
+  const page = await activityClient('current').getReviewCycle!({
+    project: 'shop.eu',
+    teamId: 'checkout.*',
+    reviewHandoffId,
+  });
+  expect(page).toEqual(entries);
+  expect(page.map((entry) => entry.handoffId)).toEqual([
+    'msg-request-1',
+    'msg-reply-1',
+    reviewHandoffId,
+    'msg-reply-2',
+    'msg-forward-2',
+    'msg-reply-3',
+  ]);
+  expect(page[2]).toMatchObject({
+    forwardedFrom: 'msg-reply-1',
+    automaticWorkStatus: 'completed',
+    automaticTaskId,
+  });
+  expect(page[4]).toMatchObject({ forwardedFrom: 'msg-reply-2' });
+  const agents = new Set(page.flatMap((entry) => [entry.senderAgentId, entry.recipientAgentId]));
+  expect([...agents].sort()).toEqual([implementer, lead, reviewer].sort());
+  const [url, init] = request.mock.calls[0]!;
+  expect(url).toBe(window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetReviewCycle');
+  expect(init?.cache).toBe('no-store');
+  const headers = new Headers(init?.headers);
+  expect(headers.get('trogonai-session')).toBe('current');
+  expect(headers.has('authorization')).toBe(false);
+  const wire = fromBinary(teamCollaboration.GetReviewCycleRequestSchema, init?.body as Uint8Array);
+  expect(wire).toMatchObject({
+    projectId: { value: 'shop.eu' },
+    teamId: { value: 'checkout.*' },
+    reviewHandoffId,
+  });
+});
+
+it.each([
+  {
+    name: 'wrong length',
+    entries: () => reviewCycleEntries().slice(0, 5),
+  },
+  {
+    name: 'duplicate handoff id',
+    entries: () =>
+      reviewCycleEntries({
+        5: { handoffId: 'msg-request-1', replyTo: 'msg-forward-2' },
+      }),
+  },
+  {
+    name: 'non-acknowledged status',
+    entries: () => reviewCycleEntries({ 5: { status: 'queued' } }),
+  },
+  {
+    name: 'anchor mismatch',
+    entries: () => reviewCycleEntries({ 2: { handoffId: 'msg-other-review' } }),
+  },
+  {
+    name: 'original is a reply',
+    entries: () => reviewCycleEntries({ 0: { replyTo: 'msg-prior' } }),
+  },
+  {
+    name: 'implementation replyTo mismatch',
+    entries: () => reviewCycleEntries({ 1: { replyTo: 'msg-other' } }),
+  },
+  {
+    name: 'review missing completed work',
+    entries: () =>
+      reviewCycleEntries({
+        2: { automaticWorkStatus: 'claimed' },
+      }),
+  },
+  {
+    name: 'review forwardedFrom mismatch',
+    entries: () => reviewCycleEntries({ 2: { forwardedFrom: 'msg-request-1' } }),
+  },
+  {
+    name: 'revision forwardedFrom mismatch',
+    entries: () => reviewCycleEntries({ 4: { forwardedFrom: 'msg-reply-1' } }),
+  },
+  {
+    name: 'feedback replyTo mismatch',
+    entries: () => reviewCycleEntries({ 3: { replyTo: 'msg-reply-1' } }),
+  },
+  {
+    name: 'final replyTo mismatch',
+    entries: () => reviewCycleEntries({ 5: { replyTo: reviewHandoffId } }),
+  },
+  {
+    name: 'reused implementer as reviewer',
+    entries: () =>
+      reviewCycleEntries({
+        2: { recipientAgentId: implementer },
+        3: { senderAgentId: implementer, recipientAgentId: lead },
+      }),
+  },
+  {
+    name: 'revision to the wrong agent',
+    entries: () =>
+      reviewCycleEntries({
+        4: { recipientAgentId: reviewer },
+        5: { senderAgentId: reviewer, recipientAgentId: lead },
+      }),
+  },
+  {
+    name: 'malformed final reply ID',
+    entries: () =>
+      reviewCycleEntries({
+        5: { handoffId: 'invalid token' },
+      }),
+  },
+])('discards malformed review cycle pages for $name', async ({ entries }) => {
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(reviewCycleResponse(entries()));
+  vi.stubGlobal('fetch', request);
+  await expect(
+    activityClient('current').getReviewCycle!({
+      project: 'shop.eu',
+      teamId: 'checkout.*',
+      reviewHandoffId,
+    }),
+  ).rejects.toMatchObject({ code: Code.DataLoss });
+});

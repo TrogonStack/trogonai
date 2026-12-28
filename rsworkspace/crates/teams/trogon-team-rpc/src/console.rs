@@ -15,13 +15,15 @@ use trogon_dashboard_auth::proxy::TrustedProxy;
 use trogon_decider_runtime::{CommandPrincipal, PrincipalKind};
 use trogon_team_service::{TeamCaller, TeamServiceError};
 use trogonai_proto::teams::{
-    ControlHandoffRequest, GetActivityRequest, GetHandoffHistoryRequest, GetTeamRequest, TenantId,
+    ControlHandoffRequest, GetActivityRequest, GetHandoffHistoryRequest, GetReviewCycleRequest, GetTeamRequest,
+    TenantId,
 };
 
 use crate::{Membership, handoff::Host};
 
 enum Operation {
     Activity(Option<String>),
+    ReviewCycle(Option<String>),
     Control(ControlHandoffRequest),
 }
 
@@ -47,6 +49,7 @@ pub(super) fn router(
             .route(constants::GET_ROUTES, post(handle))
             .route(constants::SET_ROUTES, post(handle))
             .route(constants::HISTORY, post(handle))
+            .route(constants::REVIEW_CYCLE, post(handle))
             .route(constants::CONTROL, post(handle));
         if peers.as_ref().is_some_and(|host| host.work_enabled()) {
             for (prefix, methods) in [
@@ -198,6 +201,16 @@ impl Gateway {
                     Operation::Activity(request.before_handoff_id),
                 )
             }
+            constants::REVIEW_CYCLE => {
+                let request = GetReviewCycleRequest::decode_from_slice(body).map_err(invalid)?;
+                (
+                    GetTeamRequest {
+                        project_id: request.project_id,
+                        team_id: request.team_id,
+                    },
+                    Operation::ReviewCycle(request.review_handoff_id),
+                )
+            }
             constants::CONTROL => {
                 let command = ControlHandoffRequest::decode_from_slice(body).map_err(invalid)?;
                 (
@@ -213,6 +226,7 @@ impl Gateway {
         let team = self.service.get_team(caller, query).await?.team;
         let scope = team.scope.as_option().ok_or(TeamServiceError::InvalidHistory)?;
         match operation {
+            Operation::ReviewCycle(id) => Ok(peers.review_cycle(caller, scope, id.as_deref()).await?.encode_to_vec()),
             Operation::Control(command) => Ok(peers.control(caller, scope, command).await?.encode_to_vec()),
             Operation::Activity(before) => Ok(peers.activity(caller, scope, before.as_deref()).await?.encode_to_vec()),
         }
