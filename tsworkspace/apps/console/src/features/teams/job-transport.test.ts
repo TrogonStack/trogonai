@@ -133,3 +133,37 @@ it('rejects job replies that drift from the requested job', async () => {
   );
   await expect(jobClient('verified').getJob(input)).rejects.toMatchObject({ code: Code.DataLoss });
 });
+
+it('rejects inconsistent assignments and invalid review counts before showing progress', async () => {
+  const show = async (view: wire.JobView) => {
+    const body = toBinary(wire.GetJobResponseSchema, create(wire.GetJobResponseSchema, { job: view }));
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(body)));
+    await expect(jobClient('verified').getJob(input)).rejects.toMatchObject({ code: Code.DataLoss });
+  };
+  const wrongAgent = job('open', 2n);
+  wrongAgent.steps[0].assigneeAgentId = 'other';
+  await show(wrongAgent);
+  const missingPanel = job('open', 2n);
+  missingPanel.panels = [];
+  await show(missingPanel);
+  const impossible = job('open', 2n);
+  impossible.plan!.panels[0].quorum = 2;
+  impossible.panels[0].quorum = 2;
+  await show(impossible);
+  const repeated = job('open', 5n);
+  const panel = repeated.panels[0];
+  panel.status = 'satisfied';
+  panel.requiredReviewerIds = ['agent:quinn', 'agent:remy'];
+  repeated.plan!.panels[0].requiredReviewerIds = panel.requiredReviewerIds;
+  repeated.plan!.panels[0].quorum = panel.quorum = 2;
+  panel.reviews = ['a', 'b'].map((reviewId) =>
+    create(wire.JobReviewViewSchema, {
+      reviewerId: 'agent:quinn',
+      reviewId,
+      evidenceRef: 'report',
+    }),
+  );
+  await show(repeated);
+  panel.reviews[1].reviewerId = 'other';
+  await show(repeated);
+});

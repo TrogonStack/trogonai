@@ -15,6 +15,8 @@ export type WorkSnapshot = {
   evidenceRef: string;
   requiredCapabilities: string[];
   offerBudget: bigint;
+  claimExpiresAtMs: bigint;
+  claimBudget: bigint;
   fencingToken: bigint;
   holderId: string;
   resultId: string;
@@ -64,7 +66,17 @@ function snapshot(reply: teamWork.WorkView | undefined, taskId: string): WorkSna
     reply.taskId !== taskId ||
     !reply.revision ||
     !statuses.has(reply.status) ||
-    (reply.status !== 'missing' && (!reply.offerId || !reply.roleId || !reply.correlationId || !reply.evidenceRef)) ||
+    !reply.offerId ||
+    !reply.roleId ||
+    (reply.status !== 'cancelled' && (!reply.correlationId || !reply.evidenceRef)) ||
+    (reply.status === 'claimed' &&
+      (!reply.holderId ||
+        !reply.fencingToken ||
+        !reply.claimExpiresAtMs ||
+        reply.claimExpiresAtMs > 8640000000000000n ||
+        reply.claimBudget > reply.offerBudget)) ||
+    (reply.status !== 'claimed' && (reply.claimExpiresAtMs || reply.claimBudget)) ||
+    (reply.status === 'completed' && (!reply.resultId || !reply.resultEvidenceRef || !reply.resultCorrelationId)) ||
     new Set(reply.requiredCapabilities).size !== reply.requiredCapabilities.length ||
     reply.requiredCapabilities.some((capability) => !capability)
   )
@@ -79,6 +91,8 @@ function snapshot(reply: teamWork.WorkView | undefined, taskId: string): WorkSna
     evidenceRef: reply.evidenceRef,
     requiredCapabilities: reply.requiredCapabilities,
     offerBudget: reply.offerBudget,
+    claimExpiresAtMs: reply.claimExpiresAtMs,
+    claimBudget: reply.claimBudget,
     fencingToken: reply.fencingToken,
     holderId: reply.holderId,
     resultId: reply.resultId,
@@ -105,7 +119,7 @@ export function workClient(tag: string): WorkClient {
         { signal },
       );
       const work = snapshot(reply.work, input.taskId);
-      if (work.status !== 'offered' || work.offerId !== offerId || work.roleId !== roleId) invalid();
+      if (work.offerId !== offerId || work.roleId !== roleId) invalid();
       return work;
     },
     async getWork(input) {

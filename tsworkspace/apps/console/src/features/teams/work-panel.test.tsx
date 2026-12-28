@@ -23,6 +23,8 @@ function workSnapshot(overrides: Partial<WorkSnapshot> = {}): WorkSnapshot {
     evidenceRef: 'ev-1',
     requiredCapabilities: ['payments.test'],
     offerBudget: 30n,
+    claimExpiresAtMs: 0n,
+    claimBudget: 0n,
     fencingToken: 0n,
     holderId: '',
     resultId: '',
@@ -210,7 +212,15 @@ it('cancels claimed work with the observed revision and fencing token', async ()
   const work = mockWork({
     getWork: vi
       .fn()
-      .mockResolvedValueOnce(workSnapshot({ status: 'claimed', fencingToken: 9n, holderId: 'agent:kit' }))
+      .mockResolvedValueOnce(
+        workSnapshot({
+          status: 'claimed',
+          claimExpiresAtMs: 1893456000000n,
+          claimBudget: 3n,
+          fencingToken: 9n,
+          holderId: 'agent:kit',
+        }),
+      )
       .mockResolvedValueOnce(workSnapshot({ status: 'cancelled', revision: 9007199254740994n })),
   });
   await viewWork(work);
@@ -465,6 +475,7 @@ it('shows job step and panel progress for the selected team', async () => {
   const panels = screen.getByRole('list', { name: 'Review panels' });
   expect(within(panels).getByText('active')).toBeVisible();
   expect(within(panels).getByText(/ev-ada/)).toBeVisible();
+  expect(within(panels).getByText('1 of 2 reviews received. Awaiting agent:sol')).toBeVisible();
   expect(within(panels).getByRole('list', { name: 'Reviews for review' })).toHaveTextContent('agent:ada');
 });
 

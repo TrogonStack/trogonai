@@ -560,10 +560,24 @@ function WorkDetails({
           ['Role', snapshot.roleId],
           ['Correlation', snapshot.correlationId],
           ['Evidence', snapshot.evidenceRef],
-          ['Budget', snapshot.offerBudget.toString()],
-          ['Holder', snapshot.holderId || '—'],
-          ['Fencing token', snapshot.fencingToken ? snapshot.fencingToken.toString() : '—'],
-          ['Result', snapshot.resultId || '—'],
+          ...(snapshot.status === 'offered' || snapshot.status === 'claimed'
+            ? [['Budget', snapshot.offerBudget.toString()]]
+            : []),
+          ...(snapshot.status === 'claimed'
+            ? [
+                ['Claim budget', snapshot.claimBudget.toString()],
+                ['Lease expires', new Date(Number(snapshot.claimExpiresAtMs)).toISOString()],
+              ]
+            : []),
+          ...(snapshot.status === 'completed'
+            ? [
+                ['Result evidence', snapshot.resultEvidenceRef],
+                ['Result correlation', snapshot.resultCorrelationId],
+              ]
+            : []),
+          ['Holder', snapshot.holderId || 'Unassigned'],
+          ['Fencing token', snapshot.fencingToken ? snapshot.fencingToken.toString() : 'None'],
+          ['Result', snapshot.resultId || 'None'],
         ].map(([label, value]) => (
           <div key={label} className="flex flex-col gap-1">
             <dt className="micro text-muted-foreground">{label}</dt>
@@ -1113,6 +1127,14 @@ function JobDetails({
               <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
                 Reviewers {panel.requiredReviewerIds.join(', ')}
               </p>
+              {snapshot.status === 'open' && panel.status === 'active' && (
+                <p className="text-sm wrap-anywhere">
+                  {panel.reviews.length} of {panel.quorum} reviews received. Awaiting{' '}
+                  {panel.requiredReviewerIds
+                    .filter((id) => !panel.reviews.some((review) => review.reviewerId === id))
+                    .join(', ')}
+                </p>
+              )}
               {panel.reviews.length ? (
                 <ul className="grid gap-1" aria-label={`Reviews for ${panel.panelId}`}>
                   {panel.reviews.map((review) => (

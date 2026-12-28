@@ -109,3 +109,25 @@ it('rejects work replies that drift from the requested task', async () => {
   );
   await expect(workClient('verified').getWork(input)).rejects.toMatchObject({ code: Code.DataLoss });
 });
+
+it('requires a deadline and a bounded budget before displaying an active claim', async () => {
+  const claim = { ...work('claimed', 2n), holderId: 'remy', fencingToken: 1n, claimBudget: 3n };
+  const read = (row: typeof claim) =>
+    response(toBinary(wire.GetWorkResponseSchema, create(wire.GetWorkResponseSchema, { work: row })));
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(read(claim))
+      .mockResolvedValueOnce(read({ ...claim, claimExpiresAtMs: 1893456000000n, claimBudget: 40n }))
+      .mockResolvedValueOnce(read({ ...claim, claimExpiresAtMs: 1893456000000n })),
+  );
+  const client = workClient('verified');
+  await expect(client.getWork(input)).rejects.toMatchObject({ code: Code.DataLoss });
+  await expect(client.getWork(input)).rejects.toMatchObject({ code: Code.DataLoss });
+  await expect(client.getWork(input)).resolves.toMatchObject({
+    holderId: 'remy',
+    claimBudget: 3n,
+    claimExpiresAtMs: 1893456000000n,
+  });
+});

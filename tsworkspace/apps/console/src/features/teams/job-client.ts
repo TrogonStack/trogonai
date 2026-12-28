@@ -109,7 +109,7 @@ function plan(value: teamJob.JobPlan | undefined): JobPlan {
       !panelId ||
       panelIds.has(panelId) ||
       !quorum ||
-      !requiredReviewerIds.length ||
+      quorum > requiredReviewerIds.length ||
       new Set(requiredReviewerIds).size !== requiredReviewerIds.length ||
       requiredReviewerIds.some((id) => !id)
     )
@@ -124,28 +124,37 @@ function plan(value: teamJob.JobPlan | undefined): JobPlan {
 function snapshot(reply: teamJob.JobView | undefined, jobId: string): JobSnapshot {
   if (!reply || reply.jobId !== jobId || !reply.revision || !statuses.has(reply.status)) invalid();
   const next = plan(reply.plan);
+  const assignments = new Map(next.steps.map((step) => [step.stepId, step.assigneeAgentId]));
+  const panelsById = new Map(next.panels.map((panel) => [panel.panelId, panel]));
+  if (reply.steps.length !== assignments.size || reply.panels.length !== panelsById.size) invalid();
   const steps = reply.steps.map(({ stepId, assigneeAgentId, status, resultId, evidenceRef }) => {
-    if (!stepId || !assigneeAgentId || !stepStatuses.has(status)) invalid();
+    if (assignments.get(stepId) !== assigneeAgentId || !stepStatuses.has(status)) invalid();
     return { stepId, assigneeAgentId, status, resultId, evidenceRef };
   });
   const panels = reply.panels.map(({ panelId, requiredReviewerIds, quorum, status, reviews }) => {
+    const definition = panelsById.get(panelId);
     if (
-      !panelId ||
-      !quorum ||
+      !definition ||
+      definition.quorum !== quorum ||
+      definition.requiredReviewerIds.length !== requiredReviewerIds.length ||
+      requiredReviewerIds.some((id) => !definition.requiredReviewerIds.includes(id)) ||
+      (status === 'satisfied') !== reviews.length >= quorum ||
+      (status === 'pending' && reviews.length > 0) ||
       !panelStatuses.has(status) ||
-      !requiredReviewerIds.length ||
+      quorum > requiredReviewerIds.length ||
       new Set(requiredReviewerIds).size !== requiredReviewerIds.length ||
       requiredReviewerIds.some((id) => !id)
     )
       invalid();
     const seen = new Set<string>();
+    const reviewers = new Set(requiredReviewerIds);
     return {
       panelId,
       requiredReviewerIds,
       quorum,
       status,
       reviews: reviews.map(({ reviewerId, reviewId, evidenceRef }) => {
-        if (!reviewerId || !reviewId || seen.has(reviewId) || !evidenceRef) invalid();
+        if (!reviewers.delete(reviewerId) || !reviewId || seen.has(reviewId) || !evidenceRef) invalid();
         seen.add(reviewId);
         return { reviewerId, reviewId, evidenceRef };
       }),

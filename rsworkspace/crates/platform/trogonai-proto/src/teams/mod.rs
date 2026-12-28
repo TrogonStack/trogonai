@@ -8,6 +8,7 @@ pub use crate::r#gen::trogon::hierarchy::v1alpha1::NodeId as TenantId;
 pub use crate::r#gen::trogonai::agents::agents::v1alpha1::AgentId;
 pub use crate::r#gen::trogonai::projects::projects::v1alpha1::ProjectId;
 pub use crate::r#gen::trogonai::teams::state::v1alpha1::TeamStateSnapshot;
+pub use crate::r#gen::trogonai::teams::v1alpha1::__buffa::oneof::job_dependency::Target as JobDependencyTarget;
 pub use crate::r#gen::trogonai::teams::v1alpha1::{
     __buffa::oneof::team_event::Event, AddMemberRequest, AddMemberResponse, AdvanceReaderCursorRequest,
     AdvanceReaderCursorResponse, ArchiveChannelRequest, ArchiveChannelResponse, CancelJobRequest, CancelJobResponse,

@@ -105,6 +105,24 @@ pub struct WorkView {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub result_evidence_ref: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Host clock deadline for the active claim, absent for other phases.
+    ///
+    /// Field 15: `claim_expires_at_ms`
+    #[serde(
+        rename = "claimExpiresAtMs",
+        alias = "claim_expires_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_expires_at_ms: ::core::option::Option<u64>,
+    /// Field 16: `claim_budget`
+    #[serde(
+        rename = "claimBudget",
+        alias = "claim_budget",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_budget: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for WorkView {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -123,6 +141,8 @@ impl ::core::fmt::Debug for WorkView {
             .field("result_id", &self.result_id)
             .field("result_correlation_id", &self.result_correlation_id)
             .field("result_evidence_ref", &self.result_evidence_ref)
+            .field("claim_expires_at_ms", &self.claim_expires_at_ms)
+            .field("claim_budget", &self.claim_budget)
             .finish()
     }
 }
@@ -255,6 +275,20 @@ impl WorkView {
         self.result_evidence_ref = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_expires_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_expires_at_ms(mut self, value: u64) -> Self {
+        self.claim_expires_at_ms = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_budget`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_budget(mut self, value: u64) -> Self {
+        self.claim_budget = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(WorkView);
 impl ::buffa::MessageName for WorkView {
@@ -318,6 +352,12 @@ impl ::buffa::Message for WorkView {
         if let Some(ref v) = self.result_evidence_ref {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(v) = self.claim_expires_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.claim_budget {
+            size += 2u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -368,6 +408,12 @@ impl ::buffa::Message for WorkView {
         }
         if let Some(ref v) = self.result_evidence_ref {
             ::buffa::types::put_string_field(14u32, v, buf);
+        }
+        if let Some(v) = self.claim_expires_at_ms {
+            ::buffa::types::put_uint64_field(15u32, v, buf);
+        }
+        if let Some(v) = self.claim_budget {
+            ::buffa::types::put_uint64_field(16u32, v, buf);
         }
     }
     fn merge_field(
@@ -533,6 +579,24 @@ impl ::buffa::Message for WorkView {
                     buf,
                 )?;
             }
+            15u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_expires_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            16u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_budget = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -554,6 +618,8 @@ impl ::buffa::Message for WorkView {
         self.result_id = ::core::option::Option::None;
         self.result_correlation_id = ::core::option::Option::None;
         self.result_evidence_ref = ::core::option::Option::None;
+        self.claim_expires_at_ms = ::core::option::Option::None;
+        self.claim_budget = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for WorkView {
