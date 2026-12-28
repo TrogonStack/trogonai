@@ -32,6 +32,8 @@ pub enum OutboundKind {
     Elicitation,
     /// A host-provided tool call forwarded to the client.
     HostTool,
+    /// A hosted turn checking for corrections before a model or tool call.
+    HostedCheckpoint,
 }
 
 /// How a permission question ended.
@@ -71,6 +73,18 @@ struct Pending {
     kind: OutboundKind,
     sender: Option<oneshot::Sender<OutboundResponse>>,
     receiver: Option<oneshot::Receiver<OutboundResponse>>,
+}
+
+/// A dropped waiter cannot collect an answer, even when the client sends it later.
+struct Waiting<'a> {
+    requests: &'a OutboundRequests,
+    id: u64,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        self.requests.lock().pending.remove(&self.id);
+    }
 }
 
 #[derive(Default)]
@@ -148,9 +162,8 @@ impl OutboundRequests {
                 Some(pending) => pending.receiver.take()?,
             }
         };
-        let response = receiver.await.ok();
-        self.lock().pending.remove(&id);
-        response
+        let _waiting = Waiting { requests: self, id };
+        receiver.await.ok()
     }
 
     /// Records the client's answer to `id`, if something is still waiting on it.

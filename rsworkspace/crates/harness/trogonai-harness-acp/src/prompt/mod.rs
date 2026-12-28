@@ -17,6 +17,7 @@ pub mod handle_prompt;
 pub mod history_summary;
 pub mod history_turn;
 pub mod host_tools;
+pub(crate) mod hosted_call;
 pub mod image_admission;
 pub mod image_capture;
 #[cfg(test)]

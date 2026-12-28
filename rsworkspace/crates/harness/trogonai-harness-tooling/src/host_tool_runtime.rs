@@ -366,13 +366,18 @@ impl HostToolRuntime {
         let Some(value) = value else {
             return Ok(Self::empty());
         };
+        Self::from_definitions(Self::parse_manifest(value)?, executor)
+    }
+
+    /// Validates a complete client catalog before a session and its executor exist.
+    ///
+    /// # Errors
+    /// Refuses malformed, duplicate or oversized declarations.
+    pub fn parse_manifest(value: &serde_json::Value) -> Result<Vec<HostToolDefinition>, ParseError> {
         let Some(entries) = value.as_array() else {
             return Err(ParseError::InvalidHostTool);
         };
-        if entries.is_empty() {
-            return Ok(Self::empty());
-        }
-
+        let mut names = std::collections::BTreeSet::new();
         let mut definitions = Vec::with_capacity(entries.len());
 
         for entry in entries {
@@ -386,6 +391,9 @@ impl HostToolRuntime {
 
             if !valid_name(name_str) {
                 return Err(ParseError::InvalidHostToolName);
+            }
+            if !names.insert(name_str) {
+                return Err(ParseError::DuplicateHostToolName);
             }
             if description.len() > MAX_DESCRIPTION_BYTES {
                 return Err(ParseError::HostToolDescriptionTooLarge);
@@ -408,7 +416,7 @@ impl HostToolRuntime {
             }));
         }
 
-        Self::from_definitions(definitions, executor)
+        Ok(definitions)
     }
 
     /// Builds a runtime from descriptors supplied by the typed embed contract.

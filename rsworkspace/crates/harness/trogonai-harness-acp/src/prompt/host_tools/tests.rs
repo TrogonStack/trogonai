@@ -107,18 +107,47 @@ fn a_host_tool_call_reaches_the_client_and_reads_its_answer() {
 #[test]
 fn host_tool_results_honor_the_configured_byte_limit() {
     let call_id = ToolCallId::new("q-call").expect("call id");
-    let outcome = parse_host_tool_result(&json!({"toolCallId": "q-call", "content": "x".repeat(8)}), &call_id, 4)
+    let result = json!({"toolCallId": "q-call", "content": "x".repeat(8)});
+    let outcome = parse_host_tool_result(&result, &call_id, 4, RichTextOverflow::Truncate)
         .expect_err("oversized text is refused");
     assert!(matches!(outcome, trogonai_harness_contracts::ToolError::Failed(_)));
 }
 
 #[test]
+fn hosted_rich_text_limit_matches_plain_text_for_terminal_results() {
+    let call_id = ToolCallId::new("q-call").expect("call id");
+    let limit = trogonai_harness_tooling::OutputLimit::MIN_CONFIGURED_BYTES;
+    let parse = |text: &str, overflow| {
+        let result = json!({
+            "toolCallId": call_id.as_str(), "contentType": "rich", "terminal": true,
+            "content": json!({"text": text, "images": []}).to_string()
+        });
+        parse_host_tool_result(&result, &call_id, limit, overflow)
+    };
+    let exact = "é".repeat(limit / 2);
+    let accepted = parse(&exact, RichTextOverflow::Reject).expect("exact limit");
+    assert_eq!(accepted.content, exact);
+    assert!(!accepted.is_error);
+
+    let oversized = format!("{exact}!");
+    let plain = json!({"toolCallId": call_id.as_str(), "content": oversized, "terminal": true});
+    for result in [
+        parse_host_tool_result(&plain, &call_id, limit, RichTextOverflow::Reject),
+        parse(&oversized, RichTextOverflow::Reject),
+    ] {
+        assert!(matches!(result, Err(ToolError::Failed(_))));
+    }
+    let ordinary = parse(&oversized, RichTextOverflow::Truncate).expect("ordinary ACP truncates");
+    assert!(ordinary.content.contains("tool result truncated"));
+    assert!(!ordinary.is_error);
+}
+
+#[test]
 fn host_tool_results_must_echo_the_requested_call_identity() {
     let call_id = ToolCallId::new("q-call").expect("call id");
-    let missing =
-        parse_host_tool_result(&json!({"content": "done"}), &call_id, 4096).expect_err("a missing identity is refused");
-    let stale = parse_host_tool_result(&json!({"toolCallId": "call-old", "content": "done"}), &call_id, 4096)
-        .expect_err("a stale identity is refused");
+    let parse = |value: &serde_json::Value| parse_host_tool_result(value, &call_id, 4096, RichTextOverflow::Truncate);
+    let missing = parse(&json!({"content": "done"})).expect_err("a missing identity is refused");
+    let stale = parse(&json!({"toolCallId": "call-old", "content": "done"})).expect_err("a stale identity is refused");
 
     let missing_mismatch = bind_result_to_call(&call_id, "").expect_err("an empty identity does not bind");
     let stale_mismatch = bind_result_to_call(&call_id, "call-old").expect_err("a stale identity does not bind");

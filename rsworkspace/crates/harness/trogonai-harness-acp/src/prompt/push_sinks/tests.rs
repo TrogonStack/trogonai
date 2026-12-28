@@ -12,7 +12,9 @@ use crate::prompt_seam::PromptRequest;
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_types::ModeId;
 
+use crate::hosted::HostedTurn;
 use crate::jsonrpc::RequestId;
+use crate::wire::{SessionMethods, parse_initialize_request};
 
 use super::*;
 
@@ -53,6 +55,33 @@ fn raw_assistant_source_reaches_the_client_and_rendered_duplicates_do_not() {
     let frames = sink.frames();
     assert_eq!(1, frames.len());
     assert_eq!("draft", text_of(&frames[0]));
+}
+
+#[test]
+fn hosted_diagnostics_do_not_become_assistant_text_or_recovery_updates() {
+    let (sink, context) = turn();
+    let params = serde_json::json!({
+        "protocolVersion": 1, "clientCapabilities": {"_meta": {"libtrogonai": {
+            "instructions": "Answer", "tools": [],
+            "hosted": {"version": 1, "maxSteps": 1}
+        }}}
+    });
+    let init = parse_initialize_request(Some(&params), true, SessionMethods::NONE).expect("initialize");
+    let (hosted, _, _) = HostedTurn::parse(&init, Some(&params), Default::default()).expect("hosted turn");
+    context.handles().connection.borrow_mut().hosted = Some(hosted.into());
+    futures_executor::block_on(async {
+        context
+            .push_http_error(HttpStatus::new(400), "provider detail", None)
+            .await;
+        context.push_text(TextEmission::Operational("diagnostic".into())).await;
+        context
+            .show(RouteRecoveryStatus::new(RouteRecoveryKind::ManualRecoveredWithoutFast))
+            .await;
+        context.push_text(TextEmission::AssistantSource("answer".into())).await;
+    });
+    let frames = sink.frames();
+    assert_eq!(frames.len(), 1);
+    assert_eq!(text_of(&frames[0]), "answer");
 }
 
 #[test]
