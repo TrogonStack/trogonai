@@ -16,6 +16,7 @@ export type HandoffEntry = {
 export type HandoffActivity = {
   entries: HandoffEntry[];
   canControl: boolean;
+  canManageWork: boolean;
 };
 
 export type HandoffAction = 'pause' | 'resume' | 'cancel';
@@ -54,7 +55,7 @@ export function activityClient(tag: string) {
       const entries = response.entries.map(entry);
       if (new Set(entries.map((item) => item.handoffId)).size !== entries.length)
         throw new ConnectError('Invalid activity response.', Code.DataLoss);
-      return { entries, canControl: response.canControl };
+      return { entries, canControl: response.canControl, canManageWork: response.canManageWork };
     },
 
     async controlHandoff(input: {

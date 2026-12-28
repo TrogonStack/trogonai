@@ -10,7 +10,7 @@ const scope = { projectId: { value: 'shop' }, teamId: { value: 'checkout' }, job
 const service = window.location.origin + '/trogonai.teams.v1alpha1.TeamJobService/';
 const plan = {
   requestId: 'req-1',
-  steps: [{ stepId: 'implement', assigneeAgentId: 'agent:remy', dependsOn: [] as const }],
+  steps: [{ stepId: 'implement', assigneeAgentId: 'agent:remy', dependsOn: [] }],
   panels: [
     {
       panelId: 'review',

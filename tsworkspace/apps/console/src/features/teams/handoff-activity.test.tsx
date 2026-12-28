@@ -28,13 +28,15 @@ function entry({
 function activityReply({
   entries = [entry()],
   canControl = true,
+  canManageWork = false,
 }: {
   entries?: ReturnType<typeof entry>[];
   canControl?: boolean;
+  canManageWork?: boolean;
 } = {}) {
   const body = toBinary(
     teamCollaboration.GetActivityResponseSchema,
-    create(teamCollaboration.GetActivityResponseSchema, { entries, canControl }),
+    create(teamCollaboration.GetActivityResponseSchema, { entries, canControl, canManageWork }),
   );
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
 }
@@ -458,4 +460,19 @@ it('does not retain unverified activity after a service outage', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
   expect(screen.queryByText('handoff-1')).toBeNull();
+});
+
+it('shows work and job controls only while the signed host allows them', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ canManageWork: true }))
+    .mockResolvedValueOnce(activityReply());
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Work offers')).toBeVisible();
+  expect(screen.getByText('Job progress')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await screen.findByText('handoff-1');
+  expect(screen.queryByText('Work offers')).toBeNull();
+  expect(screen.queryByText('Job progress')).toBeNull();
 });
