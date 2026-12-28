@@ -224,6 +224,26 @@ impl Setup {
         Ok(PeerJetStreamStore::open(self.js.clone(), &config).await?)
     }
 
+    pub fn configure_host(&self, command: &mut tokio::process::Command) {
+        command
+            .env("TROGONAI_PEER_VAULT_KEY_HEX", hex::encode(self.key))
+            .args([
+                "--tenant",
+                "demo",
+                "--project",
+                "shop",
+                "--managed-peers",
+                "--agent-stream",
+                "AGENTS",
+                "--agent-prefix",
+                "test.registry",
+                "--agent-minimum-replicas",
+                "1",
+                "--max-bytes",
+            ])
+            .arg(self.capacity.to_string());
+    }
+
     pub async fn host(&self) -> Result<Arc<Host>> {
         Ok(Arc::new(
             Host::open(

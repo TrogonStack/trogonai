@@ -46,6 +46,12 @@ Run the host on the same machine as the hosted Console. Configure
 `NATS_URL` and authenticated TLS using the service's `NATS_CREDS` setting
 and, for a private CA, `NATS_CA`. Use the issuer and audience of the
 signed credential forwarded by the Console and its exact HTTPS origin.
+If your identity provider uses a private certificate authority, supply
+its public CA certificate bundle as PEM text in `TROGONAI_TEAM_OIDC_CA_PEM`.
+This adds trust only for issuer discovery and signing key refresh.
+Keep the issuer on HTTPS and serve its signing keys from the same origin.
+Leave the variable unset for public roots alone. An invalid bundle stops
+the host at startup.
 
 ```sh
 trogon-team-rpc \
@@ -59,7 +65,9 @@ trogon-team-rpc \
 
 The example reserves a limit of 64 MiB each for Team history and snapshots.
 Use the same limits when reopening existing storage. Keep the Connect
-listener on loopback.
+listener on loopback. For a supervisor that allocates a dynamic port,
+pass `--listen 127.0.0.1:0`. The host writes the bound address to standard
+output after registering its services.
 
 Monitor both the tenant's storage usage and each Team's revision. A full
 event stream rejects new writes and retains the recorded roster. Each
@@ -623,7 +631,15 @@ and resume. It also kills Remy's worker during an unanswered ACP prompt
 and starts a fresh worker after lease expiry. Check for one committed
 reply after recovery. External actions still need their own retry protection.
 
-Recovery tests replace the host while Remy is offline, after inbox intake
+The packaged host test starts a local HTTPS issuer with a private CA.
+It verifies the issuer fails discovery without the CA, then uses the
+signed Console API over loopback to pause an offline assignment. It kills
+the host, starts a replacement against the same JetStream account and
+resumes the original assignment. Both workers acknowledge their messages.
+The test then removes the operator's administrator role and Remy's Team
+membership and verifies access ends.
+
+Other recovery tests replace the host while Remy is offline, after inbox intake
 and after a batch has been prepared. The latter checks that the replacement
 connector receives the same content and the old attachment cannot
 acknowledge it. A separate three-Agent scenario uses scripted RPC

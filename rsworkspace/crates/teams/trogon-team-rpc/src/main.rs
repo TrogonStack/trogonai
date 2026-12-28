@@ -1,8 +1,9 @@
 mod console;
 mod handoff;
 
-use std::{net::SocketAddr, num::NonZeroU32, sync::Arc};
+use std::{io::Write, net::SocketAddr, num::NonZeroU32, sync::Arc};
 
+use a2a_auth_callout::credentials::oidc::OidcRoots;
 use anyhow::{Result, ensure};
 use async_nats::jetstream;
 use clap::Parser;
@@ -10,7 +11,7 @@ use tokio::net::TcpListener;
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 use trogon_nats::NatsToken;
 use trogon_session_plan::{AgentRevisionHistoryConfig, AgentRevisionReader};
-use trogon_std::env::SystemEnv;
+use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_team_nats::{
     LiveTeamHierarchy, ProjectAgentDirectory, ProjectTeamPolicy, TeamJetStreamStore, TeamStoreConfig,
 };
@@ -71,6 +72,7 @@ async fn open(
 #[tokio::main]
 async fn main() -> Result<()> {
     let options = Options::parse();
+    trogon_std::tls::install_default_crypto_provider();
     ensure!(options.listen.ip().is_loopback(), "Console listener requires loopback");
     ensure!(!options.project.is_empty(), "a Project is required");
     NatsToken::new(&options.tenant)?;
@@ -86,7 +88,12 @@ async fn main() -> Result<()> {
         options.audience,
         options.origin.clone(),
     )?;
-    let proxy = TrustedProxy::discover(&auth, &options.tenant).await?;
+    let roots = match SystemEnv.var("TROGONAI_TEAM_OIDC_CA_PEM") {
+        Ok(pem) => OidcRoots::from_pem(pem.as_bytes())?,
+        Err(std::env::VarError::NotPresent) => OidcRoots::default(),
+        Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid OIDC CA encoding"),
+    };
+    let proxy = TrustedProxy::discover_trusting(&auth, &options.tenant, &roots).await?;
     let tenant = TenantId { value: options.tenant };
     let project = ProjectId { value: options.project };
     let listener = TcpListener::bind(options.listen).await?;
@@ -123,6 +130,11 @@ async fn main() -> Result<()> {
         }
     }
     let registration = serve_team_rpc(&client, tenant, service).await?;
+    // A supervisor that requested an ephemeral port needs the bound address
+    // after registrations succeed, before it can forward Console requests.
+    if options.listen.port() == 0 {
+        writeln!(std::io::stdout().lock(), "{}", listener.local_addr()?)?;
+    }
     let http = axum::serve(listener, router).with_graceful_shutdown(async {
         let _ = tokio::signal::ctrl_c().await;
     });

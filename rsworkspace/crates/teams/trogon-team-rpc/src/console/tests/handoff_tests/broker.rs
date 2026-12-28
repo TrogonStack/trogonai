@@ -149,6 +149,26 @@ impl Broker {
         Ok(Some(command))
     }
 
+    pub fn host_process(&self) -> Result<Option<tokio::process::Command>> {
+        let Some(path) = SystemEnv.var_os("TROGONAI_TEAM_TEST_HOST") else {
+            anyhow::ensure!(SystemEnv.var_os("TEST_SRCDIR").is_none(), "missing packaged Team host");
+            return Ok(None);
+        };
+        let mut command = tokio::process::Command::new(path);
+        command
+            .env_clear()
+            .envs(
+                SystemEnv
+                    .var_os("LLVM_PROFILE_FILE")
+                    .map(|value| ("LLVM_PROFILE_FILE", value)),
+            )
+            .env("NATS_CA", self.server.ca())
+            .env("NATS_URL", self.server.address())
+            .env("NATS_NKEY", self.service.seed()?)
+            .kill_on_drop(true);
+        Ok(Some(command))
+    }
+
     pub fn peer_process(&self, name: &str) -> Result<Option<tokio::process::Command>> {
         let Some(mut command) = self.process(name, "TROGONAI_TEAM_TEST_PEER")? else {
             return Ok(None);

@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use a2a_auth_callout::{
     AudienceAccount, VerifiedCredential,
-    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcVerifier},
+    credentials::oidc::{BearerToken, JwksOidcVerifier, OidcIssuerUrl, OidcRoots, OidcVerifier},
 };
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use http::{HeaderMap, header::AUTHORIZATION};
@@ -98,9 +98,19 @@ fn settings(config: &DashboardAuthentication) -> Result<&OidcJwtSpec, ProxyError
 
 impl TrustedProxy {
     pub async fn discover(config: &DashboardAuthentication, tenant: &str) -> Result<Self, ProxyError> {
+        Self::discover_trusting(config, tenant, &OidcRoots::default()).await
+    }
+
+    /// Trust additional issuer roots for HTTPS discovery and subsequent JWKS
+    /// refreshes. Issuer, audience and same-origin checks remain mandatory.
+    pub async fn discover_trusting(
+        config: &DashboardAuthentication,
+        tenant: &str,
+        roots: &OidcRoots,
+    ) -> Result<Self, ProxyError> {
         let jwt = settings(config)?;
         let issuer = OidcIssuerUrl::parse(&jwt.issuer).map_err(|_| ProxyError::Configuration)?;
-        let verifier = JwksOidcVerifier::discover(issuer, vec![jwt.audience.clone()])
+        let verifier = JwksOidcVerifier::discover_trusting(issuer, vec![jwt.audience.clone()], roots)
             .await
             .map_err(|_| ProxyError::Discovery)?;
         Self::with_verifier(config, tenant, Arc::new(verifier))
