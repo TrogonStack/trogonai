@@ -445,7 +445,7 @@ async fn execute(
             watch::watch(rpc, reference, page_size, max_snapshots, std::io::stdout().lock()).await?;
         }
         Operation::Status { key } => {
-            let document = status::lookup(rpc, reference, key.as_str()).await?.document();
+            let document = status::lookup(rpc, reference, key.as_str()).await?;
             writeln!(std::io::stdout().lock(), "{}", serde_json::to_string(&document)?)?;
         }
     }

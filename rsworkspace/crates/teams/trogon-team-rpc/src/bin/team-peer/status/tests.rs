@@ -1,8 +1,8 @@
 use super::*;
 use trogonai_proto::peers::v1alpha1 as peer;
 
-fn project(response: StatusResponse, caller: &PeerId) -> Result<Value> {
-    Ok(receipt(response, caller)?.document())
+fn project(response: StatusResponse, caller: &PeerId) -> Result<serde_json::Value> {
+    Ok(serde_json::to_value(receipt(response, caller)?)?)
 }
 
 fn message_id() -> String {

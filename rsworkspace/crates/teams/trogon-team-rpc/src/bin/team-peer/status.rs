@@ -1,6 +1,6 @@
 //! Look up an original sender's assignment receipt without resending private input.
 use anyhow::{Result, anyhow, ensure};
-use serde_json::{Value, json};
+use serde::{Serialize, Serializer, ser::SerializeStruct};
 use trogon_peer::{IdempotencyKey, MessageId, PeerId};
 use trogon_peer_nats::PeerRpcClient;
 use trogonai_proto::peers::v1alpha1::{AttachmentRef, MessageStatus, StatusRequest, StatusResponse};
@@ -47,13 +47,25 @@ pub(super) enum Receipt {
     Message { id: MessageId, status: &'static str },
 }
 
-impl Receipt {
-    pub(super) fn document(&self) -> Value {
+impl Serialize for Receipt {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut row = serializer.serialize_struct("Receipt", 2)?;
         match self {
-            Self::Queued(until) => json!({"status":"queued", "queued_until_ms":until}),
-            Self::QueueExpired(until) => json!({"status":"queue_expired", "queued_until_ms":until}),
-            Self::Message { id, status } => json!({"status":status, "message_id":id.as_str()}),
+            Self::Queued(until) | Self::QueueExpired(until) => {
+                let status = if matches!(self, Self::Queued(_)) {
+                    "queued"
+                } else {
+                    "queue_expired"
+                };
+                row.serialize_field("status", status)?;
+                row.serialize_field("queued_until_ms", until)?;
+            }
+            Self::Message { id, status } => {
+                row.serialize_field("status", status)?;
+                row.serialize_field("message_id", id.as_str())?;
+            }
         }
+        row.end()
     }
 }
 
