@@ -6,6 +6,7 @@ use axum::{
     extract::{OriginalUri, State},
     response::{IntoResponse, Response},
 };
+use base64::{Engine as _, engine::general_purpose::STANDARD_PAD_INDIFFERENT};
 use board_client::trogonai::board::v1alpha1::{self as api, BoardService};
 use buffa::{Message, view::HasMessageView};
 use bytes::Bytes;
@@ -263,11 +264,31 @@ struct MicroCall<'a> {
     request: &'a NatsRequest,
 }
 
+#[cfg(test)]
+mod fault_tests;
+
+fn status_detail(detail: connectrpc::ErrorDetail) -> Option<buffa_types::google::protobuf::Any> {
+    let Ok(value) = STANDARD_PAD_INDIFFERENT.decode(detail.value.unwrap_or_default()) else {
+        tracing::warn!("invalid base64 in Board error detail");
+        return None;
+    };
+    let type_url = if detail.type_url.contains('/') {
+        detail.type_url
+    } else {
+        format!("type.googleapis.com/{}", detail.type_url)
+    };
+    Some(buffa_types::google::protobuf::Any {
+        type_url,
+        value: value.into(),
+        ..Default::default()
+    })
+}
+
 fn fault(error: ConnectError) -> ServiceFault {
     ServiceFault::new(Status {
         code: error.code.grpc_code() as i32,
         message: error.message.unwrap_or_default(),
-        details: vec![],
+        details: error.details.into_iter().filter_map(status_detail).collect(),
     })
     .unwrap_or_else(|_| ServiceFault::internal("internal service error"))
 }
