@@ -1,15 +1,14 @@
 ---
 title: Board RPC over HTTPS and NATS
-description: How the Console could reuse one ConnectRPC client for Board calls and use native NATS subscriptions for shared dashboard updates.
+description: How the Console forwards Board RPCs over NATS and what direct browser subscriptions would require.
 ---
 
 # Board RPC over HTTPS and NATS
 
-**Design proposal.** Keep the Console's ConnectRPC client for Board RPCs.
-Let the operator choose between HTTPS and NATS over a secure WebSocket.
-Build the NATS transport as a reusable package, `@trogonstack/connect-nats`.
-Expose native NATS subscriptions separately for updates that the broker
-can deliver to a group.
+The Console server can forward Board RPCs over NATS using
+`@trogonstack/connect-nats`. The browser still calls the Console over
+HTTPS. Direct browser NATS and shared dashboard subscriptions remain
+proposals.
 
 Consider a dashboard that loads a board and shows a gateway's status.
 `GetBoard` answers one person's question about the channels they can see.
@@ -24,10 +23,10 @@ RPC. Both reach the same Rust Board handlers. For example, the Connect path
 `/trogonai.board.v1alpha1.BoardService/GetBoard` and the NATS subject
 `trogonai.board.v1alpha1.GetBoard` take the same protobuf request.
 
-The browser uses the Console's same-origin ConnectRPC client. The Console
-server supplies the upstream credential. Its WebSocket upgrade serves the
-Board terminal. The channel inspector uses a Connect server stream, while
-the local LLM Gateway dashboard polls the Console every ten seconds.
+The Console server checks the browser session and supplies the caller's
+bearer token. Operators can [enable NATS for unary Board RPCs](../../how-to/board/deploy-the-console.md#optionally-route-board-rpcs-over-nats)
+and opt into `Tail` separately. REST and the terminal WebSocket continue
+to use the Board gateway. A failed NATS call never triggers an HTTP retry.
 
 [ADR 0018](../../adr/0018-connectrpc-gateway-for-browser-product-surfaces.md)
 requires browser access through the gateway.
@@ -38,40 +37,39 @@ service alone does not provide that browser path.
 
 ## One RPC client, two transports
 
-The Console already creates its `BoardClient` with Connect's
-`createClient(board.BoardService, transport)`. Keep that type, the generated
-service descriptor and the existing React and TanStack Query code. The
-Console selects the transport when it creates the client for a session.
-
-The TypeScript examples illustrate the proposed NATS APIs. Here
-`httpOptions` includes the Console's existing same-origin fetch and session
-interceptors. `connection` is an authenticated NATS connection for the
-selected tenant. Both clients use the same generated service descriptor.
+The browser's `BoardClient` uses the same generated service descriptor
+regardless of the Console server's upstream transport. In this example,
+`httpOptions` includes the same-origin fetch and session interceptors.
 
 ```ts
 import { createClient } from '@connectrpc/connect'
 import { createConnectTransport } from '@connectrpc/connect-web'
 import { board } from '@trogonai/proto'
-import { createNatsTransport } from '@trogonstack/connect-nats'
 
-const service = board.BoardService
-const httpClient = createClient(service, createConnectTransport(httpOptions))
-const client = useNats
-  ? createClient(service, createNatsTransport({ connection }))
-  : httpClient
+const client = createClient(board.BoardService, createConnectTransport(httpOptions))
 ```
 
-Connect's `Transport` is the TypeScript interface that the client calls.
-The proposed package has one job. It automatically maps ConnectRPC and
-gRPC operations to NATS request/reply using protobuf method descriptors.
-The Console chooses its client, supplies the connection and handles sign-in.
+A trusted TypeScript service can also call Board directly. It supplies an
+authenticated NATS connection, a private inbox prefix and the caller's
+authorization header on each RPC. The broker must restrict access to
+requests carrying that header to trusted Board responders.
+
+```ts
+import { createClient } from '@connectrpc/connect'
+import { board } from '@trogonai/proto'
+import { createNatsTransport } from '@trogonstack/connect-nats'
+
+const transport = createNatsTransport({ connection, inboxPrefix, allowedHeaders: ['authorization'] })
+const natsClient = createClient(board.BoardService, transport)
+const snapshot = await natsClient.getBoard({ boardId }, { headers: { authorization } })
+```
 
 | Package | Responsibility |
 | --- | --- |
 | Existing `@trogonai/proto` | Generated protobuf messages and service descriptors |
 | Existing `@connectrpc/connect` | Typed client, `Transport`, call options, interceptor contracts and `ConnectError` |
 | Existing `@connectrpc/connect-web` | Connect protocol over HTTP in the browser |
-| Proposed `@trogonstack/connect-nats` | Automatic ConnectRPC and gRPC mapping to NATS, exposed to TypeScript through Connect's `Transport` |
+| Existing `@trogonstack/connect-nats` | Connect `Transport`, native NATS responders and HTTP routes for ConnectRPC and gRPC |
 | Proposed `@trogonai/nats` | Native subscriptions, publishing and access to NATS messages for application events |
 
 ### What the package maps automatically
@@ -161,10 +159,10 @@ option (trogon.nats.micro.v1alpha1.service) = {
 };
 ```
 
-The proposed Console integration wires these packages together. The reusable transport has no
-dependency on `@trogonai/proto`, `@trogonai/nats` or the Console's sign-in
-flow. A native NATS consumer can use `@trogonai/nats` without installing
-Connect. This keeps service knowledge with the application, following
+The reusable transport has no dependency on `@trogonai/proto`,
+`@trogonai/nats` or the Console's sign-in flow. A native NATS consumer
+could use the proposed `@trogonai/nats` without installing Connect.
+This keeps service knowledge with the application, following
 [ADR 0004](../../adr/0004-protocol-and-transport-layering.md).
 
 ## Reads, writes and errors
@@ -193,9 +191,9 @@ When `Nats-Service-Error-Code` is present, use that header for the
 `google.rpc.Status` body for its message and typed details, following
 [ADR 0016](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md).
 
-Board can attach a `PendingAuthorizationChange` with a change ID. Its NATS
-error conversion currently drops the details. The server must preserve
-them so the operator can look up that change over either transport.
+Board preserves typed error details in the NATS status body. For example,
+a caller can read `PendingAuthorizationChange` and look up the same change
+ID over either transport.
 
 Use Connect's `signal`, `timeoutMs`, `headers` and `contextValues` for RPCs.
 The NATS adapter must run its configured interceptors, honor deadlines and
@@ -205,11 +203,11 @@ or redirect private replies through call options.
 
 ## Why streaming needs no extra await
 
-For this example the Console uses its HTTPS client for `Tail`, even when
-the user has selected NATS for unary calls.
+The browser iterates `Tail` the same way regardless of how the Console
+server reaches Board.
 
 ```ts
-const events = httpClient.tail({ boardId, after }, { signal })
+const events = client.tail({ boardId, after }, { signal })
 for await (const event of events) {
   render(event)
 }
@@ -231,15 +229,14 @@ last event alone cannot tell the client whether the call succeeded.
 | [Connect over HTTP](https://connectrpc.com/docs/protocol/) | A flagged final JSON message called `EndStreamResponse` | `{}` when there is no trailing metadata | `{"error":{"code":"permission_denied"}}` |
 | [gRPC over HTTP/2](https://github.com/grpc/grpc/blob/master/doc/PROTOCOL-HTTP2.md) | Trailers, the headers sent at the end of the response | `grpc-status: 0` | `grpc-status: 7` |
 
-**Proposed NATS mapping.** Leave unary request/reply unchanged. For a
-stream, subscribe to the private inbox before sending the request and
-keep reading after the first reply. Send zero or more items followed by
-one final reply with any permitted trailing metadata.
+**NATS mapping.** Successful unary replies omit `grpc-status`. For a
+stream, the transport subscribes to the private inbox before sending the
+request and keeps reading after the first reply. The responder sends
+zero or more items followed by one final reply.
 
-A NATS micro service error already ends the call. Only successful completion
-needs a new signal. Use `grpc-status: 0` for that purpose. The adapter
-and its peers agree on this convention. Core NATS delivers the header
-without interpreting it.
+A NATS micro service error ends the call. The responder signals successful
+completion with `grpc-status: 0`. Core NATS delivers the header without
+interpreting it.
 
 | Reply | Headers | Body | What the caller sees |
 | --- | --- | --- | --- |
@@ -264,16 +261,15 @@ outcome in the format they already understand.
 
 ### Board compatibility
 
-Board currently ends `Tail` after up to 60 seconds with a private reply
-marked `Board-Stream-End: true`. That reply can also contain a service
-error. To preserve existing NATS clients, keep that header on Board's
-final reply and add `grpc-status: 0` only on success. Existing error
-replies already carry the service error code. The shared package and
-schema need no knowledge of the Board header.
+Board ends a NATS `Tail` after up to 60 seconds. It keeps
+`Board-Stream-End: true` on both successful and failed final replies for
+older clients. The shared transport recognizes `grpc-status: 0` on success
+and `Nats-Service-Error-Code` on failure. It ignores the private Board marker.
 
-Keep the Console's `Tail` on HTTPS until all responders support the
-success marker. Reject unsupported NATS streams with `Code.Unimplemented`
-before publishing.
+The Console keeps `Tail` on HTTPS unless the operator enables
+`TROGONAI_BOARD_NATS_TAIL=true` after upgrading every responder. A client
+using NATS directly needs a deadline longer than the stream's lifetime to
+observe normal completion.
 
 For a continuing view, resume with the last successfully processed event's
 opaque cursor as `after`. If the cursor is unusable, reload an authorized
@@ -428,7 +424,7 @@ operator can tell which carried the read and which delivered the update.
 | `WriteMessage` | One user action sends one command. A keyed retry preserves the original idempotency key. |
 | Stream completion | Distinguish zero items from a zero-byte item. Verify a service error alone stops iteration, wins over a conflicting success marker and maps to the corresponding Connect and gRPC errors. Check disconnection before the final reply. |
 | Existing clients | Run unchanged Connect, gRPC and NATS callers against the same service. Check that an existing Board subscriber still sees its end marker exactly once on success and on error. |
-| `Tail` | Keep direct iteration over Connect until Board supports the final status. Verify rejection of unsupported NATS calls before publishing, cursor recovery and early cancellation. |
+| `Tail` | Verify the HTTPS default and NATS opt-in, cursor recovery and early cancellation. |
 | Gateway status | One publication reaches both authorized tabs. A denied tab receives nothing. |
 | Group removal | The removed member can neither send nor receive for that group. Check what happens to other subscriptions during reconnect. |
 | Transport reuse | Resolve the same Connect and gRPC method to one subject using only registered descriptors. Exercise both layouts and a short override without any TrogonAI packages. |
