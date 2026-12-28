@@ -1,4 +1,5 @@
 mod activity_page_tests;
+mod assigned_session_tests;
 mod channel_tests;
 mod delivery_review_tests;
 mod group_tests;

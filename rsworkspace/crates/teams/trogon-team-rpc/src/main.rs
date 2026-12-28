@@ -29,6 +29,9 @@ struct Options {
     /// Require managed Session authority and enable peer handoff and operator controls.
     #[arg(long)]
     managed_peers: bool,
+    /// Require assignment-backed Session bindings and deny legacy v1 owners.
+    #[arg(long, requires = "managed_peers")]
+    require_session_assignments: bool,
     /// Enable role claims and review jobs with a provisioned Team role authority.
     #[arg(long, requires = "managed_peers")]
     managed_work: bool,
@@ -130,6 +133,11 @@ async fn main() -> Result<()> {
             handoff::vault_key(&SystemEnv)?,
         )
         .await?;
+        let host = if options.require_session_assignments {
+            host.with_required_session_assignments()
+        } else {
+            host
+        };
         let host = if options.require_turn_retry_approval {
             host.with_turn_retry_approval()
         } else {

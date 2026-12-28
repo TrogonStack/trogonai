@@ -1,6 +1,6 @@
 //! Trusted managed Session binding for Team access (ADR 0116).
 
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, sync::OnceLock};
 
 use async_nats::jetstream;
 
@@ -43,6 +43,8 @@ pub struct ManagedTeamAccess {
     hierarchy: LiveTeamHierarchy,
     store: TeamJetStreamStore,
     revisions: AgentRevisionReader,
+    require_session_assignments: bool,
+    inventory: OnceLock<TeamSessionAssignmentPublisher>,
 }
 
 impl ManagedTeamAccess {
@@ -72,13 +74,33 @@ impl ManagedTeamAccess {
             store,
             revisions,
             js,
+            require_session_assignments: false,
+            inventory: OnceLock::new(),
         })
+    }
+
+    /// Deny unpinned legacy v1 Session owners during resolve.
+    pub fn with_required_session_assignments(mut self) -> Self {
+        self.require_session_assignments = true;
+        self
+    }
+
+    // Legacy deployments may not have an inventory. Pin the bucket on first
+    // use so a replacement cannot replay a revoked assignment at the same
+    // revision. Only the handle is shared. Each check still reads the leader.
+    async fn inventory(&self) -> Result<&TeamSessionAssignmentPublisher, TeamServiceError> {
+        if let Some(inventory) = self.inventory.get() {
+            return Ok(inventory);
+        }
+        let opened = TeamSessionAssignmentPublisher::open(&self.js).await?;
+        Ok(self.inventory.get_or_init(|| opened))
     }
 
     /// Recheck the trusted Session binding, placement, pinned revision and membership.
     ///
     /// Version 2 bindings also recheck the live assignment revision and content.
-    /// Version 1 stays available when the assignment bucket is absent.
+    /// Version 1 stays available when the assignment bucket is absent, unless
+    /// [`Self::with_required_session_assignments`] is enabled.
     pub async fn resolve(&self, caller: &str) -> Result<ManagedSession, TeamServiceError> {
         if caller.is_empty() {
             return Err(TeamServiceError::InvalidInput);
@@ -92,8 +114,11 @@ impl ManagedTeamAccess {
         if owner.tenant_id != self.tenant.value || owner.project_id != self.project.value {
             return Err(TeamServiceError::Denied);
         }
+        if self.require_session_assignments && owner.assignment.is_none() {
+            return Err(TeamServiceError::Denied);
+        }
         let assignments = if owner.assignment.is_some() {
-            let inventory = TeamSessionAssignmentPublisher::open(&self.js).await?;
+            let inventory = self.inventory().await?;
             inventory.check_binding(&owner).await?;
             Some(inventory)
         } else {

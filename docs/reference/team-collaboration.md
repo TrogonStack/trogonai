@@ -48,6 +48,7 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | Store | Writer | Host use |
 | --- | --- | --- |
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
+| `TEAM_SESSION_ASSIGNMENTS` | Trusted runtime via `TeamSessionAssignmentPublisher` | Pins a Ready launch, configuration and expiry to a Session. The host rechecks the exact inventory revision and contents before and after reading membership. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
 | `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
 | `TEAM_WORK_LIMITS` | Trusted policy owner via `WorkLimits::publish` | Optional limits on active units, concurrent claims, cumulative units and private role delegation for one Project and Team. |
@@ -56,7 +57,16 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
-Retain delete markers on Session, private offer policy, Work limit, role and Session-input
+With `--managed-peers --require-session-assignments`, only version 2 Session
+bindings qualify. The default also accepts legacy version 1 bindings.
+Both modes reject version 2 bindings when the assignment is missing,
+expired or changed. Neither mode grants access from a native Session ID alone.
+The running host pins the assignment bucket on first use. If the bucket is
+replaced, the host rejects version 2 access even when the new bucket has
+identical records and revisions. Verify current grants and deletion markers
+before restarting the host against a restored inventory.
+
+Retain delete markers on Session, assignment, private offer policy, Work limit, role and Session-input
 grant keys while corresponding Peer, Work or Session-input history can still
 exist. A delayed write must not recreate a revoked binding.
 
@@ -203,7 +213,7 @@ boundary.
 | Session review input | Terminal answers and request IDs survive when the input histories remain. Live grants in `TEAM_INPUT_GRANTS` are rechecked. A pending request still needs the same single-message batch and attachment proof |
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |
-| Role and Session bindings | As published in `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Host revalidates membership, placement and lifecycle |
+| Role and Session bindings | Restore `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Version 2 bindings also require the referenced revisions in `TEAM_SESSION_ASSIGNMENTS`. The host rechecks expiry, membership, placement and lifecycle |
 
 If a write times out, read the owned resource before retrying. An
 accepted Team creation returns `ALREADY_EXISTS` on exact retry. An edit with a

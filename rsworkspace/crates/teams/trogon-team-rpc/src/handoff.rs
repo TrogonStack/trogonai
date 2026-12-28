@@ -105,6 +105,12 @@ impl Host {
         })
     }
 
+    /// Deny unpinned legacy v1 Session owners during managed Session resolve.
+    pub(crate) fn with_required_session_assignments(mut self) -> Self {
+        self.access = self.access.with_required_session_assignments();
+        self
+    }
+
     pub(crate) async fn register(
         self: &Arc<Self>,
         client: &async_nats::Client,
