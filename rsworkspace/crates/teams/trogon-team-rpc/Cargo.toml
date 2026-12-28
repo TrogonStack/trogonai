@@ -54,6 +54,7 @@ trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "pe
 
 [dev-dependencies]
 axum-server.workspace = true
+bytes.workspace = true
 rcgen.workspace = true
 reqwest.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
@@ -67,3 +68,5 @@ trogon-decider-nats = { workspace = true }
 futures = { workspace = true }
 nkeys = { workspace = true }
 trogon-nats = { workspace = true, features = ["test-support"] }
+trogon-sandbox-broker = { workspace = true }
+trogon-sandbox-contract = { workspace = true }

@@ -1,8 +1,10 @@
 //! ACP participants on a live broker. No Peer calls are made here.
 mod model;
+mod sandbox_create_tests;
 
 pub(super) use model::assignment_text;
 use std::{process::Stdio, time::Duration};
+use trogon_sandbox_contract::LeaseId;
 
 use acp_nats::{
     AcpPrefix, AcpSessionId, ClientHandler, NatsClientProxy, NatsJetStreamClient, ResponseSubject,
@@ -30,9 +32,16 @@ const EFFECT_VALUE: &[u8] = b"1";
 // A test can hold an ACP answer until it has probed the replacement claim.
 type BeforeAnswer = oneshot::Sender<oneshot::Sender<()>>;
 
+/// Replacement turn that re-checks both the synthetic KV effect and the
+/// production sandbox create ledger under the same peer message id.
+pub(super) struct EffectRetry {
+    pub message_id: String,
+    pub sandbox: LeaseId,
+}
+
 pub(super) async fn review_prompt(
     agent: Client,
-    retry: Option<String>,
+    retry: Option<EffectRetry>,
     before_answer: Option<BeforeAnswer>,
 ) -> Result<JoinHandle<Result<String>>> {
     respond_with_effect_retry(
@@ -50,7 +59,7 @@ pub(super) async fn interrupt_worker(
     agent: Client,
     command: &mut tokio::process::Command,
     expected_id: &str,
-) -> Result<()> {
+) -> Result<LeaseId> {
     let js = jetstream::new(agent.clone());
     let prefix = AcpPrefix::new("checkout_reviewer")?;
     let session = AcpSessionId::new("session-remy")?;
@@ -81,16 +90,19 @@ pub(super) async fn interrupt_worker(
         })
         .await?;
     assert_eq!(store.create(&key, EFFECT_VALUE.into()).await?, 1);
+    // Production broker create under the same scoped operation id. Succeeds
+    // before the kill so a replacement can prove argument-bound replay.
+    let sandbox = sandbox_create_tests::begin(&js, effect_message_id(&prompt)?).await?;
     worker.kill().await?;
     prompts.unsubscribe().await?;
     agent.flush().await?;
-    Ok(())
+    Ok(sandbox)
 }
 
 // The effect itself is an atomic create. A marker written separately after
 // performing an action would not close the crash window.
-async fn retry_effect(js: &jetstream::Context, prompt: &PromptRequest, expected_id: &str) -> Result<()> {
-    let key = effect_key(prompt, expected_id)?;
+async fn retry_effect(js: &jetstream::Context, prompt: &PromptRequest, retry: &EffectRetry) -> Result<()> {
+    let key = effect_key(prompt, &retry.message_id)?;
     let store = js.get_key_value(EFFECT_BUCKET).await?;
     assert!(matches!(
         store.create(&key, EFFECT_VALUE.into()).await,
@@ -106,7 +118,7 @@ async fn retry_effect(js: &jetstream::Context, prompt: &PromptRequest, expected_
     let mut keys = store.keys().await?;
     assert_eq!(keys.next().await.transpose()?, Some(key));
     assert!(keys.next().await.is_none());
-    Ok(())
+    sandbox_create_tests::retry(js, effect_message_id(prompt)?, &retry.sandbox).await
 }
 
 pub(super) async fn reviewer(
@@ -159,7 +171,7 @@ async fn respond_with_effect_retry(
     namespace: &'static str,
     native_id: &'static str,
     expected: String,
-    retry: Option<String>,
+    retry: Option<EffectRetry>,
     before_answer: Option<BeforeAnswer>,
 ) -> Result<JoinHandle<Result<String>>> {
     let js = jetstream::new(agent.clone());
@@ -183,8 +195,8 @@ async fn respond_with_effect_retry(
             payload["messages"][0]["text"].as_str() == Some(expected.as_str()),
             "unexpected peer text"
         );
-        if let Some(expected_id) = retry {
-            retry_effect(&js, &prompt, &expected_id).await?;
+        if let Some(retry) = retry {
+            retry_effect(&js, &prompt, &retry).await?;
         }
         if let Some(ready) = before_answer {
             let (resume, wait) = oneshot::channel();
@@ -222,15 +234,21 @@ async fn answer_turn(
     Ok(reply)
 }
 
-fn effect_key(prompt: &PromptRequest, expected_id: &str) -> Result<String> {
+fn effect_message_id(prompt: &PromptRequest) -> Result<&str> {
     let meta = prompt.meta.as_ref().ok_or_else(|| anyhow!("missing prompt meta"))?;
     let top = meta.get("message_id").and_then(|value| value.as_str());
     let peer = meta
         .get("peer")
         .and_then(|value| value.get("message_id"))
         .and_then(|value| value.as_str());
+    ensure!(top.is_some() && top == peer, "unexpected ACP message identity");
+    top.ok_or_else(|| anyhow!("missing ACP message identity"))
+}
+
+fn effect_key(prompt: &PromptRequest, expected_id: &str) -> Result<String> {
+    let message_id = effect_message_id(prompt)?;
     ensure!(
-        !expected_id.is_empty() && top == Some(expected_id) && peer == Some(expected_id),
+        !expected_id.is_empty() && message_id == expected_id,
         "unexpected ACP message identity"
     );
     Ok([

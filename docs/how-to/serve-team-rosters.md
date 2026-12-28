@@ -1270,16 +1270,26 @@ Check for a completion byte count for each role. The round trip checks the
 exact assignment and reply text, two acknowledgments, and no further
 reply. Bazel runs both packaged workers through a signed operator pause
 and resume. It also kills Remy's worker during an unanswered ACP prompt
-and starts a fresh worker after lease expiry. The test participant creates
-one synthetic tool record in a separate JetStream bucket before the kill.
-On the replacement prompt, it retries the same operation and verifies
-that the record still has revision one. Check for one committed reply
-after recovery. This test depends on the tool’s atomic create operation.
+and starts a fresh worker after lease expiry. Check for one committed reply
+after recovery.
+
+Before the kill, the ACP test participant creates a synthetic tool record
+and requests a sandbox lease from the sandbox broker. The replacement
+derives the operation ID again from the Peer message ID and the action.
+A new broker instance opens the JetStream operation, active lease, quota
+and idempotency buckets. Changing the requested lease duration must
+produce a conflict. Repeating the original request must return the same
+lease without dispatching another create. The synthetic record must
+still have revision one.
+
+This test uses a local mock sandbox backend. It checks broker recovery
+after a successful create. A provider that loses its reply before the
+broker records success still needs its own recovery test.
 
 To interrupt a worker holding a private claim, replace
 `--test_arg=handoff_tests` with
 `--test_arg=packaged_worker_reclaims_standing_assignment_after_crash_over_tls`.
-The test kills `team-peer run-role` after the synthetic operation succeeds
+The test kills `team-peer run-role` after the broker grants the lease
 and before ACP answers. The sender checks the same request ID while the
 claim is live, after both leases expire and after recovery. The replacement
 uses the original Session and a higher fencing token. The test checks

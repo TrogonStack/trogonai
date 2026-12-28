@@ -84,9 +84,9 @@ async fn three_failed_acp_turns_stay_exhausted_after_worker_and_host_restart() -
             anyhow::bail!("exhausted budget must not call prompt")
         },
     );
-    let err = tokio::time::timeout(Duration::from_secs(10), worker)
-        .await?
-        .expect_err("fourth worker must refuse the exhausted message");
+    let Err(err) = tokio::time::timeout(Duration::from_secs(10), worker).await? else {
+        anyhow::bail!("fourth worker must refuse the exhausted message");
+    };
     ensure!(calls == 0, "exhausted budget must not call prompt");
     ensure!(
         err.to_string().contains("turn budget exhausted"),

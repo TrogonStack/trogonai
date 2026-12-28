@@ -47,9 +47,9 @@ async fn fail_one_turn(
         calls += 1;
         anyhow::bail!("simulated ACP turn failure")
     });
-    let err = tokio::time::timeout(Duration::from_secs(10), worker)
-        .await?
-        .expect_err("failed ACP turn must stop the worker");
+    let Err(err) = tokio::time::timeout(Duration::from_secs(10), worker).await? else {
+        anyhow::bail!("failed ACP turn must stop the worker");
+    };
     ensure!(
         !err.to_string().contains("turn budget exhausted"),
         "budget spent before three failed turns"
@@ -161,7 +161,7 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
             .message_id
             .clone()
             .ok_or_else(|| anyhow::anyhow!("missing message ID"))?;
-        agent::interrupt_worker(broker.service().await?, &mut command, &message_id).await?;
+        let sandbox = agent::interrupt_worker(broker.service().await?, &mut command, &message_id).await?;
         let pending = operator.activity(&setup, &host).await?;
         assert_eq!(pending.entries.len(), 1);
         assert_eq!(pending.entries[0].handoff_id, accepted.message.message_id);
@@ -175,7 +175,12 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
         let remaining = expiry.saturating_sub(chrono::Utc::now().timestamp_millis());
         anyhow::ensure!((1..=10_000).contains(&remaining), "unexpected worker lease");
         tokio::time::sleep(Duration::from_millis(u64::try_from(remaining)? + 20)).await;
-        agent = agent::review_prompt(broker.service().await?, Some(message_id), None).await?;
+        agent = agent::review_prompt(
+            broker.service().await?,
+            Some(agent::EffectRetry { message_id, sandbox }),
+            None,
+        )
+        .await?;
         let status = tokio::time::timeout(Duration::from_secs(115), command.status()).await??;
         anyhow::ensure!(status.success(), "replacement worker failed: {status}");
         let activity = operator.activity(&setup, &host).await?;
