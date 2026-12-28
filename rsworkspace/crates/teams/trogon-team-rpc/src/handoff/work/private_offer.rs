@@ -88,7 +88,7 @@ async fn resolve(host: &Host, team: &str, id: &str) -> Result<PrivateRecipient, 
     let expires = datetime_from_timestamp(message.expires_at.as_option().ok_or(Error::InvalidHistory)?)
         .map_err(|_| Error::InvalidHistory)?;
     if expires <= chrono::Utc::now()
-        || control.status == "cancelled"
+        || !matches!(control.status.as_str(), "active" | "paused")
         || !matches!(target.delivery_status(id), "accepted" | "queued" | "prepared")
     {
         return Err(Error::Conflict);

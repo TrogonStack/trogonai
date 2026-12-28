@@ -106,7 +106,12 @@ export type HandoffActivity = {
   canManageRoles?: boolean;
 };
 
-export type HandoffAction = 'pause' | 'resume' | 'cancel';
+const handoffActions = ['pause', 'resume', 'cancel', 'request_review', 'approve_delivery'] as const;
+export type HandoffAction = (typeof handoffActions)[number];
+
+function isHandoffAction(value: string): value is HandoffAction {
+  return handoffActions.some((action) => action === value);
+}
 
 export type HandoffDecision = {
   revision: bigint;
@@ -219,7 +224,7 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
 function decision(value: teamCollaboration.HandoffDecision): HandoffDecision {
   if (
     value.revision < 2n ||
-    (value.action !== 'pause' && value.action !== 'resume' && value.action !== 'cancel') ||
+    !isHandoffAction(value.action) ||
     !value.actorId.trim() ||
     !value.reason.trim() ||
     value.timestampMs <= 0n ||

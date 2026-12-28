@@ -40,6 +40,8 @@ const labels = {
   pause: 'Pause',
   resume: 'Resume',
   cancel: 'Cancel',
+  request_review: 'Request review',
+  approve_delivery: 'Approve delivery',
 } as const;
 
 function activityKey(tag: string, project: string, teamId: string) {
@@ -59,15 +61,24 @@ function actionsFor(status: string): HandoffAction[] {
   switch (status) {
     case 'accepted':
     case 'queued':
-      return ['pause', 'cancel'];
+      return ['pause', 'request_review', 'cancel'];
     case 'paused':
-      return ['resume', 'cancel'];
+      return ['resume', 'request_review', 'cancel'];
+    case 'awaiting_review':
+      // Pause and resume cannot escape review; only a second admin or cancel.
+      return ['approve_delivery', 'cancel'];
     default:
       return [];
   }
 }
 
-function failure(code: Code) {
+const reviewScope: Partial<Record<HandoffAction, string>> = {
+  request_review:
+    'Hold delivery until a different Project administrator approves it. This replaces any existing pause.',
+  approve_delivery: 'Release the hold on this delivery. The administrator who requested review cannot approve it.',
+};
+
+function failure(code: Code, action?: HandoffAction) {
   switch (code) {
     case Code.PermissionDenied:
       return 'You do not have access to this handoff activity.';
@@ -78,6 +89,9 @@ function failure(code: Code) {
     case Code.FailedPrecondition:
       return 'This handoff changed. Refresh and try again.';
     case Code.Aborted:
+      if (action === 'approve_delivery') {
+        return 'Check the latest decision history. Only a different Project administrator can approve a pending review.';
+      }
       return 'This handoff changed. Refresh and try again.';
     case Code.DataLoss:
       return 'The activity response could not be verified.';
@@ -171,6 +185,7 @@ function Controls({
   });
   const options = canControl ? actionsFor(entry.status) : [];
   if (!options.length) return null;
+  const scope = pending ? reviewScope[pending.action] : undefined;
   return (
     <div className="flex flex-wrap gap-2">
       {options.map((action) => (
@@ -205,6 +220,11 @@ function Controls({
               <p>
                 {entry.senderAgentId} → {entry.recipientAgentId}
               </p>
+              {scope && (
+                <p className="text-sm">
+                  {scope} This decision grants no tool permissions. Keep private message text out of the reason.
+                </p>
+              )}
               <label className="grid gap-2 text-sm">
                 Reason
                 <Textarea
@@ -216,7 +236,7 @@ function Controls({
               </label>
               {control.error && (
                 <p role="alert" className="text-danger-ink">
-                  {failure(ConnectError.from(control.error).code)}
+                  {failure(ConnectError.from(control.error).code, pending.action)}
                 </p>
               )}
             </div>
@@ -290,7 +310,7 @@ function DecisionList({ decisions }: { decisions: HandoffDecision[] }) {
       {decisions.map((item) => (
         <li key={item.revision.toString()} className="grid gap-2 px-3 py-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="secondary">{item.action}</Badge>
+            <Badge variant="secondary">{labels[item.action]}</Badge>
             <span className="text-muted-foreground font-mono text-xs">Revision {item.revision.toString()}</span>
             <time dateTime={when(item.timestampMs)} className="text-muted-foreground text-xs">
               {when(item.timestampMs)}
@@ -560,7 +580,13 @@ export function HandoffActivityPanel({
                   className="focus-visible:ring-ring grid gap-3 px-4 py-3 focus-visible:ring-2"
                 >
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="secondary">{item.status}</Badge>
+                    {item.status === 'awaiting_review' ? (
+                      <Badge variant="outline" aria-label="Pending delivery review">
+                        Awaiting a second administrator
+                      </Badge>
+                    ) : (
+                      <Badge variant="secondary">{item.status}</Badge>
+                    )}
                     <bdi className="font-mono text-xs wrap-anywhere">{item.handoffId}</bdi>
                     <span className="text-muted-foreground font-mono text-xs">Revision {item.revision.toString()}</span>
                   </div>

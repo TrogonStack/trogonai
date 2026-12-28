@@ -27,10 +27,15 @@ use trogonai_proto::teams::{CreateTeamRequest, GetTeamRequest, GetTeamResponse, 
 use super::{constants::GET_TEAM, router};
 
 fn viewer(origin: &str) -> Result<(TrustedProxy, HeaderMap)> {
+    let (proxy, [headers]) = viewers(origin, ["viewer"])?;
+    Ok((proxy, headers))
+}
+
+fn viewers<const N: usize>(origin: &str, subjects: [&str; N]) -> Result<(TrustedProxy, [HeaderMap; N])> {
     let issuer = "https://issuer.example";
     let audience = "console";
     let auth = DashboardAuthentication::trusted_proxy("teams", "edge", issuer, audience, origin)?;
-    let (jwks, headers) = signed_viewer(issuer, audience)?;
+    let (jwks, headers) = signed_subjects(issuer, audience, subjects)?;
     let verifier = JwksOidcVerifier::with_static_jwks(
         OidcIssuerUrl::parse(issuer)?,
         vec![audience.into()],
@@ -41,6 +46,17 @@ fn viewer(origin: &str) -> Result<(TrustedProxy, HeaderMap)> {
 }
 
 fn signed_viewer(issuer: &str, audience: &str) -> Result<(serde_json::Value, HeaderMap)> {
+    let (jwks, [headers]) = signed_subjects(issuer, audience, ["viewer"])?;
+    Ok((jwks, headers))
+}
+
+/// Signs distinct OIDC subjects with one fixture RSA key so they share a JWKS.
+fn signed_subjects<const N: usize>(
+    issuer: &str,
+    audience: &str,
+    subjects: [&str; N],
+) -> Result<(serde_json::Value, [HeaderMap; N])> {
+    anyhow::ensure!(!subjects.is_empty(), "at least one subject");
     let key = RsaPrivateKey::new(&mut OsRng, 2048)?;
     let jwks = json!({"keys": [{
         "kty":"RSA","alg":"RS256","kid":"fixture","use":"sig",
@@ -50,16 +66,16 @@ fn signed_viewer(issuer: &str, audience: &str) -> Result<(serde_json::Value, Hea
     let mut metadata = Header::new(Algorithm::RS256);
     metadata.kid = Some("fixture".into());
     let now = UNIX_EPOCH.elapsed()?.as_secs();
-    let claims = json!({"iss":issuer, "aud":audience, "sub":"viewer","iat":now, "exp":now+600});
-    let token = encode(
-        &metadata,
-        &claims,
-        &EncodingKey::from_rsa_der(key.to_pkcs1_der()?.as_bytes()),
-    )?;
-    let mut headers = HeaderMap::new();
-    let mut bearer = format!("Bearer {token}").parse::<axum::http::HeaderValue>()?;
-    bearer.set_sensitive(true);
-    headers.insert(header::AUTHORIZATION, bearer);
+    let encoding = EncodingKey::from_rsa_der(key.to_pkcs1_der()?.as_bytes());
+    let mut headers = std::array::from_fn(|_| HeaderMap::new());
+    for (subject, map) in subjects.into_iter().zip(&mut headers) {
+        anyhow::ensure!(!subject.trim().is_empty(), "blank subject");
+        let claims = json!({"iss":issuer, "aud":audience, "sub":subject, "iat":now, "exp":now+600});
+        let token = encode(&metadata, &claims, &encoding)?;
+        let mut bearer = format!("Bearer {token}").parse::<axum::http::HeaderValue>()?;
+        bearer.set_sensitive(true);
+        map.insert(header::AUTHORIZATION, bearer);
+    }
     Ok((jwks, headers))
 }
 

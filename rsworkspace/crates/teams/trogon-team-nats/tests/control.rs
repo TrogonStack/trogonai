@@ -497,3 +497,168 @@ async fn history_pages_newest_first_with_exclusive_before_revision() -> TestResu
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn second_administrator_must_approve_delivery_before_resume_or_pause() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let controls = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+
+    let requested = controls
+        .decide(
+            "shop",
+            "checkout",
+            "handoff-1",
+            command("admin", 1, &uuid_request(0x70), "request_review"),
+        )
+        .await?;
+    assert_eq!(
+        requested,
+        ControlState {
+            revision: 2,
+            status: "awaiting_review".into(),
+        }
+    );
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "handoff-1",
+                command("admin", 2, &uuid_request(0x71), "resume")
+            )
+            .await,
+        Err(ControlError::Invalid)
+    ));
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "handoff-1",
+                command("admin", 2, &uuid_request(0x72), "pause")
+            )
+            .await,
+        Err(ControlError::Invalid)
+    ));
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "handoff-1",
+                command("admin", 2, &uuid_request(0x73), "approve_delivery")
+            )
+            .await,
+        Err(ControlError::Conflict)
+    ));
+    assert_eq!(
+        controls.read("shop", "checkout", "handoff-1").await?,
+        requested,
+        "same-actor approval must not write"
+    );
+
+    let approve = command("reviewer", 2, &uuid_request(0x74), "approve_delivery");
+    let approved = controls
+        .decide("shop", "checkout", "handoff-1", approve.clone())
+        .await?;
+    assert_eq!(
+        approved,
+        ControlState {
+            revision: 3,
+            status: "active".into(),
+        }
+    );
+    assert_eq!(
+        controls
+            .decide("shop", "checkout", "handoff-1", approve.clone())
+            .await?,
+        approved
+    );
+
+    let page = controls.history("shop", "checkout", "handoff-1", None).await?;
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|decision| (decision.revision, decision.action.as_str(), decision.actor_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(3, "approve_delivery", "reviewer"), (2, "request_review", "admin")]
+    );
+
+    let reopened = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+    assert_eq!(reopened.read("shop", "checkout", "handoff-1").await?, approved);
+    assert_eq!(reopened.history("shop", "checkout", "handoff-1", None).await?, page);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_can_start_from_paused_and_cancel_while_awaiting_review() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let controls = HandoffControls::open(broker.jetstream().await, "tenant", budget()?).await?;
+    let paused = controls
+        .decide(
+            "shop",
+            "checkout",
+            "handoff-1",
+            command("admin", 1, &uuid_request(0x80), "pause"),
+        )
+        .await?;
+    assert_eq!(paused.status, "paused");
+
+    let requested = controls
+        .decide(
+            "shop",
+            "checkout",
+            "handoff-1",
+            command("admin", 2, &uuid_request(0x81), "request_review"),
+        )
+        .await?;
+    assert_eq!(requested.status, "awaiting_review");
+    assert_eq!(requested.revision, 3);
+
+    let request = command("admin", 2, &uuid_request(0x81), "request_review");
+    assert_eq!(
+        controls.decide("shop", "checkout", "handoff-1", request).await?,
+        requested
+    );
+
+    let cancelled = controls
+        .decide(
+            "shop",
+            "checkout",
+            "handoff-1",
+            command("other-admin", 3, &uuid_request(0x82), "cancel"),
+        )
+        .await?;
+    assert_eq!(
+        cancelled,
+        ControlState {
+            revision: 4,
+            status: "cancelled".into(),
+        }
+    );
+    assert!(matches!(
+        controls
+            .decide(
+                "shop",
+                "checkout",
+                "handoff-1",
+                command("reviewer", 4, &uuid_request(0x83), "approve_delivery")
+            )
+            .await,
+        Err(ControlError::Invalid)
+    ));
+
+    let page = controls.history("shop", "checkout", "handoff-1", None).await?;
+    assert_eq!(
+        page.decisions
+            .iter()
+            .map(|decision| (decision.action.as_str(), decision.actor_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![
+            ("cancel", "other-admin"),
+            ("request_review", "admin"),
+            ("pause", "admin")
+        ]
+    );
+    Ok(())
+}

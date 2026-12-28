@@ -3,7 +3,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{Decider, Decision, WritePrecondition};
 
 use super::ControlError;
-use super::action::{next_status, require_action};
+use super::action::{next_status, require_action, require_distinct_approver};
 use super::aggregate::ControlAggregate;
 use super::event::ControlEvent;
 use super::stream_id::ControlStreamId;
@@ -62,6 +62,7 @@ impl Decider for DecideControl {
         }
         let action = require_action(&command.command.action)?;
         let status = next_status(&state.status, action)?;
+        require_distinct_approver(action, &command.command.actor, state.review_requester())?;
         let revision = state.revision.checked_add(1).ok_or(ControlError::Invalid)?;
         Ok(Decision::event(ControlEvent {
             revision,

@@ -3,10 +3,13 @@ use uuid::Uuid;
 pub(crate) const PAUSE: &str = "pause";
 pub(crate) const RESUME: &str = "resume";
 pub(crate) const CANCEL: &str = "cancel";
+pub(crate) const REQUEST_REVIEW: &str = "request_review";
+pub(crate) const APPROVE_DELIVERY: &str = "approve_delivery";
 
 pub(crate) const ACTIVE: &str = "active";
 pub(crate) const PAUSED: &str = "paused";
 pub(crate) const CANCELLED: &str = "cancelled";
+pub(crate) const AWAITING_REVIEW: &str = "awaiting_review";
 
 pub(super) const LIMIT: NonZeroU64 = NonZeroU64::MIN.saturating_add(4095);
 

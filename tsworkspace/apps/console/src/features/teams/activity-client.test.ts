@@ -46,6 +46,7 @@ it('keeps only opaque pending private requests that are not replies, terminal, o
     privateRequest({ handoffId: 'queued-1', status: 'queued' }),
     privateRequest({ handoffId: 'paused-1', status: 'paused' }),
     privateRequest({ handoffId: 'prepared-1', status: 'prepared' }),
+    privateRequest({ handoffId: 'review-1', status: 'awaiting_review' }),
     privateRequest({ handoffId: ' invalid', status: 'accepted' }),
     privateRequest({ handoffId: 'auto-1', automaticTaskId }),
   ]);
@@ -129,6 +130,70 @@ it('discards duplicate, overlapping, oversized and misordered pages and invalid 
       code: Code.DataLoss,
     });
   }
+});
+
+it.each(['request_review', 'approve_delivery'] as const)(
+  'preserves verified %s decisions in handoff history',
+  async (action) => {
+    const schema = teamCollaboration.GetHandoffHistoryResponseSchema;
+    const message = create(schema, {
+      decisions: [
+        {
+          revision: 3n,
+          action,
+          actorId: 'person:kit',
+          reason: 'Second administrator delivery review',
+          timestampMs: 1_700_000_000_000n,
+        },
+      ],
+      nextBeforeRevision: 0n,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValueOnce(
+        new Response(Uint8Array.from(toBinary(schema, message)), {
+          headers: { 'content-type': 'application/proto' },
+        }),
+      ),
+    );
+    const page = await activityClient('current').getHandoffHistory(handoff);
+    expect(page.decisions).toEqual([
+      {
+        revision: 3n,
+        action,
+        actorId: 'person:kit',
+        reason: 'Second administrator delivery review',
+        timestampMs: 1_700_000_000_000n,
+      },
+    ]);
+  },
+);
+
+it('rejects unrecognized handoff decision actions', async () => {
+  const schema = teamCollaboration.GetHandoffHistoryResponseSchema;
+  const message = create(schema, {
+    decisions: [
+      {
+        revision: 3n,
+        action: 'tool_approve',
+        actorId: 'person:kit',
+        reason: 'Not a delivery review',
+        timestampMs: 1_700_000_000_000n,
+      },
+    ],
+    nextBeforeRevision: 0n,
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(Uint8Array.from(toBinary(schema, message)), {
+        headers: { 'content-type': 'application/proto' },
+      }),
+    ),
+  );
+  await expect(activityClient('current').getHandoffHistory(handoff)).rejects.toMatchObject({
+    code: Code.DataLoss,
+  });
 });
 
 it('rejects unpinned, unrecognized and contradictory Agent observations', async () => {

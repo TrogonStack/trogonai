@@ -169,9 +169,10 @@ it('loads activity over session-bound Connect without private bodies or browser 
 });
 
 it.each([
-  ['accepted', ['Pause', 'Cancel']],
-  ['queued', ['Pause', 'Cancel']],
-  ['paused', ['Resume', 'Cancel']],
+  ['accepted', ['Pause', 'Request review', 'Cancel']],
+  ['queued', ['Pause', 'Request review', 'Cancel']],
+  ['paused', ['Resume', 'Request review', 'Cancel']],
+  ['awaiting_review', ['Approve delivery', 'Cancel']],
   ['completed', []],
   ['cancelled', []],
 ] as const)('offers controls only for actionable %s handoffs', async (status, labels) => {
@@ -179,7 +180,7 @@ it.each([
   render(page());
   await screen.findByText('handoff-1');
   const offered = new Set<string>(labels);
-  for (const label of ['Pause', 'Resume', 'Cancel']) {
+  for (const label of ['Pause', 'Resume', 'Cancel', 'Request review', 'Approve delivery']) {
     if (offered.has(label)) expect(screen.getByRole('button', { name: label })).toBeVisible();
     else expect(screen.queryByRole('button', { name: label })).toBeNull();
   }
@@ -190,6 +191,7 @@ it('hides controls when the viewer cannot control handoffs', async () => {
   render(page());
   await screen.findByText('handoff-1');
   expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Request review' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
 });
 
@@ -253,6 +255,114 @@ it('requires a cancellation reason before confirming cancel', async () => {
     request.mock.calls.find(([path]) => path === controlRoute)![1]!.body as Uint8Array,
   );
   expect(body).toMatchObject({ action: 'cancel', reason: 'Operator stop', handoffId: 'handoff-1' });
+});
+
+it('requests second-administrator delivery review without exposing private text or tool approvals', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'accepted' })] }))
+    .mockResolvedValueOnce(controlReply(entry({ status: 'awaiting_review', revision: 9007199254740994n })))
+    .mockResolvedValueOnce(
+      activityReply({ entries: [entry({ status: 'awaiting_review', revision: 9007199254740994n })] }),
+    );
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Request review' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/different Project administrator/i)).toBeVisible();
+  expect(dialog.getByText(/Hold delivery until/i)).toBeVisible();
+  expect(dialog.getByText(/grants no tool permissions/i)).toBeVisible();
+  expect(dialog.queryByText(/sealed|message body|tool approval/i)).toBeNull();
+  expect(dialog.getByRole('button', { name: 'Confirm request review' })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Need a second look' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm request review' }));
+  await waitFor(() => expect(request.mock.calls.some(([path]) => path === controlRoute)).toBe(true));
+  const body = fromBinary(
+    teamCollaboration.ControlHandoffRequestSchema,
+    request.mock.calls.find(([path]) => path === controlRoute)![1]!.body as Uint8Array,
+  );
+  expect(body).toMatchObject({
+    action: 'request_review',
+    reason: 'Need a second look',
+    handoffId: 'handoff-1',
+    expectedRevision: 9007199254740993n,
+  });
+  expect(body.requestId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(await screen.findByLabelText('Pending delivery review')).toHaveTextContent('Awaiting a second administrator');
+  expect(screen.getByRole('button', { name: 'Approve delivery' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Pause' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Resume' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Request review' })).toBeNull();
+});
+
+it('lets a different administrator approve delivery from awaiting review', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'awaiting_review' })] }))
+    .mockResolvedValueOnce(controlReply(entry({ status: 'accepted', revision: 9007199254740994n })))
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'accepted', revision: 9007199254740994n })] }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  expect(screen.getByLabelText('Pending delivery review')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Approve delivery' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/who requested review cannot approve/i)).toBeVisible();
+  expect(dialog.getByText(/Release the hold on this delivery/i)).toBeVisible();
+  expect(dialog.getByText(/grants no tool permissions/i)).toBeVisible();
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Delivery looks safe' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm approve delivery' }));
+  await waitFor(() => expect(request.mock.calls.some(([path]) => path === controlRoute)).toBe(true));
+  const body = fromBinary(
+    teamCollaboration.ControlHandoffRequestSchema,
+    request.mock.calls.find(([path]) => path === controlRoute)![1]!.body as Uint8Array,
+  );
+  expect(body).toMatchObject({
+    action: 'approve_delivery',
+    reason: 'Delivery looks safe',
+    handoffId: 'handoff-1',
+  });
+  expect(await within(screen.getByRole('list', { name: 'Handoff activity' })).findByText('accepted')).toBeVisible();
+  expect(screen.queryByLabelText('Pending delivery review')).toBeNull();
+});
+
+it('surfaces a stale conflict when the same administrator cannot approve delivery', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'awaiting_review' })] }))
+    .mockResolvedValueOnce(Response.json({ code: 'aborted', message: 'same actor' }, { status: 409 }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Approve delivery' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Self approve' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm approve delivery' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Only a different Project administrator can approve');
+  expect(dialog.queryByText(/same actor/i)).toBeNull();
+});
+
+it('cancels a handoff that is awaiting delivery review', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'awaiting_review' })] }))
+    .mockResolvedValueOnce(controlReply(entry({ status: 'cancelled', revision: 9007199254740995n })))
+    .mockResolvedValueOnce(activityReply({ entries: [] }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Stop before delivery' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm cancel' }));
+  await waitFor(() => expect(request.mock.calls.some(([path]) => path === controlRoute)).toBe(true));
+  const body = fromBinary(
+    teamCollaboration.ControlHandoffRequestSchema,
+    request.mock.calls.find(([path]) => path === controlRoute)![1]!.body as Uint8Array,
+  );
+  expect(body).toMatchObject({ action: 'cancel', reason: 'Stop before delivery', handoffId: 'handoff-1' });
 });
 
 it.each([
@@ -1012,7 +1122,21 @@ it('refreshes automatic work status and drops it when work authority is lost', a
 });
 
 it('loads decision history on demand for the selected handoff and shows actor and reason only there', async () => {
-  const client = mockActivity();
+  const client = mockActivity({
+    getHandoffHistory: vi.fn(async () =>
+      historyPage({
+        decisions: [
+          decision({
+            revision: 9007199254740994n,
+            action: 'approve_delivery',
+            actorId: 'person:kit',
+            reason: 'Second admin delivery ok',
+          }),
+          decision({ action: 'request_review', reason: 'Hold for second admin' }),
+        ],
+      }),
+    ),
+  });
   render(panel({ client }));
   await screen.findByText('handoff-1');
   expect(client.getHandoffHistory).not.toHaveBeenCalled();
@@ -1028,11 +1152,15 @@ it('loads decision history on demand for the selected handoff and shows actor an
     vi.mocked(client.getHandoffHistory).mock.calls.every(([{ beforeRevision }]) => beforeRevision === undefined),
   ).toBe(true);
   expect(within(list).getByText('person:ada')).toBeVisible();
-  expect(within(list).getByText('Hold for review')).toBeVisible();
-  expect(within(list).getByText('pause')).toBeVisible();
+  expect(within(list).getByText('person:kit')).toBeVisible();
+  expect(within(list).getByText('Hold for second admin')).toBeVisible();
+  expect(within(list).getByText('Second admin delivery ok')).toBeVisible();
+  expect(within(list).getByText('Request review')).toBeVisible();
+  expect(within(list).getByText('Approve delivery')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Request review' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeVisible();
-  expect(screen.queryByText(/private|sealed|body/i)).toBeNull();
+  expect(screen.queryByText(/sealed|message body/i)).toBeNull();
 });
 
 it('pages earlier decisions with an exclusive beforeRevision cursor', async () => {
