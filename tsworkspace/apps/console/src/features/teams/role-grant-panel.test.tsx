@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { AgentPresence } from './activity-client';
-import type { RoleGrantClient, RoleGrantRead } from './role-grant-client';
+import type { RoleGrantClient, RoleGrantRead, TeamWorkUsage } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 
 const projectId = 'shop.eu';
@@ -14,6 +14,7 @@ const agentRevision = 9007199254740993n;
 const grantRevision = 9007199254740993n;
 const expiresAtMs = 4_102_444_800_000n;
 const observedAtMs = 1_704_067_200_000n;
+const policyExpiresAtMs = 4_102_448_000_000n;
 const maxTimer = 2_147_483_647;
 
 function presence(overrides: Partial<AgentPresence> = {}): AgentPresence {
@@ -24,6 +25,22 @@ function presence(overrides: Partial<AgentPresence> = {}): AgentPresence {
     condition: '',
     deliveryCapability: 'on_user_prompt',
     expiresAtMs,
+    ...overrides,
+  };
+}
+
+function workUsage(overrides: Partial<TeamWorkUsage> = {}): TeamWorkUsage {
+  return {
+    policyRevision: 7n,
+    expiresAtMs: policyExpiresAtMs,
+    reservedUnits: 3n,
+    unitLimit: 6n,
+    activeClaims: 1n,
+    claimLimit: 2n,
+    completedUnits: 4n,
+    cumulativeLimit: 10n,
+    outstandingDelegations: 1n,
+    delegationLimit: 2n,
     ...overrides,
   };
 }
@@ -565,4 +582,219 @@ it('clears reservation observation when access is denied after load', async () =
   expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
   expect(screen.queryByLabelText('Active claim reservations')).toBeNull();
   expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+});
+
+it('shows shared Team limits with policy revision, observed time, and expiry', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        reservations: { reservedClaimBudget: 3n, observedAtMs },
+        workUsage: workUsage(),
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const limits = screen.getByLabelText('Shared Team limits');
+  expect(limits).toHaveTextContent('policy revision 7');
+  expect(limits).toHaveTextContent('expires 2100-01-01T00:53:20.000Z');
+  expect(limits).toHaveTextContent('as of 2024-01-01T00:00:00.000Z');
+  expect(limits).toHaveTextContent('Reserved units 3 of 6 · 3 remaining');
+  expect(limits).toHaveTextContent('Concurrent claims 1 of 2 · 1 remaining');
+  expect(limits).toHaveTextContent('Cumulative 7 of 10 (4 completed + 3 reserved) · 3 remaining');
+  expect(limits).toHaveTextContent('Private delegations from this Agent 1 of 2 · 1 remaining');
+  expect(limits).toHaveTextContent('Provider charges are excluded');
+});
+
+it('keeps exact zero Team usage and distinguishes a zero limit from under-ceiling headroom', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        reservations: { reservedClaimBudget: 0n, observedAtMs },
+        workUsage: workUsage({
+          reservedUnits: 0n,
+          unitLimit: 9007199254740993n,
+          activeClaims: 0n,
+          claimLimit: 0n,
+          completedUnits: 0n,
+          cumulativeLimit: 9007199254740993n,
+          outstandingDelegations: 0n,
+          delegationLimit: 0n,
+          policyRevision: 9007199254740993n,
+        }),
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const limits = screen.getByLabelText('Shared Team limits');
+  expect(limits).toHaveTextContent('Reserved units 0 of 9007199254740993 · 9007199254740993 remaining');
+  expect(limits).toHaveTextContent('Concurrent claims 0 of 0 · limit is zero');
+  expect(limits).toHaveTextContent(
+    'Cumulative 0 of 9007199254740993 (0 completed + 0 reserved) · 9007199254740993 remaining',
+  );
+  expect(limits).toHaveTextContent('Private delegations from this Agent 0 of 0 · limit is zero');
+  expect(limits).toHaveTextContent('policy revision 9007199254740993');
+  expect(limits).not.toHaveTextContent('unavailable');
+});
+
+it('marks Team limits at and over ceiling, including over a zero limit', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        reservations: { reservedClaimBudget: 5n, observedAtMs },
+        workUsage: workUsage({
+          reservedUnits: 6n,
+          unitLimit: 6n,
+          activeClaims: 3n,
+          claimLimit: 2n,
+          completedUnits: 5n,
+          cumulativeLimit: 10n,
+          outstandingDelegations: 2n,
+          delegationLimit: 0n,
+        }),
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const limits = screen.getByLabelText('Shared Team limits');
+  expect(limits).toHaveTextContent('Reserved units 6 of 6 · at ceiling');
+  expect(limits).toHaveTextContent('Concurrent claims 3 of 2 · over ceiling by 1');
+  expect(limits).toHaveTextContent('Cumulative 11 of 10 (5 completed + 6 reserved) · over ceiling by 1');
+  expect(limits).toHaveTextContent('Private delegations from this Agent 2 of 0 · limit is zero · over ceiling by 2');
+});
+
+it('is honest when shared Team limits are unavailable and does not invent zeros', async () => {
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        reservations: { reservedClaimBudget: 2n, observedAtMs },
+      }),
+    ),
+  });
+  await loadRemy(client);
+  const limits = screen.getByLabelText('Shared Team limits');
+  expect(limits).toHaveTextContent('Shared Team limits are unavailable right now');
+  expect(limits).not.toHaveTextContent('0 of');
+  expect(limits).not.toHaveTextContent('Reserved units');
+  expect(limits).not.toHaveTextContent('policy revision');
+});
+
+it('clears shared Team limits when the observed grant expires', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          expiresAtMs: BigInt(Date.now() - 1),
+          reservations: { reservedClaimBudget: 2n, observedAtMs },
+          workUsage: workUsage(),
+        }),
+      )
+      .mockResolvedValueOnce(
+        grant({
+          revision: grantRevision + 1n,
+          expiresAtMs: BigInt(Date.now() + 60_000),
+          reservations: { reservedClaimBudget: 1n, observedAtMs },
+          workUsage: workUsage({ reservedUnits: 1n, completedUnits: 0n }),
+        }),
+      ),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  expect(await screen.findByText('Observed grant expired. Refresh to check for renewal.')).toBeVisible();
+  expect(screen.queryByLabelText('Shared Team limits')).toBeNull();
+  expect(screen.queryByText('Reserved units 3 of 6')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  expect(await screen.findByLabelText('Shared Team limits')).toHaveTextContent('Reserved units 1 of 6');
+  expect(screen.getByLabelText('Shared Team limits')).not.toHaveTextContent('Reserved units 3 of 6');
+});
+
+it('clears shared Team limits when the selected Agent revision changes', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          reservations: { reservedClaimBudget: 3n, observedAtMs },
+          workUsage: workUsage(),
+        }),
+      )
+      .mockResolvedValueOnce(
+        grant({
+          agentId: 'agent:sage',
+          agentRevision: 2n,
+          claimCapacity: 1n,
+        }),
+      ),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Shared Team limits')).toHaveTextContent('Reserved units 3 of 6');
+  fireEvent.change(screen.getByLabelText('Agent revision'), {
+    target: { value: JSON.stringify(['agent:sage', '2']) },
+  });
+  expect(screen.queryByLabelText('Shared Team limits')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Load current grant' }));
+  expect(await screen.findByLabelText('Shared Team limits')).toHaveTextContent(
+    'Shared Team limits are unavailable right now',
+  );
+  expect(screen.getByLabelText('Shared Team limits')).not.toHaveTextContent('Reserved units 3 of 6');
+});
+
+it('clears shared Team limits when access is denied after load', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          reservations: { reservedClaimBudget: 2n, observedAtMs },
+          workUsage: workUsage(),
+        }),
+      )
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Shared Team limits')).toHaveTextContent('Reserved units 3 of 6');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByLabelText('Shared Team limits')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Current role grant' })).toBeNull();
+});
+
+it('replaces shared Team limits on refresh after a grant change', async () => {
+  const client = mockClient({
+    getRoleGrant: vi
+      .fn()
+      .mockResolvedValueOnce(
+        grant({
+          reservations: { reservedClaimBudget: 3n, observedAtMs },
+          workUsage: workUsage(),
+        }),
+      )
+      .mockResolvedValueOnce(
+        grant({
+          revision: grantRevision + 1n,
+          reservations: { reservedClaimBudget: 5n, observedAtMs },
+          workUsage: workUsage({
+            policyRevision: 8n,
+            reservedUnits: 5n,
+            activeClaims: 2n,
+            completedUnits: 5n,
+            outstandingDelegations: 0n,
+          }),
+        }),
+      ),
+  });
+  await loadRemy(client);
+  expect(screen.getByLabelText('Shared Team limits')).toHaveTextContent('policy revision 7');
+  expect(screen.getByLabelText('Shared Team limits')).toHaveTextContent('Reserved units 3 of 6');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh grant' }));
+  await waitFor(() => expect(screen.getByLabelText('Shared Team limits')).toHaveTextContent('policy revision 8'));
+  const limits = screen.getByLabelText('Shared Team limits');
+  expect(limits).toHaveTextContent('Reserved units 5 of 6 · 1 remaining');
+  expect(limits).toHaveTextContent('Concurrent claims 2 of 2 · at ceiling');
+  expect(limits).toHaveTextContent('Cumulative 10 of 10 (5 completed + 5 reserved) · at ceiling');
+  expect(limits).toHaveTextContent('Private delegations from this Agent 0 of 2 · 2 remaining');
+  expect(limits).not.toHaveTextContent('Reserved units 3 of 6');
 });

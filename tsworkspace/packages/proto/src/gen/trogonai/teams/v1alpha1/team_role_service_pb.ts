@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_role_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_role_service: GenFile = /*@__PURE__*/
-  fileDesc("Ci90cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX3JvbGVfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEi4wEKDVJvbGVHcmFudFZpZXcSQgoIYWdlbnRfaWQYASABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgCIAEoBEIHukgEMgIgABIZCghyZXZpc2lvbhgDIAEoBEIHukgEMgIgABINCgVyb2xlcxgEIAMoCRIUCgxjYXBhYmlsaXRpZXMYBSADKAkSFgoOY2xhaW1fY2FwYWNpdHkYBiABKAQSFQoNZXhwaXJlc19hdF9tcxgHIAEoBCKAAgoTR2V0Um9sZUdyYW50UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEkIKCGFnZW50X2lkGAMgASgLMigudHJvZ29uYWkuYWdlbnRzLmFnZW50cy52MWFscGhhMS5BZ2VudElkQga6SAPIAQESHwoOYWdlbnRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiogEKFEdldFJvbGVHcmFudFJlc3BvbnNlEj0KBWdyYW50GAEgASgLMiYudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm9sZUdyYW50Vmlld0IGukgDyAEBEh0KFXJlc2VydmVkX2NsYWltX2J1ZGdldBgCIAEoBBIsChtyZXNlcnZhdGlvbnNfb2JzZXJ2ZWRfYXRfbXMYAyABKARCB7pIBDICIAAi+wIKFlJlZHVjZVJvbGVHcmFudFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiIKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgEQge6SAQyAiAAEg0KBXJvbGVzGAYgAygJEhQKDGNhcGFiaWxpdGllcxgHIAMoCRIWCg5jbGFpbV9jYXBhY2l0eRgIIAEoBBIVCg1leHBpcmVzX2F0X21zGAkgASgEIlgKF1JlZHVjZVJvbGVHcmFudFJlc3BvbnNlEj0KBWdyYW50GAEgASgLMiYudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm9sZUdyYW50Vmlld0IGukgDyAEBIqcCChZSZXZva2VSb2xlR3JhbnRSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESQgoIYWdlbnRfaWQYAyABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIiChFleHBlY3RlZF9yZXZpc2lvbhgFIAEoBEIHukgEMgIgACIrChdSZXZva2VSb2xlR3JhbnRSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBDLqAgoPVGVhbVJvbGVTZXJ2aWNlEmsKDEdldFJvbGVHcmFudBIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldFJvbGVHcmFudFJlcXVlc3QaLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRSb2xlR3JhbnRSZXNwb25zZRJ0Cg9SZWR1Y2VSb2xlR3JhbnQSLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWR1Y2VSb2xlR3JhbnRSZXF1ZXN0GjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmVkdWNlUm9sZUdyYW50UmVzcG9uc2USdAoPUmV2b2tlUm9sZUdyYW50Ei8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmV2b2tlUm9sZUdyYW50UmVxdWVzdBowLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJldm9rZVJvbGVHcmFudFJlc3BvbnNlYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_agents_agents_v1alpha1_identity, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("Ci90cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX3JvbGVfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEi4wEKDVJvbGVHcmFudFZpZXcSQgoIYWdlbnRfaWQYASABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgCIAEoBEIHukgEMgIgABIZCghyZXZpc2lvbhgDIAEoBEIHukgEMgIgABINCgVyb2xlcxgEIAMoCRIUCgxjYXBhYmlsaXRpZXMYBSADKAkSFgoOY2xhaW1fY2FwYWNpdHkYBiABKAQSFQoNZXhwaXJlc19hdF9tcxgHIAEoBCKAAgoTR2V0Um9sZUdyYW50UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEkIKCGFnZW50X2lkGAMgASgLMigudHJvZ29uYWkuYWdlbnRzLmFnZW50cy52MWFscGhhMS5BZ2VudElkQga6SAPIAQESHwoOYWdlbnRfcmV2aXNpb24YBCABKARCB7pIBDICIAAi3gEKFEdldFJvbGVHcmFudFJlc3BvbnNlEj0KBWdyYW50GAEgASgLMiYudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm9sZUdyYW50Vmlld0IGukgDyAEBEh0KFXJlc2VydmVkX2NsYWltX2J1ZGdldBgCIAEoBBIsChtyZXNlcnZhdGlvbnNfb2JzZXJ2ZWRfYXRfbXMYAyABKARCB7pIBDICIAASOgoKd29ya191c2FnZRgEIAEoCzImLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1Xb3JrVXNhZ2UilwIKDVRlYW1Xb3JrVXNhZ2USIAoPcG9saWN5X3JldmlzaW9uGAEgASgEQge6SAQyAiAAEh4KDWV4cGlyZXNfYXRfbXMYAiABKARCB7pIBDICIAASFgoOcmVzZXJ2ZWRfdW5pdHMYAyABKAQSEgoKdW5pdF9saW1pdBgEIAEoBBIVCg1hY3RpdmVfY2xhaW1zGAUgASgEEhMKC2NsYWltX2xpbWl0GAYgASgEEhcKD2NvbXBsZXRlZF91bml0cxgHIAEoBBIYChBjdW11bGF0aXZlX2xpbWl0GAggASgEEh8KF291dHN0YW5kaW5nX2RlbGVnYXRpb25zGAkgASgEEhgKEGRlbGVnYXRpb25fbGltaXQYCiABKAQi+wIKFlJlZHVjZVJvbGVHcmFudFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiIKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgEQge6SAQyAiAAEg0KBXJvbGVzGAYgAygJEhQKDGNhcGFiaWxpdGllcxgHIAMoCRIWCg5jbGFpbV9jYXBhY2l0eRgIIAEoBBIVCg1leHBpcmVzX2F0X21zGAkgASgEIlgKF1JlZHVjZVJvbGVHcmFudFJlc3BvbnNlEj0KBWdyYW50GAEgASgLMiYudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm9sZUdyYW50Vmlld0IGukgDyAEBIqcCChZSZXZva2VSb2xlR3JhbnRSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESQgoIYWdlbnRfaWQYAyABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIiChFleHBlY3RlZF9yZXZpc2lvbhgFIAEoBEIHukgEMgIgACIrChdSZXZva2VSb2xlR3JhbnRSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBDLqAgoPVGVhbVJvbGVTZXJ2aWNlEmsKDEdldFJvbGVHcmFudBIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldFJvbGVHcmFudFJlcXVlc3QaLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRSb2xlR3JhbnRSZXNwb25zZRJ0Cg9SZWR1Y2VSb2xlR3JhbnQSLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWR1Y2VSb2xlR3JhbnRSZXF1ZXN0GjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmVkdWNlUm9sZUdyYW50UmVzcG9uc2USdAoPUmV2b2tlUm9sZUdyYW50Ei8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmV2b2tlUm9sZUdyYW50UmVxdWVzdBowLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJldm9rZVJvbGVHcmFudFJlc3BvbnNlYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_agents_agents_v1alpha1_identity, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * Safe view of one Agent's live grant. Roles and capabilities are sorted.
@@ -117,7 +117,8 @@ export type GetRoleGrantResponse = Message<"trogonai.teams.v1alpha1.GetRoleGrant
    * no authority and is not provider spend. Both fields are absent when the
    * observation is unavailable; an explicit zero reserved budget is meaningful.
    * When present, reservations_observed_at_ms is a positive UTC millisecond
-   * timestamp since the Unix epoch.
+   * timestamp since the Unix epoch. That instant is required with
+   * reserved_claim_budget and is the observation time for work_usage.
    *
    * @generated from field: uint64 reserved_claim_budget = 2;
    */
@@ -127,6 +128,18 @@ export type GetRoleGrantResponse = Message<"trogonai.teams.v1alpha1.GetRoleGrant
    * @generated from field: uint64 reservations_observed_at_ms = 3;
    */
   reservationsObservedAtMs: bigint;
+
+  /**
+   * Optional advisory aggregate for this Team's shared Work ceilings and usage.
+   * Outstanding delegation count is for the selected Agent only. The observation
+   * instant is reservations_observed_at_ms, required with reserved_claim_budget.
+   * When present, every field is set together, including zeros. Cumulative usage
+   * is completed_units plus reserved_units. Grants no authority and is not
+   * provider spend. Absent when unavailable or disabled.
+   *
+   * @generated from field: trogonai.teams.v1alpha1.TeamWorkUsage work_usage = 4;
+   */
+  workUsage?: TeamWorkUsage | undefined;
 };
 
 /**
@@ -135,6 +148,72 @@ export type GetRoleGrantResponse = Message<"trogonai.teams.v1alpha1.GetRoleGrant
  */
 export const GetRoleGrantResponseSchema: GenMessage<GetRoleGrantResponse> = /*@__PURE__*/
   messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 2);
+
+/**
+ * Advisory shared Work usage and ceilings for one Team.
+ *
+ * @generated from message trogonai.teams.v1alpha1.TeamWorkUsage
+ */
+export type TeamWorkUsage = Message<"trogonai.teams.v1alpha1.TeamWorkUsage"> & {
+  /**
+   * @generated from field: uint64 policy_revision = 1;
+   */
+  policyRevision: bigint;
+
+  /**
+   * Exclusive UTC deadline in milliseconds since the Unix epoch.
+   *
+   * @generated from field: uint64 expires_at_ms = 2;
+   */
+  expiresAtMs: bigint;
+
+  /**
+   * @generated from field: uint64 reserved_units = 3;
+   */
+  reservedUnits: bigint;
+
+  /**
+   * @generated from field: uint64 unit_limit = 4;
+   */
+  unitLimit: bigint;
+
+  /**
+   * @generated from field: uint64 active_claims = 5;
+   */
+  activeClaims: bigint;
+
+  /**
+   * @generated from field: uint64 claim_limit = 6;
+   */
+  claimLimit: bigint;
+
+  /**
+   * @generated from field: uint64 completed_units = 7;
+   */
+  completedUnits: bigint;
+
+  /**
+   * @generated from field: uint64 cumulative_limit = 8;
+   */
+  cumulativeLimit: bigint;
+
+  /**
+   * @generated from field: uint64 outstanding_delegations = 9;
+   */
+  outstandingDelegations: bigint;
+
+  /**
+   * @generated from field: uint64 delegation_limit = 10;
+   */
+  delegationLimit: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.TeamWorkUsage.
+ * Use `create(TeamWorkUsageSchema)` to create a new message.
+ */
+export const TeamWorkUsageSchema: GenMessage<TeamWorkUsage> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 3);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ReduceRoleGrantRequest
@@ -195,7 +274,7 @@ export type ReduceRoleGrantRequest = Message<"trogonai.teams.v1alpha1.ReduceRole
  * Use `create(ReduceRoleGrantRequestSchema)` to create a new message.
  */
 export const ReduceRoleGrantRequestSchema: GenMessage<ReduceRoleGrantRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 3);
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 4);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ReduceRoleGrantResponse
@@ -212,7 +291,7 @@ export type ReduceRoleGrantResponse = Message<"trogonai.teams.v1alpha1.ReduceRol
  * Use `create(ReduceRoleGrantResponseSchema)` to create a new message.
  */
 export const ReduceRoleGrantResponseSchema: GenMessage<ReduceRoleGrantResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 4);
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 5);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.RevokeRoleGrantRequest
@@ -249,7 +328,7 @@ export type RevokeRoleGrantRequest = Message<"trogonai.teams.v1alpha1.RevokeRole
  * Use `create(RevokeRoleGrantRequestSchema)` to create a new message.
  */
 export const RevokeRoleGrantRequestSchema: GenMessage<RevokeRoleGrantRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 5);
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 6);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.RevokeRoleGrantResponse
@@ -268,7 +347,7 @@ export type RevokeRoleGrantResponse = Message<"trogonai.teams.v1alpha1.RevokeRol
  * Use `create(RevokeRoleGrantResponseSchema)` to create a new message.
  */
 export const RevokeRoleGrantResponseSchema: GenMessage<RevokeRoleGrantResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 6);
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 7);
 
 /**
  * Signed human-admin operations for versioned Agent role grants.

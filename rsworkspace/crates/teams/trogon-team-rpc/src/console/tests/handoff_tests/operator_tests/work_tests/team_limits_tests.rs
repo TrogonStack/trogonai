@@ -12,6 +12,32 @@ fn ceilings(team_units: u64, team_claims: u64, cumulative_units: u64) -> WorkCei
     }
 }
 
+fn assert_work_usage(
+    read: &GetRoleGrantResponse,
+    revision: u64,
+    deadline: u64,
+    limits: WorkCeilings,
+    reserved: u64,
+    claims: u64,
+    completed: u64,
+) {
+    assert!(
+        read.reservations_observed_at_ms
+            .is_some_and(|time| time > 0 && time < deadline)
+    );
+    let usage = &read.work_usage;
+    assert_eq!(usage.policy_revision, Some(revision));
+    assert_eq!(usage.expires_at_ms, Some(deadline));
+    assert_eq!(usage.reserved_units, Some(reserved));
+    assert_eq!(usage.unit_limit, Some(limits.team_units));
+    assert_eq!(usage.active_claims, Some(claims));
+    assert_eq!(usage.claim_limit, Some(limits.team_claims));
+    assert_eq!(usage.completed_units, Some(completed));
+    assert_eq!(usage.cumulative_limit, Some(limits.cumulative_units));
+    assert_eq!(usage.outstanding_delegations, Some(0));
+    assert_eq!(usage.delegation_limit, Some(limits.delegations_per_agent));
+}
+
 fn expires_at_ms(ttl_ms: i64) -> Result<u64> {
     Ok(u64::try_from(chrono::Utc::now().timestamp_millis() + ttl_ms)?)
 }
@@ -29,7 +55,11 @@ async fn provision_work_limits(setup: &Setup) -> Result<WorkLimits> {
 }
 
 async fn limited_work_host(setup: &Setup) -> Result<Arc<Host>> {
-    let host = setup.work_host().await?;
+    with_limits(setup, false).await
+}
+
+async fn with_limits(setup: &Setup, automatic: bool) -> Result<Arc<Host>> {
+    let host = setup.work_host_options(true, automatic).await?;
     let host = Arc::into_inner(host)
         .ok_or_else(|| anyhow::anyhow!("work host still shared"))?
         .with_work_limits(setup.js.clone())
@@ -38,6 +68,10 @@ async fn limited_work_host(setup: &Setup) -> Result<Arc<Host>> {
 }
 
 pub(super) async fn limited_delegation_host(setup: &Setup, maximum: u64) -> Result<Arc<Host>> {
+    limited_role_host(setup, maximum, false).await
+}
+
+pub(super) async fn limited_role_host(setup: &Setup, maximum: u64, automatic: bool) -> Result<Arc<Host>> {
     let limits = provision_work_limits(setup).await?;
     let policy = WorkCeilings {
         delegations_per_agent: maximum,
@@ -51,7 +85,7 @@ pub(super) async fn limited_delegation_host(setup: &Setup, maximum: u64) -> Resu
     } else {
         limits.publish("checkout", policy, expires_at_ms(600_000)?, 0).await?;
     }
-    limited_work_host(setup).await
+    with_limits(setup, automatic).await
 }
 
 fn claim(task: u64, budget: u64) -> ClaimWorkRequest {
@@ -116,6 +150,9 @@ async fn cross_agent_team_limits_serialize_claims_across_restart() -> Result<()>
         broker.rpc(name).await?.enroll(&enrollment(name, "one")).await?;
         setup.grant(name).await?;
     }
+    let idle = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(idle.reserved_claim_budget, Some(0));
+    assert_work_usage(&idle, revision, deadline, ceilings(10, 1, 5), 0, 0, 0);
     let quinn = broker.work("quinn").await?;
     let remy = broker.work("remy").await?;
     assert!(quinn.claim_work(&claim(1, 0)).await.is_err_and(denied));
@@ -138,6 +175,18 @@ async fn cross_agent_team_limits_serialize_claims_across_restart() -> Result<()>
     assert!(winner.list_eligible_work(&list()).await?.offers.is_empty());
     assert!(loser.list_eligible_work(&list()).await?.offers.is_empty());
     assert!(loser.claim_work(&pending).await.is_err_and(denied));
+    let holder = accepted
+        .work
+        .holder_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing holder"))?;
+    let other = if holder == "quinn" { "remy" } else { "quinn" };
+    let held = read_role_grant(&app, &operator, holder).await?;
+    assert_eq!(held.reserved_claim_budget, Some(3));
+    assert_work_usage(&held, revision, deadline, ceilings(10, 1, 5), 3, 1, 0);
+    let idle = read_role_grant(&app, &operator, other).await?;
+    assert_eq!(idle.reserved_claim_budget, Some(0));
+    assert_work_usage(&idle, revision, deadline, ceilings(10, 1, 5), 3, 1, 0);
 
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
@@ -147,32 +196,46 @@ async fn cross_agent_team_limits_serialize_claims_across_restart() -> Result<()>
     let host = limited_work_host(&setup).await?;
     let work = host.register_work(&service).await?;
     setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
     assert!(loser.claim_work(&pending).await.is_err_and(denied));
     assert!(winner.list_eligible_work(&list()).await?.offers.is_empty());
     assert!(loser.list_eligible_work(&list()).await?.offers.is_empty());
+    let held = read_role_grant(&app, &operator, holder).await?;
+    assert_eq!(held.reserved_claim_budget, Some(3));
+    assert_work_usage(&held, revision, deadline, ceilings(10, 1, 5), 3, 1, 0);
 
     // Renewal at both active ceilings extends the same claim.
-    revision = limits
-        .publish("checkout", ceilings(3, 1, 5), expires_at_ms(600_000)?, revision)
-        .await?;
+    let reduced = expires_at_ms(600_000)?;
+    revision = limits.publish("checkout", ceilings(3, 1, 5), reduced, revision).await?;
     let accepted = winner.renew_work(&renew(&accepted.work)).await?;
     assert!(accepted.work.claim_expires_at_ms > Some(deadline));
-    revision = limits
-        .publish("checkout", ceilings(2, 1, 5), expires_at_ms(600_000)?, revision)
-        .await?;
+    let held = read_role_grant(&app, &operator, holder).await?;
+    assert_eq!(held.reserved_claim_budget, Some(3));
+    assert_work_usage(&held, revision, reduced, ceilings(3, 1, 5), 3, 1, 0);
+    let cut = expires_at_ms(600_000)?;
+    revision = limits.publish("checkout", ceilings(2, 1, 5), cut, revision).await?;
     assert!(winner.renew_work(&renew(&accepted.work)).await.is_err_and(denied));
+    let held = read_role_grant(&app, &operator, holder).await?;
+    assert_eq!(held.reserved_claim_budget, Some(3));
+    assert_work_usage(&held, revision, cut, ceilings(2, 1, 5), 3, 1, 0);
     let finished = winner.complete_work(&complete(&accepted.work, "result-1")).await?;
     assert_eq!(finished.work.status.as_deref(), Some("completed"));
+    let done = read_role_grant(&app, &operator, holder).await?;
+    assert_eq!(done.reserved_claim_budget, Some(0));
+    assert_work_usage(&done, revision, cut, ceilings(2, 1, 5), 0, 0, 3);
 
     // The slot is free, but the completed claim consumed three of five units.
-    limits
-        .publish("checkout", ceilings(10, 1, 5), expires_at_ms(600_000)?, revision)
+    let recovered_deadline = expires_at_ms(600_000)?;
+    revision = limits
+        .publish("checkout", ceilings(10, 1, 5), recovered_deadline, revision)
         .await?;
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
+    drop(app);
     drop(host);
     let host = limited_work_host(&setup).await?;
     let work = host.register_work(&service).await?;
     setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
     assert!(loser.list_eligible_work(&list()).await?.offers.is_empty());
     assert!(loser.claim_work(&pending).await.is_err_and(denied));
     let recovered = loser
@@ -184,6 +247,22 @@ async fn cross_agent_team_limits_serialize_claims_across_restart() -> Result<()>
     assert_eq!(recovered.work.claim_budget, Some(2));
     assert!(winner.list_eligible_work(&list()).await?.offers.is_empty());
     assert!(loser.list_eligible_work(&list()).await?.offers.is_empty());
+    let recovered_holder = recovered
+        .work
+        .holder_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing recovered holder"))?;
+    let recovered_read = read_role_grant(&app, &operator, recovered_holder).await?;
+    assert_eq!(recovered_read.reserved_claim_budget, Some(2));
+    assert_work_usage(
+        &recovered_read,
+        revision,
+        recovered_deadline,
+        ceilings(10, 1, 5),
+        2,
+        1,
+        3,
+    );
 
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     Ok(())
@@ -244,18 +323,56 @@ async fn missing_team_limit_policy_fails_closed_but_completion_still_releases() 
         .await?;
     assert_eq!(quinn.send(&request).await?, routed);
     assert!(holder.claim_private_work(&take).await.is_err_and(denied));
-    limits
+    let frozen = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(frozen.work_usage.claim_limit, Some(0));
+    revision = limits
         .publish("checkout", ceilings(3, 1, 3), deadline, revision)
         .await?;
     let accepted = holder.claim_private_work(&take).await?;
     assert_eq!(accepted.work.holder_id.as_deref(), Some("remy"));
+    let before = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(before.reserved_claim_budget, Some(3));
+    assert_work_usage(&before, revision, deadline, ceilings(3, 1, 3), 3, 1, 0);
 
     setup.js.delete_key_value("TEAM_WORK_LIMITS").await?;
     assert!(holder.renew_work(&renew(&accepted.work)).await.is_err());
     assert!(holder.list_eligible_work(&list()).await.is_err());
+    let missing = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(missing.grant.claim_capacity, Some(3));
+    assert_eq!(missing.reserved_claim_budget, Some(3));
+    assert!(missing.reservations_observed_at_ms.is_some_and(|time| time > 0));
+    assert!(!missing.work_usage.is_set());
     let finished = holder.complete_work(&complete(&accepted.work, "released")).await?;
     assert_eq!(finished.work.status.as_deref(), Some("completed"));
+    let released = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(released.reserved_claim_budget, Some(0));
+    assert!(released.reservations_observed_at_ms.is_some_and(|time| time > 0));
+    assert!(!released.work_usage.is_set());
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn incomplete_delegation_scan_withholds_team_usage_without_hiding_agent_grant() -> Result<()> {
+    let broker = Broker::start().await?;
+    let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
+    let host = limited_delegation_host(&setup, 1).await?;
+    let operator = Operator::new().await?;
+    operator.activity(&setup, &host).await?;
+    let app = operator.router(&setup, &host);
+    setup.grant("remy").await?;
+    let before = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(before.work_usage.outstanding_delegations, Some(0));
+
+    // Lose the queue in this test's isolated account. A missing history
+    // must not be presented as an available delegation slot.
+    let stream = format!("PENDING_ROLE_{}", hex::encode(setup::tenant().value));
+    setup.js.delete_stream(stream).await?;
+    let after = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(before.grant, after.grant);
+    assert_eq!(after.reserved_claim_budget, Some(0));
+    assert!(after.reservations_observed_at_ms.is_some());
+    assert!(!after.work_usage.is_set());
     Ok(())
 }

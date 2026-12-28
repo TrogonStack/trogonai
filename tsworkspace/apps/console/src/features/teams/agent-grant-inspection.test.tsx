@@ -328,3 +328,40 @@ it('polls while visible and stops after the page is hidden', async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
   expect(client.getRoleGrant).toHaveBeenCalledTimes(callsWhileVisible);
 });
+
+it('expires a Team policy while the selected Agent grant remains live', async () => {
+  vi.useFakeTimers();
+  const deadline = Date.now() + 1_000;
+  const client = mockClient({
+    getRoleGrant: vi.fn(async () =>
+      grant({
+        reservations: { reservedClaimBudget: 2n, observedAtMs },
+        workUsage: {
+          policyRevision: 17n,
+          expiresAtMs: BigInt(deadline),
+          reservedUnits: 6n,
+          unitLimit: 8n,
+          activeClaims: 2n,
+          claimLimit: 2n,
+          completedUnits: 4n,
+          cumulativeLimit: 10n,
+          outstandingDelegations: 1n,
+          delegationLimit: 3n,
+        },
+      }),
+    ),
+  });
+  render(page({ client }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(1);
+  });
+  const limits = () => screen.getByLabelText('Shared Team limits');
+  expect(limits()).toHaveTextContent('policy revision 17');
+  expect(limits()).toHaveTextContent('Concurrent claims 2 of 2 · at ceiling');
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(deadline - Date.now());
+  });
+  expect(limits()).toHaveTextContent('Team policy expired');
+  expect(limits()).not.toHaveTextContent('policy revision 17');
+  expect(screen.getByLabelText('Active claim reservations')).toHaveTextContent('2 of 8 units reserved');
+});

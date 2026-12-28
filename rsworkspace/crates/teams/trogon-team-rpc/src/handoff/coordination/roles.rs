@@ -119,20 +119,7 @@ impl Host {
                 if assignment.agent_revision != pin {
                     return Err(Error::Conflict);
                 }
-                // The display is advisory. Never hold admission or turn an
-                // incomplete Work scan into a claim of zero reservations.
-                let reserved = if let Ok(_observation) = owner.reservation_observation.try_lock() {
-                    // Finish within one inspection refresh interval even on a slow store.
-                    tokio::time::timeout(
-                        std::time::Duration::from_secs(5),
-                        super::work::reserved_budget(&owner.tasks, &assignment, observed_at),
-                    )
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                } else {
-                    None
-                };
+                let observation = self.observe_work(owner, caller, scope, &assignment, observed_at).await;
                 let current = api.get(caller, team, &agent, pin).await?;
                 if current.revision != view.revision {
                     return Err(Error::Conflict);
@@ -145,8 +132,9 @@ impl Host {
                     .await?;
                 wire::GetRoleGrantResponse {
                     grant: grant(current).into(),
-                    reserved_claim_budget: reserved,
-                    reservations_observed_at_ms: reserved.map(|_| observed_at),
+                    reserved_claim_budget: observation.as_ref().map(|o| o.agent_units),
+                    reservations_observed_at_ms: observation.as_ref().map(|_| observed_at),
+                    work_usage: observation.and_then(|o| o.usage).into(),
                 }
                 .encode_to_vec()
             }

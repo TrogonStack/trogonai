@@ -29,7 +29,7 @@ pub use crate::r#gen::trogonai::teams::v1alpha1::{
     RenewWorkRequest, RenewWorkResponse, RequestSessionInputRequest, RequestSessionInputResponse,
     RevokeRoleGrantRequest, RevokeRoleGrantResponse, RoleGrantView, SessionInput, SetDirectRoutesRequest,
     SetDirectRoutesResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest,
-    SubmitStepResultResponse, Team, TeamCreated, TeamEvent, TeamId, TeamScope, WorkView, WorkerMatch,
+    SubmitStepResultResponse, Team, TeamCreated, TeamEvent, TeamId, TeamScope, TeamWorkUsage, WorkView, WorkerMatch,
 };
 #[cfg(feature = "session-contracts")]
 pub use crate::session_gen::trogonai::agents::agents::v1alpha1::AgentLifecycle;

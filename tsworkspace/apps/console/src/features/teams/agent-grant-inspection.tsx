@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button';
 import { ReservationObservation } from './claim-reservations';
 import type { RoleGrantClient, RoleGrantRead, RoleGrantRef } from './role-grant-client';
 import { formatExpiry, grantFailure, useGrantExpired } from './role-grant-display';
+import { TeamLimitsObservation } from './team-work-usage';
 
 /** Visible polling cadence for an open grant inspection. Tests may shorten it. */
 export const grantInspectionRefresh = { intervalMs: 5_000 };
@@ -196,8 +197,9 @@ export function AgentGrantInspection({ tag, scope, client, onUnauthenticated }: 
           </div>
           <div className="grid gap-1 sm:col-span-2">
             <dt className="micro text-muted-foreground">Claim reservations</dt>
-            <dd>
+            <dd className="grid gap-2">
               <ReservationObservation capacity={grant.claimCapacity} reservations={grant.reservations} />
+              <TeamLimitsObservation grant={grant} />
             </dd>
           </div>
         </dl>

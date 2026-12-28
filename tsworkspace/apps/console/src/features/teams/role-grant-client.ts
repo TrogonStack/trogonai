@@ -27,8 +27,23 @@ export type ClaimReservationsObservation = {
   observedAtMs: bigint;
 };
 
+/** Team totals at the reservation cutoff. Only delegations are per Agent. */
+export type TeamWorkUsage = {
+  policyRevision: bigint;
+  expiresAtMs: bigint;
+  reservedUnits: bigint;
+  unitLimit: bigint;
+  activeClaims: bigint;
+  claimLimit: bigint;
+  completedUnits: bigint;
+  cumulativeLimit: bigint;
+  outstandingDelegations: bigint;
+  delegationLimit: bigint;
+};
+
 export type RoleGrantRead = RoleGrant & {
   reservations?: ClaimReservationsObservation;
+  workUsage?: TeamWorkUsage;
 };
 
 export type RoleGrantRef = {
@@ -128,6 +143,36 @@ function reservations(response: teamRole.GetRoleGrantResponse): ClaimReservation
   };
 }
 
+// All counters must be present, even when a ceiling is zero. A policy
+// reduction can leave a valid observation above the new ceiling.
+function workUsage(
+  response: teamRole.GetRoleGrantResponse,
+  observed: ClaimReservationsObservation | undefined,
+): TeamWorkUsage | undefined {
+  const responseFields = teamRole.GetRoleGrantResponseSchema.field;
+  if (!isFieldSet(response, responseFields.workUsage)) return undefined;
+  const usage = response.workUsage;
+  if (!usage || !observed) invalid();
+  for (const field of Object.values(teamRole.TeamWorkUsageSchema.field)) {
+    if (!isFieldSet(usage, field)) invalid();
+  }
+  if (usage.policyRevision <= 0n) invalid();
+  if (usage.expiresAtMs <= observed.observedAtMs) invalid();
+  if (usage.reservedUnits < observed.reservedClaimBudget) invalid();
+  return {
+    policyRevision: usage.policyRevision,
+    expiresAtMs: usage.expiresAtMs,
+    reservedUnits: usage.reservedUnits,
+    unitLimit: usage.unitLimit,
+    activeClaims: usage.activeClaims,
+    claimLimit: usage.claimLimit,
+    completedUnits: usage.completedUnits,
+    cumulativeLimit: usage.cumulativeLimit,
+    outstandingDelegations: usage.outstandingDelegations,
+    delegationLimit: usage.delegationLimit,
+  };
+}
+
 export function roleGrantClient(tag: string): RoleGrantClient {
   const client = createClient(teamRole.TeamRoleService, teamTransport(tag));
   return {
@@ -137,7 +182,10 @@ export function roleGrantClient(tag: string): RoleGrantClient {
       const response = await client.getRoleGrant(scope(input), { signal: input.signal });
       const verified = grant(response.grant, input);
       const observed = reservations(response);
-      return observed ? { ...verified, reservations: observed } : verified;
+      const usage = workUsage(response, observed);
+      if (observed && usage) return { ...verified, reservations: observed, workUsage: usage };
+      if (observed) return { ...verified, reservations: observed };
+      return verified;
     },
 
     async reduceRoleGrant(input) {

@@ -871,6 +871,19 @@ can still complete work. Operators can still cancel it. Check the task
 with `GetWork` before retrying a claim if authority changed during the
 request.
 
+To see which limit is full, enable [role administration](#reduce-or-revoke-a-role-grant)
+on the same host. Sign in as a Project administrator and choose **Inspect
+grant** for the Agent in **Handoff activity**. Compare the Agent's own
+reservations with the Team totals. A Team with 4 of 6 units reserved
+and 2 of 2 claims active has no slot for another claim, even if the Agent
+has capacity. Completing a claim frees its slot but leaves its units in
+the cumulative total.
+
+For a private role request, inspect the **sender**. A queued request and
+an unsettled delivery each use a delegation slot. If the totals are
+unavailable, refresh the grant and verify the policy deadline before
+retrying. Changing the Agent grant cannot raise a Team limit.
+
 See [Work accounting](../reference/team-collaboration.md#shared-work-accounting)
 for expiry, reassignment and cumulative limits.
 

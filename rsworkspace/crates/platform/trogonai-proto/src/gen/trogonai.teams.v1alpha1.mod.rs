@@ -99,6 +99,7 @@ pub mod __buffa {
         reg.register_json_any(super::__ROLE_GRANT_VIEW_JSON_ANY);
         reg.register_json_any(super::__GET_ROLE_GRANT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_ROLE_GRANT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__TEAM_WORK_USAGE_JSON_ANY);
         reg.register_json_any(super::__REDUCE_ROLE_GRANT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__REDUCE_ROLE_GRANT_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__REVOKE_ROLE_GRANT_REQUEST_JSON_ANY);

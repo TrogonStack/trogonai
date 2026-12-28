@@ -22,6 +22,7 @@ import type { AgentPresence } from './activity-client';
 import { ReductionReservationWarning, ReservationObservation } from './claim-reservations';
 import { roleGrantClient, type RoleGrantClient, type RoleGrantRead, type RoleGrantRef } from './role-grant-client';
 import { formatExpiry, grantExpired, grantFailure, useGrantExpired } from './role-grant-display';
+import { TeamLimitsObservation } from './team-work-usage';
 
 type AgentChoice = {
   agentId: string;
@@ -294,6 +295,7 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrant
           Expires {formatExpiry(current.expiresAtMs)}. Claim capacity {current.claimCapacity.toString()}.
         </p>
         <ReservationObservation capacity={current.claimCapacity} reservations={current.reservations} />
+        <TeamLimitsObservation grant={current} />
       </section>
       <div className="grid gap-3 sm:grid-cols-2">
         <GrantedList label="Roles" values={roles} change={setRoles} />
