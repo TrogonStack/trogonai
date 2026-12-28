@@ -2,7 +2,7 @@
 mod model;
 
 pub(super) use model::assignment_text;
-use std::time::Duration;
+use std::{process::Stdio, time::Duration};
 
 use acp_nats::{
     AcpPrefix, AcpSessionId, ClientHandler, NatsClientProxy, NatsJetStreamClient, ResponseSubject,
@@ -30,7 +30,6 @@ pub(super) async fn review_prompt(agent: Client) -> Result<JoinHandle<Result<Str
 }
 
 pub(super) async fn interrupt_worker(agent: Client, command: &mut tokio::process::Command) -> Result<()> {
-    use std::process::Stdio;
     let prefix = AcpPrefix::new("checkout_reviewer")?;
     let session = AcpSessionId::new("session-remy")?;
     provision_streams(&NatsJetStreamClient::new(jetstream::new(agent.clone())), &prefix).await?;
