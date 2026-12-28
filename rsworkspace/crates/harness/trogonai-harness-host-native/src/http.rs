@@ -484,6 +484,73 @@ impl HttpTransport for NativeHttpTransport {
 
         let request = self.request_for_send(request);
         let agent = self.agent(&request);
+        self.send_via(agent, request, completion).await
+    }
+}
+
+/// Only POST to the configured loopback proxy. Never follows redirects or environment proxies.
+#[derive(Clone)]
+pub struct LoopbackTransport {
+    url: String,
+    agent: ureq::Agent,
+}
+
+impl LoopbackTransport {
+    /// Pins a single model route before the host starts reading requests.
+    ///
+    /// # Errors
+    /// Rejects any endpoint other than the three supported local model routes.
+    pub fn new(url: String) -> Result<Self, &'static str> {
+        let (port, path) = url
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once('/'))
+            .ok_or("expected a loopback URL")?;
+        let number = port
+            .parse::<std::num::NonZeroU16>()
+            .map_err(|_| "expected a proxy port")?;
+        if port != number.to_string() || !matches!(path, "v1/messages" | "v1/chat/completions" | "v1/responses") {
+            return Err("expected a local model route");
+        }
+        let config = ureq::Agent::config_builder()
+            .http_status_as_error(false)
+            .proxy(None)
+            .max_redirects(0)
+            .timeout_global(Some(Duration::from_secs(120)))
+            .build();
+        Ok(Self {
+            url,
+            agent: cancellable_agent(config),
+        })
+    }
+}
+
+#[async_trait]
+impl HttpTransport for LoopbackTransport {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.send_with_completion(request, ResponseCompletion::default()).await
+    }
+
+    async fn send_with_completion(
+        &self,
+        request: HttpRequest,
+        completion: ResponseCompletion,
+    ) -> Result<HttpResponse, HttpError> {
+        if request.url != self.url || request.method.as_str() != "POST" {
+            return Err(HttpError::InvalidRequest("unadmitted hosted request".to_owned()));
+        }
+        NativeHttpTransport::default()
+            .send_via(self.agent.clone(), request, completion)
+            .await
+    }
+}
+
+impl NativeHttpTransport {
+    async fn send_via(
+        &self,
+        agent: ureq::Agent,
+        request: HttpRequest,
+        completion: ResponseCompletion,
+    ) -> Result<HttpResponse, HttpError> {
         let pool = self.pool.clone();
         let (head_tx, head_rx) = oneshot::channel();
         let (body_tx, body_rx) = mpsc::channel(CHUNK_BACKLOG);

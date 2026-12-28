@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use super::terminal_acceptance_tests::{Profile, Provider};
 
 #[path = "agent_binary.rs"]
-mod agent_binary;
+pub(super) mod agent_binary;
 
 pub const FRAME_WAIT: Duration = Duration::from_secs(30);
 
@@ -63,8 +63,23 @@ impl AcpClient {
     pub fn spawn_with(profile: &Profile, cwd: &Path, version: u16, configure: impl FnOnce(&mut Command)) -> Self {
         let mut command = Self::command(profile, cwd);
         configure(&mut command);
+        command.args(["acp", "--model", "pty/model"]);
+        let mut client = Self::start(command);
+        let initialized = client.call(
+            "initialize",
+            match version {
+                1 => {
+                    json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"context-assembly","version":"1"}})
+                }
+                _ => json!({"protocolVersion":version,"capabilities":{},"info":{"name":"context-assembly","version":"1"}}),
+            },
+        );
+        assert!(initialized.get("error").is_none(), "{initialized}");
+        client
+    }
+
+    pub fn start(mut command: Command) -> Self {
         let mut child = command
-            .args(["acp", "--model", "pty/model"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -83,23 +98,12 @@ impl AcpClient {
                 }
             }
         });
-        let mut client = Self {
+        Self {
             child,
             input,
             frames,
             next_id: 0,
-        };
-        let initialized = client.call(
-            "initialize",
-            match version {
-                1 => {
-                    json!({"protocolVersion":1,"clientCapabilities":{},"clientInfo":{"name":"context-assembly","version":"1"}})
-                }
-                _ => json!({"protocolVersion":version,"capabilities":{},"info":{"name":"context-assembly","version":"1"}}),
-            },
-        );
-        assert!(initialized.get("error").is_none(), "{initialized}");
-        client
+        }
     }
 
     pub fn send(&mut self, frame: &Value) {

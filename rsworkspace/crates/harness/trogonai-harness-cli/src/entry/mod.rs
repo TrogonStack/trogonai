@@ -26,6 +26,7 @@ mod constants;
 
 pub mod embedded;
 pub mod gateway_pool;
+pub mod hosted;
 #[cfg(unix)]
 mod native_child_output;
 mod native_config;

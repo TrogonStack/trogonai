@@ -5,6 +5,8 @@ what it does with what the other side advertises, and which protocol revisions
 it will negotiate. This is the contract. A capability that is not named here is
 not supported, and an unsupported capability is refused rather than stubbed.
 
+For one host-controlled turn, use [hosted ACP](hosted-acp.md). Its launcher restricts the session, tools and model route before reading standard input.
+
 ## ACP: trogonai is the agent
 
 trogonai settles connections on ACP protocol version `1` or `2`. Negotiation

@@ -39,10 +39,18 @@ pub(crate) fn run(interactive: Option<&InteractiveRunner>) -> ExitCode {
     if interactive.is_some() && raw_args.len() == 1 {
         raw_args.push("tui".to_owned());
     }
+    let managed = std::env::var_os("TROGONAI_AGENT_EXECUTION_BACKEND").is_some_and(|value| value != "direct")
+        || std::env::var_os("TROGONAI_AGENT_EGRESS_POLICY").is_some();
+    if interactive.is_none() && raw_args.get(1).is_some_and(|arg| arg == "hosted-acp") {
+        if managed || raw_args.len() != 2 {
+            let _ =
+                write_real_stderr("hosted-acp requires a dedicated launch without arguments or backend overrides.\n");
+            return ExitCode::FAILURE;
+        }
+        return trogonai_harness_cli::entry::hosted::run();
+    }
     hold_host_budget(&raw_args);
-    if std::env::var_os("TROGONAI_AGENT_EXECUTION_BACKEND").is_some_and(|value| value != "direct")
-        || std::env::var_os("TROGONAI_AGENT_EGRESS_POLICY").is_some()
-    {
+    if managed {
         return ExitCode::from(trogonai_harness_cli::entry::main_with(&raw_args, interactive));
     }
     if let Some(mode) = terminal_modes::selected(&raw_args) {
