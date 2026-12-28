@@ -1,10 +1,12 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { teamCollaboration } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { HandoffActivityPanel } from './handoff-activity';
+import { activityRefresh, HandoffActivityPanel } from './handoff-activity';
+
+const pollMs = 30;
 
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
@@ -53,7 +55,11 @@ function page(onUnauthenticated = vi.fn()) {
   );
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  activityRefresh.intervalMs = 5_000;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it('loads activity over session-bound Connect without private bodies or browser credentials', async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(activityReply());
@@ -257,4 +263,166 @@ it('clears activity and ends the session immediately on a rejected operator cred
   await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
   expect(screen.queryByText('handoff-1')).toBeNull();
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('polls GetActivity while visible and keeps showing the latest handoffs', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'accepted', revision: 9007199254740994n })] }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('queued')).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(await screen.findByText('accepted')).toBeVisible();
+  expect(screen.queryByText('queued')).toBeNull();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(request.mock.calls.every(([path]) => path === activityRoute)).toBe(true);
+});
+
+it('cancels an in-flight poll when the page is hidden and stops polling until visible', async () => {
+  activityRefresh.intervalMs = pollMs;
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockReturnValueOnce(pending)
+    .mockResolvedValue(activityReply({ entries: [entry({ status: 'accepted' })] }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  const signal = request.mock.calls[1][1]?.signal;
+  expect(signal).toBeDefined();
+  visibility.mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(signal!.aborted).toBe(true));
+  respond(activityReply({ entries: [entry({ status: 'accepted' })] }));
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('queued')).toBeVisible();
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+});
+
+it('stops polling after unmount', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const request = vi.fn<typeof fetch>().mockResolvedValue(activityReply());
+  vi.stubGlobal('fetch', request);
+  const view = render(page());
+  await screen.findByText('handoff-1');
+  expect(request).toHaveBeenCalledTimes(1);
+  view.unmount();
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 4)));
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('does not start overlapping GetActivity polls', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockReturnValueOnce(held)
+    .mockResolvedValue(activityReply({ entries: [entry({ status: 'paused' })] }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(request).toHaveBeenCalledTimes(2);
+  release(activityReply({ entries: [entry({ status: 'paused' })] }));
+  expect(await screen.findByText('paused')).toBeVisible();
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+});
+
+it('clears handoff metadata immediately when a poll is unauthorized', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the control reason and retry id stable across a poll', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'queued', revision: 9007199254740994n })] }))
+    .mockResolvedValueOnce(Response.json({ code: 'unavailable', message: 'temporary' }, { status: 503 }))
+    .mockResolvedValueOnce(controlReply())
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ status: 'paused', revision: 9007199254740995n })] }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Hold for review' } });
+  expect(dialog.getByText(/9007199254740993/)).toBeVisible();
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect(dialog.getByLabelText('Reason')).toHaveValue('Hold for review');
+  expect(dialog.getByText(/9007199254740993/)).toBeVisible();
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('unavailable');
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  await waitFor(() => expect(request.mock.calls.filter(([path]) => path === controlRoute)).toHaveLength(2));
+  const bodies = request.mock.calls
+    .filter(([path]) => path === controlRoute)
+    .map(([, init]) => fromBinary(teamCollaboration.ControlHandoffRequestSchema, init!.body as Uint8Array));
+  expect(bodies[0].reason).toBe('Hold for review');
+  expect(bodies[0].expectedRevision).toBe(9007199254740993n);
+  expect(bodies[1].requestId).toBe(bodies[0].requestId);
+  expect(bodies[1].expectedRevision).toBe(9007199254740993n);
+});
+
+it('ignores a late response from a previous team after the selection changes', async () => {
+  let respond!: (response: Response) => void;
+  const pending = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  const request = vi
+    .fn<typeof fetch>()
+    .mockReturnValueOnce(pending)
+    .mockResolvedValueOnce(activityReply({ entries: [entry({ handoffId: 'handoff-b' })] }));
+  vi.stubGlobal('fetch', request);
+  const client = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={client}>
+      <HandoffActivityPanel project={projectId} teamId="team-a" tag="current" onUnauthenticated={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('Loading handoff activity…')).toBeVisible();
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <HandoffActivityPanel project={projectId} teamId="team-b" tag="current" onUnauthenticated={vi.fn()} />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText('handoff-b')).toBeVisible();
+  respond(activityReply({ entries: [entry({ handoffId: 'handoff-a' })] }));
+  await act(() => Promise.resolve());
+  expect(screen.queryByText('handoff-a')).toBeNull();
+  expect(screen.getByText('handoff-b')).toBeVisible();
 });
