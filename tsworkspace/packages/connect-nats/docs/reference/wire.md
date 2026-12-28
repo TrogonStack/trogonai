@@ -67,11 +67,14 @@ single-message wire above and reject `Nats-Rpc-Stream` controls.
 
 1. The client publishes an empty `open` request to the method subject. The
    reply inbox is the existing call inbox. The client sets
-   `Nats-Rpc-Stream: open`, a fresh `Nats-Rpc-Call` token and `Nats-Rpc-Window`.
+   `Nats-Rpc-Stream: open`, a fresh `Nats-Rpc-Call` id, an independent
+   `Nats-Rpc-Token` and `Nats-Rpc-Window`.
 2. The replica that receives the open binds `{methodSubject}._rpc.{callId}`
    and replies with an empty `ack` that repeats the negotiated window.
 3. The client publishes later inputs only to the subject it derived from
-   its own call id. A reply cannot name a different subject.
+   its own call id. A reply cannot name a different subject. Every frame on
+   this subject carries the token from the open, including credits, the
+   half-close and any cancellation retries.
 4. Results, service errors and the bidirectional `grpc-status: 0`
    terminator still use the original reply inbox.
 
@@ -87,6 +90,17 @@ A data message has no `Nats-Rpc-Stream` header. An empty body is a valid
 protobuf message. Controls must have an empty body.
 `Nats-Rpc-Call` is a single token of 8 to 64 letters, digits, `_` or `-`.
 The `_rpc` token is reserved under each multi-input method subject.
+
+`Nats-Rpc-Token` is a fresh, randomly generated lowercase UUIDv4 distinct
+from the call id. The responder rejects an open without a valid token.
+On the call subject it ignores frames with missing, repeated or mismatched
+tokens before processing data or controls. The token stays out of subjects,
+replies and application metadata.
+
+The token proves possession of the value supplied on the open. Anyone who
+can read an open or a subsequent client frame can copy it. Restrict access
+to both subjects and keep protocol headers out of logs. Use broker permissions
+and application authorization to establish caller identity.
 
 Each side starts with the negotiated window of outstanding data messages
 and sends `Nats-Rpc-Credit: 1` after consuming a data message. A credit

@@ -18,9 +18,9 @@ service EchoService {
 
 Start with the [service setup](serve-a-service.md). For each streaming
 method, allow the client to publish and the responder to subscribe to
-`{methodSubject}._rpc.*`. Keep subscriptions to these subjects private to
-the service. Both handlers receive
-an async iterable. Let the loop finish to read the entire request.
+`{methodSubject}._rpc.*`. Keep subscriptions to the method and call subjects
+private to the service. Both handlers receive an async iterable. Let the
+loop finish to read the entire request.
 
 ```ts
 import { registerNatsService } from '@trogonstack/connect-nats';

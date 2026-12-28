@@ -72,6 +72,52 @@ test('an early reply releases a ReadableStream with a pending read', { timeout: 
   assert.equal(canceled, 1);
 });
 
+for (const outcome of ['early reply', 'abort']) {
+  test(`an interceptor's replacement and original input both close on ${outcome}`, { timeout: 5000 }, async (t) => {
+    const { connection } = await serve(t, {
+      async say(inputs) {
+        return (await inputs[Symbol.asyncIterator]().next()).value;
+      },
+      async *watch(inputs) {
+        yield* inputs;
+      },
+    });
+    const canceled = [];
+    const cleanup = Promise.withResolvers();
+    t.after(() => cleanup.resolve());
+    function source(value) {
+      return new ReadableStream({
+        start(controller) {
+          controller.enqueue(create(StringValueSchema, { value }));
+        },
+        cancel() {
+          canceled.push(value);
+          return cleanup.promise;
+        },
+      });
+    }
+    const original = source('original');
+    const replacement = source('replacement');
+    const replace = (next) => async (request) => {
+      await request.message[Symbol.asyncIterator]().next();
+      return next({ ...request, message: replacement });
+    };
+    const client = createClient(descriptor, createNatsTransport({ connection, interceptors: [replace] }));
+    if (outcome === 'early reply') {
+      assert.equal((await client.say(original)).value, 'replacement');
+    } else {
+      const abort = new AbortController();
+      const replies = client.watch(original, { signal: abort.signal })[Symbol.asyncIterator]();
+      assert.equal((await replies.next()).value.value, 'replacement');
+      abort.abort();
+      await assert.rejects(replies.next(), { code: Code.Canceled });
+    }
+    assert.equal(original.locked, false);
+    assert.equal(replacement.locked, false);
+    assert.deepEqual(canceled.sort(), ['original', 'replacement']);
+  });
+}
+
 test('a completed ReadableStream releases its lock before the responder replies', { timeout: 5000 }, async (t) => {
   const input = new ReadableStream({
     start(controller) {
@@ -363,6 +409,9 @@ test('stream limits are validated and captured once before opening a call', asyn
     const options = { connection, maxPendingMessages: limit };
     assert.throws(() => createNatsTransport(options), { code: Code.InvalidArgument });
     await assert.rejects(registerNatsService(options, descriptor, {}), { code: Code.InvalidArgument });
+    await assert.rejects(registerNatsService({ connection, maxConcurrentStreams: limit }, descriptor, {}), {
+      code: Code.InvalidArgument,
+    });
   }
   assert.equal(connection.stats().outMsgs, before);
 
@@ -389,8 +438,110 @@ test('stream limits are validated and captured once before opening a call', asyn
   assert.equal(reads, 1);
 });
 
+test('an authorization failure rejects an open before binding a call subject', { timeout: 5000 }, async (t) => {
+  const { connection } = await serve(
+    t,
+    {},
+    {
+      interceptors: [
+        () => async () => {
+          throw new ConnectError('denied', Code.PermissionDenied);
+        },
+      ],
+    },
+  );
+  const subscribe = t.mock.method(connection, 'subscribe');
+  const client = createClient(descriptor, createNatsTransport({ connection }));
+  await assert.rejects(client.say(createAsyncIterable([])), { code: Code.PermissionDenied });
+  assert.equal(
+    subscribe.mock.calls.some((call) => call.arguments[0].includes('._rpc.')),
+    false,
+  );
+});
+
+test('an interceptor can read input before delegating and can return its own reply', { timeout: 5000 }, async (t) => {
+  const { connection } = await serve(
+    t,
+    {
+      async say(inputs) {
+        return (await inputs[Symbol.asyncIterator]().next()).value;
+      },
+    },
+    {
+      interceptors: [
+        (next) => async (req) => {
+          if (req.method.name === 'Watch') {
+            return { ...req, message: createAsyncIterable([]), trailer: new Headers() };
+          }
+          const first = await req.message[Symbol.asyncIterator]().next();
+          assert.equal(first.value.value, 'first');
+          return next(req);
+        },
+      ],
+    },
+  );
+  const client = createClient(descriptor, createNatsTransport({ connection }));
+  assert.equal((await client.say(createAsyncIterable([{ value: 'first' }, { value: 'second' }]))).value, 'second');
+  assert.deepEqual(await Array.fromAsync(client.watch(createAsyncIterable([]))), []);
+});
+
+test(
+  'the service caps concurrent request streams before authorization and releases slots',
+  { timeout: 5000 },
+  async (t) => {
+    const entered = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    t.after(() => resume.resolve());
+    const connection = await startNats(t);
+    const mixed = fixture({ includeJoinAndChat: true });
+    const admitted = [];
+    const service = await registerNatsService(
+      {
+        connection,
+        maxConcurrentStreams: 1,
+        interceptors: [
+          (next) => async (req) => {
+            admitted.push(req.method.name);
+            if (req.method.name === 'Join') {
+              entered.resolve();
+              await resume.promise;
+            }
+            return next(req);
+          },
+        ],
+      },
+      mixed,
+      {
+        say: (input) => input,
+        async join() {
+          return { value: 'done' };
+        },
+        async *chat() {},
+      },
+    );
+    t.after(() => service.stop());
+    const client = createClient(mixed, createNatsTransport({ connection, timeoutMs: 3000 }));
+    const first = client.join(createAsyncIterable([]));
+    await entered.promise;
+    const subscribe = t.mock.method(connection, 'subscribe');
+    try {
+      await assert.rejects(Array.fromAsync(client.chat(createAsyncIterable([]))), { code: Code.ResourceExhausted });
+      assert.equal((await client.say({ value: 'unary' })).value, 'unary');
+      assert.deepEqual(admitted, ['Join', 'Say']);
+      assert.equal(
+        subscribe.mock.calls.some((call) => call.arguments[0].includes('._rpc.')),
+        false,
+      );
+    } finally {
+      resume.resolve();
+      assert.equal((await first).value, 'done');
+    }
+    assert.deepEqual(await Array.fromAsync(client.chat(createAsyncIterable([]))), []);
+  },
+);
+
 test('allowlisted metadata cannot override stream controls or expose them to handlers', async (t) => {
-  const controls = ['Nats-Rpc-Stream', 'Nats-Rpc-Call', 'Nats-Rpc-Window', 'Nats-Rpc-Credit'];
+  const controls = ['Nats-Rpc-Stream', 'Nats-Rpc-Call', 'Nats-Rpc-Token', 'Nats-Rpc-Window', 'Nats-Rpc-Credit'];
   const allowedHeaders = [...controls, 'X-Trace'];
   let received;
   const { client } = await serve(

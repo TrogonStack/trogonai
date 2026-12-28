@@ -77,7 +77,7 @@ function requestMessages<T>(input: AsyncIterable<T>): AsyncIterableIterator<T> {
 
 async function singleRequest<T>(input: AsyncIterable<T>, signal: AbortSignal): Promise<T> {
   signal.throwIfAborted();
-  const iterator = input[Symbol.asyncIterator]();
+  const iterator = requestMessages(input);
   let abort: () => void;
   const canceled = new Promise<never>((_, reject) => {
     abort = () => reject(signal.reason);
@@ -91,6 +91,7 @@ async function singleRequest<T>(input: AsyncIterable<T>, signal: AbortSignal): P
     return first.value;
   } finally {
     signal.removeEventListener('abort', abort!);
+    void iterator.return?.().catch(() => {});
   }
 }
 
@@ -159,17 +160,31 @@ async function* exchange<I extends DescMessage, O extends DescMessage>(
   throw new ConnectError('Incomplete NATS response', Code.Unavailable);
 }
 
-async function* encodedInputs<I extends DescMessage>(
+function encodedInputs<I extends DescMessage>(
   schema: I,
   input: AsyncIterable<MessageShape<I>>,
   encoding: Encoding,
   registry: WireOptions['registry'],
   signal: AbortSignal,
-) {
-  for await (const message of input) {
-    signal.throwIfAborted();
-    yield encode(schema, message, encoding, registry);
-  }
+): AsyncIterableIterator<Uint8Array> {
+  // An interceptor may replace the original input. Forward return directly
+  // to the active source, even when next is still waiting for data.
+  const messages = requestMessages(input);
+  return {
+    [Symbol.asyncIterator]() {
+      return this;
+    },
+    async next() {
+      const item = await messages.next();
+      if (item.done) return { done: true, value: undefined };
+      signal.throwIfAborted();
+      return { done: false, value: encode(schema, item.value, encoding, registry) };
+    },
+    async return() {
+      await messages.return?.();
+      return { done: true, value: undefined };
+    },
+  };
 }
 
 /** Use with Connect's createClient. The caller owns the connection and its credentials. */

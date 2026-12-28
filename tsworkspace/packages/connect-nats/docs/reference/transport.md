@@ -41,6 +41,11 @@ client-streaming or bidirectional call, the transport also sends a
 best-effort cancel to the responder, even after the client finishes
 sending input. A disconnect fails the local call with `Code.Unavailable`.
 
+If an interceptor replaces the request stream, cleanup closes the active
+input and any original input the interceptor started reading. A pending
+Web Stream read is canceled and its reader lock released without waiting
+for the producer to finish cleanup.
+
 Each connection keeps up to 256 of the most recent cancels that the
 broker has yet to confirm. Each expires at the call deadline or 30 seconds
 after cancellation, whichever comes first. The transport retries each

@@ -9,7 +9,7 @@ import {
   type MethodImplSpec,
   type ServiceImpl,
 } from '@connectrpc/connect';
-import { createAsyncIterable, transformInvokeImplementation } from '@connectrpc/connect/protocol';
+import { createAsyncIterable, transformInvokeImplementation, untilFirst } from '@connectrpc/connect/protocol';
 import {
   headers as natsHeaders,
   InvalidArgumentError,
@@ -45,6 +45,8 @@ export interface NatsServiceOptions extends RoutingOptions, WireOptions {
   maxTimeoutMs?: number;
   /** Maximum unread stream inputs or outputs per call. Defaults to 256. */
   maxPendingMessages?: number;
+  /** Maximum concurrent client-streaming and bidirectional calls per registration. Defaults to 256. */
+  maxConcurrentStreams?: number;
   interceptors?: Interceptor[];
 }
 
@@ -56,7 +58,13 @@ export async function registerNatsService<S extends DescService>(
   descriptor: S,
   implementation: ServiceImpl<S>,
 ): Promise<Service> {
-  const { connection, inboxPrefix = '_INBOX', maxTimeoutMs = 300_000, maxPendingMessages = 256 } = options;
+  const {
+    connection,
+    inboxPrefix = '_INBOX',
+    maxTimeoutMs = 300_000,
+    maxPendingMessages = 256,
+    maxConcurrentStreams = 256,
+  } = options;
   validateSubject(inboxPrefix, { minTokens: 1, maxTokens: 63, maxBytes: 1000 });
   if (!Number.isInteger(maxTimeoutMs) || maxTimeoutMs < 1 || maxTimeoutMs > maxTimerMs) {
     throw new RangeError('maxTimeoutMs must be a positive 32-bit timer interval');
@@ -64,6 +72,9 @@ export async function registerNatsService<S extends DescService>(
   if (options.queue === '') throw new TypeError('RPC replicas require a nonempty queue group');
   if (!Number.isSafeInteger(maxPendingMessages) || maxPendingMessages < 1) {
     throw new ConnectError('Invalid pending message limit', Code.InvalidArgument);
+  }
+  if (!Number.isSafeInteger(maxConcurrentStreams) || maxConcurrentStreams < 1) {
+    throw new ConnectError('Invalid concurrent stream limit', Code.InvalidArgument);
   }
   if (connection.isClosed() || connection.isDraining()) {
     throw new ConnectError('NATS connection is unavailable', Code.Unavailable);
@@ -95,6 +106,8 @@ export async function registerNatsService<S extends DescService>(
     allowedHeaders,
     encoding: prepareEncoding(descriptor, discovery),
     maxPendingMessages,
+    maxConcurrentStreams,
+    activeStreams: 0,
   };
 
   // Reserve before the first await so concurrent registrations cannot race.
@@ -144,6 +157,8 @@ interface ResponderConfig extends WireOptions {
   encoding: ReturnType<typeof prepareEncoding>;
   maxTimeoutMs: number;
   maxPendingMessages: number;
+  maxConcurrentStreams: number;
+  activeStreams: number;
   shutdownSignal: AbortSignal;
 }
 
@@ -155,16 +170,18 @@ interface Call {
 }
 
 async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: ResponderConfig, url: string, subject: string) {
-  let stream: ServerStream | undefined;
+  const streamingInput = spec.kind === 'client_streaming' || spec.kind === 'bidi_streaming';
   let encoding = options.encoding.defaultEncoding;
   let call: Call | undefined;
   try {
     const types = msg.headers?.values('Content-Type', Match.IgnoreCase) ?? [];
     if (types.length > 1) throw new ConnectError('Multiple Content-Type headers', Code.InvalidArgument);
     encoding = options.encoding.select(types[0] ?? 'application/protobuf');
-    const streamingInput = spec.kind === 'client_streaming' || spec.kind === 'bidi_streaming';
     if (!streamingInput && hasStreamControl(msg.headers)) {
       throw new ConnectError('NATS stream controls require a multi-input method', Code.InvalidArgument);
+    }
+    if (streamingInput && options.activeStreams >= options.maxConcurrentStreams) {
+      throw new ConnectError('Too many concurrent request streams', Code.ResourceExhausted);
     }
     const context = createHandlerContext({
       service: spec.method.parent,
@@ -177,17 +194,14 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
       shutdownSignal: options.shutdownSignal,
     });
     call = { msg, encoding, context, sent: 0 };
+    if (streamingInput) options.activeStreams++;
     // A handler may ignore cancellation. End its RPC promptly and fence any late replies.
     const { signal } = context;
     signal.throwIfAborted();
-    if (streamingInput) {
-      stream = await acceptServerStream(options, msg, subject, encoding, context);
-      signal.throwIfAborted();
-    }
     const aborted = new Promise<never>((_, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
-    await Promise.race([invoke(call, spec, options, stream), aborted]);
+    await Promise.race([invoke(call, spec, options, streamingInput ? subject : undefined), aborted]);
   } catch (reason) {
     if (options.connection.isClosed() || options.connection.isDraining()) return;
     const { headers, data } = encodeServiceError(reason, encoding, options);
@@ -200,8 +214,8 @@ async function respond(msg: ServiceMsg, spec: MethodImplSpec, options: Responder
     }
     sendError(msg, headers, data, encoding);
   } finally {
-    stream?.close();
     call?.context.abort();
+    if (call && streamingInput) options.activeStreams--;
   }
 }
 
@@ -257,11 +271,30 @@ async function* decodeInputs(
   }
 }
 
-async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig, stream?: ServerStream) {
+async function invoke(call: Call, spec: MethodImplSpec, options: ResponderConfig, streamSubject?: string) {
   const { msg, context, encoding } = call;
-  const run = transformInvokeImplementation(spec, context, options.interceptors);
-  const inputs = stream ? stream.inputs() : createAsyncIterable([msg.data]);
-  const responses = run(decodeInputs(inputs, spec, encoding, options.registry));
+  let stream: ServerStream | undefined;
+  let responses;
+  if (streamSubject !== undefined) {
+    // Header-only interceptors can reject before we bind a subject. Reading
+    // input, invoking the handler and replying directly all need the same ack.
+    let opening: Promise<ServerStream> | undefined;
+    const open = () => (opening ??= acceptServerStream(options, msg, streamSubject, encoding, context));
+    async function* inputs() {
+      yield* (await open()).inputs();
+    }
+    const beforeHandler: Interceptor = (next) => async (req) => {
+      await open();
+      context.signal.throwIfAborted();
+      return next(req);
+    };
+    const run = transformInvokeImplementation(spec, context, [...options.interceptors, beforeHandler]);
+    responses = await untilFirst(run(decodeInputs(inputs(), spec, encoding, options.registry)));
+    stream = await open();
+  } else {
+    const run = transformInvokeImplementation(spec, context, options.interceptors);
+    responses = run(decodeInputs(createAsyncIterable([msg.data]), spec, encoding, options.registry));
+  }
   if (spec.kind === 'client_streaming') {
     let response;
     for await (const item of responses) {

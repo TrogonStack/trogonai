@@ -8,15 +8,16 @@ Client-streaming and bidirectional methods use the
 
 ## NatsServiceOptions
 
-| Option               | Default   | Meaning                                                                              |
-| -------------------- | --------- | ------------------------------------------------------------------------------------ |
-| `connection`         | Required  | Caller-owned NATS.js connection.                                                     |
-| `inboxPrefix`        | `_INBOX`  | Requests with a missing reply or a reply outside this namespace are ignored.         |
-| `queue`              | `q`       | Nonempty queue group shared by service replicas.                                     |
-| `maxTimeoutMs`       | `300_000` | Handler deadline cap in milliseconds. Also applies when the request has no deadline. |
-| `maxPendingMessages` | `256`     | Maximum unread stream inputs or outputs per multi-input call.                        |
-| `version`            | `0.0.0`   | Fallback when the service descriptor omits the version.                              |
-| `interceptors`       | None      | Connect server interceptors.                                                         |
+| Option                 | Default   | Meaning                                                                                 |
+| ---------------------- | --------- | --------------------------------------------------------------------------------------- |
+| `connection`           | Required  | Caller-owned NATS.js connection.                                                        |
+| `inboxPrefix`          | `_INBOX`  | Requests with a missing reply or a reply outside this namespace are ignored.            |
+| `queue`                | `q`       | Nonempty queue group shared by service replicas.                                        |
+| `maxTimeoutMs`         | `300_000` | Handler deadline cap in milliseconds. Also applies when the request has no deadline.    |
+| `maxPendingMessages`   | `256`     | Maximum unread stream inputs or outputs per multi-input call.                           |
+| `maxConcurrentStreams` | `256`     | Maximum simultaneous client-streaming and bidirectional calls per service registration. |
+| `version`              | `0.0.0`   | Fallback when the service descriptor omits the version.                                 |
+| `interceptors`         | None      | Connect server interceptors.                                                            |
 
 The responder also accepts [routing options](routing.md) and the
 [wire options](wire.md) `allowedHeaders` and `registry`.
@@ -26,6 +27,18 @@ replica then subscribes to that call's `{methodSubject}._rpc.{callId}`
 subject, so later inputs stay on the same replica. Grant the service
 permission to subscribe to `{methodSubject}._rpc.*` as well as the method
 subject.
+
+`maxConcurrentStreams` must be a positive safe integer. All multi-input
+methods in one registration share the limit. Each call occupies a slot
+through authorization, the handshake and the response, even after the
+client finishes sending. When no slot is available, the responder returns
+`Code.ResourceExhausted` before invoking an interceptor or subscribing to
+the call subject. Unary and server-streaming calls use no slots.
+
+An interceptor can reject a call from the request headers before the
+responder subscribes. Reading input starts the handshake, as does forwarding
+the request to the handler. A successful response supplied directly by an
+interceptor also requires the handshake.
 
 ## Service errors
 
