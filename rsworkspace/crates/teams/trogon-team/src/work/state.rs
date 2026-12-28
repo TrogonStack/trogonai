@@ -4,9 +4,11 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::Evolve;
 
 use super::{
-    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, PrivateRecipient, ResultId,
-    RoleId, UnixMillis, WorkError, WorkEvent, WorkScope, WorkStreamId,
-    events::{WorkCancelled, WorkClaimed, WorkCompleted, WorkOffered, WorkPrivateOffered, WorkRenewed},
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, PRIVATE_WORK_ATTEMPT_LIMIT,
+    PrivateRecipient, ResultId, RoleId, UnixMillis, WorkError, WorkEvent, WorkScope, WorkStreamId,
+    events::{
+        PrivateWorkFailure, WorkCancelled, WorkClaimed, WorkCompleted, WorkOffered, WorkPrivateOffered, WorkRenewed,
+    },
 };
 
 /// Durable snapshot of one work stream.
@@ -64,6 +66,8 @@ pub enum WorkPhase {
         role: RoleId,
         fencing_token: Option<FencingToken>,
         caller: Option<CallerId>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        failure: Option<PrivateWorkFailure>,
     },
 }
 
@@ -255,6 +259,49 @@ impl WorkState {
         }
         Ok(())
     }
+
+    /// Rejects failure closures that cannot follow the durable history.
+    ///
+    /// Pass `now` when deciding from a trusted host clock. Replay omits it and
+    /// only checks structural constraints such as private binding and fence.
+    pub(super) fn require_private_failure(
+        &self,
+        failure: PrivateWorkFailure,
+        now: Option<UnixMillis>,
+    ) -> Result<(), WorkError> {
+        if self.0.private_recipient.is_none() {
+            return Err(WorkError::Conflict);
+        }
+        match failure {
+            PrivateWorkFailure::DeliveryFailed => match self.0.phase {
+                WorkPhase::Offered { .. } | WorkPhase::Claimed { .. } => Ok(()),
+                WorkPhase::Missing | WorkPhase::Completed { .. } | WorkPhase::Cancelled { .. } => {
+                    Err(WorkError::Conflict)
+                }
+            },
+            PrivateWorkFailure::RetriesExhausted => match &self.0.phase {
+                WorkPhase::Claimed {
+                    fencing_token,
+                    expires_at,
+                    ..
+                } => {
+                    if fencing_token.get() < PRIVATE_WORK_ATTEMPT_LIMIT {
+                        return Err(WorkError::Conflict);
+                    }
+                    if let Some(now) = now
+                        && *expires_at > now
+                    {
+                        return Err(WorkError::ClaimHeld);
+                    }
+                    Ok(())
+                }
+                WorkPhase::Missing
+                | WorkPhase::Offered { .. }
+                | WorkPhase::Completed { .. }
+                | WorkPhase::Cancelled { .. } => Err(WorkError::Conflict),
+            },
+        }
+    }
 }
 
 impl Evolve<WorkEvent> for WorkState {
@@ -421,6 +468,7 @@ impl Evolve<WorkEvent> for WorkState {
                 revision,
                 fencing_token,
                 caller,
+                failure,
             }) => {
                 self.require_next(scope, *revision)?;
                 let (offer_id, role) = match &self.0.phase {
@@ -450,12 +498,16 @@ impl Evolve<WorkEvent> for WorkState {
                         return Err(WorkError::AlreadyTerminal);
                     }
                 };
+                if let Some(failure) = failure {
+                    self.require_private_failure(*failure, None)?;
+                }
                 self.0.revision = Some(*revision);
                 self.0.phase = WorkPhase::Cancelled {
                     offer_id,
                     role,
                     fencing_token: *fencing_token,
                     caller: caller.clone(),
+                    failure: *failure,
                 };
             }
         }

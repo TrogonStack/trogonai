@@ -68,10 +68,22 @@ pub struct WorkCompleted {
     pub evidence: EvidenceRef,
 }
 
+/// Host-recorded reason a private pinned assignment closed without success.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PrivateWorkFailure {
+    /// Claim fence reached [`super::PRIVATE_WORK_ATTEMPT_LIMIT`] and the lease expired.
+    RetriesExhausted,
+    /// Private offer or claim could not be delivered to the pinned recipient.
+    DeliveryFailed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkCancelled {
     pub scope: WorkScope,
     pub revision: u64,
     pub fencing_token: Option<FencingToken>,
     pub caller: Option<CallerId>,
+    /// Absent for ordinary operator cancellation. Skipped on the wire when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<PrivateWorkFailure>,
 }

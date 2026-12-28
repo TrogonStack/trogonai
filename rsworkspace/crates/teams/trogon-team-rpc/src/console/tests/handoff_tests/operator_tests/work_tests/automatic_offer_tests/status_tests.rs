@@ -8,14 +8,14 @@ fn missing(error: trogon_peer_nats::PeerRpcClientError) -> bool {
     )
 }
 
-fn status_key(attachment: &peer::EnrollResponse, key: &str) -> peer::StatusRequest {
+pub(super) fn status_key(attachment: &peer::EnrollResponse, key: &str) -> peer::StatusRequest {
     peer::StatusRequest {
         attachment_ref: attachment.attachment.attachment_ref.clone(),
         idempotency_key: Some(key.into()),
     }
 }
 
-fn private_request(lead: &peer::EnrollResponse, key: &str) -> peer::SendRequest {
+pub(super) fn private_request(lead: &peer::EnrollResponse, key: &str) -> peer::SendRequest {
     peer::SendRequest {
         attachment_ref: lead.attachment.attachment_ref.clone(),
         idempotency_key: Some(key.into()),
@@ -30,7 +30,7 @@ fn private_request(lead: &peer::EnrollResponse, key: &str) -> peer::SendRequest 
     }
 }
 
-fn ready(attachment: &peer::EnrollResponse) -> peer::HeartbeatRequest {
+pub(super) fn ready(attachment: &peer::EnrollResponse) -> peer::HeartbeatRequest {
     peer::HeartbeatRequest {
         attachment_ref: attachment.attachment.attachment_ref.clone(),
         availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_READY.into()),
@@ -50,7 +50,7 @@ fn without_private(status: &peer::StatusResponse) {
     );
 }
 
-fn assert_work(status: &peer::StatusResponse, expected: Option<peer::PrivateWorkStatus>) {
+pub(super) fn assert_work(status: &peer::StatusResponse, expected: Option<peer::PrivateWorkStatus>) {
     assert_eq!(status.work_status.and_then(|value| value.as_known()), expected);
     without_private(status);
     assert!(status.message.is_set());
@@ -68,7 +68,7 @@ fn assert_work(status: &peer::StatusResponse, expected: Option<peer::PrivateWork
     }));
 }
 
-async fn standing_members(
+pub(super) async fn standing_members(
     broker: &Broker,
     setup: &Setup,
 ) -> Result<(

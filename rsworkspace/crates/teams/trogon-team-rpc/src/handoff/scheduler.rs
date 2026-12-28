@@ -27,6 +27,9 @@ impl Host {
         let directory = self.directory(None).await?;
         let mut result = self.reconcile_roles(&directory).await;
         for member in &directory.0 {
+            if let Err(error) = self.reconcile_private_work(&directory, member, round).await {
+                result = Err(error);
+            }
             if let Err(error) = self.reconcile_sender(&directory, member, round).await {
                 result = Err(error);
             }

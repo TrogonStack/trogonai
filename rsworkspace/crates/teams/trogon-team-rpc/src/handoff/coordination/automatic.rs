@@ -1,12 +1,15 @@
 //! Standing authority applies only to new, role-addressed private requests.
 //! The sender outbox drives recovery. Complete this step before settling
 //! delivery so a crash cannot lose an authorized offer.
+mod closure;
+
 use super::super::directory::Member;
 use super::{Host, now_ms, work};
 use trogon_decider_runtime::{CommandId, Headers, PrincipalKind};
 use trogon_peer::PrivateRoleTarget;
 use trogon_team::{
-    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, OfferId, OfferWork, PrivateRecipient, RoleId, WorkPhase,
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, OfferId, OfferWork, PrivateRecipient,
+    PrivateWorkFailure, RoleId, WorkPhase,
 };
 use trogon_team_nats::{PrivateOfferPolicies, PrivateOfferPolicy, PrivateOfferScope};
 use trogon_team_service::TeamServiceError as Error;
@@ -35,11 +38,7 @@ impl Host {
         Ok(self)
     }
 
-    pub(in crate::handoff) async fn automatic_task(
-        &self,
-        recipient: &Member,
-        id: &str,
-    ) -> Result<Option<AutomaticTask>, Error> {
+    async fn verified_work(&self, recipient: &Member, id: &str) -> Result<Option<trogon_team_nats::WorkView>, Error> {
         let Some(owner) = &self.coordination else {
             return Ok(None);
         };
@@ -51,15 +50,24 @@ impl Host {
             &task,
         )?;
         let view = owner.tasks.automatic_work(&stream, id).await.map_err(work::rejected)?;
-        let Some(view) = view.filter(|view| {
+        Ok(view.filter(|view| {
             view.snapshot.private_recipient.as_ref().is_some_and(|pin| {
                 pin.caller().as_str() == recipient.binding.agent
                     && pin.peer_id() == recipient.id().as_str()
                     && pin.agent_revision() == recipient.binding.revision
             })
-        }) else {
+        }))
+    }
+
+    pub(in crate::handoff) async fn automatic_task(
+        &self,
+        recipient: &Member,
+        id: &str,
+    ) -> Result<Option<AutomaticTask>, Error> {
+        let Some(view) = self.verified_work(recipient, id).await? else {
             return Ok(None);
         };
+        let task = view.stream.scope().task_id.as_str().to_owned();
         let status = match view.phase() {
             WorkPhase::Offered { .. } => PrivateWorkStatus::PRIVATE_WORK_STATUS_OFFERED,
             WorkPhase::Claimed { expires_at, .. } if expires_at.get() <= now_ms()? => {
@@ -69,7 +77,11 @@ impl Host {
             WorkPhase::Completed { correlation, .. } if correlation.as_str() == id => {
                 PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED
             }
-            WorkPhase::Cancelled { .. } => PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED,
+            WorkPhase::Cancelled { failure, .. } => match failure {
+                Some(PrivateWorkFailure::RetriesExhausted) => PrivateWorkStatus::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED,
+                Some(PrivateWorkFailure::DeliveryFailed) => PrivateWorkStatus::PRIVATE_WORK_STATUS_DELIVERY_FAILED,
+                None => PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED,
+            },
             WorkPhase::Missing | WorkPhase::Completed { .. } => return Err(Error::InvalidHistory),
         };
         Ok(Some(AutomaticTask { id: task, status }))

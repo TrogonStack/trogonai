@@ -3,7 +3,8 @@ use std::num::NonZeroU64;
 use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::{
-    CallerId, FencingToken, UnixMillis, WorkError, WorkEvent, WorkPhase, WorkState, WorkStreamId, events::WorkCancelled,
+    CallerId, FencingToken, UnixMillis, WorkError, WorkEvent, WorkPhase, WorkState, WorkStreamId,
+    events::{PrivateWorkFailure, WorkCancelled},
 };
 
 /// Cancels offered or claimed work. A claimed cancel must match the live fence and caller.
@@ -14,6 +15,7 @@ pub struct CancelWork {
     fencing_token: Option<FencingToken>,
     caller: Option<CallerId>,
     now: UnixMillis,
+    failure: Option<PrivateWorkFailure>,
 }
 
 impl CancelWork {
@@ -24,6 +26,7 @@ impl CancelWork {
             fencing_token: None,
             caller: None,
             now,
+            failure: None,
         }
     }
 
@@ -40,7 +43,14 @@ impl CancelWork {
             fencing_token: Some(fencing_token),
             caller: Some(caller),
             now,
+            failure: None,
         }
+    }
+
+    /// Records why private pinned work is closing without a successful result.
+    pub fn with_private_failure(mut self, failure: PrivateWorkFailure) -> Self {
+        self.failure = Some(failure);
+        self
     }
 
     pub fn caller(&self) -> Option<&CallerId> {
@@ -86,13 +96,16 @@ impl Decider for CancelWork {
                 return Err(WorkError::AlreadyTerminal);
             }
         }
-        let _ = command.now;
+        if let Some(failure) = command.failure {
+            state.require_private_failure(failure, Some(command.now))?;
+        }
         let revision = state.next_revision(&command.stream, command.expected_revision)?;
         Ok(Decision::event(WorkEvent::Cancelled(WorkCancelled {
             scope: command.stream.scope().clone(),
             revision,
             fencing_token: command.fencing_token,
             caller: command.caller.clone(),
+            failure: command.failure,
         })))
     }
 }

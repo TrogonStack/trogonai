@@ -52,6 +52,8 @@ fn known_work_status(response: &StatusResponse) -> Result<Option<&'static str>> 
         PrivateWorkStatus::PRIVATE_WORK_STATUS_LEASE_EXPIRED => Ok(Some("lease_expired")),
         PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED => Ok(Some("completed")),
         PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED => Ok(Some("cancelled")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED => Ok(Some("retries_exhausted")),
+        PrivateWorkStatus::PRIVATE_WORK_STATUS_DELIVERY_FAILED => Ok(Some("delivery_failed")),
         PrivateWorkStatus::PRIVATE_WORK_STATUS_UNSPECIFIED => Err(unavailable()),
     }
 }

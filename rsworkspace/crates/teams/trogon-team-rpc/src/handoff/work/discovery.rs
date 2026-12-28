@@ -148,6 +148,20 @@ pub(in crate::handoff) async fn claim_private(
         } if *expires_at <= context.now() => correlation,
         _ => return Err(Error::Conflict),
     };
+    // An expired final claim cannot be reclaimed between scheduler passes.
+    // A manually issued offer can also be pinned. Verify issuance before
+    // applying the automatic retry budget.
+    if view
+        .fencing_token()
+        .is_some_and(|fence| fence.get() >= trogon_team::PRIVATE_WORK_ATTEMPT_LIMIT)
+        && api
+            .automatic_work(&request.stream, correlation.as_str())
+            .await
+            .map_err(rejected)?
+            .is_some()
+    {
+        return Err(Error::Conflict);
+    }
     let head = host.active_private_head(member).await?;
     if head.as_deref() != Some(correlation.as_str()) {
         return Err(Error::Denied);

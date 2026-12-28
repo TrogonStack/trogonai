@@ -791,6 +791,14 @@ async fn accepted_status_projects_optional_known_work_status() {
             v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_CANCELLED,
             "PRIVATE_WORK_STATUS_CANCELLED",
         ),
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED,
+            "PRIVATE_WORK_STATUS_RETRIES_EXHAUSTED",
+        ),
+        (
+            v1::PrivateWorkStatus::PRIVATE_WORK_STATUS_DELIVERY_FAILED,
+            "PRIVATE_WORK_STATUS_DELIVERY_FAILED",
+        ),
     ] {
         let mut backend = backend();
         backend.status_response.work_status = Some(work_status.into());

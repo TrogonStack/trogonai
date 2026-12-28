@@ -412,7 +412,7 @@ impl Setup {
                     stream_id: &stream,
                     from: ReadFrom::Beginning,
                 },
-                4,
+                trogon_team::WORK_HISTORY_LIMIT.get(),
             )
             .await?;
         Ok(events.events.into_iter().map(|row| row.event.headers).collect())
