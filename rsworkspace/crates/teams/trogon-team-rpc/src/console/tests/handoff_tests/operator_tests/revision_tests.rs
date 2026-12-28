@@ -51,6 +51,7 @@ async fn newer_active_revision_keeps_session_pin_and_archive_denies_use() -> Res
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert_eq!(
@@ -77,6 +78,7 @@ async fn newer_active_revision_keeps_session_pin_and_archive_denies_use() -> Res
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)

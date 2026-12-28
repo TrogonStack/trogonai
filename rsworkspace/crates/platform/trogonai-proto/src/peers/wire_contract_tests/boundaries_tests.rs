@@ -53,7 +53,11 @@ fn peer_metadata_and_state_fields_reject_wrong_wire_types_and_truncated_nested_v
     field_contract::<proto::InboxEntry>(&[1, 3], &[2], &[1, 3]);
     field_contract::<proto::PeerBatch>(&[1, 2, 3, 4], &[], &[3, 4]);
     field_contract::<proto::PreparedMessage>(&[1, 2], &[], &[1]);
-    field_contract::<state::PeerState>(&[1, 2, 5, 6, 7, 8, 9, 12], &[3, 4, 10, 11, 13], &[1, 2, 5, 6, 7, 8, 9]);
+    field_contract::<state::PeerState>(
+        &[1, 2, 5, 6, 7, 8, 9, 12, 14],
+        &[3, 4, 10, 11, 13],
+        &[1, 2, 5, 6, 7, 8, 9, 14],
+    );
 }
 
 #[test]
@@ -68,7 +72,12 @@ fn peer_event_payloads_validate_every_registered_embedded_fact() {
     field_contract::<proto::PeerBatchAcknowledged>(&[1, 2], &[], &[2]);
     field_contract::<proto::PeerMessageDisposed>(&[1], &[], &[1]);
     field_contract::<proto::PeerMessageSettled>(&[1], &[], &[1]);
-    field_contract::<proto::PeerEvent>(&[1, 2, 3, 4, 5, 6, 7, 8, 9, 10], &[], &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    field_contract::<proto::PeerTurnReserved>(&[1, 2, 3, 5], &[4], &[1, 5]);
+    field_contract::<proto::PeerEvent>(
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+        &[],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    );
 }
 
 #[test]
@@ -86,8 +95,8 @@ fn peer_rpc_inputs_and_replies_share_strict_field_and_nested_decoding() {
     field_contract::<proto::SendResponse>(&[1], &[], &[1]);
     field_contract::<proto::StatusRequest>(&[1, 2], &[], &[1]);
     field_contract::<proto::StatusResponse>(&[1, 3, 4], &[2], &[1, 3, 4]);
-    field_contract::<proto::PrepareBatchRequest>(&[1, 2, 3], &[], &[1]);
-    field_contract::<proto::PrepareBatchResponse>(&[1, 2], &[3], &[1, 2]);
+    field_contract::<proto::PrepareBatchRequest>(&[1, 2, 3, 4], &[], &[1]);
+    field_contract::<proto::PrepareBatchResponse>(&[1, 2], &[3, 4], &[1, 2]);
     field_contract::<proto::AcknowledgeBatchRequest>(&[1, 2], &[], &[1]);
     field_contract::<proto::AcknowledgeBatchResponse>(&[1], &[], &[1]);
 }
@@ -108,6 +117,7 @@ fn mailbox_and_roster_collections_charge_even_empty_elements_against_decode_limi
     collection_limit::<state::PeerState>(b"\x3a\x00");
     collection_limit::<state::PeerState>(b"\x42\x00");
     collection_limit::<state::PeerState>(b"\x4a\x00");
+    collection_limit::<state::PeerState>(b"\x72\x00");
     collection_limit::<proto::PeerBatch>(b"\x12\x00");
     collection_limit::<proto::PeerBatchPrepared>(b"\x12\x00");
     collection_limit::<proto::RosterResponse>(b"\x0a\x00");

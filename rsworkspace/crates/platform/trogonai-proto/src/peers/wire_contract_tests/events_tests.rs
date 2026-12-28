@@ -34,6 +34,11 @@ fn batch_preparation_fact_commits_ordered_receipts_without_fabricating_acknowled
 }
 
 #[test]
+fn turn_reservation_fact_keeps_attachment_batch_message_and_attempt_together() {
+    assert_json_codec::<proto::PeerTurnReserved>(payload("peerTurnReserved"));
+}
+
+#[test]
 fn peer_event_oneof_dispatch_covers_each_registered_fact() {
     for fixture in fixtures::events() {
         assert_json_codec::<proto::PeerEvent>(fixture);
@@ -70,6 +75,7 @@ fn public_payload_promotions_select_the_corresponding_wire_oneof_case() {
     promoted_payload::<proto::PeerBatchAcknowledged>("peerBatchAcknowledged");
     promoted_payload::<proto::PeerMessageDisposed>("peerMessageDisposed");
     promoted_payload::<proto::PeerMessageSettled>("peerMessageSettled");
+    promoted_payload::<proto::PeerTurnReserved>("peerTurnReserved");
 }
 
 #[test]

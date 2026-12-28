@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 
-import type { HandoffEntry } from './activity-client';
+import { handoffStatusLabel, type HandoffEntry } from './activity-client';
 
 /** Hard cap on directed pair rows so the panel stays compact under dense activity. */
 export const MAX_VISIBLE_HANDOFF_PATHS = 8;
@@ -52,9 +52,10 @@ export function HandoffPaths({
         {visible.map((path) => {
           const selected = selectedId === path.latest.handoffId;
           const width = (path.count / peak) * 40;
+          const status = handoffStatusLabel(path.latest.status);
           const label = `${path.latest.senderAgentId} to ${path.latest.recipientAgentId}, ${path.count} exchange${
             path.count === 1 ? '' : 's'
-          }, latest ${path.latest.status}`;
+          }, latest ${status}`;
           return (
             <li key={path.key} className="min-w-0">
               <button
@@ -71,7 +72,7 @@ export function HandoffPaths({
                 </span>
                 <span className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline">{path.count}</Badge>
-                  <Badge variant="secondary">{path.latest.status}</Badge>
+                  <Badge variant="secondary">{status}</Badge>
                   <span
                     aria-hidden
                     className="bg-primary/20 ml-auto h-1.5 min-w-3 rounded-full"

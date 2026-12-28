@@ -54,6 +54,7 @@ fn encode_peer_event_case(event: &PeerEventCase) -> Vec<u8> {
         PeerEventCase::PeerBatchAcknowledged(inner) => inner.encode_to_vec(),
         PeerEventCase::PeerMessageDisposed(inner) => inner.encode_to_vec(),
         PeerEventCase::PeerMessageSettled(inner) => inner.encode_to_vec(),
+        PeerEventCase::PeerTurnReserved(inner) => inner.encode_to_vec(),
     }
 }
 
@@ -68,6 +69,7 @@ fn decode_peer_event_case(event: EventData<'_>) -> Result<Option<PeerEventCase>,
         .or_else(|| decode_event_case::<v1alpha1::PeerBatchAcknowledged, PeerEventCase>(&event))
         .or_else(|| decode_event_case::<v1alpha1::PeerMessageDisposed, PeerEventCase>(&event))
         .or_else(|| decode_event_case::<v1alpha1::PeerMessageSettled, PeerEventCase>(&event))
+        .or_else(|| decode_event_case::<v1alpha1::PeerTurnReserved, PeerEventCase>(&event))
     else {
         return Ok(None);
     };
@@ -87,6 +89,7 @@ fn peer_event_case_type(event: &PeerEventCase) -> &'static str {
         PeerEventCase::PeerBatchAcknowledged(_) => event_type::<v1alpha1::PeerBatchAcknowledged>(),
         PeerEventCase::PeerMessageDisposed(_) => event_type::<v1alpha1::PeerMessageDisposed>(),
         PeerEventCase::PeerMessageSettled(_) => event_type::<v1alpha1::PeerMessageSettled>(),
+        PeerEventCase::PeerTurnReserved(_) => event_type::<v1alpha1::PeerTurnReserved>(),
     }
 }
 

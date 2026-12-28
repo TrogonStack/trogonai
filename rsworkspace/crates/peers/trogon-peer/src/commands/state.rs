@@ -194,6 +194,7 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
         }
         PeerEventCase::PeerBatchAcknowledged(event) => super::message_rules::fold_acknowledged(&mut state, event)?,
         PeerEventCase::PeerMessageSettled(event) => super::message_rules::fold_settled(&mut state, event)?,
+        PeerEventCase::PeerTurnReserved(event) => super::message_rules::fold_turn_reserved(&mut state, event)?,
     }
     Ok(Transition { state, update })
 }

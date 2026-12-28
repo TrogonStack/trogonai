@@ -31,6 +31,8 @@ fn activity(sender: &Member, recipient: &Member, entry: &OutboxEntry) -> Result<
         status: Some(recipient.delivery_status(id).into()),
         reply_to: message.reply_to_message_id.clone(),
         forwarded_from: None,
+        reserved_turns: Some(recipient.history.state().turn_attempts(id)),
+        turn_limit: Some(trogon_peer::MANAGED_TURN_LIMIT),
         timestamp_ms: Some(accepted.timestamp_millis()),
         revision: Some(1),
         automatic_task_id: None,
@@ -118,6 +120,13 @@ impl Host {
                     }
                     .into(),
                 );
+            }
+            // Keep the application acknowledgment authoritative. A final
+            // reserved attempt may still be running or awaiting its receipt.
+            if entry.status.as_deref() == Some("prepared")
+                && entry.reserved_turns == Some(trogon_peer::MANAGED_TURN_LIMIT)
+            {
+                entry.status = Some("turns_exhausted".into());
             }
             entry.revision = Some(control.revision);
             if control.status != "active" {

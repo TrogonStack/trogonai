@@ -242,6 +242,7 @@ async fn three_agents_private_collaboration_keeps_implementation_off_activity() 
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?
         .messages
@@ -252,6 +253,7 @@ async fn three_agents_private_collaboration_keeps_implementation_off_activity() 
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)

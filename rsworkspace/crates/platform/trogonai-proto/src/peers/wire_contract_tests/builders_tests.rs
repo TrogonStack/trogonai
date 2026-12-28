@@ -208,10 +208,22 @@ fn message_rpc_builders_keep_target_retry_key_and_batch_coordinates() {
             "expectedRequestId": "message_incoming_one"
         }),
     );
+    let reserve: proto::PrepareBatchRequest = nested(json!({"attachmentRef": fixtures::attachment_ref()}));
+    assert_builder(
+        reserve.with_reserve_turn_for("message_incoming_one"),
+        json!({
+            "attachmentRef": fixtures::attachment_ref(),
+            "reserveTurnFor": "message_incoming_one"
+        }),
+    );
     let prepared: proto::PrepareBatchResponse = nested(json!({"batch": fixtures::batch()}));
     assert_builder(
         prepared.with_content_availability(proto::ContentAvailability::CONTENT_AVAILABILITY_RETRY_UNAVAILABLE),
         json!({"batch": fixtures::batch(), "contentAvailability": "CONTENT_AVAILABILITY_RETRY_UNAVAILABLE"}),
+    );
+    assert_builder(
+        proto::PrepareBatchResponse::default().with_reserved_turn_attempt(1),
+        json!({"reservedTurnAttempt": 1}),
     );
     let acknowledge: proto::AcknowledgeBatchRequest = nested(json!({"attachmentRef": fixtures::attachment_ref()}));
     assert_builder(

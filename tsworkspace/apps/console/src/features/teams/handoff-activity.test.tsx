@@ -173,6 +173,7 @@ it.each([
   ['queued', ['Pause', 'Request review', 'Cancel']],
   ['paused', ['Resume', 'Request review', 'Cancel']],
   ['awaiting_review', ['Approve delivery', 'Cancel']],
+  ['turns_exhausted', []],
   ['completed', []],
   ['cancelled', []],
 ] as const)('offers controls only for actionable %s handoffs', async (status, labels) => {
@@ -184,6 +185,28 @@ it.each([
     if (offered.has(label)) expect(screen.getByRole('button', { name: label })).toBeVisible();
     else expect(screen.queryByRole('button', { name: label })).toBeNull();
   }
+});
+
+it('explains an exhausted handoff without claiming the last turn finished', async () => {
+  const request = entry({
+    handoffId: 'msg-9',
+    senderAgentId: 'agent:remy',
+    recipientAgentId: 'agent:quinn',
+    replyTo: '',
+  });
+  const reply = entry({ status: 'turns_exhausted' });
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({ entries: [request, reply], canControl: true, canManageWork: false, agents: [] })),
+    getHandoffHistory: vi.fn(async () => historyPage({ decisions: [] })),
+  });
+  render(panel({ client }));
+  const list = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(list).getByText('No automatic turns remaining')).toBeVisible();
+  expect(within(list).getByText(/The last turn may still be running/)).toHaveTextContent('Check the bound Session');
+  fireEvent.click(within(list).getAllByRole('button', { name: 'Decision history' })[0]!);
+  const exchange = await screen.findByRole('region', { name: 'Correlated handoff exchange' });
+  expect(within(exchange).getByText('No automatic turns remaining')).toBeVisible();
+  expect(screen.queryByText('turns_exhausted')).toBeNull();
 });
 
 it('hides controls when the viewer cannot control handoffs', async () => {
@@ -1093,6 +1116,66 @@ it('hides automatic work status and task link without work management authority'
   expect(within(activity).queryByLabelText('Automatic task ID')).toBeNull();
   expect(within(activity).queryByRole('button', { name: 'Inspect work' })).toBeNull();
   expect(screen.queryByText('Work claimed')).toBeNull();
+});
+
+it('shows verified automatic turn usage for a non-Work administrator', async () => {
+  const row: HandoffEntry = {
+    ...entry({ replyTo: 'msg-9' }),
+    reservedTurns: 1,
+    turnLimit: 3,
+  };
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: false,
+      entries: [row],
+    })),
+  });
+  render(panel({ client }));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  const count = within(activity).getByLabelText('Automatic turns reserved');
+  expect(count).toHaveTextContent('1 of 3');
+  expect(within(activity).queryByLabelText('Automatic work status')).toBeNull();
+  expect(within(activity).queryByLabelText('Automatic task ID')).toBeNull();
+  expect(within(activity).queryByRole('button', { name: 'Inspect work' })).toBeNull();
+  const stamp = within(activity).getByText('2023-11-14T22:13:20.000Z');
+  expect(count.compareDocumentPosition(stamp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('shows explicit zero reserved turns on a reply without inventing a count', async () => {
+  const row: HandoffEntry = {
+    ...entry({ handoffId: 'reply-1', replyTo: 'msg-9', status: 'queued' }),
+    reservedTurns: 0,
+    turnLimit: 3,
+  };
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [row],
+    })),
+  });
+  render(panel({ client }));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activity).getByLabelText('Automatic turns reserved')).toHaveTextContent('0 of 3');
+  expect(within(activity).queryByText(/of 3/)).toBeVisible();
+});
+
+it('does not invent automatic turn usage when the host omitted the pair', async () => {
+  const client = mockActivity({
+    getActivity: vi.fn(async () => ({
+      agents: [],
+      canControl: false,
+      canManageWork: false,
+      entries: [entry()],
+    })),
+  });
+  render(panel({ client }));
+  const activity = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activity).queryByLabelText('Automatic turns reserved')).toBeNull();
+  expect(within(activity).queryByText(/\d+ of \d+/)).toBeNull();
 });
 
 it('refreshes automatic work status and drops it when work authority is lost', async () => {

@@ -343,6 +343,7 @@ where
                 .into(),
                 prompt_id: prompt_id.map(|id| id.as_str().to_owned()),
                 expected_request_id: None,
+                reserve_turn_for: None,
             })
             .await
             .map_err(|error| PeerMcpError::Prepare(Box::new(error)))?;

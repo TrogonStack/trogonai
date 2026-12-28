@@ -91,6 +91,17 @@ fn message_and_receipt_events_roundtrip_through_public_codec() {
     assert_roundtrip(v1alpha1::PeerMessageSettled {
         receipt: MessageField::some(receipt),
     });
+    assert_roundtrip(v1alpha1::PeerTurnReserved {
+        attachment_ref: MessageField::some(v1alpha1::AttachmentRef {
+            peer_id: Some("peer-one".into()),
+            connector_id: Some("connector-one".into()),
+            generation: Some(3),
+        }),
+        batch_id: Some("batch-one".into()),
+        message_id: Some("message-one".into()),
+        attempt: Some(1),
+        reserved_at: MessageField::some(buffa_types::google::protobuf::Timestamp::from_unix(42, 0)),
+    });
 }
 
 #[test]

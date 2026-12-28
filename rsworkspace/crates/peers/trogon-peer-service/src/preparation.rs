@@ -38,6 +38,9 @@ where
         owner: &TrustedPeerOwner,
         request: proto::PrepareBatchRequest,
     ) -> ApplicationResult<proto::PrepareBatchResponse, S> {
+        if request.reserve_turn_for.is_some() {
+            return Err(PeerApplicationError::Input);
+        }
         let expected = request.expected_request_id.as_deref().map(MessageId::new).transpose()?;
         let mut retries_left = CONFLICT_RETRY_LIMIT.as_u32();
         loop {
@@ -291,6 +294,7 @@ fn response(
         batch: batch.map(MessageField::some).unwrap_or_default(),
         messages,
         content_availability: Some(availability.into()),
+        reserved_turn_attempt: None,
     }
 }
 

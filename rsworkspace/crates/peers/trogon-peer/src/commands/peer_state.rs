@@ -12,6 +12,16 @@ impl PeerState {
             Some(PeerCondition::PEER_CONDITION_APPROVAL | PeerCondition::PEER_CONDITION_INPUT)
         )
     }
+
+    /// Durable automatic-turn admissions for `message_id` across lease generations.
+    pub fn turn_attempts(&self, message_id: &str) -> u32 {
+        self.turn_reservations
+            .iter()
+            .filter(|reservation| reservation.message_id.as_deref() == Some(message_id))
+            .count()
+            .try_into()
+            .unwrap_or(u32::MAX)
+    }
 }
 
 impl Default for PeerState {

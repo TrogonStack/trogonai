@@ -4,6 +4,7 @@ pub(super) const OBSERVED: &str = "2026-11-02T12:00:00Z";
 pub(super) const LEASE_END: &str = "2026-11-02T12:00:10Z";
 pub(super) const PREPARED: &str = "2026-11-02T12:01:00Z";
 pub(super) const ACKNOWLEDGED: &str = "2026-11-02T12:02:00Z";
+pub(super) const RESERVED: &str = "2026-11-02T12:03:00Z";
 pub(super) const DIGEST: &str = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
 pub(super) const SEMANTIC_FINGERPRINT: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=";
 
@@ -113,12 +114,20 @@ pub(super) fn prepared_message(id: &str) -> Value {
     json!({"metadata": incoming_metadata(id), "text": "hello peer"})
 }
 
+pub(super) fn turn_reservation() -> Value {
+    json!({
+        "attachmentRef": attachment_ref(), "batchId": "batch_local",
+        "messageId": "message_incoming_one", "attempt": 1, "reservedAt": RESERVED
+    })
+}
+
 pub(super) fn state() -> Value {
     json!({
         "enrollment": enrollment(), "attachment": attachment(), "availability": "PEER_AVAILABILITY_BLOCKED",
         "condition": "PEER_CONDITION_RATE_LIMIT", "activeAt": OBSERVED, "outbox": [outbox()],
         "inbox": [inbox("message_incoming_one", 7), inbox("message_incoming_two", 8)],
-        "batches": [acknowledged_batch()], "dispositions": [expired_receipt()], "nextIntakeOrdinal": "9"
+        "batches": [acknowledged_batch()], "dispositions": [expired_receipt()], "nextIntakeOrdinal": "9",
+        "turnReservations": [turn_reservation()]
     })
 }
 
@@ -134,5 +143,6 @@ pub(super) fn events() -> Vec<Value> {
         json!({"peerBatchAcknowledged": {"batchId": "batch_local", "acknowledgedAt": ACKNOWLEDGED}}),
         json!({"peerMessageDisposed": {"receipt": expired_receipt()}}),
         json!({"peerMessageSettled": {"receipt": receipt()}}),
+        json!({"peerTurnReserved": turn_reservation()}),
     ]
 }

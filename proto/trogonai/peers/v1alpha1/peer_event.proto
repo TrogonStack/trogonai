@@ -12,6 +12,7 @@ import "trogonai/peers/v1alpha1/peer_message_accepted.proto";
 import "trogonai/peers/v1alpha1/peer_message_disposed.proto";
 import "trogonai/peers/v1alpha1/peer_message_intake_recorded.proto";
 import "trogonai/peers/v1alpha1/peer_message_settled.proto";
+import "trogonai/peers/v1alpha1/peer_turn_reserved.proto";
 
 // The peer stream owns both attachment fencing and communication effects.
 message PeerEvent {
@@ -26,5 +27,6 @@ message PeerEvent {
     PeerBatchAcknowledged peer_batch_acknowledged = 8;
     PeerMessageDisposed peer_message_disposed = 9;
     PeerMessageSettled peer_message_settled = 10;
+    PeerTurnReserved peer_turn_reserved = 11;
   }
 }

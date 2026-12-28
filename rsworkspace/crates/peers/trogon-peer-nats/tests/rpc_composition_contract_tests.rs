@@ -94,6 +94,7 @@ fn prepare(reference: &proto::AttachmentRef) -> proto::PrepareBatchRequest {
         attachment_ref: reference.clone().into(),
         prompt_id: Some("rpc-composition-prompt".to_owned()),
         expected_request_id: None,
+        reserve_turn_for: None,
     }
 }
 

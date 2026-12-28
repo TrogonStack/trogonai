@@ -186,7 +186,7 @@ impl CommandAuthorizer<PeerAccess> for PolicyFixture {
     }
 }
 macro_rules! owner_policy { ($($cmd:ty),*) => { $(impl CommandAuthorizer<$cmd> for PolicyFixture { fn authorize(&self, p: &CommandPrincipal, c: &$cmd) -> Result<(), AuthorizationDeniedError> { self.peer(p, c.owner(), c.attachment().peer_id()) } })* }; }
-owner_policy!(Heartbeat, Detach);
+owner_policy!(Heartbeat, Detach, ReserveTurn);
 impl CommandAuthorizer<IntakeMessage> for PolicyFixture {
     fn authorize(&self, p: &CommandPrincipal, c: &IntakeMessage) -> Result<(), AuthorizationDeniedError> {
         self.evidence(p, c.evidence().tenant(), c.evidence().metadata())
@@ -513,6 +513,7 @@ impl Fixture {
             attachment_ref: self.b.clone().into(),
             prompt_id: Some("prompt".into()),
             expected_request_id: None,
+            reserve_turn_for: None,
         }
     }
     pub async fn intake(&self, key: &str, text: &str) -> TestResult<proto::SendResponse> {

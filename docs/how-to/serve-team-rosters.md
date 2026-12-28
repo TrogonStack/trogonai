@@ -320,8 +320,30 @@ first fresh snapshot. Presence alone never authorizes a send.
 A worker checks for an existing accepted reply before repeating an
 assignment. A crash between an external effect and reply acceptance can
 still repeat that effect. Use idempotent tools and retain approval checks.
-The turn limit applies to one invocation. An acknowledgment records
-delivery to the application. It does not certify that the work succeeded.
+An acknowledgment records delivery to the application. It does not
+certify that the work succeeded.
+
+### Check automatic turn limits
+
+Upgrade the host before starting updated workers. Drain older workers
+because they do not request turn reservations. An updated worker stops
+before prompting if the host does not confirm the reservation.
+
+`--max-turns` limits one worker invocation. Separately, the host records
+up to three automatic turn attempts per incoming message in the recipient's
+Peer history. Reconnecting, restarting the host or reclaiming Work does
+not reset that count. An attempt counts even if the worker loses the
+receipt or exits before it prompts the Session. A worker that finds an
+accepted reply can finish acknowledgment without using another attempt.
+
+Check **Automatic turns reserved** in the Console for the count on each
+request or reply. This count tracks reservations separately from Work
+claims, spending and completion. Older hosts omit the count.
+
+**No automatic turns remaining** means all three attempts were reserved
+and the batch remains unacknowledged. The last turn may still be running.
+Inspect the bound Session and reconcile any external actions before
+issuing new work. Restarting the worker cannot grant a fourth attempt.
 
 ### Protect an external action across worker restarts
 

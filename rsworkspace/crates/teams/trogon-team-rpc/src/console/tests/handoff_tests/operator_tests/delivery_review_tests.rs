@@ -20,6 +20,7 @@ async fn signed_admins_require_a_second_reviewer_before_delivery_and_lose_access
         attachment_ref: reviewer.attachment.attachment_ref.clone(),
         prompt_id: None,
         expected_request_id: None,
+        reserve_turn_for: None,
     };
     let app = requester.router(&setup, &host);
     let query = query();

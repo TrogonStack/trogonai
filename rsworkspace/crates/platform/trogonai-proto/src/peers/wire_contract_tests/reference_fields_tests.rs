@@ -16,7 +16,8 @@ fn attachment_fencing_tokens_use_reference_json_names() {
     assert_json_codec::<proto::PrepareBatchRequest>(reference.clone());
     assert_json_codec::<proto::AcknowledgeBatchRequest>(reference.clone());
     assert_json_codec::<proto::PeerAttachment>(reference.clone());
-    assert_json_codec::<proto::PeerDetached>(reference);
+    assert_json_codec::<proto::PeerDetached>(reference.clone());
+    assert_json_codec::<proto::PeerTurnReserved>(reference);
 }
 
 #[test]

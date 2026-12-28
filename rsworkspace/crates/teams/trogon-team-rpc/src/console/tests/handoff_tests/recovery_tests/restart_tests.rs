@@ -54,6 +54,7 @@ async fn prepared_batch_survives_host_restart_with_identical_content_and_one_ack
             attachment_ref: stale.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err()

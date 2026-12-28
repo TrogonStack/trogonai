@@ -24,6 +24,7 @@ fn inbox_outbox_receipts_and_batches_preserve_retry_and_settlement_identity() {
     assert_json_codec::<proto::OutboxEntry>(fixtures::outbox());
     assert_json_codec::<proto::InboxEntry>(fixtures::inbox("message_incoming_one", 7));
     assert_json_codec::<proto::PeerBatch>(fixtures::acknowledged_batch());
+    assert_json_codec::<proto::PeerTurnReserved>(fixtures::turn_reservation());
 }
 
 #[test]
@@ -56,8 +57,8 @@ fn wire_presence_preserves_zero_empty_values_and_empty_nested_messages() {
         assert_eq!(serde_json::to_value(batch).unwrap(), json!({}));
     }
     for empty in [
-        json!({"inbox": [], "outbox": [], "batches": [], "dispositions": []}),
-        json!({"inbox": null, "outbox": null, "batches": null, "dispositions": null}),
+        json!({"inbox": [], "outbox": [], "batches": [], "dispositions": [], "turnReservations": []}),
+        json!({"inbox": null, "outbox": null, "batches": null, "dispositions": null, "turnReservations": null}),
     ] {
         let state: state::PeerState = serde_json::from_value(empty).unwrap();
         assert!(
@@ -65,6 +66,7 @@ fn wire_presence_preserves_zero_empty_values_and_empty_nested_messages() {
                 && state.outbox.is_empty()
                 && state.batches.is_empty()
                 && state.dispositions.is_empty()
+                && state.turn_reservations.is_empty()
         );
     }
 }

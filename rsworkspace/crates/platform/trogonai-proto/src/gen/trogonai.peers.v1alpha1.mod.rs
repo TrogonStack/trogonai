@@ -17,6 +17,7 @@ include!("trogonai.peers.v1alpha1.peer_availability.rs");
 include!("trogonai.peers.v1alpha1.peer_batch.rs");
 include!("trogonai.peers.v1alpha1.peer_condition.rs");
 include!("trogonai.peers.v1alpha1.peer_enrollment.rs");
+include!("trogonai.peers.v1alpha1.peer_turn_reserved.rs");
 include!("trogonai.peers.v1alpha1.acknowledge_batch_request.rs");
 include!("trogonai.peers.v1alpha1.acknowledge_batch_response.rs");
 include!("trogonai.peers.v1alpha1.content_availability.rs");
@@ -84,6 +85,7 @@ pub mod __buffa {
         reg.register_json_any(super::__PEER_ATTACHMENT_JSON_ANY);
         reg.register_json_any(super::__PEER_BATCH_JSON_ANY);
         reg.register_json_any(super::__PEER_ENROLLMENT_JSON_ANY);
+        reg.register_json_any(super::__PEER_TURN_RESERVED_JSON_ANY);
         reg.register_json_any(super::__ACKNOWLEDGE_BATCH_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ACKNOWLEDGE_BATCH_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__DETACH_REQUEST_JSON_ANY);

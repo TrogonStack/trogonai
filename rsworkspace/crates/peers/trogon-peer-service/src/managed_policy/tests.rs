@@ -10,8 +10,8 @@ use trogon_decider_runtime::{CommandAuthorizer, CommandPrincipal, PrincipalId, P
 use trogon_peer::{
     AcknowledgeBatch, Attach, AttachmentRef, AuthoritativeReceipt, BatchId, CallerId, CollaborationRef, ConnectorId,
     Detach, DisposeMessage, Enroll, EnrollmentIdentity, Heartbeat, IdempotencyKey, InstallationId, IntakeMessage,
-    MessageId, NativeSessionId, PeerDisplayName, PeerObservation, PrepareBatch, SealedContentRef, SendMessage,
-    SettleMessage, TenantId, TerminalDisposition, TrustedBatchPlan, TrustedContent, TrustedPeerOwner,
+    MessageId, NativeSessionId, PeerDisplayName, PeerObservation, PrepareBatch, ReserveTurn, SealedContentRef,
+    SendMessage, SettleMessage, TenantId, TerminalDisposition, TrustedBatchPlan, TrustedContent, TrustedPeerOwner,
 };
 use trogonai_proto::peers::v1alpha1 as proto;
 
@@ -309,6 +309,14 @@ fn prepare_acknowledge_and_settle_bind_current_peer() {
         time(),
     );
     assert!(CommandAuthorizer::authorize(&permit, &principal, &prepare).is_ok());
+
+    let reserve = ReserveTurn::new(
+        alice.owner().clone(),
+        attachment(&alice),
+        MessageId::new("message_1").unwrap(),
+        time(),
+    );
+    assert!(CommandAuthorizer::authorize(&permit, &principal, &reserve).is_ok());
 
     let acknowledge = AcknowledgeBatch::new(
         alice.owner().clone(),

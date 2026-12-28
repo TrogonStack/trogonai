@@ -842,6 +842,8 @@ pub struct HandoffActivity {
     )]
     pub recipient_agent_id: ::core::option::Option<::buffa::alloc::string::String>,
     /// awaiting_review blocks delivery until a different administrator approves.
+    /// turns_exhausted means every automatic ACP attempt for this message has been
+    /// reserved; the last turn may still be running or awaiting its receipt.
     /// Acknowledgment records delivery to the application, not task completion.
     ///
     /// Field 4: `status`
@@ -913,6 +915,27 @@ pub struct HandoffActivity {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub forwarded_from: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Confirmed automatic ACP reservations for this incoming Peer message,
+    /// including receipts lost before actual execution. Absent on older hosts;
+    /// an explicit zero is meaningful. Independent from Work claims and spend,
+    /// and neither approval nor success.
+    ///
+    /// Field 12: `reserved_turns`
+    #[serde(
+        rename = "reservedTurns",
+        alias = "reserved_turns",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reserved_turns: ::core::option::Option<u32>,
+    /// Field 13: `turn_limit`
+    #[serde(
+        rename = "turnLimit",
+        alias = "turn_limit",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub turn_limit: ::core::option::Option<u32>,
 }
 impl ::core::fmt::Debug for HandoffActivity {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -928,6 +951,8 @@ impl ::core::fmt::Debug for HandoffActivity {
             .field("automatic_task_id", &self.automatic_task_id)
             .field("automatic_work_status", &self.automatic_work_status)
             .field("forwarded_from", &self.forwarded_from)
+            .field("reserved_turns", &self.reserved_turns)
+            .field("turn_limit", &self.turn_limit)
             .finish()
     }
 }
@@ -1033,6 +1058,20 @@ impl HandoffActivity {
         self.forwarded_from = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reserved_turns`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reserved_turns(mut self, value: u32) -> Self {
+        self.reserved_turns = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::turn_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_turn_limit(mut self, value: u32) -> Self {
+        self.turn_limit = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(HandoffActivity);
 impl ::buffa::MessageName for HandoffActivity {
@@ -1092,6 +1131,12 @@ impl ::buffa::Message for HandoffActivity {
         if let Some(ref v) = self.forwarded_from {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if let Some(v) = self.reserved_turns {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.turn_limit {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1138,6 +1183,12 @@ impl ::buffa::Message for HandoffActivity {
         }
         if let Some(ref v) = self.forwarded_from {
             ::buffa::types::put_string_field(11u32, v, buf);
+        }
+        if let Some(v) = self.reserved_turns {
+            ::buffa::types::put_uint32_field(12u32, v, buf);
+        }
+        if let Some(v) = self.turn_limit {
+            ::buffa::types::put_uint32_field(13u32, v, buf);
         }
     }
     fn merge_field(
@@ -1274,6 +1325,24 @@ impl ::buffa::Message for HandoffActivity {
                     buf,
                 )?;
             }
+            12u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.reserved_turns = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.turn_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1292,6 +1361,8 @@ impl ::buffa::Message for HandoffActivity {
         self.automatic_task_id = ::core::option::Option::None;
         self.automatic_work_status = ::core::option::Option::None;
         self.forwarded_from = ::core::option::Option::None;
+        self.reserved_turns = ::core::option::Option::None;
+        self.turn_limit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for HandoffActivity {

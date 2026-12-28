@@ -65,6 +65,8 @@ message HandoffActivity {
   string sender_agent_id = 2;
   string recipient_agent_id = 3;
   // awaiting_review blocks delivery until a different administrator approves.
+  // turns_exhausted means every automatic ACP attempt for this message has been
+  // reserved; the last turn may still be running or awaiting its receipt.
   // Acknowledgment records delivery to the application, not task completion.
   string status = 4;
   string reply_to = 5;
@@ -92,6 +94,12 @@ message HandoffActivity {
   // revision forward, only when that reply is on the same authorized activity
   // page. Never a body or an arbitrary idempotency key.
   string forwarded_from = 11;
+  // Confirmed automatic ACP reservations for this incoming Peer message,
+  // including receipts lost before actual execution. Absent on older hosts;
+  // an explicit zero is meaningful. Independent from Work claims and spend,
+  // and neither approval nor success.
+  uint32 reserved_turns = 12;
+  uint32 turn_limit = 13;
 }
 
 // Safe routing metadata for a signed administrator. No message body,

@@ -2,8 +2,8 @@ use crate::peer_access::PeerAccess;
 use crate::peer_operation::PeerOperation;
 use trogon_decider_runtime::{AuthorizationDeniedError, CommandAuthorizer, CommandPrincipal};
 use trogon_peer::{
-    AcknowledgeBatch, Attach, Detach, DisposeMessage, Enroll, Heartbeat, IntakeMessage, PrepareBatch, SendMessage,
-    SettleMessage,
+    AcknowledgeBatch, Attach, Detach, DisposeMessage, Enroll, Heartbeat, IntakeMessage, PrepareBatch, ReserveTurn,
+    SendMessage, SettleMessage,
 };
 
 use super::ManagedPeerPolicy;
@@ -75,6 +75,14 @@ impl CommandAuthorizer<SendMessage> for ManagedPeerPolicy {
 
 impl CommandAuthorizer<PrepareBatch> for ManagedPeerPolicy {
     fn authorize(&self, principal: &CommandPrincipal, command: &PrepareBatch) -> Result<(), AuthorizationDeniedError> {
+        self.require_principal(principal)?;
+        self.require_owner(command.owner())?;
+        self.require_current_peer(command.attachment().peer_id())
+    }
+}
+
+impl CommandAuthorizer<ReserveTurn> for ManagedPeerPolicy {
+    fn authorize(&self, principal: &CommandPrincipal, command: &ReserveTurn) -> Result<(), AuthorizationDeniedError> {
         self.require_principal(principal)?;
         self.require_owner(command.owner())?;
         self.require_current_peer(command.attachment().peer_id())

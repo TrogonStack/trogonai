@@ -46,6 +46,7 @@ async fn nested_reviewer_handoff_keeps_private_text_off_sage_and_consumes_each_r
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!sage_batch.batch.is_set());
@@ -55,6 +56,7 @@ async fn nested_reviewer_handoff_keeps_private_text_off_sage_and_consumes_each_r
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)

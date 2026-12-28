@@ -226,6 +226,7 @@ impl Cycle<'_> {
             .await?;
         if let Some((batch, message)) = &result.presentation {
             let frame = PeerContext::render(batch, std::slice::from_ref(message))?;
+            trogon_team_rpc::reserve_managed_turn(self.rpc, self.attachment, &result.id).await?;
             let prompt = lead.prompt(&result.id, frame.as_str());
             tokio::pin!(prompt);
             // Only the ACP turn is in flight here. Keep Peer writes serial.

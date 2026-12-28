@@ -1,0 +1,16 @@
+edition = "2024";
+
+package trogonai.peers.v1alpha1;
+
+import "google/protobuf/timestamp.proto";
+import "trogonai/peers/v1alpha1/attachment_ref.proto";
+
+// A durable automatic turn admission consumes one permanent slot for a
+// previously prepared singleton without returning its body again.
+message PeerTurnReserved {
+  AttachmentRef attachment_ref = 1;
+  string batch_id = 2;
+  string message_id = 3;
+  uint32 attempt = 4;
+  google.protobuf.Timestamp reserved_at = 5;
+}

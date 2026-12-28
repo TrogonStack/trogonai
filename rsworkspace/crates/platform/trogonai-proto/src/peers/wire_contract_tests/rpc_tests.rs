@@ -55,9 +55,13 @@ fn delivery_pairs_keep_preparation_and_application_acknowledgment_distinct() {
     assert_json_codec::<proto::PrepareBatchRequest>(
         json!({"attachmentRef": fixtures::attachment_ref(), "promptId": "prompt_alpha", "expectedRequestId": "message_incoming_one"}),
     );
+    assert_json_codec::<proto::PrepareBatchRequest>(
+        json!({"attachmentRef": fixtures::attachment_ref(), "reserveTurnFor": "message_incoming_one"}),
+    );
     assert_json_codec::<proto::PrepareBatchResponse>(
         json!({"batch": fixtures::batch(), "messages": [fixtures::prepared_message("message_incoming_one"), fixtures::prepared_message("message_incoming_two")], "contentAvailability": "CONTENT_AVAILABILITY_AVAILABLE"}),
     );
+    assert_json_codec::<proto::PrepareBatchResponse>(json!({"reservedTurnAttempt": 1}));
     assert_json_codec::<proto::AcknowledgeBatchRequest>(
         json!({"attachmentRef": fixtures::attachment_ref(), "batchId": "batch_local"}),
     );

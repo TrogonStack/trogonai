@@ -426,3 +426,43 @@ it.each([
 ])('rejects invalid activity forward metadata %o', async (fields) => {
   await expect(readActivity(privateRequest(fields))).rejects.toMatchObject({ code: Code.DataLoss });
 });
+
+it('omits absent automatic turn usage without inventing counts', async () => {
+  const activity = await readActivity(privateRequest());
+  expect(activity.entries[0]).not.toHaveProperty('reservedTurns');
+  expect(activity.entries[0]).not.toHaveProperty('turnLimit');
+});
+
+it.each([
+  { reservedTurns: 0, turnLimit: 3 },
+  { reservedTurns: 1, turnLimit: 3 },
+  { reservedTurns: 3, turnLimit: 3 },
+  { reservedTurns: 0, turnLimit: 1 },
+])('preserves verified automatic turn usage %o', async (turns) => {
+  const input = privateRequest(turns);
+  const activity = await readActivity(input);
+  expect(activity.entries).toEqual([input]);
+  expect(activity.entries[0]).toMatchObject(turns);
+});
+
+it('preserves verified turn usage on a reply without Work terms', async () => {
+  const input = privateRequest({
+    handoffId: 'reply-1',
+    replyTo: 'msg-private-1',
+    status: 'queued',
+    reservedTurns: 2,
+    turnLimit: 3,
+  });
+  const activity = await readActivity(input);
+  expect(activity.entries).toEqual([input]);
+  expect(activity.canManageWork).toBe(false);
+});
+
+it.each([
+  { name: 'reserved only', reservedTurns: 1 },
+  { name: 'limit only', turnLimit: 3 },
+  { name: 'zero limit', reservedTurns: 0, turnLimit: 0 },
+  { name: 'reserved above limit', reservedTurns: 4, turnLimit: 3 },
+])('rejects incomplete or invalid automatic turn usage for $name', async ({ name: _name, ...fields }) => {
+  await expect(readActivity(privateRequest(fields))).rejects.toMatchObject({ code: Code.DataLoss });
+});

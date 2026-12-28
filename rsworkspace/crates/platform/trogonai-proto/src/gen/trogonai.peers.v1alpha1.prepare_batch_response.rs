@@ -30,6 +30,16 @@ pub struct PrepareBatchResponse {
     pub content_availability: ::core::option::Option<
         ::buffa::EnumValue<ContentAvailability>,
     >,
+    /// Positive for reservation-only success. Absent on a normal prepare reply.
+    ///
+    /// Field 4: `reserved_turn_attempt`
+    #[serde(
+        rename = "reservedTurnAttempt",
+        alias = "reserved_turn_attempt",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub reserved_turn_attempt: ::core::option::Option<u32>,
 }
 impl ::core::fmt::Debug for PrepareBatchResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -37,6 +47,7 @@ impl ::core::fmt::Debug for PrepareBatchResponse {
             .field("batch", &self.batch)
             .field("messages", &self.messages)
             .field("content_availability", &self.content_availability)
+            .field("reserved_turn_attempt", &self.reserved_turn_attempt)
             .finish()
     }
 }
@@ -56,6 +67,13 @@ impl PrepareBatchResponse {
         value: impl Into<::buffa::EnumValue<ContentAvailability>>,
     ) -> Self {
         self.content_availability = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::reserved_turn_attempt`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_reserved_turn_attempt(mut self, value: u32) -> Self {
+        self.reserved_turn_attempt = Some(value);
         self
     }
 }
@@ -98,6 +116,9 @@ impl ::buffa::Message for PrepareBatchResponse {
         if let Some(ref v) = self.content_availability {
             size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
         }
+        if let Some(v) = self.reserved_turn_attempt {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -125,6 +146,9 @@ impl ::buffa::Message for PrepareBatchResponse {
         }
         if let Some(ref v) = self.content_availability {
             ::buffa::types::put_int32_field(3u32, v.to_i32(), buf);
+        }
+        if let Some(v) = self.reserved_turn_attempt {
+            ::buffa::types::put_uint32_field(4u32, v, buf);
         }
     }
     fn merge_field(
@@ -170,6 +194,15 @@ impl ::buffa::Message for PrepareBatchResponse {
                     ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
                 );
             }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.reserved_turn_attempt = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -180,6 +213,7 @@ impl ::buffa::Message for PrepareBatchResponse {
         self.batch = ::buffa::MessageField::none();
         self.messages.clear();
         self.content_availability = ::core::option::Option::None;
+        self.reserved_turn_attempt = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for PrepareBatchResponse {

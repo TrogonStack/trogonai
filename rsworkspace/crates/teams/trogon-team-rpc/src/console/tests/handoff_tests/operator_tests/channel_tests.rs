@@ -258,6 +258,7 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!batch.batch.is_set());

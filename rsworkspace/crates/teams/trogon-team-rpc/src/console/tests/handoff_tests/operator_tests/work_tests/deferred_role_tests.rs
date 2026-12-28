@@ -200,6 +200,7 @@ async fn deferred_private_role_survives_host_replacement_and_late_grant_over_tls
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!remy_batch.batch.is_set());
@@ -210,6 +211,7 @@ async fn deferred_private_role_survives_host_replacement_and_late_grant_over_tls
             attachment_ref: helper.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -219,6 +221,7 @@ async fn deferred_private_role_survives_host_replacement_and_late_grant_over_tls
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await
         .is_err_and(denied)
@@ -293,6 +296,7 @@ async fn deferred_private_role_refuses_lease_loss_and_expired_queue_over_tls() -
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
             prompt_id: None,
             expected_request_id: None,
+            reserve_turn_for: None,
         })
         .await?;
     assert!(!remy_empty.batch.is_set());

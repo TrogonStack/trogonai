@@ -12,4 +12,6 @@ message PrepareBatchResponse {
   PeerBatch batch = 1;
   repeated PreparedMessage messages = 2;
   ContentAvailability content_availability = 3;
+  // Positive for reservation-only success. Absent on a normal prepare reply.
+  uint32 reserved_turn_attempt = 4;
 }
