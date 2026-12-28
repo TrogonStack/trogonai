@@ -5,13 +5,13 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { workflowManagement } from '@trogonai/proto';
+import { teams, workflowManagement } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
+import { getTeamPath, workflowPaths, upstreamPort, workflowService } from './hosted-rpc';
 import { matchesProviderPage, providerConsole } from './provider-console';
-import { workflowPaths, workflowPort, workflowService } from './workflow-gateway';
 
 const origin = 'https://localhost:8443';
 const features = new Set(['provider-settings'] as const);
@@ -27,6 +27,7 @@ beforeEach(() => {
   writeFileSync(join(dist, 'assets', 'settings-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'board-console-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'workflows-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'team-roster.js'), 'export {}');
   mkdirSync(join(dist, '.vite'));
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
@@ -34,6 +35,7 @@ beforeEach(() => {
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
       'src/routes/workflows.tsx?tsr-split=component': { file: 'assets/workflows-test.js' },
+      'src/features/teams/team-roster.tsx': { file: 'assets/team-roster.js' },
       'src/board-console.tsx': { file: 'assets/board-console-test.js' },
     }),
   );
@@ -271,6 +273,7 @@ it('serves Board pages from a relay with a Board upstream and keeps their code b
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
       'src/demo.tsx': { file: 'assets/demo-test.js' },
+      'src/features/teams/team-roster.tsx': { file: 'assets/team-roster.js' },
       'src/board-console.tsx': {
         file: 'assets/board-entry-test.js',
         dynamicImports: ['src/routes/boards.$boardId.tsx?tsr-split=component', 'src/routes/providers.index.tsx'],
@@ -699,6 +702,7 @@ it('redirects the trusted proxy root only when Board is enabled', async () => {
     JSON.stringify({
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+      'src/features/teams/team-roster.tsx': { file: 'assets/team-roster.js' },
       'src/board-console.tsx': { file: 'assets/board-console-test.js' },
       'src/demo.tsx': { file: 'assets/demo-test.js' },
     }),
@@ -733,6 +737,7 @@ it.each(['oidc', 'trusted-proxy'] as const)(
       JSON.stringify({
         'index.html': { file: 'assets/index-test.js' },
         'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
+        'src/features/teams/team-roster.tsx': { file: 'assets/team-roster.js' },
         'src/board-console.tsx': { file: 'assets/board-console-test.js' },
         'src/demo.tsx': { file: 'assets/demo-test.js' },
       }),
@@ -1045,8 +1050,8 @@ it('keeps workflow exposure in sync with reviewed unary RPCs and permits only a 
   expect(service.typeName).toBe(workflowService);
   expect(new Set(service.methods.map((method) => '/' + service.typeName + '/' + method.name))).toEqual(workflowPaths);
   expect(service.methods.every((method) => method.methodKind === 'unary')).toBe(true);
-  expect(workflowPort(undefined)).toBeUndefined();
-  expect(workflowPort('http://127.0.0.1:8754/')).toBe(8754);
+  expect(upstreamPort('WORKFLOWS', undefined)).toBeUndefined();
+  expect(upstreamPort('WORKFLOWS', 'http://127.0.0.1:8754/')).toBe(8754);
   for (const value of [
     'http://127.0.0.1:0',
     'http://127.0.0.1:65536',
@@ -1056,7 +1061,7 @@ it('keeps workflow exposure in sync with reviewed unary RPCs and permits only a 
     'http://127.0.0.1:8754?test',
     'http://127.0.0.1:8754#fragment',
   ])
-    expect(() => workflowPort(value)).toThrow();
+    expect(() => upstreamPort('WORKFLOWS', value)).toThrow();
 });
 
 it('requires both workflow opt-ins for the route, protected bundle and service', async () => {
@@ -1177,30 +1182,110 @@ it('checks the proxy session, strips ambient credentials and forwards only exact
   for (const key of ['cookie', 'x-tenant', 'trogonai-session']) expect(received.mock.calls[0][1][key]).toBeUndefined();
 });
 
-it('uses only the session credential for a direct sign-in and rejects a stale tab', async () => {
-  const received = vi.fn();
-  const workflowUpstream =
-    'http://127.0.0.1:' +
-    (await listen((req, res) => {
-      received(req.headers.authorization, req.headers.cookie, req.headers.origin);
-      res.writeHead(200, { 'content-type': 'application/proto' }).end();
-    }));
-  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+it.each([
+  { feature: 'workflows', path: workflowRpc, option: 'workflowUpstream' },
+  { feature: 'teams', path: getTeamPath, option: 'teamUpstream' },
+] as const)(
+  'uses only the session credential for $feature and rejects a stale tab',
+  async ({ feature, path, option }) => {
+    const received = vi.fn();
+    const upstream =
+      'http://127.0.0.1:' +
+      (await listen((req, res) => {
+        received(req.headers.authorization, req.headers.cookie, req.headers.origin);
+        res.writeHead(200, { 'content-type': 'application/proto' }).end();
+      }));
+    const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+    const relayPort = await listen((req, res) => {
+      if (req.headers.cookie !== cookie || req.headers.origin !== origin) return res.writeHead(401).end();
+      if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '900' }).end();
+      if (req.url === '/internal/board-credential')
+        return res.writeHead(200).end(JSON.stringify({ token: authorization.slice(7) }));
+      res.writeHead(404).end();
+    });
+    const call = client(
+      await listen(providerConsole({ features: new Set([feature]), dist, origin, relayPort, [option]: upstream })),
+      origin,
+    );
+    const tag = (await call('POST', '/auth/session', { origin, cookie })).headers['trogonai-session'];
+    const headers = { ...workflowHeaders, cookie, authorization: 'ignored' };
+    expect((await call('POST', path, headers)).status).toBe(409);
+    expect(received).not.toHaveBeenCalled();
+    expect((await call('POST', path, { ...headers, 'trogonai-session': tag })).status).toBe(200);
+    expect(received).toHaveBeenCalledExactlyOnceWith(authorization, undefined, origin);
+  },
+);
+
+it('exposes only the read-only Team method and only with both opt-ins', async () => {
+  const service = teams.TeamService;
+  expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
+  expect(service.method.getTeam.methodKind).toBe('unary');
+  expect(() => upstreamPort('TEAMS', 'https://other.example:443')).toThrow(/TEAMS/);
+  const relayPort = await listen((_, res) => res.writeHead(500).end());
+  for (const config of [
+    { features: new Set(['teams'] as const) },
+    { features, teamUpstream: 'http://127.0.0.1:1234' },
+  ]) {
+    const call = client(await listen(providerConsole({ dist, origin, relayPort, ...config })), origin);
+    expect((await call('GET', '/teams')).status).toBe(404);
+    expect((await call('GET', '/assets/team-roster.js')).status).toBe(404);
+    expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(404);
+  }
+});
+
+it('binds GetTeam to the verified session, drops caller metadata and keeps writes off the Console', async () => {
+  const seen = vi.fn();
+  const upstream = await listen((req, res) => {
+    seen(req.url, req.headers);
+    res.writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignored=1' }).end('reply');
+  });
   const relayPort = await listen((req, res) => {
-    if (req.headers.cookie !== cookie || req.headers.origin !== origin) return res.writeHead(401).end();
-    if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '900' }).end();
-    if (req.url === '/internal/board-credential')
-      return res.writeHead(200).end(JSON.stringify({ token: authorization.slice(7) }));
-    res.writeHead(404).end();
+    if (req.url !== '/auth/session' || req.headers.authorization !== authorization) return res.writeHead(401).end();
+    if (req.headers['trogonai-session'] === 'stale')
+      return res.writeHead(409, { 'trogonai-session': 'mismatch' }).end();
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
   });
   const call = client(
-    await listen(providerConsole({ features: new Set(['workflows']), dist, origin, relayPort, workflowUpstream })),
+    await listen(
+      providerConsole({
+        features: new Set(['teams']),
+        dist,
+        origin,
+        relayPort,
+        authMode: 'trusted-proxy',
+        teamUpstream: 'http://127.0.0.1:' + upstream,
+      }),
+    ),
     origin,
   );
-  const tag = (await call('POST', '/auth/session', { origin, cookie })).headers['trogonai-session'];
-  const headers = { ...workflowHeaders, cookie, authorization: 'ignored' };
-  expect((await call('POST', workflowRpc, headers)).status).toBe(409);
-  expect(received).not.toHaveBeenCalled();
-  expect((await call('POST', workflowRpc, { ...headers, 'trogonai-session': tag })).status).toBe(200);
-  expect(received).toHaveBeenCalledExactlyOnceWith(authorization, undefined, origin);
+  expect((await call('GET', '/')).headers.location).toBe('/teams');
+  expect((await call('GET', '/teams/')).text).toContain('content="teams"');
+  expect((await call('GET', '/assets/team-roster.js')).status).toBe(401);
+  expect((await call('GET', '/assets/team-roster.js', { authorization })).status).toBe(200);
+  expect((await call('GET', '/assets/demo-test.js', { authorization })).status).toBe(404);
+  const headers = {
+    ...workflowHeaders,
+    authorization,
+    cookie: 'ignored=1',
+    'x-tenant': 'fake',
+    'x-forwarded-user': 'other',
+  };
+  for (const target of [
+    workflowRpc,
+    getTeamPath + '?x',
+    getTeamPath + '/',
+    ...['CreateTeam', 'AddMember', 'RemoveMember'].map((name) => getTeamPath.replace('GetTeam', name)),
+  ])
+    expect((await call('POST', target, headers)).status).toBe(404);
+  expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(401);
+  expect((await call('POST', getTeamPath, { ...headers, origin: 'https://other.example' })).status).toBe(403);
+  expect((await call('POST', getTeamPath, { ...headers, 'trogonai-session': 'stale' })).status).toBe(409);
+  expect(seen).not.toHaveBeenCalled();
+  const result = await call('POST', getTeamPath, headers, 'body');
+  expect(result).toMatchObject({ status: 200, text: 'reply' });
+  expect(result.headers['cache-control']).toBe('no-store');
+  expect(result.headers['set-cookie']).toBeUndefined();
+  expect(seen).toHaveBeenCalledExactlyOnceWith(getTeamPath, expect.objectContaining({ origin, authorization }));
+  for (const key of ['cookie', 'x-tenant', 'x-forwarded-user', 'trogonai-session'])
+    expect(seen.mock.calls[0][1][key]).toBeUndefined();
 });

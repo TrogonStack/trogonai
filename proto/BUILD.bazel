@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
@@ -13,6 +14,12 @@ filegroup(
         "//tests/proto:__pkg__",
         "//tsworkspace/packages/proto:__pkg__",
     ],
+)
+
+copy_to_bin(
+    name = "workflow_management_source",
+    srcs = ["trogonai/workflow_management/v1alpha1/workflow_management.proto"],
+    visibility = ["//docs:__pkg__"],
 )
 
 _WORKSPACE = [

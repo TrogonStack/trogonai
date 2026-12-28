@@ -9,6 +9,7 @@ import { dashboardFeature, parseDashboardFeatures } from './lib/dashboard-featur
 import './styles.css';
 
 const ProviderSettings = lazy(() => import('./features/provider-settings/provider-settings'));
+const TeamRoster = lazy(() => import('./features/teams/team-roster'));
 const Demo = lazy(() => import('./demo'));
 const BoardConsole = lazy(() => import('./board-console'));
 const GatewayDashboard = lazy(() => import('./features/gateway-dashboard/gateway-dashboard'));
@@ -26,20 +27,21 @@ function marker(name: string) {
 
 function App() {
   const { pathname } = window.location;
-  const page = dashboardFeature(pathname);
   const backend = marker('trogonai-provider-backend');
+  const page = dashboardFeature(pathname, backend === 'relay');
   const local = marker('trogonai-local-oauth');
   const signIn = marker('trogonai-console-sign-in');
   const legacyWorkers = marker('trogonai-worker-access');
   if (
-    (page === 'provider-settings' || page === 'board' || page === 'workflows') &&
+    (page === 'provider-settings' || page === 'board' || page === 'workflows' || page === 'teams') &&
     backend === 'relay' &&
     local === undefined &&
     legacyWorkers === undefined
   ) {
+    const dashboard = page === 'teams' ? <TeamRoster /> : <Console />;
     if (signIn === 'trusted-proxy') {
       const modules = marker('trogonai-modules');
-      const content = page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> : <Console />;
+      const content = page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> : dashboard;
       if (!modules) return content;
       const features = parseDashboardFeatures({ kind: 'DashboardFeatures', spec: { enabled: modules.split(',') } });
       return <DashboardCapabilities value={features}>{content}</DashboardCapabilities>;
@@ -47,7 +49,7 @@ function App() {
     if (signIn === 'required') {
       return (
         <ConsoleSession hosted>
-          {page === 'provider-settings' ? <ProviderSettings expectedSession="gateway" /> : <Console />}
+          {page === 'provider-settings' ? <ProviderSettings expectedSession="gateway" /> : dashboard}
         </ConsoleSession>
       );
     }

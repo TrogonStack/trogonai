@@ -1,7 +1,8 @@
 import { dashboardFeature, type DashboardFeature } from './dashboard-features';
 import { isBoardPath, isDashboardPath } from './dashboard-path';
 
-const hostedPath = (path: string) => isBoardPath(path) || dashboardFeature(path) === 'workflows';
+const hostedPath = (path: string) =>
+  isBoardPath(path) || ['workflows', 'teams'].includes(dashboardFeature(path, true) ?? '');
 
 const returnPath = 'trogonai.console.return-path';
 
@@ -38,7 +39,8 @@ export function takeDashboardUrl(hosted = false) {
   const { pathname, search, hash } = window.location;
   // The server redirects sign-in to an enabled page when Provider Settings is disabled.
   const returned =
-    pathname === '/provider-settings' || (hosted && (pathname === '/boards' || pathname === '/workflows'));
+    pathname === '/provider-settings' ||
+    (hosted && (pathname === '/boards' || pathname === '/workflows' || pathname === '/teams'));
   if (!returned || search !== (hosted ? '' : '?view=personal') || hash) return;
   try {
     const path = sessionStorage.getItem(returnPath);

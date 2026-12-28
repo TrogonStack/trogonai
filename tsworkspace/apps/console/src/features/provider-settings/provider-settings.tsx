@@ -355,6 +355,11 @@ function DirectorySettings({ config, session }: { config: PublicAuthConfig; sess
             <span className="text-sm font-semibold tracking-tight">TrogonAi</span>
             <span className="micro text-muted-foreground text-[9.5px]">Console</span>
           </div>
+          {features.has('teams') && (
+            <a href="/teams" className={buttonVariants({ variant: 'ghost' })}>
+              Agent teams
+            </a>
+          )}
           {features.has('workflows') && (
             <a href="/workflows" className={buttonVariants({ variant: 'ghost' })}>
               Workflows

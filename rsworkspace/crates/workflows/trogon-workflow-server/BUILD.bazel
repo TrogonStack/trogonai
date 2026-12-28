@@ -1,3 +1,4 @@
+load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("@rules_rust//cargo:defs.bzl", "cargo_build_script")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
@@ -20,4 +21,10 @@ cargo_build_script(
 workspace_crate(
     build_script = ":workflow-server_bs",
     compile_data = ["src/schema.sql"],
+)
+
+copy_to_bin(
+    name = "readme",
+    srcs = ["README.md"],
+    visibility = ["//docs:__pkg__"],
 )
