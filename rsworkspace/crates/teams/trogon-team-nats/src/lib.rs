@@ -2,6 +2,7 @@
 
 mod agent_directory;
 mod authority;
+mod channel;
 mod config;
 mod constants;
 mod control;
@@ -15,6 +16,10 @@ mod store;
 mod subjects;
 
 pub use agent_directory::ProjectAgentDirectory;
+pub use channel::{
+    ChannelJetStreamStore, ChannelReadError, ChannelStoreConfig, ChannelStoreError, ChannelSubjectError,
+    VisibleChannelPage,
+};
 pub use config::TeamStoreConfig;
 pub use control::{ControlCommand, ControlError, ControlState, HandoffControls};
 pub use error::TeamStoreError;

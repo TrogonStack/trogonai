@@ -10,8 +10,11 @@ workspace = true
 
 [dependencies]
 buffa = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 trogon-decider = { workspace = true }
+trogon-decider-runtime = { workspace = true }
 trogonai-proto = { workspace = true, features = ["teams"] }
 
 [dev-dependencies]

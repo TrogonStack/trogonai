@@ -5,5 +5,6 @@ workspace_crate(
     integration_tests = {
         "membership": {"tags": ["requires-network"]},
         "control": {"tags": ["requires-network"]},
+        "channel": {"tags": ["requires-network"]},
     },
 )

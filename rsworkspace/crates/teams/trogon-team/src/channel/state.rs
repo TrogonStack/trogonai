@@ -1,0 +1,312 @@
+use std::collections::BTreeMap;
+use std::num::NonZeroU64;
+
+use serde::{Deserialize, Serialize};
+use trogon_decider::{Evolve, StateSnapshot};
+
+use super::ChannelError;
+use super::domain::{ChannelPrincipal, ChannelScope, ChannelStreamId, IdempotencyKey, MessageId, SealedPayloadRef};
+use super::events::{ChannelEvent, MessagePosted};
+
+/// Persisted replay of one channel history. Default is no history.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelStateSnapshot {
+    pub scope: Option<ChannelScope>,
+    pub revision: Option<u64>,
+    pub archived: bool,
+    /// Active members and the revision of their current join.
+    pub members: BTreeMap<ChannelPrincipal, u64>,
+    /// Durable per-reader cursor (last fully read channel revision).
+    pub cursors: BTreeMap<ChannelPrincipal, u64>,
+    /// Accepted posts keyed by message id.
+    pub posts: BTreeMap<MessageId, PostedMeta>,
+    /// Dedup keys to the accepted message id and payload digest.
+    pub dedup: BTreeMap<IdempotencyKey, DedupRecord>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PostedMeta {
+    pub revision: u64,
+    pub sender: ChannelPrincipal,
+    pub payload: SealedPayloadRef,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DedupRecord {
+    pub message_id: MessageId,
+    pub payload: SealedPayloadRef,
+    pub reply_to: Option<MessageId>,
+    pub mentions: Vec<ChannelPrincipal>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[repr(transparent)]
+pub struct ChannelState(ChannelStateSnapshot);
+
+impl StateSnapshot for ChannelState {
+    type Payload = ChannelStateSnapshot;
+}
+
+impl From<ChannelStateSnapshot> for ChannelState {
+    fn from(value: ChannelStateSnapshot) -> Self {
+        Self(value)
+    }
+}
+
+impl AsRef<ChannelStateSnapshot> for ChannelState {
+    fn as_ref(&self) -> &ChannelStateSnapshot {
+        &self.0
+    }
+}
+
+impl ChannelState {
+    /// Verifies the external stream binding even for a history containing only creation.
+    pub fn replay(stream: &ChannelStreamId, events: &[ChannelEvent]) -> Result<Self, ChannelError> {
+        let state = events.iter().try_fold(Self::default(), Self::evolve)?;
+        if !events.is_empty() && state.0.scope.as_ref() != Some(stream.scope()) {
+            return Err(ChannelError::WrongStream);
+        }
+        Ok(state)
+    }
+
+    pub fn snapshot(&self) -> &ChannelStateSnapshot {
+        &self.0
+    }
+
+    pub fn is_member(&self, principal: &ChannelPrincipal) -> bool {
+        self.0.members.contains_key(principal)
+    }
+
+    pub fn join_revision(&self, principal: &ChannelPrincipal) -> Option<u64> {
+        self.0.members.get(principal).copied()
+    }
+
+    pub fn cursor(&self, principal: &ChannelPrincipal) -> Option<u64> {
+        self.0.cursors.get(principal).copied()
+    }
+
+    pub fn posted(&self, id: &MessageId) -> Option<&PostedMeta> {
+        self.0.posts.get(id)
+    }
+
+    /// A post is visible only while the reader holds a current membership that began before it.
+    pub fn is_visible_to(&self, principal: &ChannelPrincipal, post_revision: u64) -> bool {
+        self.0
+            .members
+            .get(principal)
+            .is_some_and(|joined| post_revision > *joined)
+    }
+
+    pub(super) fn require_missing(&self) -> Result<(), ChannelError> {
+        if self.0 == ChannelStateSnapshot::default() {
+            Ok(())
+        } else {
+            Err(ChannelError::AlreadyCreated)
+        }
+    }
+
+    pub(super) fn require_open(&self, stream: &ChannelStreamId) -> Result<&ChannelScope, ChannelError> {
+        let scope = self.0.scope.as_ref().ok_or(ChannelError::MissingChannel)?;
+        if scope != stream.scope() {
+            return Err(ChannelError::WrongStream);
+        }
+        if self.0.archived {
+            return Err(ChannelError::Archived);
+        }
+        Ok(scope)
+    }
+
+    fn revision(&self, scope: &ChannelScope) -> Result<u64, ChannelError> {
+        if self.0.scope.as_ref() != Some(scope) {
+            return Err(ChannelError::WrongStream);
+        }
+        self.0.revision.ok_or(ChannelError::InvalidSnapshot)
+    }
+
+    pub(super) fn next_revision(&self, stream: &ChannelStreamId, expected: NonZeroU64) -> Result<u64, ChannelError> {
+        if self.revision(stream.scope())? != expected.get() {
+            return Err(ChannelError::StaleRevision);
+        }
+        expected.get().checked_add(1).ok_or(ChannelError::InvalidRevision)
+    }
+
+    fn require_next(&self, scope: &ChannelScope, revision: u64) -> Result<(), ChannelError> {
+        let next = self
+            .revision(scope)?
+            .checked_add(1)
+            .ok_or(ChannelError::InvalidRevision)?;
+        if revision != next {
+            return Err(ChannelError::InvalidRevision);
+        }
+        Ok(())
+    }
+
+    pub(super) fn require_member(&self, principal: &ChannelPrincipal) -> Result<u64, ChannelError> {
+        self.0.members.get(principal).copied().ok_or(ChannelError::NotMember)
+    }
+
+    pub(super) fn require_absent_member(&self, principal: &ChannelPrincipal) -> Result<(), ChannelError> {
+        if self.0.members.contains_key(principal) {
+            Err(ChannelError::AlreadyMember)
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(super) fn prepare_post(
+        &self,
+        sender: &ChannelPrincipal,
+        message_id: &MessageId,
+        dedup_key: &IdempotencyKey,
+        payload: &SealedPayloadRef,
+        reply_to: Option<&MessageId>,
+        mentions: &[ChannelPrincipal],
+    ) -> Result<(), ChannelError> {
+        self.require_member(sender)?;
+        if let Some(existing) = self.0.dedup.get(dedup_key) {
+            let same = existing.message_id == *message_id
+                && existing.payload == *payload
+                && existing.reply_to.as_ref() == reply_to
+                && existing.mentions == mentions;
+            return Err(if same {
+                ChannelError::AlreadyAccepted
+            } else {
+                ChannelError::IdempotencyConflict
+            });
+        }
+        if self.0.posts.contains_key(message_id) {
+            return Err(ChannelError::DuplicateMessageId);
+        }
+        if mentions.iter().any(|mention| mention.as_str().is_empty()) {
+            return Err(ChannelError::InvalidMention);
+        }
+        if let Some(reply) = reply_to {
+            let meta = self.0.posts.get(reply).ok_or(ChannelError::InvalidReply)?;
+            if !self.is_visible_to(sender, meta.revision) {
+                return Err(ChannelError::InvalidReply);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn validate_cursor(&self, principal: &ChannelPrincipal, cursor: u64) -> Result<(), ChannelError> {
+        let joined = self.require_member(principal)?;
+        let current = self.0.revision.ok_or(ChannelError::InvalidSnapshot)?;
+        let previous = self.0.cursors.get(principal).copied().unwrap_or(joined);
+        if cursor < joined || cursor < previous || cursor > current {
+            return Err(ChannelError::InvalidCursor);
+        }
+        Ok(())
+    }
+}
+
+impl Evolve<ChannelEvent> for ChannelState {
+    type Error = ChannelError;
+
+    fn evolve(mut self, event: &ChannelEvent) -> Result<Self, ChannelError> {
+        match event {
+            ChannelEvent::Created(created) => {
+                self.require_missing()?;
+                created.scope.validate()?;
+                if created.revision != 1 {
+                    return Err(ChannelError::InvalidRevision);
+                }
+                self.0.scope = Some(created.scope.clone());
+                self.0.revision = Some(created.revision);
+            }
+            ChannelEvent::Joined(joined) => {
+                self.require_next(&joined.scope, joined.revision)?;
+                if self.0.archived {
+                    return Err(ChannelError::Archived);
+                }
+                self.require_absent_member(&joined.principal)?;
+                self.0.members.insert(joined.principal.clone(), joined.revision);
+                self.0.cursors.insert(joined.principal.clone(), joined.revision);
+                self.0.revision = Some(joined.revision);
+            }
+            ChannelEvent::Left(left) => {
+                self.require_next(&left.scope, left.revision)?;
+                self.require_member(&left.principal)?;
+                self.0.members.remove(&left.principal);
+                self.0.cursors.remove(&left.principal);
+                self.0.revision = Some(left.revision);
+            }
+            ChannelEvent::Archived(archived) => {
+                self.require_next(&archived.scope, archived.revision)?;
+                if self.0.archived {
+                    return Err(ChannelError::Archived);
+                }
+                self.0.archived = true;
+                self.0.revision = Some(archived.revision);
+            }
+            ChannelEvent::Posted(posted) => {
+                self.require_next(&posted.scope, posted.revision)?;
+                if self.0.archived {
+                    return Err(ChannelError::Archived);
+                }
+                self.prepare_post(
+                    &posted.sender,
+                    &posted.message_id,
+                    &posted.dedup_key,
+                    &posted.payload,
+                    posted.reply_to.as_ref(),
+                    &posted.mentions,
+                )?;
+                self.0.posts.insert(
+                    posted.message_id.clone(),
+                    PostedMeta {
+                        revision: posted.revision,
+                        sender: posted.sender.clone(),
+                        payload: posted.payload.clone(),
+                    },
+                );
+                self.0.dedup.insert(
+                    posted.dedup_key.clone(),
+                    DedupRecord {
+                        message_id: posted.message_id.clone(),
+                        payload: posted.payload.clone(),
+                        reply_to: posted.reply_to.clone(),
+                        mentions: posted.mentions.clone(),
+                    },
+                );
+                self.0.revision = Some(posted.revision);
+            }
+            ChannelEvent::CursorAdvanced(advanced) => {
+                self.require_next(&advanced.scope, advanced.revision)?;
+                self.validate_cursor(&advanced.principal, advanced.cursor)?;
+                self.0.cursors.insert(advanced.principal.clone(), advanced.cursor);
+                self.0.revision = Some(advanced.revision);
+            }
+        }
+        Ok(self)
+    }
+}
+
+/// Keeps only posts the principal may see under their current membership floor.
+pub fn filter_visible_events<'a>(
+    state: &ChannelState,
+    principal: &ChannelPrincipal,
+    events: impl IntoIterator<Item = &'a ChannelEvent>,
+    after_cursor: Option<u64>,
+    limit: usize,
+) -> Result<Vec<&'a MessagePosted>, ChannelError> {
+    let joined = state.require_member(principal)?;
+    let cursor = after_cursor.unwrap_or_else(|| state.cursor(principal).unwrap_or(joined));
+    let mut out = Vec::new();
+    for event in events {
+        let Some(posted) = event.as_posted() else {
+            continue;
+        };
+        if posted.revision <= joined || posted.revision <= cursor {
+            continue;
+        }
+        if !state.is_visible_to(principal, posted.revision) {
+            continue;
+        }
+        out.push(posted);
+        if out.len() == limit {
+            break;
+        }
+    }
+    Ok(out)
+}
