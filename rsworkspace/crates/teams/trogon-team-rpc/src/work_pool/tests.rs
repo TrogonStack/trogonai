@@ -86,7 +86,7 @@ struct ScriptedPool {
     work_claims: Mutex<Vec<Result<ClaimWorkResponse, PoolFault>>>,
     private_claims: Mutex<Vec<Result<ClaimPrivateWorkResponse, PoolFault>>>,
     recorded: Mutex<Vec<RecordedClaim>>,
-    list_calls: Mutex<usize>,
+    list_calls: Mutex<Vec<ListEligibleWorkRequest>>,
 }
 
 impl Default for ScriptedPool {
@@ -97,7 +97,7 @@ impl Default for ScriptedPool {
             work_claims: Mutex::new(Vec::new()),
             private_claims: Mutex::new(Vec::new()),
             recorded: Mutex::new(Vec::new()),
-            list_calls: Mutex::new(0),
+            list_calls: Mutex::default(),
         }
     }
 }
@@ -132,10 +132,10 @@ impl ScriptedPool {
     }
 
     fn list_count(&self) -> usize {
-        *self
-            .list_calls
+        self.list_calls
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
     }
 
     fn recorded(&self) -> Vec<RecordedClaim> {
@@ -184,10 +184,10 @@ impl ScriptedPool {
 impl WorkPoolRpc for ScriptedPool {
     async fn list_page(&self, request: &ListEligibleWorkRequest) -> Result<ListEligibleWorkResponse, PoolFault> {
         assert_eq!(request.page_size, Some(128));
-        *self
-            .list_calls
+        self.list_calls
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(request.clone());
         if let Some(page) = self
             .pages
             .lock()

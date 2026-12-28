@@ -3945,6 +3945,17 @@ pub struct ListEligibleWorkRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub after_task_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// When present, narrow already authorized offers to the requested role and
+    /// budget before pagination. Omitting the filter leaves discovery unchanged.
+    /// Matching never grants claim authority.
+    ///
+    /// Field 5: `worker_match`
+    #[serde(
+        rename = "workerMatch",
+        alias = "worker_match",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub worker_match: ::buffa::MessageField<WorkerMatch, ::buffa::Inline<WorkerMatch>>,
 }
 impl ::core::fmt::Debug for ListEligibleWorkRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3953,6 +3964,7 @@ impl ::core::fmt::Debug for ListEligibleWorkRequest {
             .field("team_id", &self.team_id)
             .field("page_size", &self.page_size)
             .field("after_task_id", &self.after_task_id)
+            .field("worker_match", &self.worker_match)
             .finish()
     }
 }
@@ -4024,6 +4036,14 @@ impl ::buffa::Message for ListEligibleWorkRequest {
         if let Some(ref v) = self.after_task_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.worker_match.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.worker_match.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -4054,6 +4074,14 @@ impl ::buffa::Message for ListEligibleWorkRequest {
         }
         if let Some(ref v) = self.after_task_id {
             ::buffa::types::put_string_field(4u32, v, buf);
+        }
+        if self.worker_match.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.worker_match.write_to(__cache, buf);
         }
     }
     fn merge_field(
@@ -4110,6 +4138,17 @@ impl ::buffa::Message for ListEligibleWorkRequest {
                     buf,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.worker_match.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -4121,6 +4160,7 @@ impl ::buffa::Message for ListEligibleWorkRequest {
         self.team_id = ::buffa::MessageField::none();
         self.page_size = ::core::option::Option::None;
         self.after_task_id = ::core::option::Option::None;
+        self.worker_match = ::buffa::MessageField::none();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ListEligibleWorkRequest {
@@ -4141,6 +4181,203 @@ pub const __LIST_ELIGIBLE_WORK_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAny
     type_url: "type.googleapis.com/trogonai.teams.v1alpha1.ListEligibleWorkRequest",
     to_json: ::buffa::type_registry::any_to_json::<ListEligibleWorkRequest>,
     from_json: ::buffa::type_registry::any_from_json::<ListEligibleWorkRequest>,
+    is_wkt: false,
+};
+/// Narrows eligible discovery to one worker's role, claim budget, and private
+/// readiness. Present only as ListEligibleWorkRequest.worker_match.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct WorkerMatch {
+    /// Nonempty opaque role ID. Compared whole.
+    ///
+    /// Field 1: `role_id`
+    #[serde(
+        rename = "roleId",
+        alias = "role_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub role_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Maximum claim budget the worker can take. Must be greater than zero.
+    ///
+    /// Field 2: `maximum_budget`
+    #[serde(
+        rename = "maximumBudget",
+        alias = "maximum_budget",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub maximum_budget: ::core::option::Option<u64>,
+    /// When true, keep only offers whose next active private request correlates
+    /// with this Session. When false, exclude private-only offers.
+    ///
+    /// Field 3: `private_ready`
+    #[serde(
+        rename = "privateReady",
+        alias = "private_ready",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub private_ready: ::core::option::Option<bool>,
+}
+impl ::core::fmt::Debug for WorkerMatch {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("WorkerMatch")
+            .field("role_id", &self.role_id)
+            .field("maximum_budget", &self.maximum_budget)
+            .field("private_ready", &self.private_ready)
+            .finish()
+    }
+}
+impl WorkerMatch {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.WorkerMatch";
+}
+impl WorkerMatch {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::role_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_role_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.role_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::maximum_budget`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_maximum_budget(mut self, value: u64) -> Self {
+        self.maximum_budget = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::private_ready`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_private_ready(mut self, value: bool) -> Self {
+        self.private_ready = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(WorkerMatch);
+impl ::buffa::MessageName for WorkerMatch {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "WorkerMatch";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.WorkerMatch";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.WorkerMatch";
+}
+impl ::buffa::Message for WorkerMatch {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(ref v) = self.role_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.maximum_budget {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if self.private_ready.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(ref v) = self.role_id {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        if let Some(v) = self.maximum_budget {
+            ::buffa::types::put_uint64_field(2u32, v, buf);
+        }
+        if let Some(v) = self.private_ready {
+            ::buffa::types::put_bool_field(3u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self.role_id.get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.maximum_budget = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.private_ready = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.role_id = ::core::option::Option::None;
+        self.maximum_budget = ::core::option::Option::None;
+        self.private_ready = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for WorkerMatch {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __WORKER_MATCH_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.WorkerMatch",
+    to_json: ::buffa::type_registry::any_to_json::<WorkerMatch>,
+    from_json: ::buffa::type_registry::any_from_json::<WorkerMatch>,
     is_wkt: false,
 };
 /// One currently offered role task the caller may attempt to claim.

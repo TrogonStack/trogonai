@@ -1,4 +1,5 @@
 mod page;
+mod worker_match;
 
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,7 @@ use super::Context;
 use super::error::rejected;
 use super::request::Request;
 use page::{parse_page, select_page};
+use worker_match::offer_terms;
 
 fn scan_error(err: WorkListError) -> Error {
     match err {
@@ -64,6 +66,7 @@ pub(in crate::handoff) async fn list_eligible(
         return Err(Error::Denied);
     }
     let mode = parse_page(request.page_size, request.after_task_id)?;
+    let criteria = request.worker_match.as_option().map(worker_match::parse).transpose()?;
     // Reservation capacity still inspects the full retained window even when
     // the reply returns only one keyset page of visible offers.
     let offers = api
@@ -73,16 +76,23 @@ pub(in crate::handoff) async fn list_eligible(
     // Private-bound offers are visible only to the exact Session Peer pin.
     // Filter before pagination so pages never expose another Agent's work.
     let eligibility = context.agent_eligibility().ok_or(Error::Denied)?;
-    let offers = offers
+    let mut offers = offers
         .into_iter()
         .filter(|view| super::require_private_access(view.snapshot.private_recipient.as_ref(), eligibility).is_ok())
         .collect::<Vec<_>>();
+    // A private worker needs the FIFO head before slicing. Other callers
+    // only need it to annotate a nonempty response.
+    let mut head = None;
+    if let Some(criteria) = &criteria {
+        if criteria.private_ready && !offers.is_empty() {
+            head = host.private_head(member).await?;
+        }
+        offers.retain(|view| criteria.matches(view, head.as_deref()));
+    }
     let page = select_page(&offers, mode, |view| view.stream.scope().task_id.as_str())?;
-    let head = if page.views.is_empty() {
-        None
-    } else {
-        host.private_head(member).await?
-    };
+    if head.is_none() && !page.views.is_empty() {
+        head = host.private_head(member).await?;
+    }
     let offers = page
         .views
         .iter()
@@ -97,28 +107,14 @@ pub(in crate::handoff) async fn list_eligible(
 
 // Listing never releases a prior holder, fencing token, correlation or evidence.
 fn summary(view: &WorkView, head: Option<&str>) -> Result<EligibleWork, Error> {
-    let (role, budget, correlation) = match view.phase() {
-        WorkPhase::Offered {
-            role,
-            budget,
-            correlation,
-            ..
-        }
-        | WorkPhase::Claimed {
-            role,
-            offer_budget: budget,
-            correlation,
-            ..
-        } => (role, budget, correlation),
-        _ => return Err(Error::InvalidHistory),
-    };
+    let (role, budget, correlation) = offer_terms(view).ok_or(Error::InvalidHistory)?;
     Ok(EligibleWork {
         task_id: Some(view.stream.scope().task_id.as_str().to_owned()),
         revision: Some(view.revision().ok_or(Error::InvalidHistory)?),
-        role_id: Some(role.as_str().to_owned()),
-        offer_budget: Some(budget.get()),
+        role_id: Some(role.to_owned()),
+        offer_budget: Some(budget),
         private_only: view.snapshot.private_recipient.as_ref().map(|_| true),
-        private_request_ready: (head == Some(correlation.as_str())).then_some(true),
+        private_request_ready: (head == Some(correlation)).then_some(true),
     })
 }
 

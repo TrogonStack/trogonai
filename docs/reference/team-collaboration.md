@@ -108,7 +108,7 @@ protect tools with their own idempotency.
 | Peer, channel, route and handoff-control history | 4,096 events |
 | Retained Peer histories per host | 128 |
 | Channel discovery per Team | 4,096 channel IDs. Set `page_size` from 1 to 128. Unpaged requests fail above 128 channels |
-| Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 offers |
+| Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 matching offers |
 | Claim-next candidates per scan | 8 |
 | Private or channel post size | 2,048 UTF-8 bytes |
 | Work or job opaque IDs and evidence refs | 128 bytes, no control characters or surrounding whitespace |
@@ -202,6 +202,22 @@ recipient identifiers from its list. Agent reads, claims,
 renewals and completions require the same Peer and revision. Generic
 `ClaimWork` cannot take a bound task. Existing `OfferWork` tasks remain
 open to eligible workers even when their correlation matches a message ID.
+
+`ListEligibleWorkRequest.worker_match` narrows the offers returned to a
+worker. Omit it to list every eligible offer. Supply all three fields
+when using it.
+
+| Field | Effect |
+| --- | --- |
+| `role_id` | Match this exact role within the caller’s current grant |
+| `maximum_budget` | Include offers whose full budget fits this positive limit |
+| `private_ready` | Set to `true` to match the next active private request in this Session. Set to `false` to exclude offers reserved for private claims |
+
+The host counts active reservations across the entire Team, checks
+recipient pins and filters the results before selecting a page. The
+cursor names the last matching offer returned when more matches exist.
+Each page checks access again. A match never reserves capacity or
+authorizes a claim.
 
 A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
 Peer ID, connector ID and attachment generation. The host resolves the

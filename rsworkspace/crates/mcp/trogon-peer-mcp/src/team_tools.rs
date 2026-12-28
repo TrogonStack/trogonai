@@ -259,6 +259,7 @@ pub(crate) async fn work_list<B: TeamWorkBackend>(
         team_id: team_id(scope),
         page_size,
         after_task_id,
+        worker_match: Default::default(),
     };
     let response = backend
         .list_eligible_work(&query)

@@ -590,8 +590,16 @@ Copy `next_after_task_id` from the previous response into
 Pages use ascending task IDs. Each page checks the current grant and
 remaining capacity again. An offer that becomes eligible before the
 cursor appears on the next fresh scan. Listing never reserves a task.
-Use the listed revision when claiming it. The role workers follow up to
-32 pages per scan and make at most eight claim attempts across those pages.
+Use the listed revision when claiming it.
+
+`claim-next` and `run-role` send the role and maximum budget with every
+page request. For example, if 128 offers cost three units each and the
+next costs one, a worker with a one-unit limit sees the affordable offer
+on its first page. `claim-next` skips private-only offers. `run-role`
+asks for work matching the next active private request in its Session.
+Workers also check the results locally so they can use an older host
+that returns unfiltered pages. They follow up to 32 pages per scan
+and make at most eight claim attempts across those pages.
 
 Use the returned `revision` and `fencing_token` for the next operation.
 If you renew, use the revision returned by that renewal. Complete only

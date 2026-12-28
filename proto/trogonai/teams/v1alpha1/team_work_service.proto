@@ -175,6 +175,31 @@ message ListEligibleWorkRequest {
     min_len: 1
     max_bytes: 128
   }];
+  // When present, narrow already authorized offers to the requested role and
+  // budget before pagination. Omitting the filter leaves discovery unchanged.
+  // Matching never grants claim authority.
+  WorkerMatch worker_match = 5;
+}
+
+// Narrows eligible discovery to one worker's role, claim budget, and private
+// readiness. Present only as ListEligibleWorkRequest.worker_match.
+message WorkerMatch {
+  // Nonempty opaque role ID. Compared whole.
+  string role_id = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).string = {
+      min_len: 1
+      max_bytes: 128
+    }
+  ];
+  // Maximum claim budget the worker can take. Must be greater than zero.
+  uint64 maximum_budget = 2 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).uint64.gt = 0
+  ];
+  // When true, keep only offers whose next active private request correlates
+  // with this Session. When false, exclude private-only offers.
+  bool private_ready = 3 [(buf.validate.field).required = true];
 }
 
 // One currently offered role task the caller may attempt to claim.

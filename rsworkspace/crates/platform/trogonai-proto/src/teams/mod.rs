@@ -27,6 +27,7 @@ pub use crate::r#gen::trogonai::teams::v1alpha1::{
     RemoveMemberResponse, RenewWorkRequest, RenewWorkResponse, RevokeRoleGrantRequest, RevokeRoleGrantResponse,
     RoleGrantView, SetDirectRoutesRequest, SetDirectRoutesResponse, SubmitReviewRequest, SubmitReviewResponse,
     SubmitStepResultRequest, SubmitStepResultResponse, Team, TeamCreated, TeamEvent, TeamId, TeamScope, WorkView,
+    WorkerMatch,
 };
 #[cfg(feature = "session-contracts")]
 pub use crate::session_gen::trogonai::agents::agents::v1alpha1::AgentLifecycle;

@@ -2,7 +2,9 @@
 
 mod api;
 mod config;
+mod constants;
 mod error;
+mod ordered_scan;
 mod profile;
 mod store;
 mod subjects;
