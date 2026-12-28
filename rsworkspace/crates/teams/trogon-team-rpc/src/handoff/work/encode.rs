@@ -96,6 +96,7 @@ fn encode_view(view: &WorkView) -> Result<wire::WorkView, Error> {
             result_id,
             correlation,
             evidence,
+            ..
         } => {
             encoded.status = Some("completed".into());
             encoded.offer_id = Some(offer_id.as_str().to_owned());

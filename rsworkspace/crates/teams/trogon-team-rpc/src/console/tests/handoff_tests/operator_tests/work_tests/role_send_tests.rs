@@ -3,7 +3,7 @@ use super::claimed_fixture::PRIVATE;
 use super::*;
 use trogonai_proto::peers::v1alpha1 as peer;
 
-fn no_worker(error: trogon_peer_nats::PeerRpcClientError) -> bool {
+pub(super) fn no_worker(error: trogon_peer_nats::PeerRpcClientError) -> bool {
     matches!(error, trogon_peer_nats::PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
         if fault.code().code() == trogonai_proto::google::rpc::Code::NOT_FOUND)
 }
@@ -25,7 +25,7 @@ fn role_target() -> peer::PrivateRoleTarget {
     }
 }
 
-fn role_send(from: &peer::EnrollResponse, key: &str) -> peer::SendRequest {
+pub(super) fn role_send(from: &peer::EnrollResponse, key: &str) -> peer::SendRequest {
     peer::SendRequest {
         attachment_ref: from.attachment.attachment_ref.clone(),
         recipient_peer_id: None,
@@ -36,7 +36,7 @@ fn role_send(from: &peer::EnrollResponse, key: &str) -> peer::SendRequest {
     }
 }
 
-fn ready_role(attachment: &peer::EnrollResponse, role: &str, budget: u64) -> peer::HeartbeatRequest {
+pub(super) fn ready_role(attachment: &peer::EnrollResponse, role: &str, budget: u64) -> peer::HeartbeatRequest {
     peer::HeartbeatRequest {
         attachment_ref: attachment.attachment.attachment_ref.clone(),
         availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_READY.into()),

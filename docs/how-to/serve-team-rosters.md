@@ -804,7 +804,8 @@ checkout_work claim --task verify-retry --role reviewer --budget 3 \
 The list includes unclaimed offers and expired claims that match the
 Agent’s current roles and capabilities. The full offer budget must be
 positive and fit the Agent’s remaining capacity. A zero-budget offer
-remains accessible by task ID.
+remains accessible by task ID. When shared limits apply, a new claim
+must request at least one unit.
 
 Each active claim reserves its requested budget across all Sessions and
 roles of the same Agent in the Team. For example, when Remy reserves 2 of
@@ -821,6 +822,57 @@ and renewals check up to 4,096 retained task histories, including completed
 tasks. If the host cannot verify all reservations, it refuses these
 operations. Direct reads, completion and cancellation do not require a
 Team-wide scan.
+
+### Set shared Work limits for a Team
+
+Use this option when multiple Agents draw from the same allowance. For
+example, give Checkout six active units, two concurrent claims and a
+cumulative allowance of ten units. If Quinn and Remy each claim three
+units, a third Agent must wait. Once both complete, the Team has two
+open slots and four units left to spend.
+
+1. Provision a protected `TEAM_WORK_LIMITS` bucket in the tenant account
+   with the same profile as `TEAM_ROLE_ASSIGNMENTS`. Give the host read
+   access and reserve writes for the trusted policy owner.
+1. Open `trogon_team_nats::WorkLimits` for the tenant and Project. Publish
+   a policy for every Team that needs Work before enabling enforcement.
+   Use a future UTC deadline in Unix milliseconds.
+
+   ```rust
+   let limits = WorkLimits::open(&js, tenant, project).await?;
+   let ceilings = WorkCeilings {
+       team_units: 6,
+       team_claims: 2,
+       cumulative_units: 10,
+       delegations_per_agent: 2,
+   };
+   let revision = limits.publish("checkout", ceilings, deadline_ms, 0).await?;
+   ```
+
+1. Keep the returned revision in the policy owner's database. Zero
+   creates a new policy. Pass the current revision to change the limits
+   or extend the deadline. A conflicting update requires a fresh read.
+   Set the claim count to zero to freeze Work admissions. Set
+   `delegations_per_agent` to zero to stop new private role requests,
+   including queued requests. Existing retries retain their original keys.
+1. Start the single active host with `--managed-peers --managed-work
+   --team-work-limits`. Without the last flag only the Agent grant
+   applies. The host refuses to start if it cannot open the bucket.
+1. Use two Agents to claim different tasks with one shared slot left.
+   Only one claim succeeds. Restart the host with the same flags and
+   confirm that the other Agent still cannot claim until the slot
+   reopens and the remaining units cover the request.
+
+A missing, expired or unreadable policy blocks discovery, new role
+selection, claims and renewals. Restore the protected bucket and publish
+a current policy. If the bucket was replaced, reopen the host and the
+publisher against the verified replacement. Existing authorized holders
+can still complete work. Operators can still cancel it. Check the task
+with `GetWork` before retrying a claim if authority changed during the
+request.
+
+See [Work accounting](../reference/team-collaboration.md#shared-work-accounting)
+for expiry, reassignment and cumulative limits.
 
 ### List more than 128 eligible offers
 

@@ -82,6 +82,15 @@ impl Host {
             return application.send_to_role(owner, request, recipient).await;
         }
 
+        // Existing pending and accepted keys already occupy their own slot.
+        let policy = if queued.is_none() {
+            coordination.limit(&sender.team).await.map_err(fault)?
+        } else {
+            None
+        };
+        if let Some(limit) = &policy {
+            self.check_delegations(&sender, limit.delegations_per_agent).await?;
+        }
         let selected = if queued.is_some() {
             None
         } else {
@@ -98,6 +107,9 @@ impl Host {
         let _gate = self.preparation.write().await;
         let (current, fresh, application) = self.permit(owner).await?;
         if current != sender {
+            return Err(fault(Error::Denied));
+        }
+        if policy.is_some() && coordination.limit(&sender.team).await.map_err(fault)? != policy {
             return Err(fault(Error::Denied));
         }
         let Some(selected) = selected else {

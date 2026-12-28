@@ -7,7 +7,7 @@ mod tests;
 use buffa::Message;
 use trogon_peer::{AttachmentRef, ConnectorId, PeerId, guard_live_attachment};
 use trogon_team::WorkPhase;
-use trogon_team_nats::{RoleAssignment, WorkApi, WorkJetStreamStore, WorkListError, WorkView};
+use trogon_team_nats::{RoleAssignment, WorkApi, WorkJetStreamStore, WorkLimit, WorkListError, WorkView};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::{ClaimPrivateWorkRequest, EligibleWork, ListEligibleWorkRequest, ListEligibleWorkResponse};
 
@@ -50,8 +50,46 @@ pub(in crate::handoff) async fn reserved_budget(
         .map_err(scan_error)
 }
 
+pub(in crate::handoff) struct Capacity<'a> {
+    api: &'a WorkApi<WorkJetStreamStore>,
+    limit: Option<&'a WorkLimit>,
+}
+
+impl<'a> Capacity<'a> {
+    pub(in crate::handoff) fn new(api: &'a WorkApi<WorkJetStreamStore>, limit: Option<&'a WorkLimit>) -> Self {
+        Self { api, limit }
+    }
+
+    // At the ceiling an existing reservation may renew, but a new claim
+    // must also fit the count limit. A cut below current usage blocks both.
+    pub(in crate::handoff) async fn remaining(&self, grant: &RoleAssignment, now: u64) -> Result<Option<u64>, Error> {
+        let Some(limit) = self.limit else {
+            let reserved = reserved_budget(self.api, grant, now).await?;
+            return grant
+                .claim_capacity
+                .checked_sub(reserved)
+                .map(Some)
+                .ok_or(Error::Denied);
+        };
+        let usage = self
+            .api
+            .reservations(grant, now, RESERVATION_SCAN_LIMIT)
+            .await
+            .map_err(scan_error)?;
+        if limit.expires_at <= now {
+            return Err(Error::Denied);
+        }
+        let agent = grant
+            .claim_capacity
+            .checked_sub(usage.agent_units)
+            .ok_or(Error::Denied)?;
+        let team = usage.remaining(limit).ok_or(Error::Denied)?;
+        Ok((team > 0).then_some(agent.min(team)))
+    }
+}
+
 pub(in crate::handoff) async fn list_eligible(
-    api: &WorkApi<WorkJetStreamStore>,
+    capacity: Capacity<'_>,
     grant: &RoleAssignment,
     now: u64,
     body: &[u8],
@@ -69,10 +107,16 @@ pub(in crate::handoff) async fn list_eligible(
     let criteria = request.worker_match.as_option().map(worker_match::parse).transpose()?;
     // Reservation capacity still inspects the full retained window even when
     // the reply returns only one keyset page of visible offers.
-    let offers = api
-        .list_eligible(grant, now, RESERVATION_SCAN_LIMIT)
-        .await
-        .map_err(scan_error)?;
+    let offers = match capacity.limit {
+        Some(limit) => {
+            capacity
+                .api
+                .list_eligible_with_limits(grant, now, RESERVATION_SCAN_LIMIT, limit)
+                .await
+        }
+        None => capacity.api.list_eligible(grant, now, RESERVATION_SCAN_LIMIT).await,
+    }
+    .map_err(scan_error)?;
     // Private-bound offers are visible only to the exact Session Peer pin.
     // Filter before pagination so pages never expose another Agent's work.
     let eligibility = context.agent_eligibility().ok_or(Error::Denied)?;

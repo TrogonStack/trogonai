@@ -9,7 +9,7 @@ use trogon_team::{
     TaskId, WORK_HISTORY_LIMIT, WorkError, WorkEvent, WorkPhase, WorkScope, WorkSnapshot, WorkState, WorkStreamId,
 };
 
-use crate::RoleAssignment;
+use crate::{RoleAssignment, WorkLimit};
 
 use super::ordered_scan::map_ordered_bounded;
 use super::store::{WorkJetStreamStore, WorkListError};
@@ -19,6 +19,33 @@ use super::store::{WorkJetStreamStore, WorkListError};
 struct OfferOrigin {
     correlation: CorrelationId,
     automatic: bool,
+}
+
+/// Live claim units rebuilt from one Team Work history scan.
+///
+/// `agent_units` covers only the caller's unexpired claims. `team_units` and
+/// `team_claims` cover every Agent in the same tenant/project/team.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WorkReservations {
+    pub agent_units: u64,
+    pub team_units: u64,
+    pub team_claims: u64,
+    /// Final claim units for completed tasks, excluding cancelled and expired attempts.
+    pub completed_units: u64,
+}
+
+impl WorkReservations {
+    /// Zero permits renewal at the ceiling. None means a cut left the
+    /// Team over a limit, so even extensions must wait.
+    pub fn remaining(&self, limit: &WorkLimit) -> Option<u64> {
+        let concurrent = limit.team_units.checked_sub(self.team_units)?;
+        let cumulative = limit
+            .cumulative_units
+            .checked_sub(self.completed_units)?
+            .checked_sub(self.team_units)?;
+        let slots = limit.team_claims.checked_sub(self.team_claims)?;
+        Some(if slots == 0 { 0 } else { concurrent.min(cumulative) })
+    }
 }
 
 /// Host-facing view of one work stream after a command or read.
@@ -286,7 +313,25 @@ impl WorkApi<WorkJetStreamStore> {
         now_ms: u64,
         max_tasks: usize,
     ) -> Result<u64, WorkListError> {
-        self.inspect_team_work(assignment, now_ms, max_tasks, |_| {}).await
+        Ok(self
+            .inspect_team_work(assignment, now_ms, max_tasks, false, |_| {})
+            .await?
+            .agent_units)
+    }
+
+    /// Cross-Agent reservation totals for one Team Work history scan.
+    ///
+    /// Rebuilds caller and Team-wide active claim units from the same bounded
+    /// validated subject list as [`Self::reserved_budget`]. Completed units are
+    /// counted separately. Cancelled and expired claims contribute nothing.
+    pub async fn reservations(
+        &self,
+        assignment: &RoleAssignment,
+        now_ms: u64,
+        max_tasks: usize,
+    ) -> Result<WorkReservations, WorkListError> {
+        self.inspect_team_work(assignment, now_ms, max_tasks, true, |_| {})
+            .await
     }
 
     /// Whether this team already has work whose original offer correlation matches.
@@ -354,6 +399,33 @@ impl WorkApi<WorkJetStreamStore> {
         now_ms: u64,
         max_tasks: usize,
     ) -> Result<Vec<WorkView>, WorkListError> {
+        self.list_eligible_inner(assignment, now_ms, max_tasks, None).await
+    }
+
+    /// Bounded eligible offers under Team-wide concurrent claim ceilings.
+    ///
+    /// Applies the same agent capacity filter as [`Self::list_eligible`], then
+    /// also requires remaining Team budget units and an open claim slot across
+    /// Agents. Ceilings already at or below current usage yield an empty page.
+    /// Uses one reservation scan; never mutates work.
+    pub async fn list_eligible_with_limits(
+        &self,
+        assignment: &RoleAssignment,
+        now_ms: u64,
+        max_tasks: usize,
+        limit: &WorkLimit,
+    ) -> Result<Vec<WorkView>, WorkListError> {
+        self.list_eligible_inner(assignment, now_ms, max_tasks, Some(limit))
+            .await
+    }
+
+    async fn list_eligible_inner(
+        &self,
+        assignment: &RoleAssignment,
+        now_ms: u64,
+        max_tasks: usize,
+        team_limits: Option<&WorkLimit>,
+    ) -> Result<Vec<WorkView>, WorkListError> {
         if assignment.tenant_id != self.store.tenant().value {
             return Err(WorkListError::InvalidScope);
         }
@@ -362,13 +434,19 @@ impl WorkApi<WorkJetStreamStore> {
         }
         let mut offers = Vec::new();
         let reserved = self
-            .inspect_team_work(assignment, now_ms, max_tasks, |view| {
+            .inspect_team_work(assignment, now_ms, max_tasks, team_limits.is_some(), |view| {
                 if is_role_eligible(&view, assignment, now_ms) {
                     offers.push(view);
                 }
             })
             .await?;
-        let remaining = assignment.claim_capacity.saturating_sub(reserved);
+        let mut remaining = assignment.claim_capacity.saturating_sub(reserved.agent_units);
+        if let Some(limit) = team_limits {
+            if limit.expires_at <= now_ms {
+                return Ok(Vec::new());
+            }
+            remaining = remaining.min(reserved.remaining(limit).unwrap_or(0));
+        }
         offers.retain(|view| offer_fits_capacity(view, remaining));
         Ok(offers)
     }
@@ -392,14 +470,15 @@ impl WorkApi<WorkJetStreamStore> {
     }
 
     // Visiting offers during the reservation scan avoids a second replay.
-    // Direct claims need only the total, so they retain no other task data.
+    // Direct claims need only the totals, so they retain no other task data.
     async fn inspect_team_work(
         &self,
         assignment: &RoleAssignment,
         now_ms: u64,
         max_tasks: usize,
+        include_team: bool,
         mut visit: impl FnMut(WorkView),
-    ) -> Result<u64, WorkListError> {
+    ) -> Result<WorkReservations, WorkListError> {
         if assignment.tenant_id != self.store.tenant().value {
             return Err(WorkListError::InvalidScope);
         }
@@ -407,18 +486,33 @@ impl WorkApi<WorkJetStreamStore> {
             .store
             .list_tasks(&assignment.project_id, &assignment.team_id, max_tasks)
             .await?;
-        let mut reserved_budget = 0u64;
+        let mut reserved = WorkReservations::default();
         let mut reads = map_ordered_bounded(tasks, |task| {
             self.read_listed_task(&assignment.project_id, &assignment.team_id, task)
         });
         while let Some(result) = reads.next().await {
             let (view, _) = result?;
-            if let Some(budget) = active_reservation(&view, &assignment.agent_id, now_ms) {
-                reserved_budget = reserved_budget.checked_add(budget).ok_or(WorkListError::Overflow)?;
+            if let Some((caller, budget)) = active_reservation(&view, now_ms) {
+                if include_team {
+                    reserved.team_units = reserved.team_units.checked_add(budget).ok_or(WorkListError::Overflow)?;
+                    reserved.team_claims = reserved.team_claims.checked_add(1).ok_or(WorkListError::Overflow)?;
+                }
+                if caller == assignment.agent_id {
+                    reserved.agent_units = reserved
+                        .agent_units
+                        .checked_add(budget)
+                        .ok_or(WorkListError::Overflow)?;
+                }
+            } else if include_team && let WorkPhase::Completed { claim_budget, .. } = view.phase() {
+                let budget = claim_budget.ok_or(WorkListError::InvalidHistory)?;
+                reserved.completed_units = reserved
+                    .completed_units
+                    .checked_add(budget.get())
+                    .ok_or(WorkListError::Overflow)?;
             }
             visit(view);
         }
-        Ok(reserved_budget)
+        Ok(reserved)
     }
 }
 
@@ -434,14 +528,14 @@ fn work_list_read_error(error: WorkDispatchError) -> WorkListError {
     }
 }
 
-fn active_reservation(view: &WorkView, agent_id: &str, now_ms: u64) -> Option<u64> {
+fn active_reservation(view: &WorkView, now_ms: u64) -> Option<(&str, u64)> {
     match view.phase() {
         WorkPhase::Claimed {
             caller,
             budget,
             expires_at,
             ..
-        } if caller.as_str() == agent_id && expires_at.get() > now_ms => Some(budget.get()),
+        } if expires_at.get() > now_ms => Some((caller.as_str(), budget.get())),
         WorkPhase::Missing
         | WorkPhase::Offered { .. }
         | WorkPhase::Claimed { .. }

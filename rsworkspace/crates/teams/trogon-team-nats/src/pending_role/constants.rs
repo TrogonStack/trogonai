@@ -4,6 +4,9 @@ use uuid::Uuid;
 /// Bounded pending-role history replay ceiling (plus one for a concurrent append).
 pub(super) const LIMIT: NonZeroU64 = NonZeroU64::MIN.saturating_add(4095);
 
+/// Concurrent history reads during sender delegation admission.
+pub(super) const DELEGATION_SCAN_CONCURRENCY: usize = 8;
+
 /// Maximum lifetime of a pending request after creation.
 pub(super) const MAX_TTL_MS: u64 = 300_000;
 

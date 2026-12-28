@@ -144,6 +144,7 @@ fn agent_until(now: u64, expires_at: u64) -> Context {
         now,
         &"a".repeat(64),
         1,
+        trogon_team::Budget::new(0),
     )
     .unwrap()
 }

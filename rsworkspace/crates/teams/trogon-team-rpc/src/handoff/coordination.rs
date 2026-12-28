@@ -34,11 +34,21 @@ pub(super) struct Coordination {
     /// Disposable per-process fairness state for pending role reconcile.
     pub(super) pending_scheduler: std::sync::Mutex<PendingRoleScheduler>,
     private_offers: Option<trogon_team_nats::PrivateOfferPolicies>,
+    limits: Option<trogon_team_nats::WorkLimits>,
     roles: ManagedRoleAccess,
     manages_roles: bool,
     tasks: WorkApi<WorkJetStreamStore>,
     jobs: WorkflowApi<WorkflowJetStreamStore>,
     roster: TeamJetStreamStore,
+}
+
+impl Coordination {
+    pub(super) async fn limit(&self, team: &str) -> Result<Option<trogon_team_nats::WorkLimit>, Error> {
+        match &self.limits {
+            Some(authority) => authority.resolve(team, now_ms()?).await.map(Some),
+            None => Ok(None),
+        }
+    }
 }
 
 impl Host {
@@ -80,6 +90,7 @@ impl Host {
             roles,
             manages_roles,
             private_offers: None,
+            limits: None,
             pending,
             // Restart starts with a clean cursor and no terminal hints.
             pending_scheduler: std::sync::Mutex::new(PendingRoleScheduler::default()),
@@ -87,6 +98,15 @@ impl Host {
             jobs,
             roster,
         });
+        Ok(self)
+    }
+
+    pub(crate) async fn with_work_limits(mut self, js: jetstream::Context) -> anyhow::Result<Self> {
+        let owner = self.coordination.as_mut().ok_or(Error::NotFound)?;
+        let tenant = TenantId {
+            value: self.tenant.as_str().into(),
+        };
+        owner.limits = Some(trogon_team_nats::WorkLimits::open(&js, tenant, self.project.clone()).await?);
         Ok(self)
     }
 
@@ -268,7 +288,10 @@ impl Host {
         }
         let member = self.enrolled_member(caller).await?;
         let binding = &member.binding;
-        let admission = if matches!(method, "ClaimWork" | "ClaimPrivateWork" | "RenewWork") {
+        let admitting = matches!(method, "ClaimWork" | "ClaimPrivateWork" | "RenewWork");
+        // Finish an in-flight completion before a later scan can see its
+        // reservation expire without seeing the completed units.
+        let _admission = if admitting || (owner.limits.is_some() && method == "CompleteWork") {
             Some(owner.admission.lock().await)
         } else {
             None
@@ -277,14 +300,24 @@ impl Host {
         if grant.agent_revision != binding.revision {
             return Err(Error::Denied);
         }
+        // A policy outage must not prevent completion or release of capacity.
+        let check_limits = admitting || method == "ListEligibleWork";
+        let limit = if check_limits {
+            owner.limit(&binding.team).await?
+        } else {
+            None
+        };
+        let capacity = work::Capacity::new(&owner.tasks, limit.as_ref());
         let mut effective = grant.clone();
-        if admission.is_some() {
-            let reserved = work::reserved_budget(&owner.tasks, &grant, now_ms()?).await?;
-            let available = grant.claim_capacity.checked_sub(reserved).ok_or(Error::Denied)?;
+        if admitting {
+            let available = capacity.remaining(&grant, now_ms()?).await?;
+            if let Some(limit) = &limit {
+                effective.expires_at = effective.expires_at.min(limit.expires_at);
+            }
             // Renewal keeps the old reservation. Only a new claim spends
             // additional budget. Completion can release capacity after a cut.
             if matches!(method, "ClaimWork" | "ClaimPrivateWork") {
-                effective.claim_capacity = available;
+                effective.claim_capacity = available.ok_or(Error::Denied)?;
             }
             if &self.enrolled_binding(caller).await? != binding
                 || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
@@ -304,11 +337,20 @@ impl Host {
         } else {
             None
         };
+        if admitting && owner.limit(&binding.team).await? != limit {
+            return Err(Error::Denied);
+        }
         let now = now_ms()?;
         // Bind eligibility to the exact Session Peer. Same Agent, different
         // Session cannot see, claim, renew or complete private-bound work.
-        let context =
-            work::Context::agent_for_peer(&effective, &self.project, now, member.id().as_str(), binding.revision)?;
+        let context = work::Context::agent_for_peer(
+            &effective,
+            &self.project,
+            now,
+            member.id().as_str(),
+            binding.revision,
+            trogon_team::Budget::new(u64::from(limit.is_some())),
+        )?;
         let tasks = owner
             .tasks
             .clone()
@@ -316,12 +358,13 @@ impl Host {
         let reply = if let Some((_guard, current)) = private {
             work::claim_private(self, &tasks, &current, &context, body).await?
         } else if method == "ListEligibleWork" {
-            work::list_eligible(&owner.tasks, &grant, now, body, self, &member, &context).await?
+            work::list_eligible(capacity, &grant, now, body, self, &member, &context).await?
         } else {
             work::dispatch(&tasks, &context, method, body).await?
         };
         if &self.enrolled_binding(caller).await? != binding
             || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
+            || (check_limits && owner.limit(&binding.team).await? != limit)
         {
             return Err(Error::Denied);
         }

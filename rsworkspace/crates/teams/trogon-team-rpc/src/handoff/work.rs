@@ -28,7 +28,7 @@ use trogon_team_nats::{WorkApi, WorkView};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::ProjectId;
 
-pub(super) use discovery::{claim_private, has_offer, list_eligible, reserved_budget};
+pub(super) use discovery::{Capacity, claim_private, has_offer, list_eligible, reserved_budget};
 use encode::encode_response;
 pub(super) use error::rejected;
 use request::{Action, Request};
@@ -51,6 +51,7 @@ pub struct AgentEligibility {
     pub live_roles: BTreeSet<RoleId>,
     pub capabilities: BTreeSet<CapabilityId>,
     pub capacity: Budget,
+    minimum_budget: Budget,
     /// Live grant deadline from the trusted host (Unix milliseconds).
     pub grant_expires_at: UnixMillis,
     private_recipient: PrivateRecipient,
@@ -89,6 +90,7 @@ impl Context {
         now_ms: u64,
         peer_id: &str,
         agent_revision: u64,
+        minimum_budget: Budget,
     ) -> Result<Self, Error> {
         if grant.agent_revision != agent_revision {
             return Err(Error::Denied);
@@ -120,6 +122,7 @@ impl Context {
                     .collect::<Result<_, _>>()
                     .map_err(|_| Error::Denied)?,
                 capacity: Budget::new(grant.claim_capacity),
+                minimum_budget,
                 grant_expires_at: UnixMillis::new(grant.expires_at),
                 private_recipient: recipient,
             },
@@ -221,7 +224,7 @@ where
                 return Err(Error::Denied);
             }
             let budget = Budget::new(claim.budget);
-            if budget > eligibility.capacity {
+            if budget < eligibility.minimum_budget || budget > eligibility.capacity {
                 return Err(Error::Denied);
             }
             let expires_at = lease_expires(context.now(), eligibility.grant_expires_at, None)?;
