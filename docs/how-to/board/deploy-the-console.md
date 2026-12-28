@@ -123,6 +123,61 @@ relay:
     requireVerifiedEmail: true
 ```
 
+### Optionally route Board RPCs over NATS
+
+The browser keeps using same-origin ConnectRPC over HTTPS. To route unary
+Board RPCs over NATS, configure the Console web server as shown below.
+Keep `console.board.upstreamUrl` set for REST calls. The Console never
+retries a NATS call over HTTP because a timed-out write may already have
+succeeded.
+
+Use a trusted NATS account where only Board responders can receive these
+requests. Each request carries the caller's bearer token. Give the Console
+its own credentials, separate from the relay. Allow publishing only to
+approved Board subjects such as `trogonai.board.v1alpha1.GetBoard`. Never
+grant `trogonai.board.v1alpha1.NarrowHandle`. Choose a private inbox prefix
+of the form `_INBOX.<principal>` and allow subscriptions only to
+`<prefix>.>`.
+
+Create a Secret named `console-board-nats` with a `credentials.creds` key.
+Add these top-level values to `console-values.yaml`. Use your own inbox
+prefix and a `tls://host:port` URL without credentials or a path.
+
+```yaml
+extraEnv:
+  - name: TROGONAI_BOARD_NATS_URL
+    value: tls://nats.example.com:4222
+  - name: TROGONAI_BOARD_NATS_CREDS_FILE
+    value: /var/run/console/board-nats/credentials.creds
+  - name: TROGONAI_BOARD_NATS_INBOX_PREFIX
+    value: _INBOX.console-board
+extraVolumes:
+  - name: board-nats
+    secret:
+      secretName: console-board-nats
+      defaultMode: 0440
+extraVolumeMounts:
+  - name: board-nats
+    mountPath: /var/run/console/board-nats
+    readOnly: true
+```
+
+Use absolute file paths. For a private CA, add `ca.crt` to the Secret and
+set `TROGONAI_BOARD_NATS_CA_FILE` to `/var/run/console/board-nats/ca.crt`.
+
+By default, `Tail` still uses `console.board.upstreamUrl`. Run
+`mise run check:board-connect-nats` from the repository root to test the
+TypeScript client against the Rust responder on a disposable NATS server.
+Upgrade every Board responder to send `grpc-status: 0` on successful
+stream completion before enabling NATS for `Tail`. Then allow publishing
+to `trogonai.board.v1alpha1.Tail` and set `TROGONAI_BOARD_NATS_TAIL` to
+`"true"` in `extraEnv`.
+
+To return all Board RPCs to the HTTP upstream, remove the
+`TROGONAI_BOARD_NATS_*` entries and the `board-nats` volume and mount,
+then upgrade the Console release. Partial configuration prevents the
+Console from starting.
+
 ## Route HTTPS for direct sign-in
 
 Route the public hostname to the `https` port of the Console ClusterIP
