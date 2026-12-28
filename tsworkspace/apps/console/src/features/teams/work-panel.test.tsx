@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { JobClient, JobSnapshot } from './job-client';
+import type { JobClient, JobPanelDef, JobSnapshot, JobStepDef } from './job-client';
 import type { WorkClient, WorkSnapshot } from './work-client';
 import { TeamWorkPanel, workRefresh } from './work-panel';
 
@@ -283,6 +283,151 @@ it('opens a job from structured steps and panels without raw JSON input', async 
   expect(second.plan.requestId).toBe(first.plan.requestId);
 });
 
+it('opens a job with step and panel dependency edges from existing IDs', async () => {
+  const jobs = mockJobs({
+    openJob: vi.fn(async (input) =>
+      jobSnapshot({
+        plan: input.plan,
+        steps: input.plan.steps.map((step: JobStepDef) => ({
+          stepId: step.stepId,
+          assigneeAgentId: step.assigneeAgentId,
+          status: 'pending',
+          resultId: '',
+          evidenceRef: '',
+        })),
+        panels: input.plan.panels.map((panel: JobPanelDef) => ({
+          panelId: panel.panelId,
+          requiredReviewerIds: panel.requiredReviewerIds,
+          quorum: panel.quorum,
+          status: 'pending',
+          reviews: [],
+        })),
+      }),
+    ),
+    getJob: vi.fn(async () =>
+      jobSnapshot({
+        status: 'missing',
+        revision: 0n,
+        plan: { requestId: '', steps: [], panels: [] },
+        steps: [],
+        panels: [],
+      }),
+    ),
+  });
+  render(page({ jobs }));
+  fireEvent.change(screen.getByLabelText('Job ID'), { target: { value: jobId } });
+  fireEvent.change(screen.getByLabelText('Step ID'), { target: { value: 'verify' } });
+  fireEvent.change(screen.getByLabelText('Assignee agent ID'), { target: { value: 'agent:kit' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+  fireEvent.change(screen.getByLabelText('Step ID'), { target: { value: 'ship' } });
+  fireEvent.change(screen.getByLabelText('Assignee agent ID'), { target: { value: 'agent:remy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+  const plannedSteps = screen.getByRole('list', { name: 'Planned steps' });
+  const ship = within(plannedSteps).getByText('ship').closest('li');
+  expect(ship).toBeTruthy();
+  fireEvent.change(within(ship!).getByLabelText('Prerequisites for ship prerequisite'), {
+    target: { value: 'step:verify' },
+  });
+  fireEvent.click(within(ship!).getByRole('button', { name: 'Add prerequisite' }));
+  expect(within(ship!).getByRole('button', { name: 'Remove step:verify' })).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Panel ID'), { target: { value: 'review' } });
+  fireEvent.change(screen.getByLabelText('Required reviewers'), {
+    target: { value: 'agent:ada, agent:sol' },
+  });
+  fireEvent.change(screen.getByLabelText('Quorum'), { target: { value: '2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+  const plannedPanels = screen.getByRole('list', { name: 'Planned panels' });
+  const review = within(plannedPanels).getByText('review').closest('li');
+  expect(review).toBeTruthy();
+  fireEvent.change(within(review!).getByLabelText('Prerequisites for review prerequisite'), {
+    target: { value: 'step:ship' },
+  });
+  fireEvent.click(within(review!).getByRole('button', { name: 'Add prerequisite' }));
+  fireEvent.change(within(review!).getByLabelText('Prerequisites for review prerequisite'), {
+    target: { value: 'step:verify' },
+  });
+  fireEvent.click(within(review!).getByRole('button', { name: 'Add prerequisite' }));
+  expect(within(review!).queryByRole('option', { name: 'panel:review' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: /json/i })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Open job' }));
+  await waitFor(() => expect(jobs.openJob).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(jobs.openJob).mock.calls[0][0].plan).toMatchObject({
+    steps: [
+      { stepId: 'verify', assigneeAgentId: 'agent:kit', dependsOn: [] },
+      { stepId: 'ship', assigneeAgentId: 'agent:remy', dependsOn: [{ kind: 'step', stepId: 'verify' }] },
+    ],
+    panels: [
+      {
+        panelId: 'review',
+        requiredReviewerIds: ['agent:ada', 'agent:sol'],
+        quorum: 2,
+        dependsOn: [
+          { kind: 'step', stepId: 'ship' },
+          { kind: 'step', stepId: 'verify' },
+        ],
+      },
+    ],
+  });
+});
+
+it('drops dangling dependency edges when a prerequisite step is removed', async () => {
+  const jobs = mockJobs({
+    openJob: vi.fn(async (input) =>
+      jobSnapshot({
+        plan: input.plan,
+        steps: input.plan.steps.map((step: JobStepDef) => ({
+          stepId: step.stepId,
+          assigneeAgentId: step.assigneeAgentId,
+          status: 'pending',
+          resultId: '',
+          evidenceRef: '',
+        })),
+        panels: input.plan.panels.map((panel: JobPanelDef) => ({
+          panelId: panel.panelId,
+          requiredReviewerIds: panel.requiredReviewerIds,
+          quorum: panel.quorum,
+          status: 'pending',
+          reviews: [],
+        })),
+      }),
+    ),
+    getJob: vi.fn(async () =>
+      jobSnapshot({
+        status: 'missing',
+        revision: 0n,
+        plan: { requestId: '', steps: [], panels: [] },
+        steps: [],
+        panels: [],
+      }),
+    ),
+  });
+  render(page({ jobs }));
+  fireEvent.change(screen.getByLabelText('Job ID'), { target: { value: jobId } });
+  fireEvent.change(screen.getByLabelText('Step ID'), { target: { value: 'verify' } });
+  fireEvent.change(screen.getByLabelText('Assignee agent ID'), { target: { value: 'agent:kit' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Add step' }));
+  fireEvent.change(screen.getByLabelText('Panel ID'), { target: { value: 'review' } });
+  fireEvent.change(screen.getByLabelText('Required reviewers'), {
+    target: { value: 'agent:ada' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Add panel' }));
+  const plannedPanels = screen.getByRole('list', { name: 'Planned panels' });
+  const review = within(plannedPanels).getByText('review').closest('li');
+  expect(review).toBeTruthy();
+  fireEvent.click(within(review!).getByRole('button', { name: 'Add prerequisite' }));
+  expect(within(review!).getByRole('button', { name: 'Remove step:verify' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Remove step' }));
+  expect(screen.queryByRole('list', { name: 'Planned steps' })).toBeNull();
+  expect(within(screen.getByRole('list', { name: 'Planned panels' })).queryByRole('button', { name: 'Remove step:verify' })).toBeNull();
+  expect(within(screen.getByRole('list', { name: 'Planned panels' })).getByText('No prerequisites.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Open job' }));
+  await waitFor(() => expect(jobs.openJob).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(jobs.openJob).mock.calls[0][0].plan).toMatchObject({
+    steps: [],
+    panels: [{ panelId: 'review', dependsOn: [] }],
+  });
+});
+
 it('shows job step and panel progress for the selected team', async () => {
   const jobs = mockJobs({
     getJob: vi.fn(async () =>
@@ -412,6 +557,45 @@ it('clears job content when a cancel is denied', async () => {
   expect(screen.queryByRole('list', { name: 'Job steps' })).toBeNull();
   expect(screen.queryByText(/rev /)).toBeNull();
   expect(screen.queryByRole('button', { name: 'Cancel job' })).toBeNull();
+});
+
+it('invalidates only this team’s work and job queries when cancel is denied', async () => {
+  const queries = new QueryClient();
+  const otherJobKey = ['team-job', projectId, 'other-team', 'other-job'] as const;
+  const otherWorkKey = ['team-work', projectId, 'other-team', taskId] as const;
+  queries.setQueryData(otherJobKey, jobSnapshot({ jobId: 'other-job' }));
+  queries.setQueryData(otherWorkKey, workSnapshot());
+  const jobs = mockJobs({
+    cancelJob: vi.fn(async () => {
+      throw new ConnectError('denied', Code.PermissionDenied);
+    }),
+  });
+  render(
+    <QueryClientProvider client={queries}>
+      <TeamWorkPanel
+        project={projectId}
+        teamId={teamId}
+        admin
+        work={mockWork()}
+        jobs={jobs}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Job ID'), { target: { value: jobId } });
+  fireEvent.click(screen.getByRole('button', { name: 'View job' }));
+  await screen.findByRole('list', { name: 'Job steps' });
+  expect(queries.getQueryCache().findAll({ queryKey: ['team-job', projectId, teamId] }).length).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm cancel' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  await waitFor(() => {
+    expect(queries.getQueryCache().findAll({ queryKey: ['team-job', projectId, teamId] })).toHaveLength(0);
+    expect(queries.getQueryCache().findAll({ queryKey: ['team-work', projectId, teamId] })).toHaveLength(0);
+  });
+  expect(queries.getQueryData(otherJobKey)).toEqual(jobSnapshot({ jobId: 'other-job' }));
+  expect(queries.getQueryData(otherWorkKey)).toEqual(workSnapshot());
 });
 
 it('reuses the original open request id after a lost response and refresh', async () => {

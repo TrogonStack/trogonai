@@ -17,7 +17,13 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import type { JobClient, JobDependency, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
+import type { JobClient, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
+import {
+  dependencyLabel,
+  PlanDependencyEdges,
+  prerequisiteChoices,
+  removePlanNode,
+} from './job-plan-dependencies';
 import type { WorkClient, WorkSnapshot } from './work-client';
 
 export const workRefresh = { intervalMs: 5_000 };
@@ -58,10 +64,6 @@ function parseBudget(value: string): bigint | undefined {
   } catch {
     return undefined;
   }
-}
-
-function dependencyLabel(item: JobDependency) {
-  return item.kind === 'step' ? `step:${item.stepId}` : `panel:${item.panelId}`;
 }
 
 function Field({
@@ -793,22 +795,38 @@ function JobSection({
               {steps.length ? (
                 <ul className="divide-y rounded-md border" aria-label="Planned steps">
                   {steps.map((step) => (
-                    <li key={step.stepId} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                      <span className="font-mono text-xs wrap-anywhere">
-                        <bdi>{step.stepId}</bdi> → <bdi>{step.assigneeAgentId}</bdi>
-                      </span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
+                    <li key={step.stepId} className="grid gap-2 px-3 py-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono text-xs wrap-anywhere">
+                          <bdi>{step.stepId}</bdi> → <bdi>{step.assigneeAgentId}</bdi>
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => {
+                            resetOpenDraft();
+                            const next = removePlanNode(steps, panels, { kind: 'step', stepId: step.stepId });
+                            setSteps(next.steps);
+                            setPanels(next.panels);
+                          }}
+                        >
+                          Remove step
+                        </Button>
+                      </div>
+                      <PlanDependencyEdges
+                        listLabel={`Prerequisites for ${step.stepId}`}
+                        dependsOn={step.dependsOn}
+                        choices={prerequisiteChoices(steps, panels, { kind: 'step', stepId: step.stepId })}
                         disabled={busy}
-                        onClick={() => {
+                        onChange={(dependsOn) => {
                           resetOpenDraft();
-                          setSteps((current) => current.filter((item) => item.stepId !== step.stepId));
+                          setSteps((current) =>
+                            current.map((item) => (item.stepId === step.stepId ? { ...item, dependsOn } : item)),
+                          );
                         }}
-                      >
-                        Remove step
-                      </Button>
+                      />
                     </li>
                   ))}
                 </ul>
@@ -881,7 +899,7 @@ function JobSection({
               {panels.length ? (
                 <ul className="divide-y rounded-md border" aria-label="Planned panels">
                   {panels.map((panel) => (
-                    <li key={panel.panelId} className="grid gap-1 px-3 py-2">
+                    <li key={panel.panelId} className="grid gap-2 px-3 py-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-mono text-xs wrap-anywhere">
                           <bdi>{panel.panelId}</bdi> · quorum {panel.quorum}
@@ -893,7 +911,9 @@ function JobSection({
                           disabled={busy}
                           onClick={() => {
                             resetOpenDraft();
-                            setPanels((current) => current.filter((item) => item.panelId !== panel.panelId));
+                            const next = removePlanNode(steps, panels, { kind: 'panel', panelId: panel.panelId });
+                            setSteps(next.steps);
+                            setPanels(next.panels);
                           }}
                         >
                           Remove panel
@@ -902,6 +922,18 @@ function JobSection({
                       <p className="text-muted-foreground font-mono text-xs wrap-anywhere">
                         Reviewers {panel.requiredReviewerIds.join(', ')}
                       </p>
+                      <PlanDependencyEdges
+                        listLabel={`Prerequisites for ${panel.panelId}`}
+                        dependsOn={panel.dependsOn}
+                        choices={prerequisiteChoices(steps, panels, { kind: 'panel', panelId: panel.panelId })}
+                        disabled={busy}
+                        onChange={(dependsOn) => {
+                          resetOpenDraft();
+                          setPanels((current) =>
+                            current.map((item) => (item.panelId === panel.panelId ? { ...item, dependsOn } : item)),
+                          );
+                        }}
+                      />
                     </li>
                   ))}
                 </ul>
@@ -1059,6 +1091,13 @@ function JobDetails({
                   ) : null}
                 </p>
               ) : null}
+              {snapshot.plan.steps
+                .find((item) => item.stepId === step.stepId)
+                ?.dependsOn.map((item) => (
+                  <p key={dependencyLabel(item)} className="text-muted-foreground font-mono text-xs">
+                    Depends on {dependencyLabel(item)}
+                  </p>
+                ))}
             </li>
           ))}
         </ul>
