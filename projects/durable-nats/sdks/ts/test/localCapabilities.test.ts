@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Context,
   LocalClock,
@@ -9,9 +9,11 @@ import {
 } from "../src/index.ts";
 import {
   HEAD,
+  createPendingWait,
   createReleasedTask,
   executeMessage,
   readPromise,
+  settleWait,
 } from "./operationalEventsTestUtils.ts";
 
 const HEAD_VERSION = "2026-04-01";
@@ -116,6 +118,68 @@ describe("local capabilities", () => {
       data: { pid: "pid", tasks: [{ id: "heartbeat-task", version: created.data.task.version + 1 }] },
     });
     expect(network.taskLeaseExpiresAtForTest("heartbeat-task")).toBe(7_000);
+  });
+});
+
+describe("local queue groups", () => {
+  it("sends a released task to only one unversioned worker replica", async () => {
+    const network = new LocalNetwork();
+    const send = vi.spyOn(network, "send");
+    const workers = ["one", "two"].map((pid) =>
+      Worker.createLocal(network, "billing", pid, { unversionedQueue: true }),
+    );
+    try {
+      for (const worker of workers) {
+        worker.register("charge", () => "done");
+        await worker.start();
+      }
+      await createReleasedTask(network, "invoice", "charge", "billing");
+      await waitFor(async () =>
+        (await readPromise(network, "invoice")).state === "resolved" || undefined,
+      );
+      expect(send.mock.calls.filter(([req]) => req.kind === "task.acquire")).toHaveLength(1);
+    } finally {
+      await Promise.all(workers.map((worker) => worker.stop()));
+    }
+  });
+
+  it("rotates each queue independently and still broadcasts to plain subscribers", async () => {
+    const network = new LocalNetwork();
+    const received: string[] = [];
+    const record = (name: string) => () => received.push(name);
+    const plain = record("plain");
+    const remove = await network.subscribe("jobs", plain);
+    await network.subscribe("jobs", plain);
+    const leave = await network.subscribe("jobs", record("a1"), { queueGroup: "a" });
+    await network.subscribe("jobs", record("a2"), { queueGroup: "a" });
+    await network.subscribe("jobs", record("b1"), { queueGroup: "b" });
+    await network.subscribe("jobs", record("b2"), { queueGroup: "b" });
+
+    await network.publish("jobs", new Uint8Array());
+    expect(received.splice(0).sort()).toEqual(["a1", "b1", "plain", "plain"]);
+    await network.publish("jobs", new Uint8Array());
+    expect(received.splice(0).sort()).toEqual(["a2", "b2", "plain", "plain"]);
+    leave();
+    remove();
+    await network.publish("jobs", new Uint8Array());
+    expect(received.sort()).toEqual(["a2", "b1", "plain"]);
+    await network.close();
+  });
+
+  it("delivers an unblock to one listener in a queue", async () => {
+    const network = new LocalNetwork();
+    const receive = vi.fn();
+    await network.subscribe("inbox", receive, { queueGroup: "listeners" });
+    await network.subscribe("inbox", receive, { queueGroup: "listeners" });
+    await createPendingWait(network, "wait");
+    await network.send({
+      kind: "promise.register_listener",
+      head: HEAD,
+      data: { awaited: "wait", address: "inbox" },
+    });
+    await settleWait(network, "wait", "done");
+    expect(receive).toHaveBeenCalledTimes(1);
+    await network.close();
   });
 });
 
