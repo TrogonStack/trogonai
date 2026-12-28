@@ -94,7 +94,8 @@ impl Host {
                 self.vault.clone(),
                 Runtime,
                 policy,
-            ),
+            )
+            .single_message_batches(),
         )
     }
 }

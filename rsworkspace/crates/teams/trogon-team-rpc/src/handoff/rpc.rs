@@ -144,6 +144,14 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         request: peer::SendRequest,
     ) -> Result<Self::Response, ServiceFault> {
         let (binding, directory, application) = self.permit(owner).await?;
+        if let Some(id) = request
+            .idempotency_key
+            .as_deref()
+            .and_then(|key| key.strip_prefix("managed-reply-"))
+            && request.reply_to_message_id.as_deref() != Some(id)
+        {
+            return Err(fault(Error::Denied));
+        }
         if let Some(parent) = request.reply_to_message_id.as_deref() {
             let member = directory
                 .target(binding.identity.peer_id().as_str())
@@ -191,7 +199,7 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
                 .history
                 .inbox()
                 .filter(|r| !r.entry().disposition.is_set() && r.expires_at() > now)
-                .take(trogon_peer_context::MAX_MESSAGES)
+                .take(1)
             {
                 let sender = record
                     .metadata()
