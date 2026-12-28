@@ -118,6 +118,29 @@ fn ignores_renewed_deadlines_and_drops_expired_peers() -> Result<()> {
 }
 
 #[test]
+fn projects_private_role_worker_delivery_capability() -> Result<()> {
+    let now = at("2026-01-01T00:00:00Z")?;
+    let (rows, _) = project_page(
+        peer::RosterResponse {
+            peers: vec![presence_at(
+                peer::PeerAvailability::PEER_AVAILABILITY_READY,
+                None,
+                Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+                now,
+                now + chrono::Duration::seconds(10),
+            )],
+            next_page_token: None,
+        },
+        now,
+    )?;
+    let document = serde_json::to_value(snapshot(&[rows[0].0.clone()]))?;
+    assert_eq!(document["peers"][0]["delivery_capability"], "private_role_worker");
+    assert_eq!(document["peers"][0]["availability"], "ready");
+    assert!(document["peers"][0]["condition"].is_null());
+    Ok(())
+}
+
+#[test]
 fn fails_closed_on_malformed_presence_and_emits_unavailable_document() -> Result<()> {
     let now = at("2026-01-01T00:00:00Z")?;
     assert!(
@@ -127,6 +150,22 @@ fn fails_closed_on_malformed_presence_and_emits_unavailable_document() -> Result
                     peer::PeerAvailability::PEER_AVAILABILITY_READY,
                     Some(peer::PeerCondition::PEER_CONDITION_UNSPECIFIED),
                     None,
+                    now,
+                    now + chrono::Duration::seconds(10),
+                )],
+                next_page_token: None,
+            },
+            now,
+        )
+        .is_err()
+    );
+    assert!(
+        project_page(
+            peer::RosterResponse {
+                peers: vec![presence_at(
+                    peer::PeerAvailability::PEER_AVAILABILITY_READY,
+                    None,
+                    Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_UNSPECIFIED),
                     now,
                     now + chrono::Duration::seconds(10),
                 )],

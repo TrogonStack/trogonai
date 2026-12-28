@@ -1,10 +1,7 @@
 //! Run one assignment whose private request ID is the claim correlation.
 //! The Peer reply is durable before its ID becomes Work evidence. A completed
 //! claim can be replayed to recover the final acknowledgment without a turn.
-use std::{
-    num::NonZeroU64,
-    sync::atomic::{AtomicBool, Ordering},
-};
+use std::num::NonZeroU64;
 
 use anyhow::{Result, anyhow, ensure};
 use trogon_peer::MessageId;
@@ -103,7 +100,10 @@ pub async fn run_claimed(
     claim: &ClaimedAssignment,
     mut prompt: impl AsyncFnMut(&str, &str) -> Result<String>,
 ) -> Result<()> {
-    let busy = AtomicBool::new(false);
+    // A claimed Session is occupied even while it waits for the matching
+    // private request or recovers the final receipt.
+    let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER;
+    super::report_presence(rpc, attachment, capability, true).await?;
     let consume = async {
         loop {
             let (view, request) = claim.read(work).await?;
@@ -149,7 +149,6 @@ pub async fn run_claimed(
                 message.metadata.recipient_peer_id == attachment.peer_id,
                 "wrong managed recipient"
             );
-            busy.store(true, Ordering::Relaxed);
             let mut guarded = async |id: &str, frame: &str| {
                 let response = prompt(id, frame).await?;
                 let (current, _) = claim.read(work).await?;
@@ -165,7 +164,7 @@ pub async fn run_claimed(
         }
     };
     tokio::select! {
-        result = heartbeat(rpc, attachment, &busy) => result,
+        result = heartbeat(rpc, attachment, capability, || true) => result,
         result = consume => result,
     }
 }

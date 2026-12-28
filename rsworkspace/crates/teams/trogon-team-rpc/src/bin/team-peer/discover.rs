@@ -22,6 +22,7 @@ pub(super) fn delivery(peer: &PeerPresence) -> Result<&'static str> {
     match peer.delivery_capability.map(|value| value.as_known()) {
         None | Some(Some(DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT)) => Ok("on_user_prompt"),
         Some(Some(DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE)) => Ok("autonomous_idle_wake"),
+        Some(Some(DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER)) => Ok("private_role_worker"),
         _ => Err(anyhow!("unknown peer delivery capability")),
     }
 }

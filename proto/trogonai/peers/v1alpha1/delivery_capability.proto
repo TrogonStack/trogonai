@@ -7,4 +7,7 @@ enum DeliveryCapability {
   DELIVERY_CAPABILITY_ON_USER_PROMPT = 1;
   // Connector may start a turn while idle without a user prompt.
   DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE = 2;
+  // Dedicated worker for private assignments backed by role claims.
+  // Observational only. This does not grant a role or authorize delivery.
+  DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER = 3;
 }

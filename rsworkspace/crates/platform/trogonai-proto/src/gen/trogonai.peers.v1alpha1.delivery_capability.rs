@@ -9,6 +9,9 @@ pub enum DeliveryCapability {
     DELIVERY_CAPABILITY_ON_USER_PROMPT = 1i32,
     /// Connector may start a turn while idle without a user prompt.
     DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE = 2i32,
+    /// Dedicated worker for private assignments backed by role claims.
+    /// Observational only. This does not grant a role or authorize delivery.
+    DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER = 3i32,
 }
 impl DeliveryCapability {
     ///Idiomatic alias for [`Self::DELIVERY_CAPABILITY_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -20,6 +23,9 @@ impl DeliveryCapability {
     ///Idiomatic alias for [`Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const AutonomousIdleWake: Self = Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
+    ///Idiomatic alias for [`Self::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const PrivateRoleWorker: Self = Self::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER;
 }
 impl ::core::default::Default for DeliveryCapability {
     fn default() -> Self {
@@ -126,6 +132,11 @@ impl ::buffa::Enumeration for DeliveryCapability {
                     Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
                 )
             }
+            3i32 => {
+                ::core::option::Option::Some(
+                    Self::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -140,6 +151,9 @@ impl ::buffa::Enumeration for DeliveryCapability {
             }
             Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE => {
                 "DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE"
+            }
+            Self::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER => {
+                "DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER"
             }
         }
     }
@@ -156,6 +170,11 @@ impl ::buffa::Enumeration for DeliveryCapability {
                     Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
                 )
             }
+            "DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER" => {
+                ::core::option::Option::Some(
+                    Self::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
+                )
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -164,6 +183,7 @@ impl ::buffa::Enumeration for DeliveryCapability {
             Self::DELIVERY_CAPABILITY_UNSPECIFIED,
             Self::DELIVERY_CAPABILITY_ON_USER_PROMPT,
             Self::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
+            Self::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
         ]
     }
 }

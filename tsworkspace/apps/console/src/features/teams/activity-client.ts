@@ -44,7 +44,7 @@ const presence = z
     agentRevision: z.bigint().positive(),
     availability: z.enum(['offline', 'unknown', 'ready', 'busy', 'blocked', 'draining']),
     condition: z.enum(['', 'rate_limit', 'authentication', 'budget', 'approval', 'input', 'failed']),
-    deliveryCapability: z.enum(['', 'on_user_prompt', 'autonomous_idle_wake']),
+    deliveryCapability: z.enum(['', 'on_user_prompt', 'autonomous_idle_wake', 'private_role_worker']),
     expiresAtMs: z.bigint().nonnegative().max(8640000000000000n),
   })
   .refine((agent) =>

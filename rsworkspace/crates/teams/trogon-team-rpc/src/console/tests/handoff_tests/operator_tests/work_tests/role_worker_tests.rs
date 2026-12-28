@@ -124,6 +124,12 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
                     .await?
                     .ok_or_else(|| anyhow::anyhow!("missing discovery request"))?;
             }
+            let idle = operator.activity(&setup, &host).await?;
+            assert!(idle.agents.iter().any(|agent| {
+                agent.agent_id.as_deref() == Some("review-agent")
+                    && agent.availability.as_deref() == Some("ready")
+                    && agent.delivery_capability.as_deref() == Some("private_role_worker")
+            }));
             let generic_body = send(
                 &app,
                 &operator,
@@ -238,6 +244,11 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
         .await?;
 
     let activity = operator.activity(&setup, &host).await?;
+    assert!(activity.agents.iter().any(|agent| {
+        agent.agent_id.as_deref() == Some("review-agent")
+            && agent.availability.as_deref() == Some("offline")
+            && agent.delivery_capability.is_none()
+    }));
     let wire = activity.encode_to_vec();
     without_private(&wire);
     assert!(!wire.windows(reply.len()).any(|part| part == reply.as_bytes()));

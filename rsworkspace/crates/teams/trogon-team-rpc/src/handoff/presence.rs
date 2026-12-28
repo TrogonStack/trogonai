@@ -53,6 +53,7 @@ pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresen
     observation.delivery_capability = Some(
         match state.delivery_capability.and_then(|value| value.as_known()) {
             Some(DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE) => "autonomous_idle_wake",
+            Some(DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER) => "private_role_worker",
             _ => "on_user_prompt",
         }
         .into(),

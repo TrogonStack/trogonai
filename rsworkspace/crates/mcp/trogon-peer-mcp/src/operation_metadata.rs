@@ -74,7 +74,8 @@ pub(crate) fn roster_metadata(response: v1::RosterResponse) -> Result<Value, Pee
         match peer.delivery_capability.as_ref().and_then(|value| value.as_known()) {
             Some(
                 v1::DeliveryCapability::DELIVERY_CAPABILITY_ON_USER_PROMPT
-                | v1::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
+                | v1::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE
+                | v1::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
             ) => {}
             _ => return Err(PeerMcpError::InvalidMetadata),
         }

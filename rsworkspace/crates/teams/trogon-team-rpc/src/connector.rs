@@ -29,6 +29,8 @@ pub async fn run_attached(
 ) -> Result<()> {
     let mut ticks = interval(POLL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
+    report_presence(rpc, attachment, capability, false).await?;
     let busy = AtomicBool::new(false);
     let consume = async {
         let mut remaining = budget.get();
@@ -52,7 +54,7 @@ pub async fn run_attached(
         }
     };
     tokio::select! {
-        result = heartbeat(rpc, attachment, &busy) => result,
+        result = heartbeat(rpc, attachment, capability, || busy.load(Ordering::Relaxed)) => result,
         result = consume => result,
     }
 }
@@ -84,19 +86,29 @@ async fn prepare(
     Ok(Some(reply))
 }
 
-async fn heartbeat(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, busy: &AtomicBool) -> Result<()> {
-    let mut heartbeat = interval(HEARTBEAT);
+async fn heartbeat(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    capability: peer::DeliveryCapability,
+    busy: impl Fn() -> bool,
+) -> Result<()> {
+    let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         heartbeat.tick().await;
-        report_presence(rpc, attachment, busy.load(Ordering::Relaxed)).await?;
+        report_presence(rpc, attachment, capability, busy()).await?;
     }
 }
 
-pub(crate) async fn report_presence(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, busy: bool) -> Result<()> {
+pub(crate) async fn report_presence(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    capability: peer::DeliveryCapability,
+    busy: bool,
+) -> Result<()> {
     rpc.heartbeat(&peer::HeartbeatRequest {
         attachment_ref: attachment.clone().into(),
-        delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
+        delivery_capability: Some(capability.into()),
         availability: Some(
             if busy {
                 peer::PeerAvailability::PEER_AVAILABILITY_BUSY

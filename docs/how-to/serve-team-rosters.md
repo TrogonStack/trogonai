@@ -205,8 +205,11 @@ team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
 Each JSON row includes the Peer ID, Agent label, availability and
 `delivery_capability`. A running `team-peer run` worker advertises
 `autonomous_idle_wake` on its heartbeat. It can pick up work while idle.
-A new attachment starts with `on_user_prompt` until its connector advertises
-otherwise. Older connectors keep this default. Treat the value as a report
+A dedicated `team-peer run-role` worker reports `private_role_worker`
+while waiting for a matching private assignment. Once it has a claim it
+reports `busy`, including while it waits for the request or recovers the
+receipt. A new attachment starts with `on_user_prompt` until its connector
+advertises otherwise. Older connectors keep this default. Treat the value as a report
 from the current connector. It grants no permissions and does not guarantee
 that a busy worker will start a turn.
 
@@ -627,12 +630,16 @@ drops during a change, reload the grant before retrying.
 
 ## Wait for a private role assignment
 
-Upgrade the host first. It must confirm the Session’s Agent in
+Upgrade the Console, discovery clients and Team host before starting
+dedicated workers. Older clients may reject the new delivery capability.
+The host must confirm the Session’s Agent in
 `WorkView.acting_agent_id` for the worker to accept a claim. Older hosts
 cannot supply this confirmation. Inspect an existing claim before
 starting another worker after an upgrade.
 
 Use a dedicated Session to claim and answer one matching assignment.
+Check the Console’s Agent presence list for a ready private role worker. This observation
+does not identify its configured role, prove its grant or reserve capacity.
 Give the worker the Peer and ACP permissions above and the Team Work
 publish subjects for `ListEligibleWork`, `ClaimWork`, `GetWork` and
 `CompleteWork`. Keep the ordinary `run` consumer stopped on this Session.

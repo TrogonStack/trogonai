@@ -122,7 +122,7 @@ export type ManagedAgentPresence = Message<"trogonai.teams.v1alpha1.ManagedAgent
   condition: string;
 
   /**
-   * empty | on_user_prompt | autonomous_idle_wake
+   * empty | on_user_prompt | autonomous_idle_wake | private_role_worker
    * Offline clears delivery_capability.
    *
    * @generated from field: string delivery_capability = 5;
