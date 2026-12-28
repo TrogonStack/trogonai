@@ -238,7 +238,7 @@ impl Host {
             return Ok(());
         }
         // Older hosts could enqueue keys now reserved for immediate cycle reviews.
-        if key.request_id.starts_with(super::review::PREFIX) || now < view.next_attempt_ms {
+        if key.request_id.starts_with(super::super::constants::REVIEW_PREFIX) || now < view.next_attempt_ms {
             return Ok(());
         }
         let Some(member) = member else {

@@ -50,7 +50,7 @@ pub(super) fn link(rows: &mut [Row<'_>], directory: &Directory) {
             continue;
         }
         let Some(implementation) = rows.iter().find(|row| {
-            row.entry.handoff_id.as_deref() == key.strip_prefix("cycle-review-")
+            row.entry.handoff_id.as_deref() == key.strip_prefix(super::super::constants::REVIEW_PREFIX)
                 && row.recipient.id() == review.sender.id()
                 && &row.sender.binding == author
         }) else {

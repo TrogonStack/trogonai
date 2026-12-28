@@ -1,3 +1,6 @@
+use trogon_decider_runtime::CommandError;
+use trogon_peer_service::PeerApplicationError;
+
 use super::{Error, Host, PeerRpcOperation, ServiceFault, TrustedPeerOwner, fault, peer};
 
 fn withheld() -> peer::PrepareBatchResponse {
@@ -31,8 +34,6 @@ impl PeerRpcOperation<peer::PrepareBatchRequest> for Host {
         )
         .map_err(|_| fault(Error::Denied))?;
         if let Some(id) = request.reserve_turn_for.as_deref() {
-            use trogon_decider_runtime::CommandError;
-            use trogon_peer_service::PeerApplicationError;
             let state = member.history.state();
             trogon_peer::guard_live_attachment(state, owner, &attachment, chrono::Utc::now())
                 .map_err(|_| fault(Error::Denied))?;

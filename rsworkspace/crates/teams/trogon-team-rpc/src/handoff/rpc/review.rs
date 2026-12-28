@@ -2,15 +2,13 @@
 //! exchange. Only the host can compare the Agents behind different Sessions.
 use super::{Binding, Code, Directory, Error, ServiceFault, fault, service_fault};
 
-pub(super) const PREFIX: &str = "cycle-review-";
-
 impl Directory {
     pub(in crate::handoff) fn review_author(
         &self,
         lead: &Binding,
         key: &str,
     ) -> Result<Option<&Binding>, ServiceFault> {
-        let Some(id) = key.strip_prefix(PREFIX) else {
+        let Some(id) = key.strip_prefix(super::super::constants::REVIEW_PREFIX) else {
             return Ok(None);
         };
         let invalid = || service_fault(Code::INVALID_ARGUMENT, "invalid review receipt");

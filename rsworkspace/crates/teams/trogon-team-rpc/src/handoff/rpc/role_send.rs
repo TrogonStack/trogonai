@@ -21,7 +21,7 @@ impl Host {
         let key =
             IdempotencyKey::new(request.idempotency_key.as_deref().ok_or_else(invalid)?).map_err(|_| invalid())?;
         if key.as_str().starts_with("managed-reply-")
-            || (key.as_str().starts_with(super::review::PREFIX) && request.queue_for_seconds.is_some())
+            || (key.as_str().starts_with(super::super::constants::REVIEW_PREFIX) && request.queue_for_seconds.is_some())
         {
             return Err(invalid());
         }
