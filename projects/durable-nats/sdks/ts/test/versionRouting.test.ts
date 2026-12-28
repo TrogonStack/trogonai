@@ -489,6 +489,77 @@ describe("version mismatch is not mine", () => {
 });
 
 describe("local versioned delivery", () => {
+  it("requires the declared function and version before creating the first lease", async () => {
+    const network = new LocalNetwork();
+    const id = "first-claim";
+    const acquire = (declaration?: { function: string; version: string }[]) => network.send({
+      kind: "task.acquire", head: HEAD,
+      data: { id, pid: "worker", version: 0, ttl: 30_000, ...(declaration && { declaration }) },
+    });
+    try {
+      await network.send({
+        kind: "promise.create", head: HEAD,
+        data: {
+          id, timeoutAt: Date.now() + 60_000,
+          tags: { "workflow:target": "workers.orders", "workflow:fn": "work", "workflow:fn-version": "v2" },
+        },
+      });
+      await expect(acquire()).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire([])).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire([{ function: "other", version: "v2" }])).rejects.toSatisfy(isVersionMismatch);
+      await expect(acquire([{ function: "work", version: "v1" }])).rejects.toSatisfy(isVersionMismatch);
+      await expect(network.send({ kind: "task.get", head: HEAD, data: { id } })).rejects.toMatchObject({ status: 404 });
+      await expect(acquire([{ function: "work", version: "v2" }])).resolves.toMatchObject({
+        data: { task: { state: "acquired", version: 1, attempt: 1 } },
+      });
+    } finally {
+      await network.close();
+    }
+  });
+
+  it.each([undefined, "v2"])("runs inline compensation for registration %s", async (version) => {
+    const client = Client.local();
+    const send = vi.spyOn(LocalNetwork.prototype, "send");
+    const undo = vi.fn();
+    const id = "compensate";
+    try {
+      client.register("work", function* (ctx: Context) {
+        yield* ctx.step(() => "reserved");
+        return yield* ctx.compensate([
+          { actionKey: "release", targetChildId: `${id}.0`, run: undo },
+        ], { failure: new Error("charge failed") });
+      }, version === undefined ? {} : { version });
+      await client.workflows.start(id, "work", [], { version });
+      await vi.waitFor(async () => expect((await client.getCompensation(id)).record.outcome).toBe("completed"));
+      expect(undo).toHaveBeenCalledOnce();
+      const claim = send.mock.calls.find(([env]) => env.kind === "task.acquire")?.[0];
+      expect(claim).toBeDefined();
+      const data = claim?.data as { declaration?: unknown };
+      expect(data.declaration).toEqual(version === undefined ? undefined : [{ function: "work", version }]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("leaves a pending versioned run for the matching inline handler", async () => {
+    const client = Client.local();
+    const wrong = vi.fn(() => "wrong");
+    try {
+      client.register("work", wrong, { version: "v1" });
+      client.register("work", () => "correct", { version: "v2" });
+      await client.promises.create("existing", {
+        timeoutAt: Date.now() + 60_000,
+        tags: { "workflow:target": "workers.local", "workflow:fn": "work", "workflow:fn-version": "v2" },
+      });
+      const handle = await client.workflows.start("existing", "work", [], { version: "v1" });
+      await client.workflows.start("existing", "work", [], { version: "v2" });
+      await expect(handle.result()).resolves.toBe("correct");
+      expect(wrong).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+    }
+  });
+
   it("rotates released tasks between matching replicas on plain and NATS worker targets", async () => {
     const network = new RecordingNetwork();
     const group = "orders/eu";
