@@ -55,11 +55,16 @@ describe('sandbox describe', () => {
     return JSON.parse(stdoutSpy.mock.calls.map((call: unknown[]) => call[0]).join(''));
   }
 
-  it('reports providers with live workers and drops unknown fields', async () => {
+  it('reports providers with live workers, drops unknown fields and reads a missing action as false', async () => {
+    const { expose_ports: _omitted, ...statedActions } = offering.actions;
     await using gateway = await startStatusGateway({
       result: {
         providers: [
-          { kind: 'e2b', live_workers: 2, offering: { ...offering, secret: fixtureCredential } },
+          {
+            kind: 'e2b',
+            live_workers: 2,
+            offering: { ...offering, actions: statedActions, secret: fixtureCredential },
+          },
           { kind: 'modal', live_workers: 0, offering: null },
           { kind: 'future_provider', live_workers: 1, offering },
         ],

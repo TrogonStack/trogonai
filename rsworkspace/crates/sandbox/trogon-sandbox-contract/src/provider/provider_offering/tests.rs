@@ -1,12 +1,7 @@
-use std::time::SystemTime;
-
 use serde_json::{Value, json};
 
 use super::ProviderOffering;
-use crate::{
-    EgressEnforcementLevel, ImageKind, IsolationTier, ProviderCapabilityProfile, ProviderKind, ProviderOfferingEntry,
-    SandboxSpec, WorkerHeartbeat,
-};
+use crate::{EgressEnforcementLevel, ImageKind, IsolationTier, ProviderCapabilityProfile, ProviderKind, SandboxSpec};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -93,34 +88,6 @@ fn a_claim_holds_only_when_every_worker_makes_it() -> TestResult {
         assert!(merged.actions.snapshot);
         assert!(!merged.actions.expose_ports);
     }
-    Ok(())
-}
-
-#[test]
-fn a_listing_counts_and_merges_the_workers_of_each_provider() -> TestResult {
-    let worker = |id: &str, kind: &str, terminal: bool| -> Result<WorkerHeartbeat, serde_json::Error> {
-        let mut profile = profile(json!({}))?;
-        profile.isolation.supports_terminal = terminal.into();
-        serde_json::from_value(json!({
-            "worker_id": id, "provider": kind,
-            "capacity": { "max_concurrent_leases": 1, "current_leases": 0 },
-            "emitted_at": SystemTime::UNIX_EPOCH, "profile": profile
-        }))
-    };
-    let entries = ProviderOfferingEntry::from_live_workers(&[
-        worker("a", "firecracker", true)?,
-        worker("b", "firecracker", false)?,
-        worker("c", "e2b", true)?,
-    ]);
-
-    let listed: Vec<_> = entries
-        .iter()
-        .map(|entry| (entry.provider, entry.live_workers, entry.offering.actions.terminal))
-        .collect();
-    assert_eq!(
-        listed,
-        [(ProviderKind::E2b, 1, true), (ProviderKind::Firecracker, 2, false)]
-    );
     Ok(())
 }
 

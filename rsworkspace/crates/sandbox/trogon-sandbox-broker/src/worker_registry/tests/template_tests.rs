@@ -1,3 +1,4 @@
+use trogon_sandbox_contract::ProviderOffering;
 use trogon_sandbox_contract::ResourceRange;
 
 use super::*;
@@ -164,8 +165,6 @@ async fn live_workers_include_a_full_worker_and_leave_out_a_stale_one() -> Resul
 
 #[tokio::test]
 async fn the_broker_places_each_providers_create_spec_on_its_worker() -> Result<(), Box<dyn std::error::Error>> {
-    use trogon_sandbox_contract::ProviderOffering;
-
     for provider in TEMPLATE_PROVIDERS {
         let registry = InMemoryWorkerRegistry::new(Duration::from_secs(30));
         inject_worker(&registry, provider, "worker", Some("guest:base")).await?;

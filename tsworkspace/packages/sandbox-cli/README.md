@@ -138,20 +138,26 @@ the choices without a built-in provider list.
   "connection": "connected",
   "offerings": [
     {
-      "provider": "firecracker",
+      "provider": "local_docker",
       "live_workers": 1,
-      "display_name": "Firecracker",
-      "isolation_tier": "micro_vm",
-      "image": { "kinds": ["container"], "default": null },
-      "network": { "deny_all": true, "enforcement": "mandatory" },
+      "display_name": "Local Docker",
+      "isolation_tier": "container",
+      "image": { "kinds": ["container"], "default": "alpine:3.20" },
+      "network": { "deny_all": true, "enforcement": "best_effort" },
       "limits": { "max_lifetime_seconds": null },
       "actions": {
         "shell": true,
-        "files": false,
+        "files": true,
         "terminal": true,
-        "pause": false,
-        "snapshot": true,
-        "expose_ports": false
+        "pause": true,
+        "snapshot": false,
+        "expose_ports": true
+      },
+      "create_spec": {
+        "image": { "kind": "registry", "reference": { "registry": "", "repository": "alpine", "tag": "3.20" } },
+        "cpu_seconds": 3600,
+        "memory_mib": 512,
+        "boot_mode": "bare"
       }
     }
   ]
