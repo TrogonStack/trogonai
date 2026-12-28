@@ -175,6 +175,13 @@ async fn create_writes_immutable_assignment_and_confirms_exact_retry() -> TestRe
         .assignments
         .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
         .await?;
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_at(&plan(), &broker()?, &launch()?, &fixture.assignments, revision)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
     assert!(revision > 0);
     let entry = fixture.assignment_bucket.entry(key()).await?.ok_or("missing")?;
     assert_eq!(entry.revision, revision);
@@ -199,6 +206,119 @@ async fn create_writes_immutable_assignment_and_confirms_exact_retry() -> TestRe
             .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
             .await?,
         revision
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_exclusive_conflicts_on_existing_byte_identical_assignment() -> TestResult {
+    let fixture = open_fixture().await?;
+    let revision = fixture
+        .assignments
+        .create_exclusive(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    assert!(revision > 0);
+    assert_eq!(
+        fixture
+            .assignments
+            .create_exclusive(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    assert_eq!(
+        fixture
+            .assignments
+            .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let entry = fixture.assignment_bucket.entry(key()).await?.ok_or("missing")?;
+    assert_eq!(entry.revision, revision);
+    assert_eq!(serde_json::from_slice::<Value>(&entry.value)?["version"], 2);
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned(&plan(), &broker()?, &launch()?, &fixture.assignments)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let receipt = fixture
+        .sessions
+        .publish_assigned_at(&plan(), &broker()?, &launch()?, &fixture.assignments, revision)
+        .await?;
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_at(&plan(), &broker()?, &launch()?, &fixture.assignments, revision)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    fixture.sessions.check_assigned(&fixture.assignments, &receipt).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_exclusive_simultaneous_starts_have_one_owner() -> TestResult {
+    let fixture = open_fixture().await?;
+    let plan = plan();
+    let broker = broker()?;
+    let launch = launch()?;
+    let runtime = runtime();
+    let assignments = &fixture.assignments;
+    let results = tokio::join!(
+        assignments.create_exclusive(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS),
+        assignments.create_exclusive(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS),
+    );
+    let owner = match results {
+        (Ok(revision), Err(TeamServiceError::Conflict)) | (Err(TeamServiceError::Conflict), Ok(revision)) => revision,
+        _ => return Err("expected exactly one exclusive owner".into()),
+    };
+    assert!(owner > 0);
+    let entry = fixture.assignment_bucket.entry(key()).await?.ok_or("missing")?;
+    assert_eq!(entry.revision, owner);
+    assert_eq!(
+        assignments
+            .create_exclusive(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn create_exclusive_loser_cannot_resurrect_a_deleted_key() -> TestResult {
+    let fixture = open_fixture().await?;
+    let plan = plan();
+    let broker = broker()?;
+    let launch = launch()?;
+    let runtime = runtime();
+    let revision = fixture
+        .assignments
+        .create_exclusive(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS)
+        .await?;
+    fixture
+        .assignments
+        .revoke(&plan, &broker, &launch, &runtime, revision)
+        .await?;
+    let assignments = &fixture.assignments;
+    let results = tokio::join!(
+        assignments.create_exclusive(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS),
+        assignments.create_exclusive(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS),
+    );
+    assert_eq!(results.0, Err(TeamServiceError::Conflict));
+    assert_eq!(results.1, Err(TeamServiceError::Conflict));
+    assert!(
+        fixture
+            .assignment_bucket
+            .entry(key())
+            .await?
+            .is_none_or(|entry| entry.operation != kv::Operation::Put)
+    );
+    assert_eq!(
+        assignments
+            .create(&plan, &broker, &launch, &runtime, EXPIRES_AT_MS)
+            .await,
+        Err(TeamServiceError::Denied)
     );
     Ok(())
 }
@@ -558,6 +678,32 @@ fn malformed_binding_pins_are_rejected_before_inventory_lookup() -> TestResult {
             SessionOwnerRecord::parse(&serde_json::to_vec(&invalid)?),
             Err(TeamServiceError::InvalidInput)
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn owned_publication_refuses_replacement_before_creating_a_binding() -> TestResult {
+    let f = open_fixture().await?;
+    let revision = f
+        .assignments
+        .create_exclusive(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let entry = f.assignment_bucket.entry(key()).await?.ok_or("missing assignment")?;
+    let mut record: Value = serde_json::from_slice(&entry.value)?;
+    record["caller_id"] = json!("other-caller");
+    f.assignment_bucket
+        .put(key(), serde_json::to_vec(&record)?.into())
+        .await?;
+    assert_eq!(
+        f.sessions
+            .publish_assigned_at(&plan(), &broker()?, &launch()?, &f.assignments, revision)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    for caller in ["caller-quinn", "other-caller"] {
+        let key = crate::publisher::binding_key("demo", caller);
+        assert!(f.session_bucket.entry(key).await?.is_none());
     }
     Ok(())
 }

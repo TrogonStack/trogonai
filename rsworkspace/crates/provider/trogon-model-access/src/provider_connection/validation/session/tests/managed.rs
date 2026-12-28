@@ -3,6 +3,8 @@ pub(super) use assigned_binding::EndBinding;
 mod grants;
 mod native;
 mod personal_tests;
+mod ready_owner;
+pub(super) use ready_owner::ReadyOwner;
 mod team_membership;
 mod team_publication;
 

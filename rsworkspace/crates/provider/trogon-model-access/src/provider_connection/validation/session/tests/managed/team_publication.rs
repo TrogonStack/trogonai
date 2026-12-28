@@ -17,7 +17,7 @@ pub(super) fn fixture_runtime() -> TrustedTeamSessionRuntime {
     }
 }
 
-fn binding_key(runtime: &TrustedTeamSessionRuntime) -> String {
+pub(super) fn binding_key(runtime: &TrustedTeamSessionRuntime) -> String {
     format!(
         "{}.{}",
         hex::encode(&runtime.tenant_id),

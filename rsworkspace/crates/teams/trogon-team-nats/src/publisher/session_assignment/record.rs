@@ -4,6 +4,11 @@ use trogon_team_service::TeamServiceError;
 use super::{ReadyAttemptPin, VerifiedBrokerAccount};
 use crate::publisher::{TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 
+// Older readers reject version 2 instead of letting a separate Session
+// owner acquire teardown rights for an exclusively owned launch.
+const SPLIT: u64 = 1;
+const EXCLUSIVE: u64 = 2;
+
 /// Trusted Session assignment written into `TEAM_SESSION_ASSIGNMENTS`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -38,7 +43,7 @@ impl SessionAssignmentRecord {
         expires_at_ms: u64,
     ) -> Result<Self, TeamServiceError> {
         let record = Self {
-            version: 1,
+            version: SPLIT,
             broker_account: broker.as_str().to_owned(),
             namespace: plan.namespace().to_owned(),
             session_id: plan.session_id().to_owned(),
@@ -59,6 +64,15 @@ impl SessionAssignmentRecord {
         };
         record.validate()?;
         Ok(record)
+    }
+
+    pub(super) fn into_exclusive(mut self) -> Self {
+        self.version = EXCLUSIVE;
+        self
+    }
+
+    pub(in crate::publisher) fn is_exclusive(&self) -> bool {
+        self.version == EXCLUSIVE
     }
 
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, TeamServiceError> {
@@ -94,7 +108,7 @@ impl SessionAssignmentRecord {
     }
 
     fn validate(&self) -> Result<(), TeamServiceError> {
-        if self.version != 1
+        if !matches!(self.version, SPLIT | EXCLUSIVE)
             || self.agent_revision == 0
             || self.expires_at_ms == 0
             || self.broker_account.is_empty()

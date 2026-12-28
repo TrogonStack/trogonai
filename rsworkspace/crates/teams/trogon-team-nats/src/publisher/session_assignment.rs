@@ -46,8 +46,24 @@ impl TeamSessionAssignmentPublisher {
         runtime: &TrustedTeamSessionRuntime,
         expires_at_ms: u64,
     ) -> Result<u64, TeamServiceError> {
-        runtime.validate()?;
         let desired = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, expires_at_ms)?;
+        self.insert(desired).await
+    }
+
+    /// Create an exclusive assignment. Existing keys, deleted keys, and lost CAS conflict.
+    pub async fn create_exclusive(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        runtime: &TrustedTeamSessionRuntime,
+        expires_at_ms: u64,
+    ) -> Result<u64, TeamServiceError> {
+        let desired = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, expires_at_ms)?;
+        self.insert(desired.into_exclusive()).await
+    }
+
+    async fn insert(&self, desired: SessionAssignmentRecord) -> Result<u64, TeamServiceError> {
         if desired.is_expired(now_ms()?) {
             return Err(TeamServiceError::Denied);
         }
@@ -64,11 +80,13 @@ impl TeamSessionAssignmentPublisher {
         if let Some(current) = self.store.read(&key).await? {
             return confirm(current, &desired);
         }
-        // Revision zero excludes deleted keys too. KV create would silently
-        // resurrect a revoked assignment under a retained key history.
+        // Revision zero also excludes retained delete markers.
         match JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), 0).await {
             Ok(revision) => Ok(revision),
             Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => {
+                if desired.is_exclusive() {
+                    return Err(TeamServiceError::Conflict);
+                }
                 let current = self.store.read(&key).await?.ok_or(TeamServiceError::Denied)?;
                 confirm(current, &desired)
             }
@@ -101,6 +119,11 @@ impl TeamSessionAssignmentPublisher {
         }
         let stored = SessionAssignmentRecord::parse(&current.value)?;
         let expected = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, stored.expires_at_ms)?;
+        let expected = if stored.is_exclusive() {
+            expected.into_exclusive()
+        } else {
+            expected
+        };
         if stored != expected {
             return Err(TeamServiceError::Conflict);
         }
@@ -147,6 +170,9 @@ pub(super) fn now_ms() -> Result<u64, TeamServiceError> {
 }
 
 fn confirm(current: kv::Entry, desired: &SessionAssignmentRecord) -> Result<u64, TeamServiceError> {
+    if desired.is_exclusive() {
+        return Err(TeamServiceError::Conflict);
+    }
     if &SessionAssignmentRecord::parse(&current.value)? != desired {
         return Err(TeamServiceError::Denied);
     }

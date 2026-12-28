@@ -1,6 +1,6 @@
 //! Packaged TLS handoff under assignment-backed Session admission.
 //!
-//! Pins matching v2 owners and v1 assignment inventory are written here as
+//! Pins matching v2 owners and v2 assignment inventory are written here as
 //! synthetic test-only records through the protected storage wire format. They
 //! take Setup's legacy v1 bindings as the base and do not call the sealed
 //! Session publisher APIs.
@@ -9,9 +9,14 @@ use super::super::{agent, denied};
 use super::packaged_tests::invoke;
 use super::*;
 use anyhow::{anyhow, ensure};
+use async_nats::ServerError;
 use async_nats::jetstream::kv;
+use futures::StreamExt;
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc::Receiver;
+
+const DENIAL_TIMEOUT: Duration = Duration::from_secs(2);
 
 const BROKER_ACCOUNT: &str = "demo-broker";
 const NAMESPACE: &str = "acp";
@@ -75,6 +80,7 @@ async fn provision_assigned_owner(sessions: &kv::Store, assignments: &kv::Store,
         "expires_at_ms": expires_at_ms,
     });
     let mut inventory = owner.clone();
+    inventory["version"] = json!(2);
     inventory
         .as_object_mut()
         .ok_or_else(|| anyhow!("owner"))?
@@ -251,5 +257,84 @@ async fn packaged_workers_complete_under_pinned_session_inventory() -> Result<()
     broker.rpc("quinn").await?.enroll(&enrollment("quinn", "two")).await?;
 
     server.stop().await.map_err(|_| anyhow!("stop"))?;
+    Ok(())
+}
+
+async fn assert_publish_denied(
+    client: &async_nats::Client,
+    errors: &mut Receiver<ServerError>,
+    subject: &str,
+) -> Result<()> {
+    client.publish(subject.to_owned(), "unauthorized".into()).await?;
+    client.flush().await?;
+    let error = timeout(DENIAL_TIMEOUT, errors.recv())
+        .await
+        .map_err(|_| anyhow!("permissions denial timed out for {subject}"))?
+        .ok_or_else(|| anyhow!("missing permissions denial for {subject}"))?;
+    assert_eq!(
+        error,
+        ServerError::Other(format!("Permissions Violation for Publish to {subject:?}"))
+    );
+    Ok(())
+}
+
+async fn snapshot_entry(store: &kv::Store, key: &str) -> Result<(u64, Vec<u8>)> {
+    let entry = store
+        .entry(key)
+        .await?
+        .ok_or_else(|| anyhow!("missing protected entry {key}"))?;
+    ensure!(
+        entry.operation == kv::Operation::Put,
+        "protected entry {key} must be a live put"
+    );
+    Ok((entry.revision, entry.value.to_vec()))
+}
+
+#[tokio::test]
+async fn peer_callers_cannot_modify_either_session_authority_bucket() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::with_callers(
+        jetstream::new(service.clone()),
+        &[("quinn", AUTHOR), ("remy", REVIEWER)],
+    )
+    .await?;
+    let sessions = setup.js.get_key_value("TEAM_SESSIONS").await?;
+    let assignments = setup
+        .js
+        .create_key_value(kv::Config {
+            bucket: "TEAM_SESSION_ASSIGNMENTS".into(),
+            history: 5,
+            ..Default::default()
+        })
+        .await?;
+
+    let mut protected = Vec::new();
+    for caller in ["quinn", "remy"] {
+        let inventory = provision_assigned_owner(&sessions, &assignments, caller).await?;
+        for (store, key) in [(&sessions, binding_key(caller)), (&assignments, inventory)] {
+            let before = snapshot_entry(store, &key).await?;
+            protected.push((store, key, before));
+        }
+    }
+
+    for caller in ["quinn", "remy"] {
+        let (client, mut errors) = broker.worker_with_errors(caller).await?;
+        // Prove the same connection can deliver its own authorized Peer traffic.
+        let route = format!("peer.v1.{caller}.PeerService.Enroll");
+        let mut received = service.subscribe(route.clone()).await?;
+        service.flush().await?;
+        client.publish(route, "alive".into()).await?;
+        client.flush().await?;
+        let message = timeout(DENIAL_TIMEOUT, received.next())
+            .await?
+            .ok_or_else(|| anyhow!("Peer subscription closed"))?;
+        assert_eq!(message.payload.as_ref(), b"alive");
+        for (store, key, before) in &protected {
+            let subject = format!("$KV.{}.{key}", store.name);
+            assert_publish_denied(&client, &mut errors, &subject).await?;
+            assert_eq!(&snapshot_entry(store, key).await?, before);
+        }
+    }
     Ok(())
 }
