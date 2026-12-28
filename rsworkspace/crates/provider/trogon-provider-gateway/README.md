@@ -45,8 +45,13 @@ By default the relay requests only `openid`. To require a top-level
 ID-token claim, use `--require-claim groups=console-users`. The value must
 match a string or an entry in a string array exactly. For example,
 `--require-claim amr=otp` requires the issuer to report `otp` among the
-authentication methods for this login. To request the
-`email` scope and require a verified email, use `--require-verified-email`.
+authentication methods for this login.
+
+Quote rules with internal spaces, such as `--require-claim 'team groups=Console Operators'`.
+The first `=` separates the name from the value. Both must be nonempty and
+free of surrounding whitespace and control characters.
+
+To request the `email` scope and require a verified email, use `--require-verified-email`.
 The [Console deployment guide](../../../../docs/how-to/board/deploy-the-console.md)
 covers client registration and Board audience checks.
 

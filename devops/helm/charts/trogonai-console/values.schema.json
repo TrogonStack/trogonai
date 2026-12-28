@@ -184,7 +184,7 @@
             },
             "requiredClaim": {
               "type": "string",
-              "pattern": "^$|^[^=\\s]+=\\S(.*\\S)?$",
+              "pattern": "^$|^[^=]+=.+$",
               "not": {
                 "pattern": "[\\x00-\\x1f\\x7f-\\x9f]"
               }

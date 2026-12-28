@@ -162,13 +162,13 @@ assert_manifest '
 helm template ci "${chart}" "${direct[@]}" \
   --set-string "relay.oidc.issuer=https://identity.example.com/\$(HOSTNAME)" \
   --set-string "relay.oidc.clientId=-console-\$(HOSTNAME)" \
-  --set-string 'relay.oidc.requiredClaim=groups=role=$$' > "${work}/literal.yaml"
+  --set-string 'relay.oidc.requiredClaim=team groups=Console role=$$' > "${work}/literal.yaml"
 # shellcheck disable=SC2016 # Compare the literal Kubernetes placeholders.
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[1].args | (
     .[4] == "https://identity.example.com/$$(HOSTNAME)" and
     .[7] == "--client-id=-console-$$(HOSTNAME)" and
-    .[8] == "--require-claim=groups=role=$$$$" and .[9] == "--tenant")
+    .[8] == "--require-claim=team groups=Console role=$$$$" and .[9] == "--tenant")
 ' "${work}/literal.yaml"
 
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only \
@@ -257,7 +257,8 @@ reject_render "${direct[@]}" --set relay.oidc.clientId=
 reject_render "${direct[@]}" --set relay.oidc.clientRole=member
 reject_render "${direct[@]}" --set-string 'relay.oidc.clientId=wrong\,client'
 reject_render "${direct[@]}" --set-string 'relay.oidc.clientId=wrong client'
-for claim in 'groups' '=member' 'groups=' 'group name=member' 'groups= member' 'groups=member ' $'groups=one\ntwo'; do
+for claim in 'groups' '=member' 'groups=' ' groups=member' 'groups =member' 'groups= member' 'groups=member ' \
+  $'\xc2\xa0groups=member' $'team\tgroups=member' $'groups=one\ntwo'; do
   reject_render "${direct[@]}" --set-string "relay.oidc.requiredClaim=${claim}"
 done
 reject_render "${direct[@]}" --set relay.oidc.proxyAudience=console

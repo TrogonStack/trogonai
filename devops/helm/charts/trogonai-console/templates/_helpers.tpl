@@ -54,6 +54,11 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if or .Values.console.tls.proxyCASecret .Values.console.board.terminalUpstreamUrl -}}
 {{- fail "console.tls.proxyCASecret and console.board.terminalUpstreamUrl require a trusted proxy" -}}
 {{- end -}}
+{{- range $part := splitn "=" 2 $oidc.requiredClaim -}}
+{{- if ne $part (trim $part) -}}
+{{- fail "relay.oidc.requiredClaim must use NAME=VALUE without surrounding whitespace" -}}
+{{- end -}}
+{{- end -}}
 direct-oidc
 {{- else -}}
 {{- if or $oidc.requiredClaim $oidc.requireVerifiedEmail -}}

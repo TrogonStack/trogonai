@@ -2,7 +2,7 @@ use super::Cli;
 use clap::Parser;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
-use trogon_oidc::{ClaimPolicy, WellKnownClaim};
+use trogon_oidc::{ClaimPolicy, ClaimType, WellKnownClaim};
 
 #[test]
 fn serves_without_a_subcommand_or_implicit_overrides() {
@@ -133,7 +133,10 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         "groups",
         "=member",
         "groups=",
-        "bad name=member",
+        " groups=member",
+        "groups =member",
+        "\u{a0}groups=member",
+        "team\tgroups=member",
         "groups= member",
         "groups=member\n",
     ] {
@@ -156,7 +159,7 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid"]);
     assert_eq!(
         claim_policy,
-        ClaimPolicy::require(WellKnownClaim::Groups, "console-users").unwrap()
+        ClaimPolicy::require(WellKnownClaim::Groups, "console-users")
     );
 
     let (scoped, claim_policy) = config(direct, &["--require-verified-email"]).unwrap();
@@ -166,7 +169,7 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     let (scoped, claim_policy) = config(
         direct,
         &[
-            "--require-claim=https://identity.example/groups=Console users",
+            "--require-claim=team groups=Console role=member",
             "--require-verified-email",
         ],
     )
@@ -174,9 +177,7 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
     assert_eq!(
         claim_policy,
-        "https://identity.example/groups=Console users"
-            .parse::<ClaimPolicy>()
-            .unwrap()
+        ClaimPolicy::require(ClaimType::try_new("team groups").unwrap(), "Console role=member")
             .require_verified_email()
     );
     let config = |flags| {
