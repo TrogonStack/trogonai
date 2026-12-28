@@ -27,23 +27,6 @@ fn get(task_id: &str) -> GetWorkRequest {
     }
 }
 
-fn claim_private(task_id: &str, revision: u64, attachment: &peer::AttachmentRef) -> ClaimPrivateWorkRequest {
-    ClaimPrivateWorkRequest {
-        claim: ClaimWorkRequest {
-            project_id: setup::project().into(),
-            team_id: setup::team().into(),
-            task_id: Some(task_id.into()),
-            role_id: Some("reviewer".into()),
-            budget: Some(3),
-            expected_revision: Some(revision),
-        }
-        .into(),
-        peer_id: attachment.peer_id.clone(),
-        connector_id: attachment.connector_id.clone(),
-        generation: attachment.generation,
-    }
-}
-
 async fn wait_until_ms(deadline_ms: u64) -> Result<()> {
     let now = u64::try_from(chrono::Utc::now().timestamp_millis())?;
     let remaining = deadline_ms.saturating_sub(now);

@@ -235,6 +235,16 @@ watcher polls once a second, follows every page, omits itself and drops
 expired leases. Rows include the reported `condition`, such as `approval`,
 and wake capability. Lease renewals alone produce no output.
 
+When a connector needs a human decision, report `approval` or `input`
+on every heartbeat while it waits. Omit the private role and budget.
+The inbox keeps its place, including any unacknowledged batch. After
+the human responds, send a heartbeat without the condition and retry
+preparation on the current attachment. After reattaching, report any
+outstanding wait again before polling.
+
+Only the connector can report this wait. Clearing it does not approve a
+tool call. The packaged ACP worker still rejects tool permission requests.
+
 `--max-snapshots` counts emitted lists, including the initial list.
 An unchanged roster can leave the command waiting indefinitely. The watcher
 renews its own lease every three seconds against the same Peer history

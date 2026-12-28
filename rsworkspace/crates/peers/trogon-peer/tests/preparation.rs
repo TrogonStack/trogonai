@@ -416,6 +416,73 @@ fn preparation_cannot_reuse_a_retired_batch_id() {
 }
 
 #[test]
+fn approval_and_input_defer_presentation_while_busy_without_condition_still_prepares() {
+    for condition in [
+        proto::PeerCondition::PEER_CONDITION_APPROVAL,
+        proto::PeerCondition::PEER_CONDITION_INPUT,
+    ] {
+        let mut waiting = inbox(&[0], 1);
+        waiting.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_BLOCKED.into());
+        waiting.condition = Some(condition.into());
+        assert_eq!(
+            error(waiting.clone(), &prepare(&[0], 20, 3)),
+            MessageError::DeferPresentation
+        );
+        assert!(waiting.awaiting_human());
+    }
+    let mut busy = inbox(&[0], 1);
+    busy.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into());
+    busy.condition = None;
+    assert!(evaluate_decision(busy, &prepare(&[0], 20, 3)).is_ok());
+    let mut other = inbox(&[0], 1);
+    other.condition = Some(proto::PeerCondition::PEER_CONDITION_AUTHENTICATION.into());
+    assert!(!other.awaiting_human());
+}
+
+#[test]
+fn ready_heartbeat_clears_human_wait_so_preparation_can_proceed() {
+    let mut waiting = inbox(&[0], 1);
+    waiting.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_BLOCKED.into());
+    waiting.condition = Some(proto::PeerCondition::PEER_CONDITION_APPROVAL.into());
+    assert_eq!(
+        error(waiting.clone(), &prepare(&[0], 20, 3)),
+        MessageError::DeferPresentation
+    );
+    let ready = run(
+        waiting,
+        &Heartbeat::new(
+            identity("recipient").owner().clone(),
+            reference("recipient", 1),
+            PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap(),
+            time(3),
+        ),
+    );
+    assert!(ready.condition.is_none());
+    assert!(evaluate_decision(ready, &prepare(&[0], 20, 4)).is_ok());
+}
+
+#[test]
+fn human_wait_defers_even_when_an_unacknowledged_batch_already_exists() {
+    let mut prepared = run(inbox(&[0, 1], 1), &prepare(&[0], 20, 3));
+    prepared.condition = Some(proto::PeerCondition::PEER_CONDITION_INPUT.into());
+    assert_eq!(error(prepared, &prepare(&[1], 20, 4)), MessageError::DeferPresentation);
+}
+
+#[test]
+fn stale_attachment_fails_the_lease_guard_before_human_wait_deferral() {
+    let mut waiting = inbox(&[0], 1);
+    waiting.condition = Some(proto::PeerCondition::PEER_CONDITION_APPROVAL.into());
+    let stale = PrepareBatch::new(
+        identity("recipient").owner().clone(),
+        reference("recipient", 2),
+        BatchId::new("batch").unwrap(),
+        TrustedBatchPlan::from_renderer(vec![MessageId::new("message_0").unwrap()], 20).unwrap(),
+        time(3),
+    );
+    assert_eq!(error(waiting, &stale), MessageError::Guard(HeartbeatError::Fenced));
+}
+
+#[test]
 fn preparation_time_remains_inside_the_validated_attachment_lease() {
     for (at, expected) in [
         (

@@ -198,6 +198,15 @@ impl Host {
             .ok_or(Error::InvalidHistory)?;
         let id = request.message_id().as_str();
         let directory = self.direct_directory(&member.binding).await?;
+        // The reservation scan can outlive a heartbeat. Confirm the current
+        // head and its wait condition against the same directory as the sender.
+        let current = directory
+            .target(member.id().as_str())
+            .filter(|m| m.binding == member.binding)
+            .ok_or(Error::Denied)?;
+        if next_request(current).map(|request| request.message_id().as_str()) != Some(id) {
+            return Ok(None);
+        }
         if !directory
             .target(sender_id)
             .is_some_and(|sender| sender.binding.collaboration == member.binding.collaboration)
@@ -215,6 +224,9 @@ impl Host {
 
 fn next_request(member: &Member) -> Option<&trogon_peer::IntakenMessage> {
     let history = &member.history;
+    if history.state().awaiting_human() {
+        return None;
+    }
     let now = chrono::Utc::now();
     let head = if let Some(batch) = history
         .state()
