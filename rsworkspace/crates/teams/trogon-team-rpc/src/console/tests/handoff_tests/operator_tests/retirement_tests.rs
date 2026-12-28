@@ -273,9 +273,10 @@ async fn exercise_retirement(offer_before_confirmation: bool) -> Result<()> {
 
     let mut late_reply = assignment(&restarted, &lead, "late-reply");
     late_reply.reply_to_message_id = Some(handoff_id.clone());
-    assert!(super::super::denied(
-        remy.send(&late_reply).await.expect_err("retired request")
-    ));
+    let Err(refused) = remy.send(&late_reply).await else {
+        anyhow::bail!("a retired request accepted a late reply");
+    };
+    assert!(super::super::denied(refused));
     assert_eq!((sender.reserved_turns, sender.turn_limit), (Some(3), Some(3)));
     assert!(sender.managed_reply_id.is_none());
 

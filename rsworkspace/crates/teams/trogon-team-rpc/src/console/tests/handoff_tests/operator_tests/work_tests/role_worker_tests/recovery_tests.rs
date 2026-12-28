@@ -119,7 +119,7 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
             .peer_process("remy")?
             .ok_or_else(|| anyhow::anyhow!("missing packaged team-peer"))?;
         process.args(role_args());
-        agent::interrupt_worker(broker.service().await?, &mut process, &request_id).await?;
+        let sandbox = agent::interrupt_worker(broker.service().await?, &mut process, &request_id).await?;
 
         progress(&broker, &request_id, "claimed", 1).await?;
         let held_body = send(
@@ -175,7 +175,15 @@ async fn packaged_worker_reclaims_standing_assignment_after_crash_over_tls() -> 
         );
         setup.grant("review-agent").await?;
         let (ready, claimed) = tokio::sync::oneshot::channel();
-        let reviewed = agent::review_prompt(broker.service().await?, Some(request_id.clone()), Some(ready)).await?;
+        let reviewed = agent::review_prompt(
+            broker.service().await?,
+            Some(agent::EffectRetry {
+                message_id: request_id.clone(),
+                sandbox,
+            }),
+            Some(ready),
+        )
+        .await?;
         let check_fence = async {
             let resume = claimed.await?;
             let remy_work = broker.work("remy").await?;
