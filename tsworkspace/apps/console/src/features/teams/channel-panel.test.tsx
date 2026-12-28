@@ -83,9 +83,7 @@ afterEach(() => {
 it('reads the selected channel through the injected client seam', async () => {
   const client = mockClient();
   await openChannel(client);
-  expect(client.readChannel).toHaveBeenCalledWith(
-    expect.objectContaining({ project: projectId, teamId, channelId }),
-  );
+  expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ project: projectId, teamId, channelId }));
   const list = screen.getByRole('list', { name: 'Channel posts' });
   expect(within(list).getByText('Ship the patch')).toBeVisible();
   expect(within(list).getByText(/agent:quinn/)).toBeVisible();
@@ -234,13 +232,7 @@ it('does not leak posts across team selection changes', async () => {
   const queries = new QueryClient();
   const view = render(
     <QueryClientProvider client={queries}>
-      <TeamChannelPanel
-        project={projectId}
-        teamId="team-a"
-        tag="current"
-        onUnauthenticated={vi.fn()}
-        client={client}
-      />
+      <TeamChannelPanel project={projectId} teamId="team-a" tag="current" onUnauthenticated={vi.fn()} client={client} />
     </QueryClientProvider>,
   );
   fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
@@ -248,13 +240,7 @@ it('does not leak posts across team selection changes', async () => {
   expect(await screen.findByText('Loading channel…')).toBeVisible();
   view.rerender(
     <QueryClientProvider client={queries}>
-      <TeamChannelPanel
-        project={projectId}
-        teamId="team-b"
-        tag="current"
-        onUnauthenticated={vi.fn()}
-        client={client}
-      />
+      <TeamChannelPanel project={projectId} teamId="team-b" tag="current" onUnauthenticated={vi.fn()} client={client} />
     </QueryClientProvider>,
   );
   fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
@@ -287,3 +273,25 @@ it('clears channel content when a membership command is denied', async () => {
   expect(screen.queryByText(/rev /)).toBeNull();
 });
 
+it('reuses the original revision after a lost response and a refresh', async () => {
+  const client = mockClient({
+    postToChannel: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('offline', Code.Unavailable))
+      .mockResolvedValueOnce({ revision: 6n, messageId: 'm' }),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ revision: 5n }))
+      .mockResolvedValue(snapshot({ revision: 7n })),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Approved' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await screen.findByRole('alert');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  await screen.findByText('rev 7');
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(client.postToChannel).mock.calls;
+  expect(calls[1][0]).toEqual(calls[0][0]);
+});

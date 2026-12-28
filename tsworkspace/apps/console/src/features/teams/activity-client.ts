@@ -1,8 +1,7 @@
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
-import { createConnectTransport } from '@connectrpc/connect-web';
 import { teamCollaboration } from '@trogonai/proto';
 
-import { sessionFetch } from '@/lib/console-session';
+import { teamTransport } from './team-transport';
 
 export type HandoffEntry = {
   handoffId: string;
@@ -44,28 +43,13 @@ function entry(value: teamCollaboration.HandoffActivity): HandoffEntry {
 }
 
 export function activityClient(tag: string) {
-  const client = createClient(
-    teamCollaboration.TeamCollaborationService,
-    createConnectTransport({
-      baseUrl: window.location.origin,
-      useBinaryFormat: true,
-      defaultTimeoutMs: 15_000,
-      fetch: async (url, init) => {
-        const reply = await sessionFetch(url, init);
-        if (reply.status === 401 || (reply.status === 409 && reply.headers.get('TrogonAI-Session') === 'mismatch'))
-          throw new ConnectError('Sign in again.', Code.Unauthenticated);
-        return reply;
-      },
-    }),
-  );
+  const client = createClient(teamCollaboration.TeamCollaborationService, teamTransport(tag));
 
   return {
     async getActivity(project: string, teamId: string, signal: AbortSignal): Promise<HandoffActivity> {
-      const trace = crypto.randomUUID().replaceAll('-', '');
-      const span = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
       const response = await client.getActivity(
         { projectId: { value: project }, teamId: { value: teamId } },
-        { signal, headers: { 'TrogonAI-Session': tag, traceparent: `00-${trace}-${span}-01` } },
+        { signal },
       );
       const entries = response.entries.map(entry);
       if (new Set(entries.map((item) => item.handoffId)).size !== entries.length)
@@ -83,8 +67,6 @@ export function activityClient(tag: string) {
       requestId: string;
       signal?: AbortSignal;
     }): Promise<HandoffEntry> {
-      const trace = crypto.randomUUID().replaceAll('-', '');
-      const span = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
       const { entry: updated } = await client.controlHandoff(
         {
           projectId: { value: input.project },
@@ -97,7 +79,6 @@ export function activityClient(tag: string) {
         },
         {
           signal: input.signal,
-          headers: { 'TrogonAI-Session': tag, traceparent: `00-${trace}-${span}-01` },
         },
       );
       const verified = updated && entry(updated);

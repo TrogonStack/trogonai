@@ -31,7 +31,6 @@ function failure(code: Code) {
     case Code.InvalidArgument:
       return 'Check the channel ID and message text.';
     case Code.FailedPrecondition:
-      return 'This channel changed. Refresh and try again.';
     case Code.Aborted:
       return 'This channel changed. Refresh and try again.';
     case Code.AlreadyExists:
@@ -51,11 +50,11 @@ function lastDisplayedRevision(snapshot: ChannelSnapshot) {
   return latest;
 }
 
-function useResolvedClient(tag: string, client: ChannelClient | undefined) {
-  return useMemo(() => client ?? channelClient(tag), [client, tag]);
+export function TeamChannelPanel(props: Parameters<typeof ChannelView>[0]) {
+  return <ChannelView key={JSON.stringify([props.tag, props.project, props.teamId])} {...props} />;
 }
 
-export function TeamChannelPanel({
+function ChannelView({
   project,
   teamId,
   tag,
@@ -66,51 +65,34 @@ export function TeamChannelPanel({
   teamId: string;
   tag: string;
   onUnauthenticated: () => void;
-  /** Test and parent seam; defaults to {@link channelClient}(tag). */
   client?: ChannelClient;
 }) {
   const queries = useQueryClient();
-  const transport = useResolvedClient(tag, client);
-  const scope = `${tag}\0${project}\0${teamId}`;
-  const [boundScope, setBoundScope] = useState(scope);
+  const transport = useMemo(() => client ?? channelClient(tag), [client, tag]);
   const [draftId, setDraftId] = useState('');
   const [channelId, setChannelId] = useState('');
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
   const [reviewing, setReviewing] = useState(false);
   const [compose, setCompose] = useState('');
-  const [requestId, setRequestId] = useState<string>();
-  if (boundScope !== scope) {
-    setBoundScope(scope);
-    setDraftId('');
-    setChannelId('');
-    setExpired(false);
-    setDenied(false);
-    setReviewing(false);
-    setCompose('');
-    setRequestId(undefined);
-  }
-  const key = channelKey(tag, project, teamId, channelId);
+  const [pending, setPending] = useState<{ requestId: string; expectedRevision: bigint }>();
+  const key = useMemo(() => channelKey(tag, project, teamId, channelId), [tag, project, teamId, channelId]);
   const active = !!channelId && !expired && !denied;
-
-  useEffect(() => {
-    queries.removeQueries({ queryKey: ['team-channel', tag] });
-  }, [scope, tag, queries]);
 
   const query = useQuery({
     queryKey: key,
     queryFn: ({ signal }) => transport.readChannel({ project, teamId, channelId, signal }),
     enabled: active,
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.error ? false : 5000),
+    refetchIntervalInBackground: false,
     gcTime: 0,
     networkMode: 'always',
   });
 
   const queryFailure = query.error ?? query.failureReason;
-  const error = denied
-    ? Code.PermissionDenied
-    : queryFailure && ConnectError.from(queryFailure).code;
+  const error = denied ? Code.PermissionDenied : queryFailure && ConnectError.from(queryFailure).code;
 
   useEffect(() => {
     if (error === Code.Unauthenticated) {
@@ -119,14 +101,6 @@ export function TeamChannelPanel({
       onUnauthenticated();
     }
   }, [error, onUnauthenticated, queries, key]);
-
-  useEffect(() => {
-    if (!active) return;
-    const stop = () => {
-      void queries.cancelQueries({ queryKey: key });
-    };
-    return stop;
-  }, [active, key, queries]);
 
   const onAuthFailure = (code: Code) => {
     if (code === Code.Unauthenticated) {
@@ -145,6 +119,12 @@ export function TeamChannelPanel({
 
   const refresh = () => {
     if (!channelId) return;
+    create.reset();
+    join.reset();
+    leave.reset();
+    archive.reset();
+    post.reset();
+    markRead.reset();
     setReviewing(true);
     setDenied(false);
     void query
@@ -157,12 +137,13 @@ export function TeamChannelPanel({
   };
 
   const create = useMutation({
-    mutationFn: (nextChannelId: string) =>
-      transport.createChannel({ project, teamId, channelId: nextChannelId }),
+    mutationFn: (nextChannelId: string) => transport.createChannel({ project, teamId, channelId: nextChannelId }),
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: async (_result, nextChannelId) => {
+      setCompose('');
+      setPending(undefined);
       setChannelId(nextChannelId);
       setDraftId(nextChannelId);
       setDenied(false);
@@ -171,8 +152,7 @@ export function TeamChannelPanel({
   });
 
   const join = useMutation({
-    mutationFn: (expectedRevision: bigint) =>
-      transport.joinChannel({ project, teamId, channelId, expectedRevision }),
+    mutationFn: (expectedRevision: bigint) => transport.joinChannel({ project, teamId, channelId, expectedRevision }),
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
     },
@@ -182,13 +162,15 @@ export function TeamChannelPanel({
   });
 
   const leave = useMutation({
-    mutationFn: (expectedRevision: bigint) =>
-      transport.leaveChannel({ project, teamId, channelId, expectedRevision }),
+    mutationFn: (expectedRevision: bigint) => transport.leaveChannel({ project, teamId, channelId, expectedRevision }),
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
-      void queries.invalidateQueries({ queryKey: key });
+      setCompose('');
+      setPending(undefined);
+      queries.removeQueries({ queryKey: key });
+      void query.refetch();
     },
   });
 
@@ -222,11 +204,12 @@ export function TeamChannelPanel({
         text,
       }),
     onError: (err) => {
+      if (ConnectError.from(err).code === Code.Aborted) setPending(undefined);
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
       setCompose('');
-      setRequestId(undefined);
+      setPending(undefined);
       void queries.invalidateQueries({ queryKey: key });
     },
   });
@@ -244,8 +227,8 @@ export function TeamChannelPanel({
 
   if (expired || error === Code.Unauthenticated) return null;
 
-  const snapshot = error || reviewing || !channelId ? undefined : query.data;
-  const loading = active && ((!denied && query.isPending) || reviewing);
+  const snapshot = error || reviewing || !channelId || leave.isPending ? undefined : query.data;
+  const loading = active && (query.isPending || reviewing || leave.isPending);
   const composeBytes = textByteLength(compose);
   const composeValid = compose.trim().length > 0 && composeBytes <= MAX_CHANNEL_TEXT_BYTES;
   const displayed = snapshot ? lastDisplayedRevision(snapshot) : undefined;
@@ -262,13 +245,7 @@ export function TeamChannelPanel({
     reviewing;
 
   const commandError =
-    create.error ||
-    join.error ||
-    leave.error ||
-    archive.error ||
-    post.error ||
-    markRead.error ||
-    queryFailure;
+    create.error || join.error || leave.error || archive.error || post.error || markRead.error || queryFailure;
   const commandCode = denied
     ? Code.PermissionDenied
     : commandError && !reviewing
@@ -304,10 +281,11 @@ export function TeamChannelPanel({
             post.reset();
             markRead.reset();
             setCompose('');
-            setRequestId(undefined);
+            setPending(undefined);
             setDenied(false);
             setExpired(false);
-            setChannelId(next);
+            if (channelId === next) refresh();
+            else setChannelId(next);
           }}
         >
           <label className="grid min-w-[12rem] flex-1 gap-2 text-sm">
@@ -317,7 +295,7 @@ export function TeamChannelPanel({
               onChange={(event) => setDraftId(event.target.value)}
               autoComplete="off"
               spellCheck={false}
-              disabled={busy && !!channelId}
+              disabled={busy}
             />
           </label>
           <Button type="submit" disabled={!draftId.trim() || busy}>
@@ -326,7 +304,7 @@ export function TeamChannelPanel({
           <Button
             type="button"
             variant="outline"
-            disabled={!draftId.trim() || create.isPending || expired}
+            disabled={!draftId.trim() || busy}
             onClick={() => {
               const next = draftId.trim();
               if (!next) return;
@@ -339,7 +317,11 @@ export function TeamChannelPanel({
         </form>
 
         <div aria-live="polite">
-          {!channelId ? (
+          {!channelId && commandCode ? (
+            <p role="alert" className="text-danger-ink">
+              {failure(commandCode)}
+            </p>
+          ) : !channelId ? (
             <p className="text-muted-foreground text-sm">Choose a channel ID to read membership and posts.</p>
           ) : loading ? (
             <p role="status">Loading channel…</p>
@@ -379,7 +361,7 @@ export function TeamChannelPanel({
                     Join
                   </Button>
                 )}
-                {!snapshot.archived && snapshot.joined && (
+                {snapshot.joined && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -464,7 +446,7 @@ export function TeamChannelPanel({
                       onChange={(event) => {
                         post.reset();
                         setCompose(event.target.value);
-                        setRequestId(undefined);
+                        setPending(undefined);
                       }}
                       disabled={post.isPending}
                       rows={3}
@@ -477,13 +459,12 @@ export function TeamChannelPanel({
                     <Button
                       disabled={!composeValid || busy}
                       onClick={() => {
-                        const stable = requestId ?? crypto.randomUUID();
-                        setRequestId(stable);
-                        post.mutate({
+                        const stable = pending ?? {
+                          requestId: crypto.randomUUID(),
                           expectedRevision: snapshot.revision,
-                          requestId: stable,
-                          text: compose,
-                        });
+                        };
+                        setPending(stable);
+                        post.mutate({ ...stable, text: compose });
                       }}
                     >
                       {post.isPending ? 'Sending…' : 'Send'}
