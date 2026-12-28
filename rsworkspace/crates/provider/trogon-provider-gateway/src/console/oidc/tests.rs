@@ -13,7 +13,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{StatusCode, header};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
-use trogon_oidc::{ClaimPolicy, RequiredClaim, WellKnownClaim};
+use trogon_oidc::{ClaimMatcher, ClaimPolicy, WellKnownClaim};
 use trogon_provider_gateway::console_identity::{
     ConsoleIdentity, OidcError, direct_oidc_config, direct_oidc_config_with_policy,
 };
@@ -190,7 +190,7 @@ async fn public_client_exchanges_the_code_for_a_verified_tenant_scoped_person_an
 async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
     let service = Issuer::new().await;
     let tenant = tenant();
-    let console_member = RequiredClaim::new(WellKnownClaim::Groups, "console-member");
+    let console_member = ClaimMatcher::new(WellKnownClaim::Groups, "console-member");
     let claim_policy = ClaimPolicy::require(console_member).require_verified_email();
     let config = direct_oidc_config_with_policy(&service.issuer, CLIENT, CONSOLE, &claim_policy).unwrap();
     let (console, _) = tokio::join!(
@@ -241,7 +241,7 @@ async fn oidc_sign_in_enforces_only_the_configured_id_token_requirements() {
 async fn sign_in_can_require_a_standard_authentication_method_without_email() {
     let service = Issuer::new().await;
     let tenant = tenant();
-    let otp = RequiredClaim::new(WellKnownClaim::Amr, "otp");
+    let otp = ClaimMatcher::new(WellKnownClaim::Amr, "otp");
     let claim_policy = ClaimPolicy::require(otp);
     let config = direct_oidc_config(&service.issuer, CLIENT, CONSOLE).unwrap();
     let (console, _) = tokio::join!(

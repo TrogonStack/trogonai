@@ -2,7 +2,7 @@ use super::Cli;
 use clap::Parser;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
-use trogon_oidc::{ClaimPolicy, ClaimType, RequiredClaim, WellKnownClaim};
+use trogon_oidc::{ClaimMatcher, ClaimPolicy, ClaimType, WellKnownClaim};
 
 #[test]
 fn serves_without_a_subcommand_or_implicit_overrides() {
@@ -157,7 +157,7 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     };
     let (scoped, claim_policy) = config(direct, &["--require-claim", "groups=console-users"]).unwrap();
     assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid"]);
-    let console_users = RequiredClaim::new(WellKnownClaim::Groups, "console-users");
+    let console_users = ClaimMatcher::new(WellKnownClaim::Groups, "console-users");
     assert_eq!(claim_policy, ClaimPolicy::require(console_users));
 
     let (scoped, claim_policy) = config(direct, &["--require-verified-email"]).unwrap();
@@ -173,7 +173,7 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
     )
     .unwrap();
     assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
-    let team_groups = RequiredClaim::new(ClaimType::try_new("team groups").unwrap(), "Console role=member");
+    let team_groups = ClaimMatcher::new(ClaimType::try_new("team groups").unwrap(), "Console role=member");
     assert_eq!(claim_policy, ClaimPolicy::require(team_groups).require_verified_email());
     let config = |flags| {
         config(flags, &[]).map(|(auth, claim_policy)| {
