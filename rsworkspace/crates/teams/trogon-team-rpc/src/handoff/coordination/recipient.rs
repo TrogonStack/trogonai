@@ -77,7 +77,7 @@ impl Selection<'_> {
                 .resolve(&self.binding.team, &self.binding.agent, now_ms()?)
                 .await?
                 != self.grant
-            || !available(current, directory, target)?
+            || !available(current, target)?
         {
             return Err(Error::Denied);
         }
@@ -104,7 +104,7 @@ impl Host {
             .collect();
         candidates.sort_unstable_by_key(|candidate| candidate.id().as_str());
         for member in candidates {
-            if !available(member, directory, target)? {
+            if !available(member, target)? {
                 continue;
             }
             let grant = match owner
@@ -146,7 +146,7 @@ impl Host {
     }
 }
 
-fn available(member: &Member, directory: &Directory, target: &PrivateRoleTarget) -> Result<bool, Error> {
+fn available(member: &Member, target: &PrivateRoleTarget) -> Result<bool, Error> {
     let now = chrono::Utc::now();
     let state = member.history.state();
     let willingness = Willingness {
@@ -162,7 +162,7 @@ fn available(member: &Member, directory: &Directory, target: &PrivateRoleTarget)
             .history
             .inbox()
             .any(|record| !record.entry().disposition.is_set() && now < record.expires_at()),
-        unsettled_delivery: unsettled_delivery_targets(directory, member.id().as_str())?,
+        unsettled_delivery: member.pending_delivery,
     };
     Ok(!congestion.blocks())
 }
@@ -185,25 +185,6 @@ fn live_ready_private_worker(state: &PeerState, now: chrono::DateTime<chrono::Ut
     }
     Ok(state.delivery_capability.and_then(|value| value.as_known())
         == Some(DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER))
-}
-
-fn unsettled_delivery_targets(directory: &Directory, recipient: &str) -> Result<bool, Error> {
-    for sender in &directory.0 {
-        for entry in &sender.history.state().outbox {
-            if entry.settlement.is_set() {
-                continue;
-            }
-            let target = entry
-                .message
-                .recipient_peer_id
-                .as_deref()
-                .ok_or(Error::InvalidHistory)?;
-            if target == recipient {
-                return Ok(true);
-            }
-        }
-    }
-    Ok(false)
 }
 
 #[cfg(test)]

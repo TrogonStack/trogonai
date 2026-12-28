@@ -3,6 +3,11 @@ use super::claimed_fixture::PRIVATE;
 use super::*;
 use trogonai_proto::peers::v1alpha1 as peer;
 
+fn no_worker(error: trogon_peer_nats::PeerRpcClientError) -> bool {
+    matches!(error, trogon_peer_nats::PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
+        if fault.code().code() == trogonai_proto::google::rpc::Code::NOT_FOUND)
+}
+
 fn without_private(body: &[u8]) {
     assert!(!String::from_utf8_lossy(body).contains(PRIVATE));
 }
@@ -69,24 +74,24 @@ async fn private_role_targeting_retries_and_isolates_inboxes_over_tls() -> Resul
     setup.set_grant("sage", &["author"], 3, 300_000).await?;
 
     let first = role_send(&lead, "role-target-1");
-    assert!(quinn.send(&first).await.is_err_and(denied));
+    assert!(quinn.send(&first).await.is_err_and(no_worker));
 
     remy.heartbeat(&ready_role(&reviewer, "author", 3)).await?;
-    assert!(quinn.send(&first).await.is_err_and(denied));
+    assert!(quinn.send(&first).await.is_err_and(no_worker));
 
     remy.heartbeat(&ready_role(&reviewer, "reviewer", 2)).await?;
-    assert!(quinn.send(&first).await.is_err_and(denied));
+    assert!(quinn.send(&first).await.is_err_and(no_worker));
 
     // Remy's low budget stays advertised and is ignored once Sage qualifies.
     sage.heartbeat(&ready_role(&helper, "reviewer", 3)).await?;
-    assert!(quinn.send(&first).await.is_err_and(denied));
+    assert!(quinn.send(&first).await.is_err_and(no_worker));
     setup.grant("sage").await?;
     let accepted = quinn.send(&first).await?;
     assert_eq!(quinn.send(&first).await?, accepted);
     assert_eq!(accepted.message.recipient_peer_id, helper.peer_id);
 
     // The first sender append is enough to exclude this worker before intake.
-    assert!(quinn.send(&role_send(&lead, "pending")).await.is_err_and(denied));
+    assert!(quinn.send(&role_send(&lead, "pending")).await.is_err_and(no_worker));
     let sage_id = helper
         .peer_id
         .clone()
@@ -214,6 +219,73 @@ async fn private_role_targeting_retries_and_isolates_inboxes_over_tls() -> Resul
             && entry.sender_agent_id.as_deref() == Some("quinn")
             && entry.recipient_agent_id.as_deref() == Some("remy")
     }));
+
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn supervised_reports_cannot_race_an_unsettled_private_role_worker_over_tls() -> Result<()> {
+    let broker = Broker::with_sage().await?;
+    let service = broker.service().await?;
+    let setup = Setup::with_sage(jetstream::new(service.clone())).await?;
+    let host = setup.work_host().await?;
+    let peers = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    enable_supervisor(&operator, &setup, &host).await?;
+
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let sage = broker.rpc("sage").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let helper = sage.enroll(&enrollment("sage", "one")).await?;
+    setup.grant("quinn").await?;
+    quinn.heartbeat(&ready_role(&lead, "reviewer", 3)).await?;
+
+    assert!(
+        remy.send(&assignment(&reviewer, &helper, "lateral-remy-sage"))
+            .await
+            .is_err_and(denied)
+    );
+    assert!(
+        sage.send(&assignment(&helper, &reviewer, "lateral-sage-remy"))
+            .await
+            .is_err_and(denied)
+    );
+
+    let first = role_send(&reviewer, "supervised-role-1");
+    let accepted = remy.send(&first).await?;
+    assert_eq!(remy.send(&first).await?, accepted);
+    assert_eq!(accepted.message.recipient_peer_id, lead.peer_id);
+
+    // Remy's unsettled outbox must exclude Quinn before intake, even when Sage's
+    // route-filtered Directory cannot see Remy.
+    let second = role_send(&helper, "supervised-role-2");
+    assert!(sage.send(&second).await.is_err_and(no_worker));
+
+    let remy_id = trogon_peer::PeerId::parse(
+        reviewer
+            .peer_id
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing remy peer"))?,
+    )?;
+    let sage_id = trogon_peer::PeerId::parse(
+        helper
+            .peer_id
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing sage peer"))?,
+    )?;
+    let store = setup.peer_store().await?;
+    let remy_history = store.history(&remy_id).await?;
+    let sage_history = store.history(&sage_id).await?;
+    drop(store);
+    assert_eq!(remy_history.state().outbox.len(), 1);
+    assert!(!remy_history.state().outbox[0].settlement.is_set());
+    assert!(sage_history.state().outbox.is_empty());
+
+    assert_eq!(remy.send(&first).await?, accepted);
 
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())

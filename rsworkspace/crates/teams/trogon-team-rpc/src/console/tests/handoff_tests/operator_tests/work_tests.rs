@@ -17,6 +17,7 @@ mod revocation_tests;
 mod role_admin_tests;
 mod role_readiness_tests;
 mod role_send_tests;
+mod role_wait_tests;
 mod role_worker_tests;
 
 use super::super::denied;

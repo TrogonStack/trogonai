@@ -9,6 +9,7 @@ fn direct_send(to: impl Into<String>, key: impl Into<String>) -> Operation {
         budget: None,
         require_capability: Vec::new(),
         key: key.into(),
+        wait_for_worker_seconds: None,
     }
 }
 
@@ -19,6 +20,7 @@ fn role_send(role: impl Into<String>, budget: u64, capabilities: &[&str], key: i
         budget: NonZeroU64::new(budget),
         require_capability: capabilities.iter().map(|value| (*value).to_owned()).collect(),
         key: key.into(),
+        wait_for_worker_seconds: None,
     }
 }
 
@@ -72,6 +74,7 @@ fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
                 budget: NonZeroU64::new(3),
                 require_capability: Vec::new(),
                 key: "checkout-1".into(),
+                wait_for_worker_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -85,6 +88,7 @@ fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
                 budget: None,
                 require_capability: vec!["code".into()],
                 key: "checkout-1".into(),
+                wait_for_worker_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -98,6 +102,7 @@ fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
                 budget: None,
                 require_capability: Vec::new(),
                 key: "checkout-1".into(),
+                wait_for_worker_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -137,6 +142,7 @@ fn private_role_capabilities_must_be_opaque_unique_and_bounded() -> Result<()> {
                 budget: NonZeroU64::new(3),
                 require_capability: too_many,
                 key: "role-1".into(),
+                wait_for_worker_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -203,6 +209,92 @@ fn send_requires_exclusive_direct_or_role_address() {
     assert!(parse(&["--to", &"a".repeat(64), "--budget", "3", "--key", "x"]).is_err());
     assert!(parse(&["--role", "reviewer", "--budget", "0", "--key", "role-1"]).is_err());
     assert!(parse(&["--to", &"a".repeat(64), "--require-capability", "code", "--key", "x",]).is_err());
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--wait-for-worker-seconds",
+            "15",
+        ])
+        .is_ok()
+    );
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--wait-for-worker-seconds",
+            "0",
+        ])
+        .is_err()
+    );
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--wait-for-worker-seconds",
+            "301",
+        ])
+        .is_err()
+    );
+    assert!(
+        parse(&[
+            "--to",
+            &"a".repeat(64),
+            "--key",
+            "checkout-1",
+            "--wait-for-worker-seconds",
+            "15",
+        ])
+        .is_err()
+    );
+}
+
+#[test]
+fn only_explicit_no_eligible_worker_is_retryable() {
+    // google.rpc.Code wire values: keep the matcher pinned to NOT_FOUND + exact text.
+    assert!(is_no_eligible_worker(5, NO_ELIGIBLE_WORKER));
+    assert!(!is_no_eligible_worker(5, "team not found"));
+    assert!(!is_no_eligible_worker(7, NO_ELIGIBLE_WORKER));
+    assert!(!is_no_eligible_worker(7, "managed peer operation denied"));
+    assert!(!is_no_eligible_worker(16, "managed peer operation denied"));
+    assert!(!is_no_eligible_worker(10, "assignment key conflict"));
+    assert!(!is_no_eligible_worker(13, NO_ELIGIBLE_WORKER));
+    assert!(!is_no_eligible_worker(4, NO_ELIGIBLE_WORKER));
+}
+
+#[test]
+fn wait_for_worker_keeps_the_same_role_request_bytes() -> Result<()> {
+    let waiting = Operation::Send {
+        to: None,
+        role: Some("reviewer".into()),
+        budget: NonZeroU64::new(3),
+        require_capability: vec!["verify".into()],
+        key: "role-wait-1".into(),
+        wait_for_worker_seconds: Some(15),
+    };
+    let with_wait = read_assignment(&waiting, "review\n".as_bytes())?.ok_or_else(|| anyhow!("assignment"))?;
+    let without = read_assignment(
+        &role_send("reviewer", 3, &["verify"], "role-wait-1"),
+        "review\n".as_bytes(),
+    )?
+    .ok_or_else(|| anyhow!("assignment"))?;
+    assert_eq!(with_wait, without);
+    assert!(with_wait.recipient_peer_id.is_none());
+    assert_eq!(with_wait.idempotency_key.as_deref(), Some("role-wait-1"));
+    assert_eq!(with_wait.text.as_deref(), Some("review\n"));
+    Ok(())
 }
 
 #[test]
