@@ -4,6 +4,10 @@ import { headerValues, type ConsoleRequest, type ConsoleResponse } from './conso
 import { RelayStartupError } from './provider-relay.ts';
 
 export const getTeamPath = '/trogonai.teams.v1alpha1.TeamService/GetTeam';
+export const teamCollaborationService = 'trogonai.teams.v1alpha1.TeamCollaborationService';
+export const teamCollaborationPaths: ReadonlySet<string> = new Set(
+  ['GetActivity', 'ControlHandoff'].map((method) => '/' + teamCollaborationService + '/' + method),
+);
 export const workflowService = 'trogonai.workflow_management.v1alpha1.WorkflowManagementService';
 export const workflowPaths: ReadonlySet<string> = new Set(
   ['ListWorkflows', 'SaveWorkflow', 'DeleteWorkflow', 'StartRun', 'ListRuns', 'GetRun', 'ControlRun'].map(
@@ -20,7 +24,7 @@ export function upstreamPort(module: 'TEAMS' | 'WORKFLOWS', value?: string) {
 }
 
 export function rpcPort(target: string, workflows?: number, teams?: number) {
-  if (target === getTeamPath) return teams;
+  if (target === getTeamPath || teamCollaborationPaths.has(target)) return teams;
   if (workflowPaths.has(target)) return workflows;
 }
 

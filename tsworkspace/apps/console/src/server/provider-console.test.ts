@@ -10,7 +10,14 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
-import { getTeamPath, workflowPaths, upstreamPort, workflowService } from './hosted-rpc';
+import {
+  getTeamPath,
+  teamCollaborationPaths,
+  teamCollaborationService,
+  workflowPaths,
+  upstreamPort,
+  workflowService,
+} from './hosted-rpc';
 import { matchesProviderPage, providerConsole } from './provider-console';
 
 const origin = 'https://localhost:8443';
@@ -1185,8 +1192,18 @@ it('checks the proxy session, strips ambient credentials and forwards only exact
 it.each([
   { feature: 'workflows', path: workflowRpc, option: 'workflowUpstream' },
   { feature: 'teams', path: getTeamPath, option: 'teamUpstream' },
+  {
+    feature: 'teams',
+    path: '/' + teamCollaborationService + '/GetActivity',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamCollaborationService + '/ControlHandoff',
+    option: 'teamUpstream',
+  },
 ] as const)(
-  'uses only the session credential for $feature and rejects a stale tab',
+  'uses only the session credential for $feature $path and rejects a stale tab',
   async ({ feature, path, option }) => {
     const received = vi.fn();
     const upstream =
@@ -1216,10 +1233,13 @@ it.each([
   },
 );
 
-it('exposes only the read-only Team method and only with both opt-ins', async () => {
+it('exposes GetTeam and TeamCollaboration methods only with both teams opt-ins', async () => {
   const service = teams.TeamService;
   expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
   expect(service.method.getTeam.methodKind).toBe('unary');
+  expect(teamCollaborationPaths).toEqual(
+    new Set(['GetActivity', 'ControlHandoff'].map((method) => '/' + teamCollaborationService + '/' + method)),
+  );
   expect(() => upstreamPort('TEAMS', 'https://other.example:443')).toThrow(/TEAMS/);
   const relayPort = await listen((_, res) => res.writeHead(500).end());
   for (const config of [
@@ -1230,10 +1250,11 @@ it('exposes only the read-only Team method and only with both opt-ins', async ()
     expect((await call('GET', '/teams')).status).toBe(404);
     expect((await call('GET', '/assets/team-roster.js')).status).toBe(404);
     expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(404);
+    for (const path of teamCollaborationPaths) expect((await call('POST', path, workflowHeaders)).status).toBe(404);
   }
 });
 
-it('binds GetTeam to the verified session, drops caller metadata and keeps writes off the Console', async () => {
+it('binds Team RPCs to the verified session, drops caller metadata and keeps membership writes off the Console', async () => {
   const seen = vi.fn();
   const upstream = await listen((req, res) => {
     seen(req.url, req.headers);
@@ -1275,17 +1296,23 @@ it('binds GetTeam to the verified session, drops caller metadata and keeps write
     getTeamPath + '?x',
     getTeamPath + '/',
     ...['CreateTeam', 'AddMember', 'RemoveMember'].map((name) => getTeamPath.replace('GetTeam', name)),
+    ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
   ])
     expect((await call('POST', target, headers)).status).toBe(404);
-  expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(401);
-  expect((await call('POST', getTeamPath, { ...headers, origin: 'https://other.example' })).status).toBe(403);
-  expect((await call('POST', getTeamPath, { ...headers, 'trogonai-session': 'stale' })).status).toBe(409);
+  for (const path of [getTeamPath, ...teamCollaborationPaths]) {
+    expect((await call('POST', path, workflowHeaders)).status).toBe(401);
+    expect((await call('POST', path, { ...headers, origin: 'https://other.example' })).status).toBe(403);
+    expect((await call('POST', path, { ...headers, 'trogonai-session': 'stale' })).status).toBe(409);
+  }
   expect(seen).not.toHaveBeenCalled();
-  const result = await call('POST', getTeamPath, headers, 'body');
-  expect(result).toMatchObject({ status: 200, text: 'reply' });
-  expect(result.headers['cache-control']).toBe('no-store');
-  expect(result.headers['set-cookie']).toBeUndefined();
-  expect(seen).toHaveBeenCalledExactlyOnceWith(getTeamPath, expect.objectContaining({ origin, authorization }));
-  for (const key of ['cookie', 'x-tenant', 'x-forwarded-user', 'trogonai-session'])
-    expect(seen.mock.calls[0][1][key]).toBeUndefined();
+  for (const path of [getTeamPath, ...teamCollaborationPaths]) {
+    seen.mockClear();
+    const result = await call('POST', path, headers, 'body');
+    expect(result).toMatchObject({ status: 200, text: 'reply' });
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(seen).toHaveBeenCalledExactlyOnceWith(path, expect.objectContaining({ origin, authorization }));
+    for (const key of ['cookie', 'x-tenant', 'x-forwarded-user', 'trogonai-session'])
+      expect(seen.mock.calls[0][1][key]).toBeUndefined();
+  }
 });
