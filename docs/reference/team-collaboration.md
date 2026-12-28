@@ -26,10 +26,11 @@ token instead.
 | Job | `TEAM_WORKFLOW_<hex-tenant>` | `TEAM_WORKFLOW_SNAPSHOTS_<hex-tenant>` | 16,384 events per job | Open plan, step activation, step results, reviews, panel satisfaction and cancel before completion. |
 | Direct routes | `TEAM_ROUTE_<hex-tenant>` | `TEAM_ROUTE_SNAPSHOTS_<hex-tenant>` | 4,096 changes per Team | Mesh versus supervisor routing for private discovery and delivery. Independent of membership revision. |
 | Human handoff control | `HANDOFF_CONTROL_<hex-tenant>` | `HANDOFF_CONTROL_SNAPSHOTS_<hex-tenant>` | 4,096 decisions per handoff | Pause, resume, request review, approve delivery or cancel. Each decision records the administrator, reason and handoff revision. Newest-first pages return 20 decisions. |
+| Session review input | `TEAM_INPUT_<hex-tenant>` with `--session-input` | `TEAM_INPUT_SNAPSHOTS_<hex-tenant>` | 2 events per request | One `RequestSessionInput` plus one terminal Person decision. Snapshots never authorize. Expiry is derived on read. |
 
-Each Team, channel, task, job, Peer and handoff keeps its own subject
-within the tenant stream. Equal IDs in different Project or Team scopes
-resolve to independent histories.
+Each Team, channel, task, job, Peer, handoff and Session-input request
+keeps its own subject within the tenant stream. Equal IDs in different
+Project or Team scopes resolve to independent histories.
 
 ## Encrypted content
 
@@ -49,13 +50,14 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
 | `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Rechecked on claim and renew. |
+| `TEAM_INPUT_GRANTS` | Trusted publisher outside the Team host | Exact Person grant for `review_focus` on one Project, Team and Agent. Exclusive `expires_at` in Unix milliseconds. Rechecked on every signed read or answer. Never substitutes for Project membership or a managed Session. |
 | `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
-Retain delete markers on Session, private offer policy and role keys while corresponding Peer
-or Work history can still exist. A delayed write must not recreate a
-revoked binding.
+Retain delete markers on Session, private offer policy, role and Session-input
+grant keys while corresponding Peer, Work or Session-input history can still
+exist. A delayed write must not recreate a revoked binding.
 
 ## Rebuildable views and transport
 
@@ -67,6 +69,7 @@ connection carries requests and replies without owning business state.
 | Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds). A private role worker waits for an eligible assignment. A general worker can wake for any permitted inbox turn | Lease expiry, detach, host that cannot read Peer history |
 | Advertised private role and budget | `GetActivity` returns `private_role_id` and `private_max_budget` together for a ready Session that advertised them. These are the worker’s preferences. Grants and reservations remain separate. | Lease expiry, detach, reattachment or a heartbeat that omits the pair |
 | Console activity list | Peer delivery state, presence, control decisions and verified automatic Work IDs. Up to 100 handoffs per page | Host restart rebuilds from histories. Each page checks current access. |
+| Signed review choice | Opt-in `TeamInputService` for one prepared direct message. Worker opens with attachment proof. A signed-in administrator chooses from a fixed list | Exclusive 30-second host deadline. Lease loss, route denial, control hold, mixed batch or missing `review_focus` grant |
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel summaries for one Project and Team, ordered by channel ID. Resume after `next_after_channel_id` with `after_channel_id` | Known channel IDs remain readable by direct request |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
@@ -74,7 +77,8 @@ connection carries requests and replies without owning business state.
 
 Presence never authorizes a send, claim or membership change. A Peer
 receipt records inbox delivery. An ACP turn records Session work.
-Neither completes a Work task or Job step.
+Neither completes a Work task or Job step. A signed review choice never
+grants tools, changes tool approval or authorizes delivery.
 
 ## Read older handoffs
 
@@ -140,6 +144,28 @@ stage. Authorization, route checks, expiry and any connector wait still
 apply. Neither administrator receives the message body through review.
 Approval grants no tool permissions and leaves existing Work unchanged.
 
+## Answer a Session review choice
+
+Opt-in `TeamInputService` is independent from `ControlHandoff` and from
+Peer heartbeat wait conditions. Enable it with `--session-input` on the
+Team host. The Console displays **Review choice** only when the host
+reports `session_input_enabled` and the page has a candidate. See
+[Answer a signed review choice](../how-to/serve-team-rosters.md#answer-a-signed-review-choice).
+
+| Actor | Methods | Proof |
+| --- | --- | --- |
+| Authenticated worker | `RequestSessionInput`, `GetSessionInput` | Live Peer attachment for a batch containing only the direct message. Never answers. |
+| Signed Project administrator with a live `TEAM_INPUT_GRANTS` `review_focus` record | `GetSessionInput`, `AnswerSessionInput` | Person principal plus exact Project, Team and Agent grant. No attachment fields. |
+
+Requests carry no free text, Session IDs, grant payloads, actor IDs,
+message content or tool authority. The host question is fixed. Decisions
+are `correctness`, `security`, `performance` or `decline`. Exact retries
+reuse the request ID, expected revision and decision. Before returning
+a focus to the worker, the host rechecks the answering person's Project
+membership and grant. A focus expires even if the person already answered.
+The original decision remains in the event stream. Answering never grants
+tools or delivery.
+
 ## Outage and restore
 
 Replace one Team host against the same JetStream account and vault key.
@@ -153,6 +179,7 @@ boundary.
 | Membership, routes, channels, reader cursors, work offers, claims, fencing tokens, jobs, control decisions | Same revisions from JetStream |
 | Pending private deliveries not yet prepared | Pauses and review requests survive replacement. Active requests can resume delivery |
 | Prepared private batch | Replacement connector can receive the same content. The old attachment cannot acknowledge it |
+| Session review input | Terminal answers and request IDs survive when the input histories remain. Live grants in `TEAM_INPUT_GRANTS` are rechecked. A pending request still needs the same single-message batch and attachment proof |
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |
 | Role and Session bindings | As published in `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Host revalidates membership, placement and lifecycle |
@@ -171,6 +198,10 @@ protect tools with their own idempotency.
 | Membership history | Replay up to 16,384 events. Last accepted edit may reach revision 16,385. Further edits fail, including removals |
 | Work and job history | 16,384 events. Further writes fail, including cancellation |
 | Peer, channel, route and handoff-control history | 4,096 events |
+| Session review input history | 2 events per request. Further writes fail |
+| Session review choice window | Exclusive 30-second host deadline from acceptance. The domain allows up to 300 seconds |
+| Session review choices | Choose `correctness`, `security`, `performance`, or `decline`. No free text. Fixed question "Which review should run next?" |
+| Session review eligibility | One prepared direct message with a reserved turn, live attachment, active control status and direct route. Role, reply and mixed batches are refused |
 | Retained Peer histories per host | 128 |
 | Private sends per Peer | 10 accepted messages per rolling minute. Up to 16 unsettled messages or 32,768 bytes |
 | Pending private inbox per Peer | 64 messages or 131,072 bytes. Prepared batches still count until acknowledged |
@@ -199,6 +230,16 @@ Run one active Team host per tenant account. Configure an external
 hierarchy publisher, separate worker and host broker grants, and a
 durable vault key in the tenant secret manager. The Project membership
 service and Agent registry remain separate authorities.
+
+Opt-in Session review input requires `--managed-peers --session-input`.
+Provision `TEAM_INPUT_GRANTS` separately from role and Session buckets.
+Worker credentials may publish `RequestSessionInput` and
+`GetSessionInput` on the input service. The worker cannot publish
+`AnswerSessionInput`. Signed-in Console administrators use `GetSessionInput` and `AnswerSessionInput` only. The packaged
+`team-peer run` worker waits when both `--review-project` and
+`--review-team` are set. Answering a choice never grants tools or changes
+approval requirements. Concurrent active hosts for one account remain
+unsupported without a shared ordering boundary.
 
 A Work response to an Agent carries the acting Agent ID resolved from
 the Session. Workers compare that ID with the claim holder. Operator
@@ -372,12 +413,14 @@ and cached presentation. An authorized live attachment receives
 Intake can continue. A worker filtering for `private_ready` gets no
 match, and a previously discovered offer cannot be claimed through
 `ClaimPrivateWork`. An unfiltered list can still show the offer.
+A heartbeat alone cannot open or answer a signed review choice.
 
 The next heartbeat without either condition clears the wait. A new
 attachment starts without a condition. The wait does not interrupt
 an active turn, acknowledge a batch, extend a deadline or change a
 claim. A busy worker without a wait condition can still prepare its
-assignment. Operator pauses and tool authorization remain independent.
+assignment. Operator pauses, signed review choices and tool authorization
+remain independent.
 
 A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
 Peer ID, connector ID and attachment generation. The host resolves the

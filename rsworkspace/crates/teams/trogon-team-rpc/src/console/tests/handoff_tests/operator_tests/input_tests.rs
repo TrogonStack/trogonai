@@ -1,0 +1,229 @@
+mod packaged_tests;
+use super::*;
+use async_nats::jetstream::kv;
+use trogon_peer::{CallerId, TenantId as PeerTenantId, TrustedPeerOwner};
+use trogon_team_service::TeamServiceError;
+
+const GET: &str = "/trogonai.teams.v1alpha1.TeamInputService/GetSessionInput";
+const ANSWER: &str = "/trogonai.teams.v1alpha1.TeamInputService/AnswerSessionInput";
+
+async fn invoke(
+    app: &Router,
+    operator: &Operator,
+    path: &str,
+    body: &impl Message,
+    expected: StatusCode,
+) -> Result<Vec<u8>> {
+    let response = app.clone().oneshot(operator.post(path, body.encode_to_vec())?).await?;
+    assert_eq!(response.status(), expected, "{path}");
+    if expected == StatusCode::OK {
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    Ok(to_bytes(response.into_body(), 65536).await?.to_vec())
+}
+
+async fn grant(grants: &kv::Store, operator: &Operator) -> Result<String> {
+    let person = operator
+        .proxy
+        .authenticate(&operator.headers)
+        .await?
+        .credential()
+        .claims()
+        .subject_principal()?
+        .principal_id()
+        .as_str()
+        .to_owned();
+    let key = ["shop", "checkout", "remy", &person].map(hex::encode).join(".");
+    let record = serde_json::json!({
+        "version":1,"tenant_id":"demo","project_id":"shop","team_id":"checkout",
+        "agent_id":"remy","person_id":person,"purpose":"review_focus",
+        "expires_at":chrono::Utc::now().timestamp_millis()+300_000,
+    });
+    grants.put(&key, serde_json::to_vec(&record)?.into()).await?;
+    Ok(key)
+}
+
+async fn inventory(setup: &Setup) -> Result<kv::Store> {
+    Ok(setup
+        .js
+        .create_key_value(kv::Config {
+            bucket: "TEAM_INPUT_GRANTS".into(),
+            history: 5,
+            ..Default::default()
+        })
+        .await?)
+}
+
+fn get(id: &str) -> GetSessionInputRequest {
+    GetSessionInputRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        handoff_id: Some(id.into()),
+        ..Default::default()
+    }
+}
+
+fn answer(input: &SessionInput, decision: &str) -> AnswerSessionInputRequest {
+    AnswerSessionInputRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        handoff_id: input.handoff_id.clone(),
+        request_id: input.request_id.clone(),
+        expected_revision: input.revision,
+        decision: Some(decision.into()),
+    }
+}
+
+#[tokio::test]
+async fn signed_person_answers_a_prepared_direct_review_choice() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let grants = inventory(&setup).await?;
+    let host = setup.input_host().await?;
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    operator.activity(&setup, &host).await?;
+    let app = operator.router(&setup, &host);
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let accepted = quinn.send(&assignment(&lead, &reviewer, "session-input-1")).await?;
+    let id = accepted
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("handoff"))?;
+    host.reconcile(0).await?;
+    let reference = &reviewer.attachment.attachment_ref;
+    let prepare = peer::PrepareBatchRequest {
+        attachment_ref: reference.clone(),
+        ..Default::default()
+    };
+    let prepared = remy.prepare_batch(&prepare).await?;
+    assert_eq!(prepared.batch.message_ids, [id]);
+    let owner = TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("remy")?);
+    let request = RequestSessionInputRequest {
+        handoff_id: Some(id.into()),
+        peer_id: reference.peer_id.clone(),
+        connector_id: reference.connector_id.clone(),
+        generation: reference.generation,
+    }
+    .encode_to_vec();
+    let open = || host.worker_input(&owner, "RequestSessionInput", &request);
+    assert!(matches!(open().await, Err(TeamServiceError::Denied)));
+    remy.prepare_batch(&peer::PrepareBatchRequest {
+        reserve_turn_for: Some(id.into()),
+        ..prepare
+    })
+    .await?;
+    assert!(matches!(
+        host.worker_input(&owner, "AnswerSessionInput", &[]).await,
+        Err(TeamServiceError::Denied)
+    ));
+    let pending = RequestSessionInputResponse::decode_from_slice(&open().await?)?.input;
+    assert_eq!(pending.state.as_deref(), Some("pending"));
+    assert_eq!(pending.handoff_id.as_deref(), Some(id));
+    assert!(pending.choice.is_none());
+    assert_eq!(
+        RequestSessionInputResponse::decode_from_slice(&open().await?)?.input,
+        pending
+    );
+    let approve = answer(&pending, "correctness");
+    invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
+    invoke(&app, &operator, ANSWER, &approve, StatusCode::FORBIDDEN).await?;
+    let key = grant(&grants, &operator).await?;
+    let mut forged = approve.clone();
+    forged.request_id = Some("stale".into());
+    invoke(&app, &operator, ANSWER, &forged, StatusCode::CONFLICT).await?;
+    invoke(
+        &app,
+        &operator,
+        ANSWER,
+        &answer(&pending, "arbitrary"),
+        StatusCode::BAD_REQUEST,
+    )
+    .await?;
+    let mut forged_read = get(id);
+    forged_read.peer_id = reference.peer_id.clone();
+    invoke(&app, &operator, GET, &forged_read, StatusCode::BAD_REQUEST).await?;
+    let query = invoke(&app, &operator, GET, &get(id), StatusCode::OK).await?;
+    assert_eq!(GetSessionInputResponse::decode_from_slice(&query)?.input, pending);
+    let result = invoke(&app, &operator, ANSWER, &approve, StatusCode::OK).await?;
+    let answered = AnswerSessionInputResponse::decode_from_slice(&result)?.input;
+    assert_eq!(answered.request_id, pending.request_id);
+    assert_eq!(answered.state.as_deref(), Some("answered"));
+    assert_eq!(answered.choice.as_deref(), Some("correctness"));
+    assert_eq!(answered.revision, Some(2));
+    assert_eq!(invoke(&app, &operator, ANSWER, &approve, StatusCode::OK).await?, result);
+    invoke(
+        &app,
+        &operator,
+        ANSWER,
+        &answer(&pending, "security"),
+        StatusCode::CONFLICT,
+    )
+    .await?;
+    let mut read = GetSessionInputRequest {
+        peer_id: reference.peer_id.clone(),
+        connector_id: reference.connector_id.clone(),
+        generation: reference.generation,
+        ..get(id)
+    };
+    let value = host
+        .worker_input(&owner, "GetSessionInput", &read.encode_to_vec())
+        .await?;
+    assert_eq!(GetSessionInputResponse::decode_from_slice(&value)?.input, answered);
+    read.generation = read.generation.map(|g| g + 1);
+    assert!(matches!(
+        host.worker_input(&owner, "GetSessionInput", &read.encode_to_vec())
+            .await,
+        Err(TeamServiceError::Denied)
+    ));
+    setup.roles.delete(&operator.key).await?;
+    assert!(matches!(open().await, Err(TeamServiceError::Denied)));
+    operator.activity(&setup, &host).await?;
+    grants.delete(&key).await?;
+    assert!(matches!(open().await, Err(TeamServiceError::Denied)));
+    invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
+    invoke(&app, &operator, ANSWER, &approve, StatusCode::FORBIDDEN).await?;
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
+    drop(app);
+    drop(host);
+    let replacement = setup.input_host().await?;
+    grant(&grants, &operator).await?;
+    let body = invoke(
+        &operator.router(&setup, &replacement),
+        &operator,
+        GET,
+        &get(id),
+        StatusCode::OK,
+    )
+    .await?;
+    assert_eq!(GetSessionInputResponse::decode_from_slice(&body)?.input, answered);
+
+    // A retry under the same attachment is a different reserved turn.
+    // A delayed Console POST must never answer it using a previous decision.
+    let server = replacement.register(&service).await?;
+    setup.js.query_account().await?;
+    remy.prepare_batch(&peer::PrepareBatchRequest {
+        attachment_ref: reference.clone(),
+        reserve_turn_for: Some(id.into()),
+        ..Default::default()
+    })
+    .await?;
+    let fresh = replacement
+        .worker_input(&owner, "RequestSessionInput", &request)
+        .await?;
+    let fresh = RequestSessionInputResponse::decode_from_slice(&fresh)?.input;
+    assert_ne!(fresh.request_id, answered.request_id);
+    assert_eq!(fresh.state.as_deref(), Some("pending"));
+    let app = operator.router(&setup, &replacement);
+    invoke(&app, &operator, ANSWER, &approve, StatusCode::CONFLICT).await?;
+    let observed = invoke(&app, &operator, GET, &get(id), StatusCode::OK).await?;
+    assert_eq!(GetSessionInputResponse::decode_from_slice(&observed)?.input, fresh);
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop replacement"))?;
+    Ok(())
+}

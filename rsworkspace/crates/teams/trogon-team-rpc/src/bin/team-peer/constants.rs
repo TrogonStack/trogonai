@@ -15,3 +15,10 @@ pub(super) const WORKER_BACKOFF: Duration = Duration::from_secs(1);
 pub(super) const QUEUE_BACKOFF: Duration = Duration::from_secs(2);
 /// How often a waiting sender renews its attachment lease.
 pub(super) const SENDER_HEARTBEAT: Duration = Duration::from_secs(3);
+
+/// Fixed non-model reply when the person declined or the request expired.
+pub(super) const NO_REVIEW_REPLY: &str = "No review ran because the signed review choice was declined or expired.";
+
+pub(super) const REVIEW_POLL: Duration = Duration::from_secs(1);
+/// Local bound for waiting on a signed choice. Host `expires_at_ms` can end sooner.
+pub(super) const REVIEW_WAIT: Duration = Duration::from_secs(35);

@@ -5,15 +5,16 @@ use trogon_peer_nats::{
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimPrivateWorkRequest, ClaimPrivateWorkResponse,
     ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse, GetJobRequest, GetJobResponse,
-    GetWorkRequest, GetWorkResponse, JoinChannelRequest, JoinChannelResponse, LeaveChannelRequest,
-    LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest, ListEligibleWorkResponse,
-    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
-    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
+    GetSessionInputRequest, GetSessionInputResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
+    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
+    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, RequestSessionInputRequest, RequestSessionInputResponse,
+    SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
 };
 
 use crate::constants::{
-    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME,
-    TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME,
+    TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
 };
 
 fn publish_subjects(
@@ -70,6 +71,14 @@ pub fn job_publish_subjects(account: &PeerAccount, principal: &PeerPrincipal) ->
     publish_subjects(account, principal, TEAM_JOB_SERVICE_NAME, &TEAM_JOB_AGENT_METHODS)
 }
 
+/// Opt-in Agent TeamInputService publish grants. Never includes AnswerSessionInput.
+pub fn input_publish_subjects(
+    account: &PeerAccount,
+    principal: &PeerPrincipal,
+) -> Result<Vec<String>, PeerIngressError> {
+    publish_subjects(account, principal, TEAM_INPUT_SERVICE_NAME, &TEAM_INPUT_AGENT_METHODS)
+}
+
 #[derive(Clone)]
 struct BoundRpcClient {
     requester: PeerRequester,
@@ -103,6 +112,34 @@ impl BoundRpcClient {
             .await?;
         grpc_nats_micro::status_codec::decode_reply(response.headers.as_ref(), &response.payload, self.encoding)
             .map_err(PeerRpcClientError::from)
+    }
+}
+
+/// Typed Agent TeamInputService requests over authenticated Peer subjects.
+#[derive(Clone)]
+pub struct InputRpcClient {
+    inner: BoundRpcClient,
+}
+
+impl InputRpcClient {
+    pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
+        Self {
+            inner: BoundRpcClient::new(client, config, TEAM_INPUT_SERVICE_NAME),
+        }
+    }
+
+    pub async fn request_session_input(
+        &self,
+        request: &RequestSessionInputRequest,
+    ) -> Result<RequestSessionInputResponse, PeerRpcClientError> {
+        self.inner.call("RequestSessionInput", request).await
+    }
+
+    pub async fn get_session_input(
+        &self,
+        request: &GetSessionInputRequest,
+    ) -> Result<GetSessionInputResponse, PeerRpcClientError> {
+        self.inner.call("GetSessionInput", request).await
     }
 }
 

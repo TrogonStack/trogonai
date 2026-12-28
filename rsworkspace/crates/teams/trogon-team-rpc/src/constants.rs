@@ -31,6 +31,14 @@ pub const TEAM_WORK_AGENT_METHODS: [&str; 6] = [
 pub const TEAM_JOB_SERVICE_NAME: &str = "TeamJobService";
 pub const TEAM_JOB_AGENT_METHODS: [&str; 3] = ["GetJob", "SubmitReview", "SubmitStepResult"];
 
+/// Authenticated Agent session-input RPCs share the Peer subject grammar.
+/// AnswerSessionInput is never registered or granted to workers.
+pub const TEAM_INPUT_SERVICE_NAME: &str = "TeamInputService";
+pub const TEAM_INPUT_AGENT_METHODS: [&str; 2] = ["RequestSessionInput", "GetSessionInput"];
+
+/// Hosted Console signed-person methods. RequestSessionInput is never exposed here.
+pub const TEAM_INPUT_PERSON_METHODS: [&str; 2] = ["GetSessionInput", "AnswerSessionInput"];
+
 /// One scan bounds contention retries per worker invocation.
 pub(crate) const MAX_CLAIM_ATTEMPTS: usize = 8;
 

@@ -4,3 +4,9 @@ pub(crate) const TEAM_SESSION_ASSIGNMENTS: &str = "TEAM_SESSION_ASSIGNMENTS";
 pub(crate) const TEAM_ROLE_ASSIGNMENTS: &str = "TEAM_ROLE_ASSIGNMENTS";
 pub(crate) const TEAM_PRIVATE_OFFER_POLICIES: &str = "TEAM_PRIVATE_OFFER_POLICIES";
 pub(crate) const VALUE_LIMIT: usize = 4096;
+
+/// Protected KV bucket holding independent Session input grants.
+pub(crate) const TEAM_INPUT_GRANTS: &str = "TEAM_INPUT_GRANTS";
+
+pub(crate) const INPUT_GRANT_VERSION: u64 = 1;
+pub(crate) const PURPOSE_REVIEW_FOCUS: &str = "review_focus";

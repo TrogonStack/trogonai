@@ -1,0 +1,128 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Protected single-choice human input for one live Peer handoff.
+// The authenticated context supplies the caller and tenant. The fixed
+// non-sensitive question is always "Which review should run next?".
+// Requests never carry free text, Session IDs, grant data, actor IDs,
+// content, or tool or delivery authority. Answering never grants tools
+// or delivery.
+service TeamInputService {
+  // Connector only. The host matches the authenticated Session and current
+  // attachment, infers Team scope, and accepts at most one request per live
+  // handoff. The host assigns a stable request_id on first acceptance.
+  rpc RequestSessionInput(RequestSessionInputRequest) returns (RequestSessionInputResponse);
+  // Signed person reads without attachment. Authenticated worker reads must
+  // include the current attachment proof.
+  rpc GetSessionInput(GetSessionInputRequest) returns (GetSessionInputResponse);
+  // Signed person only. Closed decision; never free text.
+  rpc AnswerSessionInput(AnswerSessionInputRequest) returns (AnswerSessionInputResponse);
+}
+
+// Safe view of one protected input request. No question text, content,
+// Session identity, grant data or actor IDs.
+message SessionInput {
+  option (buf.validate.message).cel = {
+    id: "session_input.choice_with_answered"
+    message: "choice is required exactly when state is answered"
+    expression: "(this.state == 'answered') == has(this.choice)"
+  };
+
+  // Host-assigned stable ID for this handoff's input request.
+  string request_id = 1 [(buf.validate.field).string.min_len = 1];
+  string handoff_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Optimistic concurrency for AnswerSessionInput.
+  uint64 revision = 3 [(buf.validate.field).uint64.gt = 0];
+  // Host clock exclusive deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 4 [(buf.validate.field).uint64.gt = 0];
+  // pending | answered | declined | expired | withdrawn
+  string state = 5 [(buf.validate.field).string = {
+    in: [
+      "pending",
+      "answered",
+      "declined",
+      "expired",
+      "withdrawn"
+    ]
+  }];
+  // Present only when state is answered.
+  // correctness | security | performance
+  string choice = 6 [(buf.validate.field).string = {
+    in: [
+      "correctness",
+      "security",
+      "performance"
+    ]
+  }];
+}
+
+message RequestSessionInputRequest {
+  string handoff_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Live Peer attachment proof. Possession alone grants no authority without
+  // the authenticated connector Session; no raw secret is stored or carried.
+  string peer_id = 2 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message RequestSessionInputResponse {
+  SessionInput input = 1 [(buf.validate.field).required = true];
+}
+
+message GetSessionInputRequest {
+  option (buf.validate.message).cel = {
+    id: "get_session_input.attachment_all_or_nothing"
+    message: "worker attachment fields peer_id, connector_id and generation must appear together"
+    expression: "(has(this.peer_id) == has(this.connector_id)) && (has(this.peer_id) == has(this.generation))"
+  };
+
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string handoff_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Optional for a signed person. Required together for an authenticated worker.
+  string peer_id = 4 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 5 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 6 [(buf.validate.field).uint64.gt = 0];
+}
+
+message GetSessionInputResponse {
+  SessionInput input = 1 [(buf.validate.field).required = true];
+}
+
+message AnswerSessionInputRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string handoff_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string request_id = 4 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 5 [(buf.validate.field).uint64.gt = 0];
+  // correctness | security | performance | decline
+  string decision = 6 [(buf.validate.field).string = {
+    in: [
+      "correctness",
+      "security",
+      "performance",
+      "decline"
+    ]
+  }];
+}
+
+message AnswerSessionInputResponse {
+  SessionInput input = 1 [(buf.validate.field).required = true];
+}

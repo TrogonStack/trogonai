@@ -1,0 +1,213 @@
+//! Opt-in worker client for TeamInputService review choices.
+//!
+//! Opens a fixed single-choice request and polls until a terminal state.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Result, anyhow, bail, ensure};
+use tokio::time::{Instant, sleep_until};
+use trogon_team_rpc::{InputRpcClient, ReviewFocus};
+use trogonai_proto::peers::v1alpha1::AttachmentRef;
+use trogonai_proto::teams::{GetSessionInputRequest, ProjectId, RequestSessionInputRequest, SessionInput, TeamId};
+
+use super::constants::{REVIEW_POLL, REVIEW_WAIT};
+
+/// Project and Team scope for worker GetSessionInput reads.
+#[derive(Clone, Debug)]
+pub(super) struct ReviewScope {
+    pub project: ProjectId,
+    pub team: TeamId,
+}
+
+/// Terminal outcome of a packaged review choice for one reserved turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReviewDecision {
+    Focus(ReviewFocus, u64),
+    Skipped,
+}
+
+/// Validated fields from a SessionInput response used for closed binding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct SessionInputView<'a> {
+    pub request_id: &'a str,
+    pub handoff_id: &'a str,
+    pub revision: u64,
+    pub expires_at_ms: u64,
+    pub state: &'a str,
+    pub choice: Option<&'a str>,
+}
+
+/// Open the fixed review choice for this handoff and wait for a terminal answer.
+///
+/// Decline and expiry return [`ReviewDecision::Skipped`] without prompting.
+/// Denied RPCs, withdrawn requests, stale views, bad IDs, unrecognized status
+/// and local timeout fail closed.
+pub(super) async fn await_review_choice(
+    input: &InputRpcClient,
+    scope: &ReviewScope,
+    attachment: &AttachmentRef,
+    handoff_id: &str,
+) -> Result<ReviewDecision> {
+    let proof = attachment_proof(attachment)?;
+    let opened = input
+        .request_session_input(&RequestSessionInputRequest {
+            handoff_id: Some(handoff_id.to_owned()),
+            peer_id: Some(proof.peer_id.clone()),
+            connector_id: Some(proof.connector_id.clone()),
+            generation: Some(proof.generation),
+        })
+        .await
+        .map_err(|_| anyhow!("review input request denied or unavailable"))?;
+    ensure!(opened.input.is_set(), "missing session input");
+    let view = session_input_view(&opened.input)?;
+    let request_id = bind_open(view, handoff_id)?.to_owned();
+    // Always verify the configured project and Team on Get before using a choice.
+    let expires = view.expires_at_ms;
+
+    let deadline = Instant::now() + REVIEW_WAIT;
+    loop {
+        if Instant::now() >= deadline {
+            bail!("review input timed out");
+        }
+        let observed = tokio::time::timeout_at(
+            deadline,
+            input.get_session_input(&GetSessionInputRequest {
+                project_id: scope.project.clone().into(),
+                team_id: scope.team.clone().into(),
+                handoff_id: Some(handoff_id.to_owned()),
+                peer_id: Some(proof.peer_id.clone()),
+                connector_id: Some(proof.connector_id.clone()),
+                generation: Some(proof.generation),
+            }),
+        )
+        .await
+        .map_err(|_| anyhow!("review input timed out"))?
+        .map_err(|_| anyhow!("review input read denied or unavailable"))?;
+        ensure!(observed.input.is_set(), "missing session input");
+        let view = session_input_view(&observed.input)?;
+        ensure!(expires == view.expires_at_ms, "changed review expiry");
+        if let Some(decision) = classify_terminal(view, handoff_id, &request_id, now_ms()?)? {
+            return Ok(decision);
+        }
+        sleep_until(deadline.min(Instant::now() + REVIEW_POLL)).await;
+    }
+}
+
+struct AttachmentProof {
+    peer_id: String,
+    connector_id: String,
+    generation: u64,
+}
+
+fn attachment_proof(attachment: &AttachmentRef) -> Result<AttachmentProof> {
+    let peer_id = attachment
+        .peer_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("missing peer ID"))?
+        .to_owned();
+    let connector_id = attachment
+        .connector_id
+        .as_deref()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| anyhow!("missing connector ID"))?
+        .to_owned();
+    let generation = attachment
+        .generation
+        .filter(|value| *value > 0)
+        .ok_or_else(|| anyhow!("missing attachment generation"))?;
+    Ok(AttachmentProof {
+        peer_id,
+        connector_id,
+        generation,
+    })
+}
+
+fn session_input_view(input: &SessionInput) -> Result<SessionInputView<'_>> {
+    Ok(SessionInputView {
+        request_id: input
+            .request_id
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| anyhow!("invalid review request ID"))?,
+        handoff_id: input
+            .handoff_id
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| anyhow!("invalid review handoff"))?,
+        revision: input
+            .revision
+            .filter(|value| *value > 0)
+            .ok_or_else(|| anyhow!("invalid review revision"))?,
+        expires_at_ms: input
+            .expires_at_ms
+            .filter(|value| *value > 0)
+            .ok_or_else(|| anyhow!("invalid review expiry"))?,
+        state: input
+            .state
+            .as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| anyhow!("unrecognized review status"))?,
+        choice: input.choice.as_deref().filter(|value| !value.is_empty()),
+    })
+}
+
+fn bind_open<'a>(input: SessionInputView<'a>, handoff_id: &str) -> Result<&'a str> {
+    ensure!(input.handoff_id == handoff_id, "stale review handoff");
+    Ok(input.request_id)
+}
+
+/// Map a validated SessionInput view to a terminal decision.
+///
+/// `Ok(None)` means the request is still pending before the exclusive deadline.
+pub(super) fn classify_terminal(
+    input: SessionInputView<'_>,
+    handoff_id: &str,
+    request_id: &str,
+    now_ms: u64,
+) -> Result<Option<ReviewDecision>> {
+    ensure!(input.request_id == request_id, "stale review response");
+    ensure!(input.handoff_id == handoff_id, "stale review handoff");
+    ensure!(
+        match input.state {
+            "pending" => input.revision == 1,
+            "expired" => matches!(input.revision, 1 | 2),
+            _ => input.revision == 2,
+        },
+        "invalid review revision"
+    );
+    match input.state {
+        "pending" => {
+            if input.expires_at_ms <= now_ms {
+                return Ok(Some(ReviewDecision::Skipped));
+            }
+            ensure!(input.choice.is_none(), "stale review response");
+            Ok(None)
+        }
+        "declined" | "expired" => {
+            ensure!(input.choice.is_none(), "stale review response");
+            Ok(Some(ReviewDecision::Skipped))
+        }
+        "answered" => {
+            let choice = input.choice.ok_or_else(|| anyhow!("missing review choice"))?;
+            let focus = ReviewFocus::parse(choice).ok_or_else(|| anyhow!("unrecognized review choice"))?;
+            if input.expires_at_ms <= now_ms {
+                return Ok(Some(ReviewDecision::Skipped));
+            }
+            Ok(Some(ReviewDecision::Focus(focus, input.expires_at_ms)))
+        }
+        "withdrawn" => bail!("review input withdrawn"),
+        _ => bail!("unrecognized review status"),
+    }
+}
+
+pub(super) fn now_ms() -> Result<u64> {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| anyhow!("invalid host clock"))?
+        .as_millis();
+    u64::try_from(millis).map_err(|_| anyhow!("invalid host clock"))
+}
+
+#[cfg(test)]
+mod tests;

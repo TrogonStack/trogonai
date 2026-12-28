@@ -220,6 +220,54 @@ history length before enabling long-running workers. Each heartbeat consumes
 one event toward the 4,096-event Peer replay limit. This mode is intended
 for bounded Sessions. An unavailable authority stops delivery.
 
+## Enable signed review choices
+
+Opt in after [private assignments](#enable-private-assignments). Add
+`--session-input` alongside `--managed-peers` on the single active Team
+host. Without the flag the host registers no `TeamInputService` routes
+and the Console hides **Review choice**. Keep one host
+per tenant account. The host serializes these decisions with Peer batch
+preparation inside that process.
+
+Provision a separate, protected `TEAM_INPUT_GRANTS` KV bucket with the
+same profile as `TEAM_SESSIONS`. Only a trusted publisher writes grants.
+Give the Team host read access. Keep the bucket private from workers and
+the browser. A grant never replaces Project administrator membership or
+a live managed Session.
+
+Write one exact grant under
+`<hex project>.<hex team>.<hex agent>.<hex person>`. Store only identity
+and purpose. No secrets, wildcards or free-text authority.
+
+```json
+{
+  "version": 1,
+  "tenant_id": "demo",
+  "project_id": "shop",
+  "team_id": "checkout",
+  "agent_id": "remy",
+  "person_id": "<signed-person-id>",
+  "purpose": "review_focus",
+  "expires_at": 1893456000000
+}
+```
+
+`expires_at` is an exclusive UTC deadline in milliseconds. Delete the
+live Put to revoke. Retain history so a delayed write cannot restore
+access. Role grants, delivery controls and tool approval remain separate.
+
+In addition to its Peer and ACP grants, allow each review worker to publish only
+`RequestSessionInput` and `GetSessionInput` on
+`peer.v1.<caller>.TeamInputService.<method>`. Generate the subjects with
+`trogon_team_rpc::input_publish_subjects`. Never grant
+`AnswerSessionInput` to a worker. The packaged host never registers that
+method on Peer subjects. Signed-in administrators use `GetSessionInput` and
+`AnswerSessionInput` only.
+
+The host opens one Session-input history per accepted request and uses
+the same `--max-bytes` budget as other Team resources. Each history
+holds the request and at most one terminal decision.
+
 ## Exercise an offline assignment
 
 Run each command in the named Agent's authenticated environment. Set the
@@ -322,7 +370,8 @@ first fresh snapshot. Presence alone never authorizes a send.
    the list. Counts refer to Sessions, so one Agent can appear twice.
    The filter returns to **All Sessions** when its last match expires.
    Respond in the original Session. A delivery review in the Console
-   cannot answer a question or grant tool permission.
+   cannot answer that wait or grant tool permission. Signed review
+   choices use the separate **Review choice** panel below.
 1. Match the assignment ID and the pair of
    Agent IDs. **Observed paths** groups the visible handoffs by sender
    and recipient, with replies counted in their own direction. Choose
@@ -350,7 +399,7 @@ first fresh snapshot. Presence alone never authorizes a send.
    available. Only current Project administrators can inspect reasons.
    Keep message text and credentials out of the reason field.
 1. Restart the Team host against the same database. As Remy, run the
-   worker for one turn.
+   worker for one turn. Omit the review flags for an ordinary prompt.
 
    ```sh
    team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
@@ -393,6 +442,60 @@ claims, spending and completion. Older hosts omit the count.
 and the batch remains unacknowledged. The last turn may still be running.
 Inspect the bound Session and reconcile any external actions before
 issuing new work. Restarting the worker cannot grant a fourth attempt.
+
+### Answer a signed review choice
+
+Enable [signed review choices](#enable-signed-review-choices) first.
+Upgrade the host before starting workers that pass the review flags.
+This path covers one prepared direct message only. Role assignments,
+replies, queued requests and mixed batches are refused. The host also
+requires a live attachment, an active handoff control status, a current
+turn reservation for that message and a direct route between the
+participants.
+
+1. Send a direct assignment to Remy. Leave it queued for the worker.
+1. Start Remy's worker with the Project and Team so it opens the fixed
+   review request before prompting. Pair both flags.
+
+   ```sh
+   team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+     --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+     --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+     run --acp-prefix "$ACP_PREFIX" --max-turns 1 \
+     --review-project "$PROJECT_ID" --review-team checkout
+   ```
+
+   The worker calls `RequestSessionInput`, then polls `GetSessionInput`
+   once a second. It never answers. The host assigns a stable request ID
+   and a deadline 30 seconds ahead on its clock. The wait counts toward
+   the worker’s 120-second turn limit. The worker also bounds its polling
+   window at 35 seconds. Decline or expiry skips the model review
+   and returns a fixed reply to the sender. Withdrawal and denied RPCs fail closed.
+1. Sign in as a Project administrator who holds a live `review_focus`
+   grant for Remy on Checkout. Refresh activity. Under **Review choice**,
+   select the prepared or turns-exhausted handoff and choose
+   **Load review choice**. The fixed question is
+   "Which review should run next?". Choose **Correctness**,
+   **Security**, **Performance** or **Decline**. There is no free-text
+   field. Answering never grants tools, changes tool approval or
+   authorizes delivery. Delivery reviews and heartbeat wait conditions
+   remain separate.
+1. Preserve the request ID, expected revision and decision for retries.
+   An exact answer returns the closed state. A different decision at the
+   same revision conflicts. After the exclusive deadline the state is
+   `expired` and further answers are refused.
+1. Restart the Team host against the same JetStream account and vault
+   key. Reload the review choice. A terminal answer survives replacement
+   when the grant and histories remain. An existing request needs the same
+   prepared message, reserved attempt and attachment generation. Replacing
+   the connector or losing the lease denies the old proof. A new reserved
+   attempt needs a fresh answer, even on the same attachment. A change
+   to either Agent revision invalidates an earlier choice.
+
+The chosen focus becomes a trusted host instruction ahead of the
+untrusted assignment frame. It does not approve tools or deployments.
+Keep ordinary `run` without the review flags when no signed choice is
+required.
 
 ### Release an exhausted direct assignment
 

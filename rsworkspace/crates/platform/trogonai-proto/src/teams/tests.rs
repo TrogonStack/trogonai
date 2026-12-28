@@ -6,8 +6,9 @@ use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, Snapsho
 #[cfg(feature = "teams-runtime")]
 use super::TeamStateSnapshot;
 use super::{
-    AgentId, Event, MemberAdded, MemberRemoved, ProjectId, TeamCreated, TeamEvent, TeamEventPayloadError, TeamId,
-    TeamScope, TenantId,
+    AgentId, AnswerSessionInputRequest, Event, GetSessionInputRequest, MemberAdded, MemberRemoved, ProjectId,
+    RequestSessionInputRequest, SessionInput, TeamCreated, TeamEvent, TeamEventPayloadError, TeamId, TeamScope,
+    TenantId,
 };
 
 fn scope() -> TeamScope {
@@ -70,6 +71,76 @@ fn an_unrecognized_membership_change_must_not_disappear_during_replay() {
         <TeamEvent as EventDecode>::decode(EventData::new(MemberRemoved::FULL_NAME, &[0xff])),
         Err(TeamEventPayloadError::Decode(_))
     ));
+}
+
+#[test]
+fn session_input_wire_roundtrips_without_content_or_actor_fields() {
+    let pending = SessionInput {
+        request_id: Some("input_req_1".into()),
+        handoff_id: Some("handoff_review_1".into()),
+        revision: Some(1),
+        expires_at_ms: Some(1_735_689_600_000),
+        state: Some("pending".into()),
+        choice: None,
+    };
+    let bytes = pending.encode_to_vec();
+    assert_eq!(SessionInput::decode_from_slice(&bytes).unwrap(), pending);
+
+    let answered = SessionInput {
+        request_id: Some("input_req_1".into()),
+        handoff_id: Some("handoff_review_1".into()),
+        revision: Some(2),
+        expires_at_ms: Some(1_735_689_600_000),
+        state: Some("answered".into()),
+        choice: Some("correctness".into()),
+    };
+    let bytes = answered.encode_to_vec();
+    assert_eq!(SessionInput::decode_from_slice(&bytes).unwrap(), answered);
+
+    let request = RequestSessionInputRequest {
+        handoff_id: Some("handoff_review_1".into()),
+        peer_id: Some("peer-1".into()),
+        connector_id: Some("connector-1".into()),
+        generation: Some(7),
+    };
+    assert_eq!(
+        RequestSessionInputRequest::decode_from_slice(&request.encode_to_vec()).unwrap(),
+        request
+    );
+
+    let get = GetSessionInputRequest {
+        project_id: MessageField::some(ProjectId {
+            value: "project-1".into(),
+        }),
+        team_id: MessageField::some(TeamId {
+            value: Some("team-1".into()),
+        }),
+        handoff_id: Some("handoff_review_1".into()),
+        peer_id: None,
+        connector_id: None,
+        generation: None,
+    };
+    assert_eq!(
+        GetSessionInputRequest::decode_from_slice(&get.encode_to_vec()).unwrap(),
+        get
+    );
+
+    let answer = AnswerSessionInputRequest {
+        project_id: MessageField::some(ProjectId {
+            value: "project-1".into(),
+        }),
+        team_id: MessageField::some(TeamId {
+            value: Some("team-1".into()),
+        }),
+        handoff_id: Some("handoff_review_1".into()),
+        request_id: Some("input_req_1".into()),
+        expected_revision: Some(1),
+        decision: Some("decline".into()),
+    };
+    assert_eq!(
+        AnswerSessionInputRequest::decode_from_slice(&answer.encode_to_vec()).unwrap(),
+        answer
+    );
 }
 
 #[cfg(feature = "teams-runtime")]

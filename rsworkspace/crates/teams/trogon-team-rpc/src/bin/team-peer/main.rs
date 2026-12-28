@@ -1,6 +1,7 @@
 mod constants;
 mod cycle;
 mod discover;
+mod review_input;
 mod status;
 mod watch;
 
@@ -104,6 +105,13 @@ enum Operation {
         /// Maximum number of autonomous ACP turns in this worker invocation.
         #[arg(long, default_value = "32")]
         max_turns: std::num::NonZeroU32,
+        /// Opt-in Team project for a signed review choice before each prompt.
+        /// Requires `--review-team`.
+        #[arg(long, requires = "review_team")]
+        review_project: Option<String>,
+        /// Opt-in Team ID paired with `--review-project`.
+        #[arg(long, requires = "review_project")]
+        review_team: Option<String>,
     },
     /// Complete a specific role claim with the reply to its private request.
     RunClaimed {
@@ -385,12 +393,53 @@ async fn execute(
             )
             .await?;
         }
-        Operation::Run { acp_prefix, max_turns } => {
-            let mut turn = AcpTurn::connect(client, &acp_prefix, session).await?;
-            run_attached(rpc, reference, max_turns, async |id, prompt| {
-                turn.prompt(id, prompt).await
-            })
-            .await?;
+        Operation::Run {
+            acp_prefix,
+            max_turns,
+            review_project,
+            review_team,
+        } => {
+            let mut turn = AcpTurn::connect(client.clone(), &acp_prefix, session).await?;
+            let review = match (review_project, review_team) {
+                (None, None) => None,
+                (Some(project), Some(team)) => Some(review_input::ReviewScope {
+                    project: ProjectId {
+                        value: opaque("review-project", project)?,
+                    },
+                    team: TeamId {
+                        value: Some(opaque("review-team", team)?),
+                    },
+                }),
+                _ => return Err(anyhow!("review project and team must be paired")),
+            };
+            match review {
+                None => {
+                    run_attached(rpc, reference, max_turns, async |id, prompt| {
+                        turn.prompt(id, prompt).await
+                    })
+                    .await?;
+                }
+                Some(scope) => {
+                    let input = trogon_team_rpc::InputRpcClient::new(client, config);
+                    run_attached(
+                        rpc,
+                        reference,
+                        max_turns,
+                        async |id, prompt| match review_input::await_review_choice(&input, &scope, reference, id)
+                            .await?
+                        {
+                            review_input::ReviewDecision::Skipped => Ok(constants::NO_REVIEW_REPLY.to_owned()),
+                            review_input::ReviewDecision::Focus(focus, deadline) => {
+                                if review_input::now_ms()? >= deadline {
+                                    return Ok(constants::NO_REVIEW_REPLY.to_owned());
+                                }
+                                turn.prompt_with_review(id, prompt, focus).await
+                            }
+                        },
+                    )
+                    .await?;
+                }
+            }
         }
         Operation::RunClaimed {
             acp_prefix,

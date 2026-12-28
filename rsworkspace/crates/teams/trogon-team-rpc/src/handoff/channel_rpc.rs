@@ -10,8 +10,8 @@ use grpc_nats_micro::{
 use trogon_peer::{CallerId, TenantId, TrustedPeerOwner};
 use trogon_peer_nats::{PeerAccount, PeerIngress, PeerReplySubject, PeerRpcServeError};
 use trogon_team_rpc::{
-    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME,
-    TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME,
+    TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
 };
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::{
@@ -26,6 +26,7 @@ enum AgentService {
     Channel,
     Work,
     Job,
+    Input,
 }
 
 impl AgentService {
@@ -34,6 +35,7 @@ impl AgentService {
             Self::Channel => TEAM_CHANNEL_SERVICE_NAME,
             Self::Work => TEAM_WORK_SERVICE_NAME,
             Self::Job => TEAM_JOB_SERVICE_NAME,
+            Self::Input => TEAM_INPUT_SERVICE_NAME,
         }
     }
 
@@ -42,6 +44,7 @@ impl AgentService {
             Self::Channel => &TEAM_CHANNEL_AGENT_METHODS,
             Self::Work => &TEAM_WORK_AGENT_METHODS,
             Self::Job => &TEAM_JOB_AGENT_METHODS,
+            Self::Input => &TEAM_INPUT_AGENT_METHODS,
         }
     }
 
@@ -50,6 +53,7 @@ impl AgentService {
             Self::Channel => "Hosted Agent team channel operations",
             Self::Work => "Hosted Agent team work operations",
             Self::Job => "Hosted Agent team job operations",
+            Self::Input => "Hosted Agent team review choices",
         }
     }
 
@@ -58,6 +62,7 @@ impl AgentService {
             Self::Channel => "expected a protobuf channel request",
             Self::Work => "expected a protobuf work request",
             Self::Job => "expected a protobuf job request",
+            Self::Input => "expected a protobuf review request",
         }
     }
 }
@@ -94,6 +99,14 @@ impl Host {
         client: &async_nats::Client,
     ) -> anyhow::Result<async_nats::service::Service> {
         self.register_agent_service(client, AgentService::Job).await
+    }
+
+    pub(crate) async fn register_session_input(
+        self: &Arc<Self>,
+        client: &async_nats::Client,
+    ) -> anyhow::Result<async_nats::service::Service> {
+        anyhow::ensure!(self.session_input_enabled(), "session input disabled");
+        self.register_agent_service(client, AgentService::Input).await
     }
 
     async fn register_agent_service(
@@ -200,6 +213,7 @@ impl EndpointHandler for AuthorizedHandler<'_> {
                 AgentService::Channel => self.host.agent_channel(&self.owner, self.method, bytes).await,
                 AgentService::Work => self.host.agent_work(&self.owner, self.method, bytes).await,
                 AgentService::Job => self.host.agent_job(&self.owner, self.method, bytes).await,
+                AgentService::Input => self.host.worker_input(&self.owner, self.method, bytes).await,
             }
             .map_err(|error| agent_fault(self.service, error))
         })
@@ -211,6 +225,7 @@ fn agent_fault(service: AgentService, error: Error) -> ServiceFault {
         AgentService::Channel => "channel",
         AgentService::Work => "work",
         AgentService::Job => "job",
+        AgentService::Input => "review",
     };
     let (code, message) = match error {
         Error::InvalidInput => (Code::INVALID_ARGUMENT, format!("invalid {kind} request")),

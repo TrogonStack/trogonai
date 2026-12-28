@@ -9,6 +9,8 @@ mod constants;
 mod control;
 mod error;
 mod hierarchy;
+mod input;
+mod input_grant;
 mod managed;
 mod pending_role;
 mod policy;
@@ -32,6 +34,8 @@ pub use config::TeamStoreConfig;
 pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryPage, ControlState, HandoffControls};
 pub use error::TeamStoreError;
 pub use hierarchy::LiveTeamHierarchy;
+pub use input::SessionInputs;
+pub use input_grant::SessionInputGrants;
 pub use managed::{ManagedSession, ManagedTeamAccess};
 pub use pending_role::{
     PendingRoleError, PendingRoleKey, PendingRoleRequest, PendingRoleRequests, PendingRoleStatus, PendingRoleView,

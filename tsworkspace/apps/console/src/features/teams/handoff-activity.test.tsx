@@ -61,12 +61,14 @@ function activityReply({
   canControl = true,
   canManageWork = false,
   canManageRoles = false,
+  sessionInputEnabled = false,
 }: {
   entries?: ReturnType<typeof entry>[];
   agents?: ReturnType<typeof presenceAgent>[];
   canControl?: boolean;
   canManageWork?: boolean;
   canManageRoles?: boolean;
+  sessionInputEnabled?: boolean;
 } = {}) {
   const body = toBinary(
     teamCollaboration.GetActivityResponseSchema,
@@ -76,9 +78,22 @@ function activityReply({
       canControl,
       canManageWork,
       canManageRoles,
+      sessionInputEnabled,
     }),
   );
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+}
+
+function preparedInputEntry() {
+  return {
+    ...entry({
+      handoffId: 'handoff-prepared',
+      status: 'prepared',
+      replyTo: '',
+    }),
+    reservedTurns: 1,
+    turnLimit: 3,
+  };
 }
 
 function roleGrantReply({
@@ -865,6 +880,22 @@ it('shows work and job controls only while the signed host allows them', async (
   await screen.findByText('handoff-1');
   expect(screen.queryByText('Work offers')).toBeNull();
   expect(screen.queryByText('Job progress')).toBeNull();
+});
+
+it('shows review choice only while the signed host enables session input', async () => {
+  const entries = [preparedInputEntry()];
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries, sessionInputEnabled: true }))
+    .mockResolvedValueOnce(activityReply({ entries }))
+    .mockResolvedValueOnce(activityReply({ entries, sessionInputEnabled: true }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Review choice')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Review choice')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByText('Review choice')).toBeVisible();
 });
 
 it('shows role grant administration only while the signed host allows work and role management', async () => {

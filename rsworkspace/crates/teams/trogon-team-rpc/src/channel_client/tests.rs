@@ -1,4 +1,5 @@
 use super::*;
+use crate::constants::{TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME};
 use trogon_peer_nats::{PeerCaller, PeerTenant};
 
 fn principal() -> anyhow::Result<PeerPrincipal> {
@@ -71,4 +72,36 @@ fn private_worker_can_only_claim_through_private_admission() -> anyhow::Result<(
         assert!(subjects.contains(&format!("peer.v1.remy.TeamWorkService.{method}")));
     }
     Ok(())
+}
+
+#[test]
+fn input_grants_are_opt_in_and_never_include_answer() -> anyhow::Result<()> {
+    let subjects = input_publish_subjects(&account()?, &principal()?)?;
+    assert_eq!(subjects.len(), TEAM_INPUT_AGENT_METHODS.len());
+    for method in TEAM_INPUT_AGENT_METHODS {
+        assert!(subjects.contains(&format!("peer.v1.remy.{TEAM_INPUT_SERVICE_NAME}.{method}")));
+    }
+    assert!(subjects.iter().all(|subject| subject.contains(TEAM_INPUT_SERVICE_NAME)));
+    assert!(
+        !subjects.iter().any(|subject| subject.ends_with(".AnswerSessionInput")),
+        "workers must never receive AnswerSessionInput publish grants"
+    );
+    assert!(
+        subjects.iter().any(|subject| subject.ends_with(".RequestSessionInput")),
+        "workers may request session input"
+    );
+    assert!(
+        subjects.iter().any(|subject| subject.ends_with(".GetSessionInput")),
+        "workers may read session input"
+    );
+    Ok(())
+}
+
+#[test]
+fn worker_and_console_only_share_the_read_method() {
+    assert_eq!(TEAM_INPUT_AGENT_METHODS, ["RequestSessionInput", "GetSessionInput"]);
+    assert_eq!(
+        crate::TEAM_INPUT_PERSON_METHODS,
+        ["GetSessionInput", "AnswerSessionInput"]
+    );
 }

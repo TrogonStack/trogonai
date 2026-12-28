@@ -72,6 +72,11 @@ pub(super) fn router(
         for method in constants::CHANNEL_METHODS {
             routes = routes.route(&format!("{}{method}", constants::CHANNEL), post(handle));
         }
+        if peers.as_ref().is_some_and(|host| host.session_input_enabled()) {
+            for method in constants::INPUT_METHODS {
+                routes = routes.route(&format!("{}{method}", constants::INPUT), post(handle));
+            }
+        }
     }
     routes
         .layer(DefaultBodyLimit::max(64 * 1024))
@@ -171,6 +176,9 @@ impl Gateway {
         }
         if let Some(method) = path.strip_prefix(constants::CHANNEL) {
             return peers.person_channel(&self.service, caller, method, body).await;
+        }
+        if let Some(method) = path.strip_prefix(constants::INPUT) {
+            return peers.person_input(caller, method, body).await;
         }
         if matches!(path, constants::GET_ROUTES | constants::SET_ROUTES) {
             return peers

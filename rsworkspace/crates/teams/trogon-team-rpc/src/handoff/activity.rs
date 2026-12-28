@@ -1,7 +1,7 @@
 mod cycle;
 mod forwards;
 mod page;
-mod retirement;
+pub(super) mod retirement;
 
 use page::{Page, Selection};
 use std::collections::BTreeSet;
@@ -172,6 +172,7 @@ impl Host {
             can_control: Some(true),
             can_manage_work: Some(self.work_enabled()),
             can_manage_roles: Some(self.manages_roles()),
+            session_input_enabled: Some(self.session_input_enabled()),
         })
     }
 

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import {
   teamChannel,
   teamCollaboration,
+  teamInput,
   teamJob,
   teamRole,
   teams,
@@ -24,6 +25,8 @@ import {
   teamChannelService,
   teamCollaborationPaths,
   teamCollaborationService,
+  teamInputPaths,
+  teamInputService,
   teamJobPaths,
   teamJobService,
   teamRolePaths,
@@ -1403,6 +1406,18 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   ).toBe(true);
   expect(jobs.method.submitStepResult.methodKind).toBe('unary');
   expect(teamJobPaths.has('/' + teamJobService + '/SubmitStepResult')).toBe(false);
+  const inputs = teamInput.TeamInputService;
+  expect(inputs.typeName).toBe(teamInputService);
+  expect(teamInputPaths).toEqual(
+    new Set(['GetSessionInput', 'AnswerSessionInput'].map((method) => '/' + teamInputService + '/' + method)),
+  );
+  expect(
+    ['getSessionInput', 'answerSessionInput'].every(
+      (name) => inputs.method[name as 'getSessionInput' | 'answerSessionInput'].methodKind === 'unary',
+    ),
+  ).toBe(true);
+  expect(inputs.method.requestSessionInput.methodKind).toBe('unary');
+  expect(teamInputPaths.has('/' + teamInputService + '/RequestSessionInput')).toBe(false);
   expect(() => upstreamPort('TEAMS', 'https://other.example:443')).toThrow(/TEAMS/);
   const relayPort = await listen((_, res) => res.writeHead(500).end());
   for (const config of [
@@ -1413,7 +1428,13 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
     expect((await call('GET', '/teams')).status).toBe(404);
     expect((await call('GET', '/assets/team-roster.js')).status).toBe(404);
     expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(404);
-    for (const path of [...teamCollaborationPaths, ...teamChannelPaths, ...teamWorkPaths, ...teamJobPaths])
+    for (const path of [
+      ...teamCollaborationPaths,
+      ...teamChannelPaths,
+      ...teamWorkPaths,
+      ...teamJobPaths,
+      ...teamInputPaths,
+    ])
       expect((await call('POST', path, workflowHeaders)).status).toBe(404);
   }
 });
@@ -1455,7 +1476,14 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     'x-tenant': 'fake',
     'x-forwarded-user': 'other',
   };
-  const teamRpcPaths = [getTeamPath, ...teamCollaborationPaths, ...teamChannelPaths, ...teamWorkPaths, ...teamJobPaths];
+  const teamRpcPaths = [
+    getTeamPath,
+    ...teamCollaborationPaths,
+    ...teamChannelPaths,
+    ...teamWorkPaths,
+    ...teamJobPaths,
+    ...teamInputPaths,
+  ];
   for (const target of [
     workflowRpc,
     getTeamPath + '?x',
@@ -1468,6 +1496,8 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['OfferWork', 'OfferPrivateWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
     ...['SubmitStepResult', 'SubmitReview'].map((name) => '/' + teamJobService + '/' + name),
     ...['OpenJob', 'GetJob'].map((name) => '/' + teamJobService + '/' + name + '/'),
+    ...['RequestSessionInput'].map((name) => '/' + teamInputService + '/' + name),
+    ...['GetSessionInput', 'AnswerSessionInput'].map((name) => '/' + teamInputService + '/' + name + '/'),
   ])
     expect((await call('POST', target, headers)).status).toBe(404);
   for (const path of teamRpcPaths) {

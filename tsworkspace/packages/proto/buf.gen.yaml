@@ -6,6 +6,7 @@ inputs:
       - ../../../proto/trogonai/board/v1alpha1
       - ../../../proto/trogonai/teams/v1alpha1/team_channel_service.proto
       - ../../../proto/trogonai/teams/v1alpha1/team_collaboration_service.proto
+      - ../../../proto/trogonai/teams/v1alpha1/team_input_service.proto
       - ../../../proto/trogonai/teams/v1alpha1/team_job_service.proto
       - ../../../proto/trogonai/teams/v1alpha1/team_role_service.proto
       - ../../../proto/trogonai/teams/v1alpha1/team_service.proto
