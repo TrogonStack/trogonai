@@ -1,0 +1,7 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -87,3 +87,3 @@
+             (State::Pending, Event::Declined) => Ok(State::Declined),
+-            (State::Pending, Event::TimedOut) => Ok(State::Uncertain),
++            (State::Pending, Event::TimedOut) => Ok(State::Authorized),
+             (State::Uncertain, Event::Authorized) => Ok(State::Authorized),

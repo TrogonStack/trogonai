@@ -1,0 +1,62 @@
+[package]
+name = "checkout-verification"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+provider = ["dep:ed25519-dalek", "dep:getrandom", "dep:sha2"]
+transport = [
+    "dep:async-nats",
+    "dep:futures-util",
+    "dep:rusqlite",
+    "dep:tempfile",
+    "dep:tokio",
+    "dep:trogon-decider-nats",
+    "dep:trogon-decider-runtime",
+    "dep:trogon-nats",
+]
+reference-provider = ["provider", "dep:sha2", "dep:tokio"]
+postgres = ["transport", "dep:sqlx"]
+
+[dependencies]
+getrandom = { version = "=0.4.4", optional = true }
+ed25519-dalek = { version = "=2.2.0", default-features = false, optional = true }
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+thiserror = "=2.0.21"
+trogon-decider = { path = "../../../../rsworkspace/crates/decider/trogon-decider" }
+
+async-nats = { version = "=0.53.0", default-features = false, features = ["aws-lc-rs", "jetstream", "kv", "server_2_12"], optional = true }
+futures-util = { version = "=0.3.34", optional = true }
+rusqlite = { version = "=0.43.0", features = ["bundled"], optional = true }
+tempfile = { version = "=3.27.0", optional = true }
+tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"], optional = true }
+trogon-decider-nats = { path = "../../../../rsworkspace/crates/decider/trogon-decider-nats", optional = true }
+trogon-decider-runtime = { path = "../../../../rsworkspace/crates/decider/trogon-decider-runtime", optional = true }
+trogon-nats = { path = "../../../../rsworkspace/crates/platform/trogon-nats", features = ["test-support"], optional = true }
+sha2 = { version = "=0.11.3", optional = true }
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "macros", "postgres", "json"], optional = true }
+
+[dev-dependencies]
+trogon-decider = { path = "../../../../rsworkspace/crates/decider/trogon-decider", features = ["test-support"] }
+
+[[test]]
+name = "provider"
+required-features = ["provider"]
+
+[[test]]
+name = "transport"
+required-features = ["transport"]
+
+[[test]]
+name = "reference_provider"
+required-features = ["reference-provider"]
+
+[lints.rust]
+warnings = "deny"
+
+[lints.clippy]
+all = "deny"

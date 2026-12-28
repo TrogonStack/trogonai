@@ -1,0 +1,311 @@
+{
+  "states": [
+    "New",
+    "Pending",
+    "Uncertain",
+    "Authorized",
+    "Declined",
+    "Captured"
+  ],
+  "commands": [
+    "Request",
+    "Authorize",
+    "Decline",
+    "Timeout",
+    "Capture"
+  ],
+  "events": [
+    "Requested",
+    "Authorized",
+    "Declined",
+    "TimedOut",
+    "Captured"
+  ],
+  "scenarios": [
+    {
+      "id": "new-request",
+      "given": [],
+      "when": "Request",
+      "then": "Requested",
+      "state": "Pending"
+    },
+    {
+      "id": "new-authorize",
+      "given": [],
+      "when": "Authorize",
+      "then": null,
+      "state": "New"
+    },
+    {
+      "id": "new-decline",
+      "given": [],
+      "when": "Decline",
+      "then": null,
+      "state": "New"
+    },
+    {
+      "id": "new-timeout",
+      "given": [],
+      "when": "Timeout",
+      "then": null,
+      "state": "New"
+    },
+    {
+      "id": "new-capture",
+      "given": [],
+      "when": "Capture",
+      "then": null,
+      "state": "New"
+    },
+    {
+      "id": "pending-request",
+      "given": [
+        "Requested"
+      ],
+      "when": "Request",
+      "then": null,
+      "state": "Pending"
+    },
+    {
+      "id": "pending-authorize",
+      "given": [
+        "Requested"
+      ],
+      "when": "Authorize",
+      "then": "Authorized",
+      "state": "Authorized"
+    },
+    {
+      "id": "pending-decline",
+      "given": [
+        "Requested"
+      ],
+      "when": "Decline",
+      "then": "Declined",
+      "state": "Declined"
+    },
+    {
+      "id": "pending-timeout",
+      "given": [
+        "Requested"
+      ],
+      "when": "Timeout",
+      "then": "TimedOut",
+      "state": "Uncertain"
+    },
+    {
+      "id": "pending-capture",
+      "given": [
+        "Requested"
+      ],
+      "when": "Capture",
+      "then": null,
+      "state": "Pending"
+    },
+    {
+      "id": "uncertain-request",
+      "given": [
+        "Requested",
+        "TimedOut"
+      ],
+      "when": "Request",
+      "then": null,
+      "state": "Uncertain"
+    },
+    {
+      "id": "uncertain-authorize",
+      "given": [
+        "Requested",
+        "TimedOut"
+      ],
+      "when": "Authorize",
+      "then": "Authorized",
+      "state": "Authorized"
+    },
+    {
+      "id": "uncertain-decline",
+      "given": [
+        "Requested",
+        "TimedOut"
+      ],
+      "when": "Decline",
+      "then": "Declined",
+      "state": "Declined"
+    },
+    {
+      "id": "uncertain-timeout",
+      "given": [
+        "Requested",
+        "TimedOut"
+      ],
+      "when": "Timeout",
+      "then": null,
+      "state": "Uncertain"
+    },
+    {
+      "id": "uncertain-capture",
+      "given": [
+        "Requested",
+        "TimedOut"
+      ],
+      "when": "Capture",
+      "then": null,
+      "state": "Uncertain"
+    },
+    {
+      "id": "authorized-request",
+      "given": [
+        "Requested",
+        "Authorized"
+      ],
+      "when": "Request",
+      "then": null,
+      "state": "Authorized"
+    },
+    {
+      "id": "authorized-authorize",
+      "given": [
+        "Requested",
+        "Authorized"
+      ],
+      "when": "Authorize",
+      "then": null,
+      "state": "Authorized"
+    },
+    {
+      "id": "authorized-decline",
+      "given": [
+        "Requested",
+        "Authorized"
+      ],
+      "when": "Decline",
+      "then": null,
+      "state": "Authorized"
+    },
+    {
+      "id": "authorized-timeout",
+      "given": [
+        "Requested",
+        "Authorized"
+      ],
+      "when": "Timeout",
+      "then": null,
+      "state": "Authorized"
+    },
+    {
+      "id": "authorized-capture",
+      "given": [
+        "Requested",
+        "Authorized"
+      ],
+      "when": "Capture",
+      "then": "Captured",
+      "state": "Captured"
+    },
+    {
+      "id": "declined-request",
+      "given": [
+        "Requested",
+        "Declined"
+      ],
+      "when": "Request",
+      "then": null,
+      "state": "Declined"
+    },
+    {
+      "id": "declined-authorize",
+      "given": [
+        "Requested",
+        "Declined"
+      ],
+      "when": "Authorize",
+      "then": null,
+      "state": "Declined"
+    },
+    {
+      "id": "declined-decline",
+      "given": [
+        "Requested",
+        "Declined"
+      ],
+      "when": "Decline",
+      "then": null,
+      "state": "Declined"
+    },
+    {
+      "id": "declined-timeout",
+      "given": [
+        "Requested",
+        "Declined"
+      ],
+      "when": "Timeout",
+      "then": null,
+      "state": "Declined"
+    },
+    {
+      "id": "declined-capture",
+      "given": [
+        "Requested",
+        "Declined"
+      ],
+      "when": "Capture",
+      "then": null,
+      "state": "Declined"
+    },
+    {
+      "id": "captured-request",
+      "given": [
+        "Requested",
+        "Authorized",
+        "Captured"
+      ],
+      "when": "Request",
+      "then": null,
+      "state": "Captured"
+    },
+    {
+      "id": "captured-authorize",
+      "given": [
+        "Requested",
+        "Authorized",
+        "Captured"
+      ],
+      "when": "Authorize",
+      "then": null,
+      "state": "Captured"
+    },
+    {
+      "id": "captured-decline",
+      "given": [
+        "Requested",
+        "Authorized",
+        "Captured"
+      ],
+      "when": "Decline",
+      "then": null,
+      "state": "Captured"
+    },
+    {
+      "id": "captured-timeout",
+      "given": [
+        "Requested",
+        "Authorized",
+        "Captured"
+      ],
+      "when": "Timeout",
+      "then": null,
+      "state": "Captured"
+    },
+    {
+      "id": "captured-capture",
+      "given": [
+        "Requested",
+        "Authorized",
+        "Captured"
+      ],
+      "when": "Capture",
+      "then": null,
+      "state": "Captured"
+    }
+  ]
+}

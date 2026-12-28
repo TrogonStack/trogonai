@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Exercise the checkout Event Model, Decider, JetStream, SQLite and formal controls"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+mise exec github:leanprover/lean4@4.35.0-rc4 -- python3 projects/scheduler-proof/setup.py
+exec mise exec github:leanprover/lean4@4.35.0-rc4 -- python3 -B projects/verification-platform/checkout/verify.py "$@"
