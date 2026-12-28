@@ -34,14 +34,50 @@ pub(crate) async fn channel_list<B: TeamChannelBackend>(
     scope: &TeamProjectScope,
     request: CallToolRequestParams,
 ) -> Result<CallToolResult, PeerMcpError> {
-    let _: ChannelListInput = parse_input(request, &CHANNEL_LIST)?;
+    let input: ChannelListInput = parse_input(request, &CHANNEL_LIST)?;
+    let page_size = match input.page_size {
+        None => None,
+        Some(size) if (1..=128).contains(&size) => Some(size),
+        Some(_) => {
+            return Err(invalid_value(
+                &CHANNEL_LIST,
+                "page_size",
+                "is a channel page size from 1 through 128",
+            ));
+        }
+    };
+    let after_channel_id = match (&page_size, input.after_channel_id) {
+        (None, Some(_)) => {
+            return Err(invalid_value(
+                &CHANNEL_LIST,
+                "after_channel_id",
+                "requires page_size from 1 through 128",
+            ));
+        }
+        (_, None) => None,
+        (Some(_), Some(value)) => Some(opaque(&CHANNEL_LIST, "after_channel_id", value)?.into_string()),
+    };
+    let query = ListChannelsRequest {
+        project_id: project_id(scope),
+        team_id: team_id(scope),
+        page_size,
+        after_channel_id,
+    };
     let response = backend
-        .list_channels(&ListChannelsRequest {
-            project_id: project_id(scope),
-            team_id: team_id(scope),
-        })
+        .list_channels(&query)
         .await
         .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;
+    if (response.next_after_channel_id.is_some() && page_size.is_none())
+        || page_size.is_some_and(|size| response.channels.len() > size as usize)
+        || query.after_channel_id.as_ref().is_some_and(|after| {
+            response
+                .channels
+                .iter()
+                .any(|channel| channel.channel_id.as_ref().is_none_or(|id| id <= after))
+        })
+    {
+        return Err(PeerMcpError::InvalidMetadata);
+    }
     json_result(channel_summaries(response)?)
 }
 

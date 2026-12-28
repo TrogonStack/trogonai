@@ -14,7 +14,9 @@ use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams as wire;
 
 use super::{
+    super::constants::{CHANNEL_PAGE_LIMIT, CHANNEL_SCAN_LIMIT},
     Actor, Channels,
+    page::{PageMode, parse_page, take_page},
     request::{Action, Request},
 };
 
@@ -91,7 +93,17 @@ impl Channels {
 
     pub(super) async fn execute(&self, actor: &Actor, request: Request) -> Result<Vec<u8>, Error> {
         let (stream, action) = match request {
-            Request::List { project, team } => return Ok(self.list(actor, &project, &team).await?.encode_to_vec()),
+            Request::List {
+                project,
+                team,
+                page_size,
+                after_channel_id,
+            } => {
+                return Ok(self
+                    .list(actor, &project, &team, page_size, after_channel_id)
+                    .await?
+                    .encode_to_vec());
+            }
             Request::Named { stream, action } => (stream, action),
         };
         Ok(match action {
@@ -125,16 +137,43 @@ impl Channels {
         })
     }
 
-    async fn list(&self, actor: &Actor, project: &str, team: &str) -> Result<wire::ListChannelsResponse, Error> {
-        let ids = self
-            .store
-            .list_channels(project, team, None, 128)
-            .await
-            .map_err(listing)?;
+    async fn list(
+        &self,
+        actor: &Actor,
+        project: &str,
+        team: &str,
+        page_size: Option<u32>,
+        after_channel_id: Option<String>,
+    ) -> Result<wire::ListChannelsResponse, Error> {
+        let tenant = self.store.tenant().value.as_str();
+        let mode = parse_page(tenant, project, team, page_size, after_channel_id)?;
+        let (ids, next_after_channel_id) = match mode {
+            PageMode::Legacy => {
+                let ids = self
+                    .store
+                    .list_channels(project, team, None, CHANNEL_PAGE_LIMIT)
+                    .await
+                    .map_err(listing)?;
+                (ids, None)
+            }
+            PageMode::Keyset {
+                page_size,
+                after_channel_id,
+            } => {
+                // Store discovery is already sorted and exclusive-after filtered.
+                // Scan farther than one page, then replay only the bounded slice.
+                let ids = self
+                    .store
+                    .list_channels(project, team, after_channel_id.as_deref(), CHANNEL_SCAN_LIMIT)
+                    .await
+                    .map_err(listing)?;
+                let page = take_page(ids, page_size);
+                (page.channel_ids, page.next_after_channel_id)
+            }
+        };
         let mut channels = Vec::with_capacity(ids.len());
         for channel_id in ids {
-            let scope = ChannelScope::new(self.store.tenant().value.as_str(), project, team, &channel_id)
-                .map_err(|_| Error::InvalidInput)?;
+            let scope = ChannelScope::new(tenant, project, team, &channel_id).map_err(|_| Error::InvalidInput)?;
             let stream = ChannelStreamId::try_from(scope).map_err(|_| Error::InvalidInput)?;
             let (state, _) = self.store.history(&stream).await.map_err(unavailable)?;
             let revision = state.snapshot().revision.ok_or(Error::NotFound)?;
@@ -145,7 +184,10 @@ impl Channels {
                 archived: Some(state.snapshot().archived),
             });
         }
-        Ok(wire::ListChannelsResponse { channels })
+        Ok(wire::ListChannelsResponse {
+            channels,
+            next_after_channel_id,
+        })
     }
 
     async fn read(

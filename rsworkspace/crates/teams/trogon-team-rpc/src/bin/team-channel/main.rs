@@ -38,8 +38,13 @@ struct Options {
 
 fn require_channel_unless_list(options: &Options) -> Result<()> {
     match (&options.operation, &options.channel) {
-        (Operation::List, None) => Ok(()),
-        (Operation::List, Some(_)) => Err(anyhow!("list uses the whole team, omit --channel")),
+        (Operation::List { after_channel_id, .. }, None) => {
+            if let Some(after) = after_channel_id {
+                ChannelScope::new(&options.tenant, &options.project, &options.team, after)?;
+            }
+            Ok(())
+        }
+        (Operation::List { .. }, Some(_)) => Err(anyhow!("list uses the whole team, omit --channel")),
         (_, None) => Err(anyhow!("--channel is required")),
         (_, Some(channel)) => {
             ChannelScope::new(&options.tenant, &options.project, &options.team, channel)?;
@@ -51,7 +56,13 @@ fn require_channel_unless_list(options: &Options) -> Result<()> {
 #[derive(Subcommand)]
 enum Operation {
     /// Discover channels for this Project and Team without message bodies.
-    List,
+    List {
+        #[arg(long, default_value = "128", value_parser = clap::value_parser!(u32).range(1..=128))]
+        page_size: u32,
+        /// Resume after the last channel returned on the previous page.
+        #[arg(long)]
+        after_channel_id: Option<String>,
+    },
     /// Read membership, current revision and unread posts without acknowledging them.
     Read {
         #[arg(long, default_value = "32", value_parser = clap::value_parser!(u32).range(1..=128))]
@@ -119,7 +130,27 @@ fn page(response: ReadChannelResponse) -> Value {
     ]))
 }
 
-fn summaries(response: ListChannelsResponse) -> Value {
+fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> Result<Value> {
+    let limit = usize::try_from(size)?;
+    ensure!(response.channels.len() <= limit, "oversized channel page");
+    let mut previous = after;
+    for channel in &response.channels {
+        let id = channel
+            .channel_id
+            .as_deref()
+            .ok_or_else(|| anyhow!("missing channel ID"))?;
+        ensure!(
+            !id.is_empty() && previous.is_none_or(|cursor| cursor < id),
+            "unordered channel page"
+        );
+        previous = Some(id);
+    }
+    if let Some(next) = response.next_after_channel_id.as_deref() {
+        ensure!(
+            response.channels.len() == limit && previous == Some(next),
+            "invalid channel continuation"
+        );
+    }
     let channels = response
         .channels
         .into_iter()
@@ -132,7 +163,11 @@ fn summaries(response: ListChannelsResponse) -> Value {
             ]))
         })
         .collect();
-    Value::Object(Map::from_iter([("channels".into(), Value::Array(channels))]))
+    let mut page = Map::from_iter([("channels".into(), Value::Array(channels))]);
+    if let Some(next) = response.next_after_channel_id {
+        page.insert("next_after_channel_id".into(), next.into());
+    }
+    Ok(Value::Object(page))
 }
 
 async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
@@ -146,9 +181,19 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
     .into();
     let channel_id = options.channel;
     let revision = match options.operation {
-        Operation::List => {
-            let response = rpc.list_channels(&ListChannelsRequest { project_id, team_id }).await?;
-            return Ok(summaries(response));
+        Operation::List {
+            page_size,
+            after_channel_id,
+        } => {
+            let response = rpc
+                .list_channels(&ListChannelsRequest {
+                    project_id,
+                    team_id,
+                    page_size: Some(page_size),
+                    after_channel_id: after_channel_id.clone(),
+                })
+                .await?;
+            return summaries(response, page_size, after_channel_id.as_deref());
         }
         Operation::Read { limit } => {
             let response = rpc

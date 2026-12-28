@@ -6,6 +6,10 @@ import { teamTransport } from './team-transport';
 /** Proto `PostToChannelRequest.text` max_bytes. */
 export const MAX_CHANNEL_TEXT_BYTES = 2048;
 
+const CHANNEL_PAGE_SIZE = 128;
+const CHANNEL_PAGE_LIMIT = 32;
+const CHANNEL_LIST_LIMIT = 4096;
+
 export type ChannelPost = {
   revision: bigint;
   messageId: string;
@@ -137,32 +141,59 @@ export function hasControlChar(value: string) {
   return false;
 }
 
-function summaries(reply: teamChannel.ListChannelsResponse): ChannelSummary[] {
-  const seen = new Set<string>();
-  return reply.channels.map(({ channelId, revision, joined, archived }) => {
-    if (
-      !channelId ||
-      channelId.trim() !== channelId ||
-      textByteLength(channelId) > 128 ||
-      hasControlChar(channelId) ||
-      !revision ||
-      seen.has(channelId)
-    )
-      invalid();
-    seen.add(channelId);
+function opaqueChannelId(channelId: string) {
+  return (
+    !!channelId && channelId.trim() === channelId && textByteLength(channelId) <= 128 && !hasControlChar(channelId)
+  );
+}
+
+// The host orders UTF-8 bytes. UTF-16 string comparison would put
+// supplementary characters before IDs starting with U+E000.
+function precedes(left: Uint8Array, right: Uint8Array) {
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    if (left[i] !== right[i]) return left[i]! < right[i]!;
+  }
+  return left.length < right.length;
+}
+
+function summaries(reply: teamChannel.ListChannelsResponse, after: string): ChannelSummary[] {
+  if (reply.channels.length > CHANNEL_PAGE_SIZE) invalid();
+  const encoder = new TextEncoder();
+  let previous = encoder.encode(after);
+  const page = reply.channels.map(({ channelId, revision, joined, archived }) => {
+    if (!opaqueChannelId(channelId) || !revision) invalid();
+    const current = encoder.encode(channelId);
+    if (!precedes(previous, current)) invalid();
+    previous = current;
     return { channelId, revision, joined, archived };
   });
+  if (reply.nextAfterChannelId && reply.nextAfterChannelId !== page.at(-1)?.channelId) invalid();
+  return page;
 }
 
 export function channelClient(tag: string): ChannelClient {
   const client = createClient(teamChannel.TeamChannelService, teamTransport(tag));
   return {
     async listChannels(input) {
-      const reply = await client.listChannels(
-        { projectId: { value: input.project }, teamId: { value: input.teamId } },
-        { signal: input.signal },
-      );
-      return summaries(reply);
+      const collected: ChannelSummary[] = [];
+      let afterChannelId = '';
+      for (let requests = 0; requests < CHANNEL_PAGE_LIMIT; requests++) {
+        const reply = await client.listChannels(
+          {
+            projectId: { value: input.project },
+            teamId: { value: input.teamId },
+            pageSize: CHANNEL_PAGE_SIZE,
+            ...(afterChannelId ? { afterChannelId } : {}),
+          },
+          { signal: input.signal },
+        );
+        const page = summaries(reply, afterChannelId);
+        if (collected.length + page.length > CHANNEL_LIST_LIMIT) invalid();
+        collected.push(...page);
+        if (!reply.nextAfterChannelId) return collected;
+        afterChannelId = reply.nextAfterChannelId;
+      }
+      invalid();
     },
     async readChannel(input) {
       const reply = await client.readChannel({ ...scope(input), limit: input.limit }, { signal: input.signal });

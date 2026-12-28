@@ -1,5 +1,9 @@
 mod commands;
+mod page;
 mod request;
+
+#[cfg(test)]
+mod tests;
 
 use async_nats::jetstream;
 use std::num::NonZeroU32;

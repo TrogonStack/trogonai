@@ -14,6 +14,8 @@ fn channel_id() -> Option<String> {
 
 fn list_channels() -> ListChannelsRequest {
     ListChannelsRequest {
+        page_size: None,
+        after_channel_id: None,
         project_id: setup::project().into(),
         team_id: setup::team().into(),
     }

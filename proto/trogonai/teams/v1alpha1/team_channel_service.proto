@@ -122,6 +122,17 @@ message ReadChannelResponse {
 message ListChannelsRequest {
   trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
   TeamId team_id = 2 [(buf.validate.field).required = true];
+  // Request 1 to 128 summaries. Omitting this retains the original complete
+  // list contract, which fails when more than 128 channels exist.
+  uint32 page_size = 3 [(buf.validate.field).uint32 = {
+    gte: 1
+    lte: 128
+  }];
+  // Exclusive channel ID in ascending UTF-8 byte order. Requires page_size.
+  string after_channel_id = 4 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 128
+  }];
 }
 
 message ChannelSummary {
@@ -133,4 +144,6 @@ message ChannelSummary {
 
 message ListChannelsResponse {
   repeated ChannelSummary channels = 1;
+  // Last emitted ID when another page exists. Each request checks access again.
+  string next_after_channel_id = 2;
 }

@@ -66,7 +66,7 @@ connection carries requests and replies without owning business state.
 | Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds). A private role worker waits for an eligible assignment. A general worker can wake for any permitted inbox turn | Lease expiry, detach, host that cannot read Peer history |
 | Console activity list | Peer delivery state, presence and control decisions. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
-| Channel directory | Channel histories for one Project and Team. Fails closed above 128 channels | Known channel IDs remain readable by direct request |
+| Channel directory | Channel summaries for one Project and Team, ordered by channel ID. Resume after `next_after_channel_id` with `after_channel_id` | Known channel IDs remain readable by direct request |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
 | Connect and NATS RPC | Transport only | Connection loss. Retry with the original request ID after reading current revision. |
 
@@ -106,7 +106,7 @@ protect tools with their own idempotency.
 | Work and job history | 16,384 events. Further writes fail, including cancellation |
 | Peer, channel, route and handoff-control history | 4,096 events |
 | Retained Peer histories per host | 128 |
-| Channel discovery per Team | 128. Overflow returns no partial list |
+| Channel discovery per Team | 4,096 channel IDs. Set `page_size` from 1 to 128. Unpaged requests fail above 128 channels |
 | Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 offers |
 | Claim-next candidates per scan | 8 |
 | Private or channel post size | 2,048 UTF-8 bytes |
@@ -156,7 +156,10 @@ The binding survives claim expiry, restart, completion and cancellation.
 An exact offer retry uses the recorded binding even after the message
 leaves the pending list.
 
-Discovery filters private tasks before pagination. Agent reads, claims,
+Discovery filters private tasks before pagination. The CLI and MCP list
+responses include `private_only: true` for bound tasks. Use `team-peer run-role`
+on the recipient Session for those tasks. MCP omits inbox readiness and
+recipient identifiers from its list. Agent reads, claims,
 renewals and completions require the same Peer and revision. Generic
 `ClaimWork` cannot take a bound task. Existing `OfferWork` tasks remain
 open to eligible workers even when their correlation matches a message ID.

@@ -395,6 +395,16 @@ fn default_channel_list() -> ListChannelsResponse {
             joined: Some(true),
             archived: Some(false),
         }],
+        next_after_channel_id: None,
+    }
+}
+
+fn channel_summary(channel_id: &str, revision: u64) -> ChannelSummary {
+    ChannelSummary {
+        channel_id: Some(channel_id.into()),
+        revision: Some(revision),
+        joined: Some(true),
+        archived: Some(false),
     }
 }
 
@@ -416,6 +426,18 @@ fn offer(task_id: &str, revision: u64) -> EligibleWork {
     EligibleWork {
         private_only: None,
         private_request_ready: None,
+        task_id: Some(task_id.into()),
+        revision: Some(revision),
+        role_id: Some("reviewer".into()),
+        offer_budget: Some(3),
+    }
+}
+
+fn private_offer(task_id: &str, revision: u64) -> EligibleWork {
+    EligibleWork {
+        private_only: Some(true),
+        // Readiness stays host-local; MCP must never surface it.
+        private_request_ready: Some(true),
         task_id: Some(task_id.into()),
         revision: Some(revision),
         role_id: Some("reviewer".into()),
@@ -512,6 +534,7 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
     );
     assert_eq!(listed["channels"].as_array().expect("channels").len(), 1);
     assert_eq!(listed["channels"][0]["channel_id"], "reviews");
+    assert!(listed.get("next_after_channel_id").is_none());
     assert!(listed["channels"][0].get("text").is_none());
     assert!(listed["channels"][0].get("posts").is_none());
     assert!(listed["channels"][0].get("message_id").is_none());
@@ -576,6 +599,8 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
             list.team_id.as_option().and_then(|id| id.value.as_deref()),
             Some("checkout")
         );
+        assert_eq!(list.page_size, None);
+        assert_eq!(list.after_channel_id, None);
         let ChannelCall::Read(read) = &recorded[1] else {
             panic!("expected read");
         };
@@ -654,10 +679,21 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     assert_eq!(listed["offers"][0]["role_id"], "reviewer");
     assert_eq!(listed["offers"][0]["offer_budget"], 3);
     assert!(listed.get("next_after_task_id").is_none());
+    assert!(listed["offers"][0].get("private_only").is_none());
+    assert!(listed["offers"][0].get("private_request_ready").is_none());
     assert!(listed["offers"][0].get("correlation_id").is_none());
     assert!(listed["offers"][0].get("evidence_ref").is_none());
     assert!(listed["offers"][0].get("text").is_none());
     assert!(ServerHandler::get_tool(&adapter, "team_job_get").is_none());
+    let list_tool = ServerHandler::get_tool(&adapter, "team_work_list").expect("list tool");
+    let list_description = list_tool.description.as_deref().expect("list description");
+    assert!(list_description.contains("private_only"));
+    assert!(list_description.contains("team-peer run-role"));
+    assert!(list_description.contains("team_work_claim cannot claim"));
+    let claim_tool = ServerHandler::get_tool(&adapter, "team_work_claim").expect("claim tool");
+    let claim_description = claim_tool.description.as_deref().expect("claim description");
+    assert!(claim_description.contains("private_only"));
+    assert!(claim_description.contains("team-peer run-role"));
 
     let page = result_json(
         adapter
@@ -757,6 +793,180 @@ async fn work_tools_reject_caller_overrides_and_preserve_safe_pages() {
     assert_eq!(claim.task_id.as_deref(), Some("verify-retry"));
     assert_eq!(claim.role_id.as_deref(), Some("reviewer"));
     assert_eq!(claim.budget, Some(3));
+}
+
+#[tokio::test]
+async fn channel_list_pages_opt_in_and_rejects_cursor_without_size() {
+    let channel = channel_backend(ListChannelsResponse {
+        channels: vec![channel_summary("channel-a", 1), channel_summary("channel-b", 2)],
+        next_after_channel_id: Some("channel-b".into()),
+    });
+    let calls = channel.calls.clone();
+    let list_response = channel.list_response.clone();
+    let adapter = team_adapter(Some(channel), None, None);
+    bind(&adapter).await;
+
+    let first = result_json(
+        adapter
+            .invoke(request("team_channel_list", json!({"page_size":2})))
+            .await
+            .expect("first page"),
+    );
+    assert_eq!(first["channels"].as_array().expect("channels").len(), 2);
+    assert_eq!(first["next_after_channel_id"], "channel-b");
+
+    *list_response.lock().expect("list") = ListChannelsResponse {
+        channels: vec![channel_summary("channel-c", 3)],
+        next_after_channel_id: None,
+    };
+    let second = result_json(
+        adapter
+            .invoke(request(
+                "team_channel_list",
+                json!({"page_size":2,"after_channel_id":"channel-b"}),
+            ))
+            .await
+            .expect("second page"),
+    );
+    assert_eq!(second["channels"].as_array().expect("channels").len(), 1);
+    assert_eq!(second["channels"][0]["channel_id"], "channel-c");
+    assert!(second.get("next_after_channel_id").is_none());
+
+    {
+        let recorded = calls.lock().expect("calls");
+        assert_eq!(recorded.len(), 2);
+        let ChannelCall::List(first_req) = &recorded[0] else {
+            panic!("expected list");
+        };
+        assert_eq!(first_req.page_size, Some(2));
+        assert_eq!(first_req.after_channel_id, None);
+        let ChannelCall::List(second_req) = &recorded[1] else {
+            panic!("expected list");
+        };
+        assert_eq!(second_req.page_size, Some(2));
+        assert_eq!(second_req.after_channel_id.as_deref(), Some("channel-b"));
+    }
+
+    for (args, label) in [
+        (json!({"after_channel_id":"channel-b"}), "cursor without size"),
+        (json!({"page_size":0}), "zero page"),
+        (json!({"page_size":129}), "oversized page"),
+        (json!({"page_size":2,"after_channel_id":"bad\nid"}), "opaque cursor"),
+    ] {
+        let error = adapter
+            .invoke(request("team_channel_list", args))
+            .await
+            .expect_err(label);
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidArguments, "{label}");
+    }
+    assert_eq!(calls.lock().expect("calls").len(), 2);
+
+    *list_response.lock().expect("list") = ListChannelsResponse {
+        channels: vec![channel_summary("channel-a", 1)],
+        next_after_channel_id: Some("channel-z".into()),
+    };
+    let mismatched = adapter
+        .invoke(request("team_channel_list", json!({"page_size":1})))
+        .await
+        .expect_err("mismatched cursor");
+    assert_eq!(mismatched.code(), PeerMcpErrorCode::InvalidMetadata);
+
+    *list_response.lock().expect("list") = ListChannelsResponse {
+        channels: vec![],
+        next_after_channel_id: Some("channel-a".into()),
+    };
+    let empty_with_next = adapter
+        .invoke(request("team_channel_list", json!({"page_size":1})))
+        .await
+        .expect_err("empty with next");
+    assert_eq!(empty_with_next.code(), PeerMcpErrorCode::InvalidMetadata);
+    *list_response.lock().expect("list") = ListChannelsResponse {
+        channels: vec![channel_summary("channel-a", 1), channel_summary("channel-b", 2)],
+        next_after_channel_id: Some("channel-b".into()),
+    };
+    for args in [
+        json!({"page_size":1}),
+        json!({"page_size":2,"after_channel_id":"channel-b"}),
+    ] {
+        let error = adapter
+            .invoke(request("team_channel_list", args))
+            .await
+            .expect_err("page bounds ignored");
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidMetadata);
+    }
+    for second in ["channel-a", "channel-b"] {
+        *list_response.lock().expect("list") = ListChannelsResponse {
+            channels: vec![channel_summary("channel-b", 1), channel_summary(second, 2)],
+            next_after_channel_id: None,
+        };
+        let invalid = adapter
+            .invoke(request("team_channel_list", json!({"page_size":2})))
+            .await
+            .expect_err("unordered channel IDs");
+        assert_eq!(invalid.code(), PeerMcpErrorCode::InvalidMetadata);
+    }
+    assert_eq!(calls.lock().expect("calls").len(), 8);
+}
+
+#[tokio::test]
+async fn work_list_maps_private_only_on_mixed_pages_without_leaking_binding() {
+    let mut unbound = offer("task-c", 3);
+    unbound.private_only = Some(false);
+    unbound.private_request_ready = Some(true);
+    let work = work_backend(ListEligibleWorkResponse {
+        offers: vec![offer("task-a", 1), private_offer("task-b", 2), unbound],
+        next_after_task_id: Some("task-c".into()),
+    });
+    let list_response = work.list_response.clone();
+    let adapter = team_adapter(None, Some(work), None);
+    bind(&adapter).await;
+
+    let first = result_json(
+        adapter
+            .invoke(request("team_work_list", json!({"page_size":3})))
+            .await
+            .expect("mixed page"),
+    );
+    let offers = first["offers"].as_array().expect("offers");
+    assert_eq!(offers.len(), 3);
+    assert_eq!(offers[0]["task_id"], "task-a");
+    assert!(offers[0].get("private_only").is_none());
+    assert!(offers[0].get("private_request_ready").is_none());
+    assert_eq!(offers[1]["task_id"], "task-b");
+    assert_eq!(offers[1]["private_only"], true);
+    let mut private_keys = offers[1]
+        .as_object()
+        .expect("private row")
+        .keys()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    private_keys.sort_unstable();
+    assert_eq!(
+        private_keys,
+        ["offer_budget", "private_only", "revision", "role_id", "task_id"]
+    );
+    assert_eq!(offers[2]["task_id"], "task-c");
+    assert!(offers[2].get("private_only").is_none());
+    assert!(offers[2].get("private_request_ready").is_none());
+    assert_eq!(first["next_after_task_id"], "task-c");
+
+    *list_response.lock().expect("list") = ListEligibleWorkResponse {
+        offers: vec![offer("task-d", 4)],
+        next_after_task_id: None,
+    };
+    let second = result_json(
+        adapter
+            .invoke(request(
+                "team_work_list",
+                json!({"page_size":3,"after_task_id":"task-c"}),
+            ))
+            .await
+            .expect("next page"),
+    );
+    assert_eq!(second["offers"].as_array().expect("offers").len(), 1);
+    assert_eq!(second["offers"][0]["task_id"], "task-d");
+    assert!(second["offers"][0].get("private_only").is_none());
+    assert!(second.get("next_after_task_id").is_none());
 }
 
 #[tokio::test]
@@ -891,6 +1101,7 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
                 archived: Some(false),
             })
             .collect(),
+        next_after_channel_id: None,
     };
     let overflow = adapter
         .invoke(request("team_channel_list", json!({})))

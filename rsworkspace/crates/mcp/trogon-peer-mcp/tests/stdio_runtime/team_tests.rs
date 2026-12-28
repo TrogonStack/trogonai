@@ -53,6 +53,7 @@ fn channel_list_response() -> ListChannelsResponse {
             joined: Some(true),
             archived: Some(false),
         }],
+        next_after_channel_id: None,
     }
 }
 
@@ -128,6 +129,8 @@ async fn serve_deterministic_team_lists(client: &Client) -> TestResult<[async_na
         ListChannelsRequest {
             project_id: project.clone().into(),
             team_id: team.clone().into(),
+            page_size: None,
+            after_channel_id: None,
         }
         .encode_to_vec(),
         channel_list_response().encode_to_vec(),
