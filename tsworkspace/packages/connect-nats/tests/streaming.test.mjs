@@ -514,6 +514,45 @@ for (const read of [false, true]) {
   );
 }
 
+test('cancel after the responder subscribes but before ack closes the call', { timeout: 5000 }, async (t) => {
+  const say = t.mock.fn(async () => ({ value: 'ok' }));
+  const { connection: server } = await serve(t, { say }, { maxConcurrentStreams: 1 });
+  const connection = await connect({ servers: server.getServer() });
+  t.after(() => connection.close());
+  const client = createClient(descriptor, createNatsTransport({ connection }));
+
+  // Let the broker confirm the call subscription, then hold the responder's ack.
+  const bound = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  const subscribe = t.mock.method(server, 'subscribe');
+  const flush = server.flush.bind(server);
+  t.mock.method(
+    server,
+    'flush',
+    async () => {
+      await flush();
+      bound.resolve();
+      await resume.promise;
+    },
+    { times: 1 },
+  );
+
+  const abort = new AbortController();
+  const first = client.say(createAsyncIterable([]), { signal: abort.signal });
+  await bound.promise;
+  const call = subscribe.mock.calls[0].result;
+  assert.match(call.getSubject(), /^echo\.say\._rpc\./);
+  assert.equal(call.isClosed(), false);
+  abort.abort();
+  await assert.rejects(first, { code: Code.Canceled });
+  await call.closed;
+  assert.equal(say.mock.callCount(), 0);
+  resume.resolve();
+  assert.equal((await client.say(createAsyncIterable([]))).value, 'ok');
+  assert.equal(say.mock.callCount(), 1);
+});
+
 test(
   'a pending open accepts only a matching cancel and closes a late interceptor reply',
   { timeout: 5000 },
