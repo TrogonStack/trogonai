@@ -1,0 +1,57 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Hosted Console operations for the signed-in Project administrator.
+service TeamCollaborationService {
+  rpc GetActivity(GetActivityRequest) returns (GetActivityResponse);
+  rpc ControlHandoff(ControlHandoffRequest) returns (ControlHandoffResponse);
+}
+
+message GetActivityRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+}
+
+message GetActivityResponse {
+  // Newest first. No private message body or sealed content reference.
+  repeated HandoffActivity entries = 1;
+  bool can_control = 2;
+}
+
+message HandoffActivity {
+  string handoff_id = 1;
+  string sender_agent_id = 2;
+  string recipient_agent_id = 3;
+  // Acknowledgment records delivery to the application, not task completion.
+  string status = 4;
+  string reply_to = 5;
+  // Revision of the operator decisions for this handoff.
+  uint64 revision = 6;
+  int64 timestamp_ms = 7;
+}
+
+message ControlHandoffRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string handoff_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  string action = 5 [(buf.validate.field).string = {
+    in: [
+      "pause",
+      "resume",
+      "cancel"
+    ]
+  }];
+  string reason = 6 [(buf.validate.field).string.min_len = 1];
+  // Preserve this ID and the expected revision on retry.
+  string request_id = 7 [(buf.validate.field).string.min_len = 1];
+}
+
+message ControlHandoffResponse {
+  HandoffActivity entry = 1 [(buf.validate.field).required = true];
+}
