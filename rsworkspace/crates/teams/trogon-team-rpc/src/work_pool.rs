@@ -65,7 +65,6 @@ enum OfferKind {
 /// deterministic in unit tests without a live broker.
 #[async_trait]
 trait WorkPoolRpc: Send + Sync {
-    fn caller(&self) -> &str;
     async fn list_eligible_work(
         &self,
         project_id: &ProjectId,
@@ -77,9 +76,6 @@ trait WorkPoolRpc: Send + Sync {
 
 #[async_trait]
 impl WorkPoolRpc for WorkRpcClient {
-    fn caller(&self) -> &str {
-        self.caller_id()
-    }
     async fn list_eligible_work(
         &self,
         project_id: &ProjectId,
@@ -262,7 +258,7 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
 
         match client.claim_work(request).await {
             Ok(response) => {
-                let work = require_claimed_work(response, &candidate, client.caller())?;
+                let work = require_claimed_work(response, &candidate)?;
                 return Ok(Some(work));
             }
             Err(PoolFault::Conflict) => continue,
@@ -344,11 +340,7 @@ fn match_offer(
     }))
 }
 
-fn require_claimed_work(
-    response: ClaimWorkResponse,
-    candidate: &Candidate,
-    caller: &str,
-) -> Result<WorkView, ClaimNextError> {
+fn require_claimed_work(response: ClaimWorkResponse, candidate: &Candidate) -> Result<WorkView, ClaimNextError> {
     response
         .work
         .into_option()
@@ -356,7 +348,7 @@ fn require_claimed_work(
             work.task_id.as_deref() == Some(candidate.task_id.as_str())
                 && work.role_id.as_deref() == Some(candidate.role_id.as_str())
                 && work.status.as_deref() == Some("claimed")
-                && work.holder_id.as_deref() == Some(caller)
+                && crate::channel_client::held_by_acting_agent(work)
                 && work.revision.is_some_and(|revision| revision > candidate.revision)
                 && work.offer_budget == Some(candidate.offer_budget)
                 && work.claim_budget == Some(candidate.offer_budget)

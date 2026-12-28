@@ -44,6 +44,7 @@ fn claimed(task_id: &str, revision: u64, budget: u64) -> ClaimWorkResponse {
             correlation_id: Some("request-1".into()),
             role_id: Some("builder".into()),
             holder_id: Some("agent".into()),
+            acting_agent_id: Some("agent".into()),
             offer_budget: Some(budget),
             claim_budget: Some(budget),
             fencing_token: Some(1),
@@ -122,9 +123,6 @@ impl ScriptedPool {
 
 #[async_trait]
 impl WorkPoolRpc for ScriptedPool {
-    fn caller(&self) -> &str {
-        "agent"
-    }
     async fn list_eligible_work(
         &self,
         _project_id: &ProjectId,
@@ -366,12 +364,17 @@ async fn returns_no_work_after_only_conflicts() {
 #[tokio::test]
 async fn never_follows_an_inconsistent_success_with_another_claim() {
     let mut foreign = claimed("first", 2, 3).work.into_option().unwrap_or_default();
+    let mut unconfirmed = foreign.clone();
+    unconfirmed.acting_agent_id = None;
     foreign.holder_id = Some("other".into());
     for response in [
         claimed("unexpected", 2, 3),
         claimed("first", 2, 4),
         claimed("first", 1, 3),
         ClaimWorkResponse { work: foreign.into() },
+        ClaimWorkResponse {
+            work: unconfirmed.into(),
+        },
     ] {
         let pool = ScriptedPool::with_offers(vec![offer("first", 1, "builder", 3), offer("second", 1, "builder", 3)]);
         pool.push_claim(Ok(response));

@@ -123,6 +123,11 @@ hierarchy publisher, separate worker and host broker grants, and a
 durable vault key in the tenant secret manager. The Project membership
 service and Agent registry remain separate authorities.
 
+A Work response to an Agent carries the acting Agent ID resolved from
+the Session. Workers compare that ID with the claim holder. Operator
+responses omit the acting Agent ID. A broker caller ID can change
+between Sessions without changing the Agent’s claim capacity.
+
 A waiting worker can compete for a role claim. It still needs access to
 the original private assignment. A claim does not transfer that message.
 The [claimed worker](../how-to/serve-team-rosters.md#complete-a-role-claim-with-a-private-reply)

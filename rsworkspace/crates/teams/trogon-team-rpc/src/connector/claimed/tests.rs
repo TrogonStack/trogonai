@@ -23,6 +23,7 @@ fn held() -> WorkView {
         status: Some("claimed".into()),
         correlation_id: Some("request".into()),
         holder_id: Some("remy".into()),
+        acting_agent_id: Some("remy".into()),
         fencing_token: Some(1),
         claim_expires_at_ms: Some(101),
         ..Default::default()
@@ -32,9 +33,30 @@ fn held() -> WorkView {
 #[test]
 fn only_a_current_matching_claim_can_prompt() -> Result<()> {
     let claim = assignment();
-    assert_eq!(claim.verify(&held(), "remy", 100)?.as_str(), "request");
-    assert!(claim.verify(&held(), "quinn", 100).is_err());
-    assert!(claim.verify(&held(), "remy", 101).is_err());
+    assert_eq!(claim.verify(&held(), 100)?.as_str(), "request");
+    assert!(
+        claim
+            .verify(
+                &WorkView {
+                    acting_agent_id: Some("quinn".into()),
+                    ..held()
+                },
+                100
+            )
+            .is_err()
+    );
+    assert!(
+        claim
+            .verify(
+                &WorkView {
+                    acting_agent_id: None,
+                    ..held()
+                },
+                100
+            )
+            .is_err()
+    );
+    assert!(claim.verify(&held(), 101).is_err());
     for view in [
         WorkView {
             claim_expires_at_ms: None,
@@ -61,7 +83,7 @@ fn only_a_current_matching_claim_can_prompt() -> Result<()> {
             ..held()
         },
     ] {
-        assert!(claim.verify(&view, "remy", 100).is_err());
+        assert!(claim.verify(&view, 100).is_err());
     }
     Ok(())
 }
@@ -78,11 +100,11 @@ fn replay_requires_the_same_correlation_and_reply_evidence() -> Result<()> {
         result_correlation_id: Some("request".into()),
         ..held()
     };
-    assert_eq!(claim.verify(&done, "remy", 200)?.as_str(), "request");
+    assert_eq!(claim.verify(&done, 200)?.as_str(), "request");
     done.result_correlation_id = Some("different".into());
-    assert!(claim.verify(&done, "remy", 200).is_err());
+    assert!(claim.verify(&done, 200).is_err());
     done.result_correlation_id = done.correlation_id.clone();
     done.result_evidence_ref = Some("different".into());
-    assert!(claim.verify(&done, "remy", 200).is_err());
+    assert!(claim.verify(&done, 200).is_err());
     Ok(())
 }

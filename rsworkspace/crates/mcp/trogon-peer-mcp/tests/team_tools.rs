@@ -363,6 +363,7 @@ fn work_view() -> WorkView {
         offer_budget: Some(3),
         fencing_token: Some(1),
         holder_id: Some("remy".into()),
+        acting_agent_id: Some("remy".into()),
         claim_budget: Some(3),
         claim_expires_at_ms: Some(1_700_000_000_000),
         result_id: None,

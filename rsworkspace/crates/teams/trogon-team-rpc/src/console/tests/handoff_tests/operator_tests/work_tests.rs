@@ -1,3 +1,4 @@
+mod caller_binding_tests;
 mod capacity_tests;
 mod claimed_cancel_tests;
 mod claimed_fixture;

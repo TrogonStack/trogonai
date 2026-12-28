@@ -44,6 +44,9 @@ message WorkView {
   // Host clock deadline for the active claim, absent for other phases.
   uint64 claim_expires_at_ms = 15;
   uint64 claim_budget = 16;
+  // Agent resolved from the authenticated Session for this response.
+  // Absent for human operators. Never use a broker caller ID as an Agent ID.
+  string acting_agent_id = 17;
 }
 
 message OfferWorkRequest {

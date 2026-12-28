@@ -127,15 +127,16 @@ async fn bucket(js: &jetstream::Context, name: &str) -> Result<kv::Store> {
 
 impl Setup {
     pub async fn new(js: jetstream::Context) -> Result<Self> {
-        Self::with_agents(js, &["quinn", "remy"]).await
+        Self::with_callers(js, &[("quinn", "quinn"), ("remy", "remy")]).await
     }
 
     /// Opt-in three-agent fixture. Default [`Self::new`] stays two-agent.
     pub async fn with_sage(js: jetstream::Context) -> Result<Self> {
-        Self::with_agents(js, &["quinn", "remy", "sage"]).await
+        Self::with_callers(js, &[("quinn", "quinn"), ("remy", "remy"), ("sage", "sage")]).await
     }
 
-    async fn with_agents(js: jetstream::Context, agents: &[&str]) -> Result<Self> {
+    /// Each pair maps a broker Session caller to a stable Agent ID.
+    pub async fn with_callers(js: jetstream::Context, agents: &[(&str, &str)]) -> Result<Self> {
         let registry = AgentRevisionHistoryConfig::new("AGENTS", "test.registry", 1)?;
         provision_agent_revision_history_stream(&js, &registry).await?;
         let roles = bucket(&js, PROJECT_MEMBERSHIP_BUCKET).await?;
@@ -163,7 +164,7 @@ impl Setup {
                 },
             )
             .await?;
-        for (index, name) in agents.iter().enumerate() {
+        for (index, (caller, name)) in agents.iter().enumerate() {
             let revision = u64::try_from(index + 1)?;
             provision(&js, &registry, name).await?;
             hierarchy
@@ -171,12 +172,12 @@ impl Setup {
                 .await?;
             let record = json!({
                 "version":1, "tenant_id":"demo", "project_id":"shop","team_id":"checkout","agent_id":name,
-                "session_id":format!("managed-{name}"), "agent_revision":1,"collaboration_ref":"checkout",
-                "installation_id":format!("installation-{name}"),"native_session_id":format!("session-{name}"),"caller_id":name
+                "session_id":format!("managed-{caller}"), "agent_revision":1,"collaboration_ref":"checkout",
+                "installation_id":format!("installation-{caller}"),"native_session_id":format!("session-{caller}"),"caller_id":caller
             });
             sessions
                 .put(
-                    format!("64656d6f.{}", hex::encode(name)),
+                    format!("64656d6f.{}", hex::encode(caller)),
                     serde_json::to_vec(&record)?.into(),
                 )
                 .await?;

@@ -4,8 +4,11 @@ use trogon_team_nats::WorkView;
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams as wire;
 
-pub(super) fn encode_response(method: &str, view: &WorkView) -> Result<Vec<u8>, Error> {
-    let work = encode_view(view)?;
+pub(super) fn encode_response(method: &str, view: &WorkView, context: &super::Context) -> Result<Vec<u8>, Error> {
+    let mut work = encode_view(view)?;
+    if let Some(agent) = context.agent_eligibility() {
+        work.acting_agent_id = Some(agent.caller.as_str().to_owned());
+    }
     Ok(match method {
         "OfferWork" => wire::OfferWorkResponse { work: work.into() }.encode_to_vec(),
         "ClaimWork" => wire::ClaimWorkResponse { work: work.into() }.encode_to_vec(),

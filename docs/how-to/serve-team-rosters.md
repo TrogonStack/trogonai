@@ -122,7 +122,9 @@ preparation within that process. Keep the host and worker credentials separate.
 1. Reserve writes to `TEAM_SESSIONS` for the trusted Session owner. Use the
    same KV protections as the hierarchy buckets. Keep delete markers and
    prevent purges or eviction while any corresponding Peer history exists.
-   Issue a new caller ID for each Session.
+   Issue a new caller ID for each Session. The grant and claim belong to
+   the Agent. A broker caller ID identifies its Session and can differ
+   from that Agent ID.
 1. From the Session owner, open `trogon_team_nats::TeamSessionPublisher`.
    For an active Ready attempt, call `publish` with its
    `ManagedReadyPlanIdentity` and `TrustedTeamSessionRuntime`. The owner
@@ -606,6 +608,11 @@ Inspect the task before cancelling or reassigning it. If the connection
 drops during a change, reload the grant before retrying.
 
 ## Wait for a private role assignment
+
+Upgrade the host first. It must confirm the Session’s Agent in
+`WorkView.acting_agent_id` for the worker to accept a claim. Older hosts
+cannot supply this confirmation. Inspect an existing claim before
+starting another worker after an upgrade.
 
 Use a dedicated Session to claim and answer one matching assignment.
 Give the worker the Peer and ACP permissions above and the Team Work

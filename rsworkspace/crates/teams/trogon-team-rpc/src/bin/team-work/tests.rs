@@ -24,6 +24,7 @@ fn work_page_keeps_safe_fields_and_omits_unavailable_lease_expiry() {
         offer_budget: Some(30),
         fencing_token: Some(1),
         holder_id: Some("remy".into()),
+        acting_agent_id: Some("remy".into()),
         claim_budget: None,
         claim_expires_at_ms: None,
         result_id: None,

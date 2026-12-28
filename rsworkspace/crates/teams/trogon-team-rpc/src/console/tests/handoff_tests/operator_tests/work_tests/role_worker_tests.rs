@@ -66,7 +66,11 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
         return Ok(());
     };
     let service = broker.service().await?;
-    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let setup = Setup::with_callers(
+        jetstream::new(service.clone()),
+        &[("quinn", "quinn"), ("remy", "review-agent")],
+    )
+    .await?;
     let host = setup.work_host().await?;
     let peers = host.register(&service).await?;
     let work = host.register_work(&service).await?;
@@ -82,7 +86,7 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
     let remy = broker.rpc("remy").await?;
     let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
     let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
-    setup.grant("remy").await?;
+    setup.grant("review-agent").await?;
 
     let generic = generic_offer();
     let posted_generic = send(&app, &operator, WORK, "OfferWork", &generic, StatusCode::OK).await?;
@@ -180,7 +184,8 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
     assert!(!body.windows(reply.len()).any(|part| part == reply.as_bytes()));
     let read = GetWorkResponse::decode_from_slice(&body)?;
     assert_eq!(read.work.status.as_deref(), Some("completed"));
-    assert_eq!(read.work.holder_id.as_deref(), Some("remy"));
+    assert!(read.work.acting_agent_id.is_none());
+    assert_eq!(read.work.holder_id.as_deref(), Some("review-agent"));
     assert_eq!(read.work.fencing_token, Some(1));
     assert_eq!(read.work.result_correlation_id.as_deref(), Some(request_id.as_str()));
     let reply_id = read
@@ -239,7 +244,7 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
     assert!(activity.entries.iter().any(|entry| {
         entry.handoff_id.as_deref() == Some(request_id.as_str())
             && entry.sender_agent_id.as_deref() == Some("quinn")
-            && entry.recipient_agent_id.as_deref() == Some("remy")
+            && entry.recipient_agent_id.as_deref() == Some("review-agent")
             && entry.status.as_deref() == Some("acknowledged")
     }));
     assert_eq!(
@@ -248,7 +253,7 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
             .iter()
             .filter(|entry| {
                 entry.reply_to.as_deref() == Some(request_id.as_str())
-                    && entry.sender_agent_id.as_deref() == Some("remy")
+                    && entry.sender_agent_id.as_deref() == Some("review-agent")
                     && entry.recipient_agent_id.as_deref() == Some("quinn")
                     && entry.status.as_deref() == Some("acknowledged")
             })
