@@ -1,10 +1,14 @@
 //! Exclusive Ready ownership: assignment issuance and binding as one owner.
 
+use std::future;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream::kv;
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
 use trogon_team_nats::TeamSessionPublisher;
+use trogon_team_service::TeamServiceError;
 
 use super::super::super::TeamBindingError;
 use super::{
@@ -18,6 +22,9 @@ pub(in super::super) enum ReadyOwner {
     Approval,
     Collision,
     Denied,
+    SupervisedWorkerError,
+    SupervisedApproval,
+    SupervisedCancel,
 }
 
 fn bucket(name: &str) -> kv::Config {
@@ -94,7 +101,11 @@ impl ManagedSession {
                 ));
                 return;
             }
-            ReadyOwner::ExclusiveStop | ReadyOwner::Approval => {}
+            ReadyOwner::ExclusiveStop
+            | ReadyOwner::Approval
+            | ReadyOwner::SupervisedWorkerError
+            | ReadyOwner::SupervisedApproval
+            | ReadyOwner::SupervisedCancel => {}
         }
 
         let binding = own().await.unwrap();
@@ -146,12 +157,54 @@ impl ManagedSession {
                     .unwrap();
                 assert!(matches!(closed, Err(TeamBindingError::Assignment)));
             }
+            ReadyOwner::SupervisedWorkerError => {
+                let outcome = binding.supervise(async { Err::<(), _>("worker failed") }).await;
+                assert_eq!(outcome.unwrap(), Err("worker failed"));
+            }
+            ReadyOwner::SupervisedApproval => {
+                let dropped = CancellationToken::new();
+                let worker = async {
+                    let _guard = dropped.clone().drop_guard();
+                    approval.send_replace(false);
+                    future::pending::<()>().await
+                };
+                let closed = tokio::time::timeout(Duration::from_secs(20), binding.supervise(worker))
+                    .await
+                    .unwrap();
+                assert!(matches!(closed, Err(TeamBindingError::Assignment)));
+                assert!(dropped.is_cancelled());
+            }
+            ReadyOwner::SupervisedCancel => {
+                let (entered, started) = oneshot::channel();
+                let supervised = tokio::spawn(binding.supervise(async move {
+                    entered.send(()).unwrap();
+                    future::pending::<()>().await
+                }));
+                tokio::time::timeout(Duration::from_secs(20), started)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                supervised.abort();
+                assert!(supervised.await.unwrap_err().is_cancelled());
+                tokio::time::timeout(Duration::from_secs(20), async {
+                    loop {
+                        if tombstoned(sessions.entry(&session_key).await.unwrap())
+                            && tombstoned(assignments.entry(&inventory_key).await.unwrap())
+                        {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .expect("detached cleanup must tombstone binding and assignment");
+            }
             ReadyOwner::Collision | ReadyOwner::Denied => unreachable!("handled above"),
         }
 
         assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
         assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
-        assert!(access.resolve(&runtime.caller_id).await.is_err());
+        assert_eq!(access.resolve(&runtime.caller_id).await, Err(TeamServiceError::Denied));
         self.launch_owner.send_replace(true);
         approval.send_replace(true);
         assert!(matches!(own().await, Err(TeamBindingError::Assignment)));
@@ -196,6 +249,36 @@ async fn ready_owner_refuses_without_live_approval() {
         None,
         super::super::Endpoint::OpenAi,
         super::super::Check::ReadyOwner(ReadyOwner::Denied),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_owner_supervised_worker_error_survives_cleanup() {
+    Box::pin(super::super::run_managed_session(
+        None,
+        super::super::Endpoint::OpenAi,
+        super::super::Check::ReadyOwner(ReadyOwner::SupervisedWorkerError),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_owner_supervised_approval_withdrawal_drops_worker() {
+    Box::pin(super::super::run_managed_session(
+        None,
+        super::super::Endpoint::OpenAi,
+        super::super::Check::ReadyOwner(ReadyOwner::SupervisedApproval),
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn ready_owner_supervised_task_cancel_retires_both() {
+    Box::pin(super::super::run_managed_session(
+        None,
+        super::super::Endpoint::OpenAi,
+        super::super::Check::ReadyOwner(ReadyOwner::SupervisedCancel),
     ))
     .await;
 }

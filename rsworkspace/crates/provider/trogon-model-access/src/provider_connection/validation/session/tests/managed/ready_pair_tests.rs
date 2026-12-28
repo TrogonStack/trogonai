@@ -111,40 +111,42 @@ impl ManagedSession {
         assert_eq!(recipient.native_session_id, "session-remy");
         assert_eq!(access.resolve(&recipient.agent_id).await, Err(TeamServiceError::Denied));
 
-        let host = if let Some(broker) = broker {
-            let host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
-            Box::pin(handoff(broker, &host, &sender.agent_id, &recipient.agent_id))
+        let lead_worker = async {
+            let host = if let Some(broker) = broker {
+                let host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+                Box::pin(handoff(broker, &host, &sender.agent_id, &recipient.agent_id))
+                    .await
+                    .unwrap();
+                let rpc = broker.rpc("remy").await;
+                let (request, prepare) = attach_reviewer(&rpc, "before-withdrawal").await.unwrap();
+                Some((host, rpc, request, prepare))
+            } else {
+                None
+            };
+            review_grant.send_replace(false);
+            let closed = tokio::time::timeout(Duration::from_secs(20), review.wait())
                 .await
                 .unwrap();
-            let rpc = broker.rpc("remy").await;
-            let (request, prepare) = attach_reviewer(&rpc, "before-withdrawal").await.unwrap();
-            Some((host, rpc, request, prepare))
-        } else {
-            None
-        };
-        review_grant.send_replace(false);
-        let closed = tokio::time::timeout(Duration::from_secs(20), review.wait())
-            .await
-            .unwrap();
-        assert!(matches!(closed, Err(TeamBindingError::Assignment)));
-        assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
-        assert_eq!(access.resolve("quinn").await.unwrap(), sender);
+            assert!(matches!(closed, Err(TeamBindingError::Assignment)));
+            assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+            assert_eq!(access.resolve("quinn").await.unwrap(), sender);
 
-        if let (Some((host, rpc, request, prepare)), Some(broker)) = (host, broker) {
-            // The same host must observe withdrawal without restarting.
-            let denied = |error| matches!(error, PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault)) if fault.status().code == 7);
-            assert!(rpc.prepare_batch(&prepare).await.is_err_and(denied));
-            assert!(rpc.enroll(&request).await.is_err_and(denied));
-            let withdrawn = host.activity().await.unwrap();
-            assert!(withdrawn.entries.is_empty());
-            assert_eq!(withdrawn.agents.len(), 1);
-            assert_eq!(withdrawn.agents[0].agent_id.as_deref(), Some(sender.agent_id.as_str()));
-            let mut allowed = broker.peer("quinn");
-            allowed.arg("enroll");
-            assert!(!peer::invoke(allowed, None).await.unwrap().is_empty());
-            host.stop().await.unwrap();
-        }
-        lead.stop().await.unwrap();
+            if let (Some((host, rpc, request, prepare)), Some(broker)) = (host, broker) {
+                // The same host must observe withdrawal without restarting.
+                let denied = |error| matches!(error, PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault)) if fault.status().code == 7);
+                assert!(rpc.prepare_batch(&prepare).await.is_err_and(denied));
+                assert!(rpc.enroll(&request).await.is_err_and(denied));
+                let withdrawn = host.activity().await.unwrap();
+                assert!(withdrawn.entries.is_empty());
+                assert_eq!(withdrawn.agents.len(), 1);
+                assert_eq!(withdrawn.agents[0].agent_id.as_deref(), Some(sender.agent_id.as_str()));
+                let mut allowed = broker.peer("quinn");
+                allowed.arg("enroll");
+                assert!(!peer::invoke(allowed, None).await.unwrap().is_empty());
+                host.stop().await.unwrap();
+            }
+        };
+        lead.supervise(Box::pin(lead_worker)).await.unwrap();
         assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
     }
 }
