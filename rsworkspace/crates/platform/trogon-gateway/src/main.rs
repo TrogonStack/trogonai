@@ -650,15 +650,16 @@ fn spawn_discord_gateway_with_bot_token<P, S, Run, Running, BotToken>(
     if let Some(config) = config {
         let config = config.clone();
         tasks.spawn(async move {
-            if let Some(bot_token) = bot_token.await {
-                let shard = twilight_gateway::Shard::new(
-                    twilight_gateway::ShardId::ONE,
-                    bot_token.as_str().to_owned(),
-                    config.intents,
-                );
-                run(publisher, config, shard).await;
-            }
-            ("discord-gateway", Ok(()))
+            let Some(bot_token) = bot_token.await else {
+                return ("discord-gateway", Ok(()));
+            };
+            let shard = twilight_gateway::Shard::new(
+                twilight_gateway::ShardId::ONE,
+                bot_token.as_str().to_owned(),
+                config.intents,
+            );
+            run(publisher, config, shard).await;
+            ("discord-gateway", Err(anyhow::anyhow!("Discord gateway shard ended")))
         });
         info!(source = "discord", "gateway runner spawned");
     }
