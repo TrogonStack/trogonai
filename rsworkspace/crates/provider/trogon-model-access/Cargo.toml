@@ -76,4 +76,5 @@ trogon-secret-store = { workspace = true, features = ["test-support"] }
 trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
+trogon-team-nats = { path = "../../teams/trogon-team-nats" }
 trogonai-harness-host = { workspace = true, features = ["memory"] }

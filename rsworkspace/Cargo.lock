@@ -13517,6 +13517,7 @@ dependencies = [
  "trogon-session-plan",
  "trogon-session-store",
  "trogon-std",
+ "trogon-team-nats",
  "trogonai-harness-contracts",
  "trogonai-harness-gateway",
  "trogonai-harness-host",

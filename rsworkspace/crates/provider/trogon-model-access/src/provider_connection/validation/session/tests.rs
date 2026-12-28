@@ -47,6 +47,11 @@ async fn managed_session_requires_signed_ready_and_live_provider_authority() {
 }
 
 #[tokio::test]
+async fn verified_ready_identity_publishes_and_revokes_a_team_session_binding() {
+    Box::pin(run_managed_session(None, Endpoint::OpenAi, Check::TeamPublication)).await;
+}
+
+#[tokio::test]
 async fn managed_session_bedrock_converse_uses_validated_custody_and_records_completion() {
     managed_session(None, Endpoint::BedrockEast).await;
 }
@@ -266,6 +271,7 @@ async fn managed_session_delivers_through_bound_guest() {
 
 /// What happens in an activated Session before its connection is revoked for good.
 enum Check {
+    TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
     DisconnectBeforeConfirmation,
@@ -473,6 +479,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             .unwrap();
     });
     match check {
+        Check::TeamPublication => {
+            session.check_team_publication(&routes).await;
+            revoke.await;
+        }
         Check::Lifecycle => session.check_grants(&routes, &custody, model, revoke).await,
         Check::DisconnectDuringReply => {
             session
