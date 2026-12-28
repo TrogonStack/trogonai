@@ -38,10 +38,16 @@ eight-digit limit, the transport rounds down to whole seconds.
 
 Cancellation and early loop exit release the local inbox. For an open
 client-streaming or bidirectional call, the transport also sends a
-best-effort cancel to the responder. A disconnect fails the local call
-with `Code.Unavailable`. On reconnect the transport sends pending cancels
-once. It never replays requests or resumes a stream. If the cancel cannot
-reach the responder, its deadline limits how long the handler can run.
+best-effort cancel to the responder, even after the client finishes
+sending input. A disconnect fails the local call with `Code.Unavailable`.
+
+Each connection keeps up to 256 of the most recent cancels that the
+broker has yet to confirm. Each expires at the call deadline or 30 seconds
+after cancellation, whichever comes first. The transport retries each
+pending cancel once per reconnect until the broker confirms receipt or
+the cancel expires. It never replays requests or resumes a stream. If the
+cancel cannot reach the responder, the responder's deadline limits how
+long the handler can run.
 
 Core NATS cannot cancel a unary or server-streaming remote handler.
 A timed-out write may already have taken effect.
