@@ -176,6 +176,7 @@ where
         .messages()
         .await
         .map_err(|e| FeedStopError::Messages(e.to_string()))?;
+    client.update_feed_ready();
     let no_headers = HeaderMap::new();
     let mut expected = 1;
     while let Some(delivery) = messages.next().await {

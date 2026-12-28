@@ -9,6 +9,9 @@ publish = false
 workspace = true
 
 [dependencies]
+serde_json.workspace = true
+opentelemetry.workspace = true
+async-trait.workspace = true
 acp-nats.workspace = true
 agent-client-protocol.workspace = true
 trogon-peer-context = { path = "../../peers/trogon-peer-context" }
@@ -28,7 +31,7 @@ trogon-dashboard-auth.workspace = true
 trogon-std.workspace = true
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 trogon-team-nats = { path = "../trogon-team-nats" }
-async-nats = { workspace = true, features = ["service"] }
+async-nats = { workspace = true, features = ["service", "jetstream"] }
 buffa = { workspace = true }
 grpc-nats-micro = { workspace = true }
 thiserror = { workspace = true }
@@ -45,7 +48,6 @@ base64.workspace = true
 jsonwebtoken.workspace = true
 rand_core.workspace = true
 rsa.workspace = true
-serde_json.workspace = true
 tower = { workspace = true, features = ["util"] }
 trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
 trogon-decider-nats = { workspace = true }

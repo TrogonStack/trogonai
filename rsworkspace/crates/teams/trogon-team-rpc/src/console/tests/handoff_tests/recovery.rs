@@ -74,3 +74,39 @@ async fn reconnect_skips_committed_reply_and_acknowledges_one_more_turn() -> Res
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     Ok(())
 }
+
+#[tokio::test]
+async fn empty_turn_does_not_acknowledge_or_create_a_reply() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let accepted = quinn.send(&assignment(&lead, &reviewer, "empty")).await?;
+    host.reconcile(0).await?;
+    let mut calls = 0;
+    let worker = run_attached(
+        &remy,
+        &reviewer.attachment.attachment_ref,
+        NonZeroU32::MIN,
+        async |_, _| {
+            calls += 1;
+            Ok("  ".to_owned())
+        },
+    );
+    assert!(tokio::time::timeout(Duration::from_secs(8), worker).await?.is_err());
+    assert_eq!(calls, 1);
+    let activity = setup.activity(&host).await?;
+    assert_eq!(activity.entries.len(), 1);
+    assert_eq!(activity.entries[0].status.as_deref(), Some("prepared"));
+    let next = remy.enroll(&enrollment("remy", "two")).await?;
+    let replay = receive(&remy, &next).await?;
+    assert_eq!(replay.messages[0].metadata, accepted.message);
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
+    Ok(())
+}

@@ -127,10 +127,14 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
     assert_eq!(activity.entries[0].handoff_id, accepted.message.message_id);
     assert_eq!(activity.entries[0].sender_agent_id.as_deref(), Some("quinn"));
     assert_eq!(activity.entries[0].recipient_agent_id.as_deref(), Some("remy"));
-    assert_eq!(
-        app.clone().oneshot(post(CONTROL, pause)?).await?.status(),
-        StatusCode::OK
-    );
+    for _ in 0..2 {
+        let response = app.clone().oneshot(post(CONTROL, pause.clone())?).await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 65536).await?;
+        let updated = ControlHandoffResponse::decode_from_slice(&bytes)?;
+        assert_eq!(updated.entry.revision, Some(2));
+        assert_eq!(updated.entry.status.as_deref(), Some("paused"));
+    }
     host.reconcile(0).await?;
     let prepare = peer::PrepareBatchRequest {
         attachment_ref: reviewer.attachment.attachment_ref.clone(),
@@ -174,6 +178,16 @@ async fn signed_operator_can_pause_resume_and_cancel_without_exposing_direct_mes
     let delivered = remy.prepare_batch(&prepare).await?;
     assert_eq!(delivered.messages.len(), 1);
     assert_eq!(delivered.messages[0].metadata, next.message);
+    let mut too_late = control(1, "cancel");
+    too_late.request_id = Some("cancel-after-preparation".to_owned());
+    too_late.handoff_id = next.message.message_id;
+    assert_eq!(
+        app.clone()
+            .oneshot(post(CONTROL, too_late.encode_to_vec())?)
+            .await?
+            .status(),
+        StatusCode::CONFLICT
+    );
     setup.roles.delete(key).await?;
     assert_eq!(
         app.oneshot(post(ACTIVITY, query.encode_to_vec())?).await?.status(),
