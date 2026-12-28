@@ -73,7 +73,18 @@ pub(crate) struct ChannelPostInput {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct WorkListInput {}
+pub(crate) struct WorkListInput {
+    #[schemars(
+        range(min = 1, max = 128),
+        description = "Optional offer page size; omit with after_task_id absent for the legacy full list of at most 128. Must stay within 1..=128."
+    )]
+    pub(crate) page_size: Option<u32>,
+    #[schemars(
+        length(min = 1, max = 128),
+        description = "Optional exclusive cursor from a prior team_work_list next_after_task_id; requires page_size."
+    )]
+    pub(crate) after_task_id: Option<String>,
+}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]

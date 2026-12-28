@@ -524,14 +524,32 @@ grant below the current total blocks new claims and renewals. A holder
 can still complete an authorized task whose own budget fits the new grant.
 
 Run one active Team host per tenant. It serializes claims and renewals and
-rebuilds reservations from the Work histories after restart. Discovery
-stops above 128 task histories. Direct claims and renewals can inspect up
-to 4,096 histories. Both limits count completed tasks. If the host cannot
-verify all reservations, it refuses the claim or renewal. Direct reads,
-completion and cancellation do not require a Team-wide scan.
+rebuilds reservations from the Work histories after restart. Discovery, claims
+and renewals check up to 4,096 retained task histories, including completed
+tasks. If the host cannot verify all reservations, it refuses these
+operations. Direct reads, completion and cancellation do not require a
+Team-wide scan.
 
-The list exposes task ID, revision, role and offer budget. It does not
-reserve a task. Use the revision from the offer when claiming it.
+### List more than 128 eligible offers
+
+Upgrade the host before using pagination. The default `checkout_work list`
+returns every eligible offer or fails when more than 128 qualify.
+Request a page size from 1 to 128 to read larger lists.
+
+```sh
+checkout_work list --page-size 32
+checkout_work list --page-size 32 --after-task-id "$NEXT_AFTER_TASK_ID"
+```
+
+Copy `next_after_task_id` from the previous response into
+`NEXT_AFTER_TASK_ID`. Stop when the field is absent. The MCP tool
+`team_work_list` takes the same options as `page_size` and `after_task_id`.
+
+Pages use ascending task IDs. Each page checks the current grant and
+remaining capacity again. An offer that becomes eligible before the
+cursor appears on the next fresh scan. Listing never reserves a task.
+Use the listed revision when claiming it. The role workers follow up to
+32 pages per scan and make at most eight claim attempts across those pages.
 
 Use the returned `revision` and `fencing_token` for the next operation.
 If you renew, use the revision returned by that renewal. Complete only

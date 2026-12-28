@@ -12,13 +12,13 @@ use grpc_nats_micro::ReplyError;
 use trogon_peer_nats::{PeerRequestError, PeerRpcClientError};
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::teams::{
-    ClaimWorkRequest, ClaimWorkResponse, EligibleWork, GetWorkRequest, ListEligibleWorkRequest, ProjectId, TeamId,
-    WorkView,
+    ClaimWorkRequest, ClaimWorkResponse, EligibleWork, GetWorkRequest, ListEligibleWorkRequest,
+    ListEligibleWorkResponse, ProjectId, TeamId, WorkView,
 };
 
 use crate::ClaimedAssignment;
 use crate::WorkRpcClient;
-use crate::constants::MAX_CLAIM_ATTEMPTS;
+use crate::constants::{MAX_CLAIM_ATTEMPTS, WORK_PAGE_LIMIT, WORK_PAGE_SIZE};
 
 #[cfg(test)]
 mod tests;
@@ -65,30 +65,15 @@ enum OfferKind {
 /// deterministic in unit tests without a live broker.
 #[async_trait]
 trait WorkPoolRpc: Send + Sync {
-    async fn list_eligible_work(
-        &self,
-        project_id: &ProjectId,
-        team_id: &TeamId,
-    ) -> Result<Vec<EligibleWork>, PoolFault>;
+    async fn list_page(&self, request: &ListEligibleWorkRequest) -> Result<ListEligibleWorkResponse, PoolFault>;
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault>;
 }
 
 #[async_trait]
 impl WorkPoolRpc for WorkRpcClient {
-    async fn list_eligible_work(
-        &self,
-        project_id: &ProjectId,
-        team_id: &TeamId,
-    ) -> Result<Vec<EligibleWork>, PoolFault> {
-        let response = self
-            .list_eligible_work(&ListEligibleWorkRequest {
-                project_id: project_id.clone().into(),
-                team_id: team_id.clone().into(),
-            })
-            .await
-            .map_err(classify_rpc)?;
-        Ok(response.offers)
+    async fn list_page(&self, request: &ListEligibleWorkRequest) -> Result<ListEligibleWorkResponse, PoolFault> {
+        self.list_eligible_work(request).await.map_err(classify_rpc)
     }
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault> {
@@ -107,7 +92,16 @@ pub async fn claim_next_for_role(
     role_id: &str,
     maximum_budget: u64,
 ) -> Result<Option<WorkView>, ClaimNextError> {
-    claim_next_for_role_with(client, project_id, team_id, role_id, maximum_budget, OfferKind::Any).await
+    claim_next_for_role_with(
+        client,
+        project_id,
+        team_id,
+        role_id,
+        maximum_budget,
+        OfferKind::Any,
+        async || Ok(()),
+    )
+    .await
 }
 
 /// Poll after empty scans for up to `wait`. A zero duration scans once.
@@ -136,8 +130,8 @@ pub struct PrivateRole {
     pub wait: Duration,
 }
 
-/// Renew the attachment before each scan. Never drop a pending claim RPC to
-/// handle a heartbeat or a wait timeout. A lost lease stops the next scan.
+/// Renew the attachment before each page. Never drop a pending claim RPC to
+/// handle a heartbeat or a wait timeout. A lost lease stops discovery.
 pub async fn wait_for_private_role(
     work: &WorkRpcClient,
     rpc: &trogon_peer_nats::PeerRpcClient,
@@ -145,9 +139,6 @@ pub async fn wait_for_private_role(
     request: PrivateRole,
 ) -> Result<Option<ClaimedAssignment>, ClaimNextError> {
     let view = poll_until_claim(request.wait, async || {
-        crate::connector::report_presence(rpc, attachment, false)
-            .await
-            .map_err(|_| ClaimNextError::DiscoveryFailed)?;
         claim_next_for_role_with(
             work,
             request.project.clone(),
@@ -155,6 +146,11 @@ pub async fn wait_for_private_role(
             &request.role,
             request.maximum_budget.get(),
             OfferKind::PrivateReady,
+            async || {
+                crate::connector::report_presence(rpc, attachment, false)
+                    .await
+                    .map_err(|_| ClaimNextError::DiscoveryFailed)
+            },
         )
         .await
     })
@@ -226,66 +222,105 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
     role_id: &str,
     maximum_budget: u64,
     kind: OfferKind,
+    mut before_page: impl AsyncFnMut() -> Result<(), ClaimNextError>,
 ) -> Result<Option<WorkView>, ClaimNextError> {
-    let offers = match client.list_eligible_work(&project_id, &team_id).await {
-        Ok(offers) => offers,
-        Err(PoolFault::Denied) => return Err(ClaimNextError::DiscoveryDenied),
-        Err(PoolFault::Corrupt) => return Err(ClaimNextError::DiscoveryCorrupt),
-        Err(PoolFault::Conflict | PoolFault::TimedOut | PoolFault::Ambiguous | PoolFault::Failed) => {
-            return Err(ClaimNextError::DiscoveryFailed);
-        }
+    let mut request = ListEligibleWorkRequest {
+        project_id: project_id.clone().into(),
+        team_id: team_id.clone().into(),
+        page_size: Some(WORK_PAGE_SIZE),
+        after_task_id: None,
     };
-
     let mut attempts = 0usize;
-    for offer in offers {
-        if attempts >= MAX_CLAIM_ATTEMPTS {
-            break;
+    for _ in 0..WORK_PAGE_LIMIT {
+        before_page().await?;
+        let page = client.list_page(&request).await.map_err(discovery_error)?;
+        validate_page(&page, request.after_task_id.as_deref())?;
+        for offer in page.offers {
+            let Some(candidate) = match_offer(&offer, role_id, maximum_budget, kind)? else {
+                continue;
+            };
+
+            attempts += 1;
+
+            let request = ClaimWorkRequest {
+                project_id: project_id.clone().into(),
+                team_id: team_id.clone().into(),
+                task_id: Some(candidate.task_id.clone()),
+                expected_revision: Some(candidate.revision),
+                role_id: Some(candidate.role_id.clone()),
+                budget: Some(candidate.offer_budget),
+            };
+
+            match client.claim_work(request).await {
+                Ok(response) => {
+                    let work = require_claimed_work(response, &candidate)?;
+                    return Ok(Some(work));
+                }
+                Err(PoolFault::Conflict) if attempts == MAX_CLAIM_ATTEMPTS => return Ok(None),
+                Err(PoolFault::Conflict) => continue,
+                Err(PoolFault::Denied) => {
+                    return Err(ClaimNextError::ClaimDenied {
+                        task_id: candidate.task_id,
+                    });
+                }
+                Err(PoolFault::TimedOut) => {
+                    return Err(ClaimNextError::ClaimTimedOut {
+                        task_id: candidate.task_id,
+                    });
+                }
+                Err(PoolFault::Ambiguous | PoolFault::Failed) => {
+                    return Err(ClaimNextError::ClaimAmbiguous {
+                        task_id: candidate.task_id,
+                    });
+                }
+                Err(PoolFault::Corrupt) => {
+                    return Err(ClaimNextError::ClaimCorrupt {
+                        task_id: candidate.task_id,
+                    });
+                }
+            }
         }
-        let Some(candidate) = match_offer(&offer, role_id, maximum_budget, kind)? else {
-            continue;
-        };
+        if page.next_after_task_id.is_none() {
+            return Ok(None);
+        }
+        request.after_task_id = page.next_after_task_id;
+    }
+    // An unbounded or shifting list must never look like an empty queue.
+    Err(ClaimNextError::DiscoveryFailed)
+}
 
-        attempts += 1;
-
-        let request = ClaimWorkRequest {
-            project_id: project_id.clone().into(),
-            team_id: team_id.clone().into(),
-            task_id: Some(candidate.task_id.clone()),
-            expected_revision: Some(candidate.revision),
-            role_id: Some(candidate.role_id.clone()),
-            budget: Some(candidate.offer_budget),
-        };
-
-        match client.claim_work(request).await {
-            Ok(response) => {
-                let work = require_claimed_work(response, &candidate)?;
-                return Ok(Some(work));
-            }
-            Err(PoolFault::Conflict) => continue,
-            Err(PoolFault::Denied) => {
-                return Err(ClaimNextError::ClaimDenied {
-                    task_id: candidate.task_id,
-                });
-            }
-            Err(PoolFault::TimedOut) => {
-                return Err(ClaimNextError::ClaimTimedOut {
-                    task_id: candidate.task_id,
-                });
-            }
-            Err(PoolFault::Ambiguous | PoolFault::Failed) => {
-                return Err(ClaimNextError::ClaimAmbiguous {
-                    task_id: candidate.task_id,
-                });
-            }
-            Err(PoolFault::Corrupt) => {
-                return Err(ClaimNextError::ClaimCorrupt {
-                    task_id: candidate.task_id,
-                });
-            }
+fn discovery_error(error: PoolFault) -> ClaimNextError {
+    match error {
+        PoolFault::Denied => ClaimNextError::DiscoveryDenied,
+        PoolFault::Corrupt => ClaimNextError::DiscoveryCorrupt,
+        PoolFault::Conflict | PoolFault::TimedOut | PoolFault::Ambiguous | PoolFault::Failed => {
+            ClaimNextError::DiscoveryFailed
         }
     }
+}
 
-    Ok(None)
+fn validate_page(page: &ListEligibleWorkResponse, after: Option<&str>) -> Result<(), ClaimNextError> {
+    let mut previous = after;
+    for offer in &page.offers {
+        let id = offer
+            .task_id
+            .as_deref()
+            .filter(|id| opaque(id))
+            .ok_or(ClaimNextError::DiscoveryCorrupt)?;
+        if previous.is_some_and(|last| id <= last) {
+            return Err(ClaimNextError::DiscoveryCorrupt);
+        }
+        previous = Some(id);
+    }
+    if page.offers.len() > WORK_PAGE_SIZE as usize
+        || page
+            .next_after_task_id
+            .as_deref()
+            .is_some_and(|next| page.offers.is_empty() || Some(next) != previous)
+    {
+        return Err(ClaimNextError::DiscoveryCorrupt);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

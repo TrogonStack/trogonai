@@ -119,8 +119,11 @@ When enabled, channel tools are `team_channel_list`, `team_channel_read`,
 `team_job_get`, `team_job_submit_step_result` and `team_job_submit_review`.
 They reuse authenticated `ChannelRpcClient`, `WorkRpcClient` and `JobRpcClient` with the connector's
 requester identity. Tool arguments never accept caller, actor, project, team,
-tenant or connection overrides. Channel and work lists take no arguments and
-return summaries without message content. Reading a channel does not advance
+tenant or connection overrides. Both lists return summaries without message content.
+Call `team_channel_list` without arguments. For `team_work_list`, use `{}`
+for up to 128 offers or request a page with `{"page_size":32}`. If the
+response includes `next_after_task_id`, pass its value as `after_task_id`
+alongside `page_size` to continue. Each page rechecks eligibility. Reading a channel does not advance
 the cursor. These tools cannot start a turn or perform administration.
 
 `NATS_URL`, `NATS_CREDS`, `NATS_NKEY`, `NATS_USER`, `NATS_PASSWORD`, `NATS_TOKEN`,

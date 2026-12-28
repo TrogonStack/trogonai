@@ -6,7 +6,8 @@ pub(super) const MESSAGE_LIMIT: usize = 16;
 pub(super) const ACTIVITY_LIMIT: usize = 100;
 pub(super) const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
 pub(super) const MAX_LEASE_MS: u64 = 60 * 60 * 1000;
-pub(super) const WORK_SCAN_LIMIT: usize = 128;
-// A known task can still be claimed beyond the discovery window. Never
-// interpret an incomplete reservation scan as spare capacity.
+// Legacy ListEligibleWork and explicit page_size both cap returned offers here.
+// Reservation accounting still scans farther; never treat this as a scan ceiling.
+pub(super) const ELIGIBLE_PAGE_LIMIT: usize = 128;
+// Never interpret an incomplete reservation scan as spare capacity.
 pub(super) const RESERVATION_SCAN_LIMIT: usize = 4_096;

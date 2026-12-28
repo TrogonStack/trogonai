@@ -65,6 +65,7 @@ fn work_list_response() -> ListEligibleWorkResponse {
             role_id: Some(FIXTURE_ROLE_ID.into()),
             offer_budget: Some(FIXTURE_OFFER_BUDGET),
         }],
+        next_after_task_id: None,
     }
 }
 
@@ -139,6 +140,8 @@ async fn serve_deterministic_team_lists(client: &Client) -> TestResult<[async_na
         ListEligibleWorkRequest {
             project_id: project.clone().into(),
             team_id: team.clone().into(),
+            page_size: None,
+            after_task_id: None,
         }
         .encode_to_vec(),
         work_list_response().encode_to_vec(),

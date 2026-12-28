@@ -112,13 +112,16 @@ pub(crate) fn offers_page(response: ListEligibleWorkResponse) -> Result<Value, P
         return Err(PeerMcpError::InvalidMetadata);
     }
     let mut offers = Vec::with_capacity(response.offers.len());
+    let mut last_task_id = None;
     for offer in response.offers {
         let task_id = OpaqueId::new(offer.task_id.ok_or(PeerMcpError::InvalidMetadata)?)
-            .map_err(|_| PeerMcpError::InvalidMetadata)?;
+            .map_err(|_| PeerMcpError::InvalidMetadata)?
+            .into_string();
+        last_task_id = Some(task_id.clone());
         let role_id = OpaqueId::new(offer.role_id.ok_or(PeerMcpError::InvalidMetadata)?)
             .map_err(|_| PeerMcpError::InvalidMetadata)?;
         offers.push(Value::Object(Map::from_iter([
-            ("task_id".into(), task_id.into_string().into()),
+            ("task_id".into(), task_id.into()),
             (
                 "revision".into(),
                 offer
@@ -138,7 +141,17 @@ pub(crate) fn offers_page(response: ListEligibleWorkResponse) -> Result<Value, P
             ),
         ])));
     }
-    Ok(Value::Object(Map::from_iter([("offers".into(), Value::Array(offers))])))
+    let mut page = Map::from_iter([("offers".into(), Value::Array(offers))]);
+    if let Some(next) = response.next_after_task_id {
+        let next = OpaqueId::new(next)
+            .map_err(|_| PeerMcpError::InvalidMetadata)?
+            .into_string();
+        if last_task_id.as_deref() != Some(next.as_str()) {
+            return Err(PeerMcpError::InvalidMetadata);
+        }
+        page.insert("next_after_task_id".into(), next.into());
+    }
+    Ok(Value::Object(page))
 }
 
 fn dependency(dep: JobDependency) -> Value {

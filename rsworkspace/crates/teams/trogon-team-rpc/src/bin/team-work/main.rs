@@ -39,7 +39,14 @@ struct Options {
 #[derive(Subcommand)]
 enum Operation {
     /// Discover eligible role offers without claiming.
-    List,
+    List {
+        /// Opt-in page size for keyset pagination (1..=128).
+        #[arg(long, value_parser = clap::value_parser!(u32).range(1..=constants::MAX_PAGE_SIZE))]
+        page_size: Option<u32>,
+        /// Continue after this exclusive task ID. Requires `--page-size`.
+        #[arg(long, requires = "page_size")]
+        after_task_id: Option<String>,
+    },
     /// Claim one eligible offer by role without a task ID. Does not execute work.
     ClaimNext {
         #[arg(long)]
@@ -198,11 +205,22 @@ fn offer_page(offer: EligibleWork) -> Value {
     ]))
 }
 
-fn offers_page(response: ListEligibleWorkResponse) -> Value {
-    Value::Object(Map::from_iter([(
+fn offers_page(response: ListEligibleWorkResponse) -> Result<Value> {
+    let next = response.next_after_task_id;
+    let last_task_id = response.offers.last().and_then(|offer| offer.task_id.clone());
+    let mut page = Map::from_iter([(
         "offers".into(),
         Value::Array(response.offers.into_iter().map(offer_page).collect()),
-    )]))
+    )]);
+    if let Some(cursor) = next {
+        let cursor = opaque("next_after_task_id", cursor).map_err(|_| anyhow::anyhow!("malformed server cursor"))?;
+        ensure!(
+            last_task_id.as_deref() == Some(cursor.as_str()),
+            "malformed server cursor"
+        );
+        page.insert("next_after_task_id".into(), cursor.into());
+    }
+    Ok(Value::Object(page))
 }
 
 fn dependency(dep: JobDependency) -> Value {
@@ -320,14 +338,29 @@ async fn execute(
     operation: Operation,
 ) -> Result<Value> {
     match operation {
-        Operation::List => {
-            let response = work_rpc
-                .list_eligible_work(&ListEligibleWorkRequest {
-                    project_id: project_id(scope),
-                    team_id: team_id(scope),
-                })
-                .await?;
-            Ok(offers_page(response))
+        Operation::List {
+            page_size,
+            after_task_id,
+        } => {
+            let after_task_id = after_task_id
+                .map(|task_id| opaque("after_task_id", task_id))
+                .transpose()?;
+            let request = ListEligibleWorkRequest {
+                project_id: project_id(scope),
+                team_id: team_id(scope),
+                page_size,
+                after_task_id,
+            };
+            let response = work_rpc.list_eligible_work(&request).await?;
+            ensure!(
+                page_size.is_none_or(|size| response.offers.len() <= size as usize)
+                    && request.after_task_id.as_ref().is_none_or(|after| response
+                        .offers
+                        .iter()
+                        .all(|offer| offer.task_id.as_ref().is_some_and(|id| id > after))),
+                "server ignored work page bounds"
+            );
+            offers_page(response)
         }
         Operation::ClaimNext {
             role,

@@ -1,10 +1,16 @@
+mod page;
+
+#[cfg(test)]
+mod tests;
+
 use buffa::Message;
 use trogon_team::WorkPhase;
 use trogon_team_nats::{RoleAssignment, WorkApi, WorkJetStreamStore, WorkListError, WorkView};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::{EligibleWork, ListEligibleWorkRequest, ListEligibleWorkResponse};
 
-use super::super::{Host, constants::WORK_SCAN_LIMIT, directory::Member};
+use super::super::{Host, constants::RESERVATION_SCAN_LIMIT, directory::Member};
+use page::{parse_page, select_page};
 
 fn scan_error(err: WorkListError) -> Error {
     match err {
@@ -22,7 +28,7 @@ pub(in crate::handoff) async fn reserved_budget(
     grant: &RoleAssignment,
     now: u64,
 ) -> Result<u64, Error> {
-    api.reserved_budget(grant, now, super::super::constants::RESERVATION_SCAN_LIMIT)
+    api.reserved_budget(grant, now, RESERVATION_SCAN_LIMIT)
         .await
         .map_err(scan_error)
 }
@@ -41,20 +47,29 @@ pub(in crate::handoff) async fn list_eligible(
     {
         return Err(Error::Denied);
     }
+    let mode = parse_page(request.page_size, request.after_task_id)?;
+    // Reservation capacity still inspects the full retained window even when
+    // the reply returns only one keyset page of visible offers.
     let offers = api
-        .list_eligible(grant, now, WORK_SCAN_LIMIT)
+        .list_eligible(grant, now, RESERVATION_SCAN_LIMIT)
         .await
         .map_err(scan_error)?;
-    let head = if offers.is_empty() {
+    let page = select_page(&offers, mode, |view| view.stream.scope().task_id.as_str())?;
+    let head = if page.views.is_empty() {
         None
     } else {
         host.private_head(member).await?
     };
-    let offers = offers
+    let offers = page
+        .views
         .iter()
         .map(|view| summary(view, head.as_deref()))
         .collect::<Result<_, _>>()?;
-    Ok(ListEligibleWorkResponse { offers }.encode_to_vec())
+    Ok(ListEligibleWorkResponse {
+        offers,
+        next_after_task_id: page.next_after_task_id,
+    }
+    .encode_to_vec())
 }
 
 // Listing never releases a prior holder, fencing token, correlation or evidence.
