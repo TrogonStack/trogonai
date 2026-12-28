@@ -1,8 +1,10 @@
 //! Opt-in bounded Agent claim helper over eligible role offers.
 //!
-//! Each discovery scan makes at most eight ClaimWork attempts under the caller's
-//! budget bound. The helper never executes work, renews leases, stores state,
-//! or prompts a model.
+//! Each discovery scan makes at most eight claim attempts under the caller's
+//! budget bound. Ordinary role workers use ClaimWork. Dedicated private role
+//! workers use ClaimPrivateWork exclusively with the live attachment and never
+//! fall back to ClaimWork. The helper never executes work, renews leases,
+//! stores state, or prompts a model.
 
 use std::num::NonZeroU64;
 use std::time::Duration;
@@ -11,9 +13,10 @@ use async_trait::async_trait;
 use grpc_nats_micro::ReplyError;
 use trogon_peer_nats::{PeerRequestError, PeerRpcClientError};
 use trogonai_proto::google::rpc::Code;
+use trogonai_proto::peers::v1alpha1::AttachmentRef;
 use trogonai_proto::teams::{
-    ClaimWorkRequest, ClaimWorkResponse, EligibleWork, GetWorkRequest, ListEligibleWorkRequest,
-    ListEligibleWorkResponse, ProjectId, TeamId, WorkView,
+    ClaimPrivateWorkRequest, ClaimPrivateWorkResponse, ClaimWorkRequest, ClaimWorkResponse, EligibleWork,
+    GetWorkRequest, ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId, TeamId, WorkView,
 };
 
 use crate::ClaimedAssignment;
@@ -55,10 +58,10 @@ enum PoolFault {
     Failed,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OfferKind {
+#[derive(Debug, Clone, Copy)]
+enum OfferKind<'a> {
     Any,
-    PrivateReady,
+    PrivateReady { attachment: &'a AttachmentRef },
 }
 
 /// Internal adapter for discovery and claim so race and timeout paths stay
@@ -68,6 +71,9 @@ trait WorkPoolRpc: Send + Sync {
     async fn list_page(&self, request: &ListEligibleWorkRequest) -> Result<ListEligibleWorkResponse, PoolFault>;
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault>;
+
+    async fn claim_private_work(&self, request: ClaimPrivateWorkRequest)
+    -> Result<ClaimPrivateWorkResponse, PoolFault>;
 }
 
 #[async_trait]
@@ -78,6 +84,13 @@ impl WorkPoolRpc for WorkRpcClient {
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault> {
         self.claim_work(&request).await.map_err(classify_rpc)
+    }
+
+    async fn claim_private_work(
+        &self,
+        request: ClaimPrivateWorkRequest,
+    ) -> Result<ClaimPrivateWorkResponse, PoolFault> {
+        self.claim_private_work(&request).await.map_err(classify_rpc)
     }
 }
 
@@ -135,7 +148,7 @@ pub struct PrivateRole {
 pub async fn wait_for_private_role(
     work: &WorkRpcClient,
     rpc: &trogon_peer_nats::PeerRpcClient,
-    attachment: &trogonai_proto::peers::v1alpha1::AttachmentRef,
+    attachment: &AttachmentRef,
     request: PrivateRole,
 ) -> Result<Option<ClaimedAssignment>, ClaimNextError> {
     let view = poll_until_claim(request.wait, async || {
@@ -145,7 +158,7 @@ pub async fn wait_for_private_role(
             request.team.clone(),
             &request.role,
             request.maximum_budget.get(),
-            OfferKind::PrivateReady,
+            OfferKind::PrivateReady { attachment },
             async || {
                 crate::connector::report_presence(
                     rpc,
@@ -226,7 +239,7 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
     team_id: TeamId,
     role_id: &str,
     maximum_budget: u64,
-    kind: OfferKind,
+    kind: OfferKind<'_>,
     mut before_page: impl AsyncFnMut() -> Result<(), ClaimNextError>,
 ) -> Result<Option<WorkView>, ClaimNextError> {
     let mut request = ListEligibleWorkRequest {
@@ -247,7 +260,7 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
 
             attempts += 1;
 
-            let request = ClaimWorkRequest {
+            let claim = ClaimWorkRequest {
                 project_id: project_id.clone().into(),
                 team_id: team_id.clone().into(),
                 task_id: Some(candidate.task_id.clone()),
@@ -256,7 +269,7 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
                 budget: Some(candidate.offer_budget),
             };
 
-            match client.claim_work(request).await {
+            match claim_candidate(client, kind, claim).await {
                 Ok(response) => {
                     let work = require_claimed_work(response, &candidate)?;
                     return Ok(Some(work));
@@ -292,6 +305,34 @@ async fn claim_next_for_role_with<C: WorkPoolRpc>(
     }
     // An unbounded or shifting list must never look like an empty queue.
     Err(ClaimNextError::DiscoveryFailed)
+}
+
+async fn claim_candidate<C: WorkPoolRpc>(
+    client: &C,
+    kind: OfferKind<'_>,
+    claim: ClaimWorkRequest,
+) -> Result<ClaimWorkResponse, PoolFault> {
+    match kind {
+        OfferKind::Any => client.claim_work(claim).await,
+        OfferKind::PrivateReady { attachment } => {
+            if !attachment.peer_id.as_deref().is_some_and(opaque)
+                || !attachment.connector_id.as_deref().is_some_and(opaque)
+                || attachment.generation.unwrap_or_default() == 0
+            {
+                return Err(PoolFault::Corrupt);
+            }
+            let request = ClaimPrivateWorkRequest {
+                claim: claim.into(),
+                peer_id: attachment.peer_id.clone(),
+                connector_id: attachment.connector_id.clone(),
+                generation: attachment.generation,
+            };
+            client
+                .claim_private_work(request)
+                .await
+                .map(|response| ClaimWorkResponse { work: response.work })
+        }
+    }
 }
 
 fn discovery_error(error: PoolFault) -> ClaimNextError {
@@ -344,9 +385,9 @@ fn match_offer(
     offer: &EligibleWork,
     role_id: &str,
     maximum_budget: u64,
-    kind: OfferKind,
+    kind: OfferKind<'_>,
 ) -> Result<Option<Candidate>, ClaimNextError> {
-    if kind == OfferKind::PrivateReady && offer.private_request_ready != Some(true) {
+    if matches!(kind, OfferKind::PrivateReady { .. }) && offer.private_request_ready != Some(true) {
         return Ok(None);
     }
 

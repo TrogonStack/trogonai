@@ -81,6 +81,18 @@ fn required(value: Option<String>) -> Result<String, Error> {
 }
 
 impl Request {
+    pub(super) fn claim(r: wire::ClaimWorkRequest, scope: &Scope) -> Result<Self, Error> {
+        let stream = require_scope(&r.project_id, &r.team_id, r.task_id.as_deref(), scope)?;
+        Ok(Self {
+            stream,
+            action: Action::Claim(Claim {
+                expected: revision(r.expected_revision)?,
+                role_id: required(r.role_id)?,
+                budget: r.budget.unwrap_or(0),
+            }),
+        })
+    }
+
     pub(super) fn decode(method: &str, body: &[u8], scope: &Scope) -> Result<Self, Error> {
         if body.len() > 64 * 1024 {
             return Err(Error::InvalidInput);
@@ -107,15 +119,7 @@ impl Request {
             }
             "ClaimWork" => {
                 let r = wire::ClaimWorkRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;
-                let stream = require_scope(&r.project_id, &r.team_id, r.task_id.as_deref(), scope)?;
-                Self {
-                    stream,
-                    action: Action::Claim(Claim {
-                        expected: revision(r.expected_revision)?,
-                        role_id: required(r.role_id)?,
-                        budget: r.budget.unwrap_or(0),
-                    }),
-                }
+                Self::claim(r, scope)?
             }
             "RenewWork" => {
                 let r = wire::RenewWorkRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;

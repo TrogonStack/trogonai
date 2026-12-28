@@ -20,9 +20,11 @@ async fn private_worker_checks_later_pages_for_the_inbox_head() {
         "a",
         vec![private_offer("b", 1, "builder", 1)],
     );
-    pool.push_claim(Ok(claimed("b", 2, 1)));
+    pool.push_private_claim(Ok(private_claimed("b", 2, 1)));
     assert!(matches!(run_private(&pool, "builder", 1).await, Ok(Some(_))));
     assert_eq!(pool.claim_task_ids(), vec![Some("b".into())]);
+    assert_eq!(pool.private_claim_count(), 1);
+    assert_eq!(pool.work_claim_count(), 0);
     assert_eq!(pool.list_count(), 2);
 }
 
@@ -82,6 +84,7 @@ async fn lost_attachment_stops_before_the_next_page() {
         "a",
         vec![private_offer("b", 1, "builder", 1)],
     );
+    let attachment = attachment();
     let mut heartbeats = 0;
     let result = claim_next_for_role_with(
         &pool,
@@ -89,7 +92,9 @@ async fn lost_attachment_stops_before_the_next_page() {
         team(),
         "builder",
         1,
-        OfferKind::PrivateReady,
+        OfferKind::PrivateReady {
+            attachment: &attachment,
+        },
         async || {
             heartbeats += 1;
             if heartbeats > 1 {

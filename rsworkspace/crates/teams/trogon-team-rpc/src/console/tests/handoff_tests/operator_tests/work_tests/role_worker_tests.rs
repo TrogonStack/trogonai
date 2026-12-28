@@ -60,7 +60,7 @@ fn get(task_id: Option<String>) -> GetWorkRequest {
 
 #[tokio::test]
 async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignment() -> Result<()> {
-    let broker = Broker::start().await?;
+    let broker = Broker::private_reviewer().await?;
     let Some(_) = broker.peer_process("remy")? else {
         // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
         return Ok(());

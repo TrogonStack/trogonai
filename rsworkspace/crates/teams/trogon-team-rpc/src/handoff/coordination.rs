@@ -214,7 +214,7 @@ impl Host {
         }
         let member = self.enrolled_member(caller).await?;
         let binding = &member.binding;
-        let admission = if matches!(method, "ClaimWork" | "RenewWork") {
+        let admission = if matches!(method, "ClaimWork" | "ClaimPrivateWork" | "RenewWork") {
             Some(owner.admission.lock().await)
         } else {
             None
@@ -229,7 +229,7 @@ impl Host {
             let available = grant.claim_capacity.checked_sub(reserved).ok_or(Error::Denied)?;
             // Renewal keeps the old reservation. Only a new claim spends
             // additional budget. Completion can release capacity after a cut.
-            if method == "ClaimWork" {
+            if matches!(method, "ClaimWork" | "ClaimPrivateWork") {
                 effective.claim_capacity = available;
             }
             if &self.enrolled_binding(caller).await? != binding
@@ -238,21 +238,30 @@ impl Host {
                 return Err(Error::Denied);
             }
         }
+        // Scan reservations before excluding Peer writes. Take locks in
+        // admission -> preparation order and reload the Session under both.
+        let private = if method == "ClaimPrivateWork" {
+            let guard = self.preparation.write().await;
+            let current = self.enrolled_member(caller).await?;
+            if &current.binding != binding {
+                return Err(Error::Denied);
+            }
+            Some((guard, current))
+        } else {
+            None
+        };
         let now = now_ms()?;
         let context = work::Context::agent(&effective, &self.project, now)?;
-        let reply = if method == "ListEligibleWork" {
+        let tasks = owner
+            .tasks
+            .clone()
+            .with_headers(audit(PrincipalKind::Agent, &binding.agent)?);
+        let reply = if let Some((_guard, current)) = private {
+            work::claim_private(self, &tasks, &current, &context, body).await?
+        } else if method == "ListEligibleWork" {
             work::list_eligible(&owner.tasks, &grant, now, body, self, &member).await?
         } else {
-            work::dispatch(
-                &owner
-                    .tasks
-                    .clone()
-                    .with_headers(audit(PrincipalKind::Agent, &binding.agent)?),
-                &context,
-                method,
-                body,
-            )
-            .await?
+            work::dispatch(&tasks, &context, method, body).await?
         };
         if &self.enrolled_binding(caller).await? != binding
             || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
