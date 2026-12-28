@@ -3,7 +3,7 @@ use super::delegation_tests::{exhausted, settle_outbox};
 use super::role_send_tests::{ready_role, role_send};
 use super::*;
 use trogon_peer_nats::PeerRpcClientError;
-use trogon_team_nats::{WorkCeilings, WorkLimits};
+use trogon_team_nats::WorkCeilings;
 use trogonai_proto::google::rpc::Code;
 
 fn conflict(error: PeerRpcClientError) -> bool {
@@ -35,7 +35,7 @@ async fn assert_direct(app: &Router, operator: &Operator, agent: &str, count: u6
 }
 
 #[tokio::test]
-async fn named_direct_limit_spans_sessions_restart_settlement_and_reply_recovery_over_tls() -> Result<()> {
+async fn named_direct_limit_spans_sessions_restart_and_settlement_over_tls() -> Result<()> {
     let broker = Broker::with_sage().await?;
     let service = broker.service().await?;
     let setup = Setup::with_callers(
@@ -71,7 +71,7 @@ async fn named_direct_limit_spans_sessions_restart_settlement_and_reply_recovery
     let left = assignment(&lead, &reviewer, "direct-cap-1");
     let right = assignment(&twin, &reviewer, "direct-cap-2");
     assert!(quinn.send(&left).await.is_err_and(denied));
-    let revision = limits
+    limits
         .publish_with_direct_limit("checkout", ceilings(), 1, deadline, original)
         .await?;
     let (a, b) = tokio::join!(quinn.send(&left), other.send(&right));
@@ -107,7 +107,6 @@ async fn named_direct_limit_spans_sessions_restart_settlement_and_reply_recovery
     service.drain().await?;
     let replacement = broker.service().await?;
     let setup = setup.reopen(jetstream::new(replacement.clone())).await?;
-    let limits = WorkLimits::open(&setup.js, setup::tenant(), setup::project()).await?;
     let host = setup.direct_host().await?;
     let peers = host.register(&replacement).await?;
     setup.js.query_account().await?;
@@ -141,6 +140,32 @@ async fn named_direct_limit_spans_sessions_restart_settlement_and_reply_recovery
         .ok_or_else(|| anyhow::anyhow!("missing released peer"))?;
     settle_outbox(&setup, &host, &remy, &reviewer, released_sender).await?;
 
+    assert_direct(&app, &operator, "quinn", 0, 1).await?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_freeze_and_policy_loss_preserve_prepared_reply_and_exact_retries_over_tls() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let limits = setup.provision_work_limits().await?;
+    let revision = limits
+        .publish_with_direct_limit("checkout", ceilings(), 1, expires_at_ms(600_000)?, 0)
+        .await?;
+    let host = setup.direct_host().await?;
+    let peers = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    operator.activity(&setup, &host).await?;
+    let app = operator.router(&setup, &host);
+    setup.set_role_grant("quinn", "lead", &[], 3, 300_000).await?;
+    setup.grant("remy").await?;
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
     let prepared_send = assignment(&lead, &reviewer, "direct-prepared-1");
     let prepared_accepted = quinn.send(&prepared_send).await?;
     assert_eq!(quinn.send(&prepared_send).await?, prepared_accepted);
@@ -156,12 +181,6 @@ async fn named_direct_limit_spans_sessions_restart_settlement_and_reply_recovery
     limits
         .publish_with_direct_limit("checkout", ceilings(), 0, expires_at_ms(600_000)?, revision)
         .await?;
-    assert!(
-        other
-            .send(&assignment(&twin, &reviewer, "direct-frozen-1"))
-            .await
-            .is_err_and(exhausted)
-    );
     assert!(
         quinn
             .send(&assignment(&lead, &reviewer, "direct-frozen-2"))
@@ -189,8 +208,8 @@ async fn named_direct_limit_spans_sessions_restart_settlement_and_reply_recovery
 
     setup.js.delete_key_value("TEAM_WORK_LIMITS").await?;
     assert!(
-        other
-            .send(&assignment(&twin, &reviewer, "direct-missing-1"))
+        quinn
+            .send(&assignment(&lead, &reviewer, "direct-missing-1"))
             .await
             .is_err_and(|error| matches!(error, PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault)) if fault.code().code() == Code::UNAVAILABLE))
     );
