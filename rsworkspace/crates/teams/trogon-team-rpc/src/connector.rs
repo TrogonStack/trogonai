@@ -5,7 +5,7 @@ mod claimed;
 pub use claimed::{ClaimedAssignment, run_claimed};
 
 use std::{
-    num::NonZeroU32,
+    num::{NonZeroU32, NonZeroU64},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -30,7 +30,7 @@ pub async fn run_attached(
     let mut ticks = interval(POLL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
-    report_presence(rpc, attachment, capability, false).await?;
+    report_presence(rpc, attachment, capability, false, None).await?;
     let busy = AtomicBool::new(false);
     let consume = async {
         let mut remaining = budget.get();
@@ -54,7 +54,7 @@ pub async fn run_attached(
         }
     };
     tokio::select! {
-        result = heartbeat(rpc, attachment, capability, || busy.load(Ordering::Relaxed)) => result,
+        result = heartbeat(rpc, attachment, capability, || busy.load(Ordering::Relaxed), None) => result,
         result = consume => result,
     }
 }
@@ -91,21 +91,30 @@ async fn heartbeat(
     attachment: &peer::AttachmentRef,
     capability: peer::DeliveryCapability,
     busy: impl Fn() -> bool,
+    private_role: Option<(&str, NonZeroU64)>,
 ) -> Result<()> {
     let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + HEARTBEAT, HEARTBEAT);
     heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         heartbeat.tick().await;
-        report_presence(rpc, attachment, capability, busy()).await?;
+        report_presence(rpc, attachment, capability, busy(), private_role).await?;
     }
 }
 
+/// Renew the connector lease. Ready private-role workers advertise their
+/// configured role and max budget; busy, ordinary and recovery heartbeats omit
+/// both so prior willingness clears.
 pub(crate) async fn report_presence(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
     capability: peer::DeliveryCapability,
     busy: bool,
+    private_role: Option<(&str, NonZeroU64)>,
 ) -> Result<()> {
+    let (private_role_id, private_max_budget) = match private_role {
+        Some((role, budget)) if !busy => (Some(role.to_owned()), Some(budget.get())),
+        _ => (None, None),
+    };
     rpc.heartbeat(&peer::HeartbeatRequest {
         attachment_ref: attachment.clone().into(),
         delivery_capability: Some(capability.into()),
@@ -117,6 +126,8 @@ pub(crate) async fn report_presence(
             }
             .into(),
         ),
+        private_role_id,
+        private_max_budget,
         ..Default::default()
     })
     .await
@@ -211,6 +222,7 @@ async fn deliver(
             idempotency_key: Some(key),
             text: Some(output),
             reply_to_message_id: Some(id.to_owned()),
+            ..Default::default()
         })
         .await
         .map_err(|_| anyhow!("managed reply unconfirmed"))?;

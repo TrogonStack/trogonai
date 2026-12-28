@@ -1,4 +1,5 @@
 mod prepare;
+mod role_send;
 mod status;
 
 use buffa::Enumeration;
@@ -155,6 +156,9 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         owner: &TrustedPeerOwner,
         request: peer::SendRequest,
     ) -> Result<Self::Response, ServiceFault> {
+        if request.private_role.is_set() {
+            return self.send_by_role(owner, request).await;
+        }
         let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
         if let Some(id) = request

@@ -84,7 +84,6 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
 
     let quinn = broker.rpc("quinn").await?;
     let remy = broker.rpc("remy").await?;
-    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
     let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
     setup.grant("review-agent").await?;
 
@@ -130,6 +129,17 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
                     && agent.availability.as_deref() == Some("ready")
                     && agent.delivery_capability.as_deref() == Some("private_role_worker")
             }));
+            let remy_id = trogon_peer::PeerId::parse(
+                reviewer
+                    .peer_id
+                    .as_deref()
+                    .ok_or_else(|| anyhow::anyhow!("missing remy peer id"))?,
+            )?;
+            let store = setup.peer_store().await?;
+            let idle_history = store.history(&remy_id).await?;
+            assert_eq!(idle_history.state().private_role_id.as_deref(), Some("reviewer"));
+            assert_eq!(idle_history.state().private_max_budget, Some(3));
+            drop(store);
             let generic_body = send(
                 &app,
                 &operator,
@@ -145,16 +155,26 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
             assert_eq!(skipped.work.task_id, generic.task_id);
             assert!(skipped.work.holder_id.is_none());
 
-            let private = assignment(&lead, &reviewer, "role-worker-1");
-            let accepted = quinn.send(&private).await?;
-            assert_eq!(quinn.send(&private).await?, accepted);
-
-            let request_id = accepted
-                .message
-                .message_id
-                .as_deref()
-                .ok_or_else(|| anyhow::anyhow!("missing private request id"))?
-                .to_owned();
+            let send_by_role = async || -> Result<String> {
+                let mut sender = broker
+                    .peer_process("quinn")?
+                    .ok_or_else(|| anyhow::anyhow!("missing sender"))?;
+                sender.args([
+                    "send",
+                    "--role",
+                    "reviewer",
+                    "--budget",
+                    "3",
+                    "--require-capability",
+                    "verify",
+                    "--request-id",
+                    "role-worker-1",
+                ]);
+                super::super::packaged_tests::invoke(sender, Some(PRIVATE)).await
+            };
+            let request_id = send_by_role().await?;
+            assert!(!request_id.is_empty());
+            assert_eq!(send_by_role().await?, request_id);
 
             let correlated = OfferWorkRequest {
                 correlation_id: Some(request_id.clone()),
@@ -249,6 +269,17 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
             && agent.availability.as_deref() == Some("offline")
             && agent.delivery_capability.is_none()
     }));
+    let remy_id = trogon_peer::PeerId::parse(
+        reviewer
+            .peer_id
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing remy peer id"))?,
+    )?;
+    let store = setup.peer_store().await?;
+    let detached = store.history(&remy_id).await?;
+    assert!(detached.state().private_role_id.is_none());
+    assert!(detached.state().private_max_budget.is_none());
+    drop(store);
     let wire = activity.encode_to_vec();
     without_private(&wire);
     assert!(!wire.windows(reply.len()).any(|part| part == reply.as_bytes()));

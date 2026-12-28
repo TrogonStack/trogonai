@@ -20,6 +20,7 @@ pub(super) struct ParsedMetadata<'a> {
 pub(super) struct ParsedOutbox<'a> {
     pub(super) key: IdempotencyKey,
     pub(super) metadata: ParsedMetadata<'a>,
+    pub(super) private_role: Option<PrivateRoleTarget>,
 }
 
 pub(super) fn metadata(message: &proto::MessageMetadata) -> Result<ParsedMetadata<'_>, EvolveError> {
@@ -125,10 +126,21 @@ pub(super) fn outbox_entry(entry: &proto::OutboxEntry) -> Result<ParsedOutbox<'_
     if entry.semantic_digest.as_deref() != Some(semantic_digest(message)?.as_slice()) {
         return Err(EvolveError::InvalidMessageTransition);
     }
+    if entry.private_role.is_set() && message.reply_to_message_id.is_some() {
+        return Err(EvolveError::InvalidMessageTransition);
+    }
+    let private_role = match entry.private_role.as_option() {
+        Some(role) => Some(value(PrivateRoleTarget::try_from(role.clone()), "private_role")?),
+        None => None,
+    };
     if let Some(receipt) = entry.settlement.as_option() {
         receipt_matches_message(receipt, message)?;
     }
-    Ok(ParsedOutbox { key, metadata })
+    Ok(ParsedOutbox {
+        key,
+        metadata,
+        private_role,
+    })
 }
 
 pub(super) fn validate_receipt(receipt: &proto::RecipientReceipt) -> Result<proto::PreparationOutcome, EvolveError> {

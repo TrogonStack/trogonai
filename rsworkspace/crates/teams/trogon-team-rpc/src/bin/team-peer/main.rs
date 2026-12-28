@@ -3,7 +3,8 @@ mod discover;
 mod watch;
 
 use anyhow::{Result, anyhow, ensure};
-use clap::{Parser, Subcommand};
+use clap::{ArgGroup, Parser, Subcommand};
+use std::collections::BTreeSet;
 use std::io::{Read, Write};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
@@ -17,11 +18,11 @@ use trogon_team_rpc::{
     AcpTurn, ClaimedAssignment, PrivateRole, WorkRpcClient, authenticated_worker, run_attached, run_claimed,
     wait_for_private_role,
 };
-use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, SendRequest};
+use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, PrivateRoleTarget, SendRequest};
 use trogonai_proto::teams::{GetWorkRequest, ProjectId, TeamId};
 use uuid::Uuid;
 
-use constants::{MAX_OPAQUE_BYTES, MAX_WAIT_SECONDS};
+use constants::{MAX_OPAQUE_BYTES, MAX_REQUIRED_CAPABILITIES, MAX_WAIT_SECONDS};
 
 /// Connect a managed Agent to its existing ACP Session and process private assignments.
 #[derive(Parser)]
@@ -50,12 +51,23 @@ enum Operation {
     /// Print this Session's stable Peer ID and detach.
     Enroll,
     /// Assign a private task from standard input. Prints the accepted message ID.
+    #[command(group(ArgGroup::new("address").required(true).args(["to", "role"])))]
     Send {
-        #[arg(long)]
-        to: String,
+        /// Direct peer recipient. Exclusive with `--role`.
+        #[arg(long, conflicts_with_all = ["role", "budget", "require_capability"])]
+        to: Option<String>,
+        /// Private role target. Exclusive with `--to`; requires `--budget`.
+        #[arg(long, requires = "budget", conflicts_with = "to")]
+        role: Option<String>,
+        /// Positive budget the selected private role worker must cover.
+        #[arg(long, requires = "role", conflicts_with = "to")]
+        budget: Option<NonZeroU64>,
+        /// Opaque capabilities the selected worker must hold. Duplicates are rejected.
+        #[arg(long = "require-capability", requires = "role", conflicts_with = "to")]
+        require_capability: Vec<String>,
         /// Reuse the original key and identical input bytes on retry.
-        #[arg(long)]
-        request_id: String,
+        #[arg(long = "request-id", alias = "key")]
+        key: String,
     },
     /// Deliver assignments and correlated replies to this dedicated ACP Session.
     Run {
@@ -126,13 +138,20 @@ fn opaque(label: &str, value: impl Into<String>) -> Result<String> {
     Ok(value)
 }
 
-fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<SendRequest>> {
-    let Operation::Send { to, request_id } = operation else {
-        return Ok(None);
-    };
-    let recipient = PeerId::parse(to)?;
-    let key = IdempotencyKey::new(request_id)?;
-    ensure!(!key.as_str().starts_with("managed-reply-"), "reserved request ID");
+fn required_capabilities(values: &[String]) -> Result<Vec<String>> {
+    let mut capabilities = BTreeSet::new();
+    for value in values {
+        let capability = opaque("capability", value.clone())?;
+        ensure!(capabilities.insert(capability), "duplicate required capability");
+    }
+    ensure!(
+        capabilities.len() <= MAX_REQUIRED_CAPABILITIES,
+        "too many required capabilities"
+    );
+    Ok(capabilities.into_iter().collect())
+}
+
+fn read_private_body(input: impl Read) -> Result<String> {
     let mut text = String::new();
     input
         .take(MAX_MESSAGE_BYTES as u64 + 1)
@@ -142,12 +161,50 @@ fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<Sen
         !text.trim().is_empty() && text.len() <= MAX_MESSAGE_BYTES,
         "invalid private assignment size"
     );
-    Ok(Some(SendRequest {
-        recipient_peer_id: Some(recipient.to_string()),
-        idempotency_key: Some(key.as_str().to_owned()),
-        text: Some(text),
-        ..Default::default()
-    }))
+    Ok(text)
+}
+
+fn read_assignment(operation: &Operation, input: impl Read) -> Result<Option<SendRequest>> {
+    let Operation::Send {
+        to,
+        role,
+        budget,
+        require_capability,
+        key,
+    } = operation
+    else {
+        return Ok(None);
+    };
+    let key = IdempotencyKey::new(key)?;
+    ensure!(!key.as_str().starts_with("managed-reply-"), "reserved request ID");
+    let text = read_private_body(input)?;
+    match (to.as_deref(), role.as_deref(), *budget, require_capability.as_slice()) {
+        (Some(to), None, None, []) => {
+            let recipient = PeerId::parse(to)?;
+            Ok(Some(SendRequest {
+                recipient_peer_id: Some(recipient.to_string()),
+                idempotency_key: Some(key.as_str().to_owned()),
+                text: Some(text),
+                ..Default::default()
+            }))
+        }
+        (None, Some(role), Some(budget), capabilities) => {
+            let role_id = opaque("role", role)?;
+            let required_capabilities = required_capabilities(capabilities)?;
+            Ok(Some(SendRequest {
+                idempotency_key: Some(key.as_str().to_owned()),
+                text: Some(text),
+                private_role: PrivateRoleTarget {
+                    role_id: Some(role_id),
+                    budget: Some(budget.get()),
+                    required_capabilities,
+                }
+                .into(),
+                ..Default::default()
+            }))
+        }
+        _ => Err(anyhow!("malformed send address")),
+    }
 }
 
 async fn execute(

@@ -1087,6 +1087,7 @@ async fn expected_request_id_cannot_turn_a_reply_into_an_assignment() -> TestRes
                 idempotency_key: Some("answer".into()),
                 text: Some("reviewed".into()),
                 reply_to_message_id: parent.message.message_id.clone(),
+                ..Default::default()
             },
         )
         .await?;
@@ -5194,6 +5195,135 @@ async fn roster_emits_ready_new_attachments_and_skips_expired_members_on_each_ca
             .is_empty()
     );
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    Ok(())
+}
+
+#[tokio::test]
+async fn private_role_willingness_persists_on_history_and_stays_off_the_public_roster() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let service = PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone());
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(2);
+    service
+        .heartbeat(
+            &f.alice,
+            proto::HeartbeatRequest {
+                attachment_ref: f.a.clone().into(),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                delivery_capability: Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into()),
+                private_role_id: Some("builder".into()),
+                private_max_budget: Some(3),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let peer = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let history = f.history(&peer).await?;
+    assert_eq!(history.private_role_id.as_deref(), Some("builder"));
+    assert_eq!(history.private_max_budget, Some(3));
+    let presence = f
+        .app()
+        .roster(
+            &f.alice,
+            proto::RosterRequest {
+                attachment_ref: f.a.clone().into(),
+                page_size: Some(64),
+                ..Default::default()
+            },
+        )
+        .await?
+        .peers
+        .into_iter()
+        .find(|p| p.peer_id == f.a.peer_id)
+        .ok_or(PeerPortError::Integrity)?;
+    assert_eq!(
+        presence.delivery_capability.and_then(|value| value.as_known()),
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER)
+    );
+    let encoded = buffa::Message::encode_to_vec(&presence);
+    assert!(
+        !encoded.windows(b"builder".len()).any(|window| window == b"builder"),
+        "public roster must not expose private role willingness"
+    );
+
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(2);
+    service
+        .heartbeat(
+            &f.alice,
+            proto::HeartbeatRequest {
+                attachment_ref: f.a.clone().into(),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                delivery_capability: Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+    let history = f.history(&peer).await?;
+    assert_eq!(history.private_role_id, None);
+    assert_eq!(history.private_max_budget, None);
+
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(2);
+    service
+        .heartbeat(
+            &f.alice,
+            proto::HeartbeatRequest {
+                attachment_ref: f.a.clone().into(),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                delivery_capability: Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into()),
+                private_role_id: Some("builder".into()),
+                private_max_budget: Some(3),
+                ..Default::default()
+            },
+        )
+        .await?;
+    service
+        .detach(
+            &f.alice,
+            proto::DetachRequest {
+                attachment_ref: f.a.clone().into(),
+            },
+        )
+        .await?;
+    let history = f.history(&peer).await?;
+    assert_eq!(history.private_role_id, None);
+    assert_eq!(history.private_max_budget, None);
+
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(1);
+    f.a = service
+        .enroll(&f.alice, Fixture::enrollment("alice"))
+        .await?
+        .attachment
+        .attachment_ref
+        .clone()
+        .into_option()
+        .ok_or(PeerPortError::Integrity)?;
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(2);
+    service
+        .heartbeat(
+            &f.alice,
+            proto::HeartbeatRequest {
+                attachment_ref: f.a.clone().into(),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                delivery_capability: Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into()),
+                private_role_id: Some("builder".into()),
+                private_max_budget: Some(3),
+                ..Default::default()
+            },
+        )
+        .await?;
+    assert_eq!(f.history(&peer).await?.private_role_id.as_deref(), Some("builder"));
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(10);
+    f.a = service
+        .enroll(&f.alice, Fixture::enrollment("alice"))
+        .await?
+        .attachment
+        .attachment_ref
+        .clone()
+        .into_option()
+        .ok_or(PeerPortError::Integrity)?;
+    let history = f.history(&peer).await?;
+    assert_eq!(history.private_role_id, None);
+    assert_eq!(history.private_max_budget, None);
+    assert_eq!(history.delivery_capability, None);
     Ok(())
 }
 

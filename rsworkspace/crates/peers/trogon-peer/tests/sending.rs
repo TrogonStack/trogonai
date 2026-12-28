@@ -591,3 +591,150 @@ fn acceptance_rejects_a_leap_clock_before_serializing_message_time() {
     assert_eq!(ordinary.outbox[0].message.accepted_at.seconds, time(59).timestamp());
     assert_eq!(ordinary.outbox[0].message.accepted_at.nanos, 0);
 }
+
+fn private_role(role: &str, budget: u64, capabilities: &[&str]) -> PrivateRoleTarget {
+    PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+        role_id: Some(role.into()),
+        budget: Some(budget),
+        required_capabilities: capabilities.iter().map(|value| (*value).into()).collect(),
+    })
+    .unwrap()
+}
+
+fn send_with_role(index: usize, seconds: i64, role: PrivateRoleTarget) -> SendMessage {
+    send(index, seconds, 1).with_private_role(role)
+}
+
+#[test]
+fn private_role_target_requires_canonical_ids_and_unique_sorted_capabilities() {
+    let target = PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+        role_id: Some("builder".into()),
+        budget: Some(3),
+        required_capabilities: vec!["alpha".into(), "zeta".into()],
+    })
+    .unwrap();
+    for pair in [["alpha", "alpha"], ["zeta", "alpha"]] {
+        assert!(matches!(
+            PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+                role_id: Some("builder".into()),
+                budget: Some(1),
+                required_capabilities: pair.into_iter().map(String::from).collect(),
+            }),
+            Err(PeerValueError::UnorderedCapabilities)
+        ));
+    }
+    assert_eq!(target.role_id(), "builder");
+    assert_eq!(target.budget(), 3);
+    assert_eq!(target.required_capabilities(), &["alpha".to_owned(), "zeta".to_owned()]);
+
+    assert!(matches!(
+        PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+            role_id: None,
+            budget: Some(1),
+            required_capabilities: vec![],
+        }),
+        Err(PeerValueError::Empty)
+    ));
+    assert!(matches!(
+        PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+            role_id: Some("builder".into()),
+            budget: Some(0),
+            required_capabilities: vec![],
+        }),
+        Err(PeerValueError::InvalidBudget)
+    ));
+    assert!(matches!(
+        PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+            role_id: Some("bad\nrole".into()),
+            budget: Some(1),
+            required_capabilities: vec![],
+        }),
+        Err(PeerValueError::InvalidCharacter)
+    ));
+    assert!(matches!(
+        PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
+            role_id: Some("builder".into()),
+            budget: Some(1),
+            required_capabilities: (0..17).map(|i| format!("cap_{i}")).collect(),
+        }),
+        Err(PeerValueError::TooManyCapabilities)
+    ));
+}
+
+#[test]
+fn private_role_acceptance_persists_selector_without_changing_legacy_digest() {
+    let role = private_role("builder", 2, &["tooling"]);
+    let state = run(enrolled("sender", 0), &send_with_role(0, 1, role.clone()));
+    let entry = &state.outbox[0];
+    assert_eq!(
+        PrivateRoleTarget::try_from(entry.private_role.as_option().unwrap().clone()).unwrap(),
+        role
+    );
+    let legacy = run(enrolled("sender", 0), &send(0, 1, 1));
+    assert_eq!(entry.semantic_digest, legacy.outbox[0].semantic_digest);
+    assert!(!entry.settlement.is_set());
+}
+
+#[test]
+fn private_role_exact_retry_returns_accepted_entry_and_selector_mismatch_conflicts() {
+    let role = private_role("builder", 2, &["tooling"]);
+    let state = run(enrolled("sender", 0), &send_with_role(0, 1, role.clone()));
+    let original = state.outbox[0].clone();
+    let exact = send_with_role(0, 2, role.clone());
+    assert_eq!(
+        error(state.clone(), &exact),
+        MessageError::AlreadyAccepted(Box::new(original.clone()))
+    );
+    let missing_selector = send(0, 2, 1);
+    assert_eq!(error(state.clone(), &missing_selector), MessageError::Conflict);
+    let other_role = send_with_role(0, 2, private_role("reviewer", 2, &["tooling"]));
+    assert_eq!(error(state.clone(), &other_role), MessageError::Conflict);
+    let legacy = run(enrolled("sender", 0), &send(0, 1, 1));
+    assert_eq!(error(legacy, &send_with_role(0, 2, role)), MessageError::Conflict);
+}
+
+#[test]
+fn private_role_rejects_replies_and_malformed_replay_selectors() {
+    let role = private_role("builder", 2, &[]);
+    let reply = SendMessage::new(
+        identity("sender").owner().clone(),
+        reference("sender", 1),
+        IdempotencyKey::new("reply_key").unwrap(),
+        MessageId::new("reply_message").unwrap(),
+        identity("recipient").peer_id().clone(),
+        CollaborationRef::new("collaboration").unwrap(),
+        content(1, 1),
+        Some(MessageId::new("parent").unwrap()),
+        time(1),
+    )
+    .with_private_role(role.clone());
+    assert_eq!(error(enrolled("sender", 0), &reply), MessageError::InvalidTransition);
+
+    let accepted = run(enrolled("sender", 0), &send_with_role(0, 1, role)).outbox[0].clone();
+    let mut malformed = accepted.clone();
+    malformed.private_role = buffa::MessageField::some(proto::PrivateRoleTarget {
+        role_id: Some(" bad role".into()),
+        budget: Some(1),
+        required_capabilities: vec![],
+    });
+    assert!(matches!(
+        trogon_peer::commands::state::evolve(enrolled("sender", 0), &accepted_event(malformed)),
+        Err(EvolveError::InvalidValue {
+            field: "private_role",
+            ..
+        })
+    ));
+    let mut zero_budget = accepted;
+    zero_budget.private_role = buffa::MessageField::some(proto::PrivateRoleTarget {
+        role_id: Some("builder".into()),
+        budget: Some(0),
+        required_capabilities: vec![],
+    });
+    assert!(matches!(
+        trogon_peer::commands::state::evolve(enrolled("sender", 0), &accepted_event(zero_budget)),
+        Err(EvolveError::InvalidValue {
+            field: "private_role",
+            ..
+        })
+    ));
+}

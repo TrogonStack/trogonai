@@ -3,6 +3,7 @@ edition = "2024";
 package trogonai.peers.v1alpha1;
 
 import "trogonai/peers/v1alpha1/attachment_ref.proto";
+import "trogonai/peers/v1alpha1/private_role_target.proto";
 
 // The bound attachment supplies sender identity. The service chooses message
 // identity, content reference and acceptance/expiry times.
@@ -14,4 +15,6 @@ message SendRequest {
   string idempotency_key = 3;
   string text = 4;
   string reply_to_message_id = 5;
+  // Managed private assignments only. Omit recipient_peer_id and reply_to_message_id.
+  PrivateRoleTarget private_role = 6;
 }

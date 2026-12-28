@@ -165,6 +165,7 @@ pub async fn wait_for_private_role(
                     attachment,
                     trogonai_proto::peers::v1alpha1::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
                     false,
+                    Some((request.role.as_str(), request.maximum_budget)),
                 )
                 .await
                 .map_err(|_| ClaimNextError::DiscoveryFailed)

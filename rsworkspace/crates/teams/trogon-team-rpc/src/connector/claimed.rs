@@ -103,7 +103,8 @@ pub async fn run_claimed(
     // A claimed Session is occupied even while it waits for the matching
     // private request or recovers the final receipt.
     let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER;
-    super::report_presence(rpc, attachment, capability, true).await?;
+    // Busy and recovery omit role/budget so idle willingness does not linger.
+    super::report_presence(rpc, attachment, capability, true, None).await?;
     let consume = async {
         loop {
             let (view, request) = claim.read(work).await?;
@@ -164,7 +165,7 @@ pub async fn run_claimed(
         }
     };
     tokio::select! {
-        result = heartbeat(rpc, attachment, capability, || true) => result,
+        result = heartbeat(rpc, attachment, capability, || true, None) => result,
         result = consume => result,
     }
 }

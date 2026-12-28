@@ -18,6 +18,12 @@ pub enum PeerValueError {
     TooLong { maximum: usize },
     #[error("peer value contains a disallowed character")]
     InvalidCharacter,
+    #[error("budget must be positive")]
+    InvalidBudget,
+    #[error("at most 16 unique capabilities are allowed")]
+    TooManyCapabilities,
+    #[error("capabilities must be sorted and unique")]
+    UnorderedCapabilities,
 }
 
 pub(super) fn parse_token(value: String) -> Result<String, PeerValueError> {

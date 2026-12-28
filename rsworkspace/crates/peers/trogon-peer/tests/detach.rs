@@ -111,6 +111,38 @@ fn detach_retires_only_its_attachment_and_preserves_durable_peer_state() {
 }
 
 #[test]
+fn detach_clears_private_role_willingness_without_erasing_progress() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let mut before = state(start);
+    before.active_at = MessageField::some(timestamp_from_datetime(&start));
+    before.delivery_capability = Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into());
+    before.private_role_id = Some("builder".into());
+    before.private_max_budget = Some(3);
+    let mut expected = detached_state(before.clone(), now);
+    expected.private_role_id = None;
+    expected.private_max_budget = None;
+    assert!(expected.active_at.is_set());
+    assert_eq!(
+        expected.delivery_capability.as_ref().and_then(|value| value.as_known()),
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER)
+    );
+    TestCase::<Detach>::new()
+        .given_state(before.clone())
+        .when(command("old_connector", 1, now))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerDetached {
+                    attachment_ref: before.attachment.attachment_ref.clone(),
+                    detached_at: MessageField::some(timestamp_from_datetime(&now)),
+                }
+                .into(),
+            ),
+        }])
+        .then_state(expected);
+}
+
+#[test]
 fn detach_is_idempotent_and_old_connectors_cannot_detach_a_successor() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
     let now = start + chrono::Duration::seconds(2);

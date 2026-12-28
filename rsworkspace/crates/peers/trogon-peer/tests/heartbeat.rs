@@ -664,3 +664,301 @@ fn heartbeat_replay_rejects_unspecified_or_unknown_delivery_capability() {
         );
     }
 }
+
+fn ready_private_role(role: Option<&str>, budget: Option<u64>) -> PeerObservation {
+    PeerObservation::new(
+        proto::PeerAvailability::PEER_AVAILABILITY_READY,
+        None,
+        None,
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+    )
+    .unwrap()
+    .with_private_role(role.map(str::to_owned), budget)
+    .unwrap()
+}
+
+fn heartbeat_ready_private_role(
+    connector: &str,
+    generation: u64,
+    now: DateTime<Utc>,
+    role: Option<&str>,
+    budget: Option<u64>,
+) -> Heartbeat {
+    Heartbeat::new(
+        identity().owner().clone(),
+        reference(connector, generation),
+        ready_private_role(role, budget),
+        now,
+    )
+}
+
+#[test]
+fn private_role_willingness_requires_a_paired_ready_private_worker() {
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_READY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), None),
+        Err(PeerObservationError::UnpairedPrivateRole)
+    ));
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_READY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(None, Some(3)),
+        Err(PeerObservationError::UnpairedPrivateRole)
+    ));
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_READY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), Some(3)),
+        Err(PeerObservationError::PrivateRoleRequiresCapability)
+    ));
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_BUSY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), Some(3)),
+        Err(PeerObservationError::PrivateRoleRequiresReady)
+    ));
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_BLOCKED,
+            Some(proto::PeerCondition::PEER_CONDITION_AUTHENTICATION),
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), Some(3)),
+        Err(PeerObservationError::PrivateRoleRequiresReady)
+    ));
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_READY,
+            Some(proto::PeerCondition::PEER_CONDITION_APPROVAL),
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), Some(3)),
+        Err(PeerObservationError::PrivateRoleForbidsCondition)
+    ));
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_READY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), Some(0)),
+        Err(PeerObservationError::InvalidPrivateBudget)
+    ));
+    for role in ["", "   ", "  builder  ", "role\nline", &"r".repeat(129)] {
+        assert!(matches!(
+            PeerObservation::new(
+                proto::PeerAvailability::PEER_AVAILABILITY_READY,
+                None,
+                None,
+                Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+            )
+            .unwrap()
+            .with_private_role(Some(role.into()), Some(3)),
+            Err(PeerObservationError::InvalidPrivateRole(_))
+        ));
+    }
+    let ready = PeerObservation::new(
+        proto::PeerAvailability::PEER_AVAILABILITY_READY,
+        None,
+        None,
+        Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+    )
+    .unwrap()
+    .with_private_role(Some("builder".into()), Some(3))
+    .unwrap();
+    assert_eq!(ready.private_role_id(), Some("builder"));
+    assert_eq!(ready.private_max_budget(), Some(3));
+}
+
+#[test]
+fn ready_private_worker_heartbeat_records_and_clears_willingness() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let before = state(start);
+    let renewed = attachment(&identity(), "old_connector", 1, now);
+    let mut with_willingness = before.clone();
+    with_willingness.attachment = MessageField::some(renewed.clone());
+    with_willingness.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
+    with_willingness.delivery_capability = private_role_worker();
+    with_willingness.private_role_id = Some("builder".into());
+    with_willingness.private_max_budget = Some(3);
+    TestCase::<Heartbeat>::new()
+        .given_state(before)
+        .when(heartbeat_ready_private_role(
+            "old_connector",
+            1,
+            now,
+            Some("builder"),
+            Some(3),
+        ))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                    delivery_capability: private_role_worker(),
+                    private_role_id: Some("builder".into()),
+                    private_max_budget: Some(3),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(with_willingness.clone());
+
+    let later = now + chrono::Duration::seconds(2);
+    let renewed_again = attachment(&identity(), "old_connector", 1, later);
+    let mut cleared = with_willingness.clone();
+    cleared.attachment = MessageField::some(renewed_again.clone());
+    cleared.private_role_id = None;
+    cleared.private_max_budget = None;
+    TestCase::<Heartbeat>::new()
+        .given_state(with_willingness)
+        .when(heartbeat_ready_private_role("old_connector", 1, later, None, None))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed_again),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+                    delivery_capability: private_role_worker(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(cleared);
+}
+
+#[test]
+fn switching_to_busy_clears_willingness_and_rejects_a_busy_pair() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let mut before = state(start);
+    before.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
+    before.delivery_capability = private_role_worker();
+    before.private_role_id = Some("builder".into());
+    before.private_max_budget = Some(3);
+    let renewed = attachment(&identity(), "old_connector", 1, now);
+    let mut expected = before.clone();
+    expected.attachment = MessageField::some(renewed.clone());
+    expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into());
+    expected.private_role_id = None;
+    expected.private_max_budget = None;
+    TestCase::<Heartbeat>::new()
+        .given_state(before.clone())
+        .when(heartbeat_with_capability(
+            "old_connector",
+            1,
+            now,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        ))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: private_role_worker(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(expected);
+
+    assert!(matches!(
+        PeerObservation::new(
+            proto::PeerAvailability::PEER_AVAILABILITY_BUSY,
+            None,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        )
+        .unwrap()
+        .with_private_role(Some("builder".into()), Some(3)),
+        Err(PeerObservationError::PrivateRoleRequiresReady)
+    ));
+}
+
+#[test]
+fn heartbeat_replay_accepts_legacy_absence_and_rejects_malformed_willingness() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let before = state(start);
+    let legacy = proto::PeerEvent {
+        event: Some(
+            proto::PeerHeartbeatRecorded {
+                attachment: MessageField::some(attachment(&identity(), "old_connector", 1, now)),
+                availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                delivery_capability: prompt_only(),
+                ..Default::default()
+            }
+            .into(),
+        ),
+    };
+    let mut expected = before.clone();
+    expected.attachment = MessageField::some(attachment(&identity(), "old_connector", 1, now));
+    expected.delivery_capability = prompt_only();
+    assert_eq!(
+        trogon_peer::commands::state::evolve(before.clone(), &legacy),
+        Ok(expected)
+    );
+
+    for mutation in 0..6 {
+        let mut recorded = proto::PeerHeartbeatRecorded {
+            attachment: MessageField::some(attachment(&identity(), "old_connector", 1, now)),
+            availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+            delivery_capability: private_role_worker(),
+            private_role_id: Some("builder".into()),
+            private_max_budget: Some(3),
+            ..Default::default()
+        };
+        match mutation {
+            0 => recorded.private_max_budget = None,
+            1 => recorded.private_role_id = None,
+            2 => recorded.private_max_budget = Some(0),
+            3 => recorded.private_role_id = Some("role\nline".into()),
+            4 => {
+                recorded.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into());
+            }
+            _ => {
+                recorded.condition = Some(proto::PeerCondition::PEER_CONDITION_APPROVAL.into());
+            }
+        }
+        assert!(
+            trogon_peer::commands::state::evolve(
+                before.clone(),
+                &proto::PeerEvent {
+                    event: Some(recorded.into())
+                }
+            )
+            .is_err()
+        );
+    }
+}

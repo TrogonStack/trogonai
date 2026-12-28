@@ -89,6 +89,8 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             state.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
             state.condition = None;
             state.delivery_capability = None;
+            state.private_role_id = None;
+            state.private_max_budget = None;
         }
         PeerEventCase::PeerHeartbeatRecorded(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -126,6 +128,8 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
                 .map(|value| value.as_known().ok_or(EvolveError::InvalidObservation))
                 .transpose()?;
             super::domain::PeerObservation::new(availability, condition, active_at, delivery_capability)
+                .map_err(EvolveError::InvalidObservationValue)?
+                .with_private_role(event.private_role_id.clone(), event.private_max_budget)
                 .map_err(EvolveError::InvalidObservationValue)?;
             let previous_active = state
                 .active_at
@@ -142,6 +146,9 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
             state.condition = event.condition;
             state.active_at = event.active_at.clone();
             state.delivery_capability = event.delivery_capability;
+            // Heartbeat omission clears prior willingness rather than preserving it.
+            state.private_role_id = event.private_role_id.clone();
+            state.private_max_budget = event.private_max_budget;
         }
         PeerEventCase::PeerDetached(event) => {
             let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
@@ -162,6 +169,8 @@ pub(super) fn transition(mut state: PeerState, event: &proto::PeerEvent) -> Resu
                 observed_at: event.detached_at.clone(),
                 expires_at: event.detached_at.clone(),
             });
+            state.private_role_id = None;
+            state.private_max_budget = None;
         }
         PeerEventCase::PeerMessageAccepted(event) => {
             update = Some(ProjectionUpdate::Accepted(Box::new(

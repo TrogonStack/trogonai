@@ -128,6 +128,20 @@ the Session. Workers compare that ID with the claim holder. Operator
 responses omit the acting Agent ID. A broker caller ID can change
 between Sessions without changing the Agent’s claim capacity.
 
+For a role-addressed private send, `SendRequest.private_role` replaces
+`recipient_peer_id`. Replies always use a named recipient. A ready worker
+advertises one role and a positive budget in its heartbeat. A missing
+pair clears the advertisement. Only the Team host uses these fields for
+selection. They stay out of the public roster.
+
+The host considers other Agents in the same collaboration in ascending
+Peer ID order. It checks the live route, attachment, role revision, up to
+16 required capabilities, free claim capacity and pending deliveries.
+The sender’s outbox records the selector and chosen Peer together.
+An exact retry rechecks access to that Peer. A changed selector conflicts
+with the original request ID. A new Work offer still requires a signed
+administrator command.
+
 A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
 Peer ID, connector ID and attachment generation. The host resolves the
 Agent from the authenticated Session and compares the stored offer

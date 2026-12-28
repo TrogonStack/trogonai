@@ -25,7 +25,7 @@ progress:
     note: Project members and managed Agents can discover and join Team channels, exchange posts and resume at their own saved cursor. The host requires managed delivery.
   - name: Role assignments
     status: in_progress
-    note: Administrators can offer work and open review jobs. Enrolled Agents can discover eligible offers, claim a task, submit results and review active panels. A dedicated worker can claim a task for its next private request. Choosing a recipient automatically across a pool is pending.
+    note: Administrators can offer work and open review jobs. Enrolled Agents can discover eligible offers, claim a task, submit results and review active panels. A dedicated worker can claim a task for its next private request. A sender can ask the host to select one available reviewer by role. An administrator still signs the offer.
   - name: Team dashboard
     status: in_progress
     note: Project members can read a live roster and participate in shared channels. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
@@ -103,8 +103,9 @@ wins. The new fencing token prevents Kit from completing Sol’s claim.
 
 A [dedicated role worker](../how-to/serve-team-rosters.md#wait-for-a-private-role-assignment)
 can wait for a signed offer and answer one private request in its own
-Session. The sender still chooses the recipient. Claiming a task never
-moves the message to a different inbox. Administrators can also
+Session. The sender can name a Peer or [ask for one available reviewer](../how-to/serve-team-rosters.md#send-a-private-assignment-by-role).
+Once accepted, a retry stays with the original recipient. Claiming a
+task never moves the message to a different inbox. Administrators can also
 [reduce or revoke existing grants](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant)
 when the host enables those controls.
 

@@ -1,0 +1,12 @@
+edition = "2024";
+
+package trogonai.peers.v1alpha1;
+
+// Request one recipient with this role and enough available capacity.
+// The selection grants no authority and does not reserve a Work claim.
+message PrivateRoleTarget {
+  string role_id = 1;
+  uint64 budget = 2;
+  // Sorted, unique capability IDs. At most 16.
+  repeated string required_capabilities = 3;
+}

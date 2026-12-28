@@ -490,12 +490,18 @@ fn replacement_clears_the_previous_connectors_condition_and_preserves_progress()
         before.condition = Some(proto::PeerCondition::PEER_CONDITION_AUTHENTICATION.into());
         before.active_at = MessageField::some(timestamp_from_datetime(&start));
         before.delivery_capability = Some(capability.into());
+        if capability == proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER {
+            before.private_role_id = Some("builder".into());
+            before.private_max_budget = Some(3);
+        }
         let next = attachment(&identity(), "new_connector", 2, now);
         let mut expected = before.clone();
         expected.attachment = MessageField::some(next.clone());
         expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
         expected.condition = None;
         expected.delivery_capability = None;
+        expected.private_role_id = None;
+        expected.private_max_budget = None;
         TestCase::<Attach>::new()
             .given_state(before)
             .when(command("new_connector", "collaboration", now))

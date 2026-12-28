@@ -2,20 +2,207 @@ use super::*;
 use clap::CommandFactory;
 use trogonai_proto::peers::v1alpha1 as peer;
 
+fn direct_send(to: impl Into<String>, key: impl Into<String>) -> Operation {
+    Operation::Send {
+        to: Some(to.into()),
+        role: None,
+        budget: None,
+        require_capability: Vec::new(),
+        key: key.into(),
+    }
+}
+
+fn role_send(role: impl Into<String>, budget: u64, capabilities: &[&str], key: impl Into<String>) -> Operation {
+    Operation::Send {
+        to: None,
+        role: Some(role.into()),
+        budget: NonZeroU64::new(budget),
+        require_capability: capabilities.iter().map(|value| (*value).to_owned()).collect(),
+        key: key.into(),
+    }
+}
+
 #[test]
 fn private_input_is_bounded_and_retries_preserve_bytes() -> Result<()> {
-    let command = Operation::Send {
-        to: "a".repeat(64),
-        request_id: "checkout-1".into(),
-    };
+    let command = direct_send("a".repeat(64), "checkout-1");
     for bytes in [vec![], vec![0xff], vec![b'x'; MAX_MESSAGE_BYTES + 1]] {
         assert!(read_assignment(&command, bytes.as_slice()).is_err());
     }
     let request = read_assignment(&command, "review\n".as_bytes())?.ok_or_else(|| anyhow!("assignment"))?;
     assert_eq!(request.text.as_deref(), Some("review\n"));
     assert_eq!(request.idempotency_key.as_deref(), Some("checkout-1"));
+    assert_eq!(request.recipient_peer_id.as_deref(), Some("a".repeat(64).as_str()));
     assert!(!request.attachment_ref.is_set());
+    assert!(!request.private_role.is_set());
+    assert!(request.reply_to_message_id.is_none());
     Ok(())
+}
+
+#[test]
+fn private_role_send_omits_recipient_and_sorts_capabilities() -> Result<()> {
+    let request = read_assignment(
+        &role_send("reviewer", 3, &["verify", "code"], "role-1"),
+        "review\n".as_bytes(),
+    )?
+    .ok_or_else(|| anyhow!("assignment"))?;
+    assert!(request.recipient_peer_id.is_none());
+    assert!(request.reply_to_message_id.is_none());
+    assert_eq!(request.idempotency_key.as_deref(), Some("role-1"));
+    assert_eq!(request.text.as_deref(), Some("review\n"));
+    let target = request
+        .private_role
+        .as_option()
+        .ok_or_else(|| anyhow!("private role"))?;
+    assert_eq!(target.role_id.as_deref(), Some("reviewer"));
+    assert_eq!(target.budget, Some(3));
+    assert_eq!(
+        target.required_capabilities,
+        vec!["code".to_owned(), "verify".to_owned()]
+    );
+    Ok(())
+}
+
+#[test]
+fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
+    assert!(
+        read_assignment(
+            &Operation::Send {
+                to: Some("a".repeat(64)),
+                role: Some("reviewer".into()),
+                budget: NonZeroU64::new(3),
+                require_capability: Vec::new(),
+                key: "checkout-1".into(),
+            },
+            "review\n".as_bytes(),
+        )
+        .is_err()
+    );
+    assert!(
+        read_assignment(
+            &Operation::Send {
+                to: Some("a".repeat(64)),
+                role: None,
+                budget: None,
+                require_capability: vec!["code".into()],
+                key: "checkout-1".into(),
+            },
+            "review\n".as_bytes(),
+        )
+        .is_err()
+    );
+    assert!(
+        read_assignment(
+            &Operation::Send {
+                to: None,
+                role: Some("reviewer".into()),
+                budget: None,
+                require_capability: Vec::new(),
+                key: "checkout-1".into(),
+            },
+            "review\n".as_bytes(),
+        )
+        .is_err()
+    );
+    assert!(read_assignment(&direct_send("a".repeat(64), "managed-reply-1"), "review\n".as_bytes()).is_err());
+    assert!(read_assignment(&role_send("reviewer", 3, &[], "managed-reply-1"), "review\n".as_bytes()).is_err());
+    Ok(())
+}
+
+#[test]
+fn private_role_capabilities_must_be_opaque_unique_and_bounded() -> Result<()> {
+    assert!(read_assignment(&role_send("reviewer", 3, &[""], "role-1"), "review\n".as_bytes()).is_err());
+    assert!(read_assignment(&role_send("reviewer", 3, &[" code"], "role-1"), "review\n".as_bytes()).is_err());
+    assert!(
+        read_assignment(
+            &role_send("reviewer", 3, &[&"a".repeat(MAX_OPAQUE_BYTES + 1)], "role-1"),
+            "review\n".as_bytes(),
+        )
+        .is_err()
+    );
+    assert!(
+        read_assignment(
+            &role_send("reviewer", 3, &["code", "code"], "role-1"),
+            "review\n".as_bytes()
+        )
+        .is_err()
+    );
+    let too_many: Vec<String> = (0..=MAX_REQUIRED_CAPABILITIES)
+        .map(|index| format!("cap-{index}"))
+        .collect();
+    assert!(
+        read_assignment(
+            &Operation::Send {
+                to: None,
+                role: Some("reviewer".into()),
+                budget: NonZeroU64::new(3),
+                require_capability: too_many,
+                key: "role-1".into(),
+            },
+            "review\n".as_bytes(),
+        )
+        .is_err()
+    );
+    assert!(read_assignment(&role_send("", 3, &[], "role-1"), "review\n".as_bytes()).is_err());
+    assert!(read_assignment(&role_send(" review", 3, &[], "role-1"), "review\n".as_bytes()).is_err());
+    Ok(())
+}
+
+#[test]
+fn send_requires_exclusive_direct_or_role_address() {
+    let base = [
+        "team-peer",
+        "--tenant",
+        "tenant",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--installation",
+        "install",
+        "--session",
+        "session",
+        "--collaboration",
+        "collab",
+        "send",
+    ];
+    let parse = |rest: &[&str]| Options::command().try_get_matches_from(base.iter().chain(rest));
+    assert!(parse(&["--key", "checkout-1"]).is_err());
+    assert!(parse(&["--to", &"a".repeat(64), "--key", "checkout-1"]).is_ok());
+    assert!(parse(&["--to", &"a".repeat(64), "--request-id", "checkout-1"]).is_ok());
+    assert!(parse(&["--role", "reviewer", "--budget", "3", "--key", "role-1"]).is_ok());
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--require-capability",
+            "code",
+            "--require-capability",
+            "verify",
+            "--key",
+            "role-1",
+        ])
+        .is_ok()
+    );
+    assert!(parse(&["--role", "reviewer", "--key", "role-1"]).is_err());
+    assert!(parse(&["--budget", "3", "--key", "role-1"]).is_err());
+    assert!(
+        parse(&[
+            "--to",
+            &"a".repeat(64),
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "x"
+        ])
+        .is_err()
+    );
+    assert!(parse(&["--to", &"a".repeat(64), "--budget", "3", "--key", "x"]).is_err());
+    assert!(parse(&["--role", "reviewer", "--budget", "0", "--key", "role-1"]).is_err());
+    assert!(parse(&["--to", &"a".repeat(64), "--require-capability", "code", "--key", "x",]).is_err());
 }
 
 #[test]

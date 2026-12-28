@@ -14,7 +14,7 @@ pub use commands::{Heartbeat, HeartbeatError, guard_live_attachment};
 
 pub use commands::{Detach, DetachError};
 
-pub use commands::domain::{BatchId, IdempotencyKey, MessageId, SealedContentRef, TrustedContent};
+pub use commands::domain::{BatchId, IdempotencyKey, MessageId, PrivateRoleTarget, SealedContentRef, TrustedContent};
 pub use commands::{MessageError, SendMessage};
 
 pub use commands::AcceptedMessage;

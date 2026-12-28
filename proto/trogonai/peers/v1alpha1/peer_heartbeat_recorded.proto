@@ -14,4 +14,8 @@ message PeerHeartbeatRecorded {
   PeerCondition condition = 3;
   google.protobuf.Timestamp active_at = 4;
   DeliveryCapability delivery_capability = 5;
+  // Only a ready private worker can report this pair. Omission clears it.
+  // The host checks the independent role grant before selecting a recipient.
+  string private_role_id = 6;
+  uint64 private_max_budget = 7;
 }

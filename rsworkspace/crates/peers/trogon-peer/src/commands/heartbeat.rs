@@ -104,6 +104,9 @@ impl Decider for Heartbeat {
                     condition: command.observation.condition().map(Into::into),
                     active_at,
                     delivery_capability,
+                    // Omission clears prior willingness; capability may still be preserved above.
+                    private_role_id: command.observation.private_role_id().map(str::to_owned),
+                    private_max_budget: command.observation.private_max_budget(),
                 }
                 .into(),
             ),
