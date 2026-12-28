@@ -167,6 +167,14 @@ async fn offline_handoff_recovers_over_tls_and_revocation_denies_new_work() -> R
             .await
             .is_err_and(denied)
     );
+    let saved_reply = peer::StatusRequest {
+        attachment_ref: current.attachment.attachment_ref.clone(),
+        idempotency_key: Some(format!(
+            "managed-reply-{}",
+            accepted.message.message_id.as_deref().unwrap_or_default()
+        )),
+    };
+    assert!(remy.status(&saved_reply).await.is_err_and(denied));
     scheduler.abort();
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     Ok(())
