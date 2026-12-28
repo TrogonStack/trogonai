@@ -92,12 +92,12 @@ impl Host {
             recipient_agent_id: recipient.binding.agent.clone(),
             role_id: terms.role_id().to_owned(),
         };
-        let Some((revision, policy)) = policies.get(&scope).await? else {
-            return Ok(());
-        };
         let accepted = datetime_from_timestamp(message.accepted_at.as_option().ok_or(Error::InvalidHistory)?)
             .map_err(|_| Error::InvalidHistory)?;
         let accepted_ms = u64::try_from(accepted.timestamp_millis()).map_err(|_| Error::InvalidHistory)?;
+        let Some((revision, policy)) = policies.for_request(&scope, accepted.into()).await? else {
+            return Ok(());
+        };
         if !covers(
             &policy,
             &terms,

@@ -1,8 +1,9 @@
 //! Trusted standing private-offer authorizations (host-owned policy publisher).
 //!
 //! A trusted policy owner writes exact sender/recipient/role scopes into the
-//! protected `TEAM_PRIVATE_OFFER_POLICIES` bucket. Wildcards are refused. Only
-//! an exact match may be confirmed; overwrites and tombstone revivals are denied.
+//! protected `TEAM_PRIVATE_OFFER_POLICIES` bucket. Publishing confirms only
+//! an exact match. Rotation requires the current revision and policy.
+//! Neither operation can revive a revoked key.
 
 use async_nats::jetstream::{self, kv};
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,7 @@ struct PrivateOfferPolicyRecord {
     policy: PrivateOfferPolicy,
 }
 
-/// Publishes and revokes standing private-offer policies in `TEAM_PRIVATE_OFFER_POLICIES`.
+/// Publishes, rotates, and revokes standing private-offer policies in `TEAM_PRIVATE_OFFER_POLICIES`.
 ///
 /// Only the trusted host owner constructs and drives this publisher. It is not an
 /// unguarded client endpoint.
@@ -114,8 +115,62 @@ impl PrivateOfferPolicies {
         }
     }
 
+    /// Replace a live standing policy only when the observed record still matches.
+    ///
+    /// The replacement must keep the same scope and strictly advance `valid_from_ms`.
+    /// A missing or revoked key is refused, and a revision conflict is not retried.
+    pub async fn rotate(
+        &self,
+        expected: &PrivateOfferPolicy,
+        expected_revision: u64,
+        replacement: &PrivateOfferPolicy,
+    ) -> Result<u64, TeamServiceError> {
+        if expected_revision == 0 || expected.scope != replacement.scope {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        if replacement.valid_from_ms <= expected.valid_from_ms {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        let expected_record = PrivateOfferPolicyRecord::from_policy(expected)?;
+        let desired = PrivateOfferPolicyRecord::from_policy(replacement)?;
+        let key = policy_key(&expected_record.policy.scope);
+        let current = self.store.read(&key).await?.ok_or(TeamServiceError::NotFound)?;
+        if current.revision != expected_revision || PrivateOfferPolicyRecord::parse(&current.value)? != expected_record
+        {
+            return Err(TeamServiceError::Conflict);
+        }
+        let payload = desired.encode()?;
+        if payload.len() > VALUE_LIMIT {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), expected_revision)
+            .await
+            .map_err(|error| match error.kind() {
+                kv::UpdateErrorKind::WrongLastRevision => TeamServiceError::Conflict,
+                _ => TeamServiceError::Unavailable,
+            })
+    }
+
     /// Read the live standing policy for an exact scope, if present.
     pub async fn get(&self, scope: &PrivateOfferScope) -> Result<Option<(u64, PrivateOfferPolicy)>, TeamServiceError> {
+        self.read(scope, None).await
+    }
+
+    /// Only the current policy can authorize an offer. An earlier request
+    /// cannot gain permission from a later write with a backdated window.
+    pub async fn for_request(
+        &self,
+        scope: &PrivateOfferScope,
+        accepted_at: std::time::SystemTime,
+    ) -> Result<Option<(u64, PrivateOfferPolicy)>, TeamServiceError> {
+        self.read(scope, Some(accepted_at)).await
+    }
+
+    async fn read(
+        &self,
+        scope: &PrivateOfferScope,
+        accepted_at: Option<std::time::SystemTime>,
+    ) -> Result<Option<(u64, PrivateOfferPolicy)>, TeamServiceError> {
         scope.validate()?;
         let key = policy_key(scope);
         let Some(entry) = self.store.read(&key).await? else {
@@ -124,6 +179,9 @@ impl PrivateOfferPolicies {
         let record = PrivateOfferPolicyRecord::parse(&entry.value)?;
         if &record.policy.scope != scope {
             return Err(TeamServiceError::Denied);
+        }
+        if accepted_at.is_some_and(|accepted| accepted < std::time::SystemTime::from(entry.created)) {
+            return Ok(None);
         }
         Ok(Some((entry.revision, record.policy)))
     }

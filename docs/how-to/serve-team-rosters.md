@@ -774,11 +774,19 @@ alongside `--managed-peers --managed-work` on the single active host.
    sender history after a restart. The Work event records the service actor
    and policy revision. The claim still requires the original Session Peer,
    an active request and enough available grant capacity.
-4. Call `PrivateOfferPolicies::revoke` with the original policy and revision
+4. To change the policy, read the current policy and revision with
+   `PrivateOfferPolicies::get`. Call `rotate` with that policy, its revision
+   and the replacement. Keep the same scope and advance `valid_from_ms`.
+   Save the new revision. Replacement takes effect immediately, so a
+   future start leaves a gap in automatic coverage. A request accepted
+   before JetStream recorded the replacement cannot use the new terms.
+5. Call `PrivateOfferPolicies::revoke` with the current policy and revision
    to prevent future automatic offers. A revoked key cannot be recreated.
    Cancel existing Work and handoffs separately when needed.
 
 A missing or mismatched policy leaves the signed manual flow available.
+A stale revision rejects a change. If the outcome of a write is unknown,
+read the key and compare its revision and contents before deciding again.
 A policy read failure suspends automatic processing until the store recovers.
 The policy does not authorize tools or change their approval requirements.
 

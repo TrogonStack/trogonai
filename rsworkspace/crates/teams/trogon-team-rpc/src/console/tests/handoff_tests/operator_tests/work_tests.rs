@@ -14,6 +14,7 @@ mod hybrid_tests;
 mod packaged_job_tests;
 mod packaged_tests;
 mod pipeline_tests;
+mod policy_rotation_tests;
 mod private_claim_tests;
 mod recovery_tests;
 mod review_panel_tests;

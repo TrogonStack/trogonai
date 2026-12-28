@@ -273,3 +273,150 @@ async fn oversized_policy_does_not_poison_the_authority_reader() -> TestResult {
     );
     Ok(())
 }
+
+fn rotated_policy() -> PrivateOfferPolicy {
+    let mut next = policy();
+    next.max_budget = 20;
+    next.required_capabilities = vec!["verify".into()];
+    next.valid_from_ms = 200;
+    next.expires_at_ms = 2_000;
+    next
+}
+
+#[tokio::test]
+async fn rotate_replaces_the_live_policy_and_rejects_stale_update_and_revoke() -> TestResult {
+    let fixture = open_policies().await?;
+    let original = policy();
+    let next = rotated_policy();
+    let initial = fixture.policies.publish(&original).await?;
+    let published = fixture
+        .bucket
+        .entry(key(&original.scope))
+        .await?
+        .ok_or("missing policy")?;
+    let accepted = std::time::SystemTime::from(published.created);
+    assert_eq!(
+        fixture.policies.for_request(&original.scope, accepted).await?,
+        Some((initial, original.clone()))
+    );
+    let later = fixture.policies.rotate(&original, initial, &next).await?;
+    assert!(later > initial);
+    // Both configured windows start before the actual writes. The broker
+    // timestamp prevents the second policy from covering the first request.
+    assert_eq!(fixture.policies.for_request(&next.scope, accepted).await?, None);
+    assert_eq!(
+        fixture.policies.get(&original.scope).await?,
+        Some((later, next.clone()))
+    );
+    assert_eq!(fixture.policies.publish(&next).await?, later);
+    assert_eq!(fixture.policies.publish(&original).await, Err(TeamServiceError::Denied));
+
+    let mut further = next.clone();
+    further.max_budget = 30;
+    further.valid_from_ms = 300;
+    further.expires_at_ms = 3_000;
+    assert_eq!(
+        fixture.policies.rotate(&original, initial, &further).await,
+        Err(TeamServiceError::Conflict)
+    );
+    assert_eq!(
+        fixture.policies.rotate(&next, initial, &further).await,
+        Err(TeamServiceError::Conflict)
+    );
+    let mut stale = next.clone();
+    stale.max_budget = 1;
+    assert_eq!(
+        fixture.policies.rotate(&stale, later, &further).await,
+        Err(TeamServiceError::Conflict)
+    );
+    assert_eq!(
+        fixture.policies.revoke(&original, later).await,
+        Err(TeamServiceError::Conflict)
+    );
+    assert_eq!(
+        fixture.policies.revoke(&next, initial).await,
+        Err(TeamServiceError::Conflict)
+    );
+    assert_eq!(
+        fixture.policies.get(&original.scope).await?,
+        Some((later, next.clone()))
+    );
+
+    fixture.policies.revoke(&next, later).await?;
+    assert_eq!(fixture.policies.get(&original.scope).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn concurrent_policy_changes_cannot_both_replace_a_revision() -> TestResult {
+    let fixture = open_policies().await?;
+    let original = policy();
+    let first = rotated_policy();
+    let mut second = first.clone();
+    second.max_budget = 1;
+    let policies = &fixture.policies;
+    let revision = policies.publish(&original).await?;
+    let results = tokio::join!(
+        policies.rotate(&original, revision, &first),
+        policies.rotate(&original, revision, &second)
+    );
+    let winner = match results {
+        (Ok(version), Err(TeamServiceError::Conflict)) => (version, first),
+        (Err(TeamServiceError::Conflict), Ok(version)) => (version, second),
+        _ => return Err("expected exactly one accepted replacement".into()),
+    };
+    assert_eq!(policies.get(&original.scope).await?, Some(winner));
+    Ok(())
+}
+
+#[tokio::test]
+async fn rotate_refuses_a_revoked_key_and_invalid_replacements() -> TestResult {
+    let fixture = open_policies().await?;
+    let original = policy();
+    let next = rotated_policy();
+    let revision = fixture.policies.publish(&original).await?;
+
+    assert_eq!(
+        fixture.policies.rotate(&original, 0, &next).await,
+        Err(TeamServiceError::InvalidInput)
+    );
+
+    let mut same_window = next.clone();
+    same_window.valid_from_ms = original.valid_from_ms;
+    same_window.expires_at_ms = original.expires_at_ms + 1;
+    assert_eq!(
+        fixture.policies.rotate(&original, revision, &same_window).await,
+        Err(TeamServiceError::InvalidInput)
+    );
+
+    let mut backdated = next.clone();
+    backdated.valid_from_ms = original.valid_from_ms.saturating_sub(1);
+    backdated.expires_at_ms = original.expires_at_ms;
+    assert_eq!(
+        fixture.policies.rotate(&original, revision, &backdated).await,
+        Err(TeamServiceError::InvalidInput)
+    );
+
+    let mut other_scope = next.clone();
+    other_scope.scope.role_id = "tester".into();
+    assert_eq!(
+        fixture.policies.rotate(&original, revision, &other_scope).await,
+        Err(TeamServiceError::InvalidInput)
+    );
+
+    let mut invalid = next.clone();
+    invalid.sender_revision = 0;
+    assert_eq!(
+        fixture.policies.rotate(&original, revision, &invalid).await,
+        Err(TeamServiceError::InvalidInput)
+    );
+
+    fixture.policies.revoke(&original, revision).await?;
+    assert_eq!(fixture.policies.get(&original.scope).await?, None);
+    assert_eq!(
+        fixture.policies.rotate(&original, revision, &next).await,
+        Err(TeamServiceError::NotFound)
+    );
+    assert_eq!(fixture.policies.publish(&original).await, Err(TeamServiceError::Denied));
+    Ok(())
+}
