@@ -22,8 +22,8 @@ use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::store_types::MAX_SESSION_BYTES;
 use trogonai_harness_types::{ContentHash, ModelId, SessionId};
 
-use crate::store::VolatileStore;
 use crate::{CanonicalSessions, Error, QueueError, SessionReopenError, System};
+use trogonai_harness_acp::wasm_sessions::VolatileStore;
 
 pub(crate) async fn admit_intake(system: &System, id: &SessionId) -> Result<DurableSessionState, QueueError> {
     if !system.profile.canonical_sessions {
