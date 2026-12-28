@@ -5,13 +5,15 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { teams, workflowManagement } from '@trogonai/proto';
+import { teamChannel, teams, workflowManagement } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
 import {
   getTeamPath,
+  teamChannelPaths,
+  teamChannelService,
   teamCollaborationPaths,
   teamCollaborationService,
   workflowPaths,
@@ -1202,6 +1204,41 @@ it.each([
     path: '/' + teamCollaborationService + '/ControlHandoff',
     option: 'teamUpstream',
   },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/CreateChannel',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/JoinChannel',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/LeaveChannel',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/ArchiveChannel',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/PostToChannel',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/AdvanceReaderCursor',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/ReadChannel',
+    option: 'teamUpstream',
+  },
 ] as const)(
   'uses only the session credential for $feature $path and rejects a stale tab',
   async ({ feature, path, option }) => {
@@ -1233,13 +1270,19 @@ it.each([
   },
 );
 
-it('exposes GetTeam and TeamCollaboration methods only with both teams opt-ins', async () => {
+it('exposes GetTeam, TeamCollaboration and TeamChannel methods only with both teams opt-ins', async () => {
   const service = teams.TeamService;
   expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
   expect(service.method.getTeam.methodKind).toBe('unary');
   expect(teamCollaborationPaths).toEqual(
     new Set(['GetActivity', 'ControlHandoff'].map((method) => '/' + teamCollaborationService + '/' + method)),
   );
+  const channels = teamChannel.TeamChannelService;
+  expect(channels.typeName).toBe(teamChannelService);
+  expect(new Set(channels.methods.map((method) => '/' + channels.typeName + '/' + method.name))).toEqual(
+    teamChannelPaths,
+  );
+  expect(channels.methods.every((method) => method.methodKind === 'unary')).toBe(true);
   expect(() => upstreamPort('TEAMS', 'https://other.example:443')).toThrow(/TEAMS/);
   const relayPort = await listen((_, res) => res.writeHead(500).end());
   for (const config of [
@@ -1250,7 +1293,8 @@ it('exposes GetTeam and TeamCollaboration methods only with both teams opt-ins',
     expect((await call('GET', '/teams')).status).toBe(404);
     expect((await call('GET', '/assets/team-roster.js')).status).toBe(404);
     expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(404);
-    for (const path of teamCollaborationPaths) expect((await call('POST', path, workflowHeaders)).status).toBe(404);
+    for (const path of [...teamCollaborationPaths, ...teamChannelPaths])
+      expect((await call('POST', path, workflowHeaders)).status).toBe(404);
   }
 });
 
@@ -1291,21 +1335,25 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     'x-tenant': 'fake',
     'x-forwarded-user': 'other',
   };
+  const teamRpcPaths = [getTeamPath, ...teamCollaborationPaths, ...teamChannelPaths];
   for (const target of [
     workflowRpc,
     getTeamPath + '?x',
     getTeamPath + '/',
     ...['CreateTeam', 'AddMember', 'RemoveMember'].map((name) => getTeamPath.replace('GetTeam', name)),
     ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
+    ...['CreateChannel', 'ReadChannel'].map((name) => '/' + teamChannelService + '/' + name + '/'),
+    '/' + teamChannelService + '/ListChannels',
   ])
     expect((await call('POST', target, headers)).status).toBe(404);
-  for (const path of [getTeamPath, ...teamCollaborationPaths]) {
+  for (const path of teamRpcPaths) {
+    expect((await call('GET', path, headers)).status).toBe(404);
     expect((await call('POST', path, workflowHeaders)).status).toBe(401);
     expect((await call('POST', path, { ...headers, origin: 'https://other.example' })).status).toBe(403);
     expect((await call('POST', path, { ...headers, 'trogonai-session': 'stale' })).status).toBe(409);
   }
   expect(seen).not.toHaveBeenCalled();
-  for (const path of [getTeamPath, ...teamCollaborationPaths]) {
+  for (const path of teamRpcPaths) {
     seen.mockClear();
     const result = await call('POST', path, headers, 'body');
     expect(result).toMatchObject({ status: 200, text: 'reply' });

@@ -8,6 +8,18 @@ export const teamCollaborationService = 'trogonai.teams.v1alpha1.TeamCollaborati
 export const teamCollaborationPaths: ReadonlySet<string> = new Set(
   ['GetActivity', 'ControlHandoff'].map((method) => '/' + teamCollaborationService + '/' + method),
 );
+export const teamChannelService = 'trogonai.teams.v1alpha1.TeamChannelService';
+export const teamChannelPaths: ReadonlySet<string> = new Set(
+  [
+    'CreateChannel',
+    'JoinChannel',
+    'LeaveChannel',
+    'ArchiveChannel',
+    'PostToChannel',
+    'AdvanceReaderCursor',
+    'ReadChannel',
+  ].map((method) => '/' + teamChannelService + '/' + method),
+);
 export const workflowService = 'trogonai.workflow_management.v1alpha1.WorkflowManagementService';
 export const workflowPaths: ReadonlySet<string> = new Set(
   ['ListWorkflows', 'SaveWorkflow', 'DeleteWorkflow', 'StartRun', 'ListRuns', 'GetRun', 'ControlRun'].map(
@@ -24,7 +36,7 @@ export function upstreamPort(module: 'TEAMS' | 'WORKFLOWS', value?: string) {
 }
 
 export function rpcPort(target: string, workflows?: number, teams?: number) {
-  if (target === getTeamPath || teamCollaborationPaths.has(target)) return teams;
+  if (target === getTeamPath || teamCollaborationPaths.has(target) || teamChannelPaths.has(target)) return teams;
   if (workflowPaths.has(target)) return workflows;
 }
 
