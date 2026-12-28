@@ -103,6 +103,10 @@ fn idle_wake() -> Option<buffa::EnumValue<proto::DeliveryCapability>> {
     Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into())
 }
 
+fn private_role_worker() -> Option<buffa::EnumValue<proto::DeliveryCapability>> {
+    Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER.into())
+}
+
 #[test]
 fn heartbeat_renews_only_connectivity_without_fabricating_progress() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
@@ -547,6 +551,85 @@ fn idle_wake_heartbeat_advertises_and_preserves_capability_across_renewals() {
                     attachment: MessageField::some(renewed_again),
                     availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
                     delivery_capability: idle_wake(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(expected);
+}
+
+#[test]
+fn private_role_worker_heartbeat_selects_a_distinct_capability() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let before = state(start);
+    let renewed = attachment(&identity(), "old_connector", 1, now);
+    let mut after_advertise = before.clone();
+    after_advertise.attachment = MessageField::some(renewed.clone());
+    after_advertise.delivery_capability = private_role_worker();
+    TestCase::<Heartbeat>::new()
+        .given_state(before)
+        .when(heartbeat_with_capability(
+            "old_connector",
+            1,
+            now,
+            None,
+            Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER),
+        ))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: private_role_worker(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(after_advertise.clone());
+
+    let later = now + chrono::Duration::seconds(2);
+    let renewed_again = attachment(&identity(), "old_connector", 1, later);
+    let mut expected = after_advertise.clone();
+    expected.attachment = MessageField::some(renewed_again.clone());
+    TestCase::<Heartbeat>::new()
+        .given_state(after_advertise)
+        .when(heartbeat("old_connector", 1, later, None))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed_again),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: private_role_worker(),
+                    ..Default::default()
+                }
+                .into(),
+            ),
+        }])
+        .then_state(expected);
+}
+
+#[test]
+fn omitted_capability_on_the_same_attachment_does_not_elevate_prompt_only() {
+    let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
+    let now = start + chrono::Duration::seconds(2);
+    let mut before = state(start);
+    before.delivery_capability = prompt_only();
+    let renewed = attachment(&identity(), "old_connector", 1, now);
+    let mut expected = before.clone();
+    expected.attachment = MessageField::some(renewed.clone());
+    expected.delivery_capability = prompt_only();
+    TestCase::<Heartbeat>::new()
+        .given_state(before)
+        .when(heartbeat("old_connector", 1, now, None))
+        .then([proto::PeerEvent {
+            event: Some(
+                proto::PeerHeartbeatRecorded {
+                    attachment: MessageField::some(renewed),
+                    availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
+                    delivery_capability: prompt_only(),
                     ..Default::default()
                 }
                 .into(),

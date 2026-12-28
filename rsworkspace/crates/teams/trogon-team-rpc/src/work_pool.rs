@@ -147,9 +147,14 @@ pub async fn wait_for_private_role(
             request.maximum_budget.get(),
             OfferKind::PrivateReady,
             async || {
-                crate::connector::report_presence(rpc, attachment, false)
-                    .await
-                    .map_err(|_| ClaimNextError::DiscoveryFailed)
+                crate::connector::report_presence(
+                    rpc,
+                    attachment,
+                    trogonai_proto::peers::v1alpha1::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
+                    false,
+                )
+                .await
+                .map_err(|_| ClaimNextError::DiscoveryFailed)
             },
         )
         .await

@@ -51,6 +51,12 @@ async fn signed_operator_cancels_claimed_work_during_an_in_flight_prompt() -> Re
             ensure!(id == request_id, "unexpected private assignment");
             ensure!(frame.contains(PRIVATE), "prompt lost the private request");
             invocations += 1;
+            let activity = operator.activity(&setup, &host).await?;
+            assert!(activity.agents.iter().any(|agent| {
+                agent.agent_id.as_deref() == Some("remy")
+                    && agent.availability.as_deref() == Some("busy")
+                    && agent.delivery_capability.as_deref() == Some("private_role_worker")
+            }));
             let body = send(&app, &operator, WORK, "CancelWork", &cancel, StatusCode::OK).await?;
             let stopped = CancelWorkResponse::decode_from_slice(&body)?;
             ensure!(

@@ -84,6 +84,67 @@ it('distinguishes offline agents from live ones', () => {
   expect(screen.getByText('Ready')).not.toHaveClass('text-danger-ink');
 });
 
+it('labels private role workers apart from autonomous wake, prompt-only and offline', () => {
+  render(
+    <AgentPresenceList
+      agents={[
+        presence({
+          agentId: 'agent:sol',
+          deliveryCapability: 'private_role_worker',
+        }),
+        presence({
+          agentId: 'agent:kit',
+          agentRevision: 2n,
+          deliveryCapability: 'autonomous_idle_wake',
+        }),
+        presence({
+          agentId: 'agent:remy',
+          agentRevision: 3n,
+          deliveryCapability: 'on_user_prompt',
+        }),
+        presence({
+          agentId: 'agent:sage',
+          agentRevision: 4n,
+          availability: 'offline',
+          deliveryCapability: '',
+          expiresAtMs: 0n,
+        }),
+      ]}
+    />,
+  );
+  const list = screen.getByRole('list', { name: 'Agent presence' });
+  expect(within(list).getByText('Private role worker')).toBeVisible();
+  expect(within(list).getByText('Autonomous idle wake')).toBeVisible();
+  expect(within(list).getByText('On user prompt')).toBeVisible();
+  expect(within(list).getByText('Offline')).toBeVisible();
+  expect(list.querySelectorAll('li')).toHaveLength(4);
+});
+
+it('clears the private role worker badge when presence expires locally', async () => {
+  vi.useFakeTimers();
+  const expiresAtMs = BigInt(Date.now() + 2_000);
+  render(
+    <AgentPresenceList
+      agents={[
+        presence({
+          availability: 'ready',
+          deliveryCapability: 'private_role_worker',
+          expiresAtMs,
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getByText('Private role worker')).toBeVisible();
+  expect(screen.getByText('Ready')).toBeVisible();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+  });
+  expect(screen.getByText('Offline')).toBeVisible();
+  expect(screen.queryByText('Private role worker')).toBeNull();
+  expect(screen.queryByText('Ready')).toBeNull();
+});
+
 it('drops stale live status and clears wake and condition when the lease expires locally', async () => {
   vi.useFakeTimers();
   const expiresAtMs = BigInt(Date.now() + 5_000);

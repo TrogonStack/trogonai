@@ -482,26 +482,31 @@ fn replacement_replay_requires_the_next_generation_and_monotonic_observation() {
 fn replacement_clears_the_previous_connectors_condition_and_preserves_progress() {
     let start = Utc.with_ymd_and_hms(2026, 11, 2, 12, 0, 0).unwrap();
     let now = start + chrono::Duration::seconds(10);
-    let mut before = state(start);
-    before.condition = Some(proto::PeerCondition::PEER_CONDITION_AUTHENTICATION.into());
-    before.active_at = MessageField::some(timestamp_from_datetime(&start));
-    before.delivery_capability = Some(proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into());
-    let next = attachment(&identity(), "new_connector", 2, now);
-    let mut expected = before.clone();
-    expected.attachment = MessageField::some(next.clone());
-    expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
-    expected.condition = None;
-    expected.delivery_capability = None;
-    TestCase::<Attach>::new()
-        .given_state(before)
-        .when(command("new_connector", "collaboration", now))
-        .then([proto::PeerEvent {
-            event: Some(
-                proto::PeerAttached {
-                    attachment: MessageField::some(next),
-                }
-                .into(),
-            ),
-        }])
-        .then_state(expected);
+    for capability in [
+        proto::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE,
+        proto::DeliveryCapability::DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER,
+    ] {
+        let mut before = state(start);
+        before.condition = Some(proto::PeerCondition::PEER_CONDITION_AUTHENTICATION.into());
+        before.active_at = MessageField::some(timestamp_from_datetime(&start));
+        before.delivery_capability = Some(capability.into());
+        let next = attachment(&identity(), "new_connector", 2, now);
+        let mut expected = before.clone();
+        expected.attachment = MessageField::some(next.clone());
+        expected.availability = Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into());
+        expected.condition = None;
+        expected.delivery_capability = None;
+        TestCase::<Attach>::new()
+            .given_state(before)
+            .when(command("new_connector", "collaboration", now))
+            .then([proto::PeerEvent {
+                event: Some(
+                    proto::PeerAttached {
+                        attachment: MessageField::some(next),
+                    }
+                    .into(),
+                ),
+            }])
+            .then_state(expected);
+    }
 }

@@ -46,7 +46,7 @@ message ManagedAgentPresence {
   // empty | rate_limit | authentication | budget | approval | input | failed
   // Offline clears condition.
   string condition = 4;
-  // empty | on_user_prompt | autonomous_idle_wake
+  // empty | on_user_prompt | autonomous_idle_wake | private_role_worker
   // Offline clears delivery_capability.
   string delivery_capability = 5;
   // Host clock expiry. Offline uses zero.

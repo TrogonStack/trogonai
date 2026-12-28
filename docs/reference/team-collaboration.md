@@ -63,7 +63,7 @@ connection carries requests and replies without owning business state.
 
 | View | Source | Limits and recovery |
 | --- | --- | --- |
-| Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds) | Lease expiry, detach, host that cannot read Peer history |
+| Live presence and wake capability | Current Peer attachment plus heartbeat lease (10 seconds). A private role worker waits for an eligible assignment. A general worker can wake for any permitted inbox turn | Lease expiry, detach, host that cannot read Peer history |
 | Console activity list | Peer delivery state, presence and control decisions. Capped at 100 entries | Host restart rebuilds from histories. Truncation is presentation only. |
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel histories for one Project and Team. Fails closed above 128 channels | Known channel IDs remain readable by direct request |

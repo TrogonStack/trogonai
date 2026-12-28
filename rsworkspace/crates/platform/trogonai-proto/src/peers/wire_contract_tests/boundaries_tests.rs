@@ -252,6 +252,7 @@ fn peer_enum_numbers_and_json_names_are_stable() {
         "DELIVERY_CAPABILITY_UNSPECIFIED",
         "DELIVERY_CAPABILITY_ON_USER_PROMPT",
         "DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE",
+        "DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER",
     ]);
     enum_contract::<proto::PreparationOutcome>(&[
         "PREPARATION_OUTCOME_UNSPECIFIED",

@@ -605,11 +605,27 @@ async fn sent_metadata_must_match_requested_recipient_size_and_expiry_window() {
 }
 
 #[tokio::test]
+async fn roster_accepts_private_role_worker_delivery_capability() {
+    let mut backend = backend();
+    let mut response = serde_json::to_value(&backend.roster_response).expect("roster response");
+    response["peers"][0]["deliveryCapability"] = json!("DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER");
+    backend.roster_response = serde_json::from_value(response).expect("wire response");
+    let adapter = PeerMcp::new(backend, config()).expect("config");
+    bind(&adapter).await;
+    let value = result_json(adapter.invoke(request("peer_roster", json!({}))).await.expect("roster"));
+    assert_eq!(
+        value["peers"][0]["deliveryCapability"],
+        "DELIVERY_CAPABILITY_PRIVATE_ROLE_WORKER"
+    );
+}
+
+#[tokio::test]
 async fn roster_rejects_unknown_observations_and_nonpositive_lease_windows() {
     for (path, replacement) in [
         ("/peers/0/availability", json!("PEER_AVAILABILITY_UNSPECIFIED")),
         ("/peers/0/availability", json!(999)),
         ("/peers/0/deliveryCapability", json!("DELIVERY_CAPABILITY_UNSPECIFIED")),
+        ("/peers/0/deliveryCapability", json!(999)),
         ("/peers/0/expiresAt", json!("2026-11-03T12:00:00Z")),
     ] {
         let mut backend = backend();

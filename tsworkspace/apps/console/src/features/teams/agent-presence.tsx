@@ -26,6 +26,7 @@ const conditionLabel = {
 const wakeLabel = {
   on_user_prompt: 'On user prompt',
   autonomous_idle_wake: 'Autonomous idle wake',
+  private_role_worker: 'Private role worker',
 };
 
 function stale(expiresAtMs: bigint, nowMs: number): boolean {

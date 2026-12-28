@@ -151,3 +151,22 @@ it('rejects unpinned, unrecognized and contradictory Agent observations', async 
     ).rejects.toMatchObject({ code: Code.DataLoss });
   }
 });
+
+it.each([
+  { availability: 'ready', deliveryCapability: 'private_role_worker', expiresAtMs: 1_700_000_000_042n },
+  { availability: 'offline', deliveryCapability: '', expiresAtMs: 0n },
+])('decodes $availability role worker presence without granting permissions', async (observation) => {
+  const schema = teamCollaboration.GetActivityResponseSchema;
+  const agent = { agentId: 'agent:remy', agentRevision: 3n, condition: '', ...observation };
+  const bytes = toBinary(schema, create(schema, { agents: [agent] }));
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } }));
+  vi.stubGlobal('fetch', request);
+
+  const activity = await activityClient('current').getActivity('shop', 'checkout', new AbortController().signal);
+  expect(activity.agents).toEqual([agent]);
+  expect(activity.canControl).toBe(false);
+  expect(activity.canManageWork).toBe(false);
+  expect(activity.canManageRoles).toBeUndefined();
+});
