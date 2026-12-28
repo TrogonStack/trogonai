@@ -2,6 +2,7 @@ mod channel_tests;
 mod packaged_channel_tests;
 mod packaged_tests;
 mod presence_tests;
+mod revision_tests;
 mod work_tests;
 
 use super::super::{router, viewer};

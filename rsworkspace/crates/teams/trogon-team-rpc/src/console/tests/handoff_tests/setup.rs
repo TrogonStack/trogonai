@@ -48,28 +48,45 @@ pub(super) fn team() -> TeamId {
     }
 }
 
-async fn provision(js: &jetstream::Context, registry: &AgentRevisionHistoryConfig, agent: &str) -> Result<()> {
-    let subject = StreamSubject::new(registry.subject_for(&AgentRevisionStreamId::new(agent)?))?;
-    let change = RegistryChange::AgentProvisioned(Box::new(agent::AgentProvisioned {
-        agent_id: agent.into(),
-        parent: "shop".into(),
-        revision: 1,
-        configuration_ref: agent::AgentConfigurationRef {
-            configuration_digest: agent::Digest {
-                algorithm: "sha256".into(),
-                value: vec![1; 32],
-            }
-            .into(),
+fn configuration_ref(seed: u8) -> agent::AgentConfigurationRef {
+    agent::AgentConfigurationRef {
+        configuration_digest: agent::Digest {
+            algorithm: "sha256".into(),
+            value: vec![seed; 32],
         }
         .into(),
-        public_identity_key: agent::Ed25519PublicJwk { x: "A".repeat(43) }.into(),
-        ..Default::default()
-    }));
+    }
+}
+
+fn revision_ref(agent: &str, revision: u64, seed: u8) -> agent::AgentRevisionRef {
+    agent::AgentRevisionRef {
+        agent_id: agent.into(),
+        revision_number: revision,
+        configuration: configuration_ref(seed).into(),
+    }
+}
+
+async fn record(
+    js: &jetstream::Context,
+    registry: &AgentRevisionHistoryConfig,
+    agent: &str,
+    change: RegistryChange,
+) -> Result<()> {
+    let subject = StreamSubject::new(registry.subject_for(&AgentRevisionStreamId::new(agent)?))?;
+    let previous = if matches!(change, RegistryChange::AgentProvisioned(_)) {
+        0
+    } else {
+        js.get_stream(registry.stream_name())
+            .await?
+            .get_last_raw_message_by_subject(subject.as_str())
+            .await?
+            .sequence
+    };
     let event = AgentRegistryEvent(agent::AgentEvent { event: Some(change) });
     append_stream(
         js,
         subject,
-        Some(0),
+        Some(previous),
         &[Event {
             id: uuid::Uuid::new_v4().simple().to_string().parse()?,
             r#type: event.event_type()?.to_owned(),
@@ -79,6 +96,23 @@ async fn provision(js: &jetstream::Context, registry: &AgentRevisionHistoryConfi
     )
     .await?;
     Ok(())
+}
+
+async fn provision(js: &jetstream::Context, registry: &AgentRevisionHistoryConfig, agent: &str) -> Result<()> {
+    record(
+        js,
+        registry,
+        agent,
+        RegistryChange::AgentProvisioned(Box::new(agent::AgentProvisioned {
+            agent_id: agent.into(),
+            parent: "shop".into(),
+            revision: 1,
+            configuration_ref: configuration_ref(1).into(),
+            public_identity_key: agent::Ed25519PublicJwk { x: "A".repeat(43) }.into(),
+            ..Default::default()
+        })),
+    )
+    .await
 }
 
 async fn bucket(js: &jetstream::Context, name: &str) -> Result<kv::Store> {
@@ -230,6 +264,36 @@ impl Setup {
             )
             .await?;
         Ok(())
+    }
+
+    /// Append a newer active registry revision. Existing TEAM_SESSIONS pins stay unchanged.
+    pub async fn activate_revision(&self, agent: &str, revision: u64) -> Result<()> {
+        let previous_revision = revision
+            .checked_sub(1)
+            .ok_or_else(|| anyhow::anyhow!("revision must follow a prior pin"))?;
+        let change = RegistryChange::AgentRevisionActivated(Box::new(agent::AgentRevisionActivated {
+            previous_revision: revision_ref(agent, previous_revision, u8::try_from(previous_revision)?).into(),
+            revision: agent::AgentRevision {
+                reference: revision_ref(agent, revision, u8::try_from(revision)?).into(),
+                source: Some(agent::__buffa::oneof::agent_revision::Source::ProposalId(format!(
+                    "proposal-{agent}-{revision}"
+                ))),
+                fork_origin: None,
+            }
+            .into(),
+        }));
+        record(&self.js, &self.registry, agent, change).await
+    }
+
+    /// Archive an Agent in the live registry without rewriting Session ownership.
+    pub async fn archive_agent(&self, agent: &str) -> Result<()> {
+        record(
+            &self.js,
+            &self.registry,
+            agent,
+            RegistryChange::AgentArchived(Box::new(agent::AgentArchived { agent_id: agent.into() })),
+        )
+        .await
     }
 }
 
