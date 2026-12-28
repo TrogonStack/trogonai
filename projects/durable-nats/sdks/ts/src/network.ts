@@ -1412,15 +1412,9 @@ export class LocalNetwork implements Network {
           throw this.statusError(409, "conflict");
         }
         const promise = this.promises.get(req.id)!;
-        const version = promise.tags["workflow:fn-version"];
-        const fn = promise.tags["workflow:fn"];
-        if (version !== undefined && !inlineLease &&
-            !req.declaration?.some((pair) => pair.function === fn && pair.version === version)) {
-          throw Object.assign(this.statusError(409, VERSION_MISMATCH_CODE), {
-            response: {
-              data: { code: VERSION_MISMATCH_CODE, reason: VERSION_MISMATCH_CODE, function: fn, version },
-            },
-          });
+        if (!inlineLease) {
+          this.checkTaskVersion(promise, (fn, version) =>
+            req.declaration?.some((pair) => pair.function === fn && pair.version === version) ?? false);
         }
         st.state = "acquired";
         st.version += 1;
@@ -1623,6 +1617,7 @@ export class LocalNetwork implements Network {
           throw this.statusError(400, "bad request");
         }
 
+        const existing = this.promises.has(actionData.id);
         const spWire = this.applyPromiseCreate(actionData, now);
         const spStored = this.promises.get(spWire.id)!;
 
@@ -1662,6 +1657,10 @@ export class LocalNetwork implements Network {
 
         // Create or re-acquire pending task.
         let st = this.tasks.get(spWire.id);
+        if (existing && (!st || st.state === "pending")) {
+          this.checkTaskVersion(spStored, (fn, version) =>
+            actionData.tags?.["workflow:fn"] === fn && actionData.tags?.["workflow:fn-version"] === version);
+        }
         if (!st) {
           st = {
             id: spWire.id,
@@ -3310,6 +3309,18 @@ export class LocalNetwork implements Network {
       head: { corrId: newCorrId(), status, version: VERSION },
       data,
     };
+  }
+
+  private checkTaskVersion(promise: StoredPromise, serves: (fn: string, version: string) => boolean): void {
+    const version = promise.tags["workflow:fn-version"];
+    if (version === undefined) return;
+    const fn = promise.tags["workflow:fn"] ?? "";
+    if (serves(fn, version)) return;
+    throw Object.assign(this.statusError(409, VERSION_MISMATCH_CODE), {
+      response: {
+        data: { code: VERSION_MISMATCH_CODE, reason: VERSION_MISMATCH_CODE, function: fn, version },
+      },
+    });
   }
 
   private statusError(status: number, message: string): Error {
