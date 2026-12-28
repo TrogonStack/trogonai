@@ -11,80 +11,17 @@ use std::{sync::Arc, time::Duration};
 use a2a_auth_callout::jwt::ExternalSubject;
 use axum::http::{HeaderMap, HeaderValue};
 use oidc::Oidc;
-pub use oidc::{OidcError, direct_oidc_config};
+pub use oidc::{OidcError, direct_oidc_config, direct_oidc_config_with_policy};
 pub use sessions::Credential;
 use sessions::Sessions;
 use trogon_dashboard_auth::PublicDashboardAuthentication;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_oidc::{DirectOidcConfig, IdTokenClaims};
+use trogon_oidc::{ClaimPolicy, DirectOidcConfig};
 use trogon_secrets_client::TenantAccount;
 use url::Url;
 
-/// A top-level ID-token claim that must equal or contain one exact string.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RequiredClaim {
-    name: String,
-    value: String,
-}
-
-impl std::str::FromStr for RequiredClaim {
-    type Err = &'static str;
-
-    fn from_str(input: &str) -> Result<Self, Self::Err> {
-        let (name, value) = input.split_once('=').ok_or("expected NAME=VALUE")?;
-        if name.is_empty()
-            || name.chars().any(char::is_whitespace)
-            || value.is_empty()
-            || value.trim() != value
-            || input.chars().any(char::is_control)
-        {
-            return Err("expected a claim name and a nonblank value");
-        }
-        Ok(Self {
-            name: name.to_owned(),
-            value: value.to_owned(),
-        })
-    }
-}
-
-impl RequiredClaim {
-    fn matches(&self, claims: &IdTokenClaims) -> bool {
-        use serde_json::Value;
-
-        match claims.extra.get(&self.name) {
-            Some(Value::String(value)) => value == &self.value,
-            Some(Value::Array(values)) => {
-                values.iter().all(Value::is_string)
-                    && values.iter().any(|value| value.as_str() == Some(self.value.as_str()))
-            }
-            _ => false,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct SignInRequirements {
-    pub required_claim: Option<RequiredClaim>,
-    pub require_verified_email: bool,
-}
-
-impl SignInRequirements {
-    fn allows(&self, claims: &IdTokenClaims) -> bool {
-        use serde_json::Value;
-
-        self.required_claim.as_ref().is_none_or(|claim| claim.matches(claims))
-            && (!self.require_verified_email
-                || (claims.extra.get("email_verified") == Some(&Value::Bool(true))
-                    && claims
-                        .extra
-                        .get("email")
-                        .and_then(Value::as_str)
-                        .is_some_and(|email| !email.trim().is_empty())))
-    }
-}
-
 enum SignInPolicy {
-    Tenant(SignInRequirements),
+    Tenant(ClaimPolicy),
     Owner(ExternalSubject),
 }
 
@@ -122,7 +59,7 @@ impl ConsoleIdentity {
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
         let config = direct_oidc_config(issuer, client_id, origin)?;
-        Self::discover_with_config(&config, origin, tenant, SignInRequirements::default(), ca_pem).await
+        Self::discover_with_config(&config, origin, tenant, ClaimPolicy::default(), ca_pem).await
     }
 
     /// Start a tenant's public-client sign-in with its configured Console callback.
@@ -130,10 +67,10 @@ impl ConsoleIdentity {
         config: &DirectOidcConfig,
         origin: &str,
         tenant: &TenantAccount,
-        requirements: SignInRequirements,
+        claim_policy: ClaimPolicy,
         ca_pem: Option<&[u8]>,
     ) -> Result<Self, OidcError> {
-        Self::open(config, origin, tenant, SignInPolicy::Tenant(requirements), ca_pem).await
+        Self::open(config, origin, tenant, SignInPolicy::Tenant(claim_policy), ca_pem).await
     }
 
     async fn open(

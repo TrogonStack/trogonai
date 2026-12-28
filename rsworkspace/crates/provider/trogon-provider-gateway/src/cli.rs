@@ -3,8 +3,8 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
-use trogon_oidc::{AuthConfig, TokenHeader};
-use trogon_provider_gateway::console_identity::{RequiredClaim, SignInRequirements};
+use trogon_oidc::{AuthConfig, ClaimMatcher, ClaimPolicy, TokenHeader};
+use trogon_provider_gateway::console_identity::direct_oidc_config_with_policy;
 
 use crate::console::ConsoleError;
 
@@ -29,14 +29,15 @@ pub(crate) struct ConsoleAuthArgs {
     /// Public OIDC client for login managed by the Console.
     #[arg(long, conflicts_with = "proxy_audience", required_if_eq("auth_mode", "direct-oidc"))]
     client_id: Option<String>,
-    /// Match an additional ID-token claim by exact string or string array membership.
+    /// Match a top-level ID-token claim by exact string or string array membership.
+    /// Repeat to require every match in the same ID token.
     #[arg(
-        long,
+        long = "require-claim",
         value_name = "NAME=VALUE",
         requires = "client_id",
         conflicts_with = "proxy_audience"
     )]
-    require_claim: Option<RequiredClaim>,
+    claim_matchers: Vec<ClaimMatcher>,
     /// Request the email scope and require a verified email in the ID token.
     #[arg(long, requires = "client_id", conflicts_with = "proxy_audience")]
     require_verified_email: bool,
@@ -50,21 +51,25 @@ pub(crate) struct ConsoleAuthArgs {
 }
 
 impl ConsoleAuthArgs {
-    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, SignInRequirements), ConsoleError> {
-        let requirements = SignInRequirements {
-            required_claim: self.require_claim,
-            require_verified_email: self.require_verified_email,
-        };
+    pub(crate) fn config(self, origin: &str) -> Result<(AuthConfig, ClaimPolicy), ConsoleError> {
+        let mut claim_policy = self
+            .claim_matchers
+            .into_iter()
+            .fold(ClaimPolicy::default(), ClaimPolicy::require);
+        if self.require_verified_email {
+            claim_policy = claim_policy.require_verified_email();
+        }
         let issuer = &self.issuer;
         let auth = match (
             self.auth_mode,
             self.client_id.as_deref(),
             self.proxy_audience.as_deref(),
         ) {
-            (ConsoleAuthMode::DirectOidc, Some(client), None) => requirements
-                .oidc_config(issuer, client, origin)
-                .map(AuthConfig::from)
-                .map_err(|_| ConsoleError::Configuration),
+            (ConsoleAuthMode::DirectOidc, Some(client), None) => {
+                direct_oidc_config_with_policy(issuer, client, origin, &claim_policy)
+                    .map(AuthConfig::from)
+                    .map_err(|_| ConsoleError::Configuration)
+            }
             (ConsoleAuthMode::TrustedProxy, None, Some(audience)) => {
                 AuthConfig::trusted_proxy(issuer, audience, TokenHeader::Authorization.as_str(), ["127.0.0.1/32"])
                     .map_err(|_| ConsoleError::Configuration)
@@ -74,7 +79,7 @@ impl ConsoleAuthArgs {
             }
             _ => Err(ConsoleError::Configuration),
         }?;
-        Ok((auth, requirements))
+        Ok((auth, claim_policy))
     }
 }
 

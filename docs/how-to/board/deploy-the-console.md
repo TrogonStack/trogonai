@@ -80,14 +80,28 @@ The relay verifies the ID token's signature, issuer, audience, subject,
 expiry and nonce. It checks `azp` when present and requires it for multiple
 audiences. By default it requests only the `openid` scope.
 
-To limit access further, set either or both options under `relay.oidc`.
+To restrict sign-in to members of `console-users` who used a one-time
+password and have a verified email, add these settings to `relay.oidc`.
 
-- `requiredClaim: groups=console-users` requires an additional top-level
-  claim in the ID token. Its value must be the exact string `console-users`
-  or a string array containing that entry. Configure your issuer to include
-  the claim in the ID token and restrict who can change it.
-- `requireVerifiedEmail: true` requests the `email` scope and requires a
-  nonblank `email` and the boolean `email_verified: true` in the ID token.
+```yaml
+relay:
+  oidc:
+    requiredClaims:
+      - groups=console-users
+      - amr=otp
+    requireVerifiedEmail: true
+```
+
+Every rule must match the same verified ID token. Each `NAME=VALUE` matches
+a top-level string or an entry in a flat string array exactly. To require
+membership in multiple groups, add a separate `groups=...` entry for each
+group. Configure your issuer to include these claims in the ID token and
+restrict who can change them.
+
+`requireVerifiedEmail` is independent. It requests the `email` scope and
+requires a nonblank `email` and the boolean `email_verified: true`.
+If you upgrade with an existing `requiredClaim`, the chart enforces that
+rule as well. You can move it into `requiredClaims` and remove the old key.
 
 ### Example with Keycloak
 
@@ -104,7 +118,8 @@ relay:
   oidc:
     issuer: https://identity.example.com/realms/trogonai
     clientId: console
-    requiredClaim: console_roles=console-user
+    requiredClaims:
+      - console_roles=console-user
     requireVerifiedEmail: true
 ```
 
@@ -247,8 +262,8 @@ For an upgrade from the bundled proxy, move its configuration and credentials
 to its own release first. Remove `authProxy` and `extraContainers` from
 the Console values. Keep your existing issuer and audience. Replace
 `relay.oidc.clientId` with `relay.oidc.proxyAudience` and add the proxy CA.
-Move any sign-in restrictions to the proxy and remove `requiredClaim`
-and `requireVerifiedEmail` from the Console values.
+Move any sign-in restrictions to the proxy and remove `requiredClaims`,
+`requiredClaim` and `requireVerifiedEmail` from the Console values.
 
 ```yaml
 console:

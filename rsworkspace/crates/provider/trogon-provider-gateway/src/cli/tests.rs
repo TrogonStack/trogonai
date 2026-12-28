@@ -2,6 +2,7 @@ use super::Cli;
 use clap::Parser;
 use std::net::{IpAddr, Ipv6Addr};
 use std::path::Path;
+use trogon_oidc::{ClaimMatcher, ClaimPolicy, ClaimType, WellKnownClaim};
 
 #[test]
 fn serves_without_a_subcommand_or_implicit_overrides() {
@@ -127,16 +128,24 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         assert!(parse(proxy, &[requirement]).is_err());
         assert!(parse(jwt, &[requirement]).is_err());
     }
+    let methods = ["--require-claim=amr=pwd", "--require-claim=amr=otp"];
+    assert!(parse(direct, &methods).is_ok());
+    assert!(parse(proxy, &methods).is_err());
+    assert!(parse(jwt, &methods).is_err());
     for claim in [
         "",
         "groups",
         "=member",
         "groups=",
-        "bad name=member",
+        " groups=member",
+        "groups =member",
+        "\u{a0}groups=member",
+        "team\tgroups=member",
         "groups= member",
         "groups=member\n",
     ] {
         assert!(parse(direct, &["--require-claim", claim]).is_err());
+        assert!(parse(direct, &["--require-claim=amr=otp", "--require-claim", claim]).is_err());
     }
     let config = |flags: [&str; 4], extra: &[&str]| {
         let cli = parse(flags, extra).unwrap();
@@ -151,23 +160,37 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         };
         auth.config(&origin)
     };
-    let (scoped, requirements) = config(
+    let (scoped, claim_policy) = config(direct, &["--require-claim", "groups=console-users"]).unwrap();
+    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid"]);
+    let console_users = ClaimMatcher::new(WellKnownClaim::Groups, "console-users");
+    assert_eq!(claim_policy, ClaimPolicy::default().require(console_users));
+
+    let (scoped, claim_policy) = config(direct, &["--require-verified-email"]).unwrap();
+    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
+    assert_eq!(claim_policy, ClaimPolicy::default().require_verified_email());
+
+    let (scoped, claim_policy) = config(
         direct,
         &[
-            "--require-claim=https://identity.example/groups=Console users",
+            "--require-claim=team groups=Console role=member",
             "--require-verified-email",
+            "--require-claim",
+            "amr=pwd",
+            "--require-claim=amr=otp",
         ],
     )
     .unwrap();
     assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
-    assert!(requirements.require_verified_email);
-    assert_eq!(
-        requirements.required_claim,
-        Some("https://identity.example/groups=Console users".parse().unwrap())
-    );
+    let team_groups = ClaimMatcher::new(ClaimType::try_new("team groups").unwrap(), "Console role=member");
+    let expected = ClaimPolicy::default()
+        .require(team_groups)
+        .require(ClaimMatcher::new(WellKnownClaim::Amr, "pwd"))
+        .require(ClaimMatcher::new(WellKnownClaim::Amr, "otp"))
+        .require_verified_email();
+    assert_eq!(claim_policy, expected);
     let config = |flags| {
-        config(flags, &[]).map(|(auth, requirements)| {
-            assert_eq!(requirements, Default::default());
+        config(flags, &[]).map(|(auth, claim_policy)| {
+            assert_eq!(claim_policy, Default::default());
             auth
         })
     };

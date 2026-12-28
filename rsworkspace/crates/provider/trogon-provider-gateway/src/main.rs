@@ -52,8 +52,8 @@ async fn main() -> Result<(), error::Error> {
                 port,
                 provider_oauth,
             } => {
-                let (auth, requirements) = auth.config(&origin)?;
-                console::run(&origin, auth, requirements, &tenant, port, provider_oauth.as_deref())
+                let (auth, claim_policy) = auth.config(&origin)?;
+                console::run(&origin, auth, claim_policy, &tenant, port, provider_oauth.as_deref())
                     .await
                     .map_err(Into::into)
             }

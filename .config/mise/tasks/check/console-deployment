@@ -158,17 +158,30 @@ assert_manifest '
     .[9] == "--require-verified-email")
 ' "${work}/direct-ingress.yaml"
 
+helm template ci "${chart}" "${direct[@]}" \
+  --set-json 'relay.oidc.requiredClaims=["groups=Console Operators","amr=otp","groups=deploy,west"]' \
+  --set relay.oidc.requireVerifiedEmail=true > "${work}/claims.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers[1].args | (
+    .[8] == "--require-claim=groups=Console Operators" and
+    .[9] == "--require-claim=amr=otp" and
+    .[10] == "--require-claim=groups=deploy,west" and
+    .[11] == "--require-verified-email" and .[12] == "--tenant")
+' "${work}/claims.yaml"
+
 # Opaque OIDC strings must reach the relay as literal arguments, even with Kubernetes expansion syntax.
 helm template ci "${chart}" "${direct[@]}" \
   --set-string "relay.oidc.issuer=https://identity.example.com/\$(HOSTNAME)" \
   --set-string "relay.oidc.clientId=-console-\$(HOSTNAME)" \
-  --set-string 'relay.oidc.requiredClaim=groups=role=$$' > "${work}/literal.yaml"
+  --set-string 'relay.oidc.requiredClaim=team groups=Console role=$$' \
+  --set-string "relay.oidc.requiredClaims[0]=name=\$(HOSTNAME)" > "${work}/literal.yaml"
 # shellcheck disable=SC2016 # Compare the literal Kubernetes placeholders.
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[1].args | (
     .[4] == "https://identity.example.com/$$(HOSTNAME)" and
     .[7] == "--client-id=-console-$$(HOSTNAME)" and
-    .[8] == "--require-claim=groups=role=$$$$" and .[9] == "--tenant")
+    .[8] == "--require-claim=team groups=Console role=$$$$" and
+    .[9] == "--require-claim=name=$$(HOSTNAME)" and .[10] == "--tenant")
 ' "${work}/literal.yaml"
 
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only \
@@ -257,9 +270,15 @@ reject_render "${direct[@]}" --set relay.oidc.clientId=
 reject_render "${direct[@]}" --set relay.oidc.clientRole=member
 reject_render "${direct[@]}" --set-string 'relay.oidc.clientId=wrong\,client'
 reject_render "${direct[@]}" --set-string 'relay.oidc.clientId=wrong client'
-for claim in 'groups' '=member' 'groups=' 'group name=member' 'groups= member' 'groups=member ' $'groups=one\ntwo'; do
+for claim in 'groups' '=member' 'groups=' ' groups=member' 'groups =member' 'groups= member' 'groups=member ' \
+  $'\xc2\xa0groups=member' $'team\tgroups=member' $'groups=one\ntwo'; do
   reject_render "${direct[@]}" --set-string "relay.oidc.requiredClaim=${claim}"
+  reject_render "${direct[@]}" --set-string 'relay.oidc.requiredClaims[0]=amr=otp' \
+    --set-string "relay.oidc.requiredClaims[1]=${claim}"
 done
+reject_render "${direct[@]}" --set-json 'relay.oidc.requiredClaims=["amr=otp",""]'
+reject_render "${direct[@]}" --set-json 'relay.oidc.requiredClaims=["amr=otp",false]'
+reject_render "${direct[@]}" --set-string relay.oidc.requiredClaims=groups=member
 reject_render "${direct[@]}" --set relay.oidc.proxyAudience=console
 reject_render "${direct[@]}" --set console.tls.proxyCASecret=unexpected
 reject_render "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only --set ingress.host=other.example.com
@@ -277,6 +296,7 @@ reject_values --set-string console.tls.proxyCASecret=
 reject_values --set ingress.enabled=true --set ingress.className=render-only
 reject_values --set authProxy.image.repository=proxy
 reject_values --set-string relay.oidc.requiredClaim=groups=member
+reject_values --set-string 'relay.oidc.requiredClaims[0]=groups=member'
 reject_values --set relay.oidc.requireVerifiedEmail=true
 reject_values --set 'extraContainers[0].name=auth-proxy'
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_PROXY_CA_FILE' --set-string 'extraEnv[0].value=/tmp/other.crt'

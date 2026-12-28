@@ -56,14 +56,23 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 direct-oidc
 {{- else -}}
-{{- if or $oidc.requiredClaim $oidc.requireVerifiedEmail -}}
-{{- fail "relay.oidc.requiredClaim and relay.oidc.requireVerifiedEmail require direct sign-in with relay.oidc.clientId" -}}
+{{- if or $oidc.requiredClaims $oidc.requiredClaim $oidc.requireVerifiedEmail -}}
+{{- fail "claim and verified email checks require direct sign-in with relay.oidc.clientId" -}}
 {{- end -}}
 {{- if .Values.ingress.enabled -}}
 {{- fail "route public traffic to the external proxy and disable the Console ingress" -}}
 {{- end -}}
 trusted-proxy
 {{- end -}}
+{{- end -}}
+
+{{- define "trogonai-console.claimArg" -}}
+{{- range $part := splitn "=" 2 . -}}
+{{- if ne $part (trim $part) -}}
+{{- fail "claim rules must use NAME=VALUE without surrounding whitespace" -}}
+{{- end -}}
+{{- end -}}
+{{- printf "--require-claim=%s" . | replace "$" "$$" | quote -}}
 {{- end -}}
 
 {{- /* The public origin both processes and the ingress agree on. */ -}}

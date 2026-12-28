@@ -41,10 +41,18 @@ headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
 expiry and tenant binding before a request reaches the relay.
 
 In `direct-oidc` mode, restrict client access at the identity provider.
-By default the relay requests only `openid`. To require an additional
-ID-token claim, use `--require-claim groups=console-users`. The value must
-match a string or an entry in a string array exactly. To request the
-`email` scope and require a verified email, use `--require-verified-email`.
+By default the relay requests only `openid`. Repeat `--require-claim` to
+require every rule on the same verified ID token. For example, to require
+group membership and a one-time password, pass
+`--require-claim groups=console-users --require-claim amr=otp`.
+Each value must match a top-level string or an entry in a flat string array
+exactly. Repeating the same claim name requires every listed value.
+
+Quote rules with internal spaces, such as `--require-claim 'team groups=Console Operators'`.
+The first `=` separates the name from the value. Both must be nonempty and
+free of surrounding whitespace and control characters.
+
+To request the `email` scope and require a verified email, use `--require-verified-email`.
 The [Console deployment guide](../../../../docs/how-to/board/deploy-the-console.md)
 covers client registration and Board audience checks.
 
@@ -53,8 +61,11 @@ server and `pnpm run serve:relay`. Set `VITE_PROVIDER_CONSOLE_ORIGIN` to
 the public HTTPS origin and `TROGONAI_CONSOLE_LISTEN_PORT` to the web
 server's port, such as `8443`. The web server listens on all IPv4 interfaces.
 The relay stays on loopback. Set `OIDC_ISSUER` and `OIDC_CLIENT_ID` for the
-wrapper. Use `OIDC_REQUIRED_CLAIM` and `OIDC_REQUIRE_VERIFIED_EMAIL=true`
-for the optional checks above. Hosted deployments need
+wrapper. Pass multiple rules with
+`pnpm run serve:relay --require-claim groups=console-users --require-claim amr=otp`.
+The wrapper also enforces any rule set in `OIDC_REQUIRED_CLAIM`.
+Use `OIDC_REQUIRE_VERIFIED_EMAIL=true` for the optional email check.
+Hosted deployments need
 `PROVIDER_OAUTH_POLICY` only for personal provider connections.
 
 In `trusted-proxy` mode, the relay accepts application requests only from

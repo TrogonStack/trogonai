@@ -120,7 +120,10 @@ spec:
             {{- if $direct }}
             - {{ printf "--client-id=%s" .Values.relay.oidc.clientId | replace "$" "$$" | quote }}
             {{- with .Values.relay.oidc.requiredClaim }}
-            - {{ printf "--require-claim=%s" . | replace "$" "$$" | quote }}
+            - {{ include "trogonai-console.claimArg" . }}
+            {{- end }}
+            {{- range .Values.relay.oidc.requiredClaims }}
+            - {{ include "trogonai-console.claimArg" . }}
             {{- end }}
             {{- if .Values.relay.oidc.requireVerifiedEmail }}
             - --require-verified-email
