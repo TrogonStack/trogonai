@@ -178,6 +178,8 @@ async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
                 agent.agent_id.as_deref() == Some("review-agent")
                     && agent.availability.as_deref() == Some("ready")
                     && agent.delivery_capability.as_deref() == Some("private_role_worker")
+                    && agent.private_role_id.as_deref() == Some("reviewer")
+                    && agent.private_max_budget == Some(3)
             }));
             let remy_id = trogon_peer::PeerId::parse(
                 reviewer
@@ -345,6 +347,8 @@ async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
         agent.agent_id.as_deref() == Some("review-agent")
             && agent.availability.as_deref() == Some("offline")
             && agent.delivery_capability.is_none()
+            && agent.private_role_id.is_none()
+            && agent.private_max_budget.is_none()
     }));
     let remy_id = trogon_peer::PeerId::parse(
         reviewer

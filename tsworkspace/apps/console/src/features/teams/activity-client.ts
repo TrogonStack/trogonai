@@ -1,3 +1,4 @@
+import { isFieldSet } from '@bufbuild/protobuf';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { teamCollaboration } from '@trogonai/proto';
 import { z } from 'zod';
@@ -59,12 +60,27 @@ const presence = z
     condition: z.enum(['', 'rate_limit', 'authentication', 'budget', 'approval', 'input', 'failed']),
     deliveryCapability: z.enum(['', 'on_user_prompt', 'autonomous_idle_wake', 'private_role_worker']),
     expiresAtMs: z.bigint().nonnegative().max(8640000000000000n),
+    privateRoleId: z.string().optional(),
+    privateMaxBudget: z.bigint().optional(),
   })
   .refine((agent) =>
     agent.availability === 'offline'
       ? agent.expiresAtMs === 0n && !agent.condition && !agent.deliveryCapability
       : agent.expiresAtMs > 0n && !!agent.deliveryCapability,
-  );
+  )
+  .refine((agent) => {
+    const roleId = agent.privateRoleId;
+    const maxBudget = agent.privateMaxBudget;
+    if (roleId === undefined && maxBudget === undefined) return true;
+    if (roleId === undefined || maxBudget === undefined) return false;
+    return (
+      agent.deliveryCapability === 'private_role_worker' &&
+      agent.availability === 'ready' &&
+      !agent.condition &&
+      opaqueId(roleId) &&
+      maxBudget > 0n
+    );
+  });
 
 const observations = z.array(presence).max(128);
 export type AgentPresence = z.infer<typeof presence>;
@@ -222,7 +238,21 @@ export function activityClient(tag: string): ActivityClient {
       const entries = response.entries.map(entry);
       if (new Set(entries.map((item) => item.handoffId)).size !== entries.length)
         throw new ConnectError('Invalid activity response.', Code.DataLoss);
-      const agents = observations.safeParse(response.agents);
+      // Absent scalar fields have protobuf defaults on the prototype.
+      // Read the explicit presence bits before validating the pair.
+      const fields = teamCollaboration.ManagedAgentPresenceSchema.field;
+      const agents = observations.safeParse(
+        response.agents.map((agent) => ({
+          agentId: agent.agentId,
+          agentRevision: agent.agentRevision,
+          availability: agent.availability,
+          condition: agent.condition,
+          deliveryCapability: agent.deliveryCapability,
+          expiresAtMs: agent.expiresAtMs,
+          ...(isFieldSet(agent, fields.privateRoleId) && { privateRoleId: agent.privateRoleId }),
+          ...(isFieldSet(agent, fields.privateMaxBudget) && { privateMaxBudget: agent.privateMaxBudget }),
+        })),
+      );
       if (!agents.success) throw new ConnectError('Invalid Agent presence.', Code.DataLoss);
       return {
         agents: agents.data,

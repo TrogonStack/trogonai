@@ -685,8 +685,11 @@ cannot supply this confirmation. Inspect an existing claim before
 starting another worker after an upgrade.
 
 Use a dedicated Session to claim and answer one matching assignment.
-Check the Console’s Agent presence list for a ready private role worker. This observation
-does not identify its configured role, prove its grant or reserve capacity.
+Check the Console’s Agent presence list for a ready private role worker.
+Look for the role and maximum budget it advertises. A reviewer advertising
+a limit of 3 will skip an offer with a budget of 4. An older host or
+worker can omit both values. The host still checks the current grant
+and available capacity when selecting a worker and admitting a claim.
 Give the worker the Peer and ACP permissions above. Use
 `trogon_team_rpc::private_role_publish_subjects` for the Team Work
 publish subjects for `ListEligibleWork`, `ClaimPrivateWork`, `GetWork` and

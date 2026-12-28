@@ -59,6 +59,22 @@ function nextDeadlineMs(agents: readonly AgentPresence[], nowMs: number): number
   return next;
 }
 
+function advertisedTerms(
+  agent: AgentPresence,
+  live: ReturnType<typeof liveFields>,
+): { roleId: string; maxBudget: bigint } | undefined {
+  if (
+    live.deliveryCapability !== 'private_role_worker' ||
+    live.availability !== 'ready' ||
+    live.condition ||
+    agent.privateRoleId === undefined ||
+    agent.privateMaxBudget === undefined
+  ) {
+    return undefined;
+  }
+  return { roleId: agent.privateRoleId, maxBudget: agent.privateMaxBudget };
+}
+
 /**
  * Compact live Agent presence. Observations are not grants; the parent owns
  * transport and authorization. Local expiry drops stale live fields even when
@@ -97,6 +113,7 @@ export function AgentPresenceList({ agents }: { agents: readonly AgentPresence[]
       {visible.map((agent, index) => {
         const live = liveFields(agent, nowMs);
         const offline = live.availability === 'offline';
+        const terms = advertisedTerms(agent, live);
         return (
           <li
             key={JSON.stringify([agent.agentId, agent.agentRevision.toString(), index])}
@@ -116,6 +133,22 @@ export function AgentPresenceList({ agents }: { agents: readonly AgentPresence[]
             </span>
             {live.condition ? <Badge variant="secondary">{conditionLabel[live.condition]}</Badge> : null}
             {live.deliveryCapability ? <Badge variant="outline">{wakeLabel[live.deliveryCapability]}</Badge> : null}
+            {terms ? (
+              <>
+                <span
+                  aria-label="Advertised role"
+                  className="text-muted-foreground font-mono text-xs wrap-anywhere whitespace-pre-wrap"
+                >
+                  Advertised role <bdi>{terms.roleId}</bdi>
+                </span>
+                <span
+                  aria-label="Advertised maximum budget"
+                  className="text-muted-foreground font-mono text-xs wrap-anywhere"
+                >
+                  Max budget <bdi>{terms.maxBudget.toString()}</bdi>
+                </span>
+              </>
+            ) : null}
           </li>
         );
       })}

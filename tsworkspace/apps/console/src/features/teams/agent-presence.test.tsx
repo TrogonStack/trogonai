@@ -145,6 +145,109 @@ it('clears the private role worker badge when presence expires locally', async (
   expect(screen.queryByText('Ready')).toBeNull();
 });
 
+it('shows advertised role and maximum budget only for a live private role worker', () => {
+  const longRole = `reviewer:${'ن'.repeat(40)}`;
+  render(
+    <AgentPresenceList
+      agents={[
+        presence({
+          agentId: 'agent:sol',
+          deliveryCapability: 'private_role_worker',
+          privateRoleId: longRole,
+          privateMaxBudget: 9007199254740995n,
+        }),
+        presence({
+          agentId: 'agent:kit',
+          agentRevision: 2n,
+          deliveryCapability: 'on_user_prompt',
+        }),
+        presence({
+          agentId: 'agent:remy',
+          agentRevision: 3n,
+          deliveryCapability: 'private_role_worker',
+        }),
+        presence({
+          agentId: 'agent:sage',
+          agentRevision: 4n,
+          availability: 'offline',
+          deliveryCapability: '',
+          expiresAtMs: 0n,
+          privateRoleId: 'stale-role',
+          privateMaxBudget: 9n,
+        }),
+      ]}
+    />,
+  );
+  const list = screen.getByRole('list', { name: 'Agent presence' });
+  const role = within(list).getByLabelText('Advertised role');
+  const budget = within(list).getByLabelText('Advertised maximum budget');
+  expect(role).toBeVisible();
+  expect(role).toHaveTextContent(`Advertised role ${longRole}`);
+  expect(role.querySelector('bdi')?.tagName).toBe('BDI');
+  expect(role.className).toMatch(/wrap-anywhere/);
+  expect(budget).toBeVisible();
+  expect(budget).toHaveTextContent('Max budget 9007199254740995');
+  expect(budget.textContent).not.toMatch(/grant|reserv/i);
+  expect(within(list).queryAllByLabelText('Advertised role')).toHaveLength(1);
+  expect(within(list).queryByText('stale-role')).toBeNull();
+});
+
+it('clears advertised terms when the private role worker expires locally', async () => {
+  vi.useFakeTimers();
+  const expiresAtMs = BigInt(Date.now() + 2_000);
+  render(
+    <AgentPresenceList
+      agents={[
+        presence({
+          availability: 'ready',
+          deliveryCapability: 'private_role_worker',
+          privateRoleId: 'builder',
+          privateMaxBudget: 3n,
+          expiresAtMs,
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getByLabelText('Advertised role')).toHaveTextContent('Advertised role builder');
+  expect(screen.getByLabelText('Advertised maximum budget')).toHaveTextContent('Max budget 3');
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(2_000);
+  });
+  expect(screen.getByText('Offline')).toBeVisible();
+  expect(screen.queryByLabelText('Advertised role')).toBeNull();
+  expect(screen.queryByLabelText('Advertised maximum budget')).toBeNull();
+  expect(screen.queryByText('builder')).toBeNull();
+});
+
+it('drops advertised terms when the observation switches away from a live private role worker', () => {
+  const withTerms = presence({
+    deliveryCapability: 'private_role_worker',
+    privateRoleId: 'builder',
+    privateMaxBudget: 3n,
+  });
+  const { rerender } = render(<AgentPresenceList agents={[withTerms]} />);
+  expect(screen.getByLabelText('Advertised role')).toHaveTextContent('Advertised role builder');
+  expect(screen.getByLabelText('Advertised maximum budget')).toHaveTextContent('Max budget 3');
+
+  rerender(
+    <AgentPresenceList
+      agents={[
+        presence({
+          agentId: 'agent:sol',
+          agentRevision: 9007199254740994n,
+          deliveryCapability: 'autonomous_idle_wake',
+          expiresAtMs: BigInt(Date.now() + 120_000),
+        }),
+      ]}
+    />,
+  );
+  expect(screen.getByText('Autonomous idle wake')).toBeVisible();
+  expect(screen.queryByLabelText('Advertised role')).toBeNull();
+  expect(screen.queryByLabelText('Advertised maximum budget')).toBeNull();
+  expect(screen.queryByText('builder')).toBeNull();
+});
+
 it('drops stale live status and clears wake and condition when the lease expires locally', async () => {
   vi.useFakeTimers();
   const expiresAtMs = BigInt(Date.now() + 5_000);
