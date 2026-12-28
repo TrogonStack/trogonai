@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 import { boardTerminalUpstream, boardUpstream } from './board-gateway.ts';
+import { startBoardNats, type BoardNats } from './board-nats-config.ts';
 import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
 import { localhostTLS } from './localhost-tls.ts';
@@ -27,6 +28,8 @@ function requiredFile(name: string) {
   return readFileSync(path);
 }
 
+let boardNats: BoardNats | undefined;
+
 async function start() {
   const { features, development } = dashboardOptions(process.argv.slice(2), { allowMkcert: true });
   const defaultOrigin = 'https://localhost:8443';
@@ -34,6 +37,7 @@ async function start() {
   const { authMode, relayPort, port, host, proxyCAFile } = consoleListener(origin, process.env);
   if (development) await checkProviderRelay(relayPort, origin);
   const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
+  boardNats = await startBoardNats(process.env, features.has('board'));
   const handler = providerConsole({
     features,
     dist: resolve(import.meta.dirname, '../../dist'),
@@ -42,6 +46,7 @@ async function start() {
     authMode,
     proxyCAFile,
     boardUpstream: board,
+    boardNats,
     workflowUpstream: process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL,
     boardTerminalUpstream: boardTerminalUpstream(process.env.TROGONAI_BOARD_TERMINAL_UPSTREAM_URL),
     sandboxApiKey: sandboxApiKey(),
@@ -51,11 +56,14 @@ async function start() {
     : { cert: requiredFile('TROGONAI_PROVIDER_TLS_CERT_FILE'), key: requiredFile('TROGONAI_PROVIDER_TLS_KEY_FILE') };
   const { server } = createConsoleServer(tls, handler);
   server.on('upgrade', handler.upgrade);
+  server.once('close', () => void boardNats?.close());
   server.on('error', () => {
+    void boardNats?.close();
     console.error('Could not serve Provider Settings. Check the HTTPS port and certificate.');
     process.exitCode = 1;
   });
   server.listen(port, host, () => {
+    if (!features.size) return console.log('Console disabled in dashboard configuration.');
     if (features.has('workflows') && process.env.TROGONAI_WORKFLOWS_UPSTREAM_URL)
       console.log('Open Workflows at %s/workflows', origin);
     if (features.has('provider-settings'))
@@ -67,6 +75,7 @@ async function start() {
 try {
   await start();
 } catch (error) {
+  await boardNats?.close();
   console.error(
     error instanceof RelayStartupError || error instanceof DashboardConfigError
       ? error.message
