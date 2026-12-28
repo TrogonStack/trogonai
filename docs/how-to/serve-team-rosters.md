@@ -1043,8 +1043,15 @@ including instructions, must fit in 2,048 UTF-8 bytes.
 
 The lead prints four IDs as JSON after acknowledging the final reply.
 Use `implementation_id`, `review_id`, `revision_id` and `reply_id` to
-trace the exchange in the signed Console. Completion means the lead
-Session received the revision. Review feedback does not authorize tools,
+trace the exchange in the signed Console. Open **Decision history**
+on the implementation request. Follow its reply, then **Forwarded
+requests** to the review. Follow the review reply to the revision
+request and open its final reply. **Previous reply** takes you back
+across a forward. The Console shows these links only on the current
+authorized activity page. A revision link requires the completed
+review's matching result. No link exposes the private text.
+
+Completion means the lead Session received the revision. Review feedback does not authorize tools,
 apply a patch or grant deployment approval.
 
 If the lead disconnects or the five-minute wait expires, rerun the

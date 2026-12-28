@@ -412,3 +412,17 @@ it.each([
   const entry = { ...privateRequest({ automaticTaskId, requestedWork: workRequest() }), automaticWorkStatus };
   await expect(readActivity(entry)).rejects.toMatchObject({ code: Code.DataLoss });
 });
+
+it('preserves a verified forward link in a binary activity response', async () => {
+  const input = privateRequest({ forwardedFrom: 'implementation-reply' });
+  expect((await readActivity(input)).entries).toEqual([input]);
+});
+
+it.each([
+  { forwardedFrom: '' },
+  { forwardedFrom: ' bad' },
+  { forwardedFrom: 'msg-private-1' },
+  { forwardedFrom: 'prior', replyTo: 'other' },
+])('rejects invalid activity forward metadata %o', async (fields) => {
+  await expect(readActivity(privateRequest(fields))).rejects.toMatchObject({ code: Code.DataLoss });
+});

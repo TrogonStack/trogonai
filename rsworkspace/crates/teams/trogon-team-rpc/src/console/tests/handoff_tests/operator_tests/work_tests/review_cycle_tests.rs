@@ -231,6 +231,32 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
         without_private(&wire, answer);
     }
     assert_eq!(activity.entries.len(), 6);
+    let forwarded = |id: &str| {
+        activity
+            .entries
+            .iter()
+            .find(|row| row.handoff_id.as_deref() == Some(id))
+            .and_then(|row| row.forwarded_from.as_deref())
+    };
+    let implementation_reply = activity
+        .entries
+        .iter()
+        .find(|row| row.reply_to.as_deref() == Some(implementation_id))
+        .and_then(|row| row.handoff_id.as_deref())
+        .context("implementation reply")?;
+    assert_eq!(forwarded(review_id), Some(implementation_reply));
+    assert_eq!(forwarded(revision_id), read.work.result_evidence_ref.as_deref());
+    assert_eq!(
+        activity
+            .entries
+            .iter()
+            .filter(|row| row.forwarded_from.is_some())
+            .count(),
+        2
+    );
+    without_private(&wire, "cycle-review-");
+    without_private(&wire, "cycle-revise-");
+    without_private(&wire, "managed-reply-");
     assert!(
         activity
             .entries
@@ -322,6 +348,15 @@ async fn packaged_review_cycle_routes_standing_review_and_replays_after_restart(
         _ = host.run() => anyhow::bail!("host stopped"),
         result = timeout(Duration::from_secs(30), replay) => result??,
     };
+
+    assert_eq!(operator.activity(&setup, &host).await?.entries, activity.entries);
+    // The archived implementing Agent must disappear from the remaining
+    // lead / reviewer exchange, including the link back to its private reply.
+    setup.archive_agent("remy").await?;
+    let visible = operator.activity(&setup, &host).await?;
+    assert_eq!(visible.entries.len(), 2);
+    assert!(visible.entries.iter().all(|row| row.forwarded_from.is_none()));
+    without_private(&visible.encode_to_vec(), implementation_reply);
 
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
