@@ -11,6 +11,7 @@ pub(super) struct Binding {
     pub identity: EnrollmentIdentity,
     pub team: String,
     pub agent: String,
+    pub revision: u64,
     pub collaboration: CollaborationRef,
 }
 
@@ -45,6 +46,20 @@ impl Directory {
 }
 
 impl Host {
+    pub(super) async fn enrolled_binding(&self, owner: &TrustedPeerOwner) -> Result<Binding, Error> {
+        let binding = self.binding(owner).await?;
+        let history = self
+            .store
+            .history(binding.identity.peer_id())
+            .await
+            .map_err(|_| Error::Unavailable)?;
+        let facts = history.enrollment().ok_or(Error::Denied)?;
+        if facts.identity() != &binding.identity || facts.collaboration() != &binding.collaboration {
+            return Err(Error::Denied);
+        }
+        Ok(binding)
+    }
+
     pub(super) async fn binding(&self, owner: &TrustedPeerOwner) -> Result<Binding, Error> {
         if owner.tenant().as_str() != self.tenant.as_str() {
             return Err(Error::Denied);
@@ -59,6 +74,7 @@ impl Host {
             identity,
             team: session.team_id,
             agent: session.agent_id,
+            revision: session.agent_revision,
             collaboration: CollaborationRef::new(session.collaboration_ref).map_err(|_| Error::Denied)?,
         })
     }

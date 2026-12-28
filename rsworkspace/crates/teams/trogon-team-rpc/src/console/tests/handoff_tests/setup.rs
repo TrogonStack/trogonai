@@ -7,11 +7,16 @@ use serde_json::json;
 use std::{num::NonZeroU32, sync::Arc};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
     AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionStreamId, provision_agent_revision_history_stream,
     wire::agent, wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
 };
+use trogon_team::{
+    Budget, CallerId, CapabilityId, ClaimWork, ClaimWorkParams, RoleId, TaskId, UnixMillis, WorkScope, WorkStreamId,
+};
+use trogon_team_nats::{WorkApi, WorkJetStreamStore, WorkStoreConfig};
 use trogon_team_service::TeamCaller;
 use trogonai_proto::teams::{
     AddMemberRequest, AgentId, CreateTeamRequest, GetActivityResponse, ProjectId, RemoveMemberRequest, TeamId,
@@ -201,6 +206,98 @@ impl Setup {
                     agent_id: MessageField::some(AgentId { value: "remy".into() }),
                 },
             )
+            .await?;
+        Ok(())
+    }
+}
+
+impl Setup {
+    pub async fn work_host(&self) -> Result<Arc<Host>> {
+        bucket(&self.js, "TEAM_ROLE_ASSIGNMENTS").await?;
+        let host = Host::open(
+            self.js.clone(),
+            tenant(),
+            project(),
+            self.registry.clone(),
+            self.capacity,
+            self.key,
+        )
+        .await?;
+        Ok(Arc::new(
+            host.with_work(self.js.clone(), self.registry.clone(), self.capacity)
+                .await?,
+        ))
+    }
+
+    pub async fn grant(&self, agent: &str) -> Result<()> {
+        self.set_grant(agent, &["verify"], 3, 300_000).await
+    }
+
+    pub async fn set_grant(&self, agent: &str, capabilities: &[&str], capacity: u64, ttl_ms: i64) -> Result<()> {
+        let key = ["demo", "shop", "checkout", agent].map(hex::encode).join(".");
+        let record = json!({
+          "version":1,"tenant_id":"demo","project_id":"shop","team_id":"checkout","agent_id":agent,
+          "agent_revision":1,"roles":["reviewer"],"capabilities":capabilities,"claim_capacity":capacity,
+          "expires_at":chrono::Utc::now().timestamp_millis()+ttl_ms
+        });
+        self.js
+            .get_key_value("TEAM_ROLE_ASSIGNMENTS")
+            .await?
+            .put(key, serde_json::to_vec(&record)?.into())
+            .await?;
+        Ok(())
+    }
+}
+
+impl Setup {
+    pub async fn work_actors(&self) -> Result<Vec<(String, String)>> {
+        let config = WorkStoreConfig::new(tenant(), self.capacity)?;
+        let history = WorkJetStreamStore::open(self.js.clone(), &config).await?;
+        let scope = WorkScope::new("demo", "shop", "checkout", TaskId::new("task-1")?)?;
+        let stream = WorkStreamId::try_from(scope)?;
+        let events = history
+            .read_stream_bounded(
+                ReadStreamRequest {
+                    stream_id: &stream,
+                    from: ReadFrom::Beginning,
+                },
+                4,
+            )
+            .await?;
+        events
+            .events
+            .into_iter()
+            .map(|row| {
+                let field = |key| {
+                    row.event
+                        .headers
+                        .get_str(key)
+                        .map(str::to_owned)
+                        .ok_or_else(|| anyhow::anyhow!("missing audit field {key}"))
+                };
+                Ok((field("actor-kind")?, field("actor-id")?))
+            })
+            .collect()
+    }
+
+    /// Restore a previously committed claim whose deadline has already passed.
+    pub async fn expired_claim(&self) -> Result<()> {
+        let config = WorkStoreConfig::new(tenant(), self.capacity)?;
+        let history = WorkApi::new(WorkJetStreamStore::open(self.js.clone(), &config).await?);
+        let scope = WorkScope::new("demo", "shop", "checkout", TaskId::new("task-1")?)?;
+        history
+            .claim(ClaimWork::new(ClaimWorkParams {
+                stream: WorkStreamId::try_from(scope)?,
+                expected_revision: std::num::NonZeroU64::MIN,
+                caller: CallerId::new("remy")?,
+                role: RoleId::new("reviewer")?,
+                live_roles: [RoleId::new("reviewer")?].into(),
+                capabilities: [CapabilityId::new("verify")?].into(),
+                capacity: Budget::new(3),
+                budget: Budget::new(3),
+                now: UnixMillis::new(100),
+                expires_at: UnixMillis::new(200),
+            }))
             .await?;
         Ok(())
     }

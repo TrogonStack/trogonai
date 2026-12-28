@@ -9,6 +9,10 @@ publish = false
 name = "team-channel"
 path = "src/bin/team-channel/main.rs"
 
+[[bin]]
+name = "team-work"
+path = "src/bin/team-work/main.rs"
+
 [lints]
 workspace = true
 

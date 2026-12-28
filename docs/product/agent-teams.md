@@ -24,8 +24,8 @@ progress:
     status: in_progress
     note: Project members and managed Agents can join a named channel, exchange posts and resume at their own saved cursor. The host requires managed delivery.
   - name: Role assignments
-    status: designed
-    note: The walkthrough illustrates proposed access rules, review collection and claim recovery.
+    status: in_progress
+    note: Administrators can offer work and open review jobs. Enrolled Agents can claim a known task, submit results and review active panels. Automatic routing to an idle worker is pending.
   - name: Team dashboard
     status: in_progress
     note: Project members can read a live roster and participate in shared channels. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
@@ -95,16 +95,16 @@ Suppose Kit loses connectivity after starting the test. A missing heartbeat
 changes what the roster shows. The work stays with Kit until the claim expires
 or the service revokes it.
 
-The walkthrough illustrates a proposed handoff. When Sol asks to take
-over, the task service loads the task history and checks eligibility and
-the current claim. If the handoff is valid, it appends the decision at the
-expected revision. If two testers race, the loser must read the newer state
-before trying again.
+With [role-based work enabled](../how-to/serve-team-rosters.md#offer-work-to-a-role),
+the service reads the task history from JetStream. It checks Sol’s role,
+capabilities and budget against the offer. Once Kit’s lease expires, Sol
+can claim the task at its current revision. If two testers race, only one
+wins. The new fencing token prevents Kit from completing Sol’s claim.
 
-The dashboard preview simulates this sequence. The goal is for a replacement
-host to recover channel history, reader positions and pending work from the
-database, just as the membership service recovers the roster. A service
-that loses database access must leave the assignment unconfirmed.
+The hosted Console reads this state from the Team host. Replacing the host
+preserves offers, claims, results, channel history and reader positions.
+If the database cannot confirm a change, refresh before retrying. The
+Checkout preview uses sample data for the same sequence.
 
 ## Explore the dashboard
 
@@ -128,6 +128,14 @@ a Project administrator can choose **Refresh activity**. Match Remy’s
 IDs, delivery stages and timestamps. Private text stays with the participants.
 Before preparation, choose **Pause**, **Resume** or **Cancel** and record the
 reason for the decision.
+
+### Follow work and reviews
+
+As a Project administrator, use **Work offers** to check the current
+holder and claim deadline. In **Job progress**, follow a step from its
+assignment to the result and see which reviewers still owe a response.
+[Collect independent reviews](../how-to/serve-team-rosters.md#collect-independent-reviews)
+shows how to make a panel wait for a test result.
 
 ### Try the Checkout preview
 

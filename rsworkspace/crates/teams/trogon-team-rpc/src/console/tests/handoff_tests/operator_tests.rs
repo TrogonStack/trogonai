@@ -1,4 +1,5 @@
 mod channel_tests;
+mod work_tests;
 
 use super::super::{router, viewer};
 use super::{Broker, Setup, assignment, enrollment, setup};

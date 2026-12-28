@@ -16,8 +16,14 @@ mod fault;
 mod server;
 
 pub use acp_turn::AcpTurn;
-pub use channel_client::{ChannelRpcClient, channel_publish_subjects};
+pub use channel_client::{
+    ChannelRpcClient, JobRpcClient, WorkRpcClient, channel_publish_subjects, job_publish_subjects,
+    work_publish_subjects,
+};
 pub use connection::{authenticated_client, authenticated_worker};
 pub use connector::run_attached;
-pub use constants::{TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME};
+pub use constants::{
+    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME,
+    TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+};
 pub use server::{TeamRpcServeError, serve_team_rpc};

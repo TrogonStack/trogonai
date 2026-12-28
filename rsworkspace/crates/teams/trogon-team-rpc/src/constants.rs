@@ -14,3 +14,11 @@ pub const TEAM_CHANNEL_AGENT_METHODS: [&str; 5] = [
     "AdvanceReaderCursor",
     "ReadChannel",
 ];
+
+/// Authenticated Agent work RPCs share the Peer subject grammar.
+pub const TEAM_WORK_SERVICE_NAME: &str = "TeamWorkService";
+pub const TEAM_WORK_AGENT_METHODS: [&str; 4] = ["GetWork", "ClaimWork", "RenewWork", "CompleteWork"];
+
+/// Authenticated Agent job RPCs share the Peer subject grammar.
+pub const TEAM_JOB_SERVICE_NAME: &str = "TeamJobService";
+pub const TEAM_JOB_AGENT_METHODS: [&str; 3] = ["GetJob", "SubmitReview", "SubmitStepResult"];

@@ -1393,13 +1393,7 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     'x-tenant': 'fake',
     'x-forwarded-user': 'other',
   };
-  const teamRpcPaths = [
-    getTeamPath,
-    ...teamCollaborationPaths,
-    ...teamChannelPaths,
-    ...teamWorkPaths,
-    ...teamJobPaths,
-  ];
+  const teamRpcPaths = [getTeamPath, ...teamCollaborationPaths, ...teamChannelPaths, ...teamWorkPaths, ...teamJobPaths];
   for (const target of [
     workflowRpc,
     getTeamPath + '?x',

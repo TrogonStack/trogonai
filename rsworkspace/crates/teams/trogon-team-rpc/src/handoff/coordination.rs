@@ -1,0 +1,225 @@
+use std::num::NonZeroU32;
+
+use super::{Host, job, work};
+use crate::Membership;
+use async_nats::jetstream;
+use buffa::Message;
+use trogon_decider_runtime::{Headers, PrincipalKind};
+use trogon_peer::TrustedPeerOwner;
+use trogon_session_plan::AgentRevisionHistoryConfig;
+use trogon_team::TeamStreamId;
+use trogon_team_nats::{
+    ManagedRoleAccess, TeamJetStreamStore, TeamStoreConfig, WorkApi, WorkJetStreamStore, WorkStoreConfig, WorkflowApi,
+    WorkflowJetStreamStore, WorkflowStoreConfig,
+};
+use trogon_team_service::{TeamCaller, TeamOperation, TeamPolicy, TeamServiceError as Error, replay_team};
+use trogonai_proto::teams::{self as wire, GetTeamRequest, TeamId, TeamScope, TenantId};
+
+pub(super) struct Coordination {
+    roles: ManagedRoleAccess,
+    tasks: WorkApi<WorkJetStreamStore>,
+    jobs: WorkflowApi<WorkflowJetStreamStore>,
+    roster: TeamJetStreamStore,
+}
+
+impl Host {
+    pub(crate) async fn with_work(
+        mut self,
+        js: jetstream::Context,
+        registry: AgentRevisionHistoryConfig,
+        capacity: NonZeroU32,
+    ) -> anyhow::Result<Self> {
+        let tenant = TenantId {
+            value: self.tenant.as_str().into(),
+        };
+        let roles =
+            ManagedRoleAccess::open(js.clone(), tenant.clone(), self.project.clone(), registry, capacity).await?;
+        let tasks =
+            WorkApi::new(WorkJetStreamStore::open(js.clone(), &WorkStoreConfig::new(tenant.clone(), capacity)?).await?);
+        let jobs = WorkflowApi::new(
+            WorkflowJetStreamStore::open(js.clone(), &WorkflowStoreConfig::new(tenant.clone(), capacity)?).await?,
+        );
+        let roster = TeamJetStreamStore::open(js, &TeamStoreConfig::new(tenant, capacity)?).await?;
+        self.coordination = Some(Coordination {
+            roles,
+            tasks,
+            jobs,
+            roster,
+        });
+        Ok(self)
+    }
+
+    pub(crate) fn work_enabled(&self) -> bool {
+        self.coordination.is_some()
+    }
+}
+
+// Audit metadata stays on protected events. A Work or Job response
+// never reveals the Console principal or the Session credential.
+fn audit(kind: PrincipalKind, id: &str) -> Result<Headers, Error> {
+    Headers::from_entries([("actor-kind", kind.as_str()), ("actor-id", id)]).map_err(|_| Error::Denied)
+}
+
+fn now_ms() -> Result<u64, Error> {
+    chrono::Utc::now()
+        .timestamp_millis()
+        .try_into()
+        .map_err(|_| Error::Unavailable)
+}
+
+macro_rules! query {
+    ($body:ident,$request:ident) => {{
+        let request = wire::$request::decode_from_slice($body).map_err(|_| Error::InvalidInput)?;
+        GetTeamRequest {
+            project_id: request.project_id,
+            team_id: request.team_id,
+        }
+    }};
+}
+
+impl Host {
+    pub(crate) async fn person_work(
+        &self,
+        service: &Membership,
+        caller: &TeamCaller,
+        method: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let owner = self.coordination.as_ref().ok_or(Error::NotFound)?;
+        let query = match method {
+            "GetWork" => query!(body, GetWorkRequest),
+            "OfferWork" => query!(body, OfferWorkRequest),
+            "CancelWork" => query!(body, CancelWorkRequest),
+            "OpenJob" => query!(body, OpenJobRequest),
+            "GetJob" => query!(body, GetJobRequest),
+            "CancelJob" => query!(body, CancelJobRequest),
+            _ => return Err(Error::NotFound),
+        };
+        if query.project_id.as_option() != Some(&self.project) {
+            return Err(Error::Denied);
+        }
+        let roster = service.get_team(caller, query).await?.team;
+        let scope = roster.scope.as_option().ok_or(Error::InvalidHistory)?;
+        let team = scope.team_id.value.as_deref().ok_or(Error::InvalidHistory)?;
+        self.administrators
+            .authorize(caller.principal(), scope, TeamOperation::ManageWork)
+            .await?;
+        let actor = caller.principal();
+        let headers = audit(actor.kind(), actor.id().as_str())?;
+        let response = match method {
+            "OpenJob" | "GetJob" | "CancelJob" => {
+                let members = roster
+                    .member_ids
+                    .iter()
+                    .map(|agent| agent.value.clone())
+                    .collect::<Vec<_>>();
+                job::dispatch(
+                    &owner.jobs.clone().with_headers(headers),
+                    job::Context {
+                        project: &self.project,
+                        team,
+                        tenant: self.tenant.as_str(),
+                        agent: None,
+                        members: &members,
+                    },
+                    method,
+                    body,
+                )
+                .await?
+            }
+            _ => {
+                let context = work::Context::admin(self.tenant.as_str(), &self.project, team, now_ms()?);
+                work::dispatch(&owner.tasks.clone().with_headers(headers), &context, method, body).await?
+            }
+        };
+        self.administrators
+            .authorize(caller.principal(), scope, TeamOperation::ManageWork)
+            .await?;
+        Ok(response)
+    }
+
+    pub(super) async fn agent_job(
+        &self,
+        caller: &TrustedPeerOwner,
+        method: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let owner = self.coordination.as_ref().ok_or(Error::NotFound)?;
+        if body.len() > 64 * 1024 {
+            return Err(Error::InvalidInput);
+        }
+        let binding = self.enrolled_binding(caller).await?;
+        let stream = TeamStreamId::try_from(TeamScope {
+            tenant_id: TenantId {
+                value: self.tenant.as_str().into(),
+            }
+            .into(),
+            project_id: self.project.clone().into(),
+            team_id: TeamId {
+                value: Some(binding.team.clone()),
+            }
+            .into(),
+        })
+        .map_err(|_| Error::Denied)?;
+        let roster = replay_team(&owner.roster, &stream).await?;
+        let members = roster
+            .member_ids
+            .into_iter()
+            .map(|agent| agent.value)
+            .collect::<Vec<_>>();
+        let reply = job::dispatch(
+            &owner
+                .jobs
+                .clone()
+                .with_headers(audit(PrincipalKind::Agent, &binding.agent)?),
+            job::Context {
+                project: &self.project,
+                team: &binding.team,
+                tenant: self.tenant.as_str(),
+                agent: Some(&binding.agent),
+                members: &members,
+            },
+            method,
+            body,
+        )
+        .await?;
+        if self.enrolled_binding(caller).await? != binding {
+            return Err(Error::Denied);
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn agent_work(
+        &self,
+        caller: &TrustedPeerOwner,
+        method: &str,
+        body: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let owner = self.coordination.as_ref().ok_or(Error::NotFound)?;
+        if body.len() > 64 * 1024 {
+            return Err(Error::InvalidInput);
+        }
+        let binding = self.enrolled_binding(caller).await?;
+        let grant = owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await?;
+        if grant.agent_revision != binding.revision {
+            return Err(Error::Denied);
+        }
+        let context = work::Context::agent(&grant, &self.project, now_ms()?)?;
+        let reply = work::dispatch(
+            &owner
+                .tasks
+                .clone()
+                .with_headers(audit(PrincipalKind::Agent, &binding.agent)?),
+            &context,
+            method,
+            body,
+        )
+        .await?;
+        if self.enrolled_binding(caller).await? != binding
+            || owner.roles.resolve(&binding.team, &binding.agent, now_ms()?).await? != grant
+        {
+            return Err(Error::Denied);
+        }
+        Ok(reply)
+    }
+}

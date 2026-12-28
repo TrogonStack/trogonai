@@ -3,67 +3,72 @@ use trogon_peer_nats::{
     PeerAccount, PeerIngress, PeerIngressError, PeerPrincipal, PeerRequester, PeerRequesterConfig, PeerRpcClientError,
 };
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, JoinChannelRequest, JoinChannelResponse,
-    LeaveChannelRequest, LeaveChannelResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
-    ReadChannelResponse,
+    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
+    CompleteWorkResponse, GetJobRequest, GetJobResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
+    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, PostToChannelRequest, PostToChannelResponse,
+    ReadChannelRequest, ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest,
+    SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
 };
 
-use crate::constants::{TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME};
+use crate::constants::{
+    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME,
+    TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+};
+
+fn publish_subjects(
+    account: &PeerAccount,
+    principal: &PeerPrincipal,
+    service: &str,
+    methods: &[&'static str],
+) -> Result<Vec<String>, PeerIngressError> {
+    let ingress = PeerIngress::new(account.clone());
+    methods
+        .iter()
+        .copied()
+        .map(|method| ingress.subject_bound(principal, service, method))
+        .collect()
+}
 
 /// Additional publish grants for an enrolled Agent. Peer-only connections keep their original grants.
 pub fn channel_publish_subjects(
     account: &PeerAccount,
     principal: &PeerPrincipal,
 ) -> Result<Vec<String>, PeerIngressError> {
-    let ingress = PeerIngress::new(account.clone());
-    TEAM_CHANNEL_AGENT_METHODS
-        .into_iter()
-        .map(|method| ingress.subject_bound(principal, TEAM_CHANNEL_SERVICE_NAME, method))
-        .collect()
+    publish_subjects(
+        account,
+        principal,
+        TEAM_CHANNEL_SERVICE_NAME,
+        &TEAM_CHANNEL_AGENT_METHODS,
+    )
 }
 
-/// Typed channel requests use the authenticated caller's dedicated reply partition.
+/// Opt-in Agent TeamWorkService publish grants. Separate from channel and Peer defaults.
+pub fn work_publish_subjects(
+    account: &PeerAccount,
+    principal: &PeerPrincipal,
+) -> Result<Vec<String>, PeerIngressError> {
+    publish_subjects(account, principal, TEAM_WORK_SERVICE_NAME, &TEAM_WORK_AGENT_METHODS)
+}
+
+/// Opt-in Agent TeamJobService publish grants. Separate from channel and Peer defaults.
+pub fn job_publish_subjects(account: &PeerAccount, principal: &PeerPrincipal) -> Result<Vec<String>, PeerIngressError> {
+    publish_subjects(account, principal, TEAM_JOB_SERVICE_NAME, &TEAM_JOB_AGENT_METHODS)
+}
+
 #[derive(Clone)]
-pub struct ChannelRpcClient {
+struct BoundRpcClient {
     requester: PeerRequester,
     encoding: ContentType,
+    service: &'static str,
 }
 
-impl ChannelRpcClient {
-    pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
+impl BoundRpcClient {
+    fn new(client: async_nats::Client, config: PeerRequesterConfig, service: &'static str) -> Self {
         Self {
             requester: PeerRequester::new(client, config),
             encoding: ContentType::Protobuf,
+            service,
         }
-    }
-
-    pub async fn join_channel(&self, request: &JoinChannelRequest) -> Result<JoinChannelResponse, PeerRpcClientError> {
-        self.call("JoinChannel", request).await
-    }
-
-    pub async fn leave_channel(
-        &self,
-        request: &LeaveChannelRequest,
-    ) -> Result<LeaveChannelResponse, PeerRpcClientError> {
-        self.call("LeaveChannel", request).await
-    }
-
-    pub async fn post_to_channel(
-        &self,
-        request: &PostToChannelRequest,
-    ) -> Result<PostToChannelResponse, PeerRpcClientError> {
-        self.call("PostToChannel", request).await
-    }
-
-    pub async fn advance_reader_cursor(
-        &self,
-        request: &AdvanceReaderCursorRequest,
-    ) -> Result<AdvanceReaderCursorResponse, PeerRpcClientError> {
-        self.call("AdvanceReaderCursor", request).await
-    }
-
-    pub async fn read_channel(&self, request: &ReadChannelRequest) -> Result<ReadChannelResponse, PeerRpcClientError> {
-        self.call("ReadChannel", request).await
     }
 
     async fn call<Request, Response>(&self, method: &str, request: &Request) -> Result<Response, PeerRpcClientError>
@@ -79,9 +84,120 @@ impl ChannelRpcClient {
         );
         let response = self
             .requester
-            .request_bound(TEAM_CHANNEL_SERVICE_NAME, method, headers, payload)
+            .request_bound(self.service, method, headers, payload)
             .await?;
         grpc_nats_micro::status_codec::decode_reply(response.headers.as_ref(), &response.payload, self.encoding)
             .map_err(PeerRpcClientError::from)
     }
 }
+
+/// Typed channel requests use the authenticated caller's dedicated reply partition.
+#[derive(Clone)]
+pub struct ChannelRpcClient {
+    inner: BoundRpcClient,
+}
+
+impl ChannelRpcClient {
+    pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
+        Self {
+            inner: BoundRpcClient::new(client, config, TEAM_CHANNEL_SERVICE_NAME),
+        }
+    }
+
+    pub async fn join_channel(&self, request: &JoinChannelRequest) -> Result<JoinChannelResponse, PeerRpcClientError> {
+        self.inner.call("JoinChannel", request).await
+    }
+
+    pub async fn leave_channel(
+        &self,
+        request: &LeaveChannelRequest,
+    ) -> Result<LeaveChannelResponse, PeerRpcClientError> {
+        self.inner.call("LeaveChannel", request).await
+    }
+
+    pub async fn post_to_channel(
+        &self,
+        request: &PostToChannelRequest,
+    ) -> Result<PostToChannelResponse, PeerRpcClientError> {
+        self.inner.call("PostToChannel", request).await
+    }
+
+    pub async fn advance_reader_cursor(
+        &self,
+        request: &AdvanceReaderCursorRequest,
+    ) -> Result<AdvanceReaderCursorResponse, PeerRpcClientError> {
+        self.inner.call("AdvanceReaderCursor", request).await
+    }
+
+    pub async fn read_channel(&self, request: &ReadChannelRequest) -> Result<ReadChannelResponse, PeerRpcClientError> {
+        self.inner.call("ReadChannel", request).await
+    }
+}
+
+/// Typed Agent TeamWorkService requests over authenticated Peer subjects.
+#[derive(Clone)]
+pub struct WorkRpcClient {
+    inner: BoundRpcClient,
+}
+
+impl WorkRpcClient {
+    pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
+        Self {
+            inner: BoundRpcClient::new(client, config, TEAM_WORK_SERVICE_NAME),
+        }
+    }
+
+    pub async fn get_work(&self, request: &GetWorkRequest) -> Result<GetWorkResponse, PeerRpcClientError> {
+        self.inner.call("GetWork", request).await
+    }
+
+    pub async fn claim_work(&self, request: &ClaimWorkRequest) -> Result<ClaimWorkResponse, PeerRpcClientError> {
+        self.inner.call("ClaimWork", request).await
+    }
+
+    pub async fn renew_work(&self, request: &RenewWorkRequest) -> Result<RenewWorkResponse, PeerRpcClientError> {
+        self.inner.call("RenewWork", request).await
+    }
+
+    pub async fn complete_work(
+        &self,
+        request: &CompleteWorkRequest,
+    ) -> Result<CompleteWorkResponse, PeerRpcClientError> {
+        self.inner.call("CompleteWork", request).await
+    }
+}
+
+/// Typed Agent TeamJobService requests over authenticated Peer subjects.
+#[derive(Clone)]
+pub struct JobRpcClient {
+    inner: BoundRpcClient,
+}
+
+impl JobRpcClient {
+    pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
+        Self {
+            inner: BoundRpcClient::new(client, config, TEAM_JOB_SERVICE_NAME),
+        }
+    }
+
+    pub async fn get_job(&self, request: &GetJobRequest) -> Result<GetJobResponse, PeerRpcClientError> {
+        self.inner.call("GetJob", request).await
+    }
+
+    pub async fn submit_review(
+        &self,
+        request: &SubmitReviewRequest,
+    ) -> Result<SubmitReviewResponse, PeerRpcClientError> {
+        self.inner.call("SubmitReview", request).await
+    }
+
+    pub async fn submit_step_result(
+        &self,
+        request: &SubmitStepResultRequest,
+    ) -> Result<SubmitStepResultResponse, PeerRpcClientError> {
+        self.inner.call("SubmitStepResult", request).await
+    }
+}
+
+#[cfg(test)]
+mod tests;

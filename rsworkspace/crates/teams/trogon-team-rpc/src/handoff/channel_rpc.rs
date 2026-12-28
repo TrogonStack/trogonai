@@ -9,7 +9,10 @@ use grpc_nats_micro::{
 };
 use trogon_peer::{CallerId, TenantId, TrustedPeerOwner};
 use trogon_peer_nats::{PeerAccount, PeerIngress, PeerReplySubject, PeerRpcServeError};
-use trogon_team_rpc::{TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME};
+use trogon_team_rpc::{
+    TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME,
+    TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::{
     google::rpc::{Code, Status},
@@ -17,6 +20,47 @@ use trogonai_proto::{
 };
 
 use super::Host;
+
+#[derive(Clone, Copy)]
+enum AgentService {
+    Channel,
+    Work,
+    Job,
+}
+
+impl AgentService {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Channel => TEAM_CHANNEL_SERVICE_NAME,
+            Self::Work => TEAM_WORK_SERVICE_NAME,
+            Self::Job => TEAM_JOB_SERVICE_NAME,
+        }
+    }
+
+    fn methods(self) -> &'static [&'static str] {
+        match self {
+            Self::Channel => &TEAM_CHANNEL_AGENT_METHODS,
+            Self::Work => &TEAM_WORK_AGENT_METHODS,
+            Self::Job => &TEAM_JOB_AGENT_METHODS,
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::Channel => "Hosted Agent team channel operations",
+            Self::Work => "Hosted Agent team work operations",
+            Self::Job => "Hosted Agent team job operations",
+        }
+    }
+
+    fn expected_encoding_message(self) -> &'static str {
+        match self {
+            Self::Channel => "expected a protobuf channel request",
+            Self::Work => "expected a protobuf work request",
+            Self::Job => "expected a protobuf job request",
+        }
+    }
+}
 
 impl Host {
     /// Register Agent TeamChannelService endpoints on authenticated Peer subjects.
@@ -27,17 +71,48 @@ impl Host {
         self: &Arc<Self>,
         client: &async_nats::Client,
     ) -> anyhow::Result<async_nats::service::Service> {
+        self.register_agent_service(client, AgentService::Channel).await
+    }
+
+    /// Register Agent TeamWorkService endpoints on authenticated Peer subjects.
+    ///
+    /// Application dispatch is `agent_work`; this transport only admits the
+    /// subject-derived owner and forwards the raw protobuf body.
+    pub(crate) async fn register_work(
+        self: &Arc<Self>,
+        client: &async_nats::Client,
+    ) -> anyhow::Result<async_nats::service::Service> {
+        self.register_agent_service(client, AgentService::Work).await
+    }
+
+    /// Register Agent TeamJobService endpoints on authenticated Peer subjects.
+    ///
+    /// Application dispatch is `agent_job`; this transport only admits the
+    /// subject-derived owner and forwards the raw protobuf body.
+    pub(crate) async fn register_jobs(
+        self: &Arc<Self>,
+        client: &async_nats::Client,
+    ) -> anyhow::Result<async_nats::service::Service> {
+        self.register_agent_service(client, AgentService::Job).await
+    }
+
+    async fn register_agent_service(
+        self: &Arc<Self>,
+        client: &async_nats::Client,
+        service: AgentService,
+    ) -> anyhow::Result<async_nats::service::Service> {
         let account = PeerAccount::TenantAccount {
             tenant: self.tenant.clone(),
         };
-        Ok(serve_channel_rpc(client, account, self.clone()).await?)
+        Ok(serve_agent_rpc(client, account, self.clone(), service).await?)
     }
 }
 
-async fn serve_channel_rpc(
+async fn serve_agent_rpc(
     client: &async_nats::Client,
     account: PeerAccount,
     host: Arc<Host>,
+    service: AgentService,
 ) -> Result<async_nats::service::Service, PeerRpcServeError> {
     let prefix = match &account {
         PeerAccount::TenantAccount { .. } => "peer.v1".to_owned(),
@@ -45,20 +120,19 @@ async fn serve_channel_rpc(
     };
     let prefix = SubjectPrefix::from_input(&SubjectPrefixInput::new(prefix.as_str()))?;
     let descriptor = ServiceDescriptor::new(
-        ServiceName::from_input(&ServiceNameInput::new(TEAM_CHANNEL_SERVICE_NAME))?,
+        ServiceName::from_input(&ServiceNameInput::new(service.name()))?,
         ServiceVersion::from_input(&ServiceVersionInput::new(env!("CARGO_PKG_VERSION")))?,
     )
-    .with_description("Hosted Agent team channel operations");
+    .with_description(service.description());
     let mut endpoints = Vec::new();
-    for method in TEAM_CHANNEL_AGENT_METHODS {
+    for &method in service.methods() {
         endpoints.push(NamedAdmittedEndpoint {
             method_name: MethodName::from_input(&MethodNameInput::new(method))?,
             metadata: DiscoveryMetadata::default(),
-            subject: ServerSubjectPattern::new(
-                &format!("{}.*.{TEAM_CHANNEL_SERVICE_NAME}.{method}", prefix.as_str(),),
-            )?,
-            admission: Box::new(ChannelAdmission {
+            subject: ServerSubjectPattern::new(&format!("{}.*.{}.{method}", prefix.as_str(), service.name(),))?,
+            admission: Box::new(AgentAdmission {
                 ingress: PeerIngress::new(account.clone()),
+                service,
                 method,
                 host: host.clone(),
             }),
@@ -76,18 +150,16 @@ async fn serve_channel_rpc(
     .await?)
 }
 
-struct ChannelAdmission {
+struct AgentAdmission {
     ingress: PeerIngress,
+    service: AgentService,
     method: &'static str,
     host: Arc<Host>,
 }
 
-impl EndpointAdmission for ChannelAdmission {
+impl EndpointAdmission for AgentAdmission {
     fn admit(&self, metadata: RequestMetadata<'_>) -> Option<Box<dyn EndpointHandler + '_>> {
-        let (principal, terminal) = self
-            .ingress
-            .parse_bound(metadata.subject, TEAM_CHANNEL_SERVICE_NAME)
-            .ok()?;
+        let (principal, terminal) = self.ingress.parse_bound(metadata.subject, self.service.name()).ok()?;
         if terminal != self.method {
             return None;
         }
@@ -99,6 +171,7 @@ impl EndpointAdmission for ChannelAdmission {
         Some(Box::new(AuthorizedHandler {
             host: self.host.as_ref(),
             owner,
+            service: self.service,
             method: self.method,
         }))
     }
@@ -107,6 +180,7 @@ impl EndpointAdmission for ChannelAdmission {
 struct AuthorizedHandler<'a> {
     host: &'a Host,
     owner: TrustedPeerOwner,
+    service: AgentService,
     method: &'static str,
 }
 
@@ -118,31 +192,38 @@ impl EndpointHandler for AuthorizedHandler<'_> {
     ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>, ServiceFault>> + Send + 'a>> {
         Box::pin(async move {
             // Identity comes only from the admitted subject. Never decode actor
-            // from the payload; the proto carries none and agent_channel owns body parsing.
+            // from the payload; the proto carries none and Host dispatch owns body parsing.
             if encoding != ContentType::Protobuf {
-                return Err(ServiceFault::invalid_argument("expected a protobuf channel request"));
+                return Err(ServiceFault::invalid_argument(self.service.expected_encoding_message()));
             }
-            self.host
-                .agent_channel(&self.owner, self.method, bytes)
-                .await
-                .map_err(channel_fault)
+            match self.service {
+                AgentService::Channel => self.host.agent_channel(&self.owner, self.method, bytes).await,
+                AgentService::Work => self.host.agent_work(&self.owner, self.method, bytes).await,
+                AgentService::Job => self.host.agent_job(&self.owner, self.method, bytes).await,
+            }
+            .map_err(|error| agent_fault(self.service, error))
         })
     }
 }
 
-fn channel_fault(error: Error) -> ServiceFault {
+fn agent_fault(service: AgentService, error: Error) -> ServiceFault {
+    let kind = match service {
+        AgentService::Channel => "channel",
+        AgentService::Work => "work",
+        AgentService::Job => "job",
+    };
     let (code, message) = match error {
-        Error::InvalidInput => (Code::INVALID_ARGUMENT, "invalid channel request"),
-        Error::Conflict => (Code::ABORTED, "channel revision or request conflict"),
-        Error::NotFound => (Code::NOT_FOUND, "channel not found"),
-        Error::Unavailable | Error::InvalidHistory => (Code::UNAVAILABLE, "channel unavailable"),
-        Error::HistoryLimit => (Code::RESOURCE_EXHAUSTED, "channel history limit reached"),
-        _ => (Code::PERMISSION_DENIED, "channel access denied"),
+        Error::InvalidInput => (Code::INVALID_ARGUMENT, format!("invalid {kind} request")),
+        Error::Conflict => (Code::ABORTED, format!("{kind} revision or request conflict")),
+        Error::NotFound => (Code::NOT_FOUND, format!("{kind} not found")),
+        Error::Unavailable | Error::InvalidHistory => (Code::UNAVAILABLE, format!("{kind} unavailable")),
+        Error::HistoryLimit => (Code::RESOURCE_EXHAUSTED, format!("{kind} history limit reached")),
+        _ => (Code::PERMISSION_DENIED, format!("{kind} access denied")),
     };
     ServiceFault::with_code(
         ServiceErrorCode::new(code.to_i32()).unwrap_or(ServiceErrorCode::INTERNAL),
         Status {
-            message: message.into(),
+            message,
             ..Default::default()
         },
     )

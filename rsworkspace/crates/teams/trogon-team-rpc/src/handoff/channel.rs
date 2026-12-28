@@ -86,17 +86,8 @@ impl Host {
             return Err(Error::Denied);
         }
         let _guard = self.channels.gate.lock().await;
-        let binding = self.binding(owner).await?;
+        let binding = self.enrolled_binding(owner).await?;
         if binding.team != request.stream.scope().team_id {
-            return Err(Error::Denied);
-        }
-        let history = self
-            .store
-            .history(binding.identity.peer_id())
-            .await
-            .map_err(|_| Error::Unavailable)?;
-        let facts = history.enrollment().ok_or(Error::Denied)?;
-        if facts.identity() != &binding.identity || facts.collaboration() != &binding.collaboration {
             return Err(Error::Denied);
         }
         let actor = Actor {
