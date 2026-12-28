@@ -234,3 +234,63 @@ it('links only to enabled Console modules', () => {
   expect(screen.getByRole('link', { name: 'Provider settings' })).toHaveAttribute('href', '/provider-settings');
   expect(screen.queryByRole('link', { name: 'Board' })).toBeNull();
 });
+
+it('edits direct routes through the signed admin view and sends only the selected member and scope', async () => {
+  const get = activityRoute.replace('GetActivity', 'GetDirectRoutes');
+  const set = activityRoute.replace('GetActivity', 'SetDirectRoutes');
+  const request = vi.fn<typeof fetch>(async (path) => {
+    const proto = (body: Uint8Array) =>
+      new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+    if (path === route) return reply({ members: ['agent:quinn', 'agent:remy'] });
+    if (path === channelRoute) return proto(new Uint8Array());
+    if (path === activityRoute) {
+      const schema = teamCollaboration.GetActivityResponseSchema;
+      return proto(toBinary(schema, create(schema, { canControl: true })));
+    }
+    if (path === get) {
+      const schema = teamCollaboration.GetDirectRoutesResponseSchema;
+      return proto(toBinary(schema, create(schema, { revision: 1n, mode: 'mesh' })));
+    }
+    if (path === set) {
+      const schema = teamCollaboration.SetDirectRoutesResponseSchema;
+      return proto(
+        toBinary(
+          schema,
+          create(schema, {
+            revision: 2n,
+            mode: 'supervisor',
+            supervisorAgentId: { value: 'agent:remy' },
+          }),
+        ),
+      );
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', request);
+  render(page('admin'));
+  submit();
+  fireEvent.click(await screen.findByRole('radio', { name: /Supervisor/ }));
+  fireEvent.change(screen.getByLabelText('Supervisor Agent'), { target: { value: 'agent:remy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review change' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm apply' }));
+  expect(await screen.findByText('Revision 2')).toBeVisible();
+  for (const endpoint of [get, set]) {
+    const init = request.mock.calls.find(([path]) => path === endpoint)?.[1];
+    expect(new Headers(init?.headers).get('trogonai-session')).toBe('admin');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    if (endpoint === set) {
+      const command = fromBinary(teamCollaboration.SetDirectRoutesRequestSchema, init?.body as Uint8Array);
+      expect(command).toEqual(
+        create(teamCollaboration.SetDirectRoutesRequestSchema, {
+          projectId: { value: projectId },
+          teamId: { value: teamId },
+          expectedRevision: 1n,
+          requestId: command.requestId,
+          mode: 'supervisor',
+          supervisorAgentId: { value: 'agent:remy' },
+        }),
+      );
+      expect(command.requestId).toBeTruthy();
+    }
+  }
+});

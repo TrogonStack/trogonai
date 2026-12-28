@@ -39,6 +39,8 @@ pub(super) fn router(
     if peers.is_some() {
         routes = routes
             .route(constants::ACTIVITY, post(handle))
+            .route(constants::GET_ROUTES, post(handle))
+            .route(constants::SET_ROUTES, post(handle))
             .route(constants::HISTORY, post(handle))
             .route(constants::CONTROL, post(handle));
         if peers.as_ref().is_some_and(|host| host.work_enabled()) {
@@ -144,6 +146,11 @@ impl Gateway {
         }
         if let Some(method) = path.strip_prefix(constants::CHANNEL) {
             return peers.person_channel(&self.service, caller, method, body).await;
+        }
+        if matches!(path, constants::GET_ROUTES | constants::SET_ROUTES) {
+            return peers
+                .direct_routes(&self.service, caller, path == constants::SET_ROUTES, body)
+                .await;
         }
         if path == constants::HISTORY {
             let request = GetHandoffHistoryRequest::decode_from_slice(body).map_err(invalid)?;

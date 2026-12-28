@@ -109,7 +109,7 @@ impl Host {
         Ok(entries)
     }
 
-    async fn admin(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<(), Error> {
+    pub(super) async fn admin(&self, caller: &TeamCaller, scope: &TeamScope) -> Result<(), Error> {
         self.administrators
             .authorize(caller.principal(), scope, TeamOperation::ManageHandoffs)
             .await

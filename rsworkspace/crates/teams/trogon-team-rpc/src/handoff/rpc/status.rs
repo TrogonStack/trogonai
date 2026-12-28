@@ -9,6 +9,7 @@ impl PeerRpcOperation<peer::StatusRequest> for Host {
         owner: &TrustedPeerOwner,
         request: peer::StatusRequest,
     ) -> Result<Self::Response, ServiceFault> {
+        let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
         let Some(parent) = request
             .idempotency_key
