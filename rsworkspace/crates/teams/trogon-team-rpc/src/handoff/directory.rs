@@ -94,6 +94,27 @@ impl Directory {
         Ok(count)
     }
 
+    // A pending singleton owns one slot from its first durable reservation
+    // through acknowledgment or retirement. Retries spend attempts in that
+    // slot, even if the worker or its attachment has been replaced.
+    pub(super) fn active_handoffs(&self, team: &str, agent: &str) -> Result<u64, Error> {
+        let mut count = 0_u64;
+        for member in &self.0 {
+            if member.binding.team != team || member.binding.agent != agent {
+                continue;
+            }
+            let state = member.history.state();
+            for batch in state.batches.iter().filter(|batch| state.batch_pending(batch)) {
+                for id in &batch.message_ids {
+                    if state.turn_attempts(id) > 0 {
+                        count = count.checked_add(1).ok_or(Error::InvalidHistory)?;
+                    }
+                }
+            }
+        }
+        Ok(count)
+    }
+
     pub fn policy(&self, binding: &Binding) -> Result<ManagedPeerPolicy, Error> {
         let visible = self
             .0

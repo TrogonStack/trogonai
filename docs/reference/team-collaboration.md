@@ -293,6 +293,7 @@ deadline.
 | `completed_units`, `cumulative_limit` | Add completed and reserved units before comparing with the limit |
 | `outstanding_delegations`, `delegation_limit` | Private role requests from this Agent across its authorized Sessions |
 | `outstanding_direct_messages`, `direct_message_limit` | Unsettled direct sends from this Agent across authorized Sessions. Both fields are absent unless the host can observe and enforce [direct message limits](#direct-message-limits). |
+| `active_handoffs`, `active_handoff_limit` | Pending messages with a reserved automatic turn for this Agent. Both fields are absent unless the host can observe and enforce [active handoff limits](#active-handoff-limits). |
 | `policy_revision`, `expires_at_ms` | The observed Team policy revision and exclusive deadline, independent of the Agent grant |
 
 A zero ceiling blocks new admissions for that resource. Usage can exceed
@@ -304,7 +305,7 @@ request still goes through admission.
 ### Shared Work accounting
 
 With [shared limits](../how-to/serve-team-rosters.md#set-shared-work-limits-for-a-team)
-enabled, the host reads the version 1 or version 2 policy at
+enabled, the host reads a version 1, 2 or 3 policy at
 `<hex project>.<hex team>` in `TEAM_WORK_LIMITS`. Each segment is
 lowercase hexadecimal of the UTF-8 ID. The record must match the tenant,
 Project and Team. The exclusive `expires_at` deadline bounds new and
@@ -375,6 +376,40 @@ Private role sends use their own delegation allowance.
 On a single active host, direct sends share the admission lock with Work
 claims and private role selection through the sender append. A slow claim
 can delay a reply or retry.
+
+### Active handoff limits
+
+Version 3 adds `active_handoffs_per_agent` to the version 2 policy. On
+a host with `--team-handoff-limits`, every automatic reservation requires
+a live version 3 policy. The direct message flag is independent.
+A missing, expired, malformed or older policy blocks new reservations
+and retries. If the policy store is unavailable, the host fails the
+reservation without spending an attempt. Run a single active host.
+It holds the same admission lock used for claims and sends through
+the reservation append. Separate hosts do not share this lock.
+
+A recipient Agent uses one slot per pending message with at least one
+`PeerTurnReserved` receipt. This includes replies and private assignments.
+Preparing a batch alone consumes no slot. Each attempt still spends one
+of the message's three attempts. A retry for that exact message in the
+same Session can reuse its slot at a positive ceiling. At zero, even
+a retry cannot reserve a turn.
+
+The host counts all currently authorized Sessions in the Team, including
+offline Sessions and those hidden by the routing policy. Restart, worker
+loss, attachment replacement and a wait for human input preserve the
+slot. Acknowledgment or administrative retirement releases it. A reduced
+ceiling leaves existing work intact.
+
+A full Agent returns `RESOURCE_EXHAUSTED` before the Peer Decider spends
+an attempt. For that specific refusal, a running worker keeps its
+heartbeat and polls for the pending singleton without spending its
+local turn budget. A claimed worker checks the lease and fencing token
+again before retrying. Exhausted message attempts and unconfirmed
+reservations stop the worker.
+
+This limit measures distinct pending handoffs. It cannot count simultaneous provider calls
+from duplicate workers on one handoff or measure their cost.
 
 ### Private role selection
 

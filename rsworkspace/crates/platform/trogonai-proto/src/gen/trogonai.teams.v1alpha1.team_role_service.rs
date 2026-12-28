@@ -895,6 +895,26 @@ pub struct TeamWorkUsage {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub direct_message_limit: ::core::option::Option<u64>,
+    /// Present together only when active handoff limits are enforced and observable.
+    /// Pending messages with automatic reservations across the recipient Agent's
+    /// Sessions. Each message counts once regardless of the number of attempts.
+    ///
+    /// Field 13: `active_handoffs`
+    #[serde(
+        rename = "activeHandoffs",
+        alias = "active_handoffs",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub active_handoffs: ::core::option::Option<u64>,
+    /// Field 14: `active_handoff_limit`
+    #[serde(
+        rename = "activeHandoffLimit",
+        alias = "active_handoff_limit",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub active_handoff_limit: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for TeamWorkUsage {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -911,6 +931,8 @@ impl ::core::fmt::Debug for TeamWorkUsage {
             .field("delegation_limit", &self.delegation_limit)
             .field("outstanding_direct_messages", &self.outstanding_direct_messages)
             .field("direct_message_limit", &self.direct_message_limit)
+            .field("active_handoffs", &self.active_handoffs)
+            .field("active_handoff_limit", &self.active_handoff_limit)
             .finish()
     }
 }
@@ -1006,6 +1028,20 @@ impl TeamWorkUsage {
         self.direct_message_limit = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::active_handoffs`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_active_handoffs(mut self, value: u64) -> Self {
+        self.active_handoffs = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::active_handoff_limit`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_active_handoff_limit(mut self, value: u64) -> Self {
+        self.active_handoff_limit = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(TeamWorkUsage);
 impl ::buffa::MessageName for TeamWorkUsage {
@@ -1063,6 +1099,12 @@ impl ::buffa::Message for TeamWorkUsage {
         if let Some(v) = self.direct_message_limit {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(v) = self.active_handoffs {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.active_handoff_limit {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -1107,6 +1149,12 @@ impl ::buffa::Message for TeamWorkUsage {
         }
         if let Some(v) = self.direct_message_limit {
             ::buffa::types::put_uint64_field(12u32, v, buf);
+        }
+        if let Some(v) = self.active_handoffs {
+            ::buffa::types::put_uint64_field(13u32, v, buf);
+        }
+        if let Some(v) = self.active_handoff_limit {
+            ::buffa::types::put_uint64_field(14u32, v, buf);
         }
     }
     fn merge_field(
@@ -1228,6 +1276,24 @@ impl ::buffa::Message for TeamWorkUsage {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.active_handoffs = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            14u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.active_handoff_limit = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -1247,6 +1313,8 @@ impl ::buffa::Message for TeamWorkUsage {
         self.delegation_limit = ::core::option::Option::None;
         self.outstanding_direct_messages = ::core::option::Option::None;
         self.direct_message_limit = ::core::option::Option::None;
+        self.active_handoffs = ::core::option::Option::None;
+        self.active_handoff_limit = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TeamWorkUsage {

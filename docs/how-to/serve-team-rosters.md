@@ -918,11 +918,48 @@ in **Handoff activity**. Check **Direct messages from this Agent**.
 If the line is missing, verify the host flag and the current policy.
 A missing count does not mean the Agent has spare capacity.
 
-Set the direct limit to zero to freeze new direct requests. Keep using
+Set the direct limit to zero to freeze new direct requests. For version 2, keep using
 `publish_with_direct_limit` when changing the Work ceilings. The
 version 1 publisher cannot remove the direct limit. See
 [direct message accounting](../reference/team-collaboration.md#direct-message-limits)
 for reply and retry behavior.
+
+### Limit active automatic handoffs
+
+To keep one recipient Agent from taking on too many assignments across
+Sessions, upgrade the host and trusted publisher to support version 3.
+Keep the existing Work and direct message ceilings when you upgrade.
+
+1. Publish the new ceiling using the current revision. This example
+   allows two outstanding direct sends and one active incoming handoff
+   per Agent.
+
+   ```rust
+   let revision = limits
+       .publish_with_handoff_limit("checkout", ceilings, 2, 1, deadline_ms, revision)
+       .await?;
+   ```
+
+1. On the single active host, enable `--team-handoff-limits` alongside
+   `--team-work-limits`,
+   `--managed-work` and `--managed-peers`. Keep `--team-direct-limits`
+   if you also enforce the sender ceiling. Keep using the version 3
+   publisher for future updates.
+1. Send an assignment to each of two Sessions of the same Agent.
+   After one worker reserves a turn, inspect the recipient's grant in
+   **Handoff activity**. **Active handoffs for this Agent** shows
+   **1 of 1**. The second worker cannot reserve a turn yet.
+1. Let the first worker acknowledge its batch. The waiting worker
+   retries automatically while its authority remains valid. If a
+   one-shot `review-cycle` command stopped at the limit, rerun it
+   with the original request ID.
+
+Set the active handoff limit to zero to stop new automatic attempts,
+including retries. Acknowledgment and retirement remain available.
+If workers stop because the policy expired or the store went offline,
+restore a live version 3 policy and restart the affected workers. See
+[active handoff limits](../reference/team-collaboration.md#active-handoff-limits)
+for recovery behavior.
 
 ### List more than 128 eligible offers
 

@@ -14,4 +14,5 @@ pub(crate) const TEAM_WORK_LIMITS: &str = "TEAM_WORK_LIMITS";
 pub(crate) const INPUT_GRANT_VERSION: u64 = 1;
 pub(crate) const WORK_LIMIT_VERSION: u64 = 1;
 pub(crate) const WORK_LIMIT_VERSION_V2: u64 = 2;
+pub(crate) const WORK_LIMIT_VERSION_V3: u64 = 3;
 pub(crate) const PURPOSE_REVIEW_FOCUS: &str = "review_focus";

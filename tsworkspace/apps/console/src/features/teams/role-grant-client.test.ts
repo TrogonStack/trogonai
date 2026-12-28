@@ -37,7 +37,14 @@ const usageFields = {
   delegationLimit: 4n,
 };
 
-type UsageInit = Partial<typeof usageFields & { outstandingDirectMessages: bigint; directMessageLimit: bigint }>;
+type UsageInit = Partial<
+  typeof usageFields & {
+    outstandingDirectMessages: bigint;
+    directMessageLimit: bigint;
+    activeHandoffs: bigint;
+    activeHandoffLimit: bigint;
+  }
+>;
 
 function getResponse(
   fields: {
@@ -288,6 +295,7 @@ it.each([
   const read = await readUsage({ ...reservation, reservedClaimBudget: 0n, workUsage });
   expect(read.workUsage).toEqual(workUsage);
   expect(read.workUsage).not.toHaveProperty('directMessages');
+  expect(read.workUsage).not.toHaveProperty('activeHandoffs');
 });
 
 it.each([
@@ -297,6 +305,33 @@ it.each([
   const workUsage = { ...usageFields, outstandingDirectMessages: outstanding, directMessageLimit: limit };
   const read = await readUsage({ ...reservation, workUsage });
   expect(read.workUsage).toEqual({ ...usageFields, directMessages: { outstanding, limit } });
+  expect(read.workUsage).not.toHaveProperty('activeHandoffs');
+});
+
+it.each([
+  { active: 0n, limit: 0n },
+  { active: 9007199254740993n, limit: 0xffffffffffffffffn },
+])('preserves active handoff usage of $active with limit $limit', async ({ active, limit }) => {
+  const workUsage = { ...usageFields, activeHandoffs: active, activeHandoffLimit: limit };
+  const read = await readUsage({ ...reservation, workUsage });
+  expect(read.workUsage).toEqual({ ...usageFields, activeHandoffs: { active, limit } });
+  expect(read.workUsage).not.toHaveProperty('directMessages');
+});
+
+it('keeps both optional pairs when both are complete', async () => {
+  const workUsage = {
+    ...usageFields,
+    outstandingDirectMessages: 1n,
+    directMessageLimit: 4n,
+    activeHandoffs: 2n,
+    activeHandoffLimit: 3n,
+  };
+  const read = await readUsage({ ...reservation, workUsage });
+  expect(read.workUsage).toEqual({
+    ...usageFields,
+    directMessages: { outstanding: 1n, limit: 4n },
+    activeHandoffs: { active: 2n, limit: 3n },
+  });
 });
 
 it.each([{ outstandingDirectMessages: 1n }, { directMessageLimit: 4n }])(
@@ -305,6 +340,25 @@ it.each([{ outstandingDirectMessages: 1n }, { directMessageLimit: 4n }])(
     const read = await readUsage({ ...reservation, workUsage: { ...usageFields, ...partial } });
     expect(read.workUsage).toEqual(usageFields);
     expect(read.workUsage).not.toHaveProperty('directMessages');
+    expect(read.workUsage).not.toHaveProperty('activeHandoffs');
+  },
+);
+
+it.each([{ activeHandoffs: 1n }, { activeHandoffLimit: 4n }])(
+  'keeps shared Team usage, direct pair, and omits incomplete handoff usage %o',
+  async (partial) => {
+    const workUsage = {
+      ...usageFields,
+      outstandingDirectMessages: 1n,
+      directMessageLimit: 4n,
+      ...partial,
+    };
+    const read = await readUsage({ ...reservation, workUsage });
+    expect(read.workUsage).toEqual({
+      ...usageFields,
+      directMessages: { outstanding: 1n, limit: 4n },
+    });
+    expect(read.workUsage).not.toHaveProperty('activeHandoffs');
   },
 );
 

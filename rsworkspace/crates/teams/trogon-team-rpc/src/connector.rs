@@ -34,7 +34,7 @@ pub async fn run_attached(
     let busy = AtomicBool::new(false);
     let consume = async {
         let mut remaining = budget.get();
-        loop {
+        'poll: loop {
             ticks.tick().await;
             let Some(reply) = prepare(rpc, attachment, None).await? else {
                 continue;
@@ -44,7 +44,13 @@ pub async fn run_attached(
             };
             for message in &reply.messages {
                 busy.store(true, Ordering::Relaxed);
-                deliver(rpc, attachment, batch, message, &mut remaining, &mut prompt).await?;
+                if let Err(error) = deliver(rpc, attachment, batch, message, &mut remaining, &mut prompt).await {
+                    // Recheck the presentation and reply index without replaying earlier messages.
+                    if error.is::<HandoffCapacityError>() && reply.messages.len() == 1 {
+                        continue 'poll;
+                    }
+                    return Err(error);
+                }
                 busy.store(false, Ordering::Relaxed);
             }
             acknowledge(rpc, attachment, batch).await?;
@@ -154,6 +160,10 @@ fn reply_id(message: &peer::MessageMetadata) -> Result<Option<trogon_peer::Messa
     Ok(Some(trogon_peer::MessageId::new(id)?))
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("active handoff capacity reached")]
+struct HandoffCapacityError;
+
 /// Consume a durable attempt before an automatic ACP turn. A normal
 /// preparation response from an older host never authorizes execution.
 pub async fn reserve_managed_turn(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, id: &str) -> Result<()> {
@@ -170,6 +180,12 @@ pub async fn reserve_managed_turn(rpc: &PeerRpcClient, attachment: &peer::Attach
                     && fault.message() == "managed turn budget exhausted" =>
             {
                 anyhow!("managed turn budget exhausted")
+            }
+            PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
+                if fault.status().code == Code::RESOURCE_EXHAUSTED.to_i32()
+                    && fault.message() == "active handoff capacity reached" =>
+            {
+                anyhow!(HandoffCapacityError)
             }
             _ => anyhow!("managed turn reservation unconfirmed"),
         })?;
@@ -232,10 +248,11 @@ async fn deliver(
         ..batch.clone()
     };
     let frame = PeerContext::render(&single, std::slice::from_ref(message))?;
-    *remaining = remaining
+    let next_remaining = remaining
         .checked_sub(1)
         .ok_or_else(|| anyhow!("managed turn budget exhausted"))?;
     reserve_managed_turn(rpc, attachment, id).await?;
+    *remaining = next_remaining;
     let output = timeout(TURN_TIMEOUT, prompt(id, frame.as_str()))
         .await
         .map_err(|_| anyhow!("managed turn timed out"))?

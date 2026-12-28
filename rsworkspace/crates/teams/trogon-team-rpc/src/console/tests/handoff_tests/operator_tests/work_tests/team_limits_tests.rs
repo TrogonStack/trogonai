@@ -41,7 +41,7 @@ fn expires_at_ms(ttl_ms: i64) -> Result<u64> {
     Ok(u64::try_from(chrono::Utc::now().timestamp_millis() + ttl_ms)?)
 }
 
-async fn limited_work_host(setup: &Setup) -> Result<Arc<Host>> {
+pub(super) async fn limited_work_host(setup: &Setup) -> Result<Arc<Host>> {
     with_limits(setup, false).await
 }
 

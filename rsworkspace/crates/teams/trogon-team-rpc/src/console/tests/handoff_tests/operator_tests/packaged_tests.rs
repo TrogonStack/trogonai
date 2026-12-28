@@ -32,9 +32,9 @@ async fn packaged_agents_finish_one_operator_released_assignment() -> Result<()>
         delegations_per_agent: 1,
     };
     let revision = limits
-        .publish_with_direct_limit("checkout", ceilings, 1, deadline, 0)
+        .publish_with_handoff_limit("checkout", ceilings, 1, 1, deadline, 0)
         .await?;
-    let host = setup.direct_host().await?;
+    let host = setup.handoff_host().await?;
     let server = host.register(&service).await?;
     setup.js.query_account().await?;
     let operator = Operator::new().await?;
@@ -71,8 +71,8 @@ async fn packaged_agents_finish_one_operator_released_assignment() -> Result<()>
     };
     control("pause", 1).await?;
     // The operator can freeze new work without stranding a prepared reply.
-    limits
-        .publish_with_direct_limit("checkout", ceilings, 0, deadline, revision)
+    let frozen = limits
+        .publish_with_handoff_limit("checkout", ceilings, 0, 0, deadline, revision)
         .await?;
     assert_eq!(send().await?, id);
     let owner = host.clone();
@@ -98,6 +98,29 @@ async fn packaged_agents_finish_one_operator_released_assignment() -> Result<()>
     .await??;
     assert!(!reviewed.is_finished());
     control("resume", 2).await?;
+    // A busy heartbeat after preparation proves the worker survived the refusal.
+    timeout(Duration::from_secs(15), async {
+        loop {
+            let activity = setup.activity(&host).await?;
+            let entry = &activity.entries[0];
+            assert_eq!(entry.handoff_id.as_deref(), Some(id.as_str()));
+            assert_eq!(entry.reserved_turns, Some(0));
+            if entry.status.as_deref() == Some("prepared")
+                && activity.agents.iter().any(|member| {
+                    member.agent_id.as_deref() == Some("remy") && member.availability.as_deref() == Some("busy")
+                })
+            {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await??;
+    assert!(!reviewed.is_finished());
+    assert!(!worker.is_finished());
+    limits
+        .publish_with_handoff_limit("checkout", ceilings, 0, 1, deadline, frozen)
+        .await?;
     ensure!(worker.await??.is_empty(), "review emitted private output");
     let reply = reviewed.await??;
     let received = agent::responder(broker.service().await?, "checkout_lead", "session-quinn", reply).await?;

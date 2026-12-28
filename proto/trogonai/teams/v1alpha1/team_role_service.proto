@@ -74,6 +74,11 @@ message TeamWorkUsage {
   // Sessions, excluding canonical managed replies. A zero limit freezes sends.
   uint64 outstanding_direct_messages = 11;
   uint64 direct_message_limit = 12;
+  // Present together only when active handoff limits are enforced and observable.
+  // Pending messages with automatic reservations across the recipient Agent's
+  // Sessions. Each message counts once regardless of the number of attempts.
+  uint64 active_handoffs = 13;
+  uint64 active_handoff_limit = 14;
 }
 
 message ReduceRoleGrantRequest {
