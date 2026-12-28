@@ -164,10 +164,21 @@ The tenant stream `PENDING_ROLE_<hex-tenant>` retains sealed references,
 request terms and decisions. The host provisions the matching
 `PENDING_ROLE_SNAPSHOTS_<hex-tenant>` bucket and replays the event stream
 for authority. Each Project can retain 4,096 request keys, including
-accepted and expired keys. An expired key cannot be reused. The scheduler
-rotates through 16 keys per two-second tick. A request gets at most 150
-attempts, at least two seconds apart. Under load the deadline can pass
-before a worker is selected. A pending receipt never reserves capacity.
+accepted and expired keys. An expired key cannot be reused.
+
+Every two seconds the scheduler lists the retained keys and selects up
+to 16 histories for replay. It resumes after the last selected key and
+wraps around the sorted list. Once replay confirms acceptance or expiry,
+the host skips that key before counting the 16 histories. Restarting the
+host clears this in-memory record. The host rebuilds it from JetStream.
+Skipping a key never deletes its history or frees a slot.
+
+If one history cannot be read, the scheduler reports the failure, keeps
+the key eligible for retry and continues with the other selected keys.
+If the Project listing fails or exceeds the limit, the scheduler skips
+the entire queue for that tick. A request gets at most 150 attempts,
+at least two seconds apart. Under load the deadline can pass before a
+worker is selected. A pending receipt never reserves capacity.
 
 Signed Project administrators can read the requested role, budget and
 capabilities in `HandoffActivity.requested_work`. The host reads those terms
