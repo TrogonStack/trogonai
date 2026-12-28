@@ -1625,7 +1625,33 @@ To check assignment enforcement, replace `--test_arg=handoff_tests` with
 `--test_arg=assigned_session_tests`. The test uses synthetic Session
 records and a live JetStream inventory. Check for two acknowledged
 messages and refusal of the reviewer after assignment revocation.
-Verify external Session provisioning separately.
+
+To run the same handoff with two signed Ready launches, use the Model
+Access test target. Keep the local executable setting above to run
+inference, or unset it to use fixture replies.
+
+```sh
+export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+mise exec -- bazel test --config=ci --strategy=TestRunner=local \
+  --test_env=DOCKER_HOST --test_env=TROGONAI_TEAM_TEST_AGENT \
+  --test_env=RUST_MIN_STACK=67108864 --test_arg=ready_pair_ \
+  --test_arg=--test-threads=1 --test_arg=--nocapture \
+  --nocache_test_results --test_output=all \
+  //rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test
+```
+
+Check that both tests run. The first checks that one Session cannot
+use the other Session's approval. The packaged test uses
+`SessionRoutes::own_team_session` for both Agents and starts the host
+with `--require-session-assignments`. A signed Console administrator
+pauses the assignment. Retrying the send must return the same ID.
+After the administrator resumes delivery, check for one correlated
+reply and two acknowledgments. Withdrawing Remy's approval must deny
+both the existing attachment and a new enrollment while Quinn can
+still enroll.
+
+These tests use a local issuer, launch authority and ACP endpoints.
+Verify the production launch runtime and broker permissions separately.
 
 To exercise [signed retry approval](#recover-an-uncertain-turn), replace
 `--test_arg=handoff_tests` with `--test_arg=turn_retry_tests`. The test
