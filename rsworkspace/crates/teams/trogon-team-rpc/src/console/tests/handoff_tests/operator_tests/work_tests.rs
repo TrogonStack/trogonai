@@ -5,6 +5,7 @@ mod claimed_cancel_tests;
 mod claimed_fixture;
 mod claimed_peer_tests;
 mod claimed_recovery_tests;
+mod deferred_role_tests;
 mod discovery_pages_tests;
 mod hybrid_review_tests;
 mod hybrid_tests;

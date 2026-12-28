@@ -142,6 +142,24 @@ An exact retry rechecks access to that Peer. A changed selector conflicts
 with the original request ID. A new Work offer still requires a signed
 administrator command.
 
+For an opt-in role send, `SendRequest.queue_for_seconds` sets a maximum
+wait of 1 to 300 seconds when the first selection finds no worker.
+`SendResponse.queued_until_ms` is a pending receipt. Only
+`SendResponse.message` proves acceptance. The fields are mutually
+exclusive. A queued request retains the sender Peer, Agent revision
+and collaboration. The host checks the live attachment again before
+sending. The accepted Peer outbox is authoritative if the host stops
+between accepting a message and closing its queue entry.
+
+The tenant stream `PENDING_ROLE_<hex-tenant>` retains sealed references,
+request terms and decisions. The host provisions the matching
+`PENDING_ROLE_SNAPSHOTS_<hex-tenant>` bucket and replays the event stream
+for authority. Each Project can retain 4,096 request keys, including
+accepted and expired keys. An expired key cannot be reused. The scheduler
+rotates through 16 keys per two-second tick. A request gets at most 150
+attempts, at least two seconds apart. Under load the deadline can pass
+before a worker is selected. A pending receipt never reserves capacity.
+
 Signed Project administrators can read the requested role, budget and
 capabilities in `HandoffActivity.requested_work`. The host reads those terms
 from the sender’s outbox. Named sends and replies omit them. The projection

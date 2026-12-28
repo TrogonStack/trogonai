@@ -6,4 +6,7 @@ import "trogonai/peers/v1alpha1/message_metadata.proto";
 
 message SendResponse {
   MessageMetadata message = 1;
+  // Only while deferred. Mutually exclusive with message; never proof of
+  // message acceptance.
+  uint64 queued_until_ms = 2;
 }

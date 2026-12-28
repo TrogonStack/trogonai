@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-/// Upper bound for `run-role --wait-seconds` and `send --wait-for-worker-seconds`.
+/// Upper bound for `run-role --wait-seconds`, `send --wait-for-worker-seconds`,
+/// and `send --queue-for-seconds`.
 pub(super) const MAX_WAIT_SECONDS: u64 = 300;
 pub(super) const MAX_OPAQUE_BYTES: usize = 128;
 /// Upper bound for `send --require-capability` values on one private role target.
@@ -10,5 +11,7 @@ pub(super) const MAX_REQUIRED_CAPABILITIES: usize = 16;
 pub(super) const NO_ELIGIBLE_WORKER: &str = "no eligible worker";
 /// Delay between identical role-send retries while waiting for a worker.
 pub(super) const WORKER_BACKOFF: Duration = Duration::from_secs(1);
+/// Delay between identical role-send retries while a durable queue holds the offer.
+pub(super) const QUEUE_BACKOFF: Duration = Duration::from_secs(2);
 /// How often a waiting sender renews its attachment lease.
 pub(super) const SENDER_HEARTBEAT: Duration = Duration::from_secs(3);

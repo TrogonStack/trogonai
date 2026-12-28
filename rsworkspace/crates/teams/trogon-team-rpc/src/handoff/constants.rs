@@ -16,3 +16,5 @@ pub(super) const RESERVATION_SCAN_LIMIT: usize = 4_096;
 pub(super) const CHANNEL_PAGE_LIMIT: usize = 128;
 /// Keyset discovery scans this many sorted channel IDs before slicing a page.
 pub(super) const CHANNEL_SCAN_LIMIT: usize = 4_096;
+
+pub(super) const PENDING_SCAN_LIMIT: usize = 4_096;

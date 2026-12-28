@@ -6,6 +6,7 @@ workspace_crate(
         "membership": {"tags": ["requires-network"]},
         "control": {"tags": ["requires-network"]},
         "routes": {"tags": ["requires-network"]},
+        "pending_role": {"tags": ["requires-network"]},
         "channel_vault": {"tags": ["requires-network"]},
         "channel": {"tags": ["requires-network"]},
         "work": {"tags": ["requires-network"]},

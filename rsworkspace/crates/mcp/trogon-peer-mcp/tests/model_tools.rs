@@ -88,6 +88,7 @@ fn backend() -> Backend {
         }))
         .expect("generated roster fixture"),
         send_response: v1::SendResponse {
+            queued_until_ms: None,
             message: metadata().into(),
         },
         status_response: serde_json::from_value(json!({

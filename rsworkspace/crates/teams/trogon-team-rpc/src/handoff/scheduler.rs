@@ -25,7 +25,7 @@ impl Host {
 
     pub(crate) async fn reconcile(&self, round: usize) -> Result<(), Error> {
         let directory = self.directory(None).await?;
-        let mut result = Ok(());
+        let mut result = self.reconcile_roles(&directory, round).await;
         for member in &directory.0 {
             if let Err(error) = self.reconcile_sender(&directory, member, round).await {
                 result = Err(error);

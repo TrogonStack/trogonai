@@ -53,6 +53,17 @@ pub struct SendRequest {
         PrivateRoleTarget,
         ::buffa::Inline<PrivateRoleTarget>,
     >,
+    /// Managed private_role only. 1..300; queues encrypted content for a matching
+    /// worker. Never on direct or reply.
+    ///
+    /// Field 7: `queue_for_seconds`
+    #[serde(
+        rename = "queueForSeconds",
+        alias = "queue_for_seconds",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub queue_for_seconds: ::core::option::Option<u32>,
 }
 impl ::core::fmt::Debug for SendRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -63,6 +74,7 @@ impl ::core::fmt::Debug for SendRequest {
             .field("text", &self.text)
             .field("reply_to_message_id", &self.reply_to_message_id)
             .field("private_role", &self.private_role)
+            .field("queue_for_seconds", &self.queue_for_seconds)
             .finish()
     }
 }
@@ -114,6 +126,13 @@ impl SendRequest {
         self.reply_to_message_id = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::queue_for_seconds`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_queue_for_seconds(mut self, value: u32) -> Self {
+        self.queue_for_seconds = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(SendRequest);
 impl ::buffa::MessageName for SendRequest {
@@ -163,6 +182,9 @@ impl ::buffa::Message for SendRequest {
                 += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
                     + inner_size as u64;
         }
+        if let Some(v) = self.queue_for_seconds {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -199,6 +221,9 @@ impl ::buffa::Message for SendRequest {
                 buf,
             );
             self.private_role.write_to(__cache, buf);
+        }
+        if let Some(v) = self.queue_for_seconds {
+            ::buffa::types::put_uint32_field(7u32, v, buf);
         }
     }
     fn merge_field(
@@ -280,6 +305,15 @@ impl ::buffa::Message for SendRequest {
                     ctx,
                 )?;
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.queue_for_seconds = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -293,6 +327,7 @@ impl ::buffa::Message for SendRequest {
         self.text = ::core::option::Option::None;
         self.reply_to_message_id = ::core::option::Option::None;
         self.private_role = ::buffa::MessageField::none();
+        self.queue_for_seconds = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for SendRequest {

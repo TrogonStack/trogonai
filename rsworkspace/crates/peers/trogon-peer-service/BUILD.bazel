@@ -12,5 +12,6 @@ workspace_crate(
         "message_history_admission": {},
         "message_history_fence": {},
         "public_content_binding_contract": {},
+        "sealed_role_send": {},
     },
 )

@@ -10,6 +10,7 @@ mod control;
 mod error;
 mod hierarchy;
 mod managed;
+mod pending_role;
 mod policy;
 mod profile;
 mod publisher;
@@ -31,6 +32,9 @@ pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryP
 pub use error::TeamStoreError;
 pub use hierarchy::LiveTeamHierarchy;
 pub use managed::{ManagedSession, ManagedTeamAccess};
+pub use pending_role::{
+    PendingRoleError, PendingRoleKey, PendingRoleRequest, PendingRoleRequests, PendingRoleStatus, PendingRoleView,
+};
 pub use policy::{ProjectTeamPolicy, TeamHierarchy};
 pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 pub use role_authority::{

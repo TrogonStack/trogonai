@@ -10,6 +10,7 @@ fn direct_send(to: impl Into<String>, key: impl Into<String>) -> Operation {
         require_capability: Vec::new(),
         key: key.into(),
         wait_for_worker_seconds: None,
+        queue_for_seconds: None,
     }
 }
 
@@ -21,6 +22,7 @@ fn role_send(role: impl Into<String>, budget: u64, capabilities: &[&str], key: i
         require_capability: capabilities.iter().map(|value| (*value).to_owned()).collect(),
         key: key.into(),
         wait_for_worker_seconds: None,
+        queue_for_seconds: None,
     }
 }
 
@@ -37,6 +39,7 @@ fn private_input_is_bounded_and_retries_preserve_bytes() -> Result<()> {
     assert!(!request.attachment_ref.is_set());
     assert!(!request.private_role.is_set());
     assert!(request.reply_to_message_id.is_none());
+    assert!(request.queue_for_seconds.is_none());
     Ok(())
 }
 
@@ -51,6 +54,7 @@ fn private_role_send_omits_recipient_and_sorts_capabilities() -> Result<()> {
     assert!(request.reply_to_message_id.is_none());
     assert_eq!(request.idempotency_key.as_deref(), Some("role-1"));
     assert_eq!(request.text.as_deref(), Some("review\n"));
+    assert!(request.queue_for_seconds.is_none());
     let target = request
         .private_role
         .as_option()
@@ -75,6 +79,7 @@ fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
                 require_capability: Vec::new(),
                 key: "checkout-1".into(),
                 wait_for_worker_seconds: None,
+                queue_for_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -89,6 +94,7 @@ fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
                 require_capability: vec!["code".into()],
                 key: "checkout-1".into(),
                 wait_for_worker_seconds: None,
+                queue_for_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -103,6 +109,7 @@ fn private_role_send_rejects_malformed_mixes_and_reserved_keys() -> Result<()> {
                 require_capability: Vec::new(),
                 key: "checkout-1".into(),
                 wait_for_worker_seconds: None,
+                queue_for_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -143,6 +150,7 @@ fn private_role_capabilities_must_be_opaque_unique_and_bounded() -> Result<()> {
                 require_capability: too_many,
                 key: "role-1".into(),
                 wait_for_worker_seconds: None,
+                queue_for_seconds: None,
             },
             "review\n".as_bytes(),
         )
@@ -259,6 +267,71 @@ fn send_requires_exclusive_direct_or_role_address() {
         ])
         .is_err()
     );
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--queue-for-seconds",
+            "30",
+        ])
+        .is_ok()
+    );
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--queue-for-seconds",
+            "0",
+        ])
+        .is_err()
+    );
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--queue-for-seconds",
+            "301",
+        ])
+        .is_err()
+    );
+    assert!(
+        parse(&[
+            "--to",
+            &"a".repeat(64),
+            "--key",
+            "checkout-1",
+            "--queue-for-seconds",
+            "30",
+        ])
+        .is_err()
+    );
+    assert!(
+        parse(&[
+            "--role",
+            "reviewer",
+            "--budget",
+            "3",
+            "--key",
+            "role-1",
+            "--wait-for-worker-seconds",
+            "15",
+            "--queue-for-seconds",
+            "30",
+        ])
+        .is_err()
+    );
 }
 
 #[test]
@@ -283,6 +356,7 @@ fn wait_for_worker_keeps_the_same_role_request_bytes() -> Result<()> {
         require_capability: vec!["verify".into()],
         key: "role-wait-1".into(),
         wait_for_worker_seconds: Some(15),
+        queue_for_seconds: None,
     };
     let with_wait = read_assignment(&waiting, "review\n".as_bytes())?.ok_or_else(|| anyhow!("assignment"))?;
     let without = read_assignment(
@@ -292,9 +366,76 @@ fn wait_for_worker_keeps_the_same_role_request_bytes() -> Result<()> {
     .ok_or_else(|| anyhow!("assignment"))?;
     assert_eq!(with_wait, without);
     assert!(with_wait.recipient_peer_id.is_none());
+    assert!(with_wait.queue_for_seconds.is_none());
     assert_eq!(with_wait.idempotency_key.as_deref(), Some("role-wait-1"));
     assert_eq!(with_wait.text.as_deref(), Some("review\n"));
     Ok(())
+}
+
+#[test]
+fn queue_for_seconds_sets_identical_request_terms() -> Result<()> {
+    let queued = Operation::Send {
+        to: None,
+        role: Some("reviewer".into()),
+        budget: NonZeroU64::new(3),
+        require_capability: vec!["verify".into()],
+        key: "role-queue-1".into(),
+        wait_for_worker_seconds: None,
+        queue_for_seconds: Some(30),
+    };
+    let with_queue = read_assignment(&queued, "review\n".as_bytes())?.ok_or_else(|| anyhow!("assignment"))?;
+    let without = read_assignment(
+        &role_send("reviewer", 3, &["verify"], "role-queue-1"),
+        "review\n".as_bytes(),
+    )?
+    .ok_or_else(|| anyhow!("assignment"))?;
+    assert_eq!(with_queue.queue_for_seconds, Some(30));
+    assert!(without.queue_for_seconds.is_none());
+    assert_eq!(with_queue.idempotency_key, without.idempotency_key);
+    assert_eq!(with_queue.text, without.text);
+    assert_eq!(with_queue.private_role, without.private_role);
+    assert!(with_queue.recipient_peer_id.is_none());
+    assert!(with_queue.reply_to_message_id.is_none());
+    assert!(!with_queue.attachment_ref.is_set());
+    Ok(())
+}
+
+#[test]
+fn queued_receipt_requires_positive_deadline_without_message() {
+    let accepted = SendResponse {
+        message: peer::MessageMetadata {
+            message_id: Some("m".repeat(64)),
+            ..Default::default()
+        }
+        .into(),
+        queued_until_ms: None,
+    };
+    assert_eq!(queued_receipt(&accepted).ok(), Some(false));
+
+    let queued = SendResponse {
+        queued_until_ms: Some(1_700_000_000_000),
+        ..Default::default()
+    };
+    assert_eq!(queued_receipt(&queued).ok(), Some(true));
+
+    let both = SendResponse {
+        message: peer::MessageMetadata {
+            message_id: Some("m".repeat(64)),
+            ..Default::default()
+        }
+        .into(),
+        queued_until_ms: Some(1_700_000_000_000),
+    };
+    assert!(queued_receipt(&both).is_err());
+
+    let neither = SendResponse::default();
+    assert!(queued_receipt(&neither).is_err());
+
+    let zero = SendResponse {
+        queued_until_ms: Some(0),
+        ..Default::default()
+    };
+    assert!(queued_receipt(&zero).is_err());
 }
 
 #[test]

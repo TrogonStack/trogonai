@@ -728,12 +728,31 @@ alive and retries the same request once per second only when the host
 reports no eligible worker. Upgrade the host first. Older hosts report
 a denial, which stops the wait.
 
-The sender must stay running until a worker qualifies. There is no
-queued assignment before acceptance. If the wait expires, the connection
-drops or the sender stops without an ID, use the same request ID, role,
-capabilities, budget and input when retrying. A write can succeed before
-the reply arrives. The host reuses the original recipient for an accepted
-request, even after a restart.
+### Keep a request across host replacement
+
+Use `--queue-for-seconds 60` instead of `--wait-for-worker-seconds` to
+keep an unassigned request in JetStream. Choose 1 to 300 seconds.
+Upgrade the Team host first and enable Work on it. Use a dedicated
+sender Session and keep it attached while waiting.
+
+If no worker qualifies, the host seals the body in the Peer vault and
+records the role, budget, capabilities and deadline in a separate history.
+The sender renews its lease and checks the same request every two seconds.
+A queued receipt has no message ID. It does not reserve a worker, create
+a Work offer or grant permission to run a turn.
+
+After a disconnect, use the same Session, request ID, input bytes,
+queue duration and role terms. The original deadline still applies.
+A detached Session cannot dispatch. Reconnecting that Session before
+expiry lets the host try again after checking membership, route, grants
+and available capacity. A different Session cannot resume the request.
+
+If a write succeeded before the connection dropped, an exact retry
+recovers the original recipient and message ID. If the queue deadline
+passed without acceptance, use a new request ID for a new attempt.
+Avoid starting a second assignment while the first outcome is uncertain.
+
+### Approve the accepted assignment
 
 The command prints the accepted message ID. As a Project administrator,
 open **Work offers** and select that ID under **Pending private request**.
