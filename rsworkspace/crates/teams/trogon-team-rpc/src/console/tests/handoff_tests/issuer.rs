@@ -1,4 +1,8 @@
-use super::super::signed_viewer;
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
+use rand_core::OsRng;
+use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
+use std::time::UNIX_EPOCH;
 
 use a2a_auth_callout::credentials::oidc::OidcRoots;
 use anyhow::Result;
@@ -26,7 +30,7 @@ pub(super) struct Issuer {
 impl Issuer {
     /// Serves discovery and JWKS on a dynamic loopback port, then signs one
     /// ephemeral viewer bearer that verifies under the fixture CA.
-    pub(super) async fn start() -> Result<Self> {
+    pub(super) async fn start(project: &str) -> Result<Self> {
         trogon_std::tls::install_default_crypto_provider();
 
         let mut ca = CertificateParams::default();
@@ -71,7 +75,7 @@ impl Issuer {
                 .credential()
                 .claims()
                 .subject_principal()?;
-            let membership_key = membership_key_for("shop", actor.principal_id().as_str());
+            let membership_key = membership_key_for(project, actor.principal_id().as_str());
             Ok::<_, anyhow::Error>((headers, membership_key))
         }
         .await;
@@ -98,4 +102,38 @@ impl Drop for Issuer {
     fn drop(&mut self) {
         self.server.abort();
     }
+}
+
+fn signed_viewer(issuer: &str, audience: &str) -> Result<(serde_json::Value, HeaderMap)> {
+    let (jwks, [headers]) = signed_subjects(issuer, audience, ["viewer"])?;
+    Ok((jwks, headers))
+}
+
+/// Signs distinct OIDC subjects with one fixture RSA key so they share a JWKS.
+pub(crate) fn signed_subjects<const N: usize>(
+    issuer: &str,
+    audience: &str,
+    subjects: [&str; N],
+) -> Result<(serde_json::Value, [HeaderMap; N])> {
+    anyhow::ensure!(!subjects.is_empty(), "at least one subject");
+    let key = RsaPrivateKey::new(&mut OsRng, 2048)?;
+    let jwks = json!({"keys": [{
+        "kty":"RSA","alg":"RS256","kid":"fixture","use":"sig",
+        "n":URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
+        "e":URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+    }]});
+    let mut metadata = Header::new(Algorithm::RS256);
+    metadata.kid = Some("fixture".into());
+    let now = UNIX_EPOCH.elapsed()?.as_secs();
+    let encoding = EncodingKey::from_rsa_der(key.to_pkcs1_der()?.as_bytes());
+    let mut headers = std::array::from_fn(|_| HeaderMap::new());
+    for (subject, map) in subjects.into_iter().zip(&mut headers) {
+        anyhow::ensure!(!subject.trim().is_empty(), "blank subject");
+        let claims = json!({"iss":issuer, "aud":audience, "sub":subject, "iat":now, "exp":now+600});
+        let token = encode(&metadata, &claims, &encoding)?;
+        let mut bearer = format!("Bearer {token}").parse::<axum::http::HeaderValue>()?;
+        bearer.set_sensitive(true);
+        map.insert(axum::http::header::AUTHORIZATION, bearer);
+    }
+    Ok((jwks, headers))
 }

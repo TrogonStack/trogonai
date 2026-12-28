@@ -36,7 +36,7 @@ fn team() -> TeamId {
 }
 
 fn capacity() -> NonZeroU32 {
-    NonZeroU32::new(1_048_576).unwrap_or(NonZeroU32::MIN)
+    NonZeroU32::new(16_777_216).unwrap_or(NonZeroU32::MIN)
 }
 
 fn project_from(plan: &ManagedReadyPlanIdentity) -> ProjectId {

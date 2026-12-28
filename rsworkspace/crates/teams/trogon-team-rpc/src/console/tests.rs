@@ -1,6 +1,6 @@
 mod handoff_tests;
 
-use std::{num::NonZeroU32, sync::Arc, time::UNIX_EPOCH};
+use std::{num::NonZeroU32, sync::Arc};
 
 use a2a_auth_callout::credentials::oidc::{JwksOidcVerifier, OidcIssuerUrl};
 use anyhow::Result;
@@ -9,12 +9,7 @@ use axum::{
     body::{Body, to_bytes},
     http::{HeaderMap, Request, StatusCode, header},
 };
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use buffa::{Message, MessageField};
-use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
-use rand_core::OsRng;
-use rsa::{RsaPrivateKey, pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts};
-use serde_json::json;
 use tower::ServiceExt;
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
@@ -35,7 +30,7 @@ fn viewers<const N: usize>(origin: &str, subjects: [&str; N]) -> Result<(Trusted
     let issuer = "https://issuer.example";
     let audience = "console";
     let auth = DashboardAuthentication::trusted_proxy("teams", "edge", issuer, audience, origin)?;
-    let (jwks, headers) = signed_subjects(issuer, audience, subjects)?;
+    let (jwks, headers) = handoff_tests::issuer::signed_subjects(issuer, audience, subjects)?;
     let verifier = JwksOidcVerifier::with_static_jwks(
         OidcIssuerUrl::parse(issuer)?,
         vec![audience.into()],
@@ -43,40 +38,6 @@ fn viewers<const N: usize>(origin: &str, subjects: [&str; N]) -> Result<(Trusted
     );
     let proxy = TrustedProxy::with_verifier(&auth, "demo", Arc::new(verifier))?;
     Ok((proxy, headers))
-}
-
-fn signed_viewer(issuer: &str, audience: &str) -> Result<(serde_json::Value, HeaderMap)> {
-    let (jwks, [headers]) = signed_subjects(issuer, audience, ["viewer"])?;
-    Ok((jwks, headers))
-}
-
-/// Signs distinct OIDC subjects with one fixture RSA key so they share a JWKS.
-fn signed_subjects<const N: usize>(
-    issuer: &str,
-    audience: &str,
-    subjects: [&str; N],
-) -> Result<(serde_json::Value, [HeaderMap; N])> {
-    anyhow::ensure!(!subjects.is_empty(), "at least one subject");
-    let key = RsaPrivateKey::new(&mut OsRng, 2048)?;
-    let jwks = json!({"keys": [{
-        "kty":"RSA","alg":"RS256","kid":"fixture","use":"sig",
-        "n":URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-        "e":URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
-    }]});
-    let mut metadata = Header::new(Algorithm::RS256);
-    metadata.kid = Some("fixture".into());
-    let now = UNIX_EPOCH.elapsed()?.as_secs();
-    let encoding = EncodingKey::from_rsa_der(key.to_pkcs1_der()?.as_bytes());
-    let mut headers = std::array::from_fn(|_| HeaderMap::new());
-    for (subject, map) in subjects.into_iter().zip(&mut headers) {
-        anyhow::ensure!(!subject.trim().is_empty(), "blank subject");
-        let claims = json!({"iss":issuer, "aud":audience, "sub":subject, "iat":now, "exp":now+600});
-        let token = encode(&metadata, &claims, &encoding)?;
-        let mut bearer = format!("Bearer {token}").parse::<axum::http::HeaderValue>()?;
-        bearer.set_sensitive(true);
-        map.insert(header::AUTHORIZATION, bearer);
-    }
-    Ok((jwks, headers))
 }
 
 #[tokio::test]

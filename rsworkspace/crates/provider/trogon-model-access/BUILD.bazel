@@ -2,14 +2,23 @@ load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    env = {
+        "TROGONAI_TEAM_TEST_HOST": "$(rootpath //rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin)",
+        "TROGONAI_TEAM_TEST_PEER": "$(rootpath //rsworkspace/crates/teams/trogon-team-rpc:team-peer)",
+    },
     compile_data = [
         "src/provider_connection/commands/configuration-descriptor.json",
         "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:tests/support/artifacts.rs",
+        "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/agent/model.rs",
+        "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/issuer.rs",
     ],
     rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
     # Bazel supplies the measured component that Cargo builds separately.
     unit_test_args = ["--include-ignored"],
+    unit_test_tags = ["requires-network"],
     unit_test_data = [
+        "//rsworkspace/crates/teams/trogon-team-rpc:team-peer",
+        "//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin",
         "//rsworkspace:wit",
         "//rsworkspace/crates/harness:model_access_guest",
     ],
