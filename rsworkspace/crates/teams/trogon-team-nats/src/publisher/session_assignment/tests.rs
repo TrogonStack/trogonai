@@ -175,6 +175,13 @@ async fn create_writes_immutable_assignment_and_confirms_exact_retry() -> TestRe
         .assignments
         .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
         .await?;
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_at(&plan(), &broker()?, &launch()?, &fixture.assignments, revision)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
     assert!(revision > 0);
     let entry = fixture.assignment_bucket.entry(key()).await?.ok_or("missing")?;
     assert_eq!(entry.revision, revision);
@@ -222,9 +229,31 @@ async fn create_exclusive_conflicts_on_existing_byte_identical_assignment() -> T
         fixture
             .assignments
             .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
-            .await?,
-        revision
+            .await,
+        Err(TeamServiceError::Denied)
     );
+    let entry = fixture.assignment_bucket.entry(key()).await?.ok_or("missing")?;
+    assert_eq!(entry.revision, revision);
+    assert_eq!(serde_json::from_slice::<Value>(&entry.value)?["version"], 2);
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned(&plan(), &broker()?, &launch()?, &fixture.assignments)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let receipt = fixture
+        .sessions
+        .publish_assigned_at(&plan(), &broker()?, &launch()?, &fixture.assignments, revision)
+        .await?;
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_at(&plan(), &broker()?, &launch()?, &fixture.assignments, revision)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    fixture.sessions.check_assigned(&fixture.assignments, &receipt).await?;
     Ok(())
 }
 

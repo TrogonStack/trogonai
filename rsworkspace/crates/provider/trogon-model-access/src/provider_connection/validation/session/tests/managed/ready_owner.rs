@@ -83,6 +83,15 @@ impl ManagedSession {
                 let after = sessions.entry(&session_key).await.unwrap().expect("v1 binding");
                 assert_eq!(after.revision, prior);
                 assert_eq!(after.value, before.value);
+                publisher.revoke(plan, &runtime, prior).await.unwrap();
+                let mut fresh = runtime.clone();
+                fresh.caller_id = "fresh-caller".into();
+                assert!(matches!(
+                    routes
+                        .own_team_session(self.history.runtime.clone(), &policy, js, fresh, expiry)
+                        .await,
+                    Err(TeamBindingError::Assignment)
+                ));
                 return;
             }
             ReadyOwner::ExclusiveStop | ReadyOwner::Approval => {}
@@ -118,6 +127,12 @@ impl ManagedSession {
             .as_millis();
         assert!(u128::from(record["expires_at_ms"].as_u64().unwrap()) <= latest);
         assert!(matches!(own().await, Err(TeamBindingError::Assignment)));
+        assert!(matches!(
+            routes
+                .bind_team_session(self.history.runtime.clone(), &policy, js)
+                .await,
+            Err(TeamBindingError::Assignment)
+        ));
         assert_eq!(access.resolve(&runtime.caller_id).await.unwrap(), resolved);
 
         match case {

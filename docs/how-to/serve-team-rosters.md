@@ -241,10 +241,17 @@ and an absolute expiry in Unix milliseconds. Only this owner needs write
 access to both buckets. Keep that access away from Peer workers, the Team
 host and the Console.
 
+Upgrade the Team host before using this API. It writes version 2 assignment
+records so a separate publisher cannot confirm the same assignment or bind
+a second owner. The separate publication path still uses version 1 assignment
+records. Both paths issue version 2 Session bindings.
+
 Start the worker only after the call returns a `TeamBinding`. The owner
 caps expiry at the earliest authorization deadline. A competing start
 cannot adopt an existing assignment. A failed binding retires the new
-assignment without replacing the caller's existing binding. Keep the
+assignment without replacing the caller's existing binding. Once the owner
+has written an assignment, even a failed start consumes the attempt.
+Use a new attempt and caller for the next launch. Keep the
 handle alive and await `stop()` on shutdown to confirm removal of both
 records. A crash can leave access active until expiry.
 

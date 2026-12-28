@@ -44,6 +44,11 @@ pub struct TeamSessionPublisher {
     store: Authority,
 }
 
+enum BindingMode {
+    ConfirmExact,
+    Exclusive,
+}
+
 impl TeamSessionPublisher {
     /// Opens the native `TEAM_SESSIONS` bucket and refuses an unsafe KV profile.
     pub async fn open(js: &jetstream::Context) -> Result<Self, TeamServiceError> {
@@ -62,23 +67,29 @@ impl TeamSessionPublisher {
     ) -> Result<u64, TeamServiceError> {
         runtime.validate()?;
         let desired = SessionOwnerRecord::from_verified(plan, runtime)?;
-        self.create_or_confirm(&desired).await
+        self.insert(&desired, BindingMode::ConfirmExact).await
     }
 
-    async fn create_or_confirm(&self, desired: &SessionOwnerRecord) -> Result<u64, TeamServiceError> {
+    async fn insert(&self, desired: &SessionOwnerRecord, mode: BindingMode) -> Result<u64, TeamServiceError> {
         let key = binding_key(&desired.tenant_id, &desired.caller_id);
         let payload = desired.encode()?;
         if payload.len() > VALUE_LIMIT {
             return Err(TeamServiceError::InvalidInput);
         }
         if let Some(current) = self.store.read(&key).await? {
-            return confirm(current, desired);
+            return match mode {
+                BindingMode::ConfirmExact => confirm(current, desired),
+                BindingMode::Exclusive => Err(TeamServiceError::Conflict),
+            };
         }
         // Revision zero excludes deleted keys too. KV create would silently
         // resurrect a revoked caller and expose its retained Peer history.
         match JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), 0).await {
             Ok(revision) => Ok(revision),
             Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => {
+                if matches!(mode, BindingMode::Exclusive) {
+                    return Err(TeamServiceError::Conflict);
+                }
                 let current = self.store.read(&key).await?.ok_or(TeamServiceError::Denied)?;
                 confirm(current, desired)
             }
@@ -100,7 +111,7 @@ impl TeamSessionPublisher {
         self.publish_current(plan, broker, launch, assignments, None).await
     }
 
-    /// Bind only the revision issued by this runtime. A replacement must
+    /// Create a binding once for the exclusive revision issued by this runtime. A replacement must
     /// never redirect a launch to a different caller, even on the same plan.
     pub async fn publish_assigned_at(
         &self,
@@ -123,11 +134,19 @@ impl TeamSessionPublisher {
         expected_revision: Option<u64>,
     ) -> Result<AssignedSessionBinding, TeamServiceError> {
         let (assignment_revision, assignment) = assignments.resolve(plan, broker, launch).await?;
+        if assignment.is_exclusive() != expected_revision.is_some() {
+            return Err(TeamServiceError::Denied);
+        }
         if expected_revision.is_some_and(|revision| revision != assignment_revision) {
             return Err(TeamServiceError::Conflict);
         }
         let desired = SessionOwnerRecord::from_assignment(plan, &assignment, assignment_revision)?;
-        let binding_revision = self.create_or_confirm(&desired).await?;
+        let mode = if assignment.is_exclusive() {
+            BindingMode::Exclusive
+        } else {
+            BindingMode::ConfirmExact
+        };
+        let binding_revision = self.insert(&desired, mode).await?;
         let receipt = AssignedSessionBinding {
             binding_revision,
             expected: desired,

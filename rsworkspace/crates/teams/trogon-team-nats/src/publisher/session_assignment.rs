@@ -46,21 +46,8 @@ impl TeamSessionAssignmentPublisher {
         runtime: &TrustedTeamSessionRuntime,
         expires_at_ms: u64,
     ) -> Result<u64, TeamServiceError> {
-        let PreparedAssignment { key, payload, desired } =
-            prepare_assignment(plan, broker, launch, runtime, expires_at_ms)?;
-        if let Some(current) = self.store.read(&key).await? {
-            return confirm(current, &desired);
-        }
-        // Revision zero excludes deleted keys too. KV create would silently
-        // resurrect a revoked assignment under a retained key history.
-        match JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), 0).await {
-            Ok(revision) => Ok(revision),
-            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => {
-                let current = self.store.read(&key).await?.ok_or(TeamServiceError::Denied)?;
-                confirm(current, &desired)
-            }
-            Err(_) => Err(TeamServiceError::Unavailable),
-        }
+        let desired = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, expires_at_ms)?;
+        self.insert(desired).await
     }
 
     /// Create an exclusive assignment. Existing keys, deleted keys, and lost CAS conflict.
@@ -72,15 +59,37 @@ impl TeamSessionAssignmentPublisher {
         runtime: &TrustedTeamSessionRuntime,
         expires_at_ms: u64,
     ) -> Result<u64, TeamServiceError> {
-        let PreparedAssignment { key, payload, .. } = prepare_assignment(plan, broker, launch, runtime, expires_at_ms)?;
-        if self.store.read(&key).await?.is_some() {
-            return Err(TeamServiceError::Conflict);
+        let desired = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, expires_at_ms)?;
+        self.insert(desired.into_exclusive()).await
+    }
+
+    async fn insert(&self, desired: SessionAssignmentRecord) -> Result<u64, TeamServiceError> {
+        if desired.is_expired(now_ms()?) {
+            return Err(TeamServiceError::Denied);
         }
-        // Revision zero excludes deleted keys too. A lost CAS or retained delete
-        // history is Conflict; only a successful CAS revises ownership.
+        let key = assignment_key(
+            &desired.broker_account,
+            &desired.namespace,
+            &desired.session_id,
+            &desired.attempt_id,
+        );
+        let payload = desired.encode()?;
+        if payload.len() > VALUE_LIMIT {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        if let Some(current) = self.store.read(&key).await? {
+            return confirm(current, &desired);
+        }
+        // Revision zero also excludes retained delete markers.
         match JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), 0).await {
             Ok(revision) => Ok(revision),
-            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => Err(TeamServiceError::Conflict),
+            Err(error) if error.kind() == kv::UpdateErrorKind::WrongLastRevision => {
+                if desired.is_exclusive() {
+                    return Err(TeamServiceError::Conflict);
+                }
+                let current = self.store.read(&key).await?.ok_or(TeamServiceError::Denied)?;
+                confirm(current, &desired)
+            }
             Err(_) => Err(TeamServiceError::Unavailable),
         }
     }
@@ -110,6 +119,11 @@ impl TeamSessionAssignmentPublisher {
         }
         let stored = SessionAssignmentRecord::parse(&current.value)?;
         let expected = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, stored.expires_at_ms)?;
+        let expected = if stored.is_exclusive() {
+            expected.into_exclusive()
+        } else {
+            expected
+        };
         if stored != expected {
             return Err(TeamServiceError::Conflict);
         }
@@ -155,38 +169,10 @@ pub(super) fn now_ms() -> Result<u64, TeamServiceError> {
     u64::try_from(now.as_millis()).map_err(|_| TeamServiceError::Unavailable)
 }
 
-struct PreparedAssignment {
-    key: String,
-    payload: Vec<u8>,
-    desired: SessionAssignmentRecord,
-}
-
-fn prepare_assignment(
-    plan: &impl VerifiedTeamSessionPlan,
-    broker: &VerifiedBrokerAccount,
-    launch: &ReadyAttemptPin,
-    runtime: &TrustedTeamSessionRuntime,
-    expires_at_ms: u64,
-) -> Result<PreparedAssignment, TeamServiceError> {
-    runtime.validate()?;
-    let desired = SessionAssignmentRecord::from_verified(plan, broker, launch, runtime, expires_at_ms)?;
-    if desired.is_expired(now_ms()?) {
-        return Err(TeamServiceError::Denied);
-    }
-    let key = assignment_key(
-        &desired.broker_account,
-        &desired.namespace,
-        &desired.session_id,
-        &desired.attempt_id,
-    );
-    let payload = desired.encode()?;
-    if payload.len() > VALUE_LIMIT {
-        return Err(TeamServiceError::InvalidInput);
-    }
-    Ok(PreparedAssignment { key, payload, desired })
-}
-
 fn confirm(current: kv::Entry, desired: &SessionAssignmentRecord) -> Result<u64, TeamServiceError> {
+    if desired.is_exclusive() {
+        return Err(TeamServiceError::Conflict);
+    }
     if &SessionAssignmentRecord::parse(&current.value)? != desired {
         return Err(TeamServiceError::Denied);
     }

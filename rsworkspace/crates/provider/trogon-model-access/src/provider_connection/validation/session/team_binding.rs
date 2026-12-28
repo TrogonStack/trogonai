@@ -122,6 +122,9 @@ where
             .ok_or(TeamBindingError::Assignment)?;
         let lease = trogon_session_plan::CombinedLease::new(launch, approval);
         let deadline = deadline.min(lease.deadline());
+        let issue = issue
+            .map(|(mapping, expiry)| bounded_expiry(expiry, deadline).map(|bounded| (mapping, bounded)))
+            .transpose()?;
         let reader = access.reader.clone();
         let routes = self.clone();
         let token = CancellationToken::new();
@@ -139,8 +142,7 @@ where
             let attempt =
                 ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)?;
             let owned = match issue {
-                Some((mapping, requested_expiry)) => {
-                    let expires_at_ms = bounded_expiry(requested_expiry, deadline)?;
+                Some((mapping, expires_at_ms)) => {
                     let revision = assignments
                         .create_exclusive(route.identity(), &broker, &attempt, &mapping, expires_at_ms)
                         .await
