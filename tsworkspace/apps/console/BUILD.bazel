@@ -36,6 +36,7 @@ filegroup(
         "package.json",
         "tsconfig.json",
         "tsr.config.json",
+        "vite.board-nats.config.ts",
         "vite.config.ts",
     ] + glob(["public/**"]),
 )
@@ -52,15 +53,16 @@ js_run_binary(
         ":node_modules",
         ":sources",
     ],
+    outs = ["src/routeTree.gen.ts"],
     args = ["generate"],
     chdir = package_name(),
-    outs = ["src/routeTree.gen.ts"],
     tool = ":tsr",
 )
 
 ts_project(
     name = "typecheck",
     srcs = [
+        "vite.board-nats.config.ts",
         "vite.config.ts",
         ":routes",
         ":sources",
@@ -90,6 +92,22 @@ vite_bin.vite(
     # the build runs outside the sandbox where the two paths agree.
     execution_requirements = {"no-sandbox": "1"},
     out_dirs = ["dist"],
+)
+
+vite_bin.vite(
+    name = "build_board_nats",
+    srcs = [
+        ":app_config",
+        ":node_modules",
+        ":sources",
+    ],
+    args = [
+        "build",
+        "--config",
+        "vite.board-nats.config.ts",
+    ],
+    chdir = package_name(),
+    out_dirs = ["server/dist"],
 )
 
 # Shared input copies must not inherit the test action's CPU reservation.
@@ -167,7 +185,10 @@ js_test(
         "//tsworkspace:node_modules/vitest",
     ],
     entry_point = ":discovery_check",
-    env = dict(VITEST_ENV, VITEST_MAX_WORKERS = "1"),
+    env = dict(
+        VITEST_ENV,
+        VITEST_MAX_WORKERS = "1",
+    ),
     patch_node_fs = False,
 )
 

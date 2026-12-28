@@ -34,11 +34,13 @@ WORKDIR /app
 COPY --from=build /runtime/node_modules node_modules
 COPY --from=build /build/apps/console/dist dist
 COPY --from=build /build/apps/console/package.json ./
+COPY --from=build /build/apps/console/dashboard.toml ./
 COPY --from=build /build/apps/console/src/plan-deployment.ts src/
 COPY --from=build /build/apps/console/src/event-ledger.ts src/
 COPY --from=build /build/apps/console/src/worker-access.ts src/
 COPY --from=build /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts src/lib/
 COPY --from=build /build/apps/console/src/server src/server
+COPY --from=build /build/apps/console/server/dist server/dist
 COPY devops/docker/compose/provider-demo/setup.mjs ./
 # The unprivileged runtime must also be able to read sources built with a private umask.
 RUN chmod -R a+rX src setup.mjs

@@ -4,6 +4,7 @@ set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"
 pnpm --dir tsworkspace --filter @trogonstack/connect-nats build
+pnpm --dir tsworkspace --filter @trogonai/console build:board-nats
 
 cd rsworkspace
 cargo test --locked -p board-server --test sdk connect_nats_tests::board_over_connect_nats -- --ignored --exact \
