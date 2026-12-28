@@ -4,14 +4,59 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use async_trait::async_trait;
+use serde_json::Value;
 use trogonai_harness_contracts::{
     ExecutionAdmission, ExecutionPolicy, ExecutionPolicyDisposition, ExecutionPolicyError, ExecutionTerminal,
     OperationId,
 };
 use trogonai_harness_types::{ContentHash, TurnOperation};
 
+use crate::jsonrpc::{ErrorData, RpcError, error_code};
+
 mod constants;
 pub(crate) use constants::MAX_RETAINED_OPERATIONS;
+
+// Older sessions store bare successes. An absent answer still means the turn was interrupted.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredFailure {
+    code: i64,
+    message: String,
+    data: Option<Value>,
+}
+
+pub(crate) fn store_answer(answer: Result<Value, RpcError>) -> Value {
+    match answer {
+        Ok(result) => result,
+        Err(error) => {
+            let mut envelope = Value::Null;
+            envelope["error"] = serde_json::to_value(StoredFailure {
+                code: error.code,
+                message: error.message,
+                data: error.data.as_ref().map(ErrorData::to_value),
+            })
+            .unwrap_or_default();
+            envelope
+        }
+    }
+}
+
+pub(crate) fn restore_answer(mut answer: Value) -> ExecutionTerminal {
+    let Some(error) = answer
+        .as_object_mut()
+        .filter(|fields| fields.len() == 1)
+        .and_then(|fields| fields.remove("error"))
+    else {
+        return ExecutionTerminal::Result(answer);
+    };
+    match serde_json::from_value(error) {
+        Ok(StoredFailure { code, message, data }) => ExecutionTerminal::Error { code, message, data },
+        Err(_) => ExecutionTerminal::Error {
+            code: error_code::INTERNAL_ERROR,
+            message: "Invalid stored prompt error".to_owned(),
+            data: None,
+        },
+    }
+}
 
 #[derive(Clone, Debug)]
 struct Entry {
@@ -44,7 +89,7 @@ impl MemoryExecutionPolicy {
                 id: operation.id,
                 fingerprint: operation.fingerprint,
                 claimed: false,
-                terminal: operation.answer.map(ExecutionTerminal::Result),
+                terminal: operation.answer.map(restore_answer),
             });
         }
         drop(entries);

@@ -217,10 +217,16 @@ The `session/prompt` result's `stopReason` is one of the five ACP v1 values.
 | `stopReason` | When |
 | --- | --- |
 | `end_turn` | The model finished its answer. |
-| `max_tokens` | The model filled its output allowance. |
+| `max_tokens` | The model reached its output limit or the turn exhausted its token budget. |
 | `max_turn_requests` | The turn used every model step it was allowed. |
-| `refusal` | The model declined, or the provider failed the turn. |
+| `refusal` | The model declined, a content filter stopped the response, or the turn stopped without a more specific reason. |
 | `cancelled` | The client cancelled the turn. |
+
+A provider failure returns a JSON-RPC error with `error.data.code` set to
+`PROVIDER_HTTP_ERROR`, `PROVIDER_ERROR`, `PROVIDER_STREAM_INTERRUPTED`,
+`PROVIDER_OUTCOME_UNKNOWN` or `PROVIDER_RECOVERY_STALLED`. A content filter
+ends the turn without a retry. Before retrying an unknown outcome, check
+the provider's record of the request.
 
 ### Extension data
 

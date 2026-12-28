@@ -859,6 +859,19 @@ fn a_refused_credential_keeps_its_checkpoint_for_after_the_person_signs_in() {
 }
 
 #[test]
+fn an_unknown_provider_outcome_is_distinct_from_a_known_failure() {
+    let rig = Rig::new();
+    let config = a_config();
+    let storage = StoredTurn::new(&rig, &config);
+    let provider = ScriptedRecovery::with(vec![terminal(SENTINEL)]);
+    *provider.initial_failure.lock().unwrap() = Some(ProviderError::OutcomeUnknown("response lost".into()));
+    run_recording(&rig, &config, &a_named_job(), &provider, &storage).unwrap();
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+    assert!(rig.traced().contains("outcome_kind=provider_outcome_unknown"));
+}
+
+#[test]
 fn a_no_content_malformed_provider_failure_keeps_its_safe_actionable_diagnostic() {
     let rig = Rig::new();
     let config = a_config();

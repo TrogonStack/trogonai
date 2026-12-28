@@ -7,10 +7,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use trogonai_harness_agent::attempt_loop::{TurnCredential, TurnProviders};
+use trogonai_harness_agent::attempt_loop::{AttemptLoopError, TurnCredential, TurnProviders};
 use trogonai_harness_agent::context_contract::InitialContextInput;
 use trogonai_harness_agent::finalization::{PromptOutcome, TurnClosing, TurnClosingError};
-use trogonai_harness_agent::gateway_step::TurnAccounting;
+use trogonai_harness_agent::gateway_step::{TurnAccounting, UnusableAnswer};
 use trogonai_harness_agent::lifecycle::LifecycleContext;
 use trogonai_harness_agent::local_usage::LocalUsage;
 use trogonai_harness_agent::parallel_execution::{InnerToolUsageSink, ToolRunError};
@@ -25,7 +25,9 @@ use trogonai_harness_agent::subagent_adapter::Describer;
 use trogonai_harness_agent::tool_batch::OutputPreparation;
 use trogonai_harness_agent::tool_contracts::{ToolExecutionRequest, ToolExecutionResult};
 use trogonai_harness_agent::tool_presentation::{LifecycleDeliveryFailedError, ToolLifecycleSink};
-use trogonai_harness_agent::turn_execution::{ParentTurnContext, TurnRun, TurnRunSeams, run_prompt};
+use trogonai_harness_agent::turn_execution::{
+    ParentTurnContext, TurnExecutionError, TurnRun, TurnRunSeams, run_prompt,
+};
 use trogonai_harness_contracts::permission::SessionGrant;
 use trogonai_harness_contracts::provider::StreamProvider;
 use trogonai_harness_gateway::capabilities::{Cancelled, Capabilities, CapabilityResolver};
@@ -659,11 +661,10 @@ impl<Transport> TurnClosing for SharedTurn<Transport> {
         disposition: Option<Disposition>,
     ) -> Result<(), TurnClosingError> {
         if outcome == TurnPresentationOutcome::Failed && !self.error_reported.replace(true) {
-            self.turn
-                .borrow()
-                .observe(trogonai_harness_output::session_event::SessionEvent::Error {
-                    message: "The turn could not complete. Retry the request or select another model.".into(),
-                });
+            let context = self.turn.borrow();
+            context.observe(trogonai_harness_output::session_event::SessionEvent::Error {
+                message: context.failure_message().into(),
+            });
         }
         self.turn.borrow_mut().finalize_turn(turn, outcome, disposition);
         Ok(())
@@ -1557,7 +1558,14 @@ impl AcpPromptHandler {
         if let Err(error) = prompt_result {
             // The failed turn's request carries a turn history does not.
             handles.session.last_turn_request.clear();
-            return Ok(internal_error(error.to_string()));
+            return Ok(match error {
+                TurnExecutionError::Attempting(AttemptLoopError::ProviderFailed(_))
+                | TurnExecutionError::Unusable(UnusableAnswer::ProviderFailed { .. } | UnusableAnswer::Interrupted) => {
+                    turn.borrow().ending()
+                }
+                TurnExecutionError::Opening(_) => TerminalOutcome::StopReason(StopReason::Cancelled),
+                _ => internal_error(error.to_string()),
+            });
         }
         let ending = turn.borrow().ending();
 

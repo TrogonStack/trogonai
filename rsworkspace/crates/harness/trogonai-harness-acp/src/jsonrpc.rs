@@ -190,6 +190,8 @@ fn render_code_and_reason(code: &str, reason: &str, out: &mut String) {
 /// can retry this or move the work elsewhere, where a refusal it should not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderFailure {
+    /// The route may already have served the request.
+    OutcomeUnknown,
     /// The provider answered with an HTTP status the turn could not go on from.
     HttpError,
     /// The provider reported a failure of its own.
@@ -205,6 +207,7 @@ impl ProviderFailure {
     #[must_use]
     pub const fn code(self) -> &'static str {
         match self {
+            Self::OutcomeUnknown => "PROVIDER_OUTCOME_UNKNOWN",
             Self::HttpError => "PROVIDER_HTTP_ERROR",
             Self::ProviderError => "PROVIDER_ERROR",
             Self::StreamInterrupted => "PROVIDER_STREAM_INTERRUPTED",
@@ -216,6 +219,7 @@ impl ProviderFailure {
     #[must_use]
     pub const fn reason(self) -> &'static str {
         match self {
+            Self::OutcomeUnknown => "the request may already have been served",
             Self::HttpError => "the model provider answered with an HTTP error the turn could not go on from",
             Self::ProviderError => "the model provider reported a failure of its own",
             Self::StreamInterrupted => "the model provider's answer stopped arriving partway through",
