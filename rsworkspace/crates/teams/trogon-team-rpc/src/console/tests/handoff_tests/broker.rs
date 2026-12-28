@@ -1,6 +1,8 @@
 use anyhow::Result;
+use async_nats::ServerError;
 use nkeys::KeyPair;
 use serde_json::json;
+use tokio::sync::mpsc::{self, Receiver};
 use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerRequestTimeout, PeerRequester,
@@ -96,7 +98,7 @@ impl Broker {
             agents,
         })
     }
-    async fn connect(&self, key: &KeyPair) -> Result<async_nats::Client> {
+    async fn options(&self, key: &KeyPair) -> Result<async_nats::ConnectOptions> {
         let seed = NKeySeed::parse(&key.seed()?).ok_or_else(|| anyhow::anyhow!("invalid credential"))?;
         let options = self
             .server
@@ -112,10 +114,35 @@ impl Broker {
         } else {
             options
         };
-        let client = options.connect(self.server.address()).await?;
+        Ok(options)
+    }
+    async fn connect(&self, key: &KeyPair) -> Result<async_nats::Client> {
+        let client = self.options(key).await?.connect(self.server.address()).await?;
         assert!(client.server_info().tls_required);
         Ok(client)
     }
+    pub async fn worker_with_errors(&self, caller: &str) -> Result<(async_nats::Client, Receiver<ServerError>)> {
+        let (_, key) = self
+            .agents
+            .iter()
+            .find(|(name, _)| name == caller)
+            .ok_or_else(|| anyhow::anyhow!("unknown test caller"))?;
+        let (send, errors) = mpsc::channel(8);
+        let client = self
+            .options(key)
+            .await?
+            .event_callback(move |event| {
+                if let async_nats::Event::ServerError(error) = event {
+                    let _ = send.try_send(error);
+                }
+                std::future::ready(())
+            })
+            .connect(self.server.address())
+            .await?;
+        assert!(client.server_info().tls_required);
+        Ok((client, errors))
+    }
+
     pub async fn review_agent(&self) -> Result<async_nats::Client> {
         let seed = NKeySeed::parse(&self.service.seed()?).ok_or_else(|| anyhow::anyhow!("invalid credential"))?;
         let options = self
