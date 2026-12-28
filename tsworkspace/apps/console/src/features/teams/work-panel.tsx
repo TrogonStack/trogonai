@@ -211,7 +211,7 @@ function WorkSection({
   const [capabilityDraft, setCapabilityDraft] = useState('');
   const [capabilities, setCapabilities] = useState<string[]>([]);
   const [offerPending, setOfferPending] = useState<{ offerId: string; recipientAgentId: string }>();
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<WorkSnapshot>();
   const key = useMemo(() => workKey(project, teamId, taskId), [project, teamId, taskId]);
   const eligibleRequests = useMemo(() => eligiblePendingPrivateRequests(activityEntries), [activityEntries]);
   const selectedRequest = eligibleRequests.find((entry) => entry.handoffId === selectedHandoffId);
@@ -281,7 +281,7 @@ function WorkSection({
       onAuthFailure(code);
     },
     onSuccess: () => {
-      setCancelOpen(false);
+      setCancelTarget(undefined);
       void queries.invalidateQueries({ queryKey: key });
     },
   });
@@ -329,6 +329,7 @@ function WorkSection({
   const busy = offer.isPending || cancel.isPending || query.isFetching || reviewing;
   const commandError = offer.error || cancel.error || queryFailure;
   const commandCode = commandError && !reviewing ? ConnectError.from(commandError).code : undefined;
+  const cancelChanged = cancelTarget?.taskId !== snapshot?.taskId || cancelTarget?.revision !== snapshot?.revision;
   const canCancel = admin && !!snapshot && (snapshot.status === 'offered' || snapshot.status === 'claimed') && !busy;
 
   return (
@@ -356,7 +357,7 @@ function WorkSection({
             if (!next) return;
             offer.reset();
             cancel.reset();
-            setCancelOpen(false);
+            setCancelTarget(undefined);
             if (taskId === next) refresh();
             else setTaskId(next);
           }}
@@ -626,7 +627,7 @@ function WorkSection({
               commandCode={commandCode}
               onCancel={() => {
                 cancel.reset();
-                setCancelOpen(true);
+                setCancelTarget(snapshot);
               }}
             />
           ) : commandCode === Code.NotFound ? (
@@ -637,46 +638,51 @@ function WorkSection({
         </div>
       </div>
 
-      {cancelOpen && snapshot && (
+      {cancelTarget && snapshot && (
         <Dialog
           open
           onOpenChange={(open) => {
-            if (!open && !cancel.isPending) setCancelOpen(false);
+            if (!open && !cancel.isPending) setCancelTarget(undefined);
           }}
         >
           <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!cancel.isPending}>
             <DialogHeader>
               <DialogTitle>Cancel work?</DialogTitle>
               <DialogDescription className="font-mono text-xs wrap-anywhere">
-                {snapshot.taskId} · revision {snapshot.revision.toString()}
+                {cancelTarget.taskId} · revision {cancelTarget.revision.toString()}
               </DialogDescription>
             </DialogHeader>
             <p className="text-sm">
-              This stops the {snapshot.status} offer
-              {snapshot.holderId ? (
+              This stops the {cancelTarget.status} offer
+              {cancelTarget.holderId ? (
                 <>
                   {' '}
-                  held by <bdi className="font-mono">{snapshot.holderId}</bdi>
+                  held by <bdi className="font-mono">{cancelTarget.holderId}</bdi>
                 </>
               ) : null}
               .
             </p>
+            {cancelChanged && (
+              <p role="alert" className="text-danger-ink">
+                This work changed. Go back and review the latest revision before cancelling.
+              </p>
+            )}
             {cancel.error && (
               <p role="alert" className="text-danger-ink">
                 {failure(ConnectError.from(cancel.error).code, 'work')}
               </p>
             )}
             <DialogFooter>
-              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setCancelOpen(false)}>
+              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setCancelTarget(undefined)}>
                 Back
               </Button>
               <Button
                 variant="danger"
-                disabled={cancel.isPending}
+                disabled={!canCancel || cancelChanged}
                 onClick={() =>
                   cancel.mutate({
-                    expectedRevision: snapshot.revision,
-                    fencingToken: snapshot.status === 'claimed' ? snapshot.fencingToken : undefined,
+                    expectedRevision: cancelTarget.revision,
+                    fencingToken: cancelTarget.status === 'claimed' ? cancelTarget.fencingToken : undefined,
                   })
                 }
               >
@@ -786,7 +792,7 @@ function JobSection({
   const [reviewersText, setReviewersText] = useState('');
   const [quorumText, setQuorumText] = useState('1');
   const [openPending, setOpenPending] = useState<{ requestId: string }>();
-  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelTarget, setCancelTarget] = useState<JobSnapshot>();
   const key = useMemo(() => jobKey(project, teamId, jobId), [project, teamId, jobId]);
   const active = !!jobId;
 
@@ -831,7 +837,7 @@ function JobSection({
       onAuthFailure(code);
     },
     onSuccess: () => {
-      setCancelOpen(false);
+      setCancelTarget(undefined);
       void queries.invalidateQueries({ queryKey: key });
     },
   });
@@ -866,6 +872,7 @@ function JobSection({
   const busy = open.isPending || cancel.isPending || query.isFetching || reviewing;
   const commandError = open.error || cancel.error || queryFailure;
   const commandCode = commandError && !reviewing ? ConnectError.from(commandError).code : undefined;
+  const cancelChanged = cancelTarget?.jobId !== snapshot?.jobId || cancelTarget?.revision !== snapshot?.revision;
   const canCancel = admin && !!snapshot && snapshot.status === 'open' && !busy;
 
   return (
@@ -893,7 +900,7 @@ function JobSection({
             if (!next) return;
             open.reset();
             cancel.reset();
-            setCancelOpen(false);
+            setCancelTarget(undefined);
             if (jobId === next) refresh();
             else setJobId(next);
           }}
@@ -1154,7 +1161,7 @@ function JobSection({
               commandCode={commandCode}
               onCancel={() => {
                 cancel.reset();
-                setCancelOpen(true);
+                setCancelTarget(snapshot);
               }}
             />
           ) : commandCode === Code.NotFound ? (
@@ -1165,31 +1172,40 @@ function JobSection({
         </div>
       </div>
 
-      {cancelOpen && snapshot && (
+      {cancelTarget && snapshot && (
         <Dialog
           open
           onOpenChange={(openState) => {
-            if (!openState && !cancel.isPending) setCancelOpen(false);
+            if (!openState && !cancel.isPending) setCancelTarget(undefined);
           }}
         >
           <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-lg" showCloseButton={!cancel.isPending}>
             <DialogHeader>
               <DialogTitle>Cancel job?</DialogTitle>
               <DialogDescription className="font-mono text-xs wrap-anywhere">
-                {snapshot.jobId} · revision {snapshot.revision.toString()}
+                {cancelTarget.jobId} · revision {cancelTarget.revision.toString()}
               </DialogDescription>
             </DialogHeader>
             <p className="text-sm">This stops the open job and leaves step and panel progress as last observed.</p>
+            {cancelChanged && (
+              <p role="alert" className="text-danger-ink">
+                This job changed. Go back and review the latest revision before cancelling.
+              </p>
+            )}
             {cancel.error && (
               <p role="alert" className="text-danger-ink">
                 {failure(ConnectError.from(cancel.error).code, 'job')}
               </p>
             )}
             <DialogFooter>
-              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setCancelOpen(false)}>
+              <Button variant="ghost" disabled={cancel.isPending} onClick={() => setCancelTarget(undefined)}>
                 Back
               </Button>
-              <Button variant="danger" disabled={cancel.isPending} onClick={() => cancel.mutate(snapshot.revision)}>
+              <Button
+                variant="danger"
+                disabled={!canCancel || cancelChanged}
+                onClick={() => cancel.mutate(cancelTarget.revision)}
+              >
                 {cancel.isPending ? 'Cancelling…' : 'Confirm cancel'}
               </Button>
             </DialogFooter>
