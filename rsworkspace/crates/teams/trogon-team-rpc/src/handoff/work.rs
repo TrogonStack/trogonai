@@ -26,7 +26,7 @@ use trogon_team_nats::{WorkApi, WorkView};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::ProjectId;
 
-pub(super) use discovery::{list_eligible, reserved_budget};
+pub(super) use discovery::{claim_private, list_eligible, reserved_budget};
 use encode::encode_response;
 use error::rejected;
 use request::{Action, Request};
@@ -140,6 +140,18 @@ where
     S: StreamRead<WorkStreamId> + StreamAppend<WorkStreamId>,
 {
     let request = Request::decode(method, body, context.scope())?;
+    dispatch_request(api, context, method, request).await
+}
+
+async fn dispatch_request<S>(
+    api: &WorkApi<S>,
+    context: &Context,
+    method: &str,
+    request: Request,
+) -> Result<Vec<u8>, Error>
+where
+    S: StreamRead<WorkStreamId> + StreamAppend<WorkStreamId>,
+{
     match (&request.action, context.agent_eligibility()) {
         (Action::Offer(_) | Action::Cancel(_), Some(_)) => return Err(Error::Denied),
         (Action::Claim(_) | Action::Renew(_) | Action::Complete(_), None) => return Err(Error::Denied),

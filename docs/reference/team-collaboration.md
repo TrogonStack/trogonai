@@ -128,8 +128,13 @@ the Session. Workers compare that ID with the claim holder. Operator
 responses omit the acting Agent ID. A broker caller ID can change
 between Sessions without changing the Agent’s claim capacity.
 
-A waiting worker can compete for a role claim. It still needs access to
-the original private assignment. A claim does not transfer that message.
+A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
+Peer ID, connector ID and attachment generation. The host resolves the
+Agent from the authenticated Session and compares the stored offer
+correlation with the active request at the front of that Session’s inbox.
+The worker cannot supply a different correlation or recipient. A generic
+`ClaimWork` checks role eligibility without checking the inbox. Neither
+operation transfers private content.
 The [claimed worker](../how-to/serve-team-rosters.md#complete-a-role-claim-with-a-private-reply)
 writes the reply, completes the task and acknowledges the assignment
 separately. Retry the same claim after a lost reply. The worker checks

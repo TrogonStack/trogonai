@@ -4,12 +4,16 @@ mod page;
 mod tests;
 
 use buffa::Message;
+use trogon_peer::{AttachmentRef, ConnectorId, PeerId, guard_live_attachment};
 use trogon_team::WorkPhase;
 use trogon_team_nats::{RoleAssignment, WorkApi, WorkJetStreamStore, WorkListError, WorkView};
 use trogon_team_service::TeamServiceError as Error;
-use trogonai_proto::teams::{EligibleWork, ListEligibleWorkRequest, ListEligibleWorkResponse};
+use trogonai_proto::teams::{ClaimPrivateWorkRequest, EligibleWork, ListEligibleWorkRequest, ListEligibleWorkResponse};
 
 use super::super::{Host, constants::RESERVATION_SCAN_LIMIT, directory::Member};
+use super::Context;
+use super::error::rejected;
+use super::request::Request;
 use page::{parse_page, select_page};
 
 fn scan_error(err: WorkListError) -> Error {
@@ -98,10 +102,65 @@ fn summary(view: &WorkView, head: Option<&str>) -> Result<EligibleWork, Error> {
     })
 }
 
+// The host holds claim admission and exclusive preparation from reloading
+// the member through dispatch. Only the checked nested claim can be appended.
+pub(in crate::handoff) async fn claim_private(
+    host: &Host,
+    api: &WorkApi<WorkJetStreamStore>,
+    member: &Member,
+    context: &Context,
+    body: &[u8],
+) -> Result<Vec<u8>, Error> {
+    let private = ClaimPrivateWorkRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;
+    let claim = private.claim.into_option().ok_or(Error::InvalidInput)?;
+    let request = Request::claim(claim, context.scope())?;
+    let attachment = AttachmentRef::new(
+        PeerId::parse(private.peer_id.unwrap_or_default()).map_err(|_| Error::InvalidInput)?,
+        ConnectorId::new(private.connector_id.unwrap_or_default()).map_err(|_| Error::InvalidInput)?,
+        private.generation.unwrap_or_default(),
+    )
+    .map_err(|_| Error::InvalidInput)?;
+    let view = api.get(&request.stream).await.map_err(rejected)?;
+    super::authorize_read(
+        view.phase(),
+        context.agent_eligibility().ok_or(Error::Denied)?,
+        context.now(),
+    )?;
+    let correlation = match view.phase() {
+        WorkPhase::Offered { correlation, .. } => correlation,
+        WorkPhase::Claimed {
+            correlation,
+            expires_at,
+            ..
+        } if *expires_at <= context.now() => correlation,
+        _ => return Err(Error::Conflict),
+    };
+    let head = host.active_private_head(member).await?;
+    if head.as_deref() != Some(correlation.as_str()) {
+        return Err(Error::Denied);
+    }
+    guard_live_attachment(
+        member.history.state(),
+        member.binding.identity.owner(),
+        &attachment,
+        chrono::Utc::now(),
+    )
+    .map_err(|_| Error::Denied)?;
+    super::dispatch_request(api, context, "ClaimPrivateWork", request).await
+}
+
 // Discovery never prepares content. Recheck the sender and operator controls
 // before indicating a match. PrepareBatch independently enforces the FIFO head.
 impl Host {
     async fn private_head(&self, member: &Member) -> Result<Option<String>, Error> {
+        let _guard = self.preparation.read().await;
+        self.active_private_head(member).await
+    }
+
+    /// Active non-reply FIFO head that is still route-allowed for this member.
+    ///
+    /// The caller holds the preparation lock.
+    async fn active_private_head(&self, member: &Member) -> Result<Option<String>, Error> {
         let Some(request) = next_request(member) else {
             return Ok(None);
         };
@@ -111,7 +170,6 @@ impl Host {
             .as_deref()
             .ok_or(Error::InvalidHistory)?;
         let id = request.message_id().as_str();
-        let _guard = self.preparation.read().await;
         let directory = self.direct_directory(&member.binding).await?;
         if !directory
             .target(sender_id)

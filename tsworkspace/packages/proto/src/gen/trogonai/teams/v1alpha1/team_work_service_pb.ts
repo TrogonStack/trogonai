@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_work_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_work_service: GenFile = /*@__PURE__*/
-  fileDesc("Ci90cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX3dvcmtfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEiiAMKCFdvcmtWaWV3Eg8KB3Rhc2tfaWQYASABKAkSEAoIcmV2aXNpb24YAiABKAQSDgoGc3RhdHVzGAMgASgJEhAKCG9mZmVyX2lkGAQgASgJEg8KB3JvbGVfaWQYBSABKAkSFgoOY29ycmVsYXRpb25faWQYBiABKAkSFAoMZXZpZGVuY2VfcmVmGAcgASgJEh0KFXJlcXVpcmVkX2NhcGFiaWxpdGllcxgIIAMoCRIUCgxvZmZlcl9idWRnZXQYCSABKAQSFQoNZmVuY2luZ190b2tlbhgKIAEoBBIRCglob2xkZXJfaWQYCyABKAkSEQoJcmVzdWx0X2lkGAwgASgJEh0KFXJlc3VsdF9jb3JyZWxhdGlvbl9pZBgNIAEoCRIbChNyZXN1bHRfZXZpZGVuY2VfcmVmGA4gASgJEhsKE2NsYWltX2V4cGlyZXNfYXRfbXMYDyABKAQSFAoMY2xhaW1fYnVkZ2V0GBAgASgEEhcKD2FjdGluZ19hZ2VudF9pZBgRIAEoCSLWAgoQT2ZmZXJXb3JrUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhgKB3Rhc2tfaWQYAyABKAlCB7pIBHICEAESGQoIb2ZmZXJfaWQYBCABKAlCB7pIBHICEAESGAoHcm9sZV9pZBgFIAEoCUIHukgEcgIQARIfCg5jb3JyZWxhdGlvbl9pZBgGIAEoCUIHukgEcgIQARIdCgxldmlkZW5jZV9yZWYYByABKAlCB7pIBHICEAESHQoVcmVxdWlyZWRfY2FwYWJpbGl0aWVzGAggAygJEg4KBmJ1ZGdldBgJIAEoBCJMChFPZmZlcldvcmtSZXNwb25zZRI3CgR3b3JrGAEgASgLMiEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuV29ya1ZpZXdCBrpIA8gBASKAAgoQQ2xhaW1Xb3JrUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhgKB3Rhc2tfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAASGAoHcm9sZV9pZBgFIAEoCUIHukgEcgIQARIOCgZidWRnZXQYBiABKAQiTAoRQ2xhaW1Xb3JrUmVzcG9uc2USNwoEd29yaxgBIAEoCzIhLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLldvcmtWaWV3Qga6SAPIAQEi9gEKEFJlbmV3V29ya1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIYCgd0YXNrX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEh4KDWZlbmNpbmdfdG9rZW4YBSABKARCB7pIBDICIAAiTAoRUmVuZXdXb3JrUmVzcG9uc2USNwoEd29yaxgBIAEoCzIhLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLldvcmtWaWV3Qga6SAPIAQEi1QIKE0NvbXBsZXRlV29ya1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIYCgd0YXNrX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEh4KDWZlbmNpbmdfdG9rZW4YBSABKARCB7pIBDICIAASGgoJcmVzdWx0X2lkGAYgASgJQge6SARyAhABEh8KDmNvcnJlbGF0aW9uX2lkGAcgASgJQge6SARyAhABEh0KDGV2aWRlbmNlX3JlZhgIIAEoCUIHukgEcgIQASJPChRDb21wbGV0ZVdvcmtSZXNwb25zZRI3CgR3b3JrGAEgASgLMiEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuV29ya1ZpZXdCBrpIA8gBASLuAQoRQ2FuY2VsV29ya1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIYCgd0YXNrX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEhUKDWZlbmNpbmdfdG9rZW4YBSABKAQiTQoSQ2FuY2VsV29ya1Jlc3BvbnNlEjcKBHdvcmsYASABKAsyIS50cm9nb25haS50ZWFtcy52MWFscGhhMS5Xb3JrVmlld0IGukgDyAEBIrABCg5HZXRXb3JrUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhgKB3Rhc2tfaWQYAyABKAlCB7pIBHICEAEiSgoPR2V0V29ya1Jlc3BvbnNlEjcKBHdvcmsYASABKAsyIS50cm9nb25haS50ZWFtcy52MWFscGhhMS5Xb3JrVmlld0IGukgDyAEBIuEBChdMaXN0RWxpZ2libGVXb3JrUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEh0KCXBhZ2Vfc2l6ZRgDIAEoDUIKukgHKgUYgAEoARIhCg1hZnRlcl90YXNrX2lkGAQgASgJQgq6SAdyBRABKIABIokBCgxFbGlnaWJsZVdvcmsSGAoHdGFza19pZBgBIAEoCUIHukgEcgIQARIQCghyZXZpc2lvbhgCIAEoBBIYCgdyb2xlX2lkGAMgASgJQge6SARyAhABEhQKDG9mZmVyX2J1ZGdldBgEIAEoBBIdChVwcml2YXRlX3JlcXVlc3RfcmVhZHkYBSABKAgieQoYTGlzdEVsaWdpYmxlV29ya1Jlc3BvbnNlEjUKBm9mZmVycxgBIAMoCzIlLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkVsaWdpYmxlV29yaxImChJuZXh0X2FmdGVyX3Rhc2tfaWQYAiABKAlCCrpIB3IFEAEogAEy6AUKD1RlYW1Xb3JrU2VydmljZRJiCglPZmZlcldvcmsSKS50cm9nb25haS50ZWFtcy52MWFscGhhMS5PZmZlcldvcmtSZXF1ZXN0GioudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuT2ZmZXJXb3JrUmVzcG9uc2USYgoJQ2xhaW1Xb3JrEikudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2xhaW1Xb3JrUmVxdWVzdBoqLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNsYWltV29ya1Jlc3BvbnNlEmIKCVJlbmV3V29yaxIpLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJlbmV3V29ya1JlcXVlc3QaKi50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZW5ld1dvcmtSZXNwb25zZRJrCgxDb21wbGV0ZVdvcmsSLC50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db21wbGV0ZVdvcmtSZXF1ZXN0Gi0udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ29tcGxldGVXb3JrUmVzcG9uc2USZQoKQ2FuY2VsV29yaxIqLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNhbmNlbFdvcmtSZXF1ZXN0GisudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2FuY2VsV29ya1Jlc3BvbnNlElwKB0dldFdvcmsSJy50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXRXb3JrUmVxdWVzdBooLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldFdvcmtSZXNwb25zZRJ3ChBMaXN0RWxpZ2libGVXb3JrEjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuTGlzdEVsaWdpYmxlV29ya1JlcXVlc3QaMS50cm9nb25haS50ZWFtcy52MWFscGhhMS5MaXN0RWxpZ2libGVXb3JrUmVzcG9uc2ViCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("Ci90cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX3dvcmtfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEiiAMKCFdvcmtWaWV3Eg8KB3Rhc2tfaWQYASABKAkSEAoIcmV2aXNpb24YAiABKAQSDgoGc3RhdHVzGAMgASgJEhAKCG9mZmVyX2lkGAQgASgJEg8KB3JvbGVfaWQYBSABKAkSFgoOY29ycmVsYXRpb25faWQYBiABKAkSFAoMZXZpZGVuY2VfcmVmGAcgASgJEh0KFXJlcXVpcmVkX2NhcGFiaWxpdGllcxgIIAMoCRIUCgxvZmZlcl9idWRnZXQYCSABKAQSFQoNZmVuY2luZ190b2tlbhgKIAEoBBIRCglob2xkZXJfaWQYCyABKAkSEQoJcmVzdWx0X2lkGAwgASgJEh0KFXJlc3VsdF9jb3JyZWxhdGlvbl9pZBgNIAEoCRIbChNyZXN1bHRfZXZpZGVuY2VfcmVmGA4gASgJEhsKE2NsYWltX2V4cGlyZXNfYXRfbXMYDyABKAQSFAoMY2xhaW1fYnVkZ2V0GBAgASgEEhcKD2FjdGluZ19hZ2VudF9pZBgRIAEoCSLWAgoQT2ZmZXJXb3JrUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhgKB3Rhc2tfaWQYAyABKAlCB7pIBHICEAESGQoIb2ZmZXJfaWQYBCABKAlCB7pIBHICEAESGAoHcm9sZV9pZBgFIAEoCUIHukgEcgIQARIfCg5jb3JyZWxhdGlvbl9pZBgGIAEoCUIHukgEcgIQARIdCgxldmlkZW5jZV9yZWYYByABKAlCB7pIBHICEAESHQoVcmVxdWlyZWRfY2FwYWJpbGl0aWVzGAggAygJEg4KBmJ1ZGdldBgJIAEoBCJMChFPZmZlcldvcmtSZXNwb25zZRI3CgR3b3JrGAEgASgLMiEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuV29ya1ZpZXdCBrpIA8gBASKAAgoQQ2xhaW1Xb3JrUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhgKB3Rhc2tfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAASGAoHcm9sZV9pZBgFIAEoCUIHukgEcgIQARIOCgZidWRnZXQYBiABKAQiTAoRQ2xhaW1Xb3JrUmVzcG9uc2USNwoEd29yaxgBIAEoCzIhLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLldvcmtWaWV3Qga6SAPIAQEisQEKF0NsYWltUHJpdmF0ZVdvcmtSZXF1ZXN0EkAKBWNsYWltGAEgASgLMikudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2xhaW1Xb3JrUmVxdWVzdEIGukgDyAEBEhgKB3BlZXJfaWQYAiABKAlCB7pIBHICEAESHQoMY29ubmVjdG9yX2lkGAMgASgJQge6SARyAhABEhsKCmdlbmVyYXRpb24YBCABKARCB7pIBDICIAAiUwoYQ2xhaW1Qcml2YXRlV29ya1Jlc3BvbnNlEjcKBHdvcmsYASABKAsyIS50cm9nb25haS50ZWFtcy52MWFscGhhMS5Xb3JrVmlld0IGukgDyAEBIvYBChBSZW5ld1dvcmtSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGAoHdGFza19pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIeCg1mZW5jaW5nX3Rva2VuGAUgASgEQge6SAQyAiAAIkwKEVJlbmV3V29ya1Jlc3BvbnNlEjcKBHdvcmsYASABKAsyIS50cm9nb25haS50ZWFtcy52MWFscGhhMS5Xb3JrVmlld0IGukgDyAEBItUCChNDb21wbGV0ZVdvcmtSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGAoHdGFza19pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIeCg1mZW5jaW5nX3Rva2VuGAUgASgEQge6SAQyAiAAEhoKCXJlc3VsdF9pZBgGIAEoCUIHukgEcgIQARIfCg5jb3JyZWxhdGlvbl9pZBgHIAEoCUIHukgEcgIQARIdCgxldmlkZW5jZV9yZWYYCCABKAlCB7pIBHICEAEiTwoUQ29tcGxldGVXb3JrUmVzcG9uc2USNwoEd29yaxgBIAEoCzIhLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLldvcmtWaWV3Qga6SAPIAQEi7gEKEUNhbmNlbFdvcmtSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGAoHdGFza19pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIVCg1mZW5jaW5nX3Rva2VuGAUgASgEIk0KEkNhbmNlbFdvcmtSZXNwb25zZRI3CgR3b3JrGAEgASgLMiEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuV29ya1ZpZXdCBrpIA8gBASKwAQoOR2V0V29ya1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIYCgd0YXNrX2lkGAMgASgJQge6SARyAhABIkoKD0dldFdvcmtSZXNwb25zZRI3CgR3b3JrGAEgASgLMiEudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuV29ya1ZpZXdCBrpIA8gBASLhAQoXTGlzdEVsaWdpYmxlV29ya1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIdCglwYWdlX3NpemUYAyABKA1CCrpIByoFGIABKAESIQoNYWZ0ZXJfdGFza19pZBgEIAEoCUIKukgHcgUQASiAASKJAQoMRWxpZ2libGVXb3JrEhgKB3Rhc2tfaWQYASABKAlCB7pIBHICEAESEAoIcmV2aXNpb24YAiABKAQSGAoHcm9sZV9pZBgDIAEoCUIHukgEcgIQARIUCgxvZmZlcl9idWRnZXQYBCABKAQSHQoVcHJpdmF0ZV9yZXF1ZXN0X3JlYWR5GAUgASgIInkKGExpc3RFbGlnaWJsZVdvcmtSZXNwb25zZRI1CgZvZmZlcnMYASADKAsyJS50cm9nb25haS50ZWFtcy52MWFscGhhMS5FbGlnaWJsZVdvcmsSJgoSbmV4dF9hZnRlcl90YXNrX2lkGAIgASgJQgq6SAdyBRABKIABMuEGCg9UZWFtV29ya1NlcnZpY2USYgoJT2ZmZXJXb3JrEikudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuT2ZmZXJXb3JrUmVxdWVzdBoqLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLk9mZmVyV29ya1Jlc3BvbnNlEmIKCUNsYWltV29yaxIpLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNsYWltV29ya1JlcXVlc3QaKi50cm9nb25haS50ZWFtcy52MWFscGhhMS5DbGFpbVdvcmtSZXNwb25zZRJ3ChBDbGFpbVByaXZhdGVXb3JrEjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2xhaW1Qcml2YXRlV29ya1JlcXVlc3QaMS50cm9nb25haS50ZWFtcy52MWFscGhhMS5DbGFpbVByaXZhdGVXb3JrUmVzcG9uc2USYgoJUmVuZXdXb3JrEikudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmVuZXdXb3JrUmVxdWVzdBoqLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJlbmV3V29ya1Jlc3BvbnNlEmsKDENvbXBsZXRlV29yaxIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNvbXBsZXRlV29ya1JlcXVlc3QaLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5Db21wbGV0ZVdvcmtSZXNwb25zZRJlCgpDYW5jZWxXb3JrEioudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2FuY2VsV29ya1JlcXVlc3QaKy50cm9nb25haS50ZWFtcy52MWFscGhhMS5DYW5jZWxXb3JrUmVzcG9uc2USXAoHR2V0V29yaxInLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldFdvcmtSZXF1ZXN0GigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0V29ya1Jlc3BvbnNlEncKEExpc3RFbGlnaWJsZVdvcmsSMC50cm9nb25haS50ZWFtcy52MWFscGhhMS5MaXN0RWxpZ2libGVXb3JrUmVxdWVzdBoxLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkxpc3RFbGlnaWJsZVdvcmtSZXNwb25zZWIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * Safe status for one task. Evidence and correlation stay opaque IDs.
@@ -261,6 +261,58 @@ export const ClaimWorkResponseSchema: GenMessage<ClaimWorkResponse> = /*@__PURE_
   messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 4);
 
 /**
+ * The host matches the authenticated Session and current attachment against
+ * the private inbox. The caller cannot nominate a correlation or a recipient.
+ *
+ * @generated from message trogonai.teams.v1alpha1.ClaimPrivateWorkRequest
+ */
+export type ClaimPrivateWorkRequest = Message<"trogonai.teams.v1alpha1.ClaimPrivateWorkRequest"> & {
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.ClaimWorkRequest claim = 1;
+   */
+  claim?: ClaimWorkRequest | undefined;
+
+  /**
+   * @generated from field: string peer_id = 2;
+   */
+  peerId: string;
+
+  /**
+   * @generated from field: string connector_id = 3;
+   */
+  connectorId: string;
+
+  /**
+   * @generated from field: uint64 generation = 4;
+   */
+  generation: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.ClaimPrivateWorkRequest.
+ * Use `create(ClaimPrivateWorkRequestSchema)` to create a new message.
+ */
+export const ClaimPrivateWorkRequestSchema: GenMessage<ClaimPrivateWorkRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 5);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.ClaimPrivateWorkResponse
+ */
+export type ClaimPrivateWorkResponse = Message<"trogonai.teams.v1alpha1.ClaimPrivateWorkResponse"> & {
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.WorkView work = 1;
+   */
+  work?: WorkView | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.ClaimPrivateWorkResponse.
+ * Use `create(ClaimPrivateWorkResponseSchema)` to create a new message.
+ */
+export const ClaimPrivateWorkResponseSchema: GenMessage<ClaimPrivateWorkResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 6);
+
+/**
  * @generated from message trogonai.teams.v1alpha1.RenewWorkRequest
  */
 export type RenewWorkRequest = Message<"trogonai.teams.v1alpha1.RenewWorkRequest"> & {
@@ -295,7 +347,7 @@ export type RenewWorkRequest = Message<"trogonai.teams.v1alpha1.RenewWorkRequest
  * Use `create(RenewWorkRequestSchema)` to create a new message.
  */
 export const RenewWorkRequestSchema: GenMessage<RenewWorkRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 5);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 7);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.RenewWorkResponse
@@ -312,7 +364,7 @@ export type RenewWorkResponse = Message<"trogonai.teams.v1alpha1.RenewWorkRespon
  * Use `create(RenewWorkResponseSchema)` to create a new message.
  */
 export const RenewWorkResponseSchema: GenMessage<RenewWorkResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 6);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 8);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.CompleteWorkRequest
@@ -366,7 +418,7 @@ export type CompleteWorkRequest = Message<"trogonai.teams.v1alpha1.CompleteWorkR
  * Use `create(CompleteWorkRequestSchema)` to create a new message.
  */
 export const CompleteWorkRequestSchema: GenMessage<CompleteWorkRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 7);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 9);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.CompleteWorkResponse
@@ -383,7 +435,7 @@ export type CompleteWorkResponse = Message<"trogonai.teams.v1alpha1.CompleteWork
  * Use `create(CompleteWorkResponseSchema)` to create a new message.
  */
 export const CompleteWorkResponseSchema: GenMessage<CompleteWorkResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 8);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 10);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.CancelWorkRequest
@@ -422,7 +474,7 @@ export type CancelWorkRequest = Message<"trogonai.teams.v1alpha1.CancelWorkReque
  * Use `create(CancelWorkRequestSchema)` to create a new message.
  */
 export const CancelWorkRequestSchema: GenMessage<CancelWorkRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 9);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 11);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.CancelWorkResponse
@@ -439,7 +491,7 @@ export type CancelWorkResponse = Message<"trogonai.teams.v1alpha1.CancelWorkResp
  * Use `create(CancelWorkResponseSchema)` to create a new message.
  */
 export const CancelWorkResponseSchema: GenMessage<CancelWorkResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 10);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 12);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetWorkRequest
@@ -466,7 +518,7 @@ export type GetWorkRequest = Message<"trogonai.teams.v1alpha1.GetWorkRequest"> &
  * Use `create(GetWorkRequestSchema)` to create a new message.
  */
 export const GetWorkRequestSchema: GenMessage<GetWorkRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 11);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 13);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.GetWorkResponse
@@ -483,7 +535,7 @@ export type GetWorkResponse = Message<"trogonai.teams.v1alpha1.GetWorkResponse">
  * Use `create(GetWorkResponseSchema)` to create a new message.
  */
 export const GetWorkResponseSchema: GenMessage<GetWorkResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 12);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 14);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ListEligibleWorkRequest
@@ -520,7 +572,7 @@ export type ListEligibleWorkRequest = Message<"trogonai.teams.v1alpha1.ListEligi
  * Use `create(ListEligibleWorkRequestSchema)` to create a new message.
  */
 export const ListEligibleWorkRequestSchema: GenMessage<ListEligibleWorkRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 13);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 15);
 
 /**
  * One currently offered role task the caller may attempt to claim.
@@ -563,7 +615,7 @@ export type EligibleWork = Message<"trogonai.teams.v1alpha1.EligibleWork"> & {
  * Use `create(EligibleWorkSchema)` to create a new message.
  */
 export const EligibleWorkSchema: GenMessage<EligibleWork> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 14);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 16);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ListEligibleWorkResponse
@@ -587,7 +639,7 @@ export type ListEligibleWorkResponse = Message<"trogonai.teams.v1alpha1.ListElig
  * Use `create(ListEligibleWorkResponseSchema)` to create a new message.
  */
 export const ListEligibleWorkResponseSchema: GenMessage<ListEligibleWorkResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 15);
+  messageDesc(file_trogonai_teams_v1alpha1_team_work_service, 17);
 
 /**
  * Hosted Console and Agent operations for role-based anycast work.
@@ -614,6 +666,16 @@ export const TeamWorkService: GenService<{
     methodKind: "unary";
     input: typeof ClaimWorkRequestSchema;
     output: typeof ClaimWorkResponseSchema;
+  },
+  /**
+   * Agent only. Recheck the current private request before reserving capacity.
+   *
+   * @generated from rpc trogonai.teams.v1alpha1.TeamWorkService.ClaimPrivateWork
+   */
+  claimPrivateWork: {
+    methodKind: "unary";
+    input: typeof ClaimPrivateWorkRequestSchema;
+    output: typeof ClaimPrivateWorkResponseSchema;
   },
   /**
    * @generated from rpc trogonai.teams.v1alpha1.TeamWorkService.RenewWork
@@ -650,7 +712,7 @@ export const TeamWorkService: GenService<{
   /**
    * Bounded eligible-only discovery for the authenticated Agent. Fail closed:
    * omit any offer the caller is not eligible to claim. Listing never grants a
-   * claim; ClaimWork is still required.
+   * claim. Use ClaimPrivateWork for a dedicated private worker or ClaimWork for a generic claim.
    *
    * @generated from rpc trogonai.teams.v1alpha1.TeamWorkService.ListEligibleWork
    */

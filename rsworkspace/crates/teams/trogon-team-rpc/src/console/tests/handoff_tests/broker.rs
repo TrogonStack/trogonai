@@ -30,15 +30,19 @@ fn acp_prefix(caller: &str) -> &'static str {
 
 impl Broker {
     pub async fn start() -> Result<Self> {
-        Self::start_with(&["quinn", "remy"]).await
+        Self::start_with(&["quinn", "remy"], None).await
     }
 
     /// Opt-in three-agent broker. Default [`Self::start`] stays two-agent.
     pub async fn with_sage() -> Result<Self> {
-        Self::start_with(&["quinn", "remy", "sage"]).await
+        Self::start_with(&["quinn", "remy", "sage"], None).await
     }
 
-    async fn start_with(names: &[&str]) -> Result<Self> {
+    pub async fn private_reviewer() -> Result<Self> {
+        Self::start_with(&["quinn", "remy"], Some("remy")).await
+    }
+
+    async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
         let service = KeyPair::new_user();
         let agents: Vec<_> = names
             .iter()
@@ -50,7 +54,11 @@ impl Broker {
             let grants = PeerPermissions::for_connection(&account()?, &principal, &PeerConnectionId::new("conn")?)?;
             let mut publish = grants.publish_allow().to_vec();
             publish.extend(trogon_team_rpc::channel_publish_subjects(&account()?, &principal)?);
-            publish.extend(trogon_team_rpc::work_publish_subjects(&account()?, &principal)?);
+            if private_worker == Some(caller.as_str()) {
+                publish.extend(trogon_team_rpc::private_role_publish_subjects(&account()?, &principal)?);
+            } else {
+                publish.extend(trogon_team_rpc::work_publish_subjects(&account()?, &principal)?);
+            }
             publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();
             let prefix = acp_prefix(caller);

@@ -2,9 +2,10 @@ mod paging_tests;
 use std::sync::Mutex;
 
 use async_trait::async_trait;
+use trogonai_proto::peers::v1alpha1::AttachmentRef;
 use trogonai_proto::teams::{
-    ClaimWorkRequest, ClaimWorkResponse, EligibleWork, ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId,
-    TeamId, WorkView,
+    ClaimPrivateWorkRequest, ClaimPrivateWorkResponse, ClaimWorkRequest, ClaimWorkResponse, EligibleWork,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, ProjectId, TeamId, WorkView,
 };
 
 use super::{
@@ -19,6 +20,14 @@ fn project() -> ProjectId {
 fn team() -> TeamId {
     TeamId {
         value: Some("team".into()),
+    }
+}
+
+fn attachment() -> AttachmentRef {
+    AttachmentRef {
+        peer_id: Some("peer-1".into()),
+        connector_id: Some("connector-1".into()),
+        generation: Some(7),
     }
 }
 
@@ -59,11 +68,24 @@ fn claimed(task_id: &str, revision: u64, budget: u64) -> ClaimWorkResponse {
     }
 }
 
+fn private_claimed(task_id: &str, revision: u64, budget: u64) -> ClaimPrivateWorkResponse {
+    ClaimPrivateWorkResponse {
+        work: claimed(task_id, revision, budget).work,
+    }
+}
+
+#[derive(Debug, Clone)]
+enum RecordedClaim {
+    Work(ClaimWorkRequest),
+    Private(ClaimPrivateWorkRequest),
+}
+
 struct ScriptedPool {
     pages: Mutex<std::collections::VecDeque<ListEligibleWorkResponse>>,
     offers: Mutex<Result<Vec<EligibleWork>, PoolFault>>,
-    claims: Mutex<Vec<Result<ClaimWorkResponse, PoolFault>>>,
-    claim_requests: Mutex<Vec<ClaimWorkRequest>>,
+    work_claims: Mutex<Vec<Result<ClaimWorkResponse, PoolFault>>>,
+    private_claims: Mutex<Vec<Result<ClaimPrivateWorkResponse, PoolFault>>>,
+    recorded: Mutex<Vec<RecordedClaim>>,
     list_calls: Mutex<usize>,
 }
 
@@ -72,8 +94,9 @@ impl Default for ScriptedPool {
         Self {
             pages: Mutex::default(),
             offers: Mutex::new(Ok(Vec::new())),
-            claims: Mutex::new(Vec::new()),
-            claim_requests: Mutex::new(Vec::new()),
+            work_claims: Mutex::new(Vec::new()),
+            private_claims: Mutex::new(Vec::new()),
+            recorded: Mutex::new(Vec::new()),
             list_calls: Mutex::new(0),
         }
     }
@@ -88,14 +111,21 @@ impl ScriptedPool {
     }
 
     fn push_claim(&self, outcome: Result<ClaimWorkResponse, PoolFault>) {
-        self.claims
+        self.work_claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(outcome);
+    }
+
+    fn push_private_claim(&self, outcome: Result<ClaimPrivateWorkResponse, PoolFault>) {
+        self.private_claims
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .push(outcome);
     }
 
     fn claim_count(&self) -> usize {
-        self.claim_requests
+        self.recorded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .len()
@@ -108,22 +138,45 @@ impl ScriptedPool {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn claim_budgets(&self) -> Vec<Option<u64>> {
-        self.claim_requests
+    fn recorded(&self) -> Vec<RecordedClaim> {
+        self.recorded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .map(|request| request.budget)
+            .clone()
+    }
+
+    fn claim_budgets(&self) -> Vec<Option<u64>> {
+        self.recorded()
+            .into_iter()
+            .map(|call| match call {
+                RecordedClaim::Work(request) => request.budget,
+                RecordedClaim::Private(request) => request.claim.as_option().and_then(|claim| claim.budget),
+            })
             .collect()
     }
 
     fn claim_task_ids(&self) -> Vec<Option<String>> {
-        self.claim_requests
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .iter()
-            .map(|request| request.task_id.clone())
+        self.recorded()
+            .into_iter()
+            .map(|call| match call {
+                RecordedClaim::Work(request) => request.task_id,
+                RecordedClaim::Private(request) => request.claim.as_option().and_then(|claim| claim.task_id.clone()),
+            })
             .collect()
+    }
+
+    fn work_claim_count(&self) -> usize {
+        self.recorded()
+            .iter()
+            .filter(|call| matches!(call, RecordedClaim::Work(_)))
+            .count()
+    }
+
+    fn private_claim_count(&self) -> usize {
+        self.recorded()
+            .iter()
+            .filter(|call| matches!(call, RecordedClaim::Private(_)))
+            .count()
     }
 }
 
@@ -154,11 +207,32 @@ impl WorkPoolRpc for ScriptedPool {
     }
 
     async fn claim_work(&self, request: ClaimWorkRequest) -> Result<ClaimWorkResponse, PoolFault> {
-        self.claim_requests
+        self.recorded
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push(request);
-        let mut claims = self.claims.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            .push(RecordedClaim::Work(request));
+        let mut claims = self
+            .work_claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if claims.is_empty() {
+            return Err(PoolFault::Failed);
+        }
+        claims.remove(0)
+    }
+
+    async fn claim_private_work(
+        &self,
+        request: ClaimPrivateWorkRequest,
+    ) -> Result<ClaimPrivateWorkResponse, PoolFault> {
+        self.recorded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(RecordedClaim::Private(request));
+        let mut claims = self
+            .private_claims
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if claims.is_empty() {
             return Err(PoolFault::Failed);
         }
@@ -184,13 +258,16 @@ async fn run_private(
     role_id: &str,
     maximum_budget: u64,
 ) -> Result<Option<WorkView>, ClaimNextError> {
+    let attachment = attachment();
     claim_next_for_role_with(
         pool,
         project(),
         team(),
         role_id,
         maximum_budget,
-        OfferKind::PrivateReady,
+        OfferKind::PrivateReady {
+            attachment: &attachment,
+        },
         async || Ok(()),
     )
     .await
@@ -220,6 +297,8 @@ async fn claims_the_first_matching_offer_with_full_budget() {
     ));
     assert_eq!(pool.list_count(), 1);
     assert_eq!(pool.claim_count(), 1);
+    assert_eq!(pool.work_claim_count(), 1);
+    assert_eq!(pool.private_claim_count(), 0);
     assert_eq!(pool.claim_budgets(), vec![Some(7)]);
     assert_eq!(pool.claim_task_ids(), vec![Some("task-a".into())]);
 }
@@ -373,6 +452,7 @@ async fn scans_once_and_caps_claim_attempts_at_eight() {
     assert_eq!(run(&pool, "builder", 10).await, Ok(None));
     assert_eq!(pool.list_count(), 1);
     assert_eq!(pool.claim_count(), MAX_CLAIM_ATTEMPTS);
+    assert_eq!(pool.work_claim_count(), MAX_CLAIM_ATTEMPTS);
     assert_eq!(
         pool.claim_task_ids(),
         (1..=8)
@@ -412,6 +492,7 @@ async fn never_follows_an_inconsistent_success_with_another_claim() {
             })
         );
         assert_eq!(pool.claim_count(), 1);
+        assert_eq!(pool.work_claim_count(), 1);
     }
 }
 
@@ -474,7 +555,7 @@ async fn private_ready_skips_offers_that_are_not_marked_ready() {
         },
         private_offer("ready", 3, "builder", 2),
     ]);
-    pool.push_claim(Ok(claimed("ready", 4, 2)));
+    pool.push_private_claim(Ok(private_claimed("ready", 4, 2)));
 
     let result = run_private(&pool, "builder", 10).await;
     assert!(matches!(
@@ -482,7 +563,8 @@ async fn private_ready_skips_offers_that_are_not_marked_ready() {
         Ok(Some(work)) if work.task_id.as_deref() == Some("ready")
     ));
     assert_eq!(pool.claim_task_ids(), vec![Some("ready".into())]);
-    assert_eq!(pool.claim_count(), 1);
+    assert_eq!(pool.private_claim_count(), 1);
+    assert_eq!(pool.work_claim_count(), 0);
 }
 
 #[tokio::test]
@@ -495,6 +577,8 @@ async fn ordinary_claim_still_accepts_offers_without_private_ready() {
         result,
         Ok(Some(work)) if work.task_id.as_deref() == Some("plain")
     ));
+    assert_eq!(pool.work_claim_count(), 1);
+    assert_eq!(pool.private_claim_count(), 0);
 }
 
 #[tokio::test]
@@ -503,7 +587,7 @@ async fn private_ready_claims_only_the_first_ready_candidate() {
         private_offer("first", 1, "builder", 2),
         private_offer("second", 2, "builder", 2),
     ]);
-    pool.push_claim(Ok(claimed("first", 2, 2)));
+    pool.push_private_claim(Ok(private_claimed("first", 2, 2)));
 
     let result = run_private(&pool, "builder", 10).await;
     assert!(matches!(
@@ -511,6 +595,122 @@ async fn private_ready_claims_only_the_first_ready_candidate() {
         Ok(Some(work)) if work.task_id.as_deref() == Some("first")
     ));
     assert_eq!(pool.claim_count(), 1);
+    assert_eq!(pool.private_claim_count(), 1);
+}
+
+#[tokio::test]
+async fn private_claim_sends_exact_attachment_and_never_claim_work() {
+    let pool = ScriptedPool::with_offers(vec![private_offer("ready", 3, "builder", 2)]);
+    pool.push_private_claim(Ok(private_claimed("ready", 4, 2)));
+    pool.push_claim(Ok(claimed("ready", 4, 2)));
+
+    assert!(run_private(&pool, "builder", 10).await.is_ok());
+    assert_eq!(pool.private_claim_count(), 1);
+    assert_eq!(pool.work_claim_count(), 0);
+    let recorded = pool.recorded();
+    let expected = ClaimPrivateWorkRequest {
+        peer_id: Some("peer-1".into()),
+        connector_id: Some("connector-1".into()),
+        generation: Some(7),
+        claim: ClaimWorkRequest {
+            project_id: project().into(),
+            team_id: team().into(),
+            task_id: Some("ready".into()),
+            expected_revision: Some(3),
+            role_id: Some("builder".into()),
+            budget: Some(2),
+        }
+        .into(),
+    };
+    assert!(matches!(recorded.as_slice(), [RecordedClaim::Private(request)] if request == &expected));
+}
+
+#[tokio::test]
+async fn private_claim_failure_never_falls_back_to_claim_work() {
+    let pool = ScriptedPool::with_offers(vec![
+        private_offer("lost", 1, "builder", 2),
+        private_offer("next", 2, "builder", 2),
+    ]);
+    pool.push_private_claim(Err(PoolFault::TimedOut));
+    pool.push_claim(Ok(claimed("lost", 2, 2)));
+    pool.push_private_claim(Ok(private_claimed("next", 3, 2)));
+
+    assert_eq!(
+        run_private(&pool, "builder", 10).await,
+        Err(ClaimNextError::ClaimTimedOut { task_id: "lost".into() })
+    );
+    assert_eq!(pool.private_claim_count(), 1);
+    assert_eq!(pool.work_claim_count(), 0);
+    assert_eq!(pool.claim_count(), 1);
+}
+
+#[tokio::test]
+async fn private_conflicts_keep_budget_without_duplicate_retries() {
+    let pool = ScriptedPool::with_offers(vec![
+        private_offer("first", 1, "builder", 2),
+        private_offer("second", 2, "builder", 2),
+        private_offer("third", 3, "builder", 2),
+    ]);
+    pool.push_private_claim(Err(PoolFault::Conflict));
+    pool.push_private_claim(Ok(private_claimed("second", 3, 2)));
+    pool.push_claim(Ok(claimed("first", 2, 2)));
+
+    let result = run_private(&pool, "builder", 10).await;
+    assert!(matches!(
+        result,
+        Ok(Some(work)) if work.task_id.as_deref() == Some("second")
+    ));
+    assert_eq!(pool.private_claim_count(), 2);
+    assert_eq!(pool.work_claim_count(), 0);
+    assert_eq!(pool.claim_task_ids(), vec![Some("first".into()), Some("second".into())]);
+}
+
+#[tokio::test]
+async fn private_conflict_cap_stops_without_extra_attempts() {
+    let offers = (1..=12)
+        .map(|index| private_offer(&format!("task-{index:02}"), index, "builder", 1))
+        .collect();
+    let pool = ScriptedPool::with_offers(offers);
+    for _ in 0..MAX_CLAIM_ATTEMPTS {
+        pool.push_private_claim(Err(PoolFault::Conflict));
+    }
+    pool.push_claim(Ok(claimed("task-01", 2, 1)));
+
+    assert_eq!(run_private(&pool, "builder", 10).await, Ok(None));
+    assert_eq!(pool.private_claim_count(), MAX_CLAIM_ATTEMPTS);
+    assert_eq!(pool.work_claim_count(), 0);
+    assert_eq!(pool.claim_count(), MAX_CLAIM_ATTEMPTS);
+}
+
+#[tokio::test]
+async fn incomplete_attachment_fails_closed_without_any_claim_rpc() {
+    let pool = ScriptedPool::with_offers(vec![private_offer("ready", 1, "builder", 2)]);
+    pool.push_private_claim(Ok(private_claimed("ready", 2, 2)));
+    pool.push_claim(Ok(claimed("ready", 2, 2)));
+    let attachment = AttachmentRef {
+        peer_id: Some("peer-1".into()),
+        connector_id: None,
+        generation: Some(7),
+    };
+    let result = claim_next_for_role_with(
+        &pool,
+        project(),
+        team(),
+        "builder",
+        10,
+        OfferKind::PrivateReady {
+            attachment: &attachment,
+        },
+        async || Ok(()),
+    )
+    .await;
+    assert_eq!(
+        result,
+        Err(ClaimNextError::ClaimCorrupt {
+            task_id: "ready".into()
+        })
+    );
+    assert_eq!(pool.claim_count(), 0);
 }
 
 #[test]

@@ -92,6 +92,8 @@ macro_rules! local_operation {
                 owner: &TrustedPeerOwner,
                 request: peer::$request,
             ) -> Result<Self::Response, ServiceFault> {
+                // Private admission holds the write guard through the Work append.
+                let _gate = self.preparation.read().await;
                 self.local_application(owner).await?.execute(owner, request).await
             }
         }

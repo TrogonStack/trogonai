@@ -19,7 +19,7 @@ mod work_pool;
 pub use acp_turn::AcpTurn;
 pub use channel_client::{
     ChannelRpcClient, JobRpcClient, WorkRpcClient, channel_publish_subjects, job_publish_subjects,
-    work_publish_subjects,
+    private_role_publish_subjects, work_publish_subjects,
 };
 pub use connection::{authenticated_client, authenticated_worker};
 pub use connector::{ClaimedAssignment, run_attached, run_claimed};

@@ -14,13 +14,15 @@ import "trogonai/teams/v1alpha1/identity.proto";
 service TeamWorkService {
   rpc OfferWork(OfferWorkRequest) returns (OfferWorkResponse);
   rpc ClaimWork(ClaimWorkRequest) returns (ClaimWorkResponse);
+  // Agent only. Recheck the current private request before reserving capacity.
+  rpc ClaimPrivateWork(ClaimPrivateWorkRequest) returns (ClaimPrivateWorkResponse);
   rpc RenewWork(RenewWorkRequest) returns (RenewWorkResponse);
   rpc CompleteWork(CompleteWorkRequest) returns (CompleteWorkResponse);
   rpc CancelWork(CancelWorkRequest) returns (CancelWorkResponse);
   rpc GetWork(GetWorkRequest) returns (GetWorkResponse);
   // Bounded eligible-only discovery for the authenticated Agent. Fail closed:
   // omit any offer the caller is not eligible to claim. Listing never grants a
-  // claim; ClaimWork is still required.
+  // claim. Use ClaimPrivateWork for a dedicated private worker or ClaimWork for a generic claim.
   rpc ListEligibleWork(ListEligibleWorkRequest) returns (ListEligibleWorkResponse);
 }
 
@@ -77,6 +79,19 @@ message ClaimWorkRequest {
 }
 
 message ClaimWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+// The host matches the authenticated Session and current attachment against
+// the private inbox. The caller cannot nominate a correlation or a recipient.
+message ClaimPrivateWorkRequest {
+  ClaimWorkRequest claim = 1 [(buf.validate.field).required = true];
+  string peer_id = 2 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message ClaimPrivateWorkResponse {
   WorkView work = 1 [(buf.validate.field).required = true];
 }
 

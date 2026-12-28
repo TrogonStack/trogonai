@@ -52,5 +52,23 @@ fn work_and_job_grants_are_opt_in_and_service_scoped() -> anyhow::Result<()> {
         work.iter().any(|subject| subject.ends_with("ListEligibleWork")),
         "ListEligibleWork stays an opt-in TeamWorkService grant"
     );
+    assert!(
+        work.iter().any(|subject| subject.ends_with("ClaimPrivateWork")),
+        "ClaimPrivateWork is an opt-in TeamWorkService grant"
+    );
+    assert!(
+        work.iter().any(|subject| subject.ends_with("ClaimWork")),
+        "ClaimWork remains available beside ClaimPrivateWork"
+    );
+    Ok(())
+}
+
+#[test]
+fn private_worker_can_only_claim_through_private_admission() -> anyhow::Result<()> {
+    let subjects = private_role_publish_subjects(&account()?, &principal()?)?;
+    assert_eq!(subjects.len(), 4);
+    for method in ["ListEligibleWork", "GetWork", "ClaimPrivateWork", "CompleteWork"] {
+        assert!(subjects.contains(&format!("peer.v1.remy.TeamWorkService.{method}")));
+    }
     Ok(())
 }

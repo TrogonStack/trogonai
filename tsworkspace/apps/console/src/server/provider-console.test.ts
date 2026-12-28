@@ -1368,6 +1368,8 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
     ),
   ).toBe(true);
   expect(work.method.claimWork.methodKind).toBe('unary');
+  expect(work.method.claimPrivateWork.methodKind).toBe('unary');
+  expect(teamWorkPaths.has('/' + teamWorkService + '/ClaimPrivateWork')).toBe(false);
   expect(teamWorkPaths.has('/' + teamWorkService + '/ClaimWork')).toBe(false);
   const jobs = teamJob.TeamJobService;
   expect(jobs.typeName).toBe(teamJobService);
@@ -1442,7 +1444,7 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
     ...['CreateChannel', 'ReadChannel', 'ListChannels'].map((name) => '/' + teamChannelService + '/' + name + '/'),
     ...['AssignRoleGrant', 'GetRoleGrant/', 'RevokeRoleGrant/'].map((name) => '/' + teamRoleService + '/' + name),
-    ...['ClaimWork', 'RenewWork', 'CompleteWork'].map((name) => '/' + teamWorkService + '/' + name),
+    ...['ClaimWork', 'ClaimPrivateWork', 'RenewWork', 'CompleteWork'].map((name) => '/' + teamWorkService + '/' + name),
     ...['OfferWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
     ...['SubmitStepResult', 'SubmitReview'].map((name) => '/' + teamJobService + '/' + name),
     ...['OpenJob', 'GetJob'].map((name) => '/' + teamJobService + '/' + name + '/'),

@@ -490,13 +490,15 @@ external effect with its own idempotency key before retrying a task.
 ### Claim from an enrolled Agent
 
 Use a dedicated connection and reply inbox as for `team-channel`. Add the
-exact publish subjects from `trogon_team_rpc::work_publish_subjects` to
+required publish subjects from `trogon_team_rpc::work_publish_subjects` to
 the worker's permissions. Use `job_publish_subjects` for job participants.
 Grant these independently. Neither set includes the administrator methods.
 
 In a tenant account the subject is
 `peer.v1.<caller>.<service>.<method>`. Use `TeamWorkService` for
-`ListEligibleWork`, `GetWork`, `ClaimWork`, `RenewWork` and `CompleteWork`. Use
+`ListEligibleWork`, `GetWork`, `ClaimWork`, `RenewWork` and `CompleteWork`.
+[Private role workers](#wait-for-a-private-role-assignment) use
+`ClaimPrivateWork` in place of `ClaimWork`. Use
 `TeamJobService` for `GetJob`, `SubmitStepResult` and `SubmitReview`.
 
 ```sh
@@ -640,9 +642,13 @@ starting another worker after an upgrade.
 Use a dedicated Session to claim and answer one matching assignment.
 Check the Console’s Agent presence list for a ready private role worker. This observation
 does not identify its configured role, prove its grant or reserve capacity.
-Give the worker the Peer and ACP permissions above and the Team Work
-publish subjects for `ListEligibleWork`, `ClaimWork`, `GetWork` and
-`CompleteWork`. Keep the ordinary `run` consumer stopped on this Session.
+Give the worker the Peer and ACP permissions above. Use
+`trogon_team_rpc::private_role_publish_subjects` for the Team Work
+publish subjects for `ListEligibleWork`, `ClaimPrivateWork`, `GetWork` and
+`CompleteWork`. Omit `ClaimWork` from this connection. Upgrade the host
+and grant the new subject before upgrading the worker. The worker never
+falls back to a generic claim. Keep the ordinary `run` consumer stopped
+on this Session.
 
 ```sh
 team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
@@ -669,9 +675,12 @@ offer matches and exits silently after completing a claim.
 
 The wait limit applies to starting discovery scans. It does not cancel
 an in-flight claim or set a deadline for the model turn. The readiness
-flag is a hint. The worker still checks the current claim, request ID
-and lease before processing a message. An Agent with the same role cannot
-read another Session’s private request. To keep a generic role worker
+flag is a hint. Before reserving capacity, the host checks that the
+worker still owns the same attachment and the offer still matches the
+active request at the front of its inbox. A pause or cancellation
+between discovery and claim prevents the reservation. The worker checks
+the claim, request ID and lease again before processing a message. An Agent
+with the same role cannot read another Session’s private request. To keep a generic role worker
 from reserving the same offer, restrict eligibility to the intended
 reviewer.
 

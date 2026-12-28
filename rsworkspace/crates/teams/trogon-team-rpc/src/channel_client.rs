@@ -3,12 +3,12 @@ use trogon_peer_nats::{
     PeerAccount, PeerIngress, PeerIngressError, PeerPrincipal, PeerRequester, PeerRequesterConfig, PeerRpcClientError,
 };
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest,
-    CompleteWorkResponse, GetJobRequest, GetJobResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
-    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
-    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
-    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse,
-    SubmitStepResultRequest, SubmitStepResultResponse,
+    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimPrivateWorkRequest, ClaimPrivateWorkResponse,
+    ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse, GetJobRequest, GetJobResponse,
+    GetWorkRequest, GetWorkResponse, JoinChannelRequest, JoinChannelResponse, LeaveChannelRequest,
+    LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest, ListEligibleWorkResponse,
+    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
+    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
 };
 
 use crate::constants::{
@@ -49,6 +49,20 @@ pub fn work_publish_subjects(
     principal: &PeerPrincipal,
 ) -> Result<Vec<String>, PeerIngressError> {
     publish_subjects(account, principal, TEAM_WORK_SERVICE_NAME, &TEAM_WORK_AGENT_METHODS)
+}
+
+/// Minimal Team Work permissions for a dedicated private role worker.
+/// A connection with these grants cannot claim arbitrary offers or renew leases.
+pub fn private_role_publish_subjects(
+    account: &PeerAccount,
+    principal: &PeerPrincipal,
+) -> Result<Vec<String>, PeerIngressError> {
+    publish_subjects(
+        account,
+        principal,
+        TEAM_WORK_SERVICE_NAME,
+        &["ListEligibleWork", "GetWork", "ClaimPrivateWork", "CompleteWork"],
+    )
 }
 
 /// Opt-in Agent TeamJobService publish grants. Separate from channel and Peer defaults.
@@ -174,6 +188,13 @@ impl WorkRpcClient {
 
     pub async fn claim_work(&self, request: &ClaimWorkRequest) -> Result<ClaimWorkResponse, PeerRpcClientError> {
         self.inner.call("ClaimWork", request).await
+    }
+
+    pub async fn claim_private_work(
+        &self,
+        request: &ClaimPrivateWorkRequest,
+    ) -> Result<ClaimPrivateWorkResponse, PeerRpcClientError> {
+        self.inner.call("ClaimPrivateWork", request).await
     }
 
     pub async fn renew_work(&self, request: &RenewWorkRequest) -> Result<RenewWorkResponse, PeerRpcClientError> {

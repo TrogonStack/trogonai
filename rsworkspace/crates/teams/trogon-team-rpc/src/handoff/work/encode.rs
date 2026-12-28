@@ -12,6 +12,7 @@ pub(super) fn encode_response(method: &str, view: &WorkView, context: &super::Co
     Ok(match method {
         "OfferWork" => wire::OfferWorkResponse { work: work.into() }.encode_to_vec(),
         "ClaimWork" => wire::ClaimWorkResponse { work: work.into() }.encode_to_vec(),
+        "ClaimPrivateWork" => wire::ClaimPrivateWorkResponse { work: work.into() }.encode_to_vec(),
         "RenewWork" => wire::RenewWorkResponse { work: work.into() }.encode_to_vec(),
         "CompleteWork" => wire::CompleteWorkResponse { work: work.into() }.encode_to_vec(),
         "CancelWork" => wire::CancelWorkResponse { work: work.into() }.encode_to_vec(),
