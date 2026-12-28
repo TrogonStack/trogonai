@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, ResultId, RoleId, UnixMillis,
-    WorkScope,
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, PrivateRecipient, ResultId,
+    RoleId, UnixMillis, WorkScope,
 };
 
 /// Ordered history of one anycast work stream.
@@ -10,6 +10,7 @@ use super::{
 #[serde(tag = "type", content = "payload")]
 pub enum WorkEvent {
     Offered(WorkOffered),
+    PrivateOffered(WorkPrivateOffered),
     Claimed(WorkClaimed),
     Renewed(WorkRenewed),
     Completed(WorkCompleted),
@@ -26,6 +27,13 @@ pub struct WorkOffered {
     pub evidence: EvidenceRef,
     pub required_capabilities: Vec<CapabilityId>,
     pub budget: Budget,
+}
+
+/// Privately bound offer. Distinct event type so older readers reject the payload.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkPrivateOffered {
+    pub offered: WorkOffered,
+    pub recipient: PrivateRecipient,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

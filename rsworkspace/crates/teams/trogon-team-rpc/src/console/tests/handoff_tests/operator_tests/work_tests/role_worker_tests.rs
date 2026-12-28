@@ -176,14 +176,18 @@ async fn packaged_run_role_skips_generic_offer_and_completes_one_private_assignm
             assert!(!request_id.is_empty());
             assert_eq!(send_by_role().await?, request_id);
 
-            let correlated = OfferWorkRequest {
-                correlation_id: Some(request_id.clone()),
-                ..offer()
+            let correlated = OfferPrivateWorkRequest {
+                offer: OfferWorkRequest {
+                    correlation_id: Some(request_id.clone()),
+                    ..offer()
+                }
+                .into(),
+                recipient_agent_id: Some("review-agent".into()),
             };
-            let offered = send(&app, &operator, WORK, "OfferWork", &correlated, StatusCode::OK).await?;
+            let offered = send(&app, &operator, WORK, "OfferPrivateWork", &correlated, StatusCode::OK).await?;
             without_private(&offered);
             assert_eq!(
-                send(&app, &operator, WORK, "OfferWork", &correlated, StatusCode::OK).await?,
+                send(&app, &operator, WORK, "OfferPrivateWork", &correlated, StatusCode::OK).await?,
                 offered
             );
             Ok::<_, anyhow::Error>(request_id)

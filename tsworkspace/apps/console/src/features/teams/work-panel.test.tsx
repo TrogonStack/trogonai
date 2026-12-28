@@ -31,6 +31,7 @@ function workSnapshot(overrides: Partial<WorkSnapshot> = {}): WorkSnapshot {
     resultId: '',
     resultCorrelationId: '',
     resultEvidenceRef: '',
+    privateRecipientAgentId: '',
     ...overrides,
   };
 }
@@ -78,6 +79,9 @@ function mockWork(partial: Partial<WorkClient> = {}): WorkClient {
   return {
     getWork: vi.fn(async () => workSnapshot()),
     offerWork: vi.fn(async () => workSnapshot()),
+    offerPrivateWork: vi.fn(async (input) =>
+      workSnapshot({ privateRecipientAgentId: input.recipientAgentId, correlationId: input.correlationId }),
+    ),
     cancelWork: vi.fn(async () => workSnapshot({ status: 'cancelled', revision: 9007199254740994n })),
     ...partial,
   };
@@ -226,10 +230,13 @@ it('fills correlation from an eligible pending private request without offering 
   expect(screen.getByLabelText('Budget')).toHaveValue('');
   expect(screen.queryByLabelText('Requested work terms')).toBeNull();
   expect(work.offerWork).not.toHaveBeenCalled();
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText('Correlation ID'), { target: { value: 'manual-corr' } });
   expect(screen.getByLabelText('Correlation ID')).toHaveValue('manual-corr');
   expect(picker).toHaveValue('');
+  expect(screen.getByText(/Manual correlation stays open to eligible workers/)).toBeVisible();
   expect(work.offerWork).not.toHaveBeenCalled();
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
 });
 
 it('shows read-only requested work and copies it into the offer draft only on explicit action', async () => {
@@ -257,6 +264,7 @@ it('shows read-only requested work and copies it into the offer draft only on ex
   expect(screen.getByLabelText('Role ID')).toHaveValue('');
   expect(screen.getByLabelText('Budget')).toHaveValue('');
   expect(work.offerWork).not.toHaveBeenCalled();
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
   const terms = screen.getByLabelText('Requested work terms');
   expect(within(terms).getByText('Requested role')).toBeVisible();
   expect(within(terms).getByText('reviewer')).toBeVisible();
@@ -266,12 +274,14 @@ it('shows read-only requested work and copies it into the offer draft only on ex
   expect(within(terms).getByText('agent:remy')).toBeVisible();
   expect(within(terms).getByText('Requested capabilities')).toBeVisible();
   expect(within(terms).getByText('payments.review')).toBeVisible();
+  expect(screen.getByText(/can claim this offer/)).toHaveTextContent('agent:remy');
   fireEvent.click(screen.getByRole('button', { name: 'Use requested terms for offer draft' }));
   expect(screen.getByLabelText('Role ID')).toHaveValue('reviewer');
   expect(screen.getByLabelText('Budget')).toHaveValue('40');
   expect(screen.getByRole('button', { name: 'Remove payments.review' })).toBeVisible();
   expect(screen.getByText(/Copied the requested terms/)).toBeVisible();
   expect(work.offerWork).not.toHaveBeenCalled();
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '20' } });
   fireEvent.change(picker, { target: { value: 'msg-empty-caps' } });
   expect(screen.getByLabelText('Correlation ID')).toHaveValue('msg-empty-caps');
@@ -284,7 +294,9 @@ it('shows read-only requested work and copies it into the offer draft only on ex
   expect(within(emptyTerms).getByText('1')).toBeVisible();
   expect(within(emptyTerms).getByText('agent:sol')).toBeVisible();
   expect(within(emptyTerms).getByText('None')).toBeVisible();
+  expect(screen.getByText(/can claim this offer/)).toHaveTextContent('agent:sol');
   expect(work.offerWork).not.toHaveBeenCalled();
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
 });
 
 it('clears applied requested terms when the selected request leaves activity', async () => {
@@ -334,6 +346,7 @@ it('clears applied requested terms when the selected request leaves activity', a
   expect(screen.queryByRole('button', { name: 'Remove cap.a' })).toBeNull();
   expect(screen.queryByText(/Copied the requested terms/)).toBeNull();
   expect(work.offerWork).not.toHaveBeenCalled();
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
 });
 
 it('clears a selected pending request after it leaves current activity', async () => {
@@ -374,13 +387,18 @@ it('clears a selected pending request after it leaves current activity', async (
   expect(screen.getByText(/No eligible pending private requests/)).toBeVisible();
 });
 
-it('retains the offer identity when activity changes during an unconfirmed submission', async () => {
+it('offers a selected private request through offerPrivateWork and keeps the bound recipient on retry', async () => {
   let fail!: (reason: ConnectError) => void;
   const result = new Promise<WorkSnapshot>((_, reject) => {
     fail = reject;
   });
+  const privateOffer = workSnapshot({
+    privateRecipientAgentId: 'agent:remy',
+    correlationId: 'msg-private-1',
+  });
   const work = mockWork({
-    offerWork: vi.fn().mockReturnValueOnce(result).mockResolvedValueOnce(workSnapshot()),
+    offerPrivateWork: vi.fn().mockReturnValueOnce(result).mockResolvedValueOnce(privateOffer),
+    getWork: vi.fn(async () => privateOffer),
   });
   const view = render(page({ work, activityEntries: [activityEntry()] }));
   fireEvent.change(screen.getByLabelText('Task ID'), { target: { value: taskId } });
@@ -389,29 +407,63 @@ it('retains the offer identity when activity changes during an unconfirmed submi
   fireEvent.change(screen.getByRole('combobox', { name: 'Pending private request' }), {
     target: { value: 'msg-private-1' },
   });
+  expect(screen.getByText(/can claim this offer/)).toHaveTextContent('agent:remy');
+  expect(screen.getByText(/bound to the selected private recipient/)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
-  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(1));
-  const submitted = vi.mocked(work.offerWork).mock.calls[0][0];
+  await waitFor(() => expect(work.offerPrivateWork).toHaveBeenCalledTimes(1));
+  expect(work.offerWork).not.toHaveBeenCalled();
+  const submitted = vi.mocked(work.offerPrivateWork).mock.calls[0][0];
+  expect(submitted).toMatchObject({
+    project: projectId,
+    teamId,
+    taskId,
+    roleId: 'tester',
+    correlationId: 'msg-private-1',
+    evidenceRef: 'ev-1',
+    recipientAgentId: 'agent:remy',
+    budget: 0n,
+  });
   view.rerender(page({ work, activityEntries: [] }));
   expect(screen.getByLabelText('Correlation ID')).toBeDisabled();
   expect(screen.getByText(/This request left/)).toBeVisible();
+  expect(screen.getByText(/can claim this offer/)).toHaveTextContent('agent:remy');
   fail(new ConnectError('temporary', Code.Unavailable));
   expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
   expect(screen.getByText('Offer ID ' + submitted.offerId)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Offer work' })).toBeDisabled();
   view.rerender(page({ work, activityEntries: [activityEntry()] }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
-  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(work.offerWork).mock.calls[1][0]).toEqual(submitted);
+  await waitFor(() => expect(work.offerPrivateWork).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(work.offerPrivateWork).mock.calls[1][0]).toEqual(submitted);
+  expect(work.offerWork).not.toHaveBeenCalled();
+  expect(await screen.findByText('Private recipient')).toBeVisible();
+  expect(screen.getAllByText('agent:remy').length).toBeGreaterThan(0);
 });
 
-it('offers copied requested terms with stable retries while a pending request goes stale', async () => {
+it('shows the private recipient in a work snapshot and omits it for public offers', async () => {
+  const work = mockWork({
+    getWork: vi
+      .fn()
+      .mockResolvedValueOnce(workSnapshot({ privateRecipientAgentId: 'agent:remy' }))
+      .mockResolvedValueOnce(workSnapshot()),
+  });
+  await viewWork(work);
+  expect(screen.getByText('Private recipient')).toBeVisible();
+  expect(screen.getByText('agent:remy')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh work' }));
+  await waitFor(() => expect(screen.queryByText('Private recipient')).toBeNull());
+});
+
+it('offers copied requested terms privately with stable retries while a pending request goes stale', async () => {
   let fail!: (reason: ConnectError) => void;
   const result = new Promise<WorkSnapshot>((_, reject) => {
     fail = reject;
   });
   const work = mockWork({
-    offerWork: vi.fn().mockReturnValueOnce(result).mockResolvedValueOnce(workSnapshot()),
+    offerPrivateWork: vi
+      .fn()
+      .mockReturnValueOnce(result)
+      .mockResolvedValueOnce(workSnapshot({ privateRecipientAgentId: 'agent:remy', correlationId: 'msg-private-1' })),
     getWork: vi.fn(async () =>
       workSnapshot({ status: 'missing', revision: 0n, offerId: '', roleId: '', correlationId: '', evidenceRef: '' }),
     ),
@@ -427,30 +479,58 @@ it('offers copied requested terms with stable retries while a pending request go
   });
   fireEvent.click(screen.getByRole('button', { name: 'Use requested terms for offer draft' }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
-  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(1));
-  const submitted = vi.mocked(work.offerWork).mock.calls[0][0];
+  await waitFor(() => expect(work.offerPrivateWork).toHaveBeenCalledTimes(1));
+  expect(work.offerWork).not.toHaveBeenCalled();
+  const submitted = vi.mocked(work.offerPrivateWork).mock.calls[0][0];
   expect(submitted).toMatchObject({
     roleId: 'reviewer',
     correlationId: 'msg-private-1',
     evidenceRef: 'ev-1',
     requiredCapabilities: ['payments.review'],
     budget: 40n,
+    recipientAgentId: 'agent:remy',
   });
   view.rerender(page({ work, activityEntries: [] }));
   expect(screen.getByLabelText('Role ID')).toHaveValue('reviewer');
   expect(screen.getByLabelText('Budget')).toHaveValue('40');
   expect(screen.getByText(/This request left/)).toBeVisible();
+  expect(screen.getByText(/can claim this offer/)).toHaveTextContent('agent:remy');
   expect(screen.queryByLabelText('Requested work terms')).toBeNull();
   fail(new ConnectError('temporary', Code.Unavailable));
   expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
   expect(screen.getByText('Offer ID ' + submitted.offerId)).toBeVisible();
   view.rerender(page({ work, activityEntries: [entry] }));
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
-  await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(work.offerWork).mock.calls[1][0]).toEqual(submitted);
+  await waitFor(() => expect(work.offerPrivateWork).toHaveBeenCalledTimes(2));
+  expect(vi.mocked(work.offerPrivateWork).mock.calls[1][0]).toEqual(submitted);
+  expect(work.offerWork).not.toHaveBeenCalled();
 });
 
-it('offers work with a stable offer id across retries and structured capabilities', async () => {
+it('offers legacy private requests without terms through offerPrivateWork', async () => {
+  const work = mockWork({
+    getWork: vi.fn(async () =>
+      workSnapshot({ status: 'missing', revision: 0n, offerId: '', roleId: '', correlationId: '', evidenceRef: '' }),
+    ),
+  });
+  render(page({ work, activityEntries: [activityEntry()] }));
+  fireEvent.change(screen.getByLabelText('Task ID'), { target: { value: taskId } });
+  fireEvent.change(screen.getByLabelText('Role ID'), { target: { value: 'tester' } });
+  fireEvent.change(screen.getByLabelText('Evidence reference'), { target: { value: 'ev-1' } });
+  fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '5' } });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Pending private request' }), {
+    target: { value: 'msg-private-1' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
+  await waitFor(() => expect(work.offerPrivateWork).toHaveBeenCalledTimes(1));
+  expect(vi.mocked(work.offerPrivateWork).mock.calls[0][0]).toMatchObject({
+    correlationId: 'msg-private-1',
+    recipientAgentId: 'agent:remy',
+    budget: 5n,
+  });
+  expect(work.offerWork).not.toHaveBeenCalled();
+});
+
+it('keeps manual correlation on the general offerWork route with stable retries', async () => {
   const work = mockWork({
     offerWork: vi
       .fn()
@@ -466,6 +546,7 @@ it('offers work with a stable offer id across retries and structured capabilitie
   fireEvent.change(screen.getByLabelText('Correlation ID'), { target: { value: 'corr-1' } });
   fireEvent.change(screen.getByLabelText('Evidence reference'), { target: { value: 'ev-1' } });
   expect(screen.getByText(/blank or zero budget/)).toBeVisible();
+  expect(screen.getByText(/Manual correlation stays open to eligible workers/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Budget'), { target: { value: '30' } });
   expect(screen.getByText(/full budget fits their remaining capacity/)).toBeVisible();
   fireEvent.change(screen.getByLabelText('Required capability'), { target: { value: 'payments.test' } });
@@ -474,6 +555,7 @@ it('offers work with a stable offer id across retries and structured capabilitie
   expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
   fireEvent.click(screen.getByRole('button', { name: 'Offer work' }));
   await waitFor(() => expect(work.offerWork).toHaveBeenCalledTimes(2));
+  expect(work.offerPrivateWork).not.toHaveBeenCalled();
   const first = vi.mocked(work.offerWork).mock.calls[0][0];
   const second = vi.mocked(work.offerWork).mock.calls[1][0];
   expect(first).toMatchObject({
@@ -486,10 +568,12 @@ it('offers work with a stable offer id across retries and structured capabilitie
     requiredCapabilities: ['payments.test'],
     budget: 30n,
   });
+  expect(first).not.toHaveProperty('recipientAgentId');
   expect(first.offerId).toMatch(/^[0-9a-f-]{36}$/);
   expect(second.offerId).toBe(first.offerId);
   expect(first).not.toHaveProperty('caller');
   expect(first).not.toHaveProperty('authority');
+  expect(screen.queryByText('Private recipient')).toBeNull();
 });
 
 it('cancels claimed work with the observed revision and fencing token', async () => {

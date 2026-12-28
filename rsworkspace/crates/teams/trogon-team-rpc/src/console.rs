@@ -45,8 +45,11 @@ pub(super) fn router(
             .route(constants::CONTROL, post(handle));
         if peers.as_ref().is_some_and(|host| host.work_enabled()) {
             for (prefix, methods) in [
-                (constants::WORK, ["OfferWork", "GetWork", "CancelWork"]),
-                (constants::JOB, ["OpenJob", "GetJob", "CancelJob"]),
+                (
+                    constants::WORK,
+                    &["OfferWork", "OfferPrivateWork", "GetWork", "CancelWork"][..],
+                ),
+                (constants::JOB, &["OpenJob", "GetJob", "CancelJob"][..]),
             ] {
                 for method in methods {
                     routes = routes.route(&format!("{prefix}{method}"), post(handle));

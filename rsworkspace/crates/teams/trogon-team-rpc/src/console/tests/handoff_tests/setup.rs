@@ -164,12 +164,8 @@ impl Setup {
                 },
             )
             .await?;
-        for (index, (caller, name)) in agents.iter().enumerate() {
-            let revision = u64::try_from(index + 1)?;
-            provision(&js, &registry, name).await?;
-            hierarchy
-                .put(format!("agents.64656d6f.{}", hex::encode(name)), "shop".into())
-                .await?;
+        let mut members = std::collections::BTreeSet::new();
+        for (caller, name) in agents {
             let record = json!({
                 "version":1, "tenant_id":"demo", "project_id":"shop","team_id":"checkout","agent_id":name,
                 "session_id":format!("managed-{caller}"), "agent_revision":1,"collaboration_ref":"checkout",
@@ -180,6 +176,15 @@ impl Setup {
                     format!("64656d6f.{}", hex::encode(caller)),
                     serde_json::to_vec(&record)?.into(),
                 )
+                .await?;
+            // Multiple Session callers can share one Agent revision.
+            if !members.insert(*name) {
+                continue;
+            }
+            let revision = u64::try_from(members.len())?;
+            provision(&js, &registry, name).await?;
+            hierarchy
+                .put(format!("agents.64656d6f.{}", hex::encode(name)), "shop".into())
                 .await?;
             membership
                 .add_member(

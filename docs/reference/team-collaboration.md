@@ -148,6 +148,19 @@ from the sender’s outbox. Named sends and replies omit them. The projection
 excludes the private message, vault reference, Session identity and grant.
 Only a separate Work offer sets the terms a worker can claim.
 
+A signed `OfferPrivateWork` names a pending handoff through its correlation
+ID and asserts the expected recipient Agent. The host resolves the exact
+Peer and Agent revision from authorized Team history. A distinct event
+records that binding. Hosts that cannot decode the event reject the history.
+The binding survives claim expiry, restart, completion and cancellation.
+An exact offer retry uses the recorded binding even after the message
+leaves the pending list.
+
+Discovery filters private tasks before pagination. Agent reads, claims,
+renewals and completions require the same Peer and revision. Generic
+`ClaimWork` cannot take a bound task. Existing `OfferWork` tasks remain
+open to eligible workers even when their correlation matches a message ID.
+
 A dedicated role worker calls `ClaimPrivateWork` with the offer revision,
 Peer ID, connector ID and attachment generation. The host resolves the
 Agent from the authenticated Session and compares the stored offer

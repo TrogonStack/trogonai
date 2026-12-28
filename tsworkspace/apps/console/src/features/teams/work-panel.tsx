@@ -210,12 +210,13 @@ function WorkSection({
   const [budgetText, setBudgetText] = useState('');
   const [capabilityDraft, setCapabilityDraft] = useState('');
   const [capabilities, setCapabilities] = useState<string[]>([]);
-  const [offerPending, setOfferPending] = useState<{ offerId: string }>();
+  const [offerPending, setOfferPending] = useState<{ offerId: string; recipientAgentId: string }>();
   const [cancelOpen, setCancelOpen] = useState(false);
   const key = useMemo(() => workKey(project, teamId, taskId), [project, teamId, taskId]);
   const eligibleRequests = useMemo(() => eligiblePendingPrivateRequests(activityEntries), [activityEntries]);
   const selectedRequest = eligibleRequests.find((entry) => entry.handoffId === selectedHandoffId);
   const requestedWork = selectedRequest?.requestedWork;
+  const boundRecipientAgentId = offerPending?.recipientAgentId || selectedRequest?.recipientAgentId || '';
   const active = !!taskId;
 
   const clearAppliedTerms = () => {
@@ -254,7 +255,12 @@ function WorkSection({
       evidenceRef: string;
       requiredCapabilities: string[];
       budget: bigint;
-    }) => client.offerWork({ project, teamId, ...input }),
+      recipientAgentId: string;
+    }) => {
+      const { recipientAgentId, ...offer } = input;
+      if (recipientAgentId) return client.offerPrivateWork({ project, teamId, ...offer, recipientAgentId });
+      return client.offerWork({ project, teamId, ...offer });
+    },
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
     },
@@ -376,7 +382,9 @@ function WorkSection({
               event.preventDefault();
               if (busy || !canOffer || budget === undefined) return;
               const nextTaskId = draftTaskId.trim();
-              const stable = offerPending ?? { offerId: crypto.randomUUID() };
+              const recipientAgentId = boundRecipientAgentId;
+              if (selectedHandoffId && !recipientAgentId) return;
+              const stable = offerPending ?? { offerId: crypto.randomUUID(), recipientAgentId };
               setOfferPending(stable);
               offer.mutate({
                 taskId: nextTaskId,
@@ -386,16 +394,19 @@ function WorkSection({
                 evidenceRef: evidenceRef.trim(),
                 requiredCapabilities: capabilities,
                 budget,
+                recipientAgentId: stable.recipientAgentId,
               });
             }}
           >
             <p className="text-sm font-medium">Offer work</p>
             <p className="text-muted-foreground text-sm">
-              {budget === 0n
-                ? 'A blank or zero budget limits this offer to Agents who know the task ID.'
-                : budget === undefined
-                  ? 'Enter a whole number for the budget.'
-                  : 'Agents can discover this offer when their role and capabilities match and the full budget fits their remaining capacity.'}
+              {boundRecipientAgentId
+                ? 'This offer is bound to the selected private recipient. Only the original Session of that Agent can claim it.'
+                : budget === 0n
+                  ? 'A blank or zero budget limits this offer to Agents who know the task ID.'
+                  : budget === undefined
+                    ? 'Enter a whole number for the budget.'
+                    : 'Agents can discover this offer when their role and capabilities match and the full budget fits their remaining capacity.'}
             </p>
             <div className="grid gap-3">
               {staleSelection && offerPending ? (
@@ -576,6 +587,15 @@ function WorkSection({
               <Button type="submit" disabled={!canOffer || busy}>
                 {offer.isPending ? 'Offering…' : 'Offer work'}
               </Button>
+              {boundRecipientAgentId ? (
+                <span className="text-sm wrap-anywhere">
+                  Only <bdi className="font-mono">{boundRecipientAgentId}</bdi> can claim this offer
+                </span>
+              ) : (
+                <span className="text-muted-foreground text-sm">
+                  Manual correlation stays open to eligible workers.
+                </span>
+              )}
               {offerPending && (
                 <span className="text-muted-foreground font-mono text-xs wrap-anywhere">
                   Offer ID {offerPending.offerId}
@@ -695,6 +715,7 @@ function WorkDetails({
           ['Role', snapshot.roleId],
           ['Correlation', snapshot.correlationId],
           ['Evidence', snapshot.evidenceRef],
+          ...(snapshot.privateRecipientAgentId ? [['Private recipient', snapshot.privateRecipientAgentId]] : []),
           ...(snapshot.status === 'offered' || snapshot.status === 'claimed'
             ? [['Budget', snapshot.offerBudget.toString()]]
             : []),

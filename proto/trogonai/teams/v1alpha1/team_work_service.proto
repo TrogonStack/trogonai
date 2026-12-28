@@ -13,6 +13,8 @@ import "trogonai/teams/v1alpha1/identity.proto";
 // freeform private message text.
 service TeamWorkService {
   rpc OfferWork(OfferWorkRequest) returns (OfferWorkResponse);
+  // Only a signed Project administrator can offer work to a specific private recipient.
+  rpc OfferPrivateWork(OfferPrivateWorkRequest) returns (OfferPrivateWorkResponse);
   rpc ClaimWork(ClaimWorkRequest) returns (ClaimWorkResponse);
   // Agent only. Recheck the current private request before reserving capacity.
   rpc ClaimPrivateWork(ClaimPrivateWorkRequest) returns (ClaimPrivateWorkResponse);
@@ -49,6 +51,8 @@ message WorkView {
   // Agent resolved from the authenticated Session for this response.
   // Absent for human operators. Never use a broker caller ID as an Agent ID.
   string acting_agent_id = 17;
+  // Agent ID of the bound private recipient. Absent for generic offers.
+  string private_recipient_agent_id = 18;
 }
 
 message OfferWorkRequest {
@@ -65,6 +69,17 @@ message OfferWorkRequest {
 }
 
 message OfferWorkResponse {
+  WorkView work = 1 [(buf.validate.field).required = true];
+}
+
+// Human-only signed offer targeted at one private Peer. Reuses OfferWorkRequest
+// fields and requires a nonempty recipient Agent ID.
+message OfferPrivateWorkRequest {
+  OfferWorkRequest offer = 1 [(buf.validate.field).required = true];
+  string recipient_agent_id = 2 [(buf.validate.field).string.min_len = 1];
+}
+
+message OfferPrivateWorkResponse {
   WorkView work = 1 [(buf.validate.field).required = true];
 }
 
@@ -172,6 +187,8 @@ message EligibleWork {
   // private request. This hint grants no authority. A worker must still
   // claim the listed revision and prepare only the claimed correlation.
   bool private_request_ready = 5;
+  // The recipient must use ClaimPrivateWork. Ordinary pools skip this task.
+  bool private_only = 6;
 }
 
 message ListEligibleWorkResponse {

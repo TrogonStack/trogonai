@@ -22,11 +22,11 @@ pub use claim::{ClaimWork, ClaimWorkParams};
 pub use complete::{CompleteWork, CompleteWorkParams};
 pub use constants::WORK_HISTORY_LIMIT;
 pub use domain::{
-    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, ResultId, RoleId, TaskId,
-    UnixMillis, WorkScope, WorkStreamId,
+    Budget, CallerId, CapabilityId, CorrelationId, EvidenceRef, FencingToken, OfferId, PrivateRecipient, ResultId,
+    RoleId, TaskId, UnixMillis, WorkScope, WorkStreamId,
 };
 pub use error::WorkError;
-pub use events::{WorkCancelled, WorkClaimed, WorkCompleted, WorkEvent, WorkOffered, WorkRenewed};
+pub use events::{WorkCancelled, WorkClaimed, WorkCompleted, WorkEvent, WorkOffered, WorkPrivateOffered, WorkRenewed};
 pub use offer::OfferWork;
 pub use renew::RenewWork;
 pub use state::{WorkPhase, WorkSnapshot, WorkState};

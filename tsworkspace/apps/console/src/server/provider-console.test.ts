@@ -1282,6 +1282,11 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamWorkService + '/OfferPrivateWork',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamWorkService + '/CancelWork',
     option: 'teamUpstream',
   },
@@ -1360,11 +1365,13 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   const work = teamWork.TeamWorkService;
   expect(work.typeName).toBe(teamWorkService);
   expect(teamWorkPaths).toEqual(
-    new Set(['OfferWork', 'CancelWork', 'GetWork'].map((method) => '/' + teamWorkService + '/' + method)),
+    new Set(
+      ['OfferWork', 'OfferPrivateWork', 'CancelWork', 'GetWork'].map((method) => '/' + teamWorkService + '/' + method),
+    ),
   );
   expect(
-    ['offerWork', 'cancelWork', 'getWork'].every(
-      (name) => work.method[name as 'offerWork' | 'cancelWork' | 'getWork'].methodKind === 'unary',
+    ['offerWork', 'offerPrivateWork', 'cancelWork', 'getWork'].every(
+      (name) => work.method[name as 'offerWork' | 'offerPrivateWork' | 'cancelWork' | 'getWork'].methodKind === 'unary',
     ),
   ).toBe(true);
   expect(work.method.claimWork.methodKind).toBe('unary');
@@ -1445,7 +1452,7 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['CreateChannel', 'ReadChannel', 'ListChannels'].map((name) => '/' + teamChannelService + '/' + name + '/'),
     ...['AssignRoleGrant', 'GetRoleGrant/', 'RevokeRoleGrant/'].map((name) => '/' + teamRoleService + '/' + name),
     ...['ClaimWork', 'ClaimPrivateWork', 'RenewWork', 'CompleteWork'].map((name) => '/' + teamWorkService + '/' + name),
-    ...['OfferWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
+    ...['OfferWork', 'OfferPrivateWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
     ...['SubmitStepResult', 'SubmitReview'].map((name) => '/' + teamJobService + '/' + name),
     ...['OpenJob', 'GetJob'].map((name) => '/' + teamJobService + '/' + name + '/'),
   ])

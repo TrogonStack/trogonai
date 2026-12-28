@@ -680,9 +680,11 @@ worker still owns the same attachment and the offer still matches the
 active request at the front of its inbox. A pause or cancellation
 between discovery and claim prevents the reservation. The worker checks
 the claim, request ID and lease again before processing a message. An Agent
-with the same role cannot read another Session’s private request. To keep a generic role worker
-from reserving the same offer, restrict eligibility to the intended
-reviewer.
+with the same role cannot read another Session’s private request.
+
+Select the pending private request in **Work offers** to bind the task
+to its recipient. Typing the same correlation ID manually
+creates a general offer that any eligible worker can claim.
 
 ## Send a private assignment by role
 
@@ -727,8 +729,18 @@ without role metadata, enter the terms manually.
 Enter a task ID and evidence reference, review the draft and choose
 **Offer work** to sign and submit it. Copying terms grants no permissions.
 The claim reserves capacity.
-If the selected worker goes offline, the original private request stays
-addressed to that Session. Inspect it before sending a new assignment.
+
+With a request selected, the Console sends `OfferPrivateWork`. The host
+checks the recipient against the original message and records the Agent,
+pinned revision and Peer in the task history. Only that Session can
+claim the offer through `ClaimPrivateWork`. Another Session of the same
+Agent cannot take over. If the worker is permanently unavailable, cancel
+the task and send a new request. Older hosts reject the private method.
+Upgrade all hosts and readers before enabling it.
+
+During a temporary outage, leave the assignment with the original
+Session. The worker can reconnect and claim it if the request is still
+active and its role grant is current.
 
 ## Complete a role claim with a private reply
 

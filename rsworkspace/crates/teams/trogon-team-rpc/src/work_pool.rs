@@ -388,6 +388,9 @@ fn match_offer(
     maximum_budget: u64,
     kind: OfferKind<'_>,
 ) -> Result<Option<Candidate>, ClaimNextError> {
+    if matches!(kind, OfferKind::Any) && offer.private_only == Some(true) {
+        return Ok(None);
+    }
     if matches!(kind, OfferKind::PrivateReady { .. }) && offer.private_request_ready != Some(true) {
         return Ok(None);
     }

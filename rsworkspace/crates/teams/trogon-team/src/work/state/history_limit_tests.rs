@@ -15,6 +15,7 @@ fn next_revision_rejects_writes_at_the_history_limit() -> Result<(), Box<dyn std
             required_capabilities: vec![CapabilityId::new("payments.test")?],
             budget: Budget::new(10),
         },
+        private_recipient: None,
     });
     assert_eq!(
         state.next_revision(&stream, WORK_HISTORY_LIMIT),

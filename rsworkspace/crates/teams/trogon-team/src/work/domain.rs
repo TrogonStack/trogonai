@@ -1,4 +1,5 @@
-use serde::{Deserialize, Serialize};
+use serde::de::Error as _;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::WorkError;
 
@@ -54,6 +55,65 @@ impl CallerId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+}
+
+/// Exact private recipient bound into a Work offer.
+///
+/// `peer_id` must be the canonical 64-character lowercase hex Peer ID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
+pub struct PrivateRecipient {
+    caller: CallerId,
+    peer_id: String,
+    agent_revision: u64,
+}
+
+impl PrivateRecipient {
+    pub fn new(caller: CallerId, peer_id: String, agent_revision: u64) -> Result<Self, WorkError> {
+        if caller.as_str().is_empty() || !is_canonical_peer_id(&peer_id) {
+            return Err(WorkError::InvalidId);
+        }
+        if agent_revision == 0 {
+            return Err(WorkError::InvalidRevision);
+        }
+        Ok(Self {
+            caller,
+            peer_id,
+            agent_revision,
+        })
+    }
+
+    pub fn caller(&self) -> &CallerId {
+        &self.caller
+    }
+
+    pub fn peer_id(&self) -> &str {
+        &self.peer_id
+    }
+
+    pub fn agent_revision(&self) -> u64 {
+        self.agent_revision
+    }
+}
+
+impl<'de> Deserialize<'de> for PrivateRecipient {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct Raw {
+            caller: CallerId,
+            peer_id: String,
+            agent_revision: u64,
+        }
+
+        let raw = Raw::deserialize(deserializer)?;
+        Self::new(raw.caller, raw.peer_id, raw.agent_revision).map_err(D::Error::custom)
+    }
+}
+
+fn is_canonical_peer_id(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
 /// Idempotency key for an offer.

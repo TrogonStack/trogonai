@@ -10,6 +10,7 @@ pub(super) fn encode_response(method: &str, view: &WorkView, context: &super::Co
         work.acting_agent_id = Some(agent.caller.as_str().to_owned());
     }
     Ok(match method {
+        "OfferPrivateWork" => wire::OfferPrivateWorkResponse { work: work.into() }.encode_to_vec(),
         "OfferWork" => wire::OfferWorkResponse { work: work.into() }.encode_to_vec(),
         "ClaimWork" => wire::ClaimWorkResponse { work: work.into() }.encode_to_vec(),
         "ClaimPrivateWork" => wire::ClaimPrivateWorkResponse { work: work.into() }.encode_to_vec(),
@@ -26,6 +27,11 @@ fn encode_view(view: &WorkView) -> Result<wire::WorkView, Error> {
     let mut encoded = wire::WorkView {
         task_id: Some(scope.task_id.as_str().to_owned()),
         revision: view.snapshot.revision,
+        private_recipient_agent_id: view
+            .snapshot
+            .private_recipient
+            .as_ref()
+            .map(|r| r.caller().as_str().to_owned()),
         ..Default::default()
     };
 

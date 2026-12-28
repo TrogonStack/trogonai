@@ -59,6 +59,7 @@ fn channel_list_response() -> ListChannelsResponse {
 fn work_list_response() -> ListEligibleWorkResponse {
     ListEligibleWorkResponse {
         offers: vec![EligibleWork {
+            private_only: None,
             private_request_ready: None,
             task_id: Some(FIXTURE_TASK_ID.into()),
             revision: Some(FIXTURE_CHANNEL_REVISION),

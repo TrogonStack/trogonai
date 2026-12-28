@@ -315,6 +315,11 @@ fn active_reservation(view: &WorkView, agent_id: &str, now_ms: u64) -> Option<u6
 }
 
 fn is_role_eligible(view: &WorkView, assignment: &RoleAssignment, now_ms: u64) -> bool {
+    if view.snapshot.private_recipient.as_ref().is_some_and(|recipient| {
+        recipient.caller().as_str() != assignment.agent_id || recipient.agent_revision() != assignment.agent_revision
+    }) {
+        return false;
+    }
     match view.phase() {
         WorkPhase::Offered {
             role,

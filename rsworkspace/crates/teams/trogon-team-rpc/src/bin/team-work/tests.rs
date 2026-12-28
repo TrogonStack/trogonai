@@ -25,6 +25,7 @@ fn work_page_keeps_safe_fields_and_omits_unavailable_lease_expiry() {
         fencing_token: Some(1),
         holder_id: Some("remy".into()),
         acting_agent_id: Some("remy".into()),
+        private_recipient_agent_id: None,
         claim_budget: None,
         claim_expires_at_ms: None,
         result_id: None,
@@ -192,6 +193,7 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() -> anyhow::Result<()> 
     let page = offers_page(ListEligibleWorkResponse {
         offers: vec![
             EligibleWork {
+                private_only: None,
                 private_request_ready: None,
                 task_id: Some("task-1".into()),
                 revision: Some(2),
@@ -199,6 +201,7 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() -> anyhow::Result<()> 
                 offer_budget: Some(30),
             },
             EligibleWork {
+                private_only: None,
                 private_request_ready: None,
                 task_id: Some("task-2".into()),
                 revision: Some(1),
@@ -227,6 +230,7 @@ fn offers_page_prints_only_safe_eligible_offer_metadata() -> anyhow::Result<()> 
 fn offers_page_prints_continuation_only_when_cursor_matches_last_offer() -> anyhow::Result<()> {
     let page = offers_page(ListEligibleWorkResponse {
         offers: vec![EligibleWork {
+            private_only: None,
             private_request_ready: None,
             task_id: Some("task-2".into()),
             revision: Some(1),
@@ -248,6 +252,7 @@ fn offers_page_prints_continuation_only_when_cursor_matches_last_offer() -> anyh
         assert!(
             offers_page(ListEligibleWorkResponse {
                 offers: vec![EligibleWork {
+                    private_only: None,
                     private_request_ready: None,
                     task_id: Some("task-2".into()),
                     revision: Some(1),

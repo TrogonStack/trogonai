@@ -364,6 +364,7 @@ fn work_view() -> WorkView {
         fencing_token: Some(1),
         holder_id: Some("remy".into()),
         acting_agent_id: Some("remy".into()),
+        private_recipient_agent_id: None,
         claim_budget: Some(3),
         claim_expires_at_ms: Some(1_700_000_000_000),
         result_id: None,
@@ -400,6 +401,7 @@ fn default_channel_list() -> ListChannelsResponse {
 fn default_work_list() -> ListEligibleWorkResponse {
     ListEligibleWorkResponse {
         offers: vec![EligibleWork {
+            private_only: None,
             private_request_ready: None,
             task_id: Some("verify-retry".into()),
             revision: Some(2),
@@ -412,6 +414,7 @@ fn default_work_list() -> ListEligibleWorkResponse {
 
 fn offer(task_id: &str, revision: u64) -> EligibleWork {
     EligibleWork {
+        private_only: None,
         private_request_ready: None,
         task_id: Some(task_id.into()),
         revision: Some(revision),
@@ -897,6 +900,7 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
 
     *work_list.lock().expect("list") = ListEligibleWorkResponse {
         offers: vec![EligibleWork {
+            private_only: None,
             private_request_ready: None,
             task_id: Some("bad\nid".into()),
             revision: Some(1),
