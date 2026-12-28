@@ -1,0 +1,110 @@
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { Code } from '@connectrpc/connect';
+import { teamWork as wire } from '@trogonai/proto';
+import { afterEach, expect, it, vi } from 'vitest';
+
+import { workClient } from './work-client';
+
+const input = { project: 'shop', teamId: 'checkout', taskId: 'review-pr' };
+const scope = { projectId: { value: 'shop' }, teamId: { value: 'checkout' }, taskId: 'review-pr' };
+const service = window.location.origin + '/trogonai.teams.v1alpha1.TeamWorkService/';
+
+function response(bytes: Uint8Array) {
+  return new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } });
+}
+
+function work(status: string, revision: bigint) {
+  return create(wire.WorkViewSchema, {
+    taskId: input.taskId,
+    revision,
+    status,
+    offerId: 'offer-1',
+    roleId: 'reviewer',
+    correlationId: 'corr-1',
+    evidenceRef: 'evidence://1',
+    requiredCapabilities: ['review'],
+    offerBudget: 30n,
+  });
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('offers, reads and cancels work over the signed session without browser authority', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      response(toBinary(wire.OfferWorkResponseSchema, create(wire.OfferWorkResponseSchema, { work: work('offered', 1n) }))),
+    )
+    .mockResolvedValueOnce(
+      response(toBinary(wire.GetWorkResponseSchema, create(wire.GetWorkResponseSchema, { work: work('offered', 1n) }))),
+    )
+    .mockResolvedValueOnce(
+      response(
+        toBinary(
+          wire.CancelWorkResponseSchema,
+          create(wire.CancelWorkResponseSchema, { work: work('cancelled', 2n) }),
+        ),
+      ),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } }));
+  vi.stubGlobal('fetch', request);
+  const client = workClient('verified');
+  await expect(
+    client.offerWork({
+      ...input,
+      offerId: 'offer-1',
+      roleId: 'reviewer',
+      correlationId: 'corr-1',
+      evidenceRef: 'evidence://1',
+      requiredCapabilities: ['review'],
+      budget: 30n,
+    }),
+  ).resolves.toMatchObject({ taskId: input.taskId, status: 'offered', revision: 1n });
+  await expect(client.getWork(input)).resolves.toMatchObject({ status: 'offered', revision: 1n });
+  await expect(client.cancelWork({ ...input, expectedRevision: 1n })).resolves.toMatchObject({
+    status: 'cancelled',
+    revision: 2n,
+  });
+  await expect(client.getWork(input)).rejects.toMatchObject({ code: Code.Unauthenticated });
+  expect(request.mock.calls.map(([path]) => path)).toEqual([
+    service + 'OfferWork',
+    service + 'GetWork',
+    service + 'CancelWork',
+    service + 'GetWork',
+  ]);
+  for (const [, init] of request.mock.calls) {
+    expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store' });
+    const headers = new Headers(init?.headers);
+    expect(headers.get('trogonai-session')).toBe('verified');
+    expect(headers.has('authorization')).toBe(false);
+  }
+  expect(fromBinary(wire.OfferWorkRequestSchema, request.mock.calls[0][1]!.body as Uint8Array)).toEqual(
+    create(wire.OfferWorkRequestSchema, {
+      ...scope,
+      offerId: 'offer-1',
+      roleId: 'reviewer',
+      correlationId: 'corr-1',
+      evidenceRef: 'evidence://1',
+      requiredCapabilities: ['review'],
+      budget: 30n,
+    }),
+  );
+  expect(fromBinary(wire.CancelWorkRequestSchema, request.mock.calls[2][1]!.body as Uint8Array)).toEqual(
+    create(wire.CancelWorkRequestSchema, { ...scope, expectedRevision: 1n }),
+  );
+});
+
+it('rejects work replies that drift from the requested task', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValueOnce(
+      response(
+        toBinary(
+          wire.GetWorkResponseSchema,
+          create(wire.GetWorkResponseSchema, { work: { ...work('offered', 1n), taskId: 'other' } }),
+        ),
+      ),
+    ),
+  );
+  await expect(workClient('verified').getWork(input)).rejects.toMatchObject({ code: Code.DataLoss });
+});
