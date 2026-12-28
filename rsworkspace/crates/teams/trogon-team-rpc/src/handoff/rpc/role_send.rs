@@ -20,7 +20,9 @@ impl Host {
             .map_err(|_| invalid())?;
         let key =
             IdempotencyKey::new(request.idempotency_key.as_deref().ok_or_else(invalid)?).map_err(|_| invalid())?;
-        if key.as_str().starts_with("managed-reply-") {
+        if key.as_str().starts_with("managed-reply-")
+            || (key.as_str().starts_with(super::review::PREFIX) && request.queue_for_seconds.is_some())
+        {
             return Err(invalid());
         }
         let reference = &request.attachment_ref;
@@ -44,6 +46,7 @@ impl Host {
             .ok_or_else(|| fault(Error::Denied))?;
         let state = member.history.state();
         guard_live_attachment(state, owner, &attachment, chrono::Utc::now()).map_err(|_| fault(Error::Denied))?;
+        let author = directory.review_author(&sender, key.as_str())?;
         let queue_key = super::deferred::queue_key(self, &sender, key.as_str());
         let queued = coordination
             .pending
@@ -71,17 +74,21 @@ impl Host {
             let recipient = PeerId::parse(accepted.message.recipient_peer_id.as_deref().unwrap_or_default())
                 .map_err(|_| fault(Error::InvalidHistory))?;
             let _gate = self.preparation.read().await;
-            let (current, _, application) = self.permit(owner).await?;
+            let (current, fresh, application) = self.permit(owner).await?;
             if current != sender {
                 return Err(fault(Error::Denied));
             }
+            fresh.check_reviewer(&sender, key.as_str(), author, recipient.as_str())?;
             return application.send_to_role(owner, request, recipient).await;
         }
 
         let selected = if queued.is_some() {
             None
         } else {
-            match self.select_private_recipient(&sender, &directory, &target).await {
+            match self
+                .select_private_recipient(&sender, &directory, &target, author)
+                .await
+            {
                 Ok(selection) => Some(selection),
                 Err(Error::NotFound) if request.queue_for_seconds.is_some() => None,
                 Err(Error::NotFound) => return Err(service_fault(Code::NOT_FOUND, "no eligible worker")),
@@ -110,6 +117,7 @@ impl Host {
                 .defer_role(&sender, &application, &queue_key, &request, &target, queued)
                 .await;
         };
+        fresh.check_reviewer(&sender, key.as_str(), author, selected.id.as_str())?;
         selected.recheck(coordination, &fresh, &target).await.map_err(fault)?;
         application.send_to_role(owner, request, selected.id).await
     }

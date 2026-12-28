@@ -1,5 +1,6 @@
 mod deferred;
 mod prepare;
+mod review;
 mod role_send;
 mod status;
 
@@ -162,6 +163,13 @@ impl PeerRpcOperation<peer::SendRequest> for Host {
         }
         let _gate = self.preparation.read().await;
         let (binding, directory, application) = self.permit(owner).await?;
+        if request
+            .idempotency_key
+            .as_deref()
+            .is_some_and(|key| key.starts_with(review::PREFIX))
+        {
+            return Err(service_fault(Code::INVALID_ARGUMENT, "review requires a role"));
+        }
         if request.queue_for_seconds.is_some() {
             return Err(service_fault(Code::INVALID_ARGUMENT, "queue requires a role"));
         }

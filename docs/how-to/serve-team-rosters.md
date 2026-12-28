@@ -1003,15 +1003,15 @@ Tools that change external systems still need their own retry protection.
 
 ## Run a three-Agent review cycle
 
-Use three dedicated Sessions. A lead sends a request to an implementer,
+Use three distinct Agents with dedicated Sessions. A lead sends a request to an implementer,
 shares the implementation with one reviewer selected by role, returns
 the feedback to the implementer and delivers the revision to its own
 ACP Session. Each participant uses its own authenticated connection.
 
 1. Grant the reviewer the `reviewer` role, the `verify` capability and
    capacity for a budget of 3. Configure a standing private offer from
-   the lead to the reviewer as described above. Keep the implementation
-   Session separate from the review pool.
+   the lead to the reviewer as described above. Upgrade the Team host
+   before starting a cycle. Older hosts can select the implementer for review.
 2. Start the reviewer with `run-role` and the implementer with
    `run --max-turns 2`. Use the respective ACP prefixes. The implementer
    needs to retain the first turn in its Session for the revision.
@@ -1026,6 +1026,13 @@ printf '%s' 'Implement a retry guard for duplicate payments. Return a short patc
     --budget 3 --require-capability verify --request-id payment-retry-1 \
     --acp-prefix "$ACP_PREFIX" --share-for-review
 ```
+
+The host verifies the prepared implementation reply against both Peer
+histories. It excludes every Session of the lead and implementing Agent
+before choosing a reviewer. If no independent reviewer qualifies, the
+lead waits. The implementation stays in its inbox until the forward
+commits. The host reserves request IDs beginning with `cycle-review-`
+for these immediate role sends. They cannot enter the deferred queue.
 
 The sharing flag authorizes forwarding the first answer to the selected
 role and its feedback to the implementer. Either answer can quote the

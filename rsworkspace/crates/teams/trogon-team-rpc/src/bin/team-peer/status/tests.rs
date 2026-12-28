@@ -37,6 +37,7 @@ fn request_key_rejects_reserved_and_empty_values() {
     assert!(request_key("").is_err());
     assert!(request_key("managed-reply-1").is_err());
     assert!(request_key("managed-reply-parent").is_err());
+    assert!(request_key("cycle-review-implementation").is_err());
 }
 
 #[test]

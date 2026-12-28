@@ -37,7 +37,11 @@ use trogonai_proto::{peers::v1alpha1 as peer, teams::*};
 
 const ORIGIN: &str = "https://console.example";
 
-async fn run_command(mut command: Command, input: Option<&str>) -> Result<Output> {
+async fn run_command(command: Command, input: Option<&str>) -> Result<Output> {
+    run_command_within(command, input, Duration::from_secs(115)).await
+}
+
+async fn run_command_within(mut command: Command, input: Option<&str>, limit: Duration) -> Result<Output> {
     let mut process = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -48,7 +52,13 @@ async fn run_command(mut command: Command, input: Option<&str>) -> Result<Output
         stdin.write_all(text.as_bytes()).await?;
     }
     drop(stdin);
-    Ok(timeout(Duration::from_secs(115), process.wait_with_output()).await??)
+    match timeout(limit, process.wait_with_output()).await {
+        Ok(output) => Ok(output?),
+        Err(_) => Err(anyhow::anyhow!(
+            "packaged peer command exceeded {}s deadline",
+            limit.as_secs()
+        )),
+    }
 }
 
 fn query() -> GetActivityRequest {

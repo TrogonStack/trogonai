@@ -237,7 +237,8 @@ impl Host {
                 .map_err(|_| Error::Unavailable)?;
             return Ok(());
         }
-        if now < view.next_attempt_ms {
+        // Older hosts could enqueue keys now reserved for immediate cycle reviews.
+        if key.request_id.starts_with(super::review::PREFIX) || now < view.next_attempt_ms {
             return Ok(());
         }
         let Some(member) = member else {
@@ -267,7 +268,7 @@ impl Host {
             .await
             .map_err(|_| Error::Unavailable)?;
         let candidates = self.direct_directory(sender).await?;
-        let selected = match self.select_private_recipient(sender, &candidates, &target).await {
+        let selected = match self.select_private_recipient(sender, &candidates, &target, None).await {
             Ok(value) => value,
             Err(Error::NotFound) => return Ok(()),
             Err(error) => return Err(error),

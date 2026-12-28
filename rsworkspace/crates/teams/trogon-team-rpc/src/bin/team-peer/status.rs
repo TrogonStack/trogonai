@@ -10,7 +10,10 @@ mod tests;
 
 pub(super) fn request_key(key: &str) -> Result<IdempotencyKey> {
     let key = IdempotencyKey::new(key)?;
-    ensure!(!key.as_str().starts_with("managed-reply-"), "reserved request ID");
+    ensure!(
+        !key.as_str().starts_with("managed-reply-") && !key.as_str().starts_with("cycle-review-"),
+        "reserved request ID"
+    );
     Ok(key)
 }
 
