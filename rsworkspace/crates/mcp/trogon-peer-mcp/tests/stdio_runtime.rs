@@ -1,7 +1,7 @@
 #[path = "stdio_runtime/constants.rs"]
 mod constants;
-#[path = "stdio_runtime/team.rs"]
-mod team;
+#[path = "stdio_runtime/team_tests.rs"]
+mod team_tests;
 
 use futures::StreamExt;
 use std::process::Stdio;

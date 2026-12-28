@@ -1,4 +1,5 @@
 use super::*;
+use futures::StreamExt;
 use std::time::Duration;
 
 #[tokio::test]
@@ -131,8 +132,6 @@ async fn lost_worker_reclaim_rejects_late_result_and_commits_once_over_recovered
 
 #[tokio::test]
 async fn idle_reviewer_claims_an_offer_posted_after_an_empty_scan() -> Result<()> {
-    use futures::StreamExt;
-
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
