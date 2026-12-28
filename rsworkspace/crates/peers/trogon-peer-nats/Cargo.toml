@@ -11,9 +11,12 @@ test-support = ["dep:serde_json", "dep:nkeys", "dep:tempfile", "dep:futures", "t
 workspace = true
 
 [dependencies]
+aws-lc-rs = { workspace = true }
 buffa = { workspace = true }
+bytes = { workspace = true }
 serde = { workspace = true }
 grpc-nats-micro = { workspace = true }
+sha2 = { workspace = true }
 trogon-peer-service = { path = "../trogon-peer-service" }
 trogon-decider-runtime = { workspace = true }
 trogonai-proto = { workspace = true, features = ["peers"] }
@@ -24,6 +27,8 @@ tokio = { workspace = true, features = ["time"] }
 trogon-decider-nats = { workspace = true }
 trogon-nats = { path = "../../platform/trogon-nats" }
 trogon-peer = { path = "../trogon-peer" }
+uuid = { workspace = true }
+zeroize = { workspace = true }
 
 serde_json = { workspace = true, optional = true }
 nkeys = { workspace = true, optional = true }

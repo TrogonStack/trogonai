@@ -13628,13 +13628,16 @@ name = "trogon-peer-nats"
 version = "0.1.0"
 dependencies = [
  "async-nats",
+ "aws-lc-rs",
  "buffa",
  "buffa-types",
+ "bytes",
  "futures",
  "grpc-nats-micro",
  "nkeys",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -13648,6 +13651,7 @@ dependencies = [
  "trogon-std",
  "trogonai-proto",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
