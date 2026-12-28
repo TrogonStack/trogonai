@@ -134,18 +134,11 @@ export function streamRequests(
       remaining++;
       connection.publish(subject, undefined, { headers: credit() });
     },
-    close(cancel) {
+    close() {
       closed = true;
       credits?.close();
       // A user generator can be blocked on arbitrary work. Never await it during cleanup.
       void iterator?.return?.().catch(() => {});
-      if (cancel && !connection.isClosed() && !connection.isDraining() && monitorConnection(connection).connected) {
-        try {
-          connection.publish(subject, undefined, { headers: controlHeaders('cancel') });
-        } catch {
-          // The responder's deadline bounds the call if cancellation cannot reach it.
-        }
-      }
     },
   };
 }
@@ -239,13 +232,22 @@ export async function acceptServerStream(
     if (!closed) context.abort(new ConnectError('NATS subscription closed', Code.Unavailable));
   });
 
+  // A stalled broker may never answer the flush. Respect shutdown, cancellation
+  // and the call deadline even before the handler has started.
+  let interrupt: () => void;
+  const aborted = new Promise<void>((resolve) => {
+    interrupt = () => resolve();
+    signal.addEventListener('abort', interrupt, { once: true });
+  });
   try {
-    await connection.flush();
+    await Promise.race([connection.flush(), aborted]);
     signal.throwIfAborted();
     connection.publish(inbox, undefined, { headers: controlHeaders('ack', { [windowHeader]: String(window) }) });
   } catch (cause) {
     close();
     throw ConnectError.from(cause, Code.Unavailable);
+  } finally {
+    signal.removeEventListener('abort', interrupt!);
   }
 
   return {

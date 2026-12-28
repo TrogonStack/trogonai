@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { Code } from '@connectrpc/connect';
+import { Code, ConnectError } from '@connectrpc/connect';
 import { headers } from '@nats-io/nats-core';
+import { connect } from '@nats-io/transport-node';
 
 import { replies } from '../dist/inbox.js';
 import {
@@ -171,4 +172,47 @@ test('a service error wins over a conflicting control even before the handshake'
   const [error] = await Array.fromAsync(responses);
   assert.equal(error.failed, true);
   assert.equal(error.headers.get('Nats-Service-Error-Code'), '7');
+});
+
+test('a deadline interrupts a stalled subscription flush before the stream ack', { timeout: 3000 }, async (t) => {
+  const connection = await startNats(t);
+  const opens = connection.subscribe('echo.say')[Symbol.asyncIterator]();
+  const { responses } = exchange(connection, (async function* () {})());
+  const client = responses.next();
+  const { value: open } = await opens.next();
+  const gate = Promise.withResolvers();
+  t.after(() => gate.resolve());
+  const flush = t.mock.method(connection, 'flush', () => gate.promise);
+  const controller = new AbortController();
+  const accepting = acceptServerStream({ connection }, open, 'echo.say', 'application/protobuf', controller);
+  assert.equal(flush.mock.callCount(), 1);
+  controller.abort(new ConnectError('stream deadline', Code.DeadlineExceeded));
+  await assert.rejects(accepting, { code: Code.DeadlineExceeded });
+  gate.resolve();
+  flush.mock.restore();
+  open.respond(undefined, { headers: fields({ 'Nats-Service-Error-Code': '4' }) });
+  assert.equal((await client).value.failed, true);
+});
+
+test('a reconnect cancels the abandoned call on its original responder', { timeout: 5000 }, async (t) => {
+  const server = await startNats(t);
+  const client = await connect({ servers: server.getServer(), reconnectTimeWait: 10 });
+  t.after(() => client.close());
+  const opens = server.subscribe('echo.say')[Symbol.asyncIterator]();
+  await server.flush();
+  const { responses } = exchange(client, (async function* () {})());
+  const first = responses.next();
+  const { value: open } = await opens.next();
+  const controller = new AbortController();
+  const canceled = Promise.withResolvers();
+  controller.signal.addEventListener('abort', () => canceled.resolve(controller.signal.reason), { once: true });
+  const stream = await acceptServerStream({ connection: server }, open, 'echo.say', 'application/protobuf', controller);
+  t.after(() => stream.close());
+  assert.equal((await stream.inputs().next()).done, true);
+  open.respond(Uint8Array.of(1));
+  assert.equal((await first).value.data[0], 1);
+  const interrupted = assert.rejects(responses.next(), { code: Code.Unavailable });
+  await client.reconnect();
+  await interrupted;
+  assert.equal((await canceled.promise).code, Code.Canceled);
 });

@@ -8,11 +8,12 @@ import {
   PermissionViolationError,
 } from '@nats-io/nats-core';
 
+import { controlHeaders } from './protocol.js';
 import { inspectReply } from './wire.js';
 
 type Reply = ReturnType<typeof inspectReply>;
 type Pending = { subject: string; fail: (error: ConnectError) => void };
-type Monitor = { connected: boolean; calls: Set<Pending> };
+type Monitor = { connected: boolean; calls: Set<Pending>; canceled: Set<string> };
 const monitors = new WeakMap<NatsConnection, Monitor>();
 
 function unavailable(cause?: unknown) {
@@ -29,10 +30,24 @@ function disconnected(monitor: Monitor) {
 export function monitorConnection(connection: NatsConnection): Monitor {
   const existing = monitors.get(connection);
   if (existing) return existing;
-  const monitor: Monitor = { connected: !connection.isClosed(), calls: new Set() };
+  const monitor: Monitor = { connected: !connection.isClosed(), calls: new Set(), canceled: new Set() };
   monitors.set(connection, monitor);
-  if (monitor.connected) void observe(connection, monitor).catch(() => disconnected(monitor));
+  if (monitor.connected) {
+    const stop = () => {
+      disconnected(monitor);
+      monitor.canceled.clear();
+    };
+    void observe(connection, monitor).then(stop, stop);
+  }
   return monitor;
+}
+
+function sendCancel(connection: NatsConnection, subject: string) {
+  try {
+    connection.publish(subject, undefined, { headers: controlHeaders('cancel') });
+  } catch {
+    // The responder deadline bounds the call if the broker cannot deliver cancellation.
+  }
 }
 
 async function observe(connection: NatsConnection, monitor: Monitor) {
@@ -41,6 +56,9 @@ async function observe(connection: NatsConnection, monitor: Monitor) {
       disconnected(monitor);
     } else if (event.type === 'reconnect') {
       monitor.connected = true;
+      // NATS.js resets pending writes on each dial. Only retry cancellation, never RPC data.
+      for (const subject of monitor.canceled) sendCancel(connection, subject);
+      monitor.canceled.clear();
     } else if (
       event.type === 'error' &&
       event.error instanceof PermissionViolationError &&
@@ -52,14 +70,13 @@ async function observe(connection: NatsConnection, monitor: Monitor) {
       }
     }
   }
-  disconnected(monitor);
 }
 
 export interface RequestStream {
   readonly subject: string;
   handle(reply: Reply, fail: (error: ConnectError) => void): boolean;
   consumed(): void;
-  close(cancel: boolean): void;
+  close(): void;
 }
 
 export interface InboxOptions {
@@ -89,6 +106,7 @@ export async function* replies(
   let wake: (() => void) | undefined;
   let failure: ConnectError | undefined;
   let finished = false;
+  let published = false;
   const call = { subject, fail };
   const inputs = requests && { subject: requests.subject, fail };
   const abort = () => fail(ConnectError.from(signal.reason, Code.Canceled));
@@ -100,7 +118,11 @@ export async function* replies(
     monitor.calls.delete(call);
     if (inputs) monitor.calls.delete(inputs);
     sub.unsubscribe();
-    requests?.close(cancel);
+    requests?.close();
+    if (cancel && published && requests && !connection.isClosed() && !connection.isDraining()) {
+      if (monitor.connected) sendCancel(connection, requests.subject);
+      else monitor.canceled.add(requests.subject);
+    }
     wake?.();
   }
 
@@ -154,6 +176,7 @@ export async function* replies(
   signal.addEventListener('abort', abort, { once: true });
   try {
     connection.publish(subject, data, { reply, headers });
+    published = true;
     while (true) {
       if (failure) throw failure;
       const msg = queue.shift();
