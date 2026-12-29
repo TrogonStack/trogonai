@@ -2031,6 +2031,54 @@ it('keeps one roster-filtered activity view and closes stale history when member
   expect(screen.getByRole('heading', { name: /Handoff activity/ })).toHaveTextContent('2');
 });
 
+it('opens only the pending reply history and drops the pair on roster loss, acknowledgment or denial', async () => {
+  const original = entry({ handoffId: 'original-request', replyTo: '', status: 'acknowledged' });
+  const reply = entry({
+    handoffId: 'pending-reply',
+    replyTo: original.handoffId,
+    senderAgentId: original.recipientAgentId,
+    recipientAgentId: original.senderAgentId,
+    status: 'prepared',
+  });
+  const activity = { entries: [reply, original], agents: [], canControl: true, canManageWork: false };
+  const getActivity = vi.fn<ActivityClient['getActivity']>(async () => activity);
+  const client = mockActivity({ getActivity });
+  const queries = new QueryClient();
+  const memberIds = [original.senderAgentId, original.recipientAgentId];
+  const view = render(panel({ client, queries, memberIds }));
+  const region = { name: 'Pending replies' };
+  const pending = await screen.findByRole('region', region);
+  const button = within(pending).getByRole('button', { name: /agent:remy to agent:quinn, prepared, pending-reply/ });
+  fireEvent.click(button);
+  await waitFor(() =>
+    expect(client.getHandoffHistory).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ handoffId: reply.handoffId }),
+    ),
+  );
+  expect(button).toHaveAttribute('aria-pressed', 'true');
+  expect(document.activeElement).toContainElement(screen.getByRole('button', { name: 'Hide history' }));
+  expect(getActivity).toHaveBeenCalledTimes(1);
+
+  view.rerender(panel({ client, queries, memberIds: [original.senderAgentId] }));
+  expect(screen.queryByRole('region', region)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Hide history' })).toBeNull();
+  view.rerender(panel({ client, queries, memberIds }));
+  expect(await screen.findByRole('region', region)).toBeVisible();
+
+  const refresh = () => fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  getActivity.mockResolvedValueOnce({ ...activity, entries: [{ ...reply, status: 'acknowledged' }, original] });
+  refresh();
+  await waitFor(() => expect(screen.queryByRole('region', region)).toBeNull());
+  expect(screen.getByRole('list', { name: 'Handoff activity' })).toBeVisible();
+  refresh();
+  expect(await screen.findByRole('region', region)).toBeVisible();
+  getActivity.mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied));
+  refresh();
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', region)).toBeNull();
+  expect(client.controlHandoff).not.toHaveBeenCalled();
+});
+
 it('opens decision history from a pending delivery review without reloading activity or mutating the hold', async () => {
   const pending = entry({
     handoffId: 'review-hold',
