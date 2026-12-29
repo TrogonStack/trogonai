@@ -2,12 +2,8 @@ use serde::{Deserialize, Serialize};
 use trogon_team_service::TeamServiceError;
 
 use super::{ReadyAttemptPin, VerifiedBrokerAccount};
+use crate::constants::{SESSION_ASSIGNMENT_EXCLUSIVE_VERSION, SESSION_ASSIGNMENT_SPLIT_VERSION};
 use crate::publisher::{TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
-
-// Older readers reject version 2 instead of letting a separate Session
-// owner acquire teardown rights for an exclusively owned launch.
-const SPLIT: u64 = 1;
-const EXCLUSIVE: u64 = 2;
 
 /// Trusted Session assignment written into `TEAM_SESSION_ASSIGNMENTS`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +39,7 @@ impl SessionAssignmentRecord {
         expires_at_ms: u64,
     ) -> Result<Self, TeamServiceError> {
         let record = Self {
-            version: SPLIT,
+            version: SESSION_ASSIGNMENT_SPLIT_VERSION,
             broker_account: broker.as_str().to_owned(),
             namespace: plan.namespace().to_owned(),
             session_id: plan.session_id().to_owned(),
@@ -67,12 +63,12 @@ impl SessionAssignmentRecord {
     }
 
     pub(super) fn into_exclusive(mut self) -> Self {
-        self.version = EXCLUSIVE;
+        self.version = SESSION_ASSIGNMENT_EXCLUSIVE_VERSION;
         self
     }
 
     pub(in crate::publisher) fn is_exclusive(&self) -> bool {
-        self.version == EXCLUSIVE
+        self.version == SESSION_ASSIGNMENT_EXCLUSIVE_VERSION
     }
 
     pub(crate) fn parse(bytes: &[u8]) -> Result<Self, TeamServiceError> {
@@ -108,8 +104,10 @@ impl SessionAssignmentRecord {
     }
 
     fn validate(&self) -> Result<(), TeamServiceError> {
-        if !matches!(self.version, SPLIT | EXCLUSIVE)
-            || self.agent_revision == 0
+        if !matches!(
+            self.version,
+            SESSION_ASSIGNMENT_SPLIT_VERSION | SESSION_ASSIGNMENT_EXCLUSIVE_VERSION
+        ) || self.agent_revision == 0
             || self.expires_at_ms == 0
             || self.broker_account.is_empty()
             || self.namespace.is_empty()

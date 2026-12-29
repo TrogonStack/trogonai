@@ -15,4 +15,11 @@ pub(crate) const INPUT_GRANT_VERSION: u64 = 1;
 pub(crate) const WORK_LIMIT_VERSION: u64 = 1;
 pub(crate) const WORK_LIMIT_VERSION_V2: u64 = 2;
 pub(crate) const WORK_LIMIT_VERSION_V3: u64 = 3;
+
+/// Split Session assignment: a separate Session owner may acquire teardown rights.
+pub(crate) const SESSION_ASSIGNMENT_SPLIT_VERSION: u64 = 1;
+/// Exclusive Session assignment: older readers reject this version instead of
+/// letting a separate Session owner acquire teardown rights.
+pub(crate) const SESSION_ASSIGNMENT_EXCLUSIVE_VERSION: u64 = 2;
+
 pub(crate) const PURPOSE_REVIEW_FOCUS: &str = "review_focus";
