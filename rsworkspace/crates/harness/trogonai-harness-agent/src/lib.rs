@@ -84,6 +84,7 @@ pub mod loop_;
 pub mod loop_state;
 pub mod model_cache_runtime;
 pub mod model_call_hook;
+pub mod model_call_plugin;
 pub mod model_catalog_metrics;
 pub mod network_record;
 pub mod notes_review;

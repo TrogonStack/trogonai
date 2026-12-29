@@ -28,7 +28,7 @@ unicode-normalization = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host = { workspace = true, features = ["memory", "test-support"] }
 trogonai-harness-host-native = { workspace = true }
 trogonai-harness-permissions = { workspace = true }
 

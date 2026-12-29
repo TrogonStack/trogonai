@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use trogonai_harness_acp::embedding::{Disposition, SessionRuntime};
+use trogonai_harness_agent::model_call_hook::ModelCallHook;
 use trogonai_harness_config::PromptPolicy;
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_host::http::HttpTransport;
@@ -20,6 +21,7 @@ use crate::instructions::{
     DiscoveredInstruction, InstructionDiscovery, Instructions, InstructionsError, append_discovered_to_system_prompt,
     discover_instructions, prepend_discovered,
 };
+use crate::model_call_plugin::ModelCallPlugin;
 use crate::opening::{Opening, OpeningContext, OpeningError, compose_opening};
 use crate::session_files::SessionFiles;
 use crate::style::{InstructionPlacement, Style};
@@ -37,6 +39,7 @@ pub struct StyleSession<T> {
     placement: InstructionPlacement,
     prompts: Cell<u64>,
     observed: Rc<Observed>,
+    style_hook: Option<Arc<dyn ModelCallHook>>,
 }
 
 /// What one prompt ended with.
@@ -206,8 +209,9 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
             policy
         };
         runtime.use_prompt_policy(policy);
-        if let Some(hook) = style.call_hook {
-            runtime.use_model_call_hook(hook(files, paths.clone()));
+        let style_hook = style.call_hook.map(|hook| hook(files, paths.clone()));
+        if let Some(hook) = &style_hook {
+            runtime.use_model_call_hook(Arc::clone(hook));
         }
         if !style.title_call {
             runtime.skip_title_call();
@@ -223,7 +227,14 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
             placement: style.instruction_placement,
             prompts: Cell::new(prompted),
             observed,
+            style_hook,
         })
+    }
+
+    /// Runs `plugin` around every later model call of this session, after
+    /// the style's own call hook when it has one.
+    pub fn use_model_call_plugin(&self, plugin: ModelCallPlugin) {
+        self.runtime.use_model_call_hook(plugin.hook(self.style_hook.clone()));
     }
 
     /// The session this runs, as the store names it.

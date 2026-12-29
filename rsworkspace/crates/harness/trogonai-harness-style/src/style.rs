@@ -24,6 +24,7 @@ use trogonai_harness_host::{FileSystem, SecretStore};
 use trogonai_harness_tooling::{Mode, Modes, OutputLimit, ReadOnlyTools, Registry, RegistryError};
 use trogonai_harness_types::{ModeId, ModelId, ReasoningEffort};
 
+use crate::model_call_plugin::ModelCallPlugin;
 use crate::output_shape::OutputShape;
 use crate::session_files::SessionFiles;
 
@@ -138,6 +139,26 @@ pub enum ComposeError {
         /// Why it was refused.
         source: ConfigSettingError,
     },
+    /// The style's own call hook would replace a plugin set on the launch.
+    #[error("the style has its own call hook; give the plugin to the open session instead")]
+    PluginShadowed,
+}
+
+/// Compose a launch that runs `plugin` around every model call.
+///
+/// # Errors
+/// Refuses what [`compose`] refuses, and a style whose own call hook would
+/// replace the plugin when its session opens. Give such a style its plugin
+/// through [`crate::StyleSession::use_model_call_plugin`].
+pub fn compose_with_model_call_plugin<T>(
+    style: &Style,
+    inputs: ComposeInputs<T>,
+    plugin: ModelCallPlugin,
+) -> Result<LaunchConfig<T>, ComposeError> {
+    if style.call_hook.is_some() {
+        return Err(ComposeError::PluginShadowed);
+    }
+    Ok(compose(style, inputs)?.with_model_call_hook(plugin.hook(None)))
 }
 
 /// The launch that runs `style` against what the profile supplies.
