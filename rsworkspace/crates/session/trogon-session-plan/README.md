@@ -166,6 +166,17 @@ again. An identical retry returns the original revision even after a later
 activation. Command IDs are scoped to one Agent. A changed payload for that
 Agent with the same command ID conflicts.
 
+For archive and unarchive, call `AgentRevisionReader::head` to obtain
+the latest revision, current lifecycle and stream position together.
+After authorizing the change, pass that position to
+`AgentLifecycleCommand::expected_position`. Call `AgentRevisionWriter::archive`
+or `AgentRevisionWriter::unarchive` with the command. Retain the position
+and command ID for retries. An archive followed by an unarchive leaves
+the revision number unchanged but advances the stream position twice.
+A delayed command using the old position cannot archive the Agent again.
+A retry of a recorded command returns its original position. Read the
+head again to learn the current lifecycle.
+
 The writer checks replay capacity and the protected history profile before
 append. Reopen the reader and writer after a stream replacement. The
 configuration owner must call `AgentConfigurationArtifactWriter::store_once`

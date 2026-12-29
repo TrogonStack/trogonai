@@ -38,12 +38,12 @@ pub use owner::{
     DelegationOwnerContext, DelegationSource, PlanOwnerContext, PlanOwners, PlanSourceLease, RuntimePlanInterpreter,
 };
 pub use revision_owner::{
-    ActivateProposalCommand, ActivateRevertCommand, AgentProvisionCommand, AgentRegistryEvent, AgentRegistryState,
-    AgentRevisionConfiguration, AgentRevisionEvolveError, AgentRevisionHistory, AgentRevisionHistoryConfig,
-    AgentRevisionHistoryError, AgentRevisionRead, AgentRevisionReadError, AgentRevisionReader, AgentRevisionStreamId,
-    AgentRevisionSubjects, AgentRevisionWrite, AgentRevisionWriteError, AgentRevisionWriteOutcome, AgentRevisionWriter,
-    DEFAULT_MAX_AGENT_REVISION_EVENTS, MAX_AGENT_EVENT_BYTES, MAX_AGENT_HISTORY_BYTES, MAX_AGENT_ID_BYTES,
-    provision_agent_revision_history_stream,
+    ActivateProposalCommand, ActivateRevertCommand, AgentLifecycleCommand, AgentLifecycleWrite, AgentProvisionCommand,
+    AgentRegistryEvent, AgentRegistryState, AgentRevisionConfiguration, AgentRevisionEvolveError, AgentRevisionHistory,
+    AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionRead, AgentRevisionReadError,
+    AgentRevisionReader, AgentRevisionStreamId, AgentRevisionSubjects, AgentRevisionWrite, AgentRevisionWriteError,
+    AgentRevisionWriteOutcome, AgentRevisionWriter, DEFAULT_MAX_AGENT_REVISION_EVENTS, MAX_AGENT_EVENT_BYTES,
+    MAX_AGENT_HISTORY_BYTES, MAX_AGENT_ID_BYTES, provision_agent_revision_history_stream,
 };
 
 pub mod wire;

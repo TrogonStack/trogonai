@@ -5,9 +5,10 @@
 //! separately. The writer builds protobuf Agent events itself from typed
 //! commands, looks up the original configuration artifact independently before
 //! recording a revision, and appends through the decider runtime under exact
-//! revision and subject-sequence preconditions. Successful and uncertain
-//! publishes are accepted only after a verified re-read of the exact recorded
-//! event.
+//! revision and subject-sequence preconditions. Archive and unarchive skip
+//! artifact lookup and fence on the observed per-Agent stream position instead.
+//! Successful and uncertain publishes are accepted only after a verified
+//! re-read of the exact recorded event.
 
 use trogon_decider_nats::{StreamStoreError, StreamSubject, append_stream};
 use trogon_decider_runtime::{
@@ -112,6 +113,32 @@ pub struct ActivateRevertCommand {
     pub command_id: CommandId,
     pub previous_revision: agent::AgentRevisionRef,
     pub revert_of: agent::AgentRevisionRef,
+}
+
+/// Archives or unarchives an Agent against an exact observed per-Agent stream
+/// position. A retry must preserve both the command ID and the position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentLifecycleCommand {
+    pub command_id: CommandId,
+    pub agent_id: String,
+    pub expected_position: StreamPosition,
+}
+
+/// The original position and outcome of a lifecycle command.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AgentLifecycleWrite {
+    outcome: AgentRevisionWriteOutcome,
+    stream_position: StreamPosition,
+}
+
+impl AgentLifecycleWrite {
+    pub fn outcome(&self) -> AgentRevisionWriteOutcome {
+        self.outcome
+    }
+
+    pub fn stream_position(&self) -> StreamPosition {
+        self.stream_position
+    }
 }
 
 /// Trusted runtime writer for Agent registry history. Possessing this writer
@@ -306,6 +333,42 @@ impl AgentRevisionWriter {
         .await
     }
 
+    /// Archives an Active Agent at the exact observed per-Agent stream position.
+    /// Does not look up configuration artifacts.
+    pub async fn archive(
+        &self,
+        command: AgentLifecycleCommand,
+    ) -> Result<AgentLifecycleWrite, AgentRevisionWriteError> {
+        let stream_id = AgentRevisionStreamId::new(command.agent_id.clone())?;
+        let event = AgentRegistryEvent(agent::AgentEvent {
+            event: Some(agent::__buffa::oneof::agent_event::Event::AgentArchived(Box::new(
+                agent::AgentArchived {
+                    agent_id: command.agent_id,
+                },
+            ))),
+        });
+        self.commit_lifecycle(command.command_id, &stream_id, event, command.expected_position)
+            .await
+    }
+
+    /// Restores an Archived Agent at the exact observed per-Agent stream
+    /// position. Does not look up configuration artifacts.
+    pub async fn unarchive(
+        &self,
+        command: AgentLifecycleCommand,
+    ) -> Result<AgentLifecycleWrite, AgentRevisionWriteError> {
+        let stream_id = AgentRevisionStreamId::new(command.agent_id.clone())?;
+        let event = AgentRegistryEvent(agent::AgentEvent {
+            event: Some(agent::__buffa::oneof::agent_event::Event::AgentUnarchived(Box::new(
+                agent::AgentUnarchived {
+                    agent_id: command.agent_id,
+                },
+            ))),
+        });
+        self.commit_lifecycle(command.command_id, &stream_id, event, command.expected_position)
+            .await
+    }
+
     async fn commit(
         &self,
         command_id: CommandId,
@@ -317,19 +380,83 @@ impl AgentRevisionWriter {
             Option<StreamPosition>,
         ) -> Result<StreamWritePrecondition, AgentRevisionWriteError>,
     ) -> Result<AgentRevisionWrite, AgentRevisionWriteError> {
+        self.commit_checked(
+            command_id,
+            stream_id,
+            event,
+            required_existence,
+            check_head,
+            |replayed, committed, outcome| {
+                Ok(AgentRevisionWrite {
+                    outcome,
+                    revision: revision_recorded_by(stream_id, &replayed.state, committed)?,
+                    stream_position: committed.stream_position,
+                })
+            },
+        )
+        .await
+    }
+
+    async fn commit_lifecycle(
+        &self,
+        command_id: CommandId,
+        stream_id: &AgentRevisionStreamId,
+        event: AgentRegistryEvent,
+        expected_position: StreamPosition,
+    ) -> Result<AgentLifecycleWrite, AgentRevisionWriteError> {
+        self.commit_checked(
+            command_id,
+            stream_id,
+            event,
+            StreamWritePrecondition::StreamExists,
+            |_, current| {
+                if current != Some(expected_position) {
+                    return Err(AgentRevisionWriteError::StaleRevision);
+                }
+                Ok(StreamWritePrecondition::At(expected_position))
+            },
+            |replayed, committed, outcome| {
+                // Lifecycle payloads carry only the Agent ID. The previous
+                // event on this subject proves the original precondition,
+                // even when other Agents interleave in the same stream.
+                let matches = replayed.events.windows(2).any(|pair| {
+                    pair[1].stream_position == committed.stream_position && pair[0].stream_position == expected_position
+                });
+                if !matches {
+                    return Err(AgentRevisionWriteError::Conflict);
+                }
+                Ok(AgentLifecycleWrite {
+                    outcome,
+                    stream_position: committed.stream_position,
+                })
+            },
+        )
+        .await
+    }
+
+    async fn commit_checked<T>(
+        &self,
+        command_id: CommandId,
+        stream_id: &AgentRevisionStreamId,
+        event: AgentRegistryEvent,
+        required_existence: StreamWritePrecondition,
+        check_head: impl Fn(
+            &AgentRegistryState,
+            Option<StreamPosition>,
+        ) -> Result<StreamWritePrecondition, AgentRevisionWriteError>,
+        finish: impl FnOnce(
+            &super::ReplayedAgentRegistry,
+            &StreamEvent,
+            AgentRevisionWriteOutcome,
+        ) -> Result<T, AgentRevisionWriteError>,
+    ) -> Result<T, AgentRevisionWriteError> {
         // JetStream deduplicates across the stream. Scope the delivery ID
         // to the same Agent whose history resolves retries after that window.
         let command_id = CommandId::derive(&command_id.as_uuid(), stream_id.as_str().as_bytes());
         let envelope = encode_command_event(command_id, &event)?;
         let replayed = replay_registry(&self.history, stream_id, self.max_events).await?;
         if let Some(existing) = find_committed_event(&replayed.events, &envelope)? {
-            return finish_verified(
-                stream_id,
-                &replayed,
-                &envelope,
-                existing.stream_position,
-                AgentRevisionWriteOutcome::AlreadyApplied,
-            );
+            return finish(&replayed, existing, AgentRevisionWriteOutcome::AlreadyApplied);
         }
 
         match required_existence {
@@ -357,26 +484,23 @@ impl AgentRevisionWriter {
         let precondition = check_head(&replayed.state, replayed.current_position)?;
         let decided = replayed.state.clone().evolve(&event).map_err(map_decide)?;
         decided.validate().map_err(map_evolve)?;
-        match self.append_guarded(stream_id, precondition, &envelope).await {
-            Ok(position) => {
-                self.verify_after_append(stream_id, &envelope, Some(position), AgentRevisionWriteOutcome::Applied)
-                    .await
-            }
-            Err(AppendAttemptError::DuplicateOrUncertain) => {
-                self.verify_after_append(stream_id, &envelope, None, AgentRevisionWriteOutcome::AlreadyApplied)
-                    .await
-            }
-            Err(AppendAttemptError::Stale) => {
-                match self
-                    .verify_after_append(stream_id, &envelope, None, AgentRevisionWriteOutcome::AlreadyApplied)
-                    .await
-                {
-                    Err(AgentRevisionWriteError::Unacknowledged) => Err(AgentRevisionWriteError::StaleRevision),
-                    other => other,
-                }
-            }
-            Err(AppendAttemptError::History(error)) => Err(error.into()),
+        let attempt = self.append_guarded(stream_id, precondition, &envelope).await;
+        if let Err(AppendAttemptError::History(error)) = attempt {
+            return Err(error.into());
         }
+        let confirmed = replay_registry(&self.history, stream_id, self.max_events).await?;
+        let Some(committed) = find_committed_event(&confirmed.events, &envelope)? else {
+            return Err(match attempt {
+                Err(AppendAttemptError::Stale) => AgentRevisionWriteError::StaleRevision,
+                _ => AgentRevisionWriteError::Unacknowledged,
+            });
+        };
+        let outcome = match attempt {
+            Ok(position) if position != committed.stream_position => return Err(AgentRevisionWriteError::Conflict),
+            Ok(_) => AgentRevisionWriteOutcome::Applied,
+            Err(_) => AgentRevisionWriteOutcome::AlreadyApplied,
+        };
+        finish(&confirmed, committed, outcome)
     }
 
     async fn append_guarded(
@@ -412,32 +536,6 @@ impl AgentRevisionWriter {
             Err(StreamStoreError::Publish(_)) | Err(StreamStoreError::Read(_)) => {
                 Err(AppendAttemptError::DuplicateOrUncertain)
             }
-        }
-    }
-
-    async fn verify_after_append(
-        &self,
-        stream_id: &AgentRevisionStreamId,
-        envelope: &Event,
-        claimed_position: Option<StreamPosition>,
-        preferred_outcome: AgentRevisionWriteOutcome,
-    ) -> Result<AgentRevisionWrite, AgentRevisionWriteError> {
-        let replayed = replay_registry(&self.history, stream_id, self.max_events).await?;
-        match find_committed_event(&replayed.events, envelope)? {
-            Some(existing) => {
-                if claimed_position.is_some_and(|position| position != existing.stream_position) {
-                    return Err(AgentRevisionWriteError::Conflict);
-                }
-                let outcome = if claimed_position == Some(existing.stream_position)
-                    && preferred_outcome == AgentRevisionWriteOutcome::Applied
-                {
-                    AgentRevisionWriteOutcome::Applied
-                } else {
-                    AgentRevisionWriteOutcome::AlreadyApplied
-                };
-                finish_verified(stream_id, &replayed, envelope, existing.stream_position, outcome)
-            }
-            None => Err(AgentRevisionWriteError::Unacknowledged),
         }
     }
 }
@@ -529,31 +627,6 @@ fn find_committed_event<'a>(
         return Err(AgentRevisionWriteError::Conflict);
     }
     Ok(exact)
-}
-
-fn finish_verified(
-    stream_id: &AgentRevisionStreamId,
-    replayed: &super::ReplayedAgentRegistry,
-    envelope: &Event,
-    stream_position: StreamPosition,
-    outcome: AgentRevisionWriteOutcome,
-) -> Result<AgentRevisionWrite, AgentRevisionWriteError> {
-    let committed = replayed
-        .events
-        .iter()
-        .find(|event| event.stream_position == stream_position)
-        .ok_or(AgentRevisionWriteError::Unacknowledged)?;
-    if committed.event.id != envelope.id
-        || committed.event.r#type != envelope.r#type
-        || committed.event.content != envelope.content
-    {
-        return Err(AgentRevisionWriteError::Conflict);
-    }
-    Ok(AgentRevisionWrite {
-        outcome,
-        revision: revision_recorded_by(stream_id, &replayed.state, committed)?,
-        stream_position,
-    })
 }
 
 fn revision_recorded_by(

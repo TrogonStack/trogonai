@@ -77,27 +77,29 @@ async fn archive_reviewer(
     registry: &trogon_session_plan::AgentRevisionHistoryConfig,
     agent_id: &str,
 ) {
-    use trogon_decider_nats::{StreamSubject, append_stream, subject_current_position};
-    use trogon_decider_runtime::{Event, EventEncode, EventType, Headers};
-    use trogon_session_plan::{AgentRegistryEvent, AgentRevisionStreamId, wire::agent};
-    let stream = js.get_stream(registry.stream_name()).await.unwrap();
-    let id = AgentRevisionStreamId::new(agent_id).unwrap();
-    let subject = StreamSubject::new(registry.subject_for(&id)).unwrap();
-    let head = subject_current_position(&stream, &subject).await.unwrap().unwrap();
-    let archived = AgentRegistryEvent(agent::AgentEvent {
-        event: Some(agent::__buffa::oneof::agent_event::Event::AgentArchived(Box::new(
-            agent::AgentArchived {
-                agent_id: agent_id.into(),
-            },
-        ))),
-    });
-    let event = Event {
-        id: uuid::Uuid::new_v4().into(),
-        r#type: archived.event_type().unwrap().to_owned(),
-        content: archived.encode().unwrap(),
-        headers: Headers::empty(),
+    use trogon_decider_runtime::CommandId;
+    use trogon_session_plan::{
+        AgentConfigurationArtifactReader, AgentLifecycleCommand, AgentRevisionReader, AgentRevisionWriteOutcome,
+        AgentRevisionWriter,
     };
-    append_stream(js, subject, Some(head.as_u64()), &[event]).await.unwrap();
+    let reader = AgentRevisionReader::open(js.clone(), registry.clone()).await.unwrap();
+    let (_, expected_position) = reader.head(agent_id).await.unwrap();
+    let artifacts = AgentConfigurationArtifactReader::open(js, super::super::super::plan::artifact_config())
+        .await
+        .unwrap();
+    let writer = AgentRevisionWriter::open(js.clone(), registry.clone(), artifacts)
+        .await
+        .unwrap();
+    let command = AgentLifecycleCommand {
+        command_id: CommandId::new(uuid::Uuid::new_v4()),
+        agent_id: agent_id.into(),
+        expected_position,
+    };
+    let archived = writer.archive(command.clone()).await.unwrap();
+    assert_eq!(archived.outcome(), AgentRevisionWriteOutcome::Applied);
+    let replayed = writer.archive(command).await.unwrap();
+    assert_eq!(replayed.outcome(), AgentRevisionWriteOutcome::AlreadyApplied);
+    assert_eq!(replayed.stream_position(), archived.stream_position());
 }
 
 async fn check(stop: Stop) {

@@ -6,15 +6,15 @@ use async_nats::jetstream;
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
-use trogon_decider_runtime::{CommandId, Event, EventEncode, EventId, EventType, Evolve, Headers};
+use trogon_decider_runtime::{CommandId, Event, EventEncode, EventId, EventType, Evolve, Headers, StreamPosition};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_session_plan::{
     ActivateProposalCommand, ActivateRevertCommand, AgentConfigurationArtifactReader,
-    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentProvisionCommand, AgentRegistryEvent,
-    AgentRegistryState, AgentRevisionEvolveError, AgentRevisionHistoryConfig, AgentRevisionHistoryError,
-    AgentRevisionReadError, AgentRevisionReader, AgentRevisionStreamId, AgentRevisionWriteError,
-    AgentRevisionWriteOutcome, AgentRevisionWriter, provision_agent_configuration_artifact_stream,
-    provision_agent_revision_history_stream,
+    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentLifecycleCommand,
+    AgentProvisionCommand, AgentRegistryEvent, AgentRegistryState, AgentRevisionEvolveError,
+    AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionReadError, AgentRevisionReader,
+    AgentRevisionStreamId, AgentRevisionWriteError, AgentRevisionWriteOutcome, AgentRevisionWriter,
+    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
     wire::{agent, agent_state},
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -224,6 +224,18 @@ fn provision_command(
         public_identity_key: public_identity_key(),
         provisioning_id: None,
         fork_origin: None,
+    }
+}
+
+fn lifecycle_command(
+    command_id: CommandId,
+    agent_id: &str,
+    expected_position: StreamPosition,
+) -> AgentLifecycleCommand {
+    AgentLifecycleCommand {
+        command_id,
+        agent_id: agent_id.into(),
+        expected_position,
     }
 }
 
@@ -1040,5 +1052,188 @@ async fn command_ids_on_different_agents_do_not_collide_in_the_shared_stream() {
             .state
             .messages,
         2
+    );
+}
+
+#[tokio::test]
+async fn lifecycle_retries_keep_the_original_position_across_archive_cycles() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_LIFECYCLE_RETRY");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_LIFECYCLE_RETRY_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let reader = AgentRevisionReader::open(js.clone(), config).await.unwrap();
+    let id = "did:key:z6MkLifecycleRetry";
+    assert!(matches!(
+        reader.head(id).await,
+        Err(AgentRevisionReadError::MissingHistory)
+    ));
+    let configuration = store_configuration(&artifact_writer, b"original configuration").await;
+    let first = writer
+        .provision(provision_command(command_id(131), id, &configuration))
+        .await
+        .unwrap();
+    let next = store_configuration(&artifact_writer, b"new configuration").await;
+    let activation = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(132),
+            previous_revision: first.revision().reference().clone(),
+            configuration: next,
+            proposal_id: "second".into(),
+        })
+        .await
+        .unwrap();
+    let (active, original) = reader.head(id).await.unwrap();
+    assert_eq!(active.reference(), activation.revision().reference());
+    assert_eq!(original, activation.stream_position());
+
+    let archive = lifecycle_command(command_id(133), id, original);
+    assert!(matches!(
+        writer.unarchive(archive.clone()).await,
+        Err(AgentRevisionWriteError::LifecycleConflict)
+    ));
+    let archived = writer.archive(archive.clone()).await.unwrap();
+    assert_eq!(archived.outcome(), AgentRevisionWriteOutcome::Applied);
+    let (inactive, position) = reader.head(id).await.unwrap();
+    assert_eq!(position, archived.stream_position());
+    assert_eq!(inactive.lifecycle(), agent::AgentLifecycle::Archived);
+    assert_eq!(inactive.reference(), active.reference());
+
+    let restore = lifecycle_command(command_id(134), id, position);
+    assert!(matches!(
+        writer.archive(restore.clone()).await,
+        Err(AgentRevisionWriteError::LifecycleConflict)
+    ));
+    let unarchived = writer.unarchive(restore.clone()).await.unwrap();
+    assert_eq!(unarchived.outcome(), AgentRevisionWriteOutcome::Applied);
+    let (restored, current) = reader.head(id).await.unwrap();
+    assert_eq!(current, unarchived.stream_position());
+    assert_eq!(restored, active);
+
+    // The revision did not change, but a delayed archive must not apply again.
+    assert!(matches!(
+        writer.archive(lifecycle_command(command_id(135), id, original)).await,
+        Err(AgentRevisionWriteError::StaleRevision)
+    ));
+    let retry = writer.archive(archive).await.unwrap();
+    assert_eq!(retry.outcome(), AgentRevisionWriteOutcome::AlreadyApplied);
+    assert_eq!(retry.stream_position(), position);
+    assert_eq!(reader.head(id).await.unwrap().1, current);
+    writer
+        .archive(lifecycle_command(command_id(136), id, current))
+        .await
+        .unwrap();
+    let retry = writer.unarchive(restore).await.unwrap();
+    assert_eq!(retry.outcome(), AgentRevisionWriteOutcome::AlreadyApplied);
+    assert_eq!(retry.stream_position(), current);
+    assert_eq!(
+        reader.head(id).await.unwrap().0.lifecycle(),
+        agent::AgentLifecycle::Archived
+    );
+}
+
+#[tokio::test]
+async fn reused_lifecycle_command_id_with_wrong_position_or_opposite_event_conflicts() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_LIFECYCLE_REUSED_ID");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_LIFECYCLE_REUSED_ID_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkLifecycleReuse";
+    let configuration = store_configuration(&artifact_writer, b"lifecycle reuse configuration").await;
+    let provisioned = writer
+        .provision(provision_command(command_id(141), agent_id, &configuration))
+        .await
+        .unwrap();
+    let reused = command_id(142);
+    let archived = writer
+        .archive(lifecycle_command(reused, agent_id, provisioned.stream_position()))
+        .await
+        .unwrap();
+
+    let changed = lifecycle_command(reused, agent_id, archived.stream_position());
+    assert!(matches!(
+        writer.archive(changed.clone()).await,
+        Err(AgentRevisionWriteError::Conflict)
+    ));
+    assert!(matches!(
+        writer.unarchive(changed).await,
+        Err(AgentRevisionWriteError::Conflict)
+    ));
+}
+
+#[tokio::test]
+async fn archive_is_available_when_the_configuration_store_is_lost() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_LIFECYCLE_LOSS");
+    let (store, artifacts, reader) = open_artifacts(&js, "AGENT_LIFECYCLE_LOSS_ART").await;
+    let writer = open_writer(&js, &config, reader).await;
+    let configuration = store_configuration(&artifacts, b"configuration before loss").await;
+    let id = "reviewer";
+    let head = writer
+        .provision(provision_command(command_id(143), id, &configuration))
+        .await
+        .unwrap();
+    js.delete_stream(store.stream_name()).await.unwrap();
+    assert!(writer.artifacts().lookup(&configuration).await.is_err());
+    let command = lifecycle_command(command_id(144), id, head.stream_position());
+    let archived = writer.archive(command).await.unwrap();
+    assert_eq!(archived.outcome(), AgentRevisionWriteOutcome::Applied);
+}
+
+#[tokio::test]
+async fn concurrent_archive_retries_converge_and_other_agent_subjects_stay_isolated() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_LIFECYCLE_RACE");
+    let (_, artifacts, reader) = open_artifacts(&js, "AGENT_LIFECYCLE_RACE_ART").await;
+    let writer = open_writer(&js, &config, reader).await;
+    let configuration = store_configuration(&artifacts, b"lifecycle race configuration").await;
+
+    let left_agent = "author";
+    let right_agent = "reviewer";
+    let left_provision = writer
+        .provision(provision_command(command_id(171), left_agent, &configuration))
+        .await
+        .unwrap();
+    let right_provision = writer
+        .provision(provision_command(command_id(171), right_agent, &configuration))
+        .await
+        .unwrap();
+    assert_ne!(left_provision.stream_position(), right_provision.stream_position());
+
+    let shared = command_id(172);
+    let left_command = lifecycle_command(shared, left_agent, left_provision.stream_position());
+    let (first, second) = tokio::join!(
+        writer.archive(left_command.clone()),
+        writer.archive(left_command.clone())
+    );
+    let (first, second) = (first.unwrap(), second.unwrap());
+    assert_eq!(first.stream_position(), second.stream_position());
+    assert_ne!(first.outcome(), second.outcome());
+    assert_eq!(
+        writer.archive(left_command).await.unwrap().outcome(),
+        AgentRevisionWriteOutcome::AlreadyApplied
+    );
+
+    let right = writer
+        .archive(lifecycle_command(
+            shared,
+            right_agent,
+            right_provision.stream_position(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(right.outcome(), AgentRevisionWriteOutcome::Applied);
+    assert_ne!(right.stream_position(), first.stream_position());
+    assert_eq!(
+        js.get_stream(config.stream_name())
+            .await
+            .unwrap()
+            .cached_info()
+            .state
+            .messages,
+        4
     );
 }
