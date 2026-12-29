@@ -6,6 +6,9 @@ import { teamTransport } from './team-transport';
 /** Proto `PostToChannelRequest.text` max_bytes. */
 export const MAX_CHANNEL_TEXT_BYTES = 2048;
 
+/** Host default when `ReadChannelRequest.limit` is omitted or zero. */
+export const CHANNEL_READ_LIMIT = 32;
+
 const CHANNEL_PAGE_SIZE = 128;
 const CHANNEL_PAGE_LIMIT = 32;
 const CHANNEL_LIST_LIMIT = 4096;
@@ -45,6 +48,8 @@ export type ChannelClient = {
   readChannel(
     input: ChannelRef & {
       limit?: number;
+      /** Exclusive continuation; omit to read from the durable reader cursor. */
+      afterRevision?: bigint;
       signal?: AbortSignal;
     },
   ): Promise<ChannelSnapshot>;
@@ -107,11 +112,18 @@ function receipt(reply: { revision: bigint }, previous: bigint) {
   return { revision: reply.revision };
 }
 
-function snapshot(reply: teamChannel.ReadChannelResponse): ChannelSnapshot {
+function snapshot(reply: teamChannel.ReadChannelResponse, afterRevision?: bigint): ChannelSnapshot {
   const { revision, joined, archived, cursor } = reply;
-  if (!revision || cursor > revision || (joined ? !cursor : cursor || reply.posts.length) || reply.posts.length > 128)
+  if (
+    !revision ||
+    cursor > revision ||
+    (afterRevision !== undefined && afterRevision > revision) ||
+    (joined ? !cursor : cursor || reply.posts.length) ||
+    reply.posts.length > 128
+  )
     invalid();
-  let previous = cursor;
+  // Continuation is exclusive and post-based so non-post revisions never skip a message.
+  let previous = afterRevision !== undefined && afterRevision > cursor ? afterRevision : cursor;
   const seen = new Set<string>();
   const posts = reply.posts.map(({ revision: position, messageId, sender, text, replyTo, mentions }) => {
     if (
@@ -196,8 +208,11 @@ export function channelClient(tag: string): ChannelClient {
       invalid();
     },
     async readChannel(input) {
-      const reply = await client.readChannel({ ...scope(input), limit: input.limit }, { signal: input.signal });
-      return snapshot(reply);
+      const reply = await client.readChannel(
+        { ...scope(input), limit: input.limit ?? CHANNEL_READ_LIMIT, afterRevision: input.afterRevision },
+        { signal: input.signal },
+      );
+      return snapshot(reply, input.afterRevision);
     },
     async createChannel(input) {
       return receipt(await client.createChannel(scope(input), { signal: input.signal }), 0n);

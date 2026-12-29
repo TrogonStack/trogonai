@@ -109,7 +109,7 @@ it('lists, reads and posts over session-bound Connect and drops stale content on
     listRequest(),
   );
   expect(fromBinary(wire.ReadChannelRequestSchema, request.mock.calls[1][1]!.body as Uint8Array)).toEqual(
-    create(wire.ReadChannelRequestSchema, scope),
+    create(wire.ReadChannelRequestSchema, { ...scope, limit: 32 }),
   );
   expect(fromBinary(wire.PostToChannelRequestSchema, request.mock.calls[2][1]!.body as Uint8Array)).toMatchObject({
     ...scope,
@@ -166,6 +166,58 @@ it('rejects posts outside membership, out-of-range post revisions and invalid ch
   await expect(client.listChannels(input)).rejects.toMatchObject({ code: Code.DataLoss });
   await expect(client.listChannels(input)).rejects.toMatchObject({ code: Code.DataLoss });
   await expect(client.listChannels(input)).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it('sends the last displayed post as an exclusive continuation over Connect', async () => {
+  const request = vi.fn<typeof fetch>().mockResolvedValueOnce(page(4n));
+  vi.stubGlobal('fetch', request);
+  await channelClient('verified').readChannel({ ...input, afterRevision: 2n });
+  expect(fromBinary(wire.ReadChannelRequestSchema, request.mock.calls[0][1]!.body as Uint8Array)).toMatchObject({
+    ...scope,
+    afterRevision: 2n,
+  });
+});
+
+it('rejects repeated posts and regressions in the channel revision', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(page(3n))
+      .mockResolvedValueOnce(
+        response(
+          toBinary(
+            wire.ReadChannelResponseSchema,
+            create(wire.ReadChannelResponseSchema, {
+              joined: true,
+              revision: 9n,
+              cursor: 2n,
+              posts: [{ ...post, revision: 4n, messageId: 'b', text: 'Later' }],
+            }),
+          ),
+        ),
+      )
+      .mockResolvedValueOnce(
+        response(
+          toBinary(
+            wire.ReadChannelResponseSchema,
+            create(wire.ReadChannelResponseSchema, {
+              joined: true,
+              revision: 2n,
+              cursor: 2n,
+              posts: [],
+            }),
+          ),
+        ),
+      ),
+  );
+  const client = channelClient('verified');
+  await expect(client.readChannel({ ...input, afterRevision: 3n })).rejects.toMatchObject({ code: Code.DataLoss });
+  await expect(client.readChannel({ ...input, afterRevision: 3n })).resolves.toMatchObject({
+    cursor: 2n,
+    posts: [{ revision: 4n, messageId: 'b' }],
+  });
+  await expect(client.readChannel({ ...input, afterRevision: 3n })).rejects.toMatchObject({ code: Code.DataLoss });
 });
 
 it.each([' ops', 'ops\nname', 'é'.repeat(65)])('rejects invalid channel IDs in discovery', async (channelId) => {

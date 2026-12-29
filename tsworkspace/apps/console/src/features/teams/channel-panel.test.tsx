@@ -3,8 +3,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import type { ChannelClient, ChannelSnapshot, ChannelSummary } from './channel-client';
-import { MAX_CHANNEL_TEXT_BYTES } from './channel-client';
+import type { ChannelClient, ChannelPost, ChannelSnapshot, ChannelSummary } from './channel-client';
+import { CHANNEL_READ_LIMIT, MAX_CHANNEL_TEXT_BYTES } from './channel-client';
 import { TeamChannelPanel } from './channel-panel';
 
 const projectId = 'shop.eu';
@@ -258,6 +258,182 @@ it('marks read through the last displayed post revision', async () => {
       }),
     ),
   );
+});
+
+it('pages unread posts with afterRevision without advancing the durable cursor', async () => {
+  const firstPost = {
+    revision: 5n,
+    messageId: 'msg-1',
+    sender: 'agent:quinn',
+    text: 'First page',
+    mentions: [],
+  };
+  const secondPost = {
+    revision: 9n,
+    messageId: 'msg-2',
+    sender: 'agent:remy',
+    text: 'Second page',
+    mentions: [],
+  };
+  const client = mockClient({
+    readChannel: vi.fn(async (input) => {
+      if (input.afterRevision === 5n) {
+        return snapshot({ cursor: 2n, revision: 12n, posts: [secondPost] });
+      }
+      return snapshot({ cursor: 2n, revision: 12n, posts: [firstPost] });
+    }),
+  });
+  await openChannel(client);
+  expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ channelId, limit: CHANNEL_READ_LIMIT }));
+  expect(vi.mocked(client.readChannel).mock.calls[0][0]).not.toHaveProperty('afterRevision');
+  expect(screen.getByText('First page')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'First unread page' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('Second page')).toBeVisible();
+  expect(screen.queryByText('First page')).toBeNull();
+  await waitFor(() =>
+    expect(client.readChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ channelId, afterRevision: 5n, limit: CHANNEL_READ_LIMIT }),
+    ),
+  );
+  expect(client.advanceReaderCursor).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'First unread page' }));
+  expect(await screen.findByText('First page')).toBeVisible();
+  await waitFor(() => {
+    const latest = vi.mocked(client.readChannel).mock.calls.at(-1)?.[0];
+    expect(latest).toEqual(expect.objectContaining({ channelId, limit: CHANNEL_READ_LIMIT }));
+    expect(latest).not.toHaveProperty('afterRevision');
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('Second page')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read through 9' }));
+  await waitFor(() => expect(client.advanceReaderCursor).toHaveBeenCalledWith(expect.objectContaining({ cursor: 9n })));
+});
+
+it('lets a reader finish paging when the remaining space only allows one cursor advance', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async ({ afterRevision }) =>
+      snapshot({
+        revision: 4092n,
+        cursor: 2n,
+        posts: [{ ...snapshot().posts[0], revision: afterRevision ? 4092n : 10n }],
+      }),
+    ),
+    advanceReaderCursor: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('limit', Code.ResourceExhausted))
+      .mockResolvedValueOnce({ revision: 4093n }),
+  });
+  await openChannel(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read through 10' }));
+  expect(await screen.findByText(/Read the remaining pages/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Mark read through 4092' }));
+  await waitFor(() =>
+    expect(client.advanceReaderCursor).toHaveBeenLastCalledWith(
+      expect.objectContaining({ expectedRevision: 4092n, cursor: 4092n }),
+    ),
+  );
+});
+
+it('keeps mark-read on a short page and a final empty continuation page', async () => {
+  const shortPage = Array.from(
+    { length: 3 },
+    (_, index): ChannelPost => ({
+      revision: BigInt(10 + index),
+      messageId: `msg-short-${index}`,
+      sender: 'agent:quinn',
+      text: `Short ${index}`,
+      mentions: [],
+    }),
+  );
+  const client = mockClient({
+    readChannel: vi.fn(async (input) => {
+      if (input.afterRevision === 12n) {
+        return snapshot({ cursor: 2n, revision: 40n, posts: [] });
+      }
+      if (input.afterRevision === 5n) {
+        return snapshot({ cursor: 2n, revision: 40n, posts: shortPage });
+      }
+      return snapshot({
+        cursor: 2n,
+        revision: 40n,
+        posts: [{ revision: 5n, messageId: 'msg-1', sender: 'agent:quinn', text: 'Anchor', mentions: [] }],
+      });
+    }),
+  });
+  await openChannel(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('Short 2')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Mark read through 12' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('No posts in this channel view.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Mark read through 12' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Next unread page' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read through 12' }));
+  await waitFor(() =>
+    expect(client.advanceReaderCursor).toHaveBeenCalledWith(expect.objectContaining({ cursor: 12n })),
+  );
+});
+
+it('clears continuation and drafts when access is denied while paging', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(
+        snapshot({
+          cursor: 2n,
+          revision: 20n,
+          posts: [{ revision: 5n, messageId: 'msg-1', sender: 'agent:quinn', text: 'Secret page', mentions: [] }],
+        }),
+      )
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('Secret page')).toBeNull();
+  expect(screen.queryByLabelText('Message')).toBeNull();
+  expect(screen.queryByLabelText('Mentions')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Next unread page' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'First unread page' })).toBeNull();
+});
+
+it('clears continuation when switching channels', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [summary({ channelId: 'releases' }), summary({ channelId: 'ops' })]),
+    readChannel: vi.fn(async (input) => {
+      if (input.channelId === 'ops') {
+        return snapshot({
+          posts: [{ revision: 8n, messageId: 'msg-ops', sender: 'agent:remy', text: 'In ops', mentions: [] }],
+        });
+      }
+      if (input.afterRevision === 5n) {
+        return snapshot({
+          revision: 20n,
+          posts: [{ revision: 9n, messageId: 'msg-2', sender: 'agent:quinn', text: 'Continued', mentions: [] }],
+        });
+      }
+      return snapshot({
+        revision: 20n,
+        posts: [{ revision: 5n, messageId: 'msg-1', sender: 'agent:quinn', text: 'In releases', mentions: [] }],
+      });
+    }),
+  });
+  render(page({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: 'releases' }));
+  expect(await screen.findByText('In releases')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('Continued')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'ops' }));
+  expect(await screen.findByText('In ops')).toBeVisible();
+  expect(screen.queryByText('Continued')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'First unread page' })).toBeNull();
+  const opsReads = vi.mocked(client.readChannel).mock.calls.filter(([input]) => input.channelId === 'ops');
+  expect(opsReads.length).toBeGreaterThan(0);
+  expect(opsReads.every(([input]) => input.afterRevision === undefined)).toBe(true);
 });
 
 it('clears channel content immediately when authentication fails', async () => {

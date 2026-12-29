@@ -34,6 +34,12 @@ pub(crate) const CHANNEL_READ: ModelToolSpec = ModelToolSpec {
             kind: FieldKind::Count,
             aliases: &["page_size"],
         },
+        FieldSpec {
+            name: "after_revision",
+            required: false,
+            kind: FieldKind::Quantity,
+            aliases: &[],
+        },
     ],
     example: r#"{"channel":"reviews","limit":32}"#,
 };

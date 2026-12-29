@@ -12,7 +12,7 @@ pub(super) enum Action {
     Archive(NonZeroU64),
     Post(NonZeroU64, Box<wire::PostToChannelRequest>),
     Advance(NonZeroU64, u64),
-    Read(usize),
+    Read(usize, Option<u64>),
 }
 
 pub(super) enum Request {
@@ -138,10 +138,13 @@ impl Request {
                 project,
                 ReadChannelRequest,
                 r,
-                Action::Read(match r.limit {
-                    None | Some(0) => 32,
-                    Some(n) => n.min(128) as usize,
-                })
+                Action::Read(
+                    match r.limit {
+                        None | Some(0) => 32,
+                        Some(n) => n.min(128) as usize,
+                    },
+                    r.after_revision
+                )
             ),
             "ListChannels" => {
                 let r = wire::ListChannelsRequest::decode_from_slice(body).map_err(|_| Error::InvalidInput)?;

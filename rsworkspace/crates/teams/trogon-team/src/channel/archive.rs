@@ -4,6 +4,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::domain::ChannelStreamId;
 use super::events::{ChannelArchived, ChannelEvent};
+use super::state::HistoryAdmission;
 use super::{ChannelError, ChannelState};
 
 /// Freezes the channel so further joins and posts are refused.
@@ -44,7 +45,7 @@ impl Decider for ArchiveChannel {
 
     fn decide(state: &ChannelState, command: &Self) -> Result<Decision<Self>, ChannelError> {
         state.require_open(&command.channel)?;
-        let revision = state.next_revision(&command.channel, command.expected_revision)?;
+        let revision = state.next_revision(&command.channel, command.expected_revision, HistoryAdmission::Archive)?;
         Ok(Decision::event(ChannelEvent::Archived(ChannelArchived {
             scope: command.channel.scope().clone(),
             revision,

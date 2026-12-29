@@ -31,6 +31,7 @@ fn read() -> ReadChannelRequest {
         team_id: setup::team().into(),
         channel_id: Some("release".into()),
         limit: Some(1),
+        after_revision: None,
     }
 }
 
@@ -482,5 +483,190 @@ async fn channel_pages_cross_the_legacy_limit_and_recheck_both_callers() -> Resu
     assert!(agent.list_channels(&next).await.is_err_and(denied));
     channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
+    let broker = Broker::start().await?;
+    let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
+    let host = setup.host().await?;
+    let operator = Operator::new().await?;
+    let app = operator.router(&setup, &host);
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let create = CreateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+    };
+    invoke(&app, &operator, "CreateChannel", &create, StatusCode::OK).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    invoke(
+        &app,
+        &operator,
+        "JoinChannel",
+        &JoinChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: read().channel_id,
+            expected_revision: Some(1),
+        },
+        StatusCode::OK,
+    )
+    .await?;
+    let mut expected = 2;
+    for (request_id, text) in [("one", "first"), ("two", "second"), ("three", "third")] {
+        let post = PostToChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: read().channel_id,
+            expected_revision: Some(expected),
+            request_id: Some(request_id.into()),
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        invoke(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
+        expected += 1;
+    }
+    let first = page(&app, &operator).await?;
+    assert_eq!(first.cursor, Some(2));
+    assert_eq!(first.posts.len(), 1);
+    assert_eq!(first.posts[0].text.as_deref(), Some("first"));
+    let first_revision = first.posts[0].revision.expect("first post revision");
+    let mut continue_from = read();
+    continue_from.after_revision = Some(first_revision);
+    let second = ReadChannelResponse::decode_from_slice(
+        &invoke(&app, &operator, "ReadChannel", &continue_from, StatusCode::OK).await?,
+    )?;
+    assert_eq!(second.cursor, Some(2));
+    assert_eq!(second.posts.len(), 1);
+    assert_eq!(second.posts[0].text.as_deref(), Some("second"));
+    let third = ReadChannelResponse::decode_from_slice(
+        &invoke(
+            &app,
+            &operator,
+            "ReadChannel",
+            &ReadChannelRequest {
+                after_revision: second.posts[0].revision,
+                ..continue_from.clone()
+            },
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(third.cursor, Some(2));
+    assert_eq!(third.posts.len(), 1);
+    assert_eq!(third.posts[0].text.as_deref(), Some("third"));
+    let beyond = ReadChannelResponse::decode_from_slice(
+        &invoke(
+            &app,
+            &operator,
+            "ReadChannel",
+            &ReadChannelRequest {
+                after_revision: third.posts[0].revision,
+                ..continue_from
+            },
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(beyond.cursor, Some(2));
+    assert!(beyond.posts.is_empty());
+    let still_first = page(&app, &operator).await?;
+    assert_eq!(still_first.cursor, Some(2));
+    assert_eq!(still_first.posts[0].text.as_deref(), Some("first"));
+    invoke(
+        &app,
+        &operator,
+        "AdvanceReaderCursor",
+        &AdvanceReaderCursorRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: read().channel_id,
+            expected_revision: still_first.revision,
+            cursor: Some(first_revision),
+        },
+        StatusCode::OK,
+    )
+    .await?;
+    let after_ack = page(&app, &operator).await?;
+    assert_eq!(after_ack.cursor, Some(first_revision));
+    assert_eq!(after_ack.posts[0].text.as_deref(), Some("second"));
+    let replay = ReadChannelResponse::decode_from_slice(
+        &invoke(
+            &app,
+            &operator,
+            "ReadChannel",
+            &ReadChannelRequest {
+                after_revision: Some(2),
+                ..read()
+            },
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(replay.cursor, Some(first_revision));
+    assert_eq!(replay.posts[0].text.as_deref(), Some("second"));
+    invoke(
+        &app,
+        &operator,
+        "LeaveChannel",
+        &LeaveChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: read().channel_id,
+            expected_revision: after_ack.revision,
+        },
+        StatusCode::OK,
+    )
+    .await?;
+    let left_revision = after_ack.revision.expect("revision after leave") + 1;
+    invoke(
+        &app,
+        &operator,
+        "JoinChannel",
+        &JoinChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: read().channel_id,
+            expected_revision: Some(left_revision),
+        },
+        StatusCode::OK,
+    )
+    .await?;
+    let post = PostToChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: read().channel_id,
+        expected_revision: Some(left_revision + 1),
+        request_id: Some("after-rejoin".into()),
+        text: Some("after-rejoin".into()),
+        ..Default::default()
+    };
+    invoke(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
+    let rejoined = page(&app, &operator).await?;
+    assert_eq!(rejoined.posts.len(), 1);
+    assert_eq!(rejoined.posts[0].text.as_deref(), Some("after-rejoin"));
+    let before_rejoin = ReadChannelResponse::decode_from_slice(
+        &invoke(
+            &app,
+            &operator,
+            "ReadChannel",
+            &ReadChannelRequest {
+                after_revision: Some(first_revision),
+                ..read()
+            },
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(before_rejoin.posts.len(), 1);
+    assert_eq!(before_rejoin.posts[0].text.as_deref(), Some("after-rejoin"));
     Ok(())
 }

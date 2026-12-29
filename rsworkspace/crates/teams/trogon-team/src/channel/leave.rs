@@ -4,6 +4,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::domain::{ChannelPrincipal, ChannelStreamId};
 use super::events::{ChannelEvent, MemberLeft};
+use super::state::HistoryAdmission;
 use super::{ChannelError, ChannelState};
 
 /// Revokes a principal's channel membership and durable cursor.
@@ -54,7 +55,7 @@ impl Decider for LeaveChannel {
         if scope != command.channel.scope() {
             return Err(ChannelError::WrongStream);
         }
-        let revision = state.next_revision(&command.channel, command.expected_revision)?;
+        let revision = state.next_revision(&command.channel, command.expected_revision, HistoryAdmission::Leave)?;
         state.require_member(&command.principal)?;
         Ok(Decision::event(ChannelEvent::Left(MemberLeft {
             scope: command.channel.scope().clone(),

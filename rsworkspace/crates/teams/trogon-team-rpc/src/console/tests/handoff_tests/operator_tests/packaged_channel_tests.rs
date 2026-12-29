@@ -225,6 +225,7 @@ async fn packaged_agents_keep_independent_cursors_across_host_replacement() -> R
                 team_id: setup::team().into(),
                 channel_id: Some(CHANNEL_ID.into()),
                 limit: Some(8),
+                after_revision: None,
             },
             StatusCode::OK,
         )
@@ -232,6 +233,210 @@ async fn packaged_agents_keep_independent_cursors_across_host_replacement() -> R
     )?;
     assert_eq!(visible.posts.len(), 2);
     assert_eq!(visible.posts[1].text.as_deref(), Some(AGENT_REPLY));
+
+    channels.stop().await.map_err(|_| anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<()> {
+    let broker = Broker::start().await?;
+    let Some(_) = broker.channel_process("remy")? else {
+        // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
+        return Ok(());
+    };
+    let channel = |caller| -> Result<Command> {
+        let mut command = broker
+            .channel_process(caller)?
+            .ok_or_else(|| anyhow!("missing packaged team-channel"))?;
+        command.args(["--channel", CHANNEL_ID]);
+        Ok(command)
+    };
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let app = operator.router(&setup, &host);
+    let create = CreateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(CHANNEL_ID.into()),
+    };
+    console(&app, &operator, "CreateChannel", &create, StatusCode::OK).await?;
+    let join = |revision| JoinChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(CHANNEL_ID.into()),
+        expected_revision: Some(revision),
+    };
+    console(&app, &operator, "JoinChannel", &join(1), StatusCode::OK).await?;
+    broker.rpc("remy").await?.enroll(&enrollment("remy", "one")).await?;
+    let mut remy = channel("remy")?;
+    remy.args(["join", "--revision", "2"]);
+    assert_eq!(receipt(&invoke(remy, None).await?)?.revision, Some(3));
+
+    let mut expected = 3;
+    for (request_id, text) in [("one", "first"), ("two", "second"), ("three", "third")] {
+        let post = PostToChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: Some(CHANNEL_ID.into()),
+            expected_revision: Some(expected),
+            request_id: Some(request_id.into()),
+            text: Some(text.into()),
+            ..Default::default()
+        };
+        console(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
+        expected += 1;
+    }
+
+    let read = |after_revision| ReadChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(CHANNEL_ID.into()),
+        limit: Some(1),
+        after_revision,
+    };
+    let operator_first = ReadChannelResponse::decode_from_slice(
+        &console(&app, &operator, "ReadChannel", &read(None), StatusCode::OK).await?,
+    )?;
+    assert_eq!(operator_first.cursor, Some(2));
+    assert_eq!(operator_first.posts.len(), 1);
+    assert_eq!(operator_first.posts[0].text.as_deref(), Some("first"));
+    let first_revision = operator_first.posts[0]
+        .revision
+        .ok_or_else(|| anyhow!("missing first post revision"))?;
+    let operator_second = ReadChannelResponse::decode_from_slice(
+        &console(
+            &app,
+            &operator,
+            "ReadChannel",
+            &read(Some(first_revision)),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(operator_second.cursor, Some(2));
+    assert_eq!(operator_second.posts.len(), 1);
+    assert_eq!(operator_second.posts[0].text.as_deref(), Some("second"));
+    let second_revision = operator_second.posts[0]
+        .revision
+        .ok_or_else(|| anyhow!("missing second post revision"))?;
+
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1"]);
+    let remy_first = page(&invoke(remy, None).await?)?;
+    assert_eq!(remy_first.cursor, Some(3));
+    assert_eq!(remy_first.posts.len(), 1);
+    assert_eq!(remy_first.posts[0].text.as_deref(), Some("first"));
+    assert_eq!(remy_first.posts[0].revision, Some(first_revision));
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1", "--after-revision", &first_revision.to_string()]);
+    let remy_second = page(&invoke(remy, None).await?)?;
+    assert_eq!(remy_second.cursor, Some(3));
+    assert_eq!(remy_second.posts.len(), 1);
+    assert_eq!(remy_second.posts[0].text.as_deref(), Some("second"));
+    assert_eq!(remy_second.posts[0].revision, Some(second_revision));
+
+    channels.stop().await.map_err(|_| anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow!("stop peers"))?;
+    drop(app);
+    drop(host);
+
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
+
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1", "--after-revision", &second_revision.to_string()]);
+    let remy_third = page(&invoke(remy, None).await?)?;
+    assert_eq!(remy_third.cursor, Some(3));
+    assert_eq!(remy_third.posts.len(), 1);
+    assert_eq!(remy_third.posts[0].text.as_deref(), Some("third"));
+    let third_revision = remy_third.posts[0]
+        .revision
+        .ok_or_else(|| anyhow!("missing third post revision"))?;
+    let channel_revision = remy_third.revision.ok_or_else(|| anyhow!("missing channel revision"))?;
+    let operator_third = ReadChannelResponse::decode_from_slice(
+        &console(
+            &app,
+            &operator,
+            "ReadChannel",
+            &read(Some(second_revision)),
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    assert_eq!(operator_third.cursor, Some(2));
+    assert_eq!(operator_third.posts.len(), 1);
+    assert_eq!(operator_third.posts[0].text.as_deref(), Some("third"));
+    assert_eq!(operator_third.posts[0].revision, Some(third_revision));
+
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1"]);
+    let still_first = page(&invoke(remy, None).await?)?;
+    assert_eq!(still_first.cursor, Some(3));
+    assert_eq!(still_first.posts[0].text.as_deref(), Some("first"));
+    assert_eq!(
+        ReadChannelResponse::decode_from_slice(
+            &console(&app, &operator, "ReadChannel", &read(None), StatusCode::OK).await?,
+        )?
+        .posts[0]
+            .text
+            .as_deref(),
+        Some("first")
+    );
+
+    let mut remy = channel("remy")?;
+    remy.args([
+        "mark-read",
+        "--revision",
+        &channel_revision.to_string(),
+        "--cursor",
+        &third_revision.to_string(),
+    ]);
+    assert_eq!(
+        receipt(&invoke(remy, None).await?)?.revision,
+        Some(channel_revision + 1)
+    );
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1"]);
+    let caught_up = page(&invoke(remy, None).await?)?;
+    assert_eq!(caught_up.cursor, Some(third_revision));
+    assert!(caught_up.posts.is_empty());
+
+    setup.remove_remy().await?;
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1", "--after-revision", &third_revision.to_string()]);
+    ensure!(
+        !invoke(remy, None).await?.status.success(),
+        "revoked member still continued unread paging"
+    );
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "1"]);
+    ensure!(
+        !invoke(remy, None).await?.status.success(),
+        "revoked member still read the channel"
+    );
+    assert_eq!(
+        ReadChannelResponse::decode_from_slice(
+            &console(&app, &operator, "ReadChannel", &read(None), StatusCode::OK).await?,
+        )?
+        .posts[0]
+            .text
+            .as_deref(),
+        Some("first")
+    );
 
     channels.stop().await.map_err(|_| anyhow!("stop channels"))?;
     peers.stop().await.map_err(|_| anyhow!("stop peers"))?;

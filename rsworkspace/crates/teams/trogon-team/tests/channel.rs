@@ -138,6 +138,51 @@ fn visibility_hides_pre_join_gap_and_post_leave_history() {
 }
 
 #[test]
+fn after_cursor_pages_without_replaying_acked_or_pre_rejoin_posts() {
+    let events = [
+        created(),
+        joined("ada", 2),
+        joined("sol", 3),
+        posted("ada", "a", 4),
+        posted("ada", "b", 5),
+        posted("ada", "c", 6),
+        ChannelEvent::CursorAdvanced(trogon_team::ReaderCursorAdvanced {
+            scope: scope(),
+            revision: 7,
+            principal: principal("ada"),
+            cursor: 4,
+        }),
+        left("ada", 8),
+        posted("sol", "hidden", 9),
+        joined("ada", 10),
+        posted("sol", "d", 11),
+        posted("sol", "e", 12),
+    ];
+    let state = ChannelState::replay(&stream(), &events).unwrap();
+    let first = filter_visible_events(&state, &principal("ada"), &events, None, 1).unwrap();
+    assert_eq!(
+        first.iter().map(|post| post.message_id.as_str()).collect::<Vec<_>>(),
+        ["d"]
+    );
+    let next = filter_visible_events(&state, &principal("ada"), &events, Some(11), 1).unwrap();
+    assert_eq!(
+        next.iter().map(|post| post.message_id.as_str()).collect::<Vec<_>>(),
+        ["e"]
+    );
+    let clamped = filter_visible_events(&state, &principal("ada"), &events, Some(2), 8).unwrap();
+    assert_eq!(
+        clamped.iter().map(|post| post.message_id.as_str()).collect::<Vec<_>>(),
+        ["d", "e"]
+    );
+    assert!(
+        filter_visible_events(&state, &principal("ada"), &events, Some(12), 8)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(state.cursor(&principal("ada")), Some(10));
+}
+
+#[test]
 fn dedup_reply_archive_and_stale_writes_fail_closed() {
     let base = [created(), joined("ada", 2), posted("ada", "m1", 3)];
     TestCase::<PostToChannel>::new()
@@ -292,4 +337,273 @@ fn bounded_history_never_commits_an_unreadable_revision() {
             Err(ChannelError::InvalidScope)
         );
     }
+}
+
+/// Create, join each reader in order, then fill with posts from the first reader through `revision`.
+fn history_until(revision: u64, readers: &[&str]) -> Vec<ChannelEvent> {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    assert!((1..=limit).contains(&revision));
+    assert!(!readers.is_empty());
+    let mut history = Vec::with_capacity(revision as usize);
+    history.push(created());
+    if revision == 1 {
+        return history;
+    }
+    let join_end = (1 + readers.len() as u64).min(revision);
+    for (offset, name) in readers.iter().enumerate() {
+        let rev = 2 + offset as u64;
+        if rev > join_end {
+            break;
+        }
+        history.push(joined(name, rev));
+    }
+    let author = readers[0];
+    for rev in (join_end + 1)..=revision {
+        history.push(posted(author, &format!("m{rev}"), rev));
+    }
+    history
+}
+
+fn with_event(mut history: Vec<ChannelEvent>, event: ChannelEvent) -> Vec<ChannelEvent> {
+    history.push(event);
+    history
+}
+
+fn leave_cmd(expected: u64, name: &str) -> LeaveChannel {
+    LeaveChannel::new(stream(), NonZeroU64::new(expected).unwrap(), principal(name))
+}
+
+fn cursor_cmd(expected: u64, name: &str, cursor: u64) -> AdvanceReaderCursor {
+    AdvanceReaderCursor::new(stream(), NonZeroU64::new(expected).unwrap(), principal(name), cursor)
+}
+
+fn post_cmd(expected: u64, message: &str) -> PostToChannel {
+    PostToChannel::new(
+        stream(),
+        NonZeroU64::new(expected).unwrap(),
+        principal("ada"),
+        MessageId::new(message).unwrap(),
+        IdempotencyKey::new(format!("dedup-{message}")).unwrap(),
+        payload((expected as u8).wrapping_add(1)),
+        None,
+        vec![],
+    )
+}
+
+fn join_cmd(expected: u64, name: &str) -> JoinChannel {
+    JoinChannel::new(stream(), NonZeroU64::new(expected).unwrap(), principal(name))
+}
+
+fn archive_cmd(expected: u64) -> ArchiveChannel {
+    ArchiveChannel::new(stream(), NonZeroU64::new(expected).unwrap())
+}
+
+fn cursor_advanced(name: &str, revision: u64, cursor: u64) -> ChannelEvent {
+    ChannelEvent::CursorAdvanced(trogon_team::ReaderCursorAdvanced {
+        scope: scope(),
+        revision,
+        principal: principal(name),
+        cursor,
+    })
+}
+
+fn archived(revision: u64) -> ChannelEvent {
+    ChannelEvent::Archived(trogon_team::ChannelArchived {
+        scope: scope(),
+        revision,
+    })
+}
+
+fn assert_ordinary_writes_hit_history_limit(history: &[ChannelEvent], expected: u64) {
+    TestCase::<PostToChannel>::new()
+        .given(history.iter().cloned())
+        .when(post_cmd(expected, "crowding"))
+        .then_error(ChannelError::HistoryLimit);
+    TestCase::<JoinChannel>::new()
+        .given(history.iter().cloned())
+        .when(join_cmd(expected, "kit"))
+        .then_error(ChannelError::HistoryLimit);
+}
+
+/// Two unread members need 2 leaves + 2 catch-ups + 1 open-archive slot.
+const TWO_READER_EXIT_RESERVE: u64 = 5;
+
+#[test]
+fn history_limit_keeps_exits_cursors_and_archive_for_each_active_reader() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+    let before_last = history_until(last_post_rev - 1, &["ada", "sol"]);
+    TestCase::<PostToChannel>::new()
+        .given(before_last.iter().cloned())
+        .when(post_cmd(last_post_rev - 1, "near-ceiling"))
+        .then([posted("ada", "near-ceiling", last_post_rev)]);
+    let at_reserve = with_event(before_last, posted("ada", "near-ceiling", last_post_rev));
+    assert_ordinary_writes_hit_history_limit(&at_reserve, last_post_rev);
+
+    // Archive may consume the open-channel archive slot once posts are blocked, as long as
+    // every member can still catch up and leave afterward.
+    TestCase::<ArchiveChannel>::new()
+        .given(at_reserve.iter().cloned())
+        .when(archive_cmd(last_post_rev))
+        .then([archived(last_post_rev + 1)]);
+    let after_archive = with_event(at_reserve.clone(), archived(last_post_rev + 1));
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(after_archive.iter().cloned())
+        .when(cursor_cmd(last_post_rev + 1, "ada", last_post_rev))
+        .then([cursor_advanced("ada", last_post_rev + 2, last_post_rev)]);
+    let after_archive_ada = with_event(after_archive, cursor_advanced("ada", last_post_rev + 2, last_post_rev));
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(after_archive_ada.iter().cloned())
+        .when(cursor_cmd(last_post_rev + 2, "sol", last_post_rev))
+        .then([cursor_advanced("sol", last_post_rev + 3, last_post_rev)]);
+    let after_archive_both = with_event(
+        after_archive_ada,
+        cursor_advanced("sol", last_post_rev + 3, last_post_rev),
+    );
+    TestCase::<LeaveChannel>::new()
+        .given(after_archive_both.iter().cloned())
+        .when(leave_cmd(last_post_rev + 3, "ada"))
+        .then([left("ada", last_post_rev + 4)]);
+    let after_archive_ada_left = with_event(after_archive_both, left("ada", last_post_rev + 4));
+    TestCase::<LeaveChannel>::new()
+        .given(after_archive_ada_left.iter().cloned())
+        .when(leave_cmd(last_post_rev + 4, "sol"))
+        .then([left("sol", last_post_rev + 5)]);
+
+    // Catch-up first, then leave, then archive also fits the same ceiling.
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(at_reserve.iter().cloned())
+        .when(cursor_cmd(last_post_rev, "ada", last_post_rev))
+        .then([cursor_advanced("ada", last_post_rev + 1, last_post_rev)]);
+    let after_ada = with_event(at_reserve, cursor_advanced("ada", last_post_rev + 1, last_post_rev));
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(after_ada.iter().cloned())
+        .when(cursor_cmd(last_post_rev + 1, "sol", last_post_rev))
+        .then([cursor_advanced("sol", last_post_rev + 2, last_post_rev)]);
+    let after_both = with_event(after_ada, cursor_advanced("sol", last_post_rev + 2, last_post_rev));
+    TestCase::<LeaveChannel>::new()
+        .given(after_both.iter().cloned())
+        .when(leave_cmd(last_post_rev + 2, "ada"))
+        .then([left("ada", last_post_rev + 3)]);
+    let after_ada_left = with_event(after_both, left("ada", last_post_rev + 3));
+    TestCase::<LeaveChannel>::new()
+        .given(after_ada_left.iter().cloned())
+        .when(leave_cmd(last_post_rev + 3, "sol"))
+        .then([left("sol", last_post_rev + 4)]);
+    let emptied = with_event(after_ada_left, left("sol", last_post_rev + 4));
+    TestCase::<ArchiveChannel>::new()
+        .given(emptied.iter().cloned())
+        .when(archive_cmd(last_post_rev + 4))
+        .then([archived(last_post_rev + 5)]);
+    let closed = with_event(emptied, archived(last_post_rev + 5));
+    let exhausted = ChannelState::replay(&stream(), &closed).unwrap();
+    assert!(!exhausted.is_member(&principal("ada")));
+    assert!(!exhausted.is_member(&principal("sol")));
+    assert!(exhausted.snapshot().archived);
+    assert_eq!(exhausted.snapshot().revision, Some(limit));
+}
+
+#[test]
+fn history_limit_rejects_partial_advances_that_would_trap_other_readers() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+    let at_reserve = history_until(last_post_rev, &["ada", "sol"]);
+    let mid = last_post_rev - 1;
+    assert!(mid > 3, "need room for a partial cursor below the tip");
+
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(at_reserve.iter().cloned())
+        .when(cursor_cmd(last_post_rev, "ada", mid))
+        .then_error(ChannelError::HistoryLimit);
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(at_reserve.iter().cloned())
+        .when(cursor_cmd(last_post_rev, "ada", last_post_rev))
+        .then([cursor_advanced("ada", last_post_rev + 1, last_post_rev)]);
+    let after_ada = with_event(at_reserve, cursor_advanced("ada", last_post_rev + 1, last_post_rev));
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(after_ada.iter().cloned())
+        .when(cursor_cmd(last_post_rev + 1, "ada", last_post_rev + 1))
+        .then_error(ChannelError::HistoryLimit);
+    TestCase::<LeaveChannel>::new()
+        .given(after_ada.iter().cloned())
+        .when(leave_cmd(last_post_rev + 1, "sol"))
+        .then([left("sol", last_post_rev + 2)]);
+}
+
+#[test]
+fn history_limit_allows_leave_inside_reserve_and_replays_legacy_full_streams() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    // Legacy/full histories may already sit inside what a live reserve would protect.
+    let inside_reserve = history_until(limit - 2, &["ada", "sol"]);
+    assert!(
+        ChannelState::replay(&stream(), &inside_reserve)
+            .unwrap()
+            .is_member(&principal("ada"))
+    );
+    assert_ordinary_writes_hit_history_limit(&inside_reserve, limit - 2);
+    TestCase::<ArchiveChannel>::new()
+        .given(inside_reserve.iter().cloned())
+        .when(archive_cmd(limit - 2))
+        .then_error(ChannelError::HistoryLimit);
+
+    TestCase::<LeaveChannel>::new()
+        .given(inside_reserve.iter().cloned())
+        .when(leave_cmd(limit - 2, "ada"))
+        .then([left("ada", limit - 1)]);
+    let after_ada = with_event(inside_reserve.clone(), left("ada", limit - 1));
+    TestCase::<LeaveChannel>::new()
+        .given(after_ada.iter().cloned())
+        .when(leave_cmd(limit - 1, "sol"))
+        .then([left("sol", limit)]);
+    let emptied = with_event(after_ada, left("sol", limit));
+    let replayed = ChannelState::replay(&stream(), &emptied).unwrap();
+    assert!(!replayed.is_member(&principal("ada")));
+    assert!(!replayed.is_member(&principal("sol")));
+    assert_eq!(replayed.snapshot().revision, Some(limit));
+    assert_eq!(
+        ChannelState::replay(
+            &stream(),
+            &with_event(inside_reserve, posted("ada", "overflow", limit + 1))
+        ),
+        Err(ChannelError::HistoryLimit)
+    );
+}
+
+#[test]
+fn history_limit_reserves_archive_while_open_then_allows_member_exit() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    // One caught-up member still needs leave + archive while open.
+    let history = with_event(
+        history_until(limit - 3, &["ada"]),
+        cursor_advanced("ada", limit - 2, limit - 3),
+    );
+    TestCase::<PostToChannel>::new()
+        .given(history.iter().cloned())
+        .when(post_cmd(limit - 2, "crowding"))
+        .then_error(ChannelError::HistoryLimit);
+    TestCase::<ArchiveChannel>::new()
+        .given(history.iter().cloned())
+        .when(archive_cmd(limit - 2))
+        .then([archived(limit - 1)]);
+    TestCase::<LeaveChannel>::new()
+        .given(with_event(history, archived(limit - 1)).iter().cloned())
+        .when(leave_cmd(limit - 1, "ada"))
+        .then([left("ada", limit)]);
+}
+
+#[test]
+fn post_admit_shares_capacity_decision_without_sealed_payload() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+    let at_reserve = history_until(last_post_rev, &["ada", "sol"]);
+    let state = ChannelState::replay(&stream(), &at_reserve).unwrap();
+    let expected = NonZeroU64::new(last_post_rev).unwrap();
+    assert_eq!(
+        PostToChannel::admit(&state, &stream(), expected),
+        Err(ChannelError::HistoryLimit)
+    );
+    TestCase::<PostToChannel>::new()
+        .given(at_reserve.iter().cloned())
+        .when(post_cmd(last_post_rev, "crowding"))
+        .then_error(ChannelError::HistoryLimit);
 }

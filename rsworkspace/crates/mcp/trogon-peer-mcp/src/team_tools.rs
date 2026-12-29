@@ -105,6 +105,10 @@ pub(crate) async fn channel_read<B: TeamChannelBackend>(
             team_id: team_id(scope),
             channel_id: Some(channel.into_string()),
             limit,
+            after_revision: input
+                .after_revision
+                .map(|value| nonzero(&CHANNEL_READ, "after_revision", value).map(NonZeroU64::get))
+                .transpose()?,
         })
         .await
         .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;

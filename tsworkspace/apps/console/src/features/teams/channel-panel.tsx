@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import {
+  CHANNEL_READ_LIMIT,
   channelClient,
   hasControlChar,
   MAX_CHANNEL_TEXT_BYTES,
@@ -63,6 +64,8 @@ function failure(code: Code) {
       return 'No channel found. Create it or check the channel ID.';
     case Code.InvalidArgument:
       return 'Check the channel ID and message text.';
+    case Code.ResourceExhausted:
+      return 'Channel history is nearly full. Read the remaining pages, then mark read through the last post. Use a new channel for further discussion.';
     case Code.FailedPrecondition:
     case Code.Aborted:
       return 'This channel changed. Refresh and try again.';
@@ -111,6 +114,8 @@ function ChannelView({
   const [compose, setCompose] = useState('');
   const [mentions, setMentions] = useState('');
   const [pending, setPending] = useState<{ requestId: string; expectedRevision: bigint }>();
+  /** Client-only exclusive continuation; never written to the durable reader cursor. */
+  const [afterRevision, setAfterRevision] = useState<bigint>();
   const key = useMemo(() => channelKey(tag, project, teamId, channelId), [tag, project, teamId, channelId]);
   const listKey = useMemo(() => channelListKey(tag, project, teamId), [tag, project, teamId]);
   const active = !!channelId && !expired && !denied;
@@ -123,14 +128,27 @@ function ChannelView({
     setPending(undefined);
   };
 
+  const clearPrivateState = () => {
+    clearCompose();
+    setAfterRevision(undefined);
+  };
+
   const clearChannelQueries = () => {
     queries.removeQueries({ queryKey: key });
     queries.removeQueries({ queryKey: listKey });
   };
 
   const query = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => transport.readChannel({ project, teamId, channelId, signal }),
+    queryKey: [...key, afterRevision?.toString()],
+    queryFn: ({ signal }) =>
+      transport.readChannel({
+        project,
+        teamId,
+        channelId,
+        limit: CHANNEL_READ_LIMIT,
+        signal,
+        ...(afterRevision !== undefined ? { afterRevision } : {}),
+      }),
     enabled: active,
     retry: false,
     refetchOnWindowFocus: true,
@@ -165,29 +183,58 @@ function ChannelView({
 
   useEffect(() => {
     if (authError === Code.Unauthenticated) {
-      clearCompose();
+      clearPrivateState();
       setExpired(true);
       clearChannelQueries();
       onUnauthenticated();
       return;
     }
     if (authError === Code.PermissionDenied && (queryFailure || listFailure)) {
-      clearCompose();
+      clearPrivateState();
       setDenied(true);
       clearChannelQueries();
     }
   }, [authError, onUnauthenticated, queries, key, listKey, queryFailure, listFailure]);
 
+  useEffect(() => {
+    return () => {
+      if (!channelId) return;
+      queries.removeQueries({ queryKey: key });
+    };
+  }, [key, channelId, queries]);
+
+  useEffect(() => {
+    return () => {
+      queries.removeQueries({ queryKey: listKey });
+    };
+  }, [listKey, queries]);
+
+  useEffect(() => {
+    const page = query.data;
+    if (!page) return;
+    if (!page.joined) {
+      clearPrivateState();
+      return;
+    }
+    if (afterRevision !== undefined && page.cursor >= afterRevision) {
+      setAfterRevision(undefined);
+    }
+    if (reply && !page.posts.some((post) => post.messageId === reply.id)) {
+      setReply(undefined);
+      setPending(undefined);
+    }
+  }, [query.data, afterRevision, reply]);
+
   const onAuthFailure = (code: Code) => {
     if (code === Code.Unauthenticated) {
-      clearCompose();
+      clearPrivateState();
       setExpired(true);
       clearChannelQueries();
       onUnauthenticated();
       return true;
     }
     if (code === Code.PermissionDenied) {
-      clearCompose();
+      clearPrivateState();
       setDenied(true);
       clearChannelQueries();
       return true;
@@ -222,7 +269,7 @@ function ChannelView({
 
   const selectChannel = (next: string) => {
     resetCommands();
-    clearCompose();
+    clearPrivateState();
     setDenied(false);
     setExpired(false);
     setDraftId(next);
@@ -236,7 +283,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: async (_result, nextChannelId) => {
-      clearCompose();
+      clearPrivateState();
       setChannelId(nextChannelId);
       setDraftId(nextChannelId);
       setDenied(false);
@@ -251,6 +298,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
+      setAfterRevision(undefined);
       void queries.invalidateQueries({ queryKey: key });
       void queries.invalidateQueries({ queryKey: listKey });
     },
@@ -262,7 +310,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
-      clearCompose();
+      clearPrivateState();
       queries.removeQueries({ queryKey: key });
       void query.refetch();
       void queries.invalidateQueries({ queryKey: listKey });
@@ -309,6 +357,7 @@ function ChannelView({
     },
     onSuccess: () => {
       clearCompose();
+      setAfterRevision(undefined);
       void queries.invalidateQueries({ queryKey: key });
     },
   });
@@ -320,6 +369,7 @@ function ChannelView({
       onAuthFailure(ConnectError.from(err).code);
     },
     onSuccess: () => {
+      setAfterRevision(undefined);
       void queries.invalidateQueries({ queryKey: key });
     },
   });
@@ -335,8 +385,11 @@ function ChannelView({
   const composeValid =
     compose.trim().length > 0 && composeBytes <= MAX_CHANNEL_TEXT_BYTES && parsedMentions !== undefined;
   const displayed = snapshot ? lastDisplayedRevision(snapshot) : undefined;
+  const markable = displayed ?? afterRevision;
   const canMarkRead =
-    !!snapshot?.joined && displayed !== undefined && displayed > snapshot.cursor && displayed <= snapshot.revision;
+    !!snapshot?.joined && markable !== undefined && markable > snapshot.cursor && markable <= snapshot.revision;
+  const canContinue = !!snapshot?.joined && displayed !== undefined && displayed < snapshot.revision;
+  const continuing = afterRevision !== undefined;
   const busy =
     create.isPending ||
     join.isPending ||
@@ -493,17 +546,47 @@ function ChannelView({
                     <ArchiveIcon aria-hidden /> Archive
                   </Button>
                 )}
-                {canMarkRead && displayed !== undefined && (
+                {canMarkRead && markable !== undefined && (
                   <Button
                     size="sm"
                     variant="outline"
                     disabled={busy}
                     onClick={() => {
                       markRead.reset();
-                      markRead.mutate({ expectedRevision: snapshot.revision, cursor: displayed });
+                      markRead.mutate({ expectedRevision: snapshot.revision, cursor: markable });
                     }}
                   >
-                    Mark read through {displayed.toString()}
+                    Mark read through {markable.toString()}
+                  </Button>
+                )}
+                {canContinue && displayed !== undefined && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      resetCommands();
+                      setReply(undefined);
+                      setPending(undefined);
+                      setAfterRevision(displayed);
+                    }}
+                  >
+                    Next unread page
+                  </Button>
+                )}
+                {continuing && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => {
+                      resetCommands();
+                      setReply(undefined);
+                      setPending(undefined);
+                      setAfterRevision(undefined);
+                    }}
+                  >
+                    First unread page
                   </Button>
                 )}
               </div>
