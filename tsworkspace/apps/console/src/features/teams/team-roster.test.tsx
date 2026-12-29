@@ -74,6 +74,10 @@ function submit(team = teamId) {
   fireEvent.click(screen.getByRole('button', { name: 'View roster' }));
 }
 
+function teamMembers() {
+  return screen.getByRole('list', { name: 'Team members' });
+}
+
 afterEach(() => {
   rosterRefresh.intervalMs = 5_000;
   vi.restoreAllMocks();
@@ -190,11 +194,11 @@ it('cancels obsolete reads on ID changes and forgets the roster on session repla
   submit();
   await waitFor(() => expect(upstream).toHaveBeenCalledOnce());
   submit('shipping');
-  expect(await screen.findByText('agent:ada')).toBeVisible();
+  expect(await within(await screen.findByRole('list', { name: 'Team members' })).findByText('agent:ada')).toBeVisible();
   expect(upstream.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => finish(reply()));
   expect(screen.queryByText('agent:sol')).toBeNull();
-  expect(screen.getByText('agent:ada')).toBeVisible();
+  expect(within(teamMembers()).getByText('agent:ada')).toBeVisible();
   view.rerender(page('next'));
   expect(screen.queryByText('agent:ada')).toBeNull();
   expect(screen.getByLabelText('Team ID')).toHaveValue('');
@@ -321,12 +325,13 @@ it('polls GetTeam while visible and updates membership without overlapping reads
   vi.stubGlobal('fetch', request);
   render(page('current'));
   submit();
-  expect(await screen.findByText('agent:sol')).toBeVisible();
+  expect(await within(await screen.findByRole('list', { name: 'Team members' })).findByText('agent:sol')).toBeVisible();
   await waitFor(() => expect(upstream).toHaveBeenCalledTimes(2));
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
   expect(upstream).toHaveBeenCalledTimes(2);
   release(reply({ members: ['agent:ada'], revision: 9007199254740994n }));
-  expect(await screen.findByText('agent:ada')).toBeVisible();
+  expect(await within(teamMembers()).findByText('agent:ada')).toBeVisible();
+  expect(within(teamMembers()).queryByText('agent:sol')).toBeNull();
   expect(screen.queryByText('agent:sol')).toBeNull();
   expect(screen.getByText('Revision 9007199254740994')).toBeVisible();
 
@@ -444,8 +449,9 @@ it('clears member-scoped direct-route drafts when membership changes on poll', a
   fireEvent.change(screen.getByLabelText('Supervisor Agent'), { target: { value: 'agent:quinn' } });
   expect(screen.getByLabelText('Supervisor Agent')).toHaveValue('agent:quinn');
   changed = true;
-  expect(await screen.findByText('agent:ada')).toBeVisible();
-  expect(screen.queryByText('agent:quinn')).toBeNull();
+  expect(await within(teamMembers()).findByText('agent:ada')).toBeVisible();
+  expect(within(teamMembers()).queryByText('agent:quinn')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Current members' })?.textContent).not.toMatch(/agent:quinn/);
   expect(screen.getByRole('radio', { name: /Mesh/ })).toBeChecked();
   expect(screen.queryByLabelText('Supervisor Agent')).toBeNull();
 });

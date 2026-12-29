@@ -512,8 +512,11 @@ first fresh snapshot. Presence alone never authorizes a send.
    Respond in the original Session. A delivery review in the Console
    cannot answer that wait or grant tool permission. Signed review
    choices use the separate **Review choice** panel below.
-1. Match the assignment ID and the pair of
-   Agent IDs. **Observed paths** groups the visible handoffs by sender
+1. Match the assignment ID and the pair of Agent IDs. In **Team exchanges**,
+   select a current member to see incoming and outgoing handoffs with
+   other current members on this page. Select the member again to clear
+   the filter. **Not observed** means the host returned no Session for
+   that member. **Observed paths** groups handoffs by sender
    and recipient, with replies counted in their own direction. Choose
    a pair to open the latest handoff's decision history. The eight most
    recent pairs appear here. The list below shows every returned handoff.

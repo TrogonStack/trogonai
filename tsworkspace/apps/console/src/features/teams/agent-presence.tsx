@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 
 import type { AgentPresence } from './activity-client';
 import { AgentGrantInspection } from './agent-grant-inspection';
+import { availabilityLabel, liveFields, usePresenceClock } from './presence-display';
 import type { RoleGrantClient } from './role-grant-client';
 
 type GrantAccess = {
@@ -21,16 +22,6 @@ type GrantAccess = {
 type HumanWait = 'approval' | 'input';
 type WaitFilter = 'all' | HumanWait;
 
-const maxTimer = 2_147_483_647;
-
-const availabilityLabel = {
-  offline: 'Offline',
-  unknown: 'Unknown',
-  ready: 'Ready',
-  busy: 'Busy',
-  blocked: 'Blocked',
-  draining: 'Draining',
-};
 const conditionLabel = {
   rate_limit: 'Rate limit',
   authentication: 'Authentication',
@@ -45,38 +36,8 @@ const wakeLabel = {
   private_role_worker: 'Private role worker',
 };
 
-function stale(expiresAtMs: bigint, nowMs: number): boolean {
-  return expiresAtMs > 0n && BigInt(nowMs) >= expiresAtMs;
-}
-
-function liveFields(
-  agent: AgentPresence,
-  nowMs: number,
-): Pick<AgentPresence, 'availability' | 'condition' | 'deliveryCapability'> {
-  if (agent.availability === 'offline' || stale(agent.expiresAtMs, nowMs)) {
-    return { availability: 'offline', condition: '', deliveryCapability: '' };
-  }
-  return {
-    availability: agent.availability,
-    condition: agent.condition,
-    deliveryCapability: agent.deliveryCapability,
-  };
-}
-
 function humanWait(condition: AgentPresence['condition']): HumanWait | undefined {
   return condition === 'approval' || condition === 'input' ? condition : undefined;
-}
-
-function nextDeadlineMs(agents: readonly AgentPresence[], nowMs: number): number | undefined {
-  let next: number | undefined;
-  for (const agent of agents) {
-    if (agent.availability === 'offline' || agent.expiresAtMs <= 0n) continue;
-    if (stale(agent.expiresAtMs, nowMs)) continue;
-    const at = Number(agent.expiresAtMs);
-    if (!Number.isFinite(at)) continue;
-    if (next === undefined || at < next) next = at;
-  }
-  return next;
 }
 
 function advertisedTerms(
@@ -103,9 +64,8 @@ function advertisedTerms(
 export function AgentPresenceList({ agents, grants }: { agents: readonly AgentPresence[]; grants?: GrantAccess }) {
   const [selected, setSelected] = useState<string>();
   const [waitFilter, setWaitFilter] = useState<WaitFilter>('all');
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const visible = agents.filter((agent) => agent.agentId.trim() !== '');
-  const deadline = nextDeadlineMs(visible, nowMs);
+  const nowMs = usePresenceClock(visible);
 
   const rows = visible.map((agent, index) => {
     const live = liveFields(agent, nowMs);
@@ -139,27 +99,6 @@ export function AgentPresenceList({ agents, grants }: { agents: readonly AgentPr
   useEffect(() => {
     if (waitFilter !== activeFilter) setWaitFilter(activeFilter);
   }, [waitFilter, activeFilter]);
-
-  useEffect(() => {
-    if (deadline === undefined) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const arm = () => {
-      const remaining = deadline - Date.now();
-      if (remaining <= 0) {
-        setNowMs(Date.now());
-        return;
-      }
-      if (remaining > maxTimer) {
-        timer = setTimeout(arm, maxTimer);
-        return;
-      }
-      timer = setTimeout(arm, remaining);
-    };
-    arm();
-    return () => {
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [deadline]);
 
   if (!visible.length) return null;
 
