@@ -288,12 +288,22 @@ account for the tenant, its trusted runtime mapping, the worker's
 separate from its broker account key. The caller and logical tenant must
 match the mapping, and the account must match the approved Ready launch.
 
-Call `SessionWorker::supervise_owned_peer` with the owner's JetStream context
-and a separate restricted worker connection using the worker's reply inbox.
-Construct this future before moving the Session worker into
+For one Session and one Peer, call `SessionWorker::run_with_owned_peer`.
+Pass the signed Session RPC's authenticated TLS configuration, the owner's
+JetStream context, the launch and a separate restricted Peer connection
+using the worker's reply inbox. Supply a cancellation-safe callback and
+a shutdown signal. The RPC starts first. Only an admitted worker receives
+the `PeerRpcClient`. Keep the owner's storage credentials out of the callback.
+
+Signal shutdown and await the joined call. A clean shutdown returns
+`Ok(None)`. Normal worker completion returns `Ok(Some(output))` after
+cleanup. Check the worker's output separately. A failure reports the RPC,
+the Peer or both. A shutdown during ownership publication can consume the
+attempt even if the callback never runs.
+
+If the deployment already coordinates the RPC lifetime separately, construct
+`SessionWorker::supervise_owned_peer` before moving the Session worker into
 `SessionWorker::run`. Drive both futures concurrently and coordinate shutdown.
-The Peer callback receives a `PeerRpcClient` only after admission. Keep
-the owner's storage credentials out of the callback.
 
 Keep the worker's work inside the future. Dropping a detached task handle
 does not stop its task. Reconcile any in-flight external effects before
@@ -1780,8 +1790,11 @@ mise exec -- bazel test --config=ci --strategy=TestRunner=local \
   //rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test
 ```
 
-Check that both tests run. The first checks that one Session cannot
-use the other Session's approval. The packaged test uses
+Check that no selected tests were ignored. One Session must never use
+the other Session's approval. The joined RPC tests check startup refusal,
+worker completion, shutdown and approval withdrawal. Confirm the RPC
+stops responding and both ownership records are retired after a live
+worker stops. The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host
 with `--require-session-assignments`. A signed Console administrator
 pauses the assignment. Retrying the send must return the same ID.

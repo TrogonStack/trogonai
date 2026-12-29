@@ -34,7 +34,37 @@ pub(super) async fn revision(routes: &Routes, route: &VerifiedReadyRoute) -> tro
         .unwrap()
 }
 
-pub(super) async fn turn_host(
+pub(in crate::provider_connection::validation::session::tests::managed) fn storage(
+    session: &ManagedSession,
+) -> session_rpc::SessionStorage {
+    session_rpc::SessionStorage {
+        sessions: session.js.clone(),
+        profile: trogon_session_store::SessionStreamProfile::new(
+            SESSION_STREAM,
+            session.history.key.namespace().clone(),
+            1,
+        )
+        .unwrap(),
+        snapshots: "PROVIDER_SESSION_SNAPSHOTS".into(),
+        providers: session.js.clone(),
+        connections_stream: "MANAGED_SESSION_ROUTE".into(),
+        connections_prefix: "model-access.events.provider-connections".into(),
+        evidence: trogon_nats::jetstream::ClaimBucket::new("READY").unwrap(),
+    }
+}
+
+pub(in crate::provider_connection::validation::session::tests::managed) fn bound_guest(
+    component: &Arc<ManagedComponent>,
+) -> BoundHost {
+    BoundHost {
+        component: component.clone(),
+        lease: host::lease(),
+        clock: Arc::new(FixedClock::new()),
+        root: WorkspaceRoot::new("/workspace").unwrap(),
+    }
+}
+
+pub(in crate::provider_connection::validation::session::tests::managed) async fn turn_host(
     session: &ManagedSession,
     routes: &Routes,
     access: &Policy,
@@ -75,20 +105,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     let host = turn_host(session, routes, access, custody).await;
     // Attach with the host's real store profiles instead of borrowing the
     // provisioning client's stream and snapshot handles.
-    let storage = session_rpc::SessionStorage {
-        sessions: session.js.clone(),
-        profile: trogon_session_store::SessionStreamProfile::new(
-            SESSION_STREAM,
-            session.history.key.namespace().clone(),
-            1,
-        )
-        .unwrap(),
-        snapshots: "PROVIDER_SESSION_SNAPSHOTS".into(),
-        providers: session.js.clone(),
-        connections_stream: "MANAGED_SESSION_ROUTE".into(),
-        connections_prefix: "model-access.events.provider-connections".into(),
-        evidence: trogon_nats::jetstream::ClaimBucket::new("READY").unwrap(),
-    };
+    let storage = storage(session);
     let (routes, runtime) = storage
         .attach_routes(
             routes.launches.clone(),
@@ -196,12 +213,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
                 runtime: runtime.clone(),
                 access: Arc::new(access.clone()),
                 host: host.clone(),
-                guest: BoundHost {
-                    component: component.clone(),
-                    lease: host::lease(),
-                    clock: Arc::new(FixedClock::new()),
-                    root: WorkspaceRoot::new("/workspace").unwrap(),
-                },
+                guest: bound_guest(component),
             };
             let (endpoint, http) = if routes.supports_messages(&access.model) {
                 let (endpoint, http) = client::test_endpoint(&actor).await;

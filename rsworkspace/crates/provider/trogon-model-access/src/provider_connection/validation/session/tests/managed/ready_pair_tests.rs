@@ -2,10 +2,12 @@
 
 mod broker;
 mod host;
+mod joined;
 mod peer;
 
 pub(in super::super) use broker::Broker;
 use host::Host;
+pub(in super::super) use joined::JoinedRpc;
 use std::future;
 use std::sync::Arc;
 use std::time::Duration;

@@ -1,6 +1,6 @@
 use nkeys::KeyPair;
 use serde_json::json;
-use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
+use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerRequestTimeout, PeerRequester,
     PeerRequesterConfig, PeerRpcClient, PeerTenant,
@@ -161,6 +161,15 @@ impl Broker {
     /// Restricted worker client with the same inbox partition `authenticated_worker` opens.
     pub(super) async fn worker_client(&self, caller: &str) -> async_nats::Client {
         self.connect(self.worker_key(caller), Some(caller)).await
+    }
+
+    /// Owner NATS config for the Session RPC surface on this TLS broker.
+    pub(super) fn owner_config(&self) -> NatsConfig {
+        let seed = NKeySeed::parse(&self.service.seed().expect("nkey seed")).expect("nkey seed");
+        NatsConfig::new(vec![self.server.address().to_owned()], NatsAuth::NKey(seed)).with_tls(NatsTls::Enabled {
+            ca: Some(Location::Path(self.server.ca())),
+            client_cert: None,
+        })
     }
 
     pub(super) async fn rpc(&self, caller: &str) -> PeerRpcClient {

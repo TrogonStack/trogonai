@@ -27,7 +27,7 @@ pub(in super::super) enum ReadyOwner {
     SupervisedCancel,
 }
 
-fn bucket(name: &str) -> kv::Config {
+pub(super) fn bucket(name: &str) -> kv::Config {
     kv::Config {
         bucket: name.into(),
         history: 5,
@@ -35,7 +35,7 @@ fn bucket(name: &str) -> kv::Config {
     }
 }
 
-fn assignment_key(broker: &str, namespace: &str, session: &str, attempt: &str) -> String {
+pub(super) fn assignment_key(broker: &str, namespace: &str, session: &str, attempt: &str) -> String {
     format!(
         "{}.{}.{}.{}",
         hex::encode(broker),
@@ -45,7 +45,7 @@ fn assignment_key(broker: &str, namespace: &str, session: &str, attempt: &str) -
     )
 }
 
-fn tombstoned(entry: Option<kv::Entry>) -> bool {
+pub(super) fn tombstoned(entry: Option<kv::Entry>) -> bool {
     entry.is_some_and(|row| row.operation == kv::Operation::Delete)
 }
 

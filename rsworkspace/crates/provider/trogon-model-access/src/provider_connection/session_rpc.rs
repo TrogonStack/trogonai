@@ -70,6 +70,19 @@ use super::validation::session::{
 #[cfg(any(test, feature = "team-sessions"))]
 pub use super::validation::session::{OwnedPeerLaunch, TeamBindingError};
 
+/// Which part of a joined Ready Session failed. If both failed, retain
+/// both errors so an unconfirmed teardown cannot be mistaken for success.
+#[cfg(any(test, feature = "team-sessions"))]
+#[derive(Debug, thiserror::Error)]
+pub enum SessionPeerError {
+    #[error(transparent)]
+    Rpc(#[from] SettingsError),
+    #[error(transparent)]
+    Peer(#[from] TeamBindingError),
+    #[error("Session RPC and Peer both failed: {0}, {1}")]
+    Both(SettingsError, TeamBindingError),
+}
+
 fn parse(request: &Request) -> Option<TurnRequest<'_>> {
     let id = Uuid::parse_str(&request.turn_id).ok()?;
     if id.is_nil()
@@ -365,19 +378,23 @@ where
         endpoint: Option<MessagesEndpoint>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), SettingsError> {
+        let client = Self::connect(nats).await?;
+        Self::install(workers, &client, endpoint)
+            .await?
+            .run_until(shutdown)
+            .await
+    }
+
+    async fn connect(nats: &NatsConfig) -> Result<async_nats::Client, SettingsError> {
         let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
             return Err(SettingsError::Connection);
         };
         if matches!(nats.auth, NatsAuth::None) && client_cert.is_none() {
             return Err(SettingsError::Connection);
         }
-        let client = trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
+        trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
             .await
-            .map_err(|_| SettingsError::Connection)?;
-        Self::install(workers, &client, endpoint)
-            .await?
-            .run_until(shutdown)
-            .await
+            .map_err(|_| SettingsError::Connection)
     }
 
     /// Supervise a restricted Peer for this approved Ready Session.
@@ -406,10 +423,81 @@ where
         }
     }
 
+    /// Install the signed Session RPC before starting the restricted Peer.
+    /// Returns the worker output on completion or `None` on requested shutdown.
+    /// The callback must be cancellation-safe. Await this future through shutdown
+    /// to confirm RPC retirement and cleanup of both ownership records.
+    #[cfg(any(test, feature = "team-sessions"))]
+    pub async fn run_with_owned_peer<F, Fut, T>(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        peer_client: async_nats::Client,
+        worker: F,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<T>, SessionPeerError>
+    where
+        F: FnOnce(trogon_peer_nats::PeerRpcClient) -> Fut,
+        Fut: Future<Output = T>,
+    {
+        tokio::pin!(shutdown);
+        let client = tokio::select! {
+            biased;
+            () = &mut shutdown => return Ok(None),
+            client = Self::connect(nats) => client?,
+        };
+        let stop = CancellationToken::new();
+        let peer = self.supervise_owned_peer(js, launch, peer_client, |rpc| async {
+            // Retire the RPC as soon as the worker exits, even if storage
+            // cleanup takes longer. Never construct the callback after stop.
+            let _guard = stop.clone().drop_guard();
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => None,
+                output = async move { worker(rpc).await } => Some(output),
+            }
+        });
+        let installed = Self::install_with_stop(vec![self], &client, None, stop.clone()).await?;
+        let mut requested = false;
+        let rpc = installed.run_until(async {
+            tokio::select! {
+                biased;
+                () = &mut shutdown => requested = true,
+                () = stop.cancelled() => {},
+            }
+        });
+        // Poll RPC retirement first. Once ownership startup is polled it must
+        // finish its conditional writes and teardown even on cancellation.
+        let (served, owned) = tokio::join!(biased; rpc, async {
+            let _guard = stop.clone().drop_guard();
+            if stop.is_cancelled() {
+                return Ok(None);
+            }
+            peer.await
+        });
+        match (served, owned) {
+            (Err(rpc), Err(peer)) => Err(SessionPeerError::Both(rpc, peer)),
+            (Err(err), _) => Err(err.into()),
+            (_, Err(err)) => Err(err.into()),
+            (Ok(()), Ok(None)) if !requested => Err(TeamBindingError::Assignment.into()),
+            (Ok(()), Ok(output)) => Ok(output),
+        }
+    }
+
     pub(crate) async fn install(
         workers: Vec<Self>,
         client: &async_nats::Client,
         endpoint: Option<MessagesEndpoint>,
+    ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
+        Self::install_with_stop(workers, client, endpoint, CancellationToken::new()).await
+    }
+
+    async fn install_with_stop(
+        workers: Vec<Self>,
+        client: &async_nats::Client,
+        endpoint: Option<MessagesEndpoint>,
+        stopped: CancellationToken,
     ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
         let first = &workers.first().ok_or(SettingsError::Policy)?.access;
         if first.reader.kind() != PrincipalKind::Person
@@ -426,7 +514,6 @@ where
             return Err(SettingsError::Policy);
         }
         let prefix = format!("{}.model_access.v1.{}", first.tenant, first.reader);
-        let stopped = CancellationToken::new();
         let mut turns = Turns {
             slots: BTreeMap::new(),
             stopped: stopped.clone(),
