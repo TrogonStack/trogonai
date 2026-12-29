@@ -7,7 +7,7 @@ use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
 use trogon_peer_nats::PeerRpcClientError;
 use trogon_team_nats::VerifiedBrokerAccount;
-use trogon_team_rpc::{InputRpcClient, ReviewPromptStrategy, TrustedPeerRun, run_enrolled_attached};
+use trogon_team_rpc::{ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_attached};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::model_access::provider_management::v1alpha1::RunSessionTurnResponse;
 
@@ -214,6 +214,26 @@ impl ManagedSession {
                     )
                     .await;
                 assert!(matches!(refused, Err(SessionPeerError::Rpc(SettingsError::Connection))));
+                let review = |launch: OwnedPeerLaunch| {
+                    launch.into_review_run(
+                        "checkout_reviewer",
+                        NonZeroU32::MIN,
+                        worker_client.clone(),
+                        &author,
+                        ReviewPromptStrategy::BeforePrompt,
+                    )
+                };
+                assert!(matches!(
+                    review(launch("another-account")),
+                    Err(TrustedPeerRunError::Assignment)
+                ));
+                // The author shares the broker account and project with the
+                // reviewer, but its Ready attempt cannot authorize this launch.
+                let (wrong, _) = review(launch(routes.tenant.as_str())).unwrap();
+                let refused = worker()
+                    .supervise_owned_peer(js, wrong, worker_client.clone(), forbidden)
+                    .await;
+                assert!(matches!(refused, Err(TeamBindingError::Assignment)));
                 let outcome = worker()
                     .run_with_owned_peer(
                         &owner,
@@ -342,18 +362,20 @@ impl ManagedSession {
                     JoinedRpc::SignedReview | JoinedRpc::GuestReview | JoinedRpc::DeclineReview
                 );
                 let acp = worker_client.clone();
-                let run = TrustedPeerRun::new(remy.clone(), "checkout_reviewer", NonZeroU32::MIN).unwrap();
-                let run = if review {
-                    run.with_review(
-                        InputRpcClient::new(worker_client.clone(), broker.requester("remy")),
-                        trogonai_proto::teams::ProjectId {
-                            value: review_ready.identity().project_id().value.clone(),
-                        },
-                        ReviewPromptStrategy::BeforePrompt,
-                    )
-                    .unwrap()
+                let owned = launch(routes.tenant.as_str());
+                let (owned, run) = if review {
+                    owned
+                        .into_review_run(
+                            "checkout_reviewer",
+                            NonZeroU32::MIN,
+                            worker_client.clone(),
+                            &review_ready,
+                            ReviewPromptStrategy::BeforePrompt,
+                        )
+                        .unwrap()
                 } else {
-                    run
+                    let run = owned.trusted_peer_run("checkout_reviewer", NonZeroU32::MIN).unwrap();
+                    (owned, run)
                 };
                 let lead_worker = async {
                     // The operator and test agent keep their own connections.
@@ -365,7 +387,7 @@ impl ManagedSession {
                     let joined = worker().run_with_owned_peer(
                         &owner,
                         js,
-                        launch(routes.tenant.as_str()),
+                        owned,
                         worker_client,
                         |rpc| async move {
                             admit.send(()).unwrap();

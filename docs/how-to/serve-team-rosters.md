@@ -319,24 +319,38 @@ using the worker's reply inbox. Supply a cancellation-safe callback and
 a shutdown signal. The RPC starts first. Only an admitted worker receives
 the `PeerRpcClient`. Keep the owner's storage credentials out of the callback.
 
-For an ACP worker, build `trogon_team_rpc::TrustedPeerRun` from the same
-trusted mapping as `OwnedPeerLaunch`, the assigned ACP prefix and a nonzero
-turn limit. Pass `|rpc| async move { run_enrolled_attached(&rpc, acp, run).await }`
-as the callback. Give `acp` only the worker's permissions for its assigned
-Session. Never derive the prefix or Session ID from the message body.
+For an ACP worker, enable the `trusted-acp-peer` feature on
+`trogon-model-access`. It includes `team-sessions`. Call
+`launch.trusted_peer_run(prefix, max_turns)?` with the assigned ACP prefix
+and a nonzero turn limit. Pass
+`|rpc| async move { run_enrolled_attached(&rpc, acp, run).await }` as the
+callback. Give `acp` only the worker's permissions for its assigned Session.
+Never derive the prefix or Session ID from the message body.
 
 To require a [signed review choice](#enable-signed-review-choices), call
-`run.with_review(input, project, ReviewPromptStrategy::BeforePrompt)?`
-before moving the run into the callback. Build `InputRpcClient` with the
-worker's restricted connection and requester configuration. Use the
-verified Ready project's ID. The run takes its Team from the enrollment
-mapping. Only enable this policy on a worker dedicated to direct
-assignments. A reply or a mixed batch cannot open a review request.
+`into_review_run` instead. Keep the returned launch and run together.
+
+```rust,no_run
+let (launch, run) = launch.into_review_run(
+    prefix,
+    max_turns,
+    worker_client.clone(),
+    &ready,
+    ReviewPromptStrategy::BeforePrompt,
+)?;
+```
+
+Pass this launch to `run_with_owned_peer` and this run to its callback.
+The review uses the verified Ready project, the enrolled Team and the
+worker's restricted requester configuration. A different broker account,
+Session, attempt or plan prevents startup. Only enable this policy on a
+worker dedicated to direct assignments. A reply or a mixed batch cannot
+open a review request.
 
 With `BeforePrompt`, a decline or expiry returns a fixed reply without
 calling the model. Choose `ReviewPromptStrategy::OnDemand` only when the
 Session should start immediately and may request a focus during the turn.
-Without `with_review`, the worker makes no input requests. A review choice
+Without review enabled, the worker makes no input requests. A review choice
 never authorizes a tool call.
 
 The worker derives the expected Peer ID from the tenant, caller, installation
