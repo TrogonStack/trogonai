@@ -1,13 +1,15 @@
-//! Run either side of a supervised review on a preissued Ready Session.
+//! Run either side of a supervised review on a pinned Ready Session.
 //!
-//! Claims pinned inventory, derives the enrolled Peer run from that same claim,
-//! installs the owner's Session turn, and invokes it only for a matching
-//! reserved prompt. Callers never receive an interchangeable launch/run pair.
+//! Claims preissued inventory or issues exclusive owner inventory, derives the
+//! enrolled Peer run from that same launch, installs the owner's Session turn,
+//! and invokes it only for a matching reserved prompt. Callers never receive an
+//! interchangeable launch/run pair.
 
 #[cfg(test)]
 mod tests;
 
 use std::num::NonZeroU32;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use trogon_decider_runtime::StreamPosition;
 use trogon_nats::NatsConfig;
@@ -17,7 +19,7 @@ use trogon_session_store::{
     AssistantOutcomeAuthority, AssistantStartAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey,
     UserMessageAuthority,
 };
-use trogon_team_nats::VerifiedBrokerAccount;
+use trogon_team_nats::{TrustedTeamSessionRuntime, VerifiedBrokerAccount};
 use trogon_team_rpc::{
     DirectAssignment, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once,
     run_enrolled_sender_once,
@@ -69,15 +71,55 @@ pub enum PreissuedAssignment {
     SignedReview(ExpectedAssignment),
 }
 
+/// Trusted execution-owner mapping for one Ready Session handoff.
+///
+/// The owner supplies this runtime and expiry so the installed path can issue
+/// and retire an exclusive assignment through [`OwnedPeerLaunch::new`].
+/// Only the authenticated execution owner can supply the mapping. Never
+/// derive it from Peer text or worker flags.
+pub struct OwnedSessionAssignment {
+    pub runtime: TrustedTeamSessionRuntime,
+    /// Unix milliseconds. Ownership also ends at the first approval deadline.
+    pub expires_at_ms: u64,
+}
+
 enum TurnRole {
     Review(Option<ExpectedAssignment>),
     Autonomous(ExpectedAssignment),
     Sender(DirectAssignment),
 }
 
+impl From<PreissuedAssignment> for TurnRole {
+    fn from(assignment: PreissuedAssignment) -> Self {
+        match assignment {
+            PreissuedAssignment::Autonomous(sender) => Self::Autonomous(sender),
+            PreissuedAssignment::SignedReview(sender) => Self::Review(Some(sender)),
+        }
+    }
+}
+
+/// How this Ready handoff obtains Peer inventory before ownership starts.
+enum LaunchInventory {
+    /// Claim independently preissued nonexclusive inventory at a pinned revision.
+    Preissued,
+    /// Issue exclusive inventory from the trusted execution owner.
+    Owned(OwnedSessionAssignment),
+}
+
 fn require_turn(turn_id: Uuid) -> Result<(), PreissuedSessionReviewError> {
     if turn_id.is_nil() {
         return Err(PreissuedSessionReviewError::Turn);
+    }
+    Ok(())
+}
+
+fn require_live_expiry(expires_at_ms: u64) -> Result<(), PreissuedSessionReviewError> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| TeamBindingError::Assignment)?;
+    let now_ms = u64::try_from(now.as_millis()).map_err(|_| TeamBindingError::Assignment)?;
+    if expires_at_ms <= now_ms {
+        return Err(TeamBindingError::Assignment.into());
     }
     Ok(())
 }
@@ -107,8 +149,15 @@ where
         review: PreissuedSessionReview,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        self.run_preissued_turn(nats, js, review, TurnRole::Review(None), shutdown)
-            .await
+        self.run_installed_turn(
+            nats,
+            js,
+            review,
+            LaunchInventory::Preissued,
+            TurnRole::Review(None),
+            shutdown,
+        )
+        .await
     }
 
     /// Consume one original from the assigned sender. Both modes require the
@@ -122,11 +171,9 @@ where
         assignment: PreissuedAssignment,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        let role = match assignment {
-            PreissuedAssignment::Autonomous(sender) => TurnRole::Autonomous(sender),
-            PreissuedAssignment::SignedReview(sender) => TurnRole::Review(Some(sender)),
-        };
-        self.run_preissued_turn(nats, js, review, role, shutdown).await
+        let role = TurnRole::from(assignment);
+        self.run_installed_turn(nats, js, review, LaunchInventory::Preissued, role, shutdown)
+            .await
     }
 
     /// Claim the sender's assignment and send on the enrolled attachment.
@@ -139,15 +186,62 @@ where
         assignment: DirectAssignment,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        self.run_preissued_turn(nats, js, sender, TurnRole::Sender(assignment), shutdown)
-            .await
+        self.run_installed_turn(
+            nats,
+            js,
+            sender,
+            LaunchInventory::Preissued,
+            TurnRole::Sender(assignment),
+            shutdown,
+        )
+        .await
     }
 
-    async fn run_preissued_turn(
+    /// Issue exclusive owner inventory and consume one original from the
+    /// assigned sender. Ready and model approvals stay independent. Expired or
+    /// invalid owner mappings fail before any ownership write.
+    pub async fn run_owned_session_assignment_once(
         self,
         nats: &NatsConfig,
         js: &async_nats::jetstream::Context,
         review: PreissuedSessionReview,
+        inventory: OwnedSessionAssignment,
+        assignment: PreissuedAssignment,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        let role = TurnRole::from(assignment);
+        self.run_installed_turn(nats, js, review, LaunchInventory::Owned(inventory), role, shutdown)
+            .await
+    }
+
+    /// Issue exclusive owner inventory and send on the enrolled attachment.
+    /// The same attachment consumes only the reply pinned by the send receipt.
+    pub async fn run_owned_session_reply_once(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        sender: PreissuedSessionReview,
+        inventory: OwnedSessionAssignment,
+        assignment: DirectAssignment,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        self.run_installed_turn(
+            nats,
+            js,
+            sender,
+            LaunchInventory::Owned(inventory),
+            TurnRole::Sender(assignment),
+            shutdown,
+        )
+        .await
+    }
+
+    async fn run_installed_turn(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        review: PreissuedSessionReview,
+        inventory: LaunchInventory,
         role: TurnRole,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
@@ -177,7 +271,23 @@ where
                 let ready = self.routes.verify_ready(
                     &self.runtime, &access.reader, &access.key, &access.attempt, &digest,
                 ).await.map_err(TeamBindingError::from)?;
-                let launch = OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?;
+                let launch = match inventory {
+                    LaunchInventory::Preissued => {
+                        OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?
+                    }
+                    LaunchInventory::Owned(OwnedSessionAssignment {
+                        runtime,
+                        expires_at_ms,
+                    }) => {
+                        // Match the preissued claim: refuse a broker that does
+                        // not pin this verified Ready route before ownership.
+                        if broker.as_str() != ready.launch().tenant.as_str() {
+                            return Err(TeamBindingError::Assignment.into());
+                        }
+                        require_live_expiry(expires_at_ms)?;
+                        OwnedPeerLaunch::new(broker, runtime, peer, expires_at_ms)?
+                    }
+                };
                 let confirm = matches!(&role, TurnRole::Sender(_)).then(|| {
                     self.reply_confirmation(ready.identity(), revision, turn_id)
                 });

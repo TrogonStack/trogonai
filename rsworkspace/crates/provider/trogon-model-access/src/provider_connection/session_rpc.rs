@@ -12,7 +12,9 @@ pub use owned::{OwnedSessionReply, OwnedSessionTurn};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod preissued_review;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-pub use preissued_review::{PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError};
+pub use preissued_review::{
+    OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError,
+};
 
 /// A host callback after native model admission. Only the selected model is
 /// passed to the observer, never the request, credentials or caller identity.
