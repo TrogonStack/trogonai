@@ -16,6 +16,11 @@ use super::RuntimeServiceError;
 pub struct RuntimeService(SubjectPrincipal);
 
 impl RuntimeService {
+    /// The exact principal encoded in this workload's broker subjects.
+    pub fn principal(&self) -> &SubjectPrincipal {
+        &self.0
+    }
+
     pub fn new(id: &RuntimeServiceId) -> Result<Self, RuntimeServiceError> {
         PrincipalId::new(id.as_str())
             .ok()

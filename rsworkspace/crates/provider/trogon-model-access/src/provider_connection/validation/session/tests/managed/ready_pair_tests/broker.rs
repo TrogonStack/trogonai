@@ -282,7 +282,7 @@ impl Broker {
         }
     }
 
-    pub(super) async fn relay(&self) -> async_nats::Client {
+    pub(in super::super) async fn relay(&self) -> async_nats::Client {
         self.connect(&self.relay, None).await
     }
 
@@ -406,7 +406,7 @@ impl Broker {
     ///
     /// Serves `ProviderSessionService.RunSessionTurn` for the approved Ready person and
     /// replies only on that principal's inbox. Distinct from the broad `service` identity.
-    pub(super) fn owner_config(&self) -> NatsConfig {
+    pub(in super::super) fn owner_config(&self) -> NatsConfig {
         let seed = NKeySeed::parse(&self.owner.seed().expect("nkey seed")).expect("nkey seed");
         NatsConfig::new(vec![self.server.address().to_owned()], NatsAuth::NKey(seed)).with_tls(NatsTls::Enabled {
             ca: Some(Location::Path(self.server.ca())),

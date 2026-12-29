@@ -257,6 +257,26 @@ of the Ready object.
    invocation. To withdraw permission, have the turn owner call
    `revoke_turn` with the original pins and revision.
 
+### Serve approved turns over RPC
+
+1. Connect a `ManagedSessionWriter` with a separate authenticated TLS
+   identity, the executor's writer configuration and a live
+   [Session invalidation monitor](../reference/session-sealing-leases.md#invalidation-and-recovery).
+   The writer requires `SESSION_EVENTS`. Keep the primary completion and
+   sender recovery journals on their own sealing authorities.
+1. Supply the supervisor's service identity in `SupervisedSessionScope`.
+   The signed-in reader is a person. The outcome writer is a service.
+   Build `ManagedAssignment` with the launch, primary access, read-only
+   approval connection, plan owners, host and measured guest.
+1. Call `SessionStorage::attach_managed_worker`, then
+   `ManagedSessionWorker::run` with the RPC owner's broker configuration.
+   For multiple connections belonging to one person, use `run_many`.
+   Give the relay only the person's turn subject and reply inbox.
+1. Send `RunSessionTurn` with the approved turn ID, Project, connection,
+   revision and prompt. The worker reads the authenticated Started digest
+   and checks the approval on each call, including retries. An altered
+   prompt or withdrawn approval prevents delivery of a saved reply.
+
 ### Retire an attempt after losing its supervisor
 
 First withdraw the launch and primary approvals and confirm that the

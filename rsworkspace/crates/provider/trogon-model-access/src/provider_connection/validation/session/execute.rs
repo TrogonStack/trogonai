@@ -40,12 +40,38 @@ pub struct TurnHost {
 }
 
 /// An independently approved turn. The supervised Session supplies its plan owners and storage.
-pub struct ManagedTurnCall<'a> {
+pub struct ManagedTurnCall<'a, A = ApprovedTurn> {
     pub access: &'a ApprovedPrimaryAccess,
-    pub approval: ApprovedTurn,
+    pub approval: A,
     pub caller: &'a Caller,
     pub request: TurnRequest<'a>,
     pub host: TurnHost,
+}
+
+// Both entry points resolve only after authenticating the live Started digest.
+// The RPC has a reader, never a caller-provided approval or digest.
+trait ResolveTurn: Send {
+    fn resolve(
+        self,
+        tenant: &TenantAccount,
+        pins: &ManagedTurnPins,
+    ) -> impl Future<Output = Result<ApprovedTurn, GrantError>> + Send;
+}
+
+impl ResolveTurn for ApprovedTurn {
+    async fn resolve(self, _: &TenantAccount, _: &ManagedTurnPins) -> Result<ApprovedTurn, GrantError> {
+        Ok(self)
+    }
+}
+
+impl ResolveTurn for &AttemptApprovals {
+    async fn resolve(self, tenant: &TenantAccount, pins: &ManagedTurnPins) -> Result<ApprovedTurn, GrantError> {
+        self.watch_turn(TurnAccessPins {
+            tenant: tenant.clone(),
+            pins: pins.clone(),
+        })
+        .await
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +154,38 @@ impl<E: ReadyEvidenceReader + 'static, L: ReadyLaunchAuthority + 'static> Sessio
 where
     L::Lease: 'static,
 {
+    pub(crate) async fn authorize_managed_worker<S, O, C>(
+        &self,
+        runtime: &SupervisedSession<S, O, C>,
+        access: &ApprovedPrimaryAccess,
+        host: &TurnHost,
+        product: &[u8; 32],
+    ) -> Result<
+        (
+            (String, String),
+            CombinedLease<
+                super::ReadyLease<L::Lease, trogon_session_plan::PlanAdmissionLease<O::SourceLease, O::PlanLease>>,
+                ApprovalLease,
+            >,
+        ),
+        TurnError,
+    >
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey>,
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease>,
+        C: SessionFactCodec,
+    {
+        if host.outcome_writer.kind() != trogon_identity_types::PrincipalKind::Service
+            || access.reader.kind() != trogon_identity_types::PrincipalKind::Person
+        {
+            return Err(TurnError::Denied);
+        }
+        let reads = runtime
+            .turn_reader(&self.tenant, &access.key)
+            .map_err(turn_plan_error)?;
+        self.authorize_worker(&reads, access, host, product).await
+    }
+
     pub(crate) async fn authorize_worker<S, A, C>(
         &self,
         runtime: &SessionRuntime<S, A, C>,
@@ -319,6 +377,23 @@ where
         self: &Arc<Self>,
         runtime: &SupervisedSession<S, O, C>,
         call: ManagedTurnCall<'_>,
+        deliver: F,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+        C: SessionFactCodec + 'static,
+        F: FnOnce(Arc<dyn HostProviderBackend>, String) -> Fut + Send,
+        Fut: Future<Output = Result<(), TurnError>> + Send,
+    {
+        self.drive_managed_turn(runtime, call, TurnDrive::Execute(deliver))
+            .await
+    }
+
+    pub(crate) async fn execute_watched_turn<S, O, C, F, Fut>(
+        self: &Arc<Self>,
+        runtime: &SupervisedSession<S, O, C>,
+        call: ManagedTurnCall<'_, &AttemptApprovals>,
         deliver: F,
     ) -> Result<TurnReply, TurnError>
     where
@@ -527,7 +602,7 @@ where
     async fn drive_managed_turn<S, O, C, F, Fut>(
         self: &Arc<Self>,
         runtime: &SupervisedSession<S, O, C>,
-        call: ManagedTurnCall<'_>,
+        call: ManagedTurnCall<'_, impl ResolveTurn>,
         drive: TurnDrive<F>,
     ) -> Result<TurnReply, TurnError>
     where
@@ -583,6 +658,7 @@ where
                     prompt_text: request.text,
                 })
                 .map_err(turn_plan_error)?;
+                let approval = approval.resolve(&self.tenant, &pins).await?;
                 let owners = compose_managed_turn_owners(
                     runtime.turn_owners(),
                     approval,
