@@ -2,38 +2,14 @@
 
 use async_nats::jetstream::Context;
 use tokio_util::sync::CancellationToken;
-use trogon_model_access::provider_connection::session_rpc::{
-    ManagedAssignment, PreissuedAssignment, PreissuedSessionReview, SenderReconnect, SessionStorage,
-};
-use trogon_model_access::provider_connection::validation::session::SenderRecoveryJournal;
+use trogon_model_access::provider_connection::session_rpc::{ManagedAssignment, SessionStorage};
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::SessionLeaseClientConfig;
 use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
-use trogon_team_rpc::DirectAssignment;
 
 use super::{MonitoredSessionWriter, MonitoredSessionWriterError};
 
-/// Only the deployment owner can select a role and its correlation pins.
-pub enum HandoffRole<'a> {
-    /// Retain the request before dispatch and consume its correlated reply.
-    Sender {
-        rpc: &'a NatsConfig,
-        review: PreissuedSessionReview,
-        assignment: DirectAssignment,
-        journal: &'a SenderRecoveryJournal,
-    },
-    /// Receive a pinned assignment under the owner's autonomous or signed review policy.
-    Recipient {
-        rpc: &'a NatsConfig,
-        review: PreissuedSessionReview,
-        assignment: PreissuedAssignment,
-    },
-    /// Confirm a sealed completion without sending again or starting an ACP responder.
-    RecoverSender {
-        journal: &'a SenderRecoveryJournal,
-        connection: SenderReconnect,
-    },
-}
+pub use trogon_model_access::provider_connection::session_rpc::HandoffRole;
 
 /// Deployment inputs for one installed guest. Supply dedicated TLS identities
 /// for monitoring, lease requests, Session RPC and the Team assignment store.
@@ -50,8 +26,9 @@ pub struct MonitoredHandoff<'a, O> {
 
 impl MonitoredSessionWriter {
     /// Serve one supervised handoff from the existing Session and independent
-    /// approvals. Only `Ok(Some(()))` confirms completion. On cancellation or
-    /// authority loss, reconcile delivery before starting a replacement.
+    /// approvals. A signed decline can complete the exchange without a review.
+    /// Cancellation or authority loss can race with a committed acknowledgment.
+    /// Reconcile delivery before starting a replacement. Never resend on shutdown.
     pub async fn run_preissued_handoff<O>(
         handoff: MonitoredHandoff<'_, O>,
         shutdown: CancellationToken,
@@ -74,44 +51,10 @@ impl MonitoredSessionWriter {
                 .attach_managed_worker(assignment, &writer)
                 .await
                 .map_err(|_| MonitoredSessionWriterError::Attach)?;
-            match role {
-                HandoffRole::Recipient {
-                    rpc,
-                    review,
-                    assignment,
-                } => {
-                    Box::pin(worker.run_preissued_session_assignment_once(
-                        rpc,
-                        team,
-                        review,
-                        assignment,
-                        stop.cancelled(),
-                    ))
-                    .await
-                }
-                HandoffRole::Sender {
-                    rpc,
-                    review,
-                    assignment,
-                    journal,
-                } => {
-                    Box::pin(worker.run_journaled_session_reply_once(
-                        rpc,
-                        team,
-                        review,
-                        assignment,
-                        journal,
-                        stop.cancelled(),
-                    ))
-                    .await
-                }
-                HandoffRole::RecoverSender { journal, connection } => {
-                    Box::pin(worker.recover_journaled_session_reply_once(team, journal, connection))
-                        .await
-                        .map(Some)
-                }
-            }
-            .map_err(MonitoredSessionWriterError::Handoff)
+            worker
+                .run_handoff_once(team, role, stop.cancelled())
+                .await
+                .map_err(MonitoredSessionWriterError::Handoff)
         })
         .await
         .map(Option::flatten)

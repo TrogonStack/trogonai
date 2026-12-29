@@ -13849,7 +13849,6 @@ dependencies = [
  "trogon-session-plan",
  "trogon-session-store",
  "trogon-std",
- "trogon-team-rpc",
  "trogon-telemetry",
  "trogon-workload-identity",
  "trogon_oidc",

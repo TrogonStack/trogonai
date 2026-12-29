@@ -11,7 +11,7 @@ use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
-    session_rpc::{ManagedAssignment, PreissuedSenderRecovery, SenderReconnect},
+    session_rpc::{HandoffRole, ManagedAssignment, PreissuedSenderRecovery, SenderReconnect},
     validation::session::{
         ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM,
         SenderRecoveryJournal, SupervisedSessionScope, TurnAccessPins, managed_turn_pins, sender_recovery_subjects,
@@ -505,11 +505,11 @@ impl ManagedSession {
         };
         let run = async {
             let review = async {
-                let result = with_worker!(review_worker, |reviewer| if owned {
+                let result = if owned {
                     let inventory = OwnedSessionAssignment::from_inventory(&review, &review_config, &sources, u64::MAX)
                         .await
                         .unwrap();
-                    reviewer
+                    with_worker!(review_worker, |reviewer| reviewer
                         .run_owned_session_assignment_once(
                             &owner,
                             js,
@@ -518,12 +518,30 @@ impl ManagedSession {
                             mode,
                             future::pending(),
                         )
-                        .await
+                        .await)
                 } else {
-                    reviewer
-                        .run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending())
-                        .await
-                });
+                    match review_worker {
+                        InstalledPeer::Managed(worker) => {
+                            let role = HandoffRole::Recipient {
+                                rpc: &owner,
+                                review: review_config,
+                                assignment: mode,
+                            };
+                            Box::pin(worker.run_handoff_once(js, role, future::pending())).await
+                        }
+                        InstalledPeer::Standard(worker) => {
+                            worker
+                                .run_preissued_session_assignment_once(
+                                    &owner,
+                                    js,
+                                    review_config,
+                                    mode,
+                                    future::pending(),
+                                )
+                                .await
+                        }
+                    }
+                };
                 if withdrawn {
                     // The host may deny detach on the next input poll before
                     // the supervisor observes the withdrawn inventory.
@@ -547,12 +565,12 @@ impl ManagedSession {
                         JoinedRpc::LostSenderResponse | JoinedRpc::ManagedLostSenderResponse
                     )
                 {
-                    let result = with_worker!(sender, |sender| if owned {
+                    let result = if owned {
                         let inventory =
                             OwnedSessionAssignment::from_inventory(&author, &lead_config, &sources, u64::MAX)
                                 .await
                                 .unwrap();
-                        sender
+                        with_worker!(sender, |sender| sender
                             .run_owned_session_reply_once(
                                 &owner,
                                 js,
@@ -561,22 +579,44 @@ impl ManagedSession {
                                 assignment,
                                 future::pending(),
                             )
-                            .await
-                    } else if signed {
-                        sender
-                            .run_journaled_session_reply_once(&owner, js, lead_config, assignment, &journal, async {
-                                if withdrawn {
-                                    stopped.await.unwrap();
-                                } else {
-                                    future::pending().await
-                                }
-                            })
-                            .await
+                            .await)
                     } else {
-                        sender
-                            .run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending())
-                            .await
-                    });
+                        let stop = async {
+                            if withdrawn {
+                                stopped.await.unwrap();
+                            } else {
+                                future::pending().await
+                            }
+                        };
+                        match sender {
+                            InstalledPeer::Managed(worker) => {
+                                let role = HandoffRole::Sender {
+                                    rpc: &owner,
+                                    review: lead_config,
+                                    assignment,
+                                    journal: &journal,
+                                };
+                                Box::pin(worker.run_handoff_once(js, role, stop)).await
+                            }
+                            InstalledPeer::Standard(worker) if signed => {
+                                worker
+                                    .run_journaled_session_reply_once(
+                                        &owner,
+                                        js,
+                                        lead_config,
+                                        assignment,
+                                        &journal,
+                                        stop,
+                                    )
+                                    .await
+                            }
+                            InstalledPeer::Standard(worker) => {
+                                worker
+                                    .run_preissued_session_reply_once(&owner, js, lead_config, assignment, stop)
+                                    .await
+                            }
+                        }
+                    };
                     assert_eq!(result.unwrap(), (!withdrawn).then_some(()));
                     return take_host.await.unwrap();
                 }
@@ -660,10 +700,20 @@ impl ManagedSession {
                             acp_prefix: "checkout_lead".into(),
                             reviewer,
                         };
-                        with_worker!(worker, |worker| Box::pin(
-                            worker.recover_journaled_session_reply_once(js, &journal, connection)
-                        )
-                        .await)
+                        match worker {
+                            InstalledPeer::Managed(worker) => {
+                                let role = HandoffRole::RecoverSender {
+                                    journal: &journal,
+                                    connection,
+                                };
+                                Box::pin(worker.run_handoff_once(js, role, future::pending()))
+                                    .await
+                                    .map(|result| result.expect("recovery was not cancelled"))
+                            }
+                            InstalledPeer::Standard(worker) => {
+                                Box::pin(worker.recover_journaled_session_reply_once(js, &journal, connection)).await
+                            }
+                        }
                     };
                     let replace_host = matches!(
                         case,
@@ -838,7 +888,7 @@ impl ManagedSession {
             .unwrap();
         assert_eq!(
             sender_stream.get_info().await.unwrap().state.messages,
-            u64::from(lost_worker || (signed && !owned))
+            u64::from(lost_worker || (signed && !owned) || matches!(case, JoinedRpc::ManagedAssignedBothAutonomous))
         );
         let lead_runs = !withdrawn;
         let review_runs = !decline && !withdrawn;

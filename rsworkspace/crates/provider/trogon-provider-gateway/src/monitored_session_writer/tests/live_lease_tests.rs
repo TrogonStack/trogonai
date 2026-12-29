@@ -8,6 +8,7 @@ mod custody;
 mod history;
 mod plan;
 
+use std::cell::Cell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use buffa::Message as _;
@@ -249,6 +250,59 @@ async fn cancelling_after_the_writer_connects_drops_the_pending_callback() {
         .await
         .expect("bounded cancellation");
     assert!(outcome.expect("orderly shutdown").is_none());
+    assert!(dropped.is_cancelled());
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn ready_cancellation_drops_a_simultaneously_resumed_callback() {
+    let live = live_cluster().await;
+    let shutdown = CancellationToken::new();
+    let dropped = CancellationToken::new();
+    let effect = Cell::new(false);
+    let (parked_tx, parked_rx) = tokio::sync::oneshot::channel();
+    let (resume_tx, resume_rx) = tokio::sync::oneshot::channel();
+    let mut run = Box::pin(MonitoredSessionWriter::run_until_shutdown(
+        &live.monitor,
+        &live.writer,
+        live.config.clone(),
+        shutdown.clone(),
+        {
+            let effect = &effect;
+            let dropped = dropped.clone();
+            move |writer| async move {
+                let _writer = writer;
+                let _guard = dropped.drop_guard();
+                parked_tx.send(()).expect("waiting for park");
+                resume_rx.await.expect("resume");
+                effect.set(true);
+                Ok(())
+            }
+        },
+    ));
+    tokio::time::timeout(WAIT, async {
+        tokio::select! {
+            biased;
+            result = parked_rx => result.expect("callback parked"),
+            outcome = &mut run => panic!("writer finished before the callback parked: {outcome:?}"),
+        }
+    })
+    .await
+    .expect("writer connected");
+    assert!(!dropped.is_cancelled());
+    assert!(!effect.get());
+    // Cancellation and resume become ready together before the pinned task polls again.
+    shutdown.cancel();
+    resume_tx.send(()).expect("resume callback");
+    let outcome = tokio::time::timeout(WAIT, run)
+        .await
+        .expect("bounded cancellation")
+        .expect("orderly shutdown");
+    assert!(outcome.is_none());
+    assert!(
+        !effect.get(),
+        "ready cancellation must not deliver a second callback effect"
+    );
     assert!(dropped.is_cancelled());
     live.stop().await;
 }

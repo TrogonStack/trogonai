@@ -12,11 +12,15 @@ mod owned;
 #[cfg(any(test, feature = "team-sessions"))]
 pub use owned::{OwnedSessionReply, OwnedSessionTurn};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
+mod handoff;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
 mod preissued_review;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_record;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_recovery;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use handoff::HandoffRole;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use preissued_review::{
     OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError,

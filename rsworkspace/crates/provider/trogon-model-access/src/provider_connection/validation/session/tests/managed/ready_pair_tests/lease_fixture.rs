@@ -135,7 +135,7 @@ impl InvalidationWatermark for WriterWatch {
 
 /// Live Session lease issuer and creator watch for managed writers.
 ///
-/// Dropping individual writers does not stop the issuer or watches. Call
+/// The issuer and creator watches outlive individual writer watches. Call
 /// [`Self::connect_writer`] after sender replacement and [`Self::creator_codec`]
 /// for a separate creator lease. Call [`Self::stop`] to shut the fixture down.
 pub(super) struct LeaseFixture {

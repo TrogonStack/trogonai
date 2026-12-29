@@ -496,8 +496,12 @@ Peer and ACP responder connections.
   live claim and matching sealed completion. It cannot resend the message
   or run the model.
 
-Only `Ok(Some(()))` confirms completion. On cancellation (`Ok(None)`),
-monitor failure or other errors, reconcile the outcome before retrying.
+A result of `Ok(Some(()))` confirms the exchange. A signed decline also
+completes the exchange without running the reviewer model. Shutdown takes
+priority over resuming a pending callback, including sender recovery.
+Cancellation (`Ok(None)`) or a monitor failure can arrive after the broker
+commits an acknowledgment. Reconcile delivery before retrying. Never
+resend a request solely because the worker stopped.
 
 If you manage the writer watch directly, keep the following calls inside
 the monitored callback.
