@@ -12,6 +12,12 @@ use super::{SessionEntry, StoreError, StoredSession, WasmSessionStore};
 #[derive(Clone, Default)]
 pub struct VolatileStore(Rc<RefCell<Option<StoredSession>>>);
 
+impl VolatileStore {
+    pub(crate) fn session_id(&self) -> Option<SessionId> {
+        self.0.borrow().as_ref().map(|stored| stored.state.id.clone())
+    }
+}
+
 #[async_trait(?Send)]
 impl WasmSessionStore for VolatileStore {
     async fn load(&self, id: &SessionId) -> Result<Option<StoredSession>, StoreError> {

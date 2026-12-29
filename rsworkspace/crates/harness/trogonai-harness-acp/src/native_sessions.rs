@@ -1626,6 +1626,9 @@ pub(crate) async fn write_load_session_response<Transport: HttpTransport>(
     include_provider: bool,
     backend: &dyn SessionBackend<Transport>,
 ) -> Result<(), SessionBackendError> {
+    if state.hosted_route.is_some() {
+        return write_response(state, msg, &Value::Object(serde_json::Map::new()));
+    }
     let Some(premium) = reconcile_session_speed(state, msg, backend).await? else {
         return Ok(());
     };

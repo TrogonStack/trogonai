@@ -469,7 +469,7 @@ macro_rules! assemble_tool_world {
             skill_preparer: None,
         };
 
-        let hooks = ::trogonai_harness_tooling::hooks::HookRuntimeView::empty();
+        let hooks = $handles.connection.borrow().lifecycle_view.clone();
         let scope = ::trogonai_harness_contracts::hook::Scope::acp($workspace_root.as_path().to_path_buf())
             .in_session($handles.session.session_id.clone());
 

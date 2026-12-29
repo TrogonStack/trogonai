@@ -2732,6 +2732,9 @@ fn changed_host_tool_schemas_report_a_mismatch_without_restoring_old_tools() {
 #[path = "tool_cancellation_tests.rs"]
 mod tool_cancellation_tests;
 
+#[path = "server_catalog_refresh_tests.rs"]
+mod catalog_refresh_tests;
+
 #[test]
 fn a_replayed_provider_failure_keeps_the_code_a_client_matches_on() {
     let failed = RpcError::provider_failure(crate::jsonrpc::ProviderFailure::HttpError);

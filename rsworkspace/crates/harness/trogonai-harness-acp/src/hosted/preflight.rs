@@ -6,8 +6,17 @@ use trogonai_harness_tooling::host_tool_runtime::{HostToolRuntime, ParseError};
 
 use super::{MAX_HOSTED_RESULT_BYTES, history};
 
+pub(super) fn capabilities(params: &Value) -> &Value {
+    let field = if params["protocolVersion"].as_u64().is_some_and(|version| version >= 2) {
+        "capabilities"
+    } else {
+        "clientCapabilities"
+    };
+    &params[field]["_meta"]["libtrogonai"]
+}
+
 pub(crate) fn check(params: &Value) -> Result<(), &'static str> {
-    let capabilities = &params["clientCapabilities"]["_meta"]["libtrogonai"];
+    let capabilities = capabilities(params);
     let instructions = capabilities["instructions"]
         .as_str()
         .ok_or("provide hosted instructions as text")?;
@@ -17,7 +26,7 @@ pub(crate) fn check(params: &Value) -> Result<(), &'static str> {
     if instructions.contains('\0') {
         return Err("remove null characters from instructions");
     }
-    HostToolRuntime::parse_manifest(&capabilities["tools"]).map_err(|reason| match reason {
+    HostToolRuntime::parse_hosted_manifest(&capabilities["tools"]).map_err(|reason| match reason {
         ParseError::HostToolDescriptionTooLarge => "shorten each tool description to at most 65536 UTF-8 bytes",
         ParseError::HostToolSchemaTooLarge => "reduce each serialized tool inputSchema to at most 65536 UTF-8 bytes",
         ParseError::InvalidHostToolName => "use tool names with 1 to 64 ASCII letters, digits, underscores or hyphens",
