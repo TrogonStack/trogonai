@@ -1,4 +1,11 @@
 //! Hosted call receipts in provider order. Arguments and results never enter a receipt.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Tool receipts are dynamic state exported for reconciliation."
+    )
+)]
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;

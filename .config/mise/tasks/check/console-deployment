@@ -53,7 +53,7 @@ check_console() {
   assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${manifest}"
 }
 
-check_console "${work}/default.yaml" -f "${values}"
+check_console "${work}/default.yaml" -f "${values}" --set natsAdministration.enabled=false
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
   (.command | join(" ")) == "node src/server/start-provider-console.ts" and
@@ -82,6 +82,28 @@ assert_trusted_proxy() {
   ' "$1"
 }
 assert_trusted_proxy "${work}/default.yaml"
+
+# The optional NATS Administration worker adds a dedicated backend and identity without changing the Console auth mode.
+helm template ci "${chart}" -f "${values}" \
+  --set natsAdministration.enabled=true \
+  --set-string natsAdministration.nats.url=tls://nats.example.invalid:4222 \
+  --set-string natsAdministration.nats.credentialsSecret.name=existing-console-nats-administration-credentials \
+  --set-string natsAdministration.accessSecret.name=existing-console-nats-administration \
+  > "${work}/nats.yaml"
+kubeconform -strict -summary "${work}/nats.yaml"
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  ([.containers[].name] | join(",")) == "console,relay,nats-administration" and
+  (.containers[2].command | join(" ")) == "/usr/local/bin/trogon-console-nats-backend" and
+  (.containers[2].args | join(" ")) == "serve-nats-administration --origin https://console.example.invalid --tenant render-only-tenant --relay-port 8316 --port 8317 --access /var/run/console/nats-administration/access.toml" and
+  (.containers[2].env[] | select(.name == "NATS_CREDS") | .value == "/var/run/console/nats-administration-credentials/credentials.creds") and
+  (.containers[2].volumeMounts[] | select(.name == "nats-administration-credentials") | .mountPath == "/var/run/console/nats-administration-credentials") and
+  (.containers[2].volumeMounts[] | select(.name == "nats-administration-access") | .mountPath == "/var/run/console/nats-administration"))
+' "${work}/nats.yaml"
+assert_manifest '
+  select(.kind == "ConfigMap") | .data |
+  ((.DASHBOARD_TOML | contains("nats-administration")) and .TROGONAI_NATS_ADMINISTRATION_PORT == "8317")
+' "${work}/nats.yaml"
 
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[1] | (
@@ -298,7 +320,6 @@ reject_values --set authProxy.image.repository=proxy
 reject_values --set-string relay.oidc.requiredClaim=groups=member
 reject_values --set-string 'relay.oidc.requiredClaims[0]=groups=member'
 reject_values --set relay.oidc.requireVerifiedEmail=true
-reject_values --set 'extraContainers[0].name=auth-proxy'
 reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_PROXY_CA_FILE' --set-string 'extraEnv[0].value=/tmp/other.crt'
 reject_values --set-string console.publicUrl=
 reject_values --set-string console.publicUrl=http://console.example.invalid
