@@ -51,7 +51,25 @@ class Implementation(unittest.TestCase):
             self.assertFalse((self.root / "unused").exists())
 
     def test_prompt_is_bound_to_one_declaration_without_a_reference_solution(self):
-        source = candidate.SOURCE.read_bytes()
+        # The signed task predates codegen. Pin the relevant Rust from e7f0b3299e
+        # because the generated ResumeSchedule already derives equality.
+        source = b"""use super::domain::ScheduleId;
+
+#[derive(Debug, Clone)]
+pub struct ResumeSchedule {
+    pub id: ScheduleId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ResumeScheduleError {
+    #[error("schedule '{id}' does not exist")]
+    ScheduleNotFound { id: ScheduleId },
+}
+
+impl Decider for ResumeSchedule {
+    type DecideError = ResumeScheduleError;
+}
+"""
         text = implementation.edit_prompt(source, implementation.TASK)
         self.assertIn(implementation.TASK, text)
         self.assertIn("#[derive(Debug, Clone)]", text)
@@ -63,6 +81,12 @@ class Implementation(unittest.TestCase):
             with self.assertRaises(ValueError):
                 implementation.edit_prompt(changed, implementation.TASK)
         self.assertNotEqual(implementation.contract(), implementation.original_contract())
+
+    def test_decider_without_the_command_declaration_cannot_launch_the_model(self):
+        with self.assertRaisesRegex(ValueError, "expected one ResumeSchedule declaration"):
+            implementation.harness(self.root, "launch", candidate.SOURCE.read_bytes(),
+                                   {"task": implementation.TASK}, None, None)
+        self.assertFalse((self.root / "workspace").exists())
 
     def test_signed_contract_cannot_change_command_fields(self):
         manifests = """kind: Command

@@ -33,9 +33,7 @@
 mod r#gen;
 
 #[cfg(feature = "domain-codegen")]
-pub mod domain_codegen {
-    pub use crate::r#gen::{buf::validate, trogonai::domain::v1alpha1 as options};
-}
+pub mod domain_codegen;
 
 #[cfg(any(
     feature = "gateway",

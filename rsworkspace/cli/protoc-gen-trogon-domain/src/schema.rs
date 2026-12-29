@@ -4,54 +4,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::{Context, Result, bail, ensure};
 use buffa::ExtensionSet;
-use buffa_codegen::{CodeGenConfig, context::CodeGenContext, idents::to_shouty_snake_case};
+use buffa_codegen::{CodeGenConfig, context::CodeGenContext};
 use buffa_descriptor::generated::{
     compiler::CodeGeneratorRequest,
     descriptor::{DescriptorProto, FileDescriptorProto, field_descriptor_proto::Type},
 };
-use proc_macro2::{Ident, TokenStream};
+use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 
 use trogonai_proto::domain_codegen::options::{self, message_options::Model};
 
 use crate::{
+    context::{Aggregate, Output},
     enums,
     models::{self, Payload},
 };
-
-pub(super) struct Aggregate<'a> {
-    pub package: &'a str,
-    pub name: &'a str,
-    pub envelope: Ident,
-    pub slot: Ident,
-    messages: BTreeMap<&'a str, &'a DescriptorProto>,
-    pub values: &'a BTreeMap<&'a str, &'a DescriptorProto>,
-}
-
-impl<'a> Aggregate<'a> {
-    pub fn message(&self, fqn: &str) -> Result<&'a DescriptorProto> {
-        let local = fqn
-            .strip_prefix(&format!(".{}.", self.package))
-            .context("expected a local message")?;
-        self.messages
-            .get(local)
-            .copied()
-            .with_context(|| format!("missing {fqn}"))
-    }
-}
-
-pub(super) fn snake(name: &str) -> String {
-    to_shouty_snake_case(name).to_ascii_lowercase()
-}
-
-#[derive(Default)]
-pub(super) struct Output {
-    pub model: TokenStream,
-    pub adapters: TokenStream,
-    pub imports: BTreeSet<Ident>,
-    pub command_error: Option<TokenStream>,
-    pub domain: Option<TokenStream>,
-}
 
 fn inputs(request: &CodeGeneratorRequest) -> impl Iterator<Item = &FileDescriptorProto> + Clone {
     request

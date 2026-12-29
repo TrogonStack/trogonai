@@ -13,7 +13,7 @@ use buffa_descriptor::generated::descriptor::{
 use quote::{format_ident, quote};
 use trogonai_proto::domain_codegen::validate;
 
-use crate::schema::Output;
+use crate::context::Output;
 
 /// A oneof of empty messages has the same information as a Rust enum.
 pub(super) fn choice(

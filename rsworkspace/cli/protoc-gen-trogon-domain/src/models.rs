@@ -11,7 +11,7 @@ use quote::{format_ident, quote};
 
 use trogonai_proto::domain_codegen::options::{self, field_options::Placement};
 
-use crate::schema::{Aggregate, Output, snake};
+use crate::context::{Aggregate, Output, snake};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Payload {

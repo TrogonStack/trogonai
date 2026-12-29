@@ -2,7 +2,8 @@ use buffa::{EnumValue, ExtensionSet};
 use buffa_descriptor::generated::{
     compiler::CodeGeneratorRequest,
     descriptor::{
-        DescriptorProto, Edition, FieldDescriptorProto, FieldOptions, FileDescriptorProto, OneofDescriptorProto,
+        DescriptorProto, Edition, EnumDescriptorProto, EnumValueDescriptorProto, FieldDescriptorProto, FieldOptions,
+        FileDescriptorProto, OneofDescriptorProto,
         feature_set::FieldPresence,
         field_descriptor_proto::{Label, Type},
     },
@@ -301,8 +302,6 @@ fn reads_source_only_options_and_ignores_unselected_imports() -> anyhow::Result<
 }
 
 fn inventory_with_condition(rules: validate::EnumRules) -> CodeGeneratorRequest {
-    use buffa_descriptor::generated::descriptor::{EnumDescriptorProto, EnumValueDescriptorProto};
-
     let mut request = inventory();
     let file = &mut request.proto_file[0];
     file.enum_type.push(EnumDescriptorProto {

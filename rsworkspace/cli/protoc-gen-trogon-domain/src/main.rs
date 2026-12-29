@@ -26,6 +26,7 @@ use buffa_descriptor::generated::{
 };
 use proc_macro2::TokenStream;
 
+mod context;
 mod enums;
 mod models;
 mod schema;
