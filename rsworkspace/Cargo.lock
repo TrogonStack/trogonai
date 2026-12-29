@@ -13531,6 +13531,7 @@ dependencies = [
  "trogon-decider-nats",
  "trogon-decider-runtime",
  "trogon-identity-types",
+ "trogon-key-custody",
  "trogon-key-management",
  "trogon-nats",
  "trogon-peer-context",

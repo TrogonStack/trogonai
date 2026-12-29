@@ -213,17 +213,7 @@ impl ManagedSession {
         model: &str,
         case: JoinedRpc,
     ) {
-        let managed = matches!(
-            case,
-            JoinedRpc::ManagedLostSenderResponse
-                | JoinedRpc::ManagedAssignedBoth
-                | JoinedRpc::ManagedAssignedBothAutonomous
-                | JoinedRpc::ManagedAssignedDecline
-                | JoinedRpc::ManagedAssignedWithdrawn
-                | JoinedRpc::ManagedOwnedBoth
-                | JoinedRpc::ManagedOwnedBothAutonomous
-                | JoinedRpc::ManagedLostSenderWorkerHostReplace
-        );
+        let managed = case.is_managed();
         let releases = custody.audit.releases().len();
         let owned = matches!(
             case,
@@ -320,20 +310,22 @@ impl ManagedSession {
             if managed {
                 let storage = turn::storage(session);
                 host.outcome_writer = plan::outcome_writer();
-                let runtime = SupervisedSessionScope {
+                let writer = broker.leases.as_ref().expect("managed issuer").connect_writer().await;
+                let scope = SupervisedSessionScope {
                     tenant: routes.tenant.clone(),
                     key: session.history.key.clone(),
                     caller: plan::launch_owner(),
-                }
-                .open(
-                    &storage.profile,
-                    session.js.clone(),
-                    &storage.snapshots,
-                    session.history.owners.clone(),
-                    session.history.codec.clone(),
-                )
-                .await
-                .unwrap();
+                };
+                let runtime = writer
+                    .open(
+                        scope,
+                        &storage.profile,
+                        session.js.clone(),
+                        &storage.snapshots,
+                        session.history.owners.clone(),
+                    )
+                    .await
+                    .unwrap();
                 let (attached, _) = storage
                     .attach(launch, session.history.admission.clone(), session.history.codec.clone())
                     .await

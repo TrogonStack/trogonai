@@ -5,6 +5,7 @@ mod broker;
 mod guest_handoff;
 mod host;
 mod joined_tests;
+mod lease_fixture;
 mod peer;
 mod preissued_tests;
 

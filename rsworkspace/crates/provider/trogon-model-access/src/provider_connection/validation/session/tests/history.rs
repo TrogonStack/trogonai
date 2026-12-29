@@ -16,9 +16,10 @@ use buffa::{Message, MessageName};
 use tokio::sync::watch;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{
-    AppendStreamRequest, CommandId, Event, Headers, StreamAppend, StreamPosition, StreamWritePrecondition,
+    AppendStreamRequest, CommandId, Event, EventId, Headers, StreamAppend, StreamPosition, StreamWritePrecondition,
 };
 use trogon_identity_types::SubjectPrincipal;
+use trogon_key_custody::session_invalidation::SessionHolderWatermark;
 use trogon_key_management::{
     KeyPurpose, KeyRef, TenantId,
     test_support::{InMemoryKeyManagement, TestAdmission},
@@ -36,14 +37,65 @@ use trogon_session_store::{
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
+use crate::provider_connection::session_writer::ManagedSessionFactCodec;
+
 use super::{
     TenantAccount,
     plan::{self, Owners, host_artifact_ref},
 };
 
 pub(super) type Store = JetStreamStore<SessionSubjectResolver>;
-pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
-pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
+type LocalCodec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
+type LeasedCodec = ManagedSessionFactCodec<SessionHolderWatermark>;
+/// Dispatches local in-memory sealing or an optional Ready-pair leased creator codec.
+pub(super) enum Codec {
+    Local(LocalCodec),
+    Leased(Arc<LeasedCodec>),
+}
+
+impl SessionFactCodec for Codec {
+    type Error = std::io::Error;
+
+    async fn seal(
+        &self,
+        key: &SessionKey,
+        event_id: EventId,
+        event_type: &str,
+        original_plaintext: &[u8],
+    ) -> Result<Vec<u8>, Self::Error> {
+        match self {
+            Self::Local(codec) => codec
+                .seal(key, event_id, event_type, original_plaintext)
+                .await
+                .map_err(std::io::Error::other),
+            Self::Leased(codec) => codec
+                .seal(key, event_id, event_type, original_plaintext)
+                .await
+                .map_err(std::io::Error::other),
+        }
+    }
+
+    async fn open(
+        &self,
+        key: &SessionKey,
+        event_id: EventId,
+        event_type: &str,
+        envelope: &[u8],
+    ) -> Result<Vec<u8>, Self::Error> {
+        match self {
+            Self::Local(codec) => codec
+                .open(key, event_id, event_type, envelope)
+                .await
+                .map_err(std::io::Error::other),
+            Self::Leased(codec) => codec
+                .open(key, event_id, event_type, envelope)
+                .await
+                .map_err(std::io::Error::other),
+        }
+    }
+}
+
+pub(super) const SESSION_STREAM: &str = trogon_secrets_client::SESSION_EVENTS_STORE;
 pub(super) const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
 mod supervisor_loss_tests;
@@ -125,7 +177,13 @@ impl History {
         };
         let resolver = SessionSubjectResolver::new(SessionStreamProfile::new(name, namespace, 1).unwrap());
         let store = Arc::new(JetStreamStore::builder(js.clone(), stream, snapshots).with_subject_resolver(resolver));
-        let codec = Arc::new(sealed_codec(tenant, name));
+        let codec = Arc::new(match broker {
+            Some(broker) => match broker.creator_codec().await {
+                Some(leased) => Codec::Leased(leased),
+                None => Codec::Local(sealed_codec(tenant, name)),
+            },
+            None => Codec::Local(sealed_codec(tenant, name)),
+        });
         let admission = Arc::new(
             ManagedPlanAdmission::new(RegisteredPlanDecoder::managed_primary_contract(), owners.clone()).unwrap(),
         );
@@ -200,7 +258,10 @@ impl History {
     }
 
     pub(super) fn set_sealing_admission(&self, admission: TestAdmission) {
-        self.codec.authority().kms().set_admission(admission).unwrap();
+        let Codec::Local(codec) = &*self.codec else {
+            panic!("set_sealing_admission requires the local in-memory Session fact codec");
+        };
+        codec.authority().kms().set_admission(admission).unwrap();
     }
 
     /// Starts the fixture attempt through the authorized Session command path.
@@ -513,11 +574,11 @@ fn ephemeral_kms(tenant: &TenantAccount) -> (InMemoryKeyManagement, KeyRef) {
     (kms, key)
 }
 
-fn sealed_codec(tenant: &TenantAccount, stream: &str) -> Codec {
+fn sealed_codec(tenant: &TenantAccount, stream: &str) -> LocalCodec {
     let (kms, key) = ephemeral_kms(tenant);
     let keys = SessionSealingKeySet::new(format!("{tenant}.{stream}"), NonZeroU32::MIN, vec![key]).unwrap();
     let authority = KeyManagementSealing::new(TrustedKeys(keys), kms);
-    Codec::new(authority, tenant.as_str(), stream).unwrap()
+    LocalCodec::new(authority, tenant.as_str(), stream).unwrap()
 }
 
 pub(super) struct JournalKeys(SealingKeySet);
