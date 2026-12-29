@@ -178,6 +178,14 @@ impl OwnedPeerLaunch {
         )
     }
 
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    pub(in crate::provider_connection) fn preissued_revision(&self) -> Result<std::num::NonZeroU64, TeamBindingError> {
+        let WorkerInventory::Preissued { issued, .. } = &self.inventory else {
+            return Err(TeamBindingError::Assignment);
+        };
+        std::num::NonZeroU64::new(issued.revision()).ok_or(TeamBindingError::Assignment)
+    }
+
     /// Read a live claim without obtaining its teardown handle or changing its lifetime.
     #[cfg(any(test, feature = "trusted-acp-peer"))]
     pub(in crate::provider_connection) async fn check_claimed(

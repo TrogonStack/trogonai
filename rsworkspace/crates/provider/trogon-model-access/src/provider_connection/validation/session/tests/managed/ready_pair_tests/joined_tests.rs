@@ -661,10 +661,8 @@ impl ManagedSession {
                     assert_eq!(stream.info().await.unwrap().state.last_sequence, 0);
                     assert!(reviewer.expected_turn.get().is_none());
                 }
-                if withdrawn {
-                    let activity = team_host.activity().await.unwrap();
-                    assert!(activity.entries.iter().all(|entry| entry.reply_to.is_none()));
-                } else {
+                assert!(team_host.activity().await.unwrap().entries.is_empty());
+                if !withdrawn {
                     assert_eq!(
                         issuer
                             .read_nonexclusive(review_ready.identity(), &account, &pin)

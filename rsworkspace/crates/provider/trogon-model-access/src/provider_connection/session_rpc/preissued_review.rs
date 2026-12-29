@@ -26,7 +26,9 @@ use trogon_team_rpc::{
 };
 use uuid::Uuid;
 
-use super::super::validation::session::{ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, TeamBindingError};
+use super::super::validation::session::{
+    ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, SenderRecoveryJournal, TeamBindingError,
+};
 use super::{Caller, SessionPeerError, SessionWorker, TurnRequest};
 
 /// Fail-closed outcomes for one supervised preissued Session review.
@@ -83,13 +85,13 @@ pub struct OwnedSessionAssignment {
     pub expires_at_ms: u64,
 }
 
-enum TurnRole {
+enum TurnRole<'a> {
     Review(Option<ExpectedAssignment>),
     Autonomous(ExpectedAssignment),
-    Sender(DirectAssignment),
+    Sender(DirectAssignment, Option<&'a SenderRecoveryJournal>),
 }
 
-impl From<PreissuedAssignment> for TurnRole {
+impl From<PreissuedAssignment> for TurnRole<'_> {
     fn from(assignment: PreissuedAssignment) -> Self {
         match assignment {
             PreissuedAssignment::Autonomous(sender) => Self::Autonomous(sender),
@@ -191,7 +193,29 @@ where
             js,
             sender,
             LaunchInventory::Preissued,
-            TurnRole::Sender(assignment),
+            TurnRole::Sender(assignment, None),
+            shutdown,
+        )
+        .await
+    }
+
+    /// Retain one encrypted request identity per Ready attempt. A journal
+    /// conflict or unavailable sealing authority stops the sender before send.
+    pub async fn run_journaled_session_reply_once(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        sender: PreissuedSessionReview,
+        assignment: DirectAssignment,
+        journal: &SenderRecoveryJournal,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        self.run_installed_turn(
+            nats,
+            js,
+            sender,
+            LaunchInventory::Preissued,
+            TurnRole::Sender(assignment, Some(journal)),
             shutdown,
         )
         .await
@@ -230,7 +254,7 @@ where
             js,
             sender,
             LaunchInventory::Owned(inventory),
-            TurnRole::Sender(assignment),
+            TurnRole::Sender(assignment, None),
             shutdown,
         )
         .await
@@ -242,7 +266,7 @@ where
         js: &async_nats::jetstream::Context,
         review: PreissuedSessionReview,
         inventory: LaunchInventory,
-        role: TurnRole,
+        role: TurnRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
         let PreissuedSessionReview {
@@ -258,7 +282,7 @@ where
         tokio::pin!(shutdown);
         // All operations before installation are reads. Resolve the route
         // from this worker’s approval so callers cannot swap Ready attempts.
-        let (lease, (launch, run), confirm) = tokio::select! {
+        let (lease, (launch, run), confirm, retention) = tokio::select! {
             biased;
             () = &mut shutdown => return Ok(None),
             assignment = async {
@@ -288,11 +312,17 @@ where
                         OwnedPeerLaunch::new(broker, runtime, peer, expires_at_ms)?
                     }
                 };
-                let confirm = matches!(&role, TurnRole::Sender(_)).then(|| {
+                let retention = match &role {
+                    TurnRole::Sender(assignment, Some(journal)) => Some((
+                        *journal, access.clone(), launch.preissued_revision()?, assignment.recovery(),
+                    )),
+                    _ => None,
+                };
+                let confirm = matches!(&role, TurnRole::Sender(..)).then(|| {
                     self.reply_confirmation(ready.identity(), revision, turn_id)
                 });
                 let assigned = match role {
-                    TurnRole::Sender(assignment) => {
+                    TurnRole::Sender(assignment, _) => {
                         let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
                         (launch, run.with_direct_assignment(assignment)?)
                     }
@@ -315,7 +345,7 @@ where
                         (launch, run)
                     }
                 };
-                Ok::<_, PreissuedSessionReviewError>((lease, assigned, confirm))
+                Ok::<_, PreissuedSessionReviewError>((lease, assigned, confirm, retention))
             } => assignment?,
         };
         lease.require_live().map_err(|_| TeamBindingError::Assignment)?;
@@ -327,6 +357,12 @@ where
                 client.clone(),
                 |rpc, turn| async move {
                     lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
+                    if let Some((journal, access, inventory, request)) = retention {
+                        journal
+                            .remember(&access, inventory, revision, turn_id, &request)
+                            .await?;
+                        lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
+                    }
                     let invoke = async move |prompt: String| {
                         let answer = turn
                             .run(revision, turn_id, prompt)

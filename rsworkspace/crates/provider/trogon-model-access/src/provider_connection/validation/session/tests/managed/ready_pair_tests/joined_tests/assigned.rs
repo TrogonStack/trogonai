@@ -84,12 +84,17 @@ pub(super) async fn receive_reply(
         "accepted a different reviewer"
     );
     let page = host.activity().await?;
+    ensure!(page.entries.len() == 2, "reply loop or missing delivery");
     let reply = page
         .entries
         .iter()
         .find(|entry| entry.reply_to.as_deref() == Some(original))
         .ok_or_else(|| anyhow::anyhow!("missing review reply"))?;
     ensure!(reply.reserved_turns == Some(0) && reply.status.as_deref() != Some("acknowledged"));
+    let reply_id = reply
+        .handoff_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("missing reply ID"))?;
     let worker = command(original, reviewer);
     peer::served_turn(
         broker.agent_client("quinn").await,
@@ -102,12 +107,11 @@ pub(super) async fn receive_reply(
         },
     )
     .await?;
-    let page = host.activity().await?;
-    ensure!(page.entries.len() == 2, "reply loop or missing delivery");
-    ensure!(
-        page.entries
-            .iter()
-            .all(|entry| entry.status.as_deref() == Some("acknowledged"))
-    );
-    Ok(())
+    Host::verify_receipts(
+        async_nats::jetstream::new(broker.service().await),
+        reviewer,
+        original,
+        reply_id,
+    )
+    .await
 }

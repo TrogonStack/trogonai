@@ -4,32 +4,19 @@
 use std::num::NonZeroU32;
 
 use grpc_nats_micro::ContentType;
-use trogon_decider_runtime::StreamPosition;
-use trogon_peer_nats::{PeerRequester, PeerRequesterConfig, PeerRpcClient};
+use trogon_peer_nats::{PeerRequester, PeerRpcClient};
 use trogon_session_plan::ManagedReadyPlanIdentity;
 use trogon_session_store::{
     AssistantOutcomeAuthority, AssistantStartAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey,
     UserMessageAuthority,
 };
-use trogon_team_nats::{TeamSessionAssignmentPublisher, TeamSessionPublisher, VerifiedBrokerAccount};
+use trogon_team_nats::{TeamSessionAssignmentPublisher, TeamSessionPublisher};
 use trogon_team_rpc::{DirectRecovery, TrustedPeerRunError, recover_enrolled_sender_once};
-use uuid::Uuid;
 
-use super::super::validation::session::{ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, TeamBindingError};
-use super::{PreissuedSessionReviewError, SessionWorker};
-
-/// Coordinates retained by the authenticated sender owner before dispatch.
-/// Use the original assignment revision, connection revision and turn ID.
-/// The Peer connection needs no ACP responder or Session input grants.
-pub struct PreissuedSenderRecovery {
-    pub broker: VerifiedBrokerAccount,
-    pub peer: PeerRequesterConfig,
-    pub client: async_nats::Client,
-    pub acp_prefix: String,
-    pub assignment_revision: u64,
-    pub revision: StreamPosition,
-    pub turn_id: Uuid,
-}
+use super::super::validation::session::{
+    ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, SenderRecoveryJournal, TeamBindingError,
+};
+use super::{PreissuedSenderRecovery, PreissuedSessionReviewError, SenderReconnect, SessionWorker};
 
 impl<S, A, C, E> SessionWorker<S, A, C, E, ApprovedLaunch>
 where
@@ -50,18 +37,32 @@ where
         recovery: PreissuedSenderRecovery,
         request: DirectRecovery,
     ) -> Result<(), PreissuedSessionReviewError> {
-        let PreissuedSenderRecovery {
-            broker,
-            peer,
-            client,
-            acp_prefix,
-            assignment_revision,
-            revision,
-            turn_id,
-        } = recovery;
-        if turn_id.is_nil() || assignment_revision == 0 {
+        if recovery.turn_id.is_nil() || recovery.assignment_revision == 0 {
             return Err(PreissuedSessionReviewError::Turn);
         }
+        self.reconcile_sender(js, std::future::ready(Ok((recovery, request))))
+            .await
+    }
+
+    /// Reopen the owner record for this approved Ready attempt. Verify the
+    /// original claim, pending reply and sealed completion before acknowledging.
+    pub async fn recover_journaled_session_reply_once(
+        self,
+        js: &async_nats::jetstream::Context,
+        journal: &SenderRecoveryJournal,
+        connection: SenderReconnect,
+    ) -> Result<(), PreissuedSessionReviewError> {
+        let access = self.access.clone();
+        self.reconcile_sender(js, journal.recall(&access, connection)).await
+    }
+
+    // One pair of live approvals covers resolution, confirmation and ACK.
+    // Reacquiring after decryption could miss withdrawal followed by renewal.
+    async fn reconcile_sender(
+        self,
+        js: &async_nats::jetstream::Context,
+        coordinates: impl Future<Output = Result<(PreissuedSenderRecovery, DirectRecovery), TrustedPeerRunError>>,
+    ) -> Result<(), PreissuedSessionReviewError> {
         let access = &self.access;
         let lease = self.routes.review_lease(access).map_err(TeamBindingError::from)?;
         let digest = trogon_session_store::wire::Digest {
@@ -82,6 +83,20 @@ where
             .verify_ready(&self.runtime, &access.reader, &access.key, &access.attempt, &digest)
             .await
             .map_err(TeamBindingError::from)?;
+        let (recovery, request) = tokio::select! {
+            biased;
+            () = lease.withdrawn() => return Err(TeamBindingError::Assignment.into()),
+            result = coordinates => result?,
+        };
+        let PreissuedSenderRecovery {
+            broker,
+            peer,
+            client,
+            acp_prefix,
+            assignment_revision,
+            revision,
+            turn_id,
+        } = recovery;
         // Keep the original bucket handles through the final check so replacing
         // either stream cannot reauthorize a replay with matching revisions.
         let assignments = TeamSessionAssignmentPublisher::open(js)

@@ -14,6 +14,10 @@ use tokio::{
     process::{Child, Command},
     time::timeout,
 };
+use trogon_peer_nats::{
+    PeerTenant,
+    peer::{PeerJetStreamStore, PeerStorageBudget, PeerStoreConfig},
+};
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole};
 use trogonai_proto::teams::{
     ControlHandoffRequest, ControlHandoffResponse, GetActivityRequest, GetActivityResponse, ProjectId, TeamId,
@@ -43,6 +47,33 @@ pub(super) struct Host {
 }
 
 impl Host {
+    /// Activity can disappear as soon as the reviewer observes the reply ACK.
+    /// Replay both protected Peer histories to verify the final receipts.
+    pub(super) async fn verify_receipts(
+        js: async_nats::jetstream::Context,
+        reviewer: &str,
+        original: &str,
+        reply: &str,
+    ) -> Result<()> {
+        let config = PeerStoreConfig::new(PeerTenant::new(TENANT)?, PeerStorageBudget::new(MAX_BYTES.parse()?)?);
+        let store = PeerJetStreamStore::open(js, &config).await?;
+        let peers = store.enrolled(2).await?;
+        ensure!(peers.len() == 2 && peers.iter().any(|peer| peer.as_str() == reviewer));
+        for peer in peers {
+            let history = store.history(&peer).await?;
+            let state = history.state();
+            let (received, sent) = if peer.as_str() == reviewer {
+                (original, reply)
+            } else {
+                (reply, original)
+            };
+            ensure!(state.outbox.len() == 1 && state.outbox[0].message.message_id.as_deref() == Some(sent));
+            ensure!(state.batches.len() == 1 && state.batches[0].message_ids.as_slice() == [received]);
+            ensure!(state.batches[0].acknowledged_at.is_set());
+        }
+        Ok(())
+    }
+
     /// Launch the packaged host against `js` for `project`.
     ///
     /// `command` must already carry NATS env and `kill_on_drop(true)`.

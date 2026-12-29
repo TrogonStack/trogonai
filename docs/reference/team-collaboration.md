@@ -43,6 +43,16 @@ Both vaults derive keys from the same 32-byte
 `TROGONAI_PEER_VAULT_KEY_HEX` master. Losing the key leaves retained
 ciphertext unreadable. Migrate sealed values before changing the key.
 
+### Sender recovery
+
+A preissued Session owner can retain one encrypted record per Session
+and Ready attempt in `PROVIDER_SENDER_RECOVERIES`. The owner reads
+the original request key, reviewer Peer ID, byte count and turn
+coordinates from this stream after connector loss. The Team host and
+Peer clients have no journal grants. The owner still checks the
+independent `PROVIDER_PRIMARY_COMPLETIONS` journal and completed Session
+history before acknowledgment. Each journal uses its own sealing keys.
+
 ## Identity and policy sources
 
 | Store | Writer | Host use |
