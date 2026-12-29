@@ -5,7 +5,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -939,8 +939,6 @@ impl Drop for Provider {
 }
 
 fn pending_stream_disconnected(read: std::io::Result<usize>) -> bool {
-    use std::io::ErrorKind;
-
     match read {
         Ok(0) => true,
         Err(error) if matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => true,
