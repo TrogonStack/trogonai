@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentPresence } from './activity-client';
 import type { DelegationBound, DelegationClient, DelegationRead } from './delegation-client';
 import { DelegationPanel } from './delegation-panel';
+import type { RoleGrantClient, RoleGrantRead } from './role-grant-client';
 
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
@@ -87,8 +88,31 @@ function mockClient(partial: Partial<DelegationClient> = {}): DelegationClient {
   };
 }
 
+function assignment(overrides: Partial<RoleGrantRead> = {}): RoleGrantRead {
+  return {
+    agentId: 'agent:remy',
+    agentRevision,
+    revision: policyRevision,
+    roles: ['author', 'reviewer', 'publisher'],
+    capabilities: ['verify', 'ship', 'draft'],
+    claimCapacity: 5n,
+    expiresAtMs: grantExpiresAtMs - 1_000n,
+    ...overrides,
+  };
+}
+
+function mockRoleGrants(partial: Partial<RoleGrantClient> = {}): RoleGrantClient {
+  return {
+    getRoleGrant: vi.fn(async () => assignment()),
+    reduceRoleGrant: vi.fn(async () => assignment()),
+    revokeRoleGrant: vi.fn(async (input) => ({ revision: input.expectedRevision })),
+    ...partial,
+  };
+}
+
 function page({
   client = mockClient(),
+  roleGrants = mockRoleGrants(),
   project = projectId,
   team = teamId,
   agents = [presence(), presence({ agentId: 'agent:sage', agentRevision: 2n })],
@@ -96,6 +120,7 @@ function page({
   onDelegationInvalidated,
 }: {
   client?: DelegationClient;
+  roleGrants?: RoleGrantClient;
   project?: string;
   team?: string;
   agents?: readonly AgentPresence[];
@@ -112,13 +137,18 @@ function page({
         onUnauthenticated={onUnauthenticated}
         onDelegationInvalidated={onDelegationInvalidated}
         client={client}
+        roleGrants={roleGrants}
       />
     </QueryClientProvider>
   );
 }
 
-async function loadRemy(client: DelegationClient = mockClient(), onDelegationInvalidated?: () => void) {
-  render(page({ client, onDelegationInvalidated }));
+async function loadRemy(
+  client: DelegationClient = mockClient(),
+  onDelegationInvalidated?: () => void,
+  roleGrants: RoleGrantClient = mockRoleGrants(),
+) {
+  render(page({ client, roleGrants, onDelegationInvalidated }));
   fireEvent.change(screen.getByLabelText('Delegation target'), {
     target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
   });
@@ -136,7 +166,8 @@ afterEach(() => {
 
 it('lists only current Agent revisions and loads a delegation on demand', async () => {
   const client = mockClient();
-  render(page({ client }));
+  const roleGrants = mockRoleGrants();
+  render(page({ client, roleGrants }));
   expect(client.getDelegation).not.toHaveBeenCalled();
   expect(screen.getByRole('option', { name: /agent:remy · Agent revision 9007199254740993/ })).toBeInTheDocument();
   expect(screen.getByRole('option', { name: /agent:sage · Agent revision 2/ })).toBeInTheDocument();
@@ -150,7 +181,18 @@ it('lists only current Agent revisions and loads a delegation on demand', async 
   expect(current.getByText('agent:remy')).toBeVisible();
   expect(current.getByLabelText('Ceiling')).toBeVisible();
   expect(current.getByLabelText('Operator grant')).toBeVisible();
-  expect(current.getByText(/Work also requires a matching role assignment/)).toBeVisible();
+  const overlap = within(await screen.findByLabelText('Observed Work limits'));
+  expect(overlap.getByText(/Shared roles author, reviewer/)).toBeVisible();
+  expect(overlap.getByText(/Claim capacity limit 5/)).toBeVisible();
+  expect(overlap.getByText(/host checks both grants again/)).toBeVisible();
+  expect(roleGrants.getRoleGrant).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      teamId,
+      agentId: 'agent:remy',
+      agentRevision,
+    }),
+  );
   expect(client.getDelegation).toHaveBeenCalledWith(
     expect.objectContaining({
       projectId,
@@ -159,6 +201,17 @@ it('lists only current Agent revisions and loads a delegation on demand', async 
       agentRevision,
     }),
   );
+});
+
+it('does not invent effective authority when the matching role assignment is missing', async () => {
+  const roleGrants = mockRoleGrants({
+    getRoleGrant: vi.fn(async () => {
+      throw new ConnectError('missing', Code.NotFound);
+    }),
+  });
+  await loadRemy(mockClient(), undefined, roleGrants);
+  expect(await screen.findByText(/No matching role assignment/)).toBeVisible();
+  expect(screen.queryByLabelText('Observed Work limits')).toBeNull();
 });
 
 it('requires confirmation before granting within the ceiling and binds the policy revision', async () => {

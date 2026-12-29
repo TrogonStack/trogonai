@@ -873,6 +873,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       {activity?.canManageRoles && activity.canManageWork && (
         <RoleGrantPanel
           client={grants}
+          delegations={activity.canManageDelegations ? delegations : undefined}
           onGrantInvalidated={clearInspection}
           key={JSON.stringify(['role-grant', tag, project, teamId])}
           tag={tag}
@@ -885,6 +886,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       {activity?.canManageRoles && activity.canManageWork && activity.canManageDelegations && (
         <DelegationPanel
           client={delegations}
+          roleGrants={grants}
           onDelegationInvalidated={clearInspection}
           key={JSON.stringify(['delegation', tag, project, teamId])}
           tag={tag}

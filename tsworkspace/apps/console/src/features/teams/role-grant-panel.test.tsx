@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { AgentPresence } from './activity-client';
+import type { DelegationBound, DelegationClient, DelegationRead } from './delegation-client';
 import type { RoleGrantClient, RoleGrantRead, TeamWorkUsage } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 
@@ -77,8 +78,41 @@ function mockClient(partial: Partial<RoleGrantClient> = {}): RoleGrantClient {
   };
 }
 
+function operatorBound(overrides: Partial<DelegationBound> = {}): DelegationBound {
+  return {
+    roles: ['author', 'reviewer'],
+    capabilities: ['verify'],
+    claimCapacity: 3n,
+    expiresAtMs: expiresAtMs + 1_000n,
+    ...overrides,
+  };
+}
+
+function operatorRead(overrides: Partial<DelegationRead> = {}): DelegationRead {
+  return {
+    policyRevision: 9n,
+    closed: false,
+    canModifyGrant: true,
+    observedAtMs,
+    ceiling: operatorBound({ claimCapacity: 8n, expiresAtMs: expiresAtMs + 2_000n }),
+    grant: operatorBound(),
+    ...overrides,
+  };
+}
+
+function mockDelegations(partial: Partial<DelegationClient> = {}): DelegationClient {
+  return {
+    getDelegation: vi.fn(async () => operatorRead()),
+    grantDelegation: vi.fn(async () => ({ policyRevision: 10n, grant: operatorBound() })),
+    reduceDelegation: vi.fn(async () => ({ policyRevision: 10n, grant: operatorBound() })),
+    revokeDelegation: vi.fn(async (input) => ({ policyRevision: input.expectedRevision + 1n })),
+    ...partial,
+  };
+}
+
 function page({
   client = mockClient(),
+  delegations,
   project = projectId,
   team = teamId,
   agents = [presence(), presence({ agentId: 'agent:sage', agentRevision: 2n })],
@@ -86,6 +120,7 @@ function page({
   onGrantInvalidated,
 }: {
   client?: RoleGrantClient;
+  delegations?: DelegationClient;
   project?: string;
   team?: string;
   agents?: readonly AgentPresence[];
@@ -102,13 +137,18 @@ function page({
         onUnauthenticated={onUnauthenticated}
         onGrantInvalidated={onGrantInvalidated}
         client={client}
+        delegations={delegations}
       />
     </QueryClientProvider>
   );
 }
 
-async function loadRemy(client: RoleGrantClient = mockClient(), onGrantInvalidated?: () => void) {
-  render(page({ client, onGrantInvalidated }));
+async function loadRemy(
+  client: RoleGrantClient = mockClient(),
+  onGrantInvalidated?: () => void,
+  delegations?: DelegationClient,
+) {
+  render(page({ client, delegations, onGrantInvalidated }));
   fireEvent.change(screen.getByLabelText('Agent revision'), {
     target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
   });
@@ -140,6 +180,7 @@ it('lists only current Agent revisions and loads a grant on demand', async () =>
   expect(current.getByText('agent:remy')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Remove author' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Remove verify' })).toBeVisible();
+  expect(screen.queryByLabelText('Observed Work limits')).toBeNull();
   expect(client.getRoleGrant).toHaveBeenCalledWith(
     expect.objectContaining({
       projectId,
@@ -148,6 +189,33 @@ it('lists only current Agent revisions and loads a grant on demand', async () =>
       agentRevision,
     }),
   );
+});
+
+it('shows observed Work overlap against a live operator grant for the same revision', async () => {
+  const delegations = mockDelegations();
+  await loadRemy(mockClient(), undefined, delegations);
+  const overlap = within(await screen.findByLabelText('Observed Work limits'));
+  expect(overlap.getByText(/Shared roles author, reviewer/)).toBeVisible();
+  expect(overlap.getByText(/Shared capabilities verify/)).toBeVisible();
+  expect(overlap.getByText(/Claim capacity limit 3/)).toBeVisible();
+  expect(overlap.getByText(/host checks both grants again/)).toBeVisible();
+  expect(delegations.getDelegation).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      teamId,
+      agentId: 'agent:remy',
+      agentRevision,
+    }),
+  );
+});
+
+it('does not invent operator authority when independent approval has no live grant', async () => {
+  const delegations = mockDelegations({
+    getDelegation: vi.fn(async () => operatorRead({ grant: undefined })),
+  });
+  await loadRemy(mockClient(), undefined, delegations);
+  expect(await screen.findByText(/No live operator grant/)).toBeVisible();
+  expect(screen.queryByLabelText('Observed Work limits')).toBeNull();
 });
 
 it('requires confirmation before reducing and binds the exact grant revision', async () => {

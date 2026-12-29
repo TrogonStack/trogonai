@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRoundIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -20,6 +20,8 @@ import { Label } from '@/components/ui/label';
 
 import type { AgentPresence } from './activity-client';
 import { ReductionReservationWarning, ReservationObservation } from './claim-reservations';
+import type { DelegationClient } from './delegation-client';
+import { DelegationOverlapBesideAssignment, resetOverlap } from './effective-grant-overlap';
 import { roleGrantClient, type RoleGrantClient, type RoleGrantRead, type RoleGrantRef } from './role-grant-client';
 import { formatExpiry, grantExpired, grantFailure, useGrantExpired } from './role-grant-display';
 import { TeamLimitsObservation } from './team-work-usage';
@@ -58,13 +60,24 @@ type PanelProps = {
   onUnauthenticated: () => void;
   onGrantInvalidated?: () => void;
   client?: RoleGrantClient;
+  /** When independent operator approval is required, load the matching live grant. */
+  delegations?: DelegationClient;
 };
 
 export function RoleGrantPanel(props: PanelProps) {
   return <RoleGrantView key={JSON.stringify([props.tag, props.project, props.teamId])} {...props} />;
 }
 
-function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, onGrantInvalidated, client }: PanelProps) {
+function RoleGrantView({
+  project,
+  teamId,
+  tag,
+  agents,
+  onUnauthenticated,
+  onGrantInvalidated,
+  client,
+  delegations,
+}: PanelProps) {
   const transport = useMemo(() => client ?? roleGrantClient(tag), [client, tag]);
   const choices = listedAgents(agents);
   const [selection, select] = useState('');
@@ -134,6 +147,7 @@ function RoleGrantView({ project, teamId, tag, agents, onUnauthenticated, onGran
                 tag={tag}
                 scope={{ projectId: project, teamId, ...selected }}
                 client={transport}
+                delegations={delegations}
                 refuse={refuse}
                 onGrantInvalidated={onGrantInvalidated}
               />
@@ -149,11 +163,13 @@ type ReaderProps = {
   tag: string;
   scope: RoleGrantRef;
   client: RoleGrantClient;
+  delegations?: DelegationClient;
   refuse: (code: Code) => void;
   onGrantInvalidated?: () => void;
 };
 
-function GrantReader({ tag, scope, client, refuse, onGrantInvalidated }: ReaderProps) {
+function GrantReader({ tag, scope, client, delegations, refuse, onGrantInvalidated }: ReaderProps) {
+  const queries = useQueryClient();
   const [revoked, setRevoked] = useState<bigint>();
   const [conflict, setConflict] = useState(false);
   const query = useQuery({
@@ -165,6 +181,9 @@ function GrantReader({ tag, scope, client, refuse, onGrantInvalidated }: ReaderP
     refetchOnWindowFocus: false,
     enabled: revoked === undefined,
   });
+  useEffect(() => {
+    if (query.isFetching) resetOverlap(queries, 'assignment', tag, scope);
+  }, [query.isFetching, queries, tag, scope.projectId, scope.teamId, scope.agentId, scope.agentRevision]);
   const code = query.error && ConnectError.from(query.error).code;
   useEffect(() => {
     if (code === Code.Unauthenticated || code === Code.PermissionDenied) refuse(code);
@@ -201,8 +220,10 @@ function GrantReader({ tag, scope, client, refuse, onGrantInvalidated }: ReaderP
       {conflict && <p role="alert">This role grant changed. Review the current grant before trying again.</p>}
       <GrantEditor
         key={current.revision.toString()}
+        tag={tag}
         current={current}
         client={client}
+        delegations={delegations}
         scope={scope}
         refresh={refresh}
         refuse={refuse}
@@ -213,13 +234,24 @@ function GrantReader({ tag, scope, client, refuse, onGrantInvalidated }: ReaderP
   );
 }
 
-type EditorProps = Omit<ReaderProps, 'tag'> & {
+type EditorProps = ReaderProps & {
   current: RoleGrantRead;
   refresh: (changed: boolean) => void;
   revoked: (revision: bigint) => void;
 };
 
-function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrantInvalidated }: EditorProps) {
+function GrantEditor({
+  tag,
+  current,
+  client,
+  delegations,
+  scope,
+  refresh,
+  refuse,
+  revoked,
+  onGrantInvalidated,
+}: EditorProps) {
+  const queries = useQueryClient();
   const [roles, setRoles] = useState(current.roles);
   const [capabilities, setCapabilities] = useState(current.capabilities);
   const [capacity, setCapacity] = useState(current.claimCapacity.toString());
@@ -233,6 +265,10 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrant
       capabilities.length < current.capabilities.length ||
       parsed < current.claimCapacity);
   const command = useMutation({
+    // A revised grant also affects the other panel if this editor was closed mid-request.
+    onSettled: () => {
+      resetOverlap(queries, 'assignment', tag, scope);
+    },
     onSuccess: onGrantInvalidated,
     mutationFn: async (operation: 'reduce' | 'revoke') => {
       if (grantExpired(current.expiresAtMs, Date.now())) {
@@ -296,6 +332,15 @@ function GrantEditor({ current, client, scope, refresh, refuse, revoked, onGrant
         </p>
         <ReservationObservation capacity={current.claimCapacity} reservations={current.reservations} />
         <TeamLimitsObservation grant={current} />
+        {delegations && (
+          <DelegationOverlapBesideAssignment
+            tag={tag}
+            scope={scope}
+            assignment={current}
+            client={delegations}
+            onUnauthenticated={() => refuse(Code.Unauthenticated)}
+          />
+        )}
       </section>
       <div className="grid gap-3 sm:grid-cols-2">
         <GrantedList label="Roles" values={roles} change={setRoles} />
