@@ -12,7 +12,7 @@ use trogonai_proto::teams::{
     TeamScope,
 };
 
-use crate::constants::HISTORY_LIMIT;
+use crate::constants::{ADD_REPLAY_LIMIT, REMOVE_REPLAY_LIMIT};
 use crate::replay::{replay_team, team};
 use crate::{AgentDirectory, ScopedTeamStore, TeamCaller, TeamOperation, TeamPolicy, TeamServiceError as Error};
 
@@ -107,14 +107,21 @@ impl<S: ScopedTeamStore, P: TeamPolicy, D: AgentDirectory> TeamService<S, P, D> 
             stream,
             operation,
         };
+        let limit = match operation {
+            TeamOperation::Remove(_) => REMOVE_REPLAY_LIMIT,
+            _ => ADD_REPLAY_LIMIT,
+        };
         let result = CommandExecution::new(&self.store, command)
             .with_principal(caller.principal().clone())
             .with_authorizer(permit)
-            .with_replay_limit(ReplayLimit::new(HISTORY_LIMIT))
+            .with_replay_limit(ReplayLimit::new(limit))
             .execute()
             .await
             .map_err(|error| match error {
                 CommandError::Unauthorized(_) => Error::Denied,
+                CommandError::Evolve(TeamError::HistoryLimit) | CommandError::Decide(TeamError::HistoryLimit) => {
+                    Error::HistoryLimit
+                }
                 CommandError::Decide(error) => Error::Membership(error),
                 CommandError::Append(source)
                     if self.store.classify_append_failure(&source) == AppendFailure::WriteConflict =>

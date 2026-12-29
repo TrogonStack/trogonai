@@ -47,6 +47,12 @@ async fn saturated_inbox_defers_intake_while_scheduler_rotates_other_recipients(
     let remy = broker.rpc("remy").await?;
     let sage = broker.rpc("sage").await?;
     let mut reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    // An idempotent enrollment returns the old deadline. Keep the recipient
+    // offline during the fill so preparation starts with a fresh lease.
+    remy.detach(&peer::DetachRequest {
+        attachment_ref: reviewer.attachment.attachment_ref.clone(),
+    })
+    .await?;
     let helper = sage.enroll(&enrollment("sage", "one")).await?;
     let remy_peer = reviewer
         .peer_id
@@ -118,14 +124,17 @@ async fn saturated_inbox_defers_intake_while_scheduler_rotates_other_recipients(
     );
 
     // Free Remy inbox capacity, then replace the host before the deferred retry.
-    reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    reviewer = remy.enroll(&enrollment("remy", "reader")).await?;
     let prepared = receive(&remy, &reviewer).await.context("prepare at capacity")?;
     ensure!(!prepared.batch.message_ids.is_empty(), "expected a Remy batch");
     // Preparation alone must not free capacity.
     host.reconcile(2).await?;
-    // A full sweep can exceed the attachment lease. Recover the outstanding
-    // presentation on the current attachment before acknowledging it.
-    reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    // Recover the outstanding presentation on a replacement connector.
+    remy.detach(&peer::DetachRequest {
+        attachment_ref: reviewer.attachment.attachment_ref.clone(),
+    })
+    .await?;
+    reviewer = remy.enroll(&enrollment("remy", "replacement")).await?;
     assert_eq!(receive(&remy, &reviewer).await?.batch.batch_id, prepared.batch.batch_id);
     assert_eq!(intake_ids(&setup, &remy_peer).await?, full);
     remy.acknowledge_batch(&peer::AcknowledgeBatchRequest {
@@ -149,7 +158,7 @@ async fn saturated_inbox_defers_intake_while_scheduler_rotates_other_recipients(
     // Re-authenticate workers against the replacement host with live enrollments.
     let remy = broker.rpc("remy").await?;
     let primary = broker.rpc("s0").await?;
-    reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    reviewer = remy.enroll(&enrollment("remy", "replacement")).await?;
     assert_eq!(reviewer.peer_id.as_deref(), Some(remy_peer.as_str()));
     host.reconcile(0).await?;
     let mut expected = full;

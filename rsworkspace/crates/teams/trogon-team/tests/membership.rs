@@ -269,3 +269,30 @@ fn malformed_snapshots_and_revision_exhaustion_fail_before_emitting_changes() {
             .then_error(expected);
     }
 }
+
+#[test]
+fn only_removals_can_follow_the_last_admission_on_decision_and_replay() {
+    let limit = TeamState::LAST_ADDITION_REVISION;
+    let before = TeamState::from(TeamStateSnapshot {
+        scope: MessageField::some(scope()),
+        revision: Some(limit - 1),
+        member_ids: vec![agent("ada")],
+    });
+    let last = before.evolve(&added("sol", limit)).unwrap();
+    TestCase::<AddMember>::new()
+        .given_state(last.clone())
+        .when(AddMember::new(stream(), NonZeroU64::new(limit).unwrap(), member("kit")))
+        .then_error(TeamError::HistoryLimit);
+    assert_eq!(
+        last.clone().evolve(&added("kit", limit + 1)),
+        Err(TeamError::HistoryLimit)
+    );
+    let one = last.evolve(&removed("sol", limit + 1)).unwrap();
+    assert_eq!(
+        one.clone().evolve(&added("sol", limit + 2)),
+        Err(TeamError::HistoryLimit)
+    );
+    let empty = one.evolve(&removed("ada", limit + 2)).unwrap();
+    assert!(empty.as_ref().member_ids.is_empty());
+    assert_eq!(empty.evolve(&added("kit", limit + 3)), Err(TeamError::HistoryLimit));
+}

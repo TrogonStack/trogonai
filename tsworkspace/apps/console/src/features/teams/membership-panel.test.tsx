@@ -9,7 +9,7 @@ import type { Roster } from './roster-client';
 
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
-const revision = 9007199254740993n;
+const revision = 1001n;
 
 function roster(overrides: Partial<Roster> = {}): Roster {
   return {
@@ -100,7 +100,7 @@ it('adds a typed Agent ID with the exact observed revision and no optimistic mem
   fireEvent.change(screen.getByLabelText('Agent ID to add'), { target: { value: 'agent:sage' } });
   fireEvent.click(screen.getByRole('button', { name: 'Review add' }));
   const dialog = within(await screen.findByRole('dialog'));
-  expect(dialog.getByText(/Revision 9007199254740993/)).toBeVisible();
+  expect(dialog.getByText(/Revision 1001/)).toBeVisible();
   expect(dialog.getByText('agent:sage')).toBeVisible();
   expect(client.addMember).not.toHaveBeenCalled();
   fireEvent.click(dialog.getByRole('button', { name: 'Confirm add' }));
@@ -127,12 +127,13 @@ it('adds a typed Agent ID with the exact observed revision and no optimistic mem
     }),
   );
   expect(await screen.findByText('agent:sage')).toBeVisible();
-  expect(screen.getByText('Revision 9007199254740994')).toBeVisible();
+  expect(screen.getByText('Revision 1002')).toBeVisible();
 });
 
 it('removes a selected current member only after confirmation at the original revision', async () => {
   const client = mockClient();
-  render(page({ client }));
+  const original = 9007199254740993n;
+  render(page({ client, current: roster({ revision: original }) }));
   const members = within(screen.getByRole('list', { name: 'Team members' }));
   fireEvent.click(members.getAllByRole('button', { name: 'Review remove' })[1]!);
   const dialog = within(await screen.findByRole('dialog'));
@@ -143,7 +144,7 @@ it('removes a selected current member only after confirmation at the original re
     expect(client.removeMember).toHaveBeenCalledWith(
       expect.objectContaining({
         agentId: 'agent:remy',
-        expectedRevision: revision,
+        expectedRevision: original,
         expectedMembers: ['agent:quinn', 'agent:remy'],
       }),
     ),
@@ -230,4 +231,91 @@ it('disables add for blank or duplicate Agent IDs before opening review', () => 
   expect(screen.getByRole('button', { name: 'Review add' })).toBeDisabled();
   fireEvent.change(screen.getByLabelText('Agent ID to add'), { target: { value: ' agent:sage' } });
   expect(screen.getByRole('button', { name: 'Review add' })).toBeDisabled();
+});
+
+it('shows the remaining number of additions only for the last 32 changes', () => {
+  const queries = new QueryClient();
+  const view = render(page({ current: roster({ revision: 16352n }), queries }));
+  expect(screen.queryByText(/You can add at most/)).toBeNull();
+  expect(screen.queryByText(/can only remove members/)).toBeNull();
+
+  view.rerender(page({ current: roster({ revision: 16353n }), queries }));
+  expect(screen.getByText(/You can add at most 32 more members/)).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Agent ID to add'), { target: { value: 'agent:sage' } });
+  expect(screen.getByRole('button', { name: 'Review add' })).toBeEnabled();
+
+  view.rerender(page({ current: roster({ revision: 16384n }), queries }));
+  expect(screen.getByText(/You can add at most 1 more member/)).toBeVisible();
+  expect(screen.queryByText(/can only remove members/)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Review add' })).toBeEnabled();
+});
+
+it('blocks further additions at revision 16385 while keeping remove available', async () => {
+  const client = mockClient();
+  render(page({ client, current: roster({ revision: 16385n }) }));
+  expect(screen.getByText(/can only remove members/)).toBeVisible();
+  expect(screen.queryByText(/You can add at most/)).toBeNull();
+  expect(screen.getByLabelText('Agent ID to add')).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Agent ID to add'), { target: { value: 'agent:sage' } });
+  expect(screen.getByRole('button', { name: 'Review add' })).toBeDisabled();
+  expect(client.addMember).not.toHaveBeenCalled();
+
+  const members = within(screen.getByRole('list', { name: 'Team members' }));
+  fireEvent.click(members.getAllByRole('button', { name: 'Review remove' })[0]!);
+  const dialog = within(await screen.findByRole('dialog'));
+  expect(dialog.getByText(/Revision 16385/)).toBeVisible();
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm remove' }));
+  await waitFor(() =>
+    expect(client.removeMember).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId: 'agent:quinn',
+        expectedRevision: 16385n,
+      }),
+    ),
+  );
+});
+
+it('keeps remove available in the revocation-only tail above 16385', async () => {
+  const client = mockClient();
+  render(page({ client, current: roster({ revision: 16386n, members: ['agent:remy'] }) }));
+  expect(screen.getByText(/can only remove members/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Review add' })).toBeDisabled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Review remove' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm remove' }));
+  await waitFor(() =>
+    expect(client.removeMember).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId: 'agent:remy', expectedRevision: 16386n }),
+    ),
+  );
+});
+
+it('discards an unconfirmed addition when another edit consumes the last slot', async () => {
+  const client = mockClient();
+  const queries = new QueryClient();
+  const view = render(page({ client, current: roster({ revision: 16384n }), queries }));
+  fireEvent.change(screen.getByLabelText('Agent ID to add'), { target: { value: 'agent:sage' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Review add' }));
+  await screen.findByRole('dialog');
+  view.rerender(page({ client, current: roster({ revision: 16385n }), queries }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByRole('alert')).toHaveTextContent('Team membership changed');
+  expect(screen.getByLabelText('Agent ID to add')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Review add' })).toBeDisabled();
+  expect(client.addMember).not.toHaveBeenCalled();
+});
+
+it('refreshes after a capacity refusal without repeating a removal', async () => {
+  const onChanged = vi.fn();
+  const client = mockClient({
+    removeMember: vi.fn(async () => {
+      throw new ConnectError('limit', Code.ResourceExhausted);
+    }),
+  });
+  render(page({ client, onChanged }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Review remove' })[0]!);
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm remove' }));
+  await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
+  expect(screen.getByRole('alert')).toHaveTextContent('no capacity for this change');
+  expect(client.removeMember).toHaveBeenCalledTimes(1);
 });
