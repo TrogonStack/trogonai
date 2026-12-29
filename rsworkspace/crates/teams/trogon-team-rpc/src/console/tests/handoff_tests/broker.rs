@@ -1,8 +1,7 @@
-use acp_nats::{AcpPrefix, AcpSessionId};
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use async_nats::ServerError;
 use nkeys::KeyPair;
-use serde_json::{Value, json};
+use serde_json::json;
 use tokio::sync::mpsc::{self, Receiver};
 use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
 use trogon_peer_nats::{
@@ -10,9 +9,16 @@ use trogon_peer_nats::{
     PeerRequesterConfig, PeerRpcClient, PeerTenant,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
-use trogon_team_rpc::AcpClientPermissions;
 
-use super::super::grants_tests::{authorization_users, caller_user, packaged_grants, render_grant_block, service_user};
+use super::super::grants_tests::{
+    authorization_users, caller_user, packaged_grants, render_grant_block, render_permissions, service_user,
+};
+
+pub(super) enum ReviewerGrants {
+    SignedInput,
+    OnDemandInput,
+    PrivateRole,
+}
 
 pub(super) struct Broker {
     server: TlsTestServer,
@@ -34,16 +40,6 @@ fn acp_prefix(caller: &str) -> &'static str {
     }
 }
 
-fn append_allow_list(permissions: &mut Value, side: &str, subjects: &[String]) -> Result<()> {
-    let allow = permissions
-        .get_mut(side)
-        .and_then(|block| block.get_mut("allow"))
-        .and_then(Value::as_array_mut)
-        .ok_or_else(|| anyhow!("missing {side}.allow in packaged grant block"))?;
-    allow.extend(subjects.iter().cloned().map(Value::String));
-    Ok(())
-}
-
 impl Broker {
     pub async fn start() -> Result<Self> {
         Self::start_with(&["quinn", "remy"], None).await
@@ -58,8 +54,8 @@ impl Broker {
         Self::start_with(&["quinn", "remy"], Some("remy")).await
     }
 
-    /// Only the reviewer can request input or prompt the assigned Session.
-    pub async fn packaged_review_grants() -> Result<Option<Self>> {
+    /// Keep the worker, sender and ACP responder on three distinct connections.
+    pub async fn packaged_review_grants(profile: ReviewerGrants) -> Result<Option<(Self, async_nats::Client)>> {
         let Some(program) = packaged_grants()? else {
             return Ok(None);
         };
@@ -67,25 +63,53 @@ impl Broker {
         let lead = KeyPair::new_user();
         let reviewer = KeyPair::new_user();
         let quinn = render_grant_block(&program, "quinn", "conn", &["peer"]).await?;
-        let mut remy = render_grant_block(&program, "remy", "conn", &["peer", "input"]).await?;
-        let acp = AcpClientPermissions::for_assigned_session(
-            &AcpPrefix::new("checkout_reviewer")?,
-            &AcpSessionId::new("session-remy")?,
-            Some("_INBOX.demo.acp.checkout_reviewer"),
-        )?;
-        append_allow_list(&mut remy, "publish", acp.publish_allow())?;
-        append_allow_list(&mut remy, "subscribe", acp.subscribe_allow())?;
+        let responder = KeyPair::new_user();
+        let assignment = ["--acp-prefix", "checkout_reviewer", "--acp-session", "session-remy"];
+        let mut worker = vec![
+            "--tenant",
+            "demo",
+            "--caller",
+            "remy",
+            "--connection",
+            "conn",
+            "--grant",
+            "peer",
+            "--grant",
+            match profile {
+                ReviewerGrants::SignedInput | ReviewerGrants::OnDemandInput => "input",
+                ReviewerGrants::PrivateRole => "private-role",
+            },
+            "--grant",
+            "acp-client",
+        ];
+        worker.extend(assignment);
+        let mut agent = vec!["--tenant", "demo", "--grant", "acp-responder"];
+        agent.extend(assignment);
+        if matches!(profile, ReviewerGrants::OnDemandInput) {
+            worker.push("--acp-replies");
+            agent.push("--acp-elicitation");
+        }
+        let remy = render_permissions(&program, &worker).await?;
+        let permissions = render_permissions(&program, &agent).await?;
         let users = json!([
             service_user(&service),
             caller_user(&lead, quinn),
             caller_user(&reviewer, remy),
+            caller_user(&responder, permissions),
         ]);
         let server = TlsTestServer::start_with_configuration(&authorization_users(users)).await;
-        Ok(Some(Self {
+        let broker = Self {
             server,
             service,
             agents: vec![("quinn".into(), lead), ("remy".into(), reviewer)],
-        }))
+        };
+        let client = broker
+            .options(&responder)
+            .await?
+            .custom_inbox_prefix("_INBOX.demo.acp:responder.checkout_reviewer")
+            .connect(broker.server.address())
+            .await?;
+        Ok(Some((broker, client)))
     }
 
     pub(super) async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
@@ -109,9 +133,6 @@ impl Broker {
             publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();
             let prefix = acp_prefix(caller);
-            if caller == "remy" {
-                publish.push(format!("_INBOX.demo.acp.{prefix}.>"));
-            }
             let stream_prefix = prefix.to_ascii_uppercase();
             publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
             publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
@@ -187,16 +208,6 @@ impl Broker {
         Ok((client, errors))
     }
 
-    pub async fn review_agent(&self) -> Result<async_nats::Client> {
-        let seed = NKeySeed::parse(&self.service.seed()?).ok_or_else(|| anyhow::anyhow!("invalid credential"))?;
-        let options = self
-            .server
-            .connect_options(NatsAuth::NKey(seed))
-            .await
-            .map_err(|_| anyhow::anyhow!("TLS setup failed"))?
-            .custom_inbox_prefix("_INBOX.demo.acp.checkout_reviewer");
-        Ok(options.connect(self.server.address()).await?)
-    }
     pub async fn lead(&self) -> Result<async_nats::Client> {
         self.connect(&self.agents[0].1).await
     }

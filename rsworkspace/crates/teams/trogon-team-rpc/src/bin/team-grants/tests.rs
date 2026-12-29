@@ -99,16 +99,116 @@ fn refuses_wildcards_extra_tokens_and_overlong_reply_subjects() -> Result<()> {
         for field in 0..3 {
             let mut opts = options(&["channel"])?;
             match field {
-                0 => opts.caller = value.into(),
+                0 => opts.caller = Some(value.into()),
                 1 => opts.tenant = value.into(),
-                _ => opts.connection = value.into(),
+                _ => opts.connection = Some(value.into()),
             }
             assert!(render(opts).is_err());
         }
     }
     let mut opts = options(&["peer"])?;
     opts.tenant = "t".repeat(128);
-    opts.connection = "c".repeat(128);
+    opts.connection = Some("c".repeat(128));
     assert!(render(opts).is_err());
+    Ok(())
+}
+
+fn acp_options(grant: &str, extra: &[&str]) -> Result<Options> {
+    Ok(Options::try_parse_from(
+        [
+            "team-grants",
+            "--tenant",
+            "demo",
+            "--grant",
+            grant,
+            "--acp-prefix",
+            "checkout_reviewer",
+            "--acp-session",
+            "session-remy",
+        ]
+        .into_iter()
+        .chain(extra.iter().copied()),
+    )?)
+}
+
+#[test]
+fn responder_has_a_separate_inbox_and_client_replies_are_opt_in() -> Result<()> {
+    let responder = render(acp_options("acp-responder", &[])?)?;
+    let reply = "_INBOX.demo.acp:responder.checkout_reviewer.>";
+    assert!(responder.subscribe.allow.iter().any(|s| s == reply));
+    assert!(responder.publish.allow.iter().all(|s| !s.starts_with("peer.")));
+    let args = [
+        "--caller",
+        "acp",
+        "--connection",
+        "checkout_reviewer",
+        "--grant",
+        "peer",
+    ];
+    let plain = render(acp_options("acp-client", &args)?)?;
+    assert!(plain.publish.allow.iter().all(|s| !s.starts_with("_INBOX.")));
+    assert_eq!(
+        plain.subscribe.allow,
+        [
+            "_INBOX.demo.acp.checkout_reviewer.>",
+            "checkout_reviewer.v1.session.*.client.>"
+        ]
+    );
+    let mut replies = args.to_vec();
+    replies.push("--acp-replies");
+    let with_replies = render(acp_options("acp-client", &replies)?)?;
+    assert_eq!(with_replies.subscribe, plain.subscribe);
+    assert!(with_replies.publish.allow.contains(&reply.to_owned()));
+    assert_eq!(with_replies.publish.allow.len(), plain.publish.allow.len() + 1);
+    Ok(())
+}
+
+#[test]
+fn acp_grants_require_complete_unambiguous_assignments() -> Result<()> {
+    for flags in [
+        &["--caller", "sol"][..],
+        &["--connection", "c1"],
+        &["--grant", "peer"],
+        &["--grant", "acp-client"],
+        &["--acp-replies"],
+    ] {
+        assert!(render(acp_options("acp-responder", flags)?).is_err());
+    }
+    for grant in ["acp-client", "acp-responder"] {
+        assert!(render(options(&[grant])?).is_err());
+        for (prefix, session) in [("A", "s"), ("a.b", "s"), ("a", "*"), ("a", "a.b"), (">", "s")] {
+            let mut opts = acp_options(grant, &[])?;
+            if grant == "acp-client" {
+                opts.caller = Some("sol".into());
+                opts.connection = Some("c1".into());
+            }
+            opts.acp_prefix = Some(prefix.into());
+            opts.acp_session = Some(session.into());
+            assert!(render(opts).is_err());
+        }
+    }
+    assert!(render(acp_options("peer", &["--caller", "sol", "--connection", "c1"])?).is_err());
+    assert!(render(acp_options("acp-client", &[])?).is_err());
+    let mut opts = options(&["input"])?;
+    opts.acp_replies = true;
+    assert!(render(opts).is_err());
+    Ok(())
+}
+
+#[test]
+fn only_the_assigned_responder_can_opt_into_elicitation() -> Result<()> {
+    let plain = render(acp_options("acp-responder", &[])?)?;
+    let enabled = render(acp_options("acp-responder", &["--acp-elicitation"])?)?;
+    assert_eq!(enabled.subscribe, plain.subscribe);
+    let mut expected = plain.publish.allow;
+    expected.push("checkout_reviewer.v1.session.session-remy.client.elicitation.create".to_owned());
+    assert_eq!(enabled.publish.allow, expected);
+    assert!(
+        render(acp_options(
+            "acp-client",
+            &["--caller", "sol", "--connection", "c1", "--acp-elicitation"]
+        )?)
+        .is_err()
+    );
     Ok(())
 }

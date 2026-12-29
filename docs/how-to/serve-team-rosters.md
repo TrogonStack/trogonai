@@ -474,10 +474,10 @@ change a broker or enroll a Session. Publish subjects identify the
 caller. The tenant account provides isolation between tenants. Never
 reuse this block in a shared account.
 
-Repeat `--grant` for each service the connection needs. For example,
-a private role worker uses `--grant peer --grant private-role` plus
-the separate ACP permissions for its assigned Session. The only
-subscription in the generated block is the connection's reply inbox.
+Repeat `--grant` for each service the connection needs. A private role
+worker uses `--grant peer --grant private-role` and adds `--grant acp-client`
+when it drives an ACP Session. Without ACP, the only subscription in
+the generated block is the connection's reply inbox.
 
 | Grant | Permitted requests |
 | --- | --- |
@@ -487,10 +487,48 @@ subscription in the generated block is the connection's reply inbox.
 | `private-role` | List, get, claim private work and complete it |
 | `job` | Get a job, submit a step result and submit a review |
 | `input` | Request and read a review choice. Only a signed person can answer. |
+| `acp-client` | Prompt and cancel one Session, receive client operations and read its dedicated streams |
+| `acp-responder` | Consume commands on one dedicated prefix and publish text updates and responses for one Session |
 
 The command rejects duplicate grants and combining `work` with
 `private-role`. Use separate connections for those workers. The host
 still checks the current assignment, membership and operation policy.
+
+### Separate the review worker from the ACP responder
+
+Assign a unique lowercase ACP prefix to one native Session. Provision
+its streams before starting either process. The client subscription
+and JetStream reads cover the entire prefix. Never share it between
+Sessions, even when the Session IDs differ.
+
+Generate a separate permissions block for each NATS user. The worker
+can request a human review and prompt the assigned Session.
+
+```sh
+team-grants --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --grant peer --grant input \
+  --grant acp-client --acp-prefix "$ACP_PREFIX" --acp-session "$NATIVE_SESSION_ID"
+```
+
+The text responder uses its own credentials. Omit `--caller` and
+`--connection` and select `acp-responder` alone.
+
+```sh
+team-grants --tenant "$TENANT_ID" --grant acp-responder \
+  --acp-prefix "$ACP_PREFIX" --acp-session "$NATIVE_SESSION_ID"
+```
+
+Set the responder's NATS `custom_inbox_prefix` to
+`_INBOX.<tenant>.acp:responder.<prefix>` without a trailing wildcard.
+The colon keeps this inbox separate from every allowed Peer caller ID.
+
+For on-demand review, add `--acp-elicitation` to the responder command
+and `--acp-replies` to the client command. The responder can then
+request `elicitation/create` for the assigned Session and the client
+can reply on the responder's inbox. The worker still requires the
+approved review form and a fresh nonce for the current turn. Neither
+flag authorizes a tool call or a human decision. Omit both flags for
+review before the prompt.
 
 ## Enable private assignments
 

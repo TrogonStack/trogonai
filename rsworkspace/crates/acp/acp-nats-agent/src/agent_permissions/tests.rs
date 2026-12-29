@@ -62,6 +62,38 @@ fn assigned_session_grants_name_one_session_and_prefix_commands() {
 }
 
 #[test]
+fn assigned_session_denies_elicitation_create_by_default() {
+    let grants =
+        AgentPermissions::for_assigned_session(&prefix(), &session(), "_INBOX.demo.acp.checkout_reviewer").unwrap();
+
+    assert!(
+        !grants
+            .publish_allow()
+            .iter()
+            .any(|subject| { subject.contains("elicitation") })
+    );
+}
+
+#[test]
+fn assigned_session_with_elicitation_adds_only_create_publish() {
+    let inbox = "_INBOX.demo.acp.checkout_reviewer";
+    let base = AgentPermissions::for_assigned_session(&prefix(), &session(), inbox).unwrap();
+    let with = AgentPermissions::for_assigned_session_with_elicitation(&prefix(), &session(), inbox).unwrap();
+
+    let elicitation = client_ops::ElicitationCreateSubject::new(&prefix(), &session()).to_string();
+    assert_eq!(
+        elicitation,
+        "checkout_reviewer.v1.session.session-remy.client.elicitation.create"
+    );
+
+    let mut expected_publish = base.publish_allow().to_vec();
+    expected_publish.push(elicitation);
+    assert_eq!(with.publish_allow(), expected_publish.as_slice());
+    assert_eq!(with.subscribe_allow(), base.subscribe_allow());
+    assert_eq!(with.inbox_prefix(), base.inbox_prefix());
+}
+
+#[test]
 fn assigned_session_rejects_broad_or_malformed_inboxes() {
     for name in [
         "",
