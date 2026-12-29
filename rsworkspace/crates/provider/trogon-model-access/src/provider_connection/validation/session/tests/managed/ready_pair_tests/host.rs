@@ -36,6 +36,7 @@ pub(super) struct Host {
     endpoint: SocketAddr,
     http: reqwest::Client,
     issuer: Issuer,
+    vault: Zeroizing<String>,
     project: String,
 }
 
@@ -43,11 +44,7 @@ impl Host {
     /// Launch the packaged host against `js` for `project`.
     ///
     /// `command` must already carry NATS env and `kill_on_drop(true)`.
-    pub(super) async fn start(
-        mut command: Command,
-        js: &async_nats::jetstream::Context,
-        project: &str,
-    ) -> Result<Self> {
+    pub(super) async fn start(command: Command, js: &async_nats::jetstream::Context, project: &str) -> Result<Self> {
         ensure!(!project.is_empty(), "a Project is required");
         let issuer = Issuer::start(project).await?;
         js.get_key_value(PROJECT_MEMBERSHIP_BUCKET)
@@ -60,6 +57,18 @@ impl Host {
         ensure!(*key != [0; 32], "invalid managed peer vault key");
         let vault = Zeroizing::new(hex::encode(key.as_slice()));
 
+        drop(key);
+        Self::launch(command, project, issuer, vault).await
+    }
+
+    /// Preserve only the independently supplied authority and vault material.
+    /// Membership, delivery and the administrator's hold must survive in storage.
+    pub(super) async fn replace(mut self, command: Command) -> Result<Self> {
+        timeout(Duration::from_secs(10), self.process.kill()).await??;
+        Self::launch(command, &self.project, self.issuer, self.vault).await
+    }
+
+    async fn launch(mut command: Command, project: &str, issuer: Issuer, vault: Zeroizing<String>) -> Result<Self> {
         let mut process = command
             .args([
                 "--listen",
@@ -91,8 +100,7 @@ impl Host {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()?;
-        drop(vault);
-        drop(key);
+        drop(command);
 
         let output = process.stdout.take().ok_or_else(|| anyhow!("missing host stdout"))?;
         let mut stdout = BufReader::new(output).lines();
@@ -114,6 +122,7 @@ impl Host {
             endpoint,
             http,
             issuer,
+            vault,
             project: project.to_owned(),
         })
     }

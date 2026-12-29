@@ -69,6 +69,7 @@ zeroize = { workspace = true }
 a2a-auth-callout = { workspace = true }
 trogon-dashboard-auth = { workspace = true }
 acp-nats = { workspace = true }
+acp-nats-agent = { workspace = true }
 agent-client-protocol = { workspace = true }
 anyhow = { workspace = true }
 axum-server = { workspace = true }
@@ -92,4 +93,5 @@ trogon-secrets-client = { workspace = true, features = ["test-support"] }
 trogon-secrets-service = { workspace = true, features = ["test-support"] }
 trogon-std = { workspace = true, features = ["test-support"] }
 trogon-team-nats = { path = "../../teams/trogon-team-nats" }
+trogon-team-rpc = { path = "../../teams/trogon-team-rpc" }
 trogonai-harness-host = { workspace = true, features = ["memory"] }

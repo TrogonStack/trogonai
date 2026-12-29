@@ -13475,6 +13475,7 @@ version = "0.0.1"
 dependencies = [
  "a2a-auth-callout",
  "acp-nats",
+ "acp-nats-agent",
  "agent-client-protocol",
  "anyhow",
  "async-nats",
@@ -13529,6 +13530,7 @@ dependencies = [
  "trogon-session-store",
  "trogon-std",
  "trogon-team-nats",
+ "trogon-team-rpc",
  "trogon-team-service",
  "trogonai-harness-contracts",
  "trogonai-harness-gateway",

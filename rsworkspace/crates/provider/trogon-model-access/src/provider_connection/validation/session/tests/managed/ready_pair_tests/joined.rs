@@ -1,12 +1,13 @@
 //! Exercise the signed Session endpoint and restricted Peer as one lifetime.
 
-use std::{future, sync::Arc, time::Duration};
+use std::{future, num::NonZeroU32, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
 use trogon_peer_nats::PeerRpcClientError;
 use trogon_team_nats::VerifiedBrokerAccount;
+use trogon_team_rpc::{TrustedPeerRun, run_enrolled_attached};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::model_access::provider_management::v1alpha1::RunSessionTurnResponse;
 
@@ -20,7 +21,7 @@ use super::super::{
     team_membership,
     team_publication::binding_key,
 };
-use super::{Broker, Host, attach_reviewer, mapping};
+use super::{Broker, Host, attach_reviewer, mapping, peer};
 use crate::provider_connection::{
     session_rpc::{SessionPeerError, SessionWorker},
     settings_rpc::SettingsError,
@@ -33,6 +34,7 @@ pub(in super::super::super) enum JoinedRpc {
     Shutdown,
     Completion,
     Withdrawn,
+    Handoff,
 }
 
 // An empty turn is rejected before provider dispatch. Distinguish the live
@@ -83,6 +85,12 @@ async fn ready_pair_joined_rpc_worker_completion_stops_rpc_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_withdrawal_drops_worker_over_tls() {
     check(JoinedRpc::Withdrawn).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_delivers_enrolled_handoff_over_tls() {
+    check(JoinedRpc::Handoff).await;
 }
 
 impl ManagedSession {
@@ -250,7 +258,7 @@ impl ManagedSession {
                         JoinedRpc::Withdrawn => {
                             review_grant.send_replace(false);
                         }
-                        JoinedRpc::FailedStartup => unreachable!(),
+                        JoinedRpc::FailedStartup | JoinedRpc::Handoff => unreachable!(),
                     }
                     let closed = joined.await;
                     match case {
@@ -260,7 +268,7 @@ impl ManagedSession {
                             closed,
                             Err(SessionPeerError::Peer(TeamBindingError::Assignment))
                         )),
-                        JoinedRpc::FailedStartup => unreachable!(),
+                        JoinedRpc::FailedStartup | JoinedRpc::Handoff => unreachable!(),
                     }
                     assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
                     assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
@@ -283,7 +291,119 @@ impl ManagedSession {
                     .unwrap();
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
             }
+            JoinedRpc::Handoff => {
+                let lead = routes
+                    .own_team_session(
+                        self.history.runtime.clone(),
+                        &lead_policy,
+                        js,
+                        mapping("quinn"),
+                        u64::MAX,
+                    )
+                    .await
+                    .unwrap();
+                let sender = access.resolve("quinn").await.unwrap();
+                let team_host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+                let acp = worker_client.clone();
+                let run = TrustedPeerRun::new(remy.clone(), "checkout_reviewer", NonZeroU32::MIN).unwrap();
+                let lead_worker = async {
+                    // The operator and test agent keep their own connections.
+                    // The worker gets only its restricted RPC and ACP clients.
+                    let (admit, admitted) = oneshot::channel();
+                    let (start, start_worker) = oneshot::channel();
+                    let (completed, completion) = oneshot::channel();
+                    let (release, released) = oneshot::channel();
+                    let joined = worker().run_with_owned_peer(
+                        &owner,
+                        js,
+                        launch(routes.tenant.as_str()),
+                        worker_client,
+                        |rpc| async move {
+                            admit.send(()).unwrap();
+                            start_worker.await.unwrap();
+                            let result = run_enrolled_attached(&rpc, acp, run).await;
+                            completed.send(result).unwrap();
+                            released.await.unwrap();
+                        },
+                        future::pending(),
+                    );
+                    let operate = async {
+                        admitted.await.unwrap();
+                        let recipient = access.resolve("remy").await.unwrap();
+                        assert_eq!(recipient.native_session_id, "session-remy");
+                        let active = endpoint().await;
+                        let response = decode_reply::<RunSessionTurnResponse>(
+                            active.headers.as_ref(),
+                            &active.payload,
+                            ContentType::Protobuf,
+                        );
+                        assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 3));
+                        let (id, task) = super::paused_assignment(broker, &team_host).await.unwrap();
+                        let team_host = team_host.replace(broker.host()).await.unwrap();
+                        let restored = team_host.activity().await.unwrap();
+                        assert_eq!(restored.entries.len(), 1);
+                        let held = &restored.entries[0];
+                        assert_eq!(held.handoff_id.as_deref(), Some(id.as_str()));
+                        assert_eq!(held.revision, Some(2));
+                        assert_eq!(held.status.as_deref(), Some("paused"));
+                        assert_eq!(held.reserved_turns, Some(0));
+                        let reply = peer::served_turn(
+                            broker.service().await,
+                            "checkout_reviewer",
+                            "session-remy",
+                            task,
+                            async {
+                                start.send(()).unwrap();
+                                let resume = resume_when_attached(&team_host, &recipient.agent_id, &id);
+                                tokio::try_join!(resume, async {
+                                    completion.await??;
+                                    Ok::<_, anyhow::Error>(())
+                                })?;
+                                Ok(())
+                            },
+                        )
+                        .await
+                        .unwrap();
+                        super::finish_handoff(broker, &team_host, &sender.agent_id, &recipient.agent_id, id, reply)
+                            .await
+                            .unwrap();
+                        // Keep both owners visible until both receipts have been checked.
+                        release.send(()).unwrap();
+                        team_host
+                    };
+                    let (closed, team_host) = tokio::join!(Box::pin(joined), Box::pin(operate));
+                    assert_eq!(closed.unwrap(), Some(()));
+                    assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
+                    assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
+                    assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+                    team_host.stop().await.unwrap();
+                };
+                tokio::time::timeout(Duration::from_secs(360), lead.supervise(Box::pin(lead_worker)))
+                    .await
+                    .expect("lead ownership must release after joined handoff")
+                    .unwrap();
+                assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
+            }
         }
         assert_eq!(endpoint().await.status, Some(async_nats::StatusCode::NO_RESPONDERS));
     }
+}
+
+async fn resume_when_attached(host: &Host, agent_id: &str, id: &str) -> anyhow::Result<()> {
+    tokio::time::timeout(Duration::from_secs(15), async {
+        loop {
+            let activity = host.activity().await?;
+            assert_eq!(activity.entries.len(), 1);
+            assert_eq!(activity.entries[0].status.as_deref(), Some("paused"));
+            if activity.agents.iter().any(|agent| {
+                agent.agent_id.as_deref() == Some(agent_id)
+                    && agent.delivery_capability.as_deref() == Some("autonomous_idle_wake")
+            }) {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await??;
+    host.control(id, "resume", 2).await
 }
