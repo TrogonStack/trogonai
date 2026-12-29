@@ -25,6 +25,7 @@ pub(in super::super::super) enum Stop {
     Inventory,
     Retired,
     Archived,
+    ModelReapproved,
     Launch,
     Primary,
 }
@@ -63,6 +64,12 @@ async fn ready_pair_preissued_inventory_revocation_stops_live_worker_over_tls() 
 #[ignore = "Bazel supplies the packaged Team host and Peer executables"]
 async fn ready_pair_preissued_archive_stops_only_the_review_worker_over_tls() {
     check(Stop::Archived).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_preissued_reapproval_cannot_restore_a_running_worker_over_tls() {
+    check(Stop::ModelReapproved).await;
 }
 
 async fn archive_reviewer(
@@ -255,6 +262,10 @@ impl ManagedSession {
                 assert!(*review_policy.live.borrow());
                 assert!(!release.is_closed());
                 match stop {
+                    Stop::ModelReapproved => {
+                        reviewer.model_policy.send_replace(false);
+                        reviewer.model_policy.send_replace(true);
+                    }
                     Stop::Archived => archive_reviewer(js, &registry, &reviewer.agent_revision.agent_id).await,
                     Stop::Retired => reviewer.history.terminate_attempt(broker).await,
                     Stop::Launch => issued.revoke_launch(broker).await,
@@ -277,11 +288,12 @@ impl ManagedSession {
                         reviewer.verify(&review_routes).await,
                         Err(SessionRouteError::Attempt)
                     ));
+                } else if stop == Stop::ModelReapproved {
+                    assert!(matches!(result, Err(TeamBindingError::Assignment)), "{result:?}");
+                    reviewer.verify(&review_routes).await.unwrap();
+                    assert_eq!(access.resolve("quinn").await.unwrap(), sender);
                 } else if stop == Stop::Archived {
-                    assert!(
-                        matches!(result, Err(TeamBindingError::Ready(SessionRouteError::Unavailable))),
-                        "{result:?}"
-                    );
+                    assert!(matches!(result, Err(TeamBindingError::Assignment)), "{result:?}");
                     assert!(reviewer.verify(&review_routes).await.is_err());
                     assert_eq!(access.resolve("quinn").await.unwrap(), sender);
                     self.verify(routes).await.unwrap();

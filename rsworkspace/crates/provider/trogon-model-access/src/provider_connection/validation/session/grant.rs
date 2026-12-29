@@ -26,7 +26,7 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::{CombinedLease, ManagedReadyPlanIdentity};
 use trogon_session_store::{
-    ReadyPlanAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey, SessionRuntime, wire,
+    ReadyPlanAuthority, SessionAdmission, SessionAdmissionLease, SessionFactCodec, SessionKey, SessionRuntime, wire,
 };
 use trogonai_harness_gateway::PRIMARY_MAX_OUTPUT_TOKENS;
 use uuid::Uuid;
@@ -79,22 +79,24 @@ impl PrimaryGrantTicket {
     }
 }
 
+type PrimaryLifetime<L, S, P> = Arc<GrantLifetime<super::ReadyLease<L, S>, P>>;
+
 /// The original owners and authenticated reader are fixed at issuance.
 /// Dropping this handle withdraws authority from any open stream.
-pub struct PrimaryGrant<S, A, C, E, L: ReadyLaunchAuthority, P> {
+pub struct PrimaryGrant<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> {
     routes: Arc<SessionRoutes<E, L>>,
     sessions: Arc<SessionRuntime<S, A, C>>,
     reader: SubjectPrincipal,
     route: VerifiedReadyRoute,
     ticket: PrimaryGrantTicket,
-    lifetime: Arc<GrantLifetime<L::Lease, P>>,
+    lifetime: PrimaryLifetime<L::Lease, A::Lease, P>,
     used: Mutex<HashSet<Uuid>>,
     #[cfg(test)]
     pub(in crate::provider_connection::validation::session) transport:
         Mutex<Option<crate::provider_connection::transport::ProviderTransport>>,
 }
 
-impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
+impl<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
     /// Resolve a single text generation recorded before grant issuance.
     /// This lookup alone gives no permission to dispatch.
     pub fn primary_invocation_id(&self, turn_id: &str) -> Result<Uuid, GrantError> {
@@ -102,7 +104,7 @@ impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
     }
 }
 
-impl<S, A, C, E, L: ReadyLaunchAuthority, P> Drop for PrimaryGrant<S, A, C, E, L, P> {
+impl<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> Drop for PrimaryGrant<S, A, C, E, L, P> {
     fn drop(&mut self) {
         self.lifetime.revoked.cancel();
     }

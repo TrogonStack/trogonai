@@ -109,7 +109,10 @@ impl ReadyPlanAuthority for FixtureAdmission {
         &self,
         material: ReadyPlanAdmission<'_>,
     ) -> Result<(Self::PlanIdentity, Self::Lease), Self::Error> {
-        Ok((material.session.session_id.clone(), FixtureLease::new(self, false)))
+        if self.deny_ready_plan.load(Ordering::SeqCst) {
+            return Err(FixturePolicyError);
+        }
+        Ok((material.session.session_id.clone(), FixtureLease::plan(self)))
     }
 }
 
@@ -243,6 +246,101 @@ async fn ready_evidence_rejects_a_malformed_host_artifact_digest() {
             Err(SessionError::UnsupportedHistory)
         ));
     }
+}
+
+async fn seed_ready_evidence(harness: &Harness, session: &str) -> (SessionKey, wire::Digest) {
+    let session_key = key(session);
+    let parent = started(session, b"original parent plan");
+    let pinned = parent.execution_plan.plan_digest.as_option().unwrap().clone();
+    let start = attempt(&parent, "first", 1, None);
+    harness
+        .append_original_history(
+            &session_key,
+            vec![encoded(parent), encoded(start), encoded(ready(session, "first"))],
+        )
+        .await;
+    (session_key, pinned)
+}
+
+#[tokio::test]
+async fn ready_evidence_leases_remain_live_and_signal_withdrawal_independently() {
+    let harness = Harness::new().await;
+    let (session_key, pinned) = seed_ready_evidence(&harness, "leased").await;
+    let (evidence, source, plan) = harness
+        .runtime()
+        .authorize_ready_evidence_leased(&caller(), &session_key, "first", &pinned)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(evidence.identity(), "leased");
+    SessionAdmissionLease::require_live(&source).unwrap();
+    SessionAdmissionLease::require_live(&plan).unwrap();
+    assert!(SessionAdmissionLease::deadline(&source) > Instant::now());
+    assert!(SessionAdmissionLease::deadline(&plan) > Instant::now());
+
+    harness.admission.withdrawn.send_replace(true);
+    assert!(SessionAdmissionLease::require_live(&source).is_err());
+    SessionAdmissionLease::require_live(&plan).unwrap();
+    tokio::select! {
+        biased;
+        () = SessionAdmissionLease::withdrawn(&source) => {}
+        () = tokio::time::sleep(Duration::from_millis(50)) => panic!("source lease did not signal withdrawal"),
+    }
+    tokio::select! {
+        biased;
+        () = SessionAdmissionLease::withdrawn(&plan) => panic!("plan lease signaled source withdrawal"),
+        () = tokio::time::sleep(Duration::from_millis(20)) => {}
+    }
+
+    harness.admission.withdrawn.send_replace(false);
+    SessionAdmissionLease::require_live(&source).unwrap();
+    harness.admission.plan_withdrawn.send_replace(true);
+    assert!(SessionAdmissionLease::require_live(&plan).is_err());
+    SessionAdmissionLease::require_live(&source).unwrap();
+    tokio::select! {
+        biased;
+        () = SessionAdmissionLease::withdrawn(&plan) => {}
+        () = tokio::time::sleep(Duration::from_millis(50)) => panic!("plan lease did not signal withdrawal"),
+    }
+}
+
+#[tokio::test]
+async fn ready_evidence_errors_deny_leased_evidence() {
+    let harness = Harness::new().await;
+    let (session_key, pinned) = seed_ready_evidence(&harness, "denied").await;
+    let runtime = harness.runtime();
+
+    harness.admission.expired_source.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        runtime
+            .authorize_ready_evidence_leased(&caller(), &session_key, "first", &pinned)
+            .await,
+        Err(SessionError::AuthorityExpired)
+    ));
+    harness.admission.expired_source.store(false, Ordering::SeqCst);
+
+    harness.admission.deny_ready_plan.store(true, Ordering::SeqCst);
+    assert!(matches!(
+        runtime
+            .authorize_ready_evidence_leased(&caller(), &session_key, "first", &pinned)
+            .await,
+        Err(SessionError::Admission(_))
+    ));
+    harness.admission.deny_ready_plan.store(false, Ordering::SeqCst);
+
+    assert!(
+        runtime
+            .authorize_ready_evidence_leased(&caller(), &session_key, "missing", &pinned)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let evidence = runtime
+        .authorize_ready_evidence(&caller(), &session_key, "first", &pinned)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(evidence.identity(), "denied");
 }
 
 fn reservation(session: &str, operation: &str) -> wire::OperationReserved {

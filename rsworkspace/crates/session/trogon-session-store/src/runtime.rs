@@ -266,6 +266,22 @@ where
         execution_attempt_id: &str,
         plan_digest: &wire::Digest,
     ) -> Result<Option<ReadyAttemptEvidence<A::PlanIdentity>>, SessionError> {
+        Ok(self
+            .authorize_ready_evidence_leased(caller, key, execution_attempt_id, plan_digest)
+            .await?
+            .map(|(evidence, _, _)| evidence))
+    }
+
+    /// Returns the same snapshot as [`Self::authorize_ready_evidence`],
+    /// followed by the source lease and then the plan lease. Both leases
+    /// retain their original deadlines and withdrawal signals.
+    pub async fn authorize_ready_evidence_leased(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        execution_attempt_id: &str,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<(ReadyAttemptEvidence<A::PlanIdentity>, A::Lease, A::Lease)>, SessionError> {
         let Some(ready) = self
             .read_ready_attempt(caller, key, execution_attempt_id, plan_digest)
             .await?
@@ -308,18 +324,22 @@ where
         if confirmed.current_position != Some(position) || retained_head.is_none() || retained_head != confirmed_head {
             return Ok(None);
         }
-        Ok(Some(ReadyAttemptEvidence {
-            position,
-            identity,
-            start_digest,
-            host_artifact_digest,
-            remote_subject,
-            attestation,
-            outcomes: ready.history.outcomes,
-            assistant_starts: ready.history.assistant_starts,
-            unbound_turns: ready.history.unbound_turns,
-            prompts: ready.history.prompts,
-        }))
+        Ok(Some((
+            ReadyAttemptEvidence {
+                position,
+                identity,
+                start_digest,
+                host_artifact_digest,
+                remote_subject,
+                attestation,
+                outcomes: ready.history.outcomes,
+                assistant_starts: ready.history.assistant_starts,
+                unbound_turns: ready.history.unbound_turns,
+                prompts: ready.history.prompts,
+            },
+            ready.source,
+            plan_lease,
+        )))
     }
 }
 

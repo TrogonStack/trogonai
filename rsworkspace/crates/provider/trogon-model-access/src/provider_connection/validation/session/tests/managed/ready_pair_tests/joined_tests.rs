@@ -382,10 +382,28 @@ impl ManagedSession {
                     assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 3));
                     let closed = match case {
                         JoinedRpc::BrokerStall => {
-                            // The only receiver is held by the running callback. The
-                            // broker stays suspended until the supervisor drops it.
-                            let stall = broker.server.stall_until(Duration::from_secs(25), finish.closed());
+                            use trogon_session_store::{SessionAdmission, SessionAdmissionLease};
+
+                            // Wait for both independent registry monitors as well
+                            // as the running callback before resuming the broker.
+                            let lead_source = self
+                                .history
+                                .admission
+                                .authorize_source(&self.history.caller, &self.history.key)
+                                .await
+                                .unwrap();
+                            let review_source = reviewer
+                                .history
+                                .admission
+                                .authorize_source(&reviewer.history.caller, &reviewer.history.key)
+                                .await
+                                .unwrap();
+                            let stall = broker.server.stall_until(Duration::from_secs(25), async {
+                                tokio::join!(finish.closed(), lead_source.withdrawn(), review_source.withdrawn());
+                            });
                             let ((), closed) = tokio::join!(stall, &mut joined);
+                            assert!(lead_source.require_live().is_err());
+                            assert!(review_source.require_live().is_err());
                             closed
                         }
                         _ => {

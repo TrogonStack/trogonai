@@ -225,6 +225,30 @@ of the Ready object.
    start prevents new start and Ready writes. It does not retire the attempt
    or withdraw the launch and model grants from a running worker.
 
+## Verify the Agent before Session Start
+
+Use separate operator and runtime identities. Provision the Agent registry
+and configuration streams with the helpers in `trogon-session-plan`. Use
+explicit names, subject prefixes and replica counts. Give the Team host
+read access to the registry. Keep writes with the Agent platform.
+
+1. Verify the Agent identity, key possession, original configuration and
+   any fork provenance. Store the exact bytes with
+   `AgentConfigurationArtifactWriter::store_once`. Use
+   `AgentRevisionWriter::provision` to create the first revision. Reuse
+   the same command ID for a retry on that Agent.
+1. Authorize the caller, current hierarchy placement, project and revision
+   independently of the submitted plan. Open an `AgentRevisionReader`
+   with the configuration reader. Pass it and the registered runtime
+   interpreter to `AgentRevisionPlanSource::new`. Call `admit` with the
+   authorized project, revision and deadline. The source checks the
+   original provisioning parent. If the Agent has moved to another project,
+   this source cannot establish access there.
+1. Pair the returned lease with an independent model policy and resolver
+   in `ManagedVerifiedPlanSourceLease::new`. Hold the lease for the
+   Session. After an archive, stream replacement or observation failure,
+   stop the worker and obtain new authorization before starting another.
+
 ## Enable private assignments
 
 Use one active Team host for a tenant account. Stop the old host before
@@ -284,12 +308,13 @@ launch authority and dedicated ACP Sessions.
    that exact binding. Dropping the handle requests cleanup without
    waiting for confirmation.
 
-   Both paths remove the binding on launch or primary approval withdrawal
-   and assignment expiry. Every five seconds the owner rechecks Ready
-   and the binding. If an authorized turn advances the history during
-   the check, the owner reads the evidence again within the same
-   five-second deadline. A changed attempt or a failed authority read
-   stops the worker.
+   Both paths remove the binding when the Session source, plan, launch or
+   primary approval is withdrawn, or the assignment expires. Renewing an
+   approval cannot revive the old binding. The owner also rechecks Ready
+   and the binding every five seconds. If an authorized turn advances
+   the history during the check, the owner reads the evidence again within
+   the same five-second deadline. A changed attempt or a failed authority
+   read stops the worker.
 
    To stop access independently, revoke the assignment at its original
    revision with the original plan, broker account, attempt and runtime.
@@ -324,8 +349,9 @@ launch authority and dedicated ACP Sessions.
 
    The host checks current membership, placement and Agent lifecycle
    when reading a binding. Activating a newer Agent revision leaves the
-   Session on its pinned revision. Archiving the Agent blocks the Session
-   and removes it from live activity.
+   Session on its pinned revision. Archiving the Agent withdraws Team
+   access and removes the Session from live activity. It does not end
+   the Session or rewrite its history.
 1. Grant each worker only its own Peer methods on
    `peer.v1.<caller>.PeerService.<method>` and replies under
    `_INBOX.<tenant>.<caller>.<connection>.>`. Generate the exact grants with
@@ -2253,6 +2279,10 @@ streams before the responder connects. Run with
 cross-Session replies, Session RPC access and storage writes.
 
 One Session must never use the other Session's approval.
+Use `--test_arg=ready_pair_preissued_reapproval` to withdraw and immediately
+restore the reviewer's model approval. Check that a fresh Ready read
+succeeds, the old worker stops and the sender remains available.
+
 The joined RPC tests check startup refusal,
 worker completion, shutdown and approval withdrawal. Confirm the RPC
 stops responding and both ownership records are retired after a live

@@ -600,7 +600,24 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             revoke.await;
         }
         Check::ReadyPairJoinedRpc(broker, case) => {
-            Box::pin(session.check_ready_pair_joined_rpc(&routes, &custody, model, route, broker, case)).await;
+            Box::pin(session.check_ready_pair_joined_rpc(&routes, &custody, model, route.clone(), broker, case)).await;
+            if matches!(case, managed::JoinedRpc::BrokerStall) {
+                // Reconnecting does not renew the original registry lease.
+                // Check the provider separately since this Session can no
+                // longer authorize even the read needed for cancellation.
+                assert!(matches!(
+                    session.verify(&routes).await,
+                    Err(SessionRouteError::Unavailable)
+                ));
+                routes.check_binding(project, &route).await.unwrap();
+                revoke.await;
+                assert!(matches!(
+                    routes.check_binding(project, &route).await,
+                    Err(SessionRouteError::Route)
+                ));
+                custody.shutdown().await;
+                return;
+            }
             revoke.await;
         }
         Check::ReadyOwner(case) => {
