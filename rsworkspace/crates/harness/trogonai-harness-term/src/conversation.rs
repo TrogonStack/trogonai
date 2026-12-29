@@ -11,10 +11,11 @@ use trogonai_harness_session::history_messages::{HistoryBudget, append_history_m
 use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn, InterruptedTerminalReason};
 use trogonai_harness_types::{
     FinishedPrompt, HistoryTurn, Message, ModelId, ProviderCompletion, ProviderId, ProviderSelection, ProviderUsage,
-    UserTurn,
+    TurnSummary, UserTurn,
 };
 
 use crate::Runtime;
+use crate::rendering::feedback::{MAX_NOTICE_BYTES, block};
 use crate::turn::SubmittedPrompt;
 
 pub(crate) struct PreparedTurn {
@@ -70,7 +71,10 @@ impl Runtime {
             })
             .await;
         for notice in &snapshot.notices {
-            self.write_transcript_block(&format!("context: {notice}"))?;
+            let claimed = self.session_state.borrow_mut().session.claim_context_notice(notice);
+            if claimed {
+                self.write_transcript_block(&block(&format!("context: {notice}"), MAX_NOTICE_BYTES))?;
+            }
         }
         let mut messages = Vec::new();
         self.context
@@ -190,7 +194,10 @@ impl Runtime {
         self.session_state.borrow_mut().usage.observe(usage);
         self.append_finished(&FinishedPrompt::new(turn)).map_err(|error| {
             self.session_state.borrow_mut().usage = previous;
-            let _ = self.write_transcript_block(&format!("session could not be saved: {error}"));
+            let _ = self.write_transcript_block(&block(
+                &format!("session could not be saved: {error}"),
+                MAX_NOTICE_BYTES,
+            ));
             error
         })
     }
@@ -229,8 +236,26 @@ impl Runtime {
     pub(crate) fn commit_agent_finished(&self, finished: &FinishedPrompt, usage: ProviderUsage) -> Result<(), String> {
         let previous = self.session_state.borrow().usage;
         self.session_state.borrow_mut().usage.observe(usage);
-        self.append_finished(finished).inspect_err(|_| {
+        let (finished, summary) = summarized(finished);
+        self.append_finished(&finished).inspect_err(|_| {
             self.session_state.borrow_mut().usage = previous;
-        })
+        })?;
+        if let Some(summary) = summary {
+            self.rendering.borrow_mut().show_summary(summary);
+        }
+        Ok(())
     }
 }
+
+/// `finished` with what it cost kept on the turn history stores.
+fn summarized(finished: &FinishedPrompt) -> (FinishedPrompt, Option<TurnSummary>) {
+    let mut finished = finished.clone();
+    let summary = finished.summary.or_else(|| finished.turn.summary());
+    if let Some(summary) = summary {
+        finished.turn.set_summary(summary);
+    }
+    (finished, summary)
+}
+
+#[cfg(test)]
+mod tests;

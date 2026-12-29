@@ -13,13 +13,14 @@ use trogonai_harness_agent::context_contract::ContextTurnLease;
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, StreamEvent, StreamProvider};
 use trogonai_harness_types::history::InterruptedTerminalReason;
-use trogonai_harness_types::{Disposition, ModelId, ProviderId, UserTurn};
+use trogonai_harness_types::{Disposition, ModelId, ProviderId, TurnId, UserTurn};
 
 use crate::Runtime;
 use crate::conversation::PreparedTurn;
 
 use crate::host_provider::HostStreamProvider;
 use crate::images::SubmittedImages;
+use crate::rendering::feedback::{MAX_NOTICE_BYTES, MAX_STATUS_BYTES, block, line, now};
 
 pub(crate) struct SessionTurns {
     model: RefCell<ModelId>,
@@ -131,8 +132,11 @@ impl SessionTurns {
         let agent = self.agent.borrow_mut().take();
         if let Some(agent) = agent {
             agent.cancel.cancel();
-            wit_bindgen::rt::async_support::block_on(agent.future)?;
+            let settled = wit_bindgen::rt::async_support::block_on(agent.future);
+            runtime.rendering.borrow_mut().end_turn(true);
+            settled?;
         }
+        runtime.rendering.borrow_mut().end_turn(true);
         runtime.interaction.clear();
         self.cancel.set(false);
         if let Some(active) = self.active.borrow_mut().take() {
@@ -151,6 +155,39 @@ impl SessionTurns {
 
     /// Advances a bounded group of ready events before returning to input.
     pub(crate) async fn advance(&self, runtime: &Runtime) -> Result<(), String> {
+        let result = self.advance_turn(runtime).await;
+        self.sync_status(runtime);
+        result
+    }
+
+    fn sync_status(&self, runtime: &Runtime) {
+        let agent = self.agent.borrow();
+        let running = agent.is_some() || self.active.borrow().is_some();
+        let waiting = runtime.interaction.waiting();
+        let queued = self.pending.borrow().len();
+        let mut rendering = runtime.rendering.borrow_mut();
+        if let Some(agent) = agent.as_ref() {
+            agent.mailbox.drain(&mut rendering, agent.cancel.is_cancelled());
+        }
+        if !running {
+            rendering.end_turn(false);
+        }
+        rendering.tick(
+            now(runtime.clock.as_ref()),
+            trogonai_harness_host::Clock::elapsed(runtime.clock.as_ref()),
+            queued,
+            waiting,
+        );
+    }
+
+    fn begin_status(runtime: &Runtime) {
+        runtime.rendering.borrow_mut().begin_turn(
+            TurnId::new(runtime.next_context_turn.get()),
+            now(runtime.clock.as_ref()),
+        );
+    }
+
+    async fn advance_turn(&self, runtime: &Runtime) -> Result<(), String> {
         if self.agent.borrow().is_some() {
             self.cancel.set(false);
             return self.advance_agent(runtime);
@@ -183,6 +220,7 @@ impl SessionTurns {
                     .borrow()
                     .upgrade()
                     .ok_or_else(|| "terminal runtime owner is unavailable".to_owned())?;
+                Self::begin_status(runtime);
                 *self.agent.borrow_mut() = Some(crate::agent_turn::ActiveAgent::start(owner, prepared));
                 return self.advance_agent(runtime);
             }
@@ -200,6 +238,7 @@ impl SessionTurns {
                 .borrow_mut()
                 .transcript
                 .append_user_turn_owned(user.clone());
+            Self::begin_status(runtime);
             *self.active.borrow_mut() = Some(ActiveTurn {
                 stream,
                 user,
@@ -226,16 +265,14 @@ impl SessionTurns {
                     }
                     active.assistant.push_str(&chunk);
                     if !chunk.is_empty() {
-                        runtime
-                            .rendering
-                            .borrow_mut()
-                            .transcript
-                            .stream_assistant_chunk(chunk.as_bytes());
+                        let mut rendering = runtime.rendering.borrow_mut();
+                        rendering.note_generating();
+                        rendering.transcript.stream_assistant_chunk(chunk.as_bytes());
                     }
                 }
                 Some(Ok(StreamEvent::Reasoning(_) | StreamEvent::ToolArguments { .. })) => {}
                 Some(Ok(StreamEvent::ToolCallStarted { name, .. })) => {
-                    runtime.write_transcript_block(&format!("tool: {}", name.as_str()))?;
+                    runtime.write_transcript_block(&line(&format!("tool: {}", name.as_str()), MAX_STATUS_BYTES))?;
                 }
                 Some(Ok(StreamEvent::Finished(mut completion))) => {
                     if active.assistant.is_empty() {
@@ -305,12 +342,13 @@ impl SessionTurns {
                 Ok(())
             }
             Some(result) => {
+                runtime.rendering.borrow_mut().end_turn(agent.cancel.is_cancelled());
                 if agent.cancel.is_cancelled() {
                     self.pending.borrow_mut().clear();
                     runtime.write_transcript_block("cancelled")?;
                 }
                 runtime.interaction.clear();
-                result.or_else(|error| runtime.write_transcript_block(&format!("request failed: {error}")))
+                result.or_else(|error| runtime.write_transcript_block(&request_failed(&error)))
             }
         }
     }
@@ -325,5 +363,12 @@ impl SessionTurns {
 }
 
 pub(crate) fn failure_notice(error: &ProviderError) -> String {
-    format!("request failed: {error}")
+    request_failed(&error.to_string())
 }
+
+fn request_failed(error: &str) -> String {
+    block(&format!("request failed: {error}"), MAX_NOTICE_BYTES)
+}
+
+#[cfg(test)]
+mod tests;

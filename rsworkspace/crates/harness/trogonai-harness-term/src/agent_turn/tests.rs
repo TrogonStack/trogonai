@@ -106,3 +106,64 @@ fn an_mcp_call_that_ignores_cancellation_is_abandoned_at_the_cancel_deadline() {
     );
     assert!(dropped.load(Ordering::SeqCst), "the abandoned call is dropped");
 }
+
+pub(super) fn host_definition(
+    name: &str,
+    target: wit_tool::PermissionTarget,
+    activity: wit_tool::ActivityKind,
+) -> wit_tool::Definition {
+    wit_tool::Definition {
+        name: name.to_owned(),
+        description: String::new(),
+        input_schema_json: r#"{"type":"object"}"#.to_owned(),
+        risk: wit_tool::Risk::Irreversible,
+        approval_policy: wit_tool::ApprovalPolicy::Standard,
+        permission_target: target,
+        requires_approval: true,
+        available: true,
+        provider_executed: false,
+        runs_in_parallel: false,
+        execution_policy: None,
+        advertised: false,
+        guidance: None,
+        presentation: wit_tool::Presentation {
+            activity,
+            action_label: "Working".to_owned(),
+            completed_action_label: "Completed".to_owned(),
+            label_arg_kind: wit_tool::LabelArgKind::None,
+            label_arg_default: String::new(),
+        },
+        file_mutation: None,
+    }
+}
+
+#[test]
+fn only_workspace_command_tools_are_shown_as_commands() {
+    use trogonai_harness_types::ToolActivityKind;
+    let registry = registry(
+        &[
+            host_definition(
+                "workspace_execute",
+                wit_tool::PermissionTarget::CommandCwd,
+                wit_tool::ActivityKind::Command,
+            ),
+            host_definition(
+                "legacy",
+                wit_tool::PermissionTarget::ToolName,
+                wit_tool::ActivityKind::Command,
+            ),
+            host_definition(
+                "nested",
+                wit_tool::PermissionTarget::ToolName,
+                wit_tool::ActivityKind::Subagent,
+            ),
+        ],
+        &Rc::default(),
+    )
+    .expect("registry");
+    let kind = |name: &str| registry.activity_kind(&ToolName::new(name).expect("tool"));
+
+    assert_eq!(kind("workspace_execute"), ToolActivityKind::Command);
+    assert_eq!(kind("legacy"), ToolActivityKind::Read);
+    assert_eq!(kind("nested"), ToolActivityKind::Read);
+}
