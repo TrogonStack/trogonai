@@ -87,7 +87,7 @@ impl SessionStreamProfile {
             .with_subject_resolver(SessionSubjectResolver::new(self.clone())))
     }
 
-    fn validate(&self, actual: &jetstream::stream::Config) -> Result<(), SessionNativeError> {
+    pub(crate) fn validate(&self, actual: &jetstream::stream::Config) -> Result<(), SessionNativeError> {
         if actual.name != self.stream_name
             || actual.subjects.as_slice() != [self.scope.pattern()]
             || actual.storage != StorageType::File

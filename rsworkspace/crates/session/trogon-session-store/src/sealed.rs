@@ -18,12 +18,17 @@ use crate::{SessionFactCodec, SessionKey};
 mod envelope;
 mod key_management;
 mod leased;
+mod retained;
 
 #[cfg(test)]
 mod tests;
 
 pub use key_management::{KeyManagementSealing, KeyManagementSealingError, SessionSealingKeySource};
 pub use leased::{LeasedSessionFactCodec, LeasedSessionFactCodecError};
+pub use retained::{
+    DEFAULT_MAX_PREFIX_SCAN, OldestRetainedSessionGeneration, OldestRetainedSessionGenerationError,
+    OldestRetainedSessionGenerationReader,
+};
 
 mod constants;
 
