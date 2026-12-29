@@ -262,13 +262,9 @@ impl Drop for UnavailableOwnerTerminal {
             let child = &mut terminal.shepherd.child;
             if matches!(child.try_wait(), Ok(None)) {
                 let _ = child.kill();
-                let deadline = std::time::Instant::now() + HANG_GUARD;
-                while std::time::Instant::now() < deadline {
-                    match child.try_wait() {
-                        Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-                        Ok(Some(_)) | Err(_) => break,
-                    }
-                }
+                let _ = terminal
+                    .shepherd
+                    .wait_for_exit_while_draining(&terminal.master, HANG_GUARD);
             }
         }
     }
@@ -327,6 +323,7 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
     provider.retain_requests(&profile);
     let mut rescue = FixtureRescue::new(profile.home());
     let mut admitted = Vec::new();
+    let mut shepherd_pid = None;
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let pty = start_scenario(
             TEST,
@@ -338,6 +335,7 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
         );
         let terminal = UnavailableOwnerTerminal::new(pty, profile.home());
         let pty = terminal.terminal();
+        shepherd_pid = Some(rustix::process::Pid::from_child(&pty.shepherd.child));
         rescue.observe(pty);
         assert!(
             rescue.tui.is_some() && rescue.shepherd.is_some(),
@@ -391,11 +389,17 @@ fn unavailable_owner_fixture_reclaims_owned_processes_when_assertions_unwind() {
         .err()
         .and_then(|payload| payload.downcast_ref::<&str>())
         == Some(&"controlled unavailable-owner fixture unwind");
+    let shepherd_status =
+        shepherd_pid.map(|pid| rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::NOHANG));
     let gone: Vec<_> = admitted.iter().map(FixtureProcess::is_gone).collect();
     rescue.end();
     assert!(
         expected_panic,
         "the test must reach its controlled public fixture unwind"
+    );
+    assert!(
+        matches!(shepherd_status, Some(Err(rustix::io::Errno::CHILD))),
+        "unwinding must reap the fixture shepherd: {shepherd_status:?}"
     );
     assert!(
         admitted.iter().all(FixtureProcess::is_gone),
@@ -942,7 +946,8 @@ fn the_terminal_host_admits_sixteen_tty_shells_refuses_a_seventeenth_and_reuses_
             "session {ordinal} must be a new session: {result}"
         );
     }
-    let refused = capacity_result(&provider, MAX_SESSIONS + 1);
+    let refused_ordinal = MAX_SESSIONS + 1;
+    let refused = failed_shell_result(&provider, refused_ordinal, &format!("capacity-run-{refused_ordinal}"));
     assert_eq!(
         refused["failure"]["code"], "capacity_exceeded",
         "a seventeenth session must be refused while sixteen are running: {refused}"
@@ -1001,6 +1006,26 @@ fn allow_fixture_shells(profile: &terminal_acceptance::Profile) {
 fn shell_result(provider: &terminal_acceptance::Provider, request: usize, id: &str) -> serde_json::Value {
     serde_json::from_str(&pty_harness::tool_result(&provider.request(request), id))
         .expect("registered shell result JSON")
+}
+
+fn failed_shell_result(provider: &terminal_acceptance::Provider, request: usize, id: &str) -> serde_json::Value {
+    let result = pty_harness::tool_result(&provider.request(request), id);
+    let snapshot = result
+        .strip_prefix("Tool error: ")
+        .expect("Chat Completions must mark a failed shell call");
+    serde_json::from_str(snapshot).expect("failed shell result JSON")
+}
+
+fn assert_shell_interrupted(provider: &terminal_acceptance::Provider, request: usize, id: &str) {
+    let result = pty_harness::tool_result(&provider.request(request), id);
+    assert_eq!(
+        result,
+        format!(
+            "Tool error: {}",
+            trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT
+        )
+    );
+    assert!(!result.contains("TimeoutExpired"), "{result}");
 }
 
 struct RecordedShellProcess {
@@ -1352,7 +1377,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     let workspace = profile.home().join("workspace");
     pty.submit("Run the command that exits with status 37.");
     pty.until("TROGONAI_REGISTERED_NONZERO_COMPLETE");
-    let exited = shell_result(&provider, 1, "outcome-nonzero");
+    let exited = failed_shell_result(&provider, 1, "outcome-nonzero");
     if tty {
         assert_eq!(exited["backend"], "tty");
         assert_eq!(exited["persistence"], "session", "{exited}");
@@ -1376,7 +1401,7 @@ fn registered_exit_and_timeout_matrix(test: &str, tty: bool) {
     let timeout_pair = recorded_shell_pair(&workspace, "timeout");
     timeout_pair.assert_running();
     pty.until("TROGONAI_REGISTERED_TIMEOUT_COMPLETE");
-    let timed_out = shell_result(&provider, 3, "outcome-timeout");
+    let timed_out = failed_shell_result(&provider, 3, "outcome-timeout");
     assert_eq!(timed_out["backend"], exited["backend"]);
     assert_eq!(
         timed_out["state"],
@@ -1610,9 +1635,7 @@ fn registered_active_cancellation_with_startup(test: &str, tty: bool, command: &
     pty_harness::read_master_for(&pty.master, Duration::from_millis(250));
     pty.submit("Complete the next turn and report the prior cancellation accurately.");
     pty.until("TROGONAI_REGISTERED_CANCEL_RECOVERED");
-    let cancelled = pty_harness::tool_result(&provider.request(1), "outcome-cancel");
-    assert_eq!(cancelled, trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT);
-    assert!(!cancelled.contains("TimeoutExpired"), "{cancelled}");
+    assert_shell_interrupted(&provider, 1, "outcome-cancel");
     // The next turn may still be landing in the saved session.
     pty.wait_until("the native turn records cancellation", || {
         interrupted_turn_was_cancelled(&profile)
@@ -1765,9 +1788,7 @@ fn registered_published_wait_cancellation_matrix(test: &str, tty: bool) {
 
     pty.submit("Now explicitly stop that same owned job.");
     pty.until("TROGONAI_REGISTERED_WAIT_OWNER_STOPPED");
-    let cancelled = pty_harness::tool_result(&provider.request(3), "outcome-wait-cancel");
-    assert_eq!(cancelled, trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT);
-    assert!(!cancelled.contains("TimeoutExpired"), "{cancelled}");
+    assert_shell_interrupted(&provider, 3, "outcome-wait-cancel");
     let interrupted = interrupted_shell_call(&profile, "outcome-wait-cancel");
     let call = interrupted
         .tool_call
@@ -2058,10 +2079,7 @@ fn registered_tty_write_lease_matrix_with_arguments(
             .expect("the stopped reader retains its actual accepted prefix");
         assert!((1..=trogonai_harness_terminal::limits::MAX_WRITE_BYTES).contains(&accepted_prefix.len()));
         assert!(accepted_prefix.iter().all(|byte| *byte == b'x'));
-        assert_eq!(
-            pty_harness::tool_result(&provider.request(3), "lease-write"),
-            trogonai_harness_session::turn::INTERRUPTED_TOOL_OUTPUT
-        );
+        assert_shell_interrupted(&provider, 3, "lease-write");
     }
     pty.exit_within(EXIT_BUDGET);
     pair.assert_gone();
