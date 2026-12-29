@@ -596,7 +596,7 @@ fn a_launch_with_an_unusable_hook_ends_before_it_reads_or_calls_anything() {
 }
 
 #[test]
-fn a_turn_in_a_component_refuses_hooks_instead_of_dropping_them() {
+fn a_turn_in_a_component_refuses_a_missing_hook_before_opening_the_guest() {
     let home = tempfile::tempdir().expect("home");
     let ended = launch("http://127.0.0.1:1/v1", home.path())
         .env("TROGONAI_HOSTED_COMPONENT", "/nonexistent/guest.wasm")
@@ -606,7 +606,7 @@ fn a_turn_in_a_component_refuses_hooks_instead_of_dropping_them() {
         .expect("launch");
     let reason = String::from_utf8_lossy(&ended.stderr);
     assert!(!ended.status.success(), "{reason}");
-    assert!(reason.contains("cannot run lifecycle hooks"), "{reason}");
+    assert!(reason.contains(hosted::HOSTED_VARIABLE), "{reason}");
 }
 
 /// Runs one turn in the binary, and returns its answer and what it asked.
@@ -662,7 +662,11 @@ fn exchange(
     .expect("sent");
     loop {
         let frame = frames
-            .recv_timeout(FRAME_WAIT)
+            .recv_timeout(if method == "initialize" {
+                Duration::from_secs(180)
+            } else {
+                FRAME_WAIT
+            })
             .unwrap_or_else(|error| panic!("{error} after {seen:#?}"));
         seen.push(frame.clone());
         let Some(request) = frame["method"].as_str() else {
@@ -703,4 +707,72 @@ fn the_binary_runs_the_launchers_hook_and_ignores_the_ambient_one() {
         assert_eq!(provider.request_count(), 2, "{variable}");
         assert_eq!(std::fs::read_dir(home.path()).expect("home").count(), 0, "{variable}");
     }
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_check_tool,
+    ignore = "needs the hosted ACP and reference hook components"
+)]
+fn a_hosted_guest_cannot_silently_omit_a_selected_hook() {
+    let home = tempfile::tempdir().expect("home");
+    let guest = home.path().join("no-hooks.wasm");
+    std::fs::write(&guest, b"\0asm\x0d\0\x01\0").expect("empty component");
+    let ended = launch("http://127.0.0.1:1/v1", home.path())
+        .env("TROGONAI_HOSTED_COMPONENT", guest)
+        .env(hosted::HOSTED_VARIABLE, component("trogonai-reference-hook.wasm"))
+        .stdin(Stdio::null())
+        .output()
+        .expect("launch");
+    let reason = String::from_utf8_lossy(&ended.stderr);
+    assert!(!ended.status.success());
+    assert!(ended.stdout.is_empty());
+    assert!(reason.contains("does not import lifecycle hooks"), "{reason}");
+    assert!(!reason.contains(CREDENTIAL));
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_check_tool,
+    ignore = "needs the hosted ACP and reference hook components"
+)]
+fn a_hosted_guest_runs_the_selected_hook_before_approval_and_on_stop() {
+    let home = tempfile::tempdir().expect("home");
+    let provider = Provider::hosted(vec![tool("send"), Reply::Text("continue"), Reply::Text("Finished.")]);
+    let mut command = launch(provider.url(), home.path());
+    command
+        .env("TROGONAI_HOSTED_COMPONENT", component("trogonai-hosted-acp.wasm"))
+        .env(hosted::HOSTED_VARIABLE, component("trogonai-reference-hook.wasm"));
+    let (response, asked) = run_binary(command, "send");
+    assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+    assert_eq!(
+        response["result"]["_meta"]["libtrogonai"]["hosted"]["toolBatches"][0][0]["outcome"],
+        "not_dispatched"
+    );
+    assert_eq!(asked, ["_libtrogonai/before_model_call"; 3]);
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(requests[0]["messages"].to_string().contains("+first"));
+    assert!(!requests[1].to_string().contains("stages"));
+    assert_eq!(requests[2]["messages"].to_string().matches("first context").count(), 1);
+    assert!(!response.to_string().contains(CREDENTIAL));
+    assert_eq!(std::fs::read_dir(home.path()).expect("home").count(), 0);
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_check_tool,
+    ignore = "needs the hosted ACP and reference hook components"
+)]
+fn a_hosted_guest_keeps_a_failed_guard_closed() {
+    let home = tempfile::tempdir().expect("home");
+    let provider = Provider::hosted(vec![tool("fail"), Reply::Text("Finished.")]);
+    let mut command = launch(provider.url(), home.path());
+    command
+        .env("TROGONAI_HOSTED_COMPONENT", component("trogonai-hosted-acp.wasm"))
+        .env(hosted::HOSTED_VARIABLE, component("trogonai-reference-hook.wasm"));
+    let (response, asked) = run_binary(command, "fail");
+    assert_eq!(response["result"]["stopReason"], "end_turn", "{response}");
+    assert_eq!(asked, ["_libtrogonai/before_model_call"; 2]);
+    assert_eq!(provider.request_count(), 2);
 }

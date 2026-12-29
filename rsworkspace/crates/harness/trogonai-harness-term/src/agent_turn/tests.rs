@@ -2,7 +2,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use trogonai_harness_host::language_services::ScriptedLanguageServices;
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+
+use trogonai_harness_types::ToolActivityKind;
 
 use super::*;
 
@@ -139,7 +142,6 @@ pub(super) fn host_definition(
 
 #[test]
 fn only_workspace_command_tools_are_shown_as_commands() {
-    use trogonai_harness_types::ToolActivityKind;
     let registry = registry(
         &[
             host_definition(
@@ -166,4 +168,31 @@ fn only_workspace_command_tools_are_shown_as_commands() {
     assert_eq!(kind("workspace_execute"), ToolActivityKind::Command);
     assert_eq!(kind("legacy"), ToolActivityKind::Read);
     assert_eq!(kind("nested"), ToolActivityKind::Read);
+}
+
+#[test]
+fn post_edit_diagnostics_only_visit_the_committed_workspace_path_before_cancellation() {
+    let services = Arc::new(ScriptedLanguageServices::new());
+    let language = trogonai_harness_acp::server::OpenedLanguage {
+        services: services.clone(),
+        deadline: Duration::from_secs(1),
+    };
+    let session = trogonai_harness_types::SessionId::new("terminal").unwrap();
+    let cancel = CancelToken::new();
+    let check = |path: &str| {
+        mutation_diagnostics(&language, &session, "/work", path, &cancel)
+            .now_or_never()
+            .expect("scripted response")
+    };
+    assert!(check("/work/file.rs").is_none());
+    assert!(check("/outside/file.rs").is_none());
+    cancel.cancel();
+    assert!(check("/work/cancelled.rs").is_none());
+    assert_eq!(
+        services.requests(),
+        vec![(
+            vec![std::path::PathBuf::from("/work/file.rs")],
+            DiagnosticsView::Changes
+        )]
+    );
 }

@@ -90,6 +90,10 @@ Hard boundaries, which no setting moves:
   [`component-delivery`](/reference/harness/component-delivery)). Any other build carries them too once
   `mise run harness:components` has built them into `rsworkspace/target/components`; one built
   before that has no file tools, since there are no native ones.
+  The release also sets `TROGONAI_AGENT_EMBED_HOSTED_ACP` to the hosted
+  guest and embeds its fuel-metered native code. Select it at runtime with
+  `TROGONAI_HOSTED_COMPONENT=embedded` as described in
+  [Hosted ACP in a component](/reference/harness/hosted-wasm).
 - Components: `trogonai-core.wasm` / `trogonai-term.wasm` via the `harness:component-*` mise tasks. Guests must not import `wasi:filesystem`.
 - Signing: platform-native (Apple notarization / Linux distribution
   signature). It needs signing identities and a real machine, so it is not

@@ -6,8 +6,7 @@ use std::rc::Rc;
 #[cfg(feature = "durable-worker")]
 use std::sync::Arc;
 
-#[path = "embedding_journal.rs"]
-mod durable;
+use crate::embedding_journal as durable;
 #[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
 #[path = "embedding_skills.rs"]
 mod skills;
@@ -29,8 +28,6 @@ use super::bindings::exports::trogonstack::trogonai::agent as wit;
 use super::bindings::trogonstack::trogonai::artifacts;
 use super::{WasiHttpTransport, WasmSessionBackend, WitPromptHistoryHandler, WitSessionStore};
 
-#[cfg(feature = "durable-worker")]
-use super::durable_worker::Ownership;
 #[cfg(feature = "durable-worker")]
 type JournalBinding = Arc<super::durable_store::BoundStore>;
 #[cfg(feature = "durable-worker")]
@@ -143,6 +140,16 @@ impl SessionObserver for Journal {
         }
         self.wake();
     }
+}
+
+#[cfg(feature = "durable-worker")]
+pub(super) enum Ownership {
+    Unbound,
+    Attaching,
+    Attached(JournalBinding),
+    Activated(JournalBinding, trogonai_harness_types::OperationId),
+    Restored(JournalBinding),
+    Suspended,
 }
 
 pub struct Session {

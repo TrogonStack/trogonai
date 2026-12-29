@@ -251,8 +251,15 @@ impl Runtime {
 fn summarized(finished: &FinishedPrompt) -> (FinishedPrompt, Option<TurnSummary>) {
     let mut finished = finished.clone();
     let summary = finished.summary.or_else(|| finished.turn.summary());
-    if let Some(summary) = summary {
-        finished.turn.set_summary(summary);
+    if let Some(mut stored) = summary {
+        // The durable turn codec stores whole milliseconds. Journal appends require
+        // the decoded record to equal the original turn, including both durations.
+        let millis = |time: std::time::Duration| {
+            std::time::Duration::from_millis(u64::try_from(time.as_millis()).unwrap_or(u64::MAX))
+        };
+        stored.duration = millis(stored.duration);
+        stored.thinking = millis(stored.thinking);
+        finished.turn.set_summary(stored);
     }
     (finished, summary)
 }

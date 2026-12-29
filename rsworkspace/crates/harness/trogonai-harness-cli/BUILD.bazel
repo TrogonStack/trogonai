@@ -55,6 +55,8 @@ config_setting(
 
 _RELEASE_COMPONENTS = "//rsworkspace/crates/harness:release_tool_components"
 
+_HOSTED_ACP = "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-hosted-acp_component"
+
 _RELEASE_PRECOMPILED = "//rsworkspace/crates/harness:release_precompiled_tool_components"
 
 # The list of component names `src/constants.rs` includes.
@@ -69,6 +71,7 @@ cargo_build_script(
     ],
     build_script_env = select({
         ":release_build": {
+            "TROGONAI_AGENT_EMBED_HOSTED_ACP": "$(execpath {})".format(_HOSTED_ACP),
             "TROGONAI_AGENT_EMBED_PRECOMPILED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_PRECOMPILED),
             "TROGONAI_AGENT_EMBED_TOOL_COMPONENTS": "$(execpath {})".format(_RELEASE_COMPONENTS),
         },
@@ -80,7 +83,10 @@ cargo_build_script(
     },
     crate_root = "build.rs",
     data = [_RELEASE_COMPONENTS] + select({
-        ":release_build": [_RELEASE_PRECOMPILED],
+        ":release_build": [
+            _HOSTED_ACP,
+            _RELEASE_PRECOMPILED,
+        ],
         "//conditions:default": [],
     }),
     edition = "2024",
@@ -90,6 +96,7 @@ workspace_crate(
     build_script = ":trogonai-harness-cli_bs",
     compile_data = [_TOOL_COMPONENT_NAMES] + select({
         ":release_build": [
+            _HOSTED_ACP,
             _RELEASE_COMPONENTS,
             _RELEASE_PRECOMPILED,
         ],

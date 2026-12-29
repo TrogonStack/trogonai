@@ -19,6 +19,7 @@ bytes = { workspace = true, optional = true }
 futures-util = { workspace = true, features = ["std"], optional = true }
 trogonai-harness-acp = { workspace = true, optional = true }
 trogonai-harness-config = { workspace = true, optional = true }
+trogonai-harness-contracts = { workspace = true, optional = true }
 trogonai-harness-host = { workspace = true, optional = true }
 trogonai-harness-session = { workspace = true, optional = true }
 trogonai-harness-tooling = { workspace = true, optional = true }
@@ -39,6 +40,7 @@ hosted = [
     "dep:futures-util",
     "dep:trogonai-harness-acp",
     "dep:trogonai-harness-config",
+    "dep:trogonai-harness-contracts",
     "dep:trogonai-harness-host",
     "dep:trogonai-harness-session",
     "dep:trogonai-harness-tooling",

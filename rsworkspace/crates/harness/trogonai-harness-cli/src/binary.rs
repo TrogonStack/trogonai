@@ -47,7 +47,7 @@ pub(crate) fn run(interactive: Option<&InteractiveRunner>) -> ExitCode {
                 write_real_stderr("hosted-acp requires a dedicated launch without arguments or backend overrides.\n");
             return ExitCode::FAILURE;
         }
-        return trogonai_harness_cli::entry::hosted::run();
+        return trogonai_harness_cli::entry::supervisor::run();
     }
     hold_host_budget(&raw_args);
     if managed {

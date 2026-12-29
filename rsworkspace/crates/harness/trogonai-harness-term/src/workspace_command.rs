@@ -6,8 +6,13 @@
 
 use trogonai_harness_contracts::{PermissionTarget, Tool};
 use trogonai_harness_permissions::PermissionRequest;
+use trogonai_harness_tooling::Stream;
 use trogonai_harness_types::ToolCall;
+use wit_bindgen::rt::async_support::StreamResult;
 
+use crate::HostToolError;
+use crate::bindings::trogonstack::trogonai::host_tools::ToolResult;
+use crate::bindings::trogonstack::trogonai::terminal_host::{self, CommandEvent};
 use crate::bindings::trogonstack::trogonai::workspace::{self, WorkspaceError};
 
 /// What the host says a command would make git run.
@@ -68,6 +73,90 @@ pub(crate) async fn host_git_programs(command: &str) -> Option<HostGitPrograms> 
             incomplete: true,
         }),
     }
+}
+
+// A credential, UTF-8 scalar or control sequence can straddle host chunks.
+// Redact complete lines per stream before writing any bytes to the transcript.
+#[derive(Default)]
+struct Lines([Vec<u8>; 2]);
+
+impl Lines {
+    fn take(&mut self, stream: Stream, bytes: &[u8]) -> Option<String> {
+        let pending = &mut self.0[stream.index()];
+        pending.extend_from_slice(bytes);
+        let end = pending.iter().rposition(|byte| *byte == b'\n')? + 1;
+        let text = crate::rendering::feedback::redacted(&String::from_utf8_lossy(&pending[..end]));
+        pending.drain(..end);
+        Some(text)
+    }
+
+    fn finish(&mut self, stream: Stream) -> Option<String> {
+        if self.0[stream.index()].is_empty() {
+            return None;
+        }
+        self.take(stream, b"\n")
+    }
+
+    fn complete(
+        mut self,
+        result: Result<ToolResult, HostToolError>,
+        mut render: impl FnMut(Stream, &str) -> Result<(), HostToolError>,
+    ) -> Result<ToolResult, HostToolError> {
+        let mut flushed = Ok(());
+        for stream in [Stream::Stdout, Stream::Stderr] {
+            if let Some(text) = self.finish(stream) {
+                flushed = flushed.and(render(stream, &text));
+            }
+        }
+        // A display failure must not hide the command's original error.
+        let value = result?;
+        flushed?;
+        Ok(value)
+    }
+}
+
+pub(crate) async fn run(
+    runtime: &crate::Runtime,
+    lifecycle: &trogonai_harness_types::ToolLifecycleId,
+    request: crate::WitToolCall,
+) -> Result<ToolResult, HostToolError> {
+    let mut events = terminal_host::run_command(request).await?;
+    let mut lines = Lines::default();
+    let render = |stream, text: &str| {
+        runtime
+            .rendering
+            .borrow_mut()
+            .stream_command_output(lifecycle, stream, text.as_bytes())
+            .map_err(|_| HostToolError::Failed)
+    };
+    let result = 'read: loop {
+        let (status, batch) = events.read(Vec::with_capacity(1)).await;
+        for item in batch {
+            let event = match item {
+                Ok(event) => event,
+                Err(error) => break 'read Err(error),
+            };
+            let (stream, bytes) = match event {
+                CommandEvent::Stdout(bytes) => (Stream::Stdout, bytes),
+                CommandEvent::Stderr(bytes) => (Stream::Stderr, bytes),
+                CommandEvent::Truncated => {
+                    lines = Lines::default();
+                    render(Stream::Stderr, "[command output truncated for display]\n")?;
+                    continue;
+                }
+                CommandEvent::Finished(result) => break 'read Ok(result),
+            };
+            if let Some(text) = lines.take(stream, &bytes) {
+                render(stream, &text)?;
+            }
+        }
+        match status {
+            StreamResult::Complete(_) => {}
+            StreamResult::Dropped => break Err(HostToolError::Failed),
+            StreamResult::Cancelled => break Err(HostToolError::Cancelled),
+        }
+    };
+    lines.complete(result, render)
 }
 
 #[cfg(test)]

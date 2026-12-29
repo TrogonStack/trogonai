@@ -2,6 +2,8 @@
 
 The [hosted ACP benchmark](hosted-acp/README.md) measures fresh process startup and the effect of running two independent reads concurrently.
 
+The [hosted ACP comparison](hosted-comparison/README.md) checks fresh processes against Pi on the same workload and validates a Linux worker in isolation.
+
 The [invoice reconciliation pilot](invoice-pilot/README.md) exercises tool scope, loaded skills and task contracts through the native CLI, with recorded Qwen trials.
 
 The [Rust calendar repair pilot](calendar-repair/README.md) compares two kinds of checker feedback and recompiles the saved repairs against a full Gregorian cycle.
