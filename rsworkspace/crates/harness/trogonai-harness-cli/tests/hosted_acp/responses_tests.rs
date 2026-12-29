@@ -136,6 +136,7 @@ fn json_responses_send_one_tool_and_replay_its_result_without_storage() {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0]["usage"]["input_tokens"], 24);
     assert!(calls[0]["usage"]["cache_read_tokens"].is_null());
+    assert!(calls[0]["usage"]["reasoning_tokens"].is_null());
     assert_eq!(calls[1]["usage"]["input_tokens"], 53);
     assert_eq!(calls[1]["usage"]["cache_read_tokens"], 17);
     assert_eq!(calls[1]["usage"]["output_tokens"], 8);
