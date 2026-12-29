@@ -7,7 +7,7 @@ use trogonai_proto::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, Subje
 
 use crate::discovery_metadata::DiscoveryMetadata;
 use crate::discovery_metadata_input::DiscoveryMetadataInput;
-use crate::endpoint_subject::{EndpointSubject, EndpointSubjectError};
+use crate::endpoint_subject::{EndpointPrefix, EndpointSubject, EndpointSubjectError};
 use crate::method_name::MethodName;
 use crate::protobuf_package::ProtobufPackage;
 use crate::service_name::ServiceName;
@@ -317,13 +317,11 @@ impl ServiceBinding {
                 )
             })
         {
-            subjects.push(match self.subject_prefix() {
-                Some(prefix) => EndpointSubject::new(prefix, self.name(), name)?,
-                None => {
-                    let package = self.package.as_ref().ok_or(BindingError::MissingPrefix)?;
-                    EndpointSubject::literal(format!("{package}.{}.{name}", self.name()))?
-                }
-            });
+            let prefix = match self.subject_prefix() {
+                Some(prefix) => EndpointPrefix::Configured(prefix.clone()),
+                None => EndpointPrefix::Package(self.package.clone().ok_or(BindingError::MissingPrefix)?),
+            };
+            subjects.push(EndpointSubject::prefix_service_method(prefix, self.name(), name)?);
         }
         if layouts
             .iter()

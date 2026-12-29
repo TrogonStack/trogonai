@@ -1,3 +1,4 @@
+use trogon_nats::subject_conformance::SubjectViolationError;
 use trogonai_proto::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, SubjectLayout};
 
 use super::{BindingError, SelectionError, ServiceBinding};
@@ -192,6 +193,38 @@ fn package_names_are_dotted_protobuf_identifiers() {
         "echo.a b",
     ] {
         assert!(ProtobufPackage::new(invalid).is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
+fn package_prefix_overflow_preserves_derivation_context() {
+    let bytes = trogon_nats::MAX_SUBJECT_BYTES + 1;
+    let count = trogon_nats::MAX_SUBJECT_TOKENS + 1;
+    for (package, violation) in [
+        (
+            "a".repeat(bytes - ".EchoService.Say".len()),
+            SubjectViolationError::TooLong { bytes },
+        ),
+        (
+            vec!["a"; count - 2].join("."),
+            SubjectViolationError::TooManyTokens { count },
+        ),
+    ] {
+        let options = ServiceOptions {
+            subject_layouts: vec![SubjectLayout::PrefixServiceMethod.into()],
+            ..Default::default()
+        };
+        let error = from_options(options, Some(package_name(&package)))
+            .unwrap()
+            .with_method_options(method("Say"), MethodOptions::default())
+            .expect_err("the derived route exceeds the subject budget");
+        let BindingError::Derivation(error) = error else {
+            panic!("expected a derivation error, got {error:?}");
+        };
+        assert_eq!(error.subject_prefix.to_string(), package);
+        assert_eq!(error.service_name.as_str(), "EchoService");
+        assert_eq!(error.method_name.as_str(), "Say");
+        assert_eq!(error.source, violation);
     }
 }
 

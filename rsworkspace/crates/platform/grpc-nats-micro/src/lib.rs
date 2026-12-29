@@ -44,7 +44,7 @@ pub use content_type::ContentType;
 pub use content_type_input::ContentTypeInput;
 pub use discovery_metadata::{DiscoveryMetadata, DiscoveryMetadataError};
 pub use discovery_metadata_input::DiscoveryMetadataInput;
-pub use endpoint_subject::{EndpointSubject, EndpointSubjectError};
+pub use endpoint_subject::{EndpointPrefix, EndpointSubject, EndpointSubjectError};
 pub use method_name::{MethodName, MethodNameError};
 pub use method_name_input::MethodNameInput;
 pub use protobuf_package::{ProtobufPackage, ProtobufPackageError};
