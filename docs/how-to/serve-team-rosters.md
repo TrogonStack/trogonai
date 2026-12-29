@@ -2493,7 +2493,49 @@ standard output within 90 seconds. A failed invocation fails the test.
 | `session-quinn` | Read the correlated reply and propose a test. |
 | `session-sage` | Review a separate question about retry idempotency. |
 
-With Docker available, run from the repository root.
+### Run a two-agent review with Apple Foundation Models
+
+Use a Mac with macOS 26 or later, the macOS 27 SDK or later, Docker
+and a working Apple Intelligence on-device model. From the repository
+root, compile the [local adapter](../../rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift)
+and run both managed handoffs. The subshell removes the executable on exit.
+
+```sh
+(
+  set -eu
+  scratch=$(mktemp -d)
+  trap 'rm -f "$scratch/team-local-model" && rmdir "$scratch"' EXIT
+  TROGONAI_TEAM_TEST_AGENT="$(cd "$scratch" && pwd)/team-local-model"
+  xcrun swiftc -warnings-as-errors \
+    rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift \
+    -o "$TROGONAI_TEAM_TEST_AGENT"
+  DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
+  export DOCKER_HOST TROGONAI_TEAM_TEST_AGENT
+  mise exec -- bazel test --config=ci --strategy=TestRunner=local \
+    --test_env=DOCKER_HOST --test_env=TROGONAI_TEAM_TEST_AGENT \
+    --test_env=RUST_MIN_STACK=67108864 --test_arg=--test-threads=1 \
+    --test_arg=ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls \
+    --test_arg=ready_pair_joined_rpc_two_preissued_guests_managed_over_tls \
+    --test_arg=--nocapture --nocache_test_results --test_output=all --test_timeout=1200 \
+    //rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test
+)
+```
+
+Expect two passes, zero ignored tests and a completion byte count for
+`author`, `session-remy` and `session-quinn` in each test. An unavailable
+model fails the run. Both tests check that Remy receives Quinn's exact
+request and Quinn receives Remy's exact reply. The autonomous case
+omits operator input. The signed case submits a security choice through
+the Team host and checks that it reaches Remy before the untrusted
+message. The issuer and TLS provider endpoints are local test participants.
+This checks message delivery and operator control. It does not evaluate
+answer quality or exercise a deployed identity provider.
+
+### Check worker recovery and Session ownership
+
+For the following checks, export `TROGONAI_TEAM_TEST_AGENT` separately
+to use local inference. Leave it unset for fixture responses. With Docker
+available, run from the repository root.
 
 ```sh
 export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
