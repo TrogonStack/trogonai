@@ -23,7 +23,10 @@ _VARIANT_COMPILE = [
 workspace_crate(
     library_tags = _LIBRARY_COMPILE,
     unit_test_tags = _VARIANT_COMPILE,
-    compile_data = ["src/session_gen/*.json"],
+    compile_data = [
+        "src/session-lease-descriptor.json",
+        "src/session_gen/*.json",
+    ],
     integration_tests = {
         "peer_semantic_fingerprint_contract": {},
         "recipient_receipt_sender": {},

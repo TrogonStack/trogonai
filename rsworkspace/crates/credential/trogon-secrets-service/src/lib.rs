@@ -203,6 +203,8 @@ mod service_config_error;
 mod service_config_wire;
 pub mod session_generation_custody;
 pub mod session_lease_access;
+pub mod session_lease_server;
+mod session_lease_wire;
 mod setting_source;
 mod setting_value;
 pub mod stage_custody;

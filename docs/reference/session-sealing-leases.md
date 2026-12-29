@@ -34,6 +34,35 @@ starts on the holder's monotonic clock when it sends the request.
 `stream_cutover_sequence` must be zero because the stream requires sealing
 from its first fact. A missing or refused lease never permits plaintext.
 
+## Broker permissions and startup
+
+Use separate TLS identities for the issuer and each workload. Give a workload
+publish access to its exact request subjects and subscribe access only to
+`_INBOX.<tenant>.service.<principal_id>.session-lease.>` on this connection.
+Pass `SessionLeaseClientConfig::inbox_prefix` to
+`trogon_nats::connect_once_with_inbox_prefix`. The NATS client appends a
+random suffix. The issuer ignores requests with a missing or foreign inbox
+before reading keys or spending a unit.
+
+`SessionLeaseServer::bind` joins the `session-event-leases` queue on
+`<tenant>.sealing.v1.lease.service.*.SESSION_EVENTS.*`. Only the issuer
+needs registry access. It publishes replies to authorized workload inboxes.
+Each replica needs the same boot identity and an independently reconciled
+view of the tenant's keys and permissions.
+
+After backend reconciliation and initial invalidation catch-up, install each
+operation separately in `SessionLeaseGrants`. A writer that replays history
+needs both grants. A replay reader uses `SessionLeasePermission::OpenOnly`
+and receives only the open subject. Retain the installation handle to
+withdraw that operation. Losing the issuer watch requires withdrawing all
+grants until reconciliation succeeds again.
+
+The holder's `SessionInvalidationWatermark` must return `None` while its
+watch is unavailable. The client checks before sending and after opening
+each reply. It waits two seconds by default and accepts a timeout up to
+five seconds. Neither endpoint retries a missing reply. A new seal can
+spend another unit even when the first reply never reached the writer.
+
 ## Generation accounting
 
 Provisioning initializes the series in the protected `SEALING_DATA_KEYS`

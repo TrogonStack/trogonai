@@ -124,7 +124,7 @@ impl AccountingStore {
         encode: impl Fn(&GenerationEntry) -> Bytes,
         decode: impl Fn(&[u8]) -> Result<GenerationEntry, StoreError>,
     ) -> Result<(), StoreError> {
-        retry_on_conflict(async || {
+        retry_on_conflict(|| async {
             if self.read_decoded(key, &decode).await?.is_some() {
                 return Err(StoreError::AlreadyInitialized);
             }
@@ -163,7 +163,7 @@ impl AccountingStore {
         if units == SealingUnits::ZERO || units > SealingUnits::SEAL_CAP {
             return Err(StoreError::Units);
         }
-        retry_on_conflict(async || {
+        retry_on_conflict(|| async {
             let (revision, mut current) = self.read_decoded(key, &decode).await?.ok_or(StoreError::Missing)?;
             if current.key_ref().series_id() != series {
                 return Err(StoreError::Corrupt);
@@ -261,9 +261,12 @@ async fn verify(custody: &impl GenerationCustody, key_ref: &DataKeyRef, wraps: &
         .map_err(|error| StoreError::Custody(Box::new(error)))
 }
 
-pub(crate) async fn retry_on_conflict<T>(
-    mut attempt: impl AsyncFnMut() -> Result<T, StoreError>,
-) -> Result<T, StoreError> {
+// Each retry creates an independent future. It must not borrow the callback
+// across attempts, since the lease server moves queued requests between workers.
+pub(crate) async fn retry_on_conflict<T, F>(mut attempt: impl FnMut() -> F) -> Result<T, StoreError>
+where
+    F: Future<Output = Result<T, StoreError>>,
+{
     for _ in 0..MAX_CAS_ATTEMPTS {
         match attempt().await {
             Err(StoreError::Write(NativeKvCasError::Conflict)) => continue,

@@ -1,6 +1,6 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
-//! Client side of the secrets service's release call.
+//! Client side of the secrets service's release and Session sealing-lease calls.
 //!
 //! [`ReleaseClient`] asks the secrets service for one credential release at a
 //! time on `SecretExchangeService.ResolveForRelease` (ADR 0016), inside
@@ -121,6 +121,7 @@ mod scripted_invalidations;
 mod scripted_notice;
 mod service_xkey;
 mod service_xkey_error;
+mod session_lease;
 #[cfg(test)]
 mod stepped_clock;
 mod telemetry;
@@ -178,6 +179,12 @@ pub(crate) use scripted_invalidations::ScriptedInvalidations;
 pub(crate) use scripted_notice::ScriptedNotice;
 pub use service_xkey::ServiceXkey;
 pub use service_xkey_error::ServiceXkeyError;
+pub use session_lease::{
+    DEFAULT_SESSION_LEASE_TIMEOUT, MAX_SESSION_LEASE_TIMEOUT, SESSION_EVENTS_STORE, SESSION_LEASE_INBOX_SUFFIX,
+    SessionInvalidationWatermark, SessionLeaseClient, SessionLeaseClientConfig, SessionLeaseError,
+    SessionLeaseOperation, SessionLeaseOperationError, SessionLeasePermission, SessionLeaseRefusalReason,
+    SessionLeaseTimeout, SessionLeaseTimeoutError, session_lease_inbox_prefix, session_lease_subject,
+};
 #[cfg(test)]
 pub(crate) use stepped_clock::SteppedClock;
 pub use tenant_account::TenantAccount;
