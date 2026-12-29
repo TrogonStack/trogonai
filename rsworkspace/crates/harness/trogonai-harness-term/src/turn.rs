@@ -206,10 +206,12 @@ impl SessionTurns {
             };
             let child_available = runtime.child_host_available().await?;
             let prepared = runtime.prepare_turn(&self.model(), prompt).await?;
-            // Any tool at all, the host's own, a child host, or the host's MCP
-            // tools, makes this a turn the agent drives; with none it is a
-            // plain exchange with the model.
-            if !runtime.host_definitions.is_empty() || child_available || runtime.mcp.is_some() {
+            if !runtime.host_definitions.is_empty()
+                || child_available
+                || runtime.mcp.is_some()
+                || runtime.language.is_some()
+                || runtime.journal_granted
+            {
                 runtime
                     .rendering
                     .borrow_mut()

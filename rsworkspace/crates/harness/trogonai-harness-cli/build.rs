@@ -69,9 +69,9 @@ use std::io::{self, Write};
 mod constants;
 
 use constants::{
-    CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_PRECOMPILED_TOOLS_VARIABLE,
-    EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS, missing_tool_components,
-    missing_tool_components_message,
+    CHECK_TOOL_COMPONENT, EMBED_APPROVER_VARIABLE, EMBED_CHECKER_VARIABLE, EMBED_HOSTED_ACP_VARIABLE,
+    EMBED_PRECOMPILED_TOOLS_VARIABLE, EMBED_TOOLS_VARIABLE, EMBED_VARIABLE, OTLP_EXPORTER_VARIABLE, TOOL_COMPONENTS,
+    missing_tool_components, missing_tool_components_message,
 };
 
 #[cfg_attr(
@@ -182,6 +182,7 @@ fn main() -> io::Result<()> {
         (EMBED_APPROVER_VARIABLE, "contract_approver"),
         (EMBED_CHECKER_VARIABLE, "contract_checker"),
         (EMBED_VARIABLE, "herdr_hook"),
+        (EMBED_HOSTED_ACP_VARIABLE, "hosted_acp"),
         (OTLP_EXPORTER_VARIABLE, "otlp_exporter"),
     ] {
         let path = std::env::var_os(variable).filter(|path| !path.is_empty());

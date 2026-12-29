@@ -1,14 +1,17 @@
-#![cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    allow(
-        function_local_use,
-        reason = "These imports are scoped to interruption branches in the protocol fixture."
-    )
-)]
-
 use std::io::Write;
 
 use super::*;
+use Interruption::*;
+
+enum Interruption {
+    Cancel,
+    RpcError,
+    NoResult,
+    DuplicateStatus,
+    WrongId,
+    Oversize,
+    Disconnect,
+}
 
 fn reconciled(steps: usize) -> Value {
     let mut init = initialize(&["send", "reply"], steps);
@@ -122,16 +125,6 @@ fn invalid_or_unknown_dispatched_result_stops_all_remaining_work() {
 
 #[test]
 fn missing_receipt_after_dispatch_is_unknown_even_on_cancel() {
-    enum Interruption {
-        Cancel,
-        RpcError,
-        NoResult,
-        DuplicateStatus,
-        WrongId,
-        Oversize,
-        Disconnect,
-    }
-    use Interruption::*;
     for interruption in [
         Cancel,
         RpcError,
@@ -163,7 +156,6 @@ fn missing_receipt_after_dispatch_is_unknown_even_on_cancel() {
                         RpcError => client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32603,"message":"unavailable"}})),
                         NoResult => client.send(&json!({"jsonrpc":"2.0","id":frame["id"]})),
                         DuplicateStatus => {
-                            use std::io::Write;
                             let input=client.input.as_mut().expect("open input");
                             writeln!(input, r#"{{"jsonrpc":"2.0","id":{},"result":{{"toolCallId":"sent","content":"ok","isError":true,"isError":false}}}}"#,frame["id"]).expect("ambiguous receipt");
                             input.flush().expect("flush");

@@ -106,7 +106,7 @@ pub use host_provider_service::{
 };
 pub use native_bootstrap::{
     FILE_TOOL_COMPONENTS, FILE_TOOL_COMPONENTS_ENV, NativeBootstrapOptions, SessionStoreSelection, StoreSelection,
-    native_host_state, native_host_state_with_compiled_tools, settings_language_opener,
+    native_host_state, native_host_state_with_compiled_tools, native_terminal_with_journal, settings_language_opener,
 };
 pub use native_storage::{
     ConfigWriter, LockedRevisionedSecretStore, NativeConfigBackend, NativeConfigWriteError, NativeHistoryBackend,
@@ -157,6 +157,7 @@ pub mod mcp_client_component;
 /// Generated bindings for the `terminal` world.
 #[allow(missing_docs)]
 pub mod terminal;
+mod terminal_output;
 
 /// Generated bindings for the `embed` world.
 #[allow(missing_docs)]

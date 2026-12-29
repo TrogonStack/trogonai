@@ -1221,6 +1221,28 @@ impl url_opener::HostWithStore<HostState> for HostData {
 }
 
 impl terminal_host::HostWithStore<HostState> for HostData {
+    fn journal_granted(accessor: &Accessor<HostState, Self>) -> Ready<bool> {
+        ready(with_state(accessor, |state| state.journal_authority.is_some()))
+    }
+
+    async fn run_command(
+        accessor: &Accessor<HostState, Self>,
+        request: host_tools::ToolCall,
+    ) -> Result<
+        wasmtime::component::StreamReader<Result<terminal_host::CommandEvent, host_tools::ToolError>>,
+        host_tools::ToolError,
+    > {
+        if request.name != crate::native_host_tools::WORKSPACE_EXECUTE {
+            return Err(host_tools::ToolError::Denied);
+        }
+        accessor.with(|mut access| {
+            let limit = request.max_result_bytes;
+            let call = access.get().call_host_tool(request);
+            let output = crate::terminal_output::CommandOutput::new(limit, call);
+            wasmtime::component::StreamReader::new(&mut access, output).map_err(|_| host_tools::ToolError::Failed)
+        })
+    }
+
     fn size(accessor: &Accessor<HostState, Self>) -> Ready<Result<types::TerminalSize, terminal_host::TerminalError>> {
         ready(with_state(accessor, |state| state.policy.terminal_size()))
     }

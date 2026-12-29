@@ -18,6 +18,8 @@ use support::{host_provider_service, required_component};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
 };
+use trogonai_harness_host::Environment as _;
+use trogonai_harness_host_native::ProcessEnvironment;
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_harness_types::chat::Message as ProviderMessage;
 use trogonai_harness_types::{
@@ -589,9 +591,6 @@ async fn startup_error(options: NativeBootstrapOptions) -> String {
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
 #[tokio::test]
 async fn native_startup_serves_search_roles_beside_the_file_tools() -> anyhow::Result<()> {
-    use trogonai_harness_host::Environment as _;
-    use trogonai_harness_host_native::ProcessEnvironment;
-
     // Native startup admits the process working directory. Isolate it from other tests.
     let child = "TROGONAI_SEARCH_BOOTSTRAP_CHILD";
     if !ProcessEnvironment.contains(child) {

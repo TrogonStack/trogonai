@@ -11,16 +11,7 @@ use trogonai_harness_types::OperationId;
 use super::bindings::exports::trogonstack::trogonai::durable_worker_v1 as wit;
 use super::bindings::trogonstack::trogonai::durable_journal_v1 as journal;
 use super::durable_store::BoundStore;
-use super::embedding::{Journal, Session};
-
-pub(super) enum Ownership {
-    Unbound,
-    Attaching,
-    Attached(Arc<BoundStore>),
-    Activated(Arc<BoundStore>, OperationId),
-    Restored(Arc<BoundStore>),
-    Suspended,
-}
+use super::embedding::{Journal, Ownership, Session};
 
 /// A current host-bound lifecycle handle, with no retained authority after suspension.
 pub struct Worker {

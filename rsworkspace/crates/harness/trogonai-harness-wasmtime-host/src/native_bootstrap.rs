@@ -8,6 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use futures_util::StreamExt;
 use trogonai_harness_config::{OpenMode as ConfigOpenMode, PrimaryLoad, SettingsLayer, SettingsReader, StoreHost};
+use trogonai_harness_host::journal::JournalId;
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::{
     CancelToken, Capabilities, Clipboard, Command, Environment, ExitStatus, Host, LauncherUrlOpener, NoSecretStore,
     NoUrlOpener, Pipeline, PipelineEvent, PipelineSpawn, PipelineStream, PrivateStore, ProcessError, ProcessSpawn,
@@ -24,7 +26,7 @@ use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::{
     DurableSessionPreferences, NativeEmbedSessionStore, PromptHistoryStore, SessionStore, WorkspaceRoot,
 };
-use trogonai_harness_types::{ModelId, ProviderId};
+use trogonai_harness_types::{ContentHash, ModelId, ProviderId};
 
 use crate::core::trogonstack::trogonai::{url_opener, workspace};
 use crate::desktop_service::DesktopAdmission;
@@ -162,12 +164,23 @@ pub async fn native_host_state_with_compiled_tools(
     if !options.tool_components.is_empty() {
         bail!("compiled tool code cannot be combined with tool component paths");
     }
-    native_host_state_with_tool_code(options, ToolCodeSource::Compiled(compiled)).await
+    native_host_state_with_tool_code(options, ToolCodeSource::Compiled(compiled), None).await
 }
 
 /// Builds production native host state from `HOME` and the process working directory.
 pub async fn native_host_state(options: NativeBootstrapOptions) -> anyhow::Result<HostState> {
-    native_host_state_with_tool_code(options, ToolCodeSource::Paths).await
+    native_host_state_with_tool_code(options, ToolCodeSource::Paths, None).await
+}
+
+/// Grants one native terminal session a private journal in the selected profile.
+pub async fn native_terminal_with_journal(
+    options: NativeBootstrapOptions,
+    root: trogonai_harness_types::SessionId,
+) -> anyhow::Result<HostState> {
+    if !options.terminal || options.session_store != StoreSelection::Native {
+        bail!("--terminal-journal requires a native terminal and the native session store");
+    }
+    native_host_state_with_tool_code(options, ToolCodeSource::Paths, Some(root)).await
 }
 
 enum ToolCodeSource {
@@ -182,6 +195,7 @@ enum ToolCodeSource {
 async fn native_host_state_with_tool_code(
     options: NativeBootstrapOptions,
     tool_code: ToolCodeSource,
+    journal_root: Option<trogonai_harness_types::SessionId>,
 ) -> anyhow::Result<HostState> {
     if options.usage_reports && !matches!(options.oauth_store, StoreSelection::Native) {
         bail!("usage reports require native host credential resolution");
@@ -451,6 +465,23 @@ async fn native_host_state_with_tool_code(
         capabilities.check_tool_roles()?;
     }
     let mut state = HostState::native(stores, capabilities).with_available_capabilities(store_capabilities);
+    if let Some(root) = journal_root {
+        state.admit_session_root(root.clone())?;
+        let directory = home_store
+            .child(&home_store.profile_directory())
+            .await?
+            .child(&LeafName::from_static("terminal-journals"))
+            .await?;
+        let backend = Arc::new(crate::native_journal::NativeJournalStore::new(
+            directory, clock, timer, cancel,
+        ));
+        let mut key = cwd.as_os_str().as_encoded_bytes().to_vec();
+        key.push(0);
+        key.extend_from_slice(root.as_str().as_bytes());
+        let id = JournalId::new(ContentHash::of(&key).to_string())?;
+        let grant = crate::guest_journal::JournalAuthority::new(state.store_scope.clone(), root, backend, id).await?;
+        state.grant_journal_authority(grant);
+    }
     if let Some(directory) = definitions {
         if !directory.is_dir() {
             bail!(
@@ -653,12 +684,18 @@ async fn run_bounded(spawn: &dyn PipelineSpawn, pipeline: Pipeline) -> Result<wo
     let mut events = spawn.start(pipeline).await?;
     let mut stdout = BoundedCapture::default();
     let mut stderr = BoundedCapture::default();
+    let mut live = crate::terminal_output::capture();
     while let Some(event) = events.next().await {
         match event? {
-            PipelineEvent::Wrote { stream, bytes, .. } => match stream {
-                PipelineStream::Stdout => stdout.take(&bytes),
-                PipelineStream::Stderr => stderr.take(&bytes),
-            },
+            PipelineEvent::Wrote { stream, bytes, .. } => {
+                if let Some(output) = &mut live {
+                    output.write(&stream, &bytes).await?;
+                }
+                match stream {
+                    PipelineStream::Stdout => stdout.take(&bytes),
+                    PipelineStream::Stderr => stderr.take(&bytes),
+                }
+            }
             PipelineEvent::Ended { status, .. } => {
                 return Ok(workspace::CommandResult {
                     exit_code: match status {

@@ -370,6 +370,9 @@ async fn run_component(startup: Startup) -> Result<(), TerminalRunError> {
         &runtime,
         trogonai_harness_types::history::InterruptedTerminalReason::Cancelled,
     );
+    if let Some(language) = &runtime.language {
+        language.services.shutdown().await;
+    }
     result.map_err(|_| TerminalRunError::Failed)?;
     settled.map_err(|_| TerminalRunError::Failed)?;
     if runtime.shutdown_failed.get() {
@@ -1328,6 +1331,8 @@ struct Runtime {
     /// The host's MCP broker, when the host declared one: the tools the model
     /// may search, select and call. One per terminal, because it holds the
     /// host's catalogue watch for as long as it lives.
+    language: Option<trogonai_harness_acp::server::OpenedLanguage>,
+    journal_granted: bool,
     mcp: Option<Arc<trogonai_harness_guest_backend::terminal_backend::WitMcpBroker>>,
     /// The host's code-mode sandbox, held only beside a broker: a program here
     /// has nothing to call but the host's MCP tools.
@@ -1386,6 +1391,8 @@ impl Runtime {
             context,
             next_context_turn: Cell::new(0),
             shutdown_failed: Cell::new(false),
+            language: trogonai_harness_guest_backend::terminal_backend::open_language(&workspace_root),
+            journal_granted: bindings::trogonstack::trogonai::terminal_host::journal_granted().await,
             workspace_root,
             host_tools,
             initial_model: initial_model.clone(),
@@ -2288,7 +2295,7 @@ impl AppRuntimeComposition for Runtime {
             .ok_or_else(|| ToolRunError::Failed("host tool call has no lifecycle identity".to_owned()))?
             .turn
             .get();
-        let result = match bindings::trogonstack::trogonai::host_tools::call(WitToolCall {
+        let host_request = WitToolCall {
             session_id,
             turn_id,
             id: request.call.id.as_str().to_owned(),
@@ -2301,9 +2308,17 @@ impl AppRuntimeComposition for Runtime {
             cancelled: false,
             replay_policy: wit_tool::HostReplayPolicy::Never,
             metadata: Vec::new(),
-        })
-        .await
-        {
+        };
+        let result = if host_request.name == "workspace_execute" {
+            let lifecycle = request
+                .lifecycle_id
+                .as_ref()
+                .ok_or_else(|| ToolRunError::Failed("missing command identity".to_owned()))?;
+            workspace_command::run(self, lifecycle, host_request).await
+        } else {
+            bindings::trogonstack::trogonai::host_tools::call(host_request).await
+        };
+        let result = match result {
             Ok(result) => result,
             Err(error) => return host_tool_refusal(&request.call.name, error),
         };
