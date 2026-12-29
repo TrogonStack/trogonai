@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import type {
   ActivityClient,
+  AgentPresence,
   AutomaticWorkStatus,
   HandoffActivity,
   HandoffDecision,
@@ -44,11 +45,11 @@ function presenceAgent({
 }: {
   agentId?: string;
   revision?: bigint;
-} = {}) {
+} = {}): AgentPresence {
   return {
     agentId,
     agentRevision: revision,
-    availability: 'ready' as const,
+    availability: 'ready',
     condition: '',
     deliveryCapability: 'on_user_prompt',
     expiresAtMs: BigInt(Date.now() + 60_000),
@@ -1207,7 +1208,10 @@ it('hides a mounted operator delegation panel when delegation management is with
 });
 
 it('inspects one listed revision on demand and clears the roster grant when Work access ends', async () => {
-  const agents = [presenceAgent(), { ...presenceAgent({ agentId: 'agent:sage' }), condition: 'input' }];
+  const agents: AgentPresence[] = [
+    presenceAgent(),
+    { ...presenceAgent({ agentId: 'agent:sage' }), condition: 'input' },
+  ];
   let canManageWork = true;
   const request = vi.fn<typeof fetch>(async (input) => {
     if (String(input) === roleGrantRoute) return roleGrantReply();
@@ -1347,6 +1351,8 @@ it('shows the verified automatic task only with Work access and both participant
   render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
   const list = await screen.findByRole('list', { name: 'Handoff activity' });
   expect(within(list).getByText(row.automaticTaskId)).toBeVisible();
+  expect(within(list).getByText(row.handoffId)).toBeVisible();
+  expect(screen.queryByText(removed.handoffId)).toBeNull();
   expect(screen.queryByText(removed.automaticTaskId)).toBeNull();
   expect(request).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
@@ -1520,20 +1526,25 @@ function panel({
   project = projectId,
   team = teamId,
   tag = 'current',
+  memberIds,
+  queries = new QueryClient(),
   onUnauthenticated = vi.fn(),
 }: {
   client: ActivityClient;
   project?: string;
   team?: string;
   tag?: string;
+  memberIds?: readonly string[];
+  queries?: QueryClient;
   onUnauthenticated?: () => void;
 }) {
   return (
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queries}>
       <HandoffActivityPanel
         project={project}
         teamId={team}
         tag={tag}
+        memberIds={memberIds}
         onUnauthenticated={onUnauthenticated}
         client={client}
       />
@@ -1920,6 +1931,104 @@ it('opens the latest matching decision history from an observed pair and tracks 
   fireEvent.click(screen.getByRole('button', { name: 'Hide history' }));
   expect(path).toHaveAttribute('aria-pressed', 'false');
   expect(screen.queryByText('Hold for review')).toBeNull();
+});
+
+it('keeps one roster-filtered activity view and closes stale history when membership or access ends', async () => {
+  const current = entry({ handoffId: 'handoff-current', status: 'awaiting_review' });
+  const departed = entry({
+    handoffId: 'handoff-departed',
+    recipientAgentId: 'agent:sage',
+    status: 'awaiting_review',
+    revision: 2n,
+    timestampMs: 1_700_000_000_050n,
+  });
+  const getActivity = vi.fn(async () => ({
+    entries: [current, departed],
+    canControl: true,
+    canManageWork: false,
+    agents: [
+      presenceAgent({ agentId: 'agent:quinn' }),
+      presenceAgent({ agentId: 'agent:remy' }),
+      presenceAgent({ agentId: 'agent:sage' }),
+    ],
+  }));
+  const client = mockActivity({
+    getActivity,
+    getHandoffHistory: vi.fn(async ({ handoffId }: { handoffId: string }) =>
+      historyPage({
+        decisions: [
+          decision({
+            reason: handoffId === departed.handoffId ? 'Hold for departed peer' : 'Hold for current peer',
+            actorId: 'person:ada',
+          }),
+        ],
+      }),
+    ),
+  });
+  const queries = new QueryClient();
+  const view = render(panel({ client, queries, memberIds: ['agent:quinn', 'agent:remy', 'agent:sage'] }));
+
+  const activityList = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(activityList).getByText('handoff-departed')).toBeVisible();
+  expect(within(activityList).getByText('handoff-current')).toBeVisible();
+  expect(screen.getByRole('heading', { name: /Handoff activity/ })).toHaveTextContent('2');
+  const paths = screen.getByRole('region', { name: 'Handoff paths' });
+  expect(within(paths).getByRole('button', { name: /agent:quinn to agent:sage/ })).toBeVisible();
+  expect(within(paths).getByRole('button', { name: /agent:quinn to agent:remy/ })).toBeVisible();
+  expect(within(screen.getByRole('list', { name: 'Agent presence' })).getByText('agent:sage')).toBeVisible();
+
+  const departedRow = within(activityList).getByText('handoff-departed').closest('li');
+  expect(departedRow).toBeTruthy();
+  fireEvent.click(
+    screen.getByRole('button', {
+      name: /agent:quinn to agent:sage, Awaiting a second administrator, handoff-departed/,
+    }),
+  );
+  expect(await screen.findByText('Hold for departed peer')).toBeVisible();
+  fireEvent.click(within(departedRow!).getByRole('button', { name: 'Cancel' }));
+  expect(await screen.findByRole('dialog')).toBeVisible();
+
+  view.rerender(panel({ client, queries, memberIds: ['agent:quinn', 'agent:remy'] }));
+  const filtered = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(filtered).getByText('handoff-current')).toBeVisible();
+  expect(within(filtered).queryByText('handoff-departed')).toBeNull();
+  expect(screen.getByRole('heading', { name: /Handoff activity/ })).toHaveTextContent('1');
+  expect(screen.queryByRole('button', { name: /agent:quinn to agent:sage/ })).toBeNull();
+  expect(screen.queryByText('Hold for departed peer')).toBeNull();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(within(screen.getByRole('list', { name: 'Agent presence' })).queryByText('agent:sage')).toBeNull();
+  expect(client.controlHandoff).not.toHaveBeenCalled();
+
+  fireEvent.click(within(filtered).getByRole('button', { name: 'Decision history' }));
+  expect(await screen.findByText('Hold for current peer')).toBeVisible();
+  expect(screen.queryByText('Hold for departed peer')).toBeNull();
+  view.rerender(panel({ client, queries, memberIds: [] }));
+  expect(screen.getByText('No handoffs between current members on this page.')).toBeVisible();
+  expect(screen.queryByText('Hold for current peer')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
+
+  view.rerender(panel({ client, queries, memberIds: ['agent:quinn', 'agent:remy'] }));
+  expect(screen.queryByText('Hold for current peer')).toBeNull();
+  getActivity.mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied));
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('list', { name: 'Handoff activity' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  expect(screen.queryByText('Hold for current peer')).toBeNull();
+
+  view.rerender(panel({ client, queries }));
+  getActivity.mockResolvedValueOnce({
+    entries: [current, departed],
+    canControl: true,
+    canManageWork: false,
+    agents: [],
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  const standalone = await screen.findByRole('list', { name: 'Handoff activity' });
+  expect(within(standalone).getByText('handoff-departed')).toBeVisible();
+  expect(within(standalone).getByText('handoff-current')).toBeVisible();
+  expect(screen.getByRole('heading', { name: /Handoff activity/ })).toHaveTextContent('2');
 });
 
 it('opens decision history from a pending delivery review without reloading activity or mutating the hold', async () => {

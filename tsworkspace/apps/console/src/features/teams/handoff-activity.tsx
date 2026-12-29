@@ -554,20 +554,29 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
   const activity = error || reviewing || expired ? undefined : query.data;
-  const inRoster = (item: HandoffEntry) =>
-    !memberIds || (memberIds.includes(item.senderAgentId) && memberIds.includes(item.recipientAgentId));
-  const workEntries = activity?.canManageWork ? activity.entries.filter(inRoster) : [];
+  // A roster refresh can remove a participant before activity is refreshed.
+  const members = useMemo(() => memberIds && new Set(memberIds), [memberIds]);
+  const visibleEntries = useMemo(() => {
+    if (!activity) return [];
+    if (!members) return activity.entries;
+    return activity.entries.filter((item) => members.has(item.senderAgentId) && members.has(item.recipientAgentId));
+  }, [activity, members]);
+  const visibleAgents = useMemo(() => {
+    if (!activity) return [];
+    return members ? activity.agents.filter((agent) => members.has(agent.agentId)) : activity.agents;
+  }, [activity, members]);
+  const workEntries = activity?.canManageWork ? visibleEntries : [];
   const inspected = inspectTaskId ? workEntries.find((item) => item.automaticTaskId === inspectTaskId) : undefined;
   useEffect(() => {
     if (!inspected) setInspectTaskId(undefined);
   }, [inspected]);
   const loading = (!denied && !expired && query.isPending) || reviewing;
   useEffect(() => {
-    if (selectedId && activity && !activity.entries.some((item) => item.handoffId === selectedId)) {
+    if (selectedId && !visibleEntries.some((item) => item.handoffId === selectedId)) {
       setSelectedId(undefined);
       setReviewCycleId(undefined);
     }
-  }, [selectedId, activity]);
+  }, [selectedId, visibleEntries]);
   useEffect(() => {
     if (reviewCycleId && reviewCycleId !== selectedId) setReviewCycleId(undefined);
   }, [reviewCycleId, selectedId]);
@@ -598,7 +607,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
         <CardHeader className="flex-wrap">
           <CardTitle className="flex items-center gap-2">
             <ArrowRightLeftIcon aria-hidden className="text-primary-ink size-4" /> Handoff activity
-            {!loading && activity && <Badge variant="secondary">{activity.entries.length}</Badge>}
+            {!loading && activity && <Badge variant="secondary">{visibleEntries.length}</Badge>}
           </CardTitle>
           <Button
             type="button"
@@ -619,7 +628,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
           <>
             <AgentPresenceList
               key={grantEpoch}
-              agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
+              agents={visibleAgents}
               grants={
                 activity.canManageRoles && activity.canManageWork
                   ? {
@@ -633,12 +642,8 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                   : undefined
               }
             />
-            <DeliveryReviews
-              entries={activity.entries.filter(inRoster)}
-              selectedId={selectedId}
-              onSelect={selectHandoff}
-            />
-            <HandoffPaths entries={activity.entries} selectedId={selectedId} onSelect={selectHandoff} />
+            <DeliveryReviews entries={visibleEntries} selectedId={selectedId} onSelect={selectHandoff} />
+            <HandoffPaths entries={visibleEntries} selectedId={selectedId} onSelect={selectHandoff} />
           </>
         )}
         <div aria-live="polite">
@@ -652,9 +657,9 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                 ? 'This page is no longer available. Return to the latest handoffs.'
                 : failure(error)}
             </p>
-          ) : activity?.entries.length ? (
+          ) : activity && visibleEntries.length ? (
             <ul className="divide-y" aria-label="Handoff activity">
-              {activity.entries.map((item) => (
+              {visibleEntries.map((item) => (
                 <li
                   key={item.handoffId}
                   id={listId + item.handoffId}
@@ -730,7 +735,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                       Reply to <bdi>{item.replyTo}</bdi>
                     </p>
                   )}
-                  {activity.canManageWork && item.automaticTaskId && inRoster(item) && (
+                  {activity.canManageWork && item.automaticTaskId && (
                     <AutomaticWorkRow
                       entry={item}
                       onInspect={() => {
@@ -783,7 +788,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
                     <>
                       <HandoffCorrelation
                         selected={item}
-                        entries={activity.entries}
+                        entries={visibleEntries}
                         workEntries={workEntries}
                         onSelect={selectHandoff}
                       />
@@ -844,7 +849,11 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
             </ul>
           ) : (
             <p className="text-muted-foreground p-6 text-center text-sm">
-              {beforeHandoffId ? 'No older handoffs are available.' : 'No handoff activity for this team.'}
+              {activity?.entries.length
+                ? 'No handoffs between current members on this page.'
+                : beforeHandoffId
+                  ? 'No older handoffs are available.'
+                  : 'No handoff activity for this team.'}
             </p>
           )}
         </div>
@@ -852,13 +861,13 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       </Card>
       {activity?.canControl &&
         activity.sessionInputEnabled &&
-        eligibleSessionInputHandoffs(activity.entries).length > 0 && (
+        eligibleSessionInputHandoffs(visibleEntries).length > 0 && (
           <SessionInputPanel
             key={JSON.stringify([tag, project, teamId, 'session-input'])}
             tag={tag}
             project={project}
             teamId={teamId}
-            entries={activity.entries}
+            entries={visibleEntries}
             client={inputs}
             onUnauthenticated={onUnauthenticated}
           />
@@ -882,7 +891,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
           tag={tag}
           project={project}
           teamId={teamId}
-          agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
+          agents={visibleAgents}
           onUnauthenticated={onUnauthenticated}
         />
       )}
@@ -895,7 +904,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
           tag={tag}
           project={project}
           teamId={teamId}
-          agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
+          agents={visibleAgents}
           onUnauthenticated={onUnauthenticated}
         />
       )}
