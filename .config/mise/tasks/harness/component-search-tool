@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build and validate target/components/trogonai-grep-tool.wasm and trogonai-glob-tool.wasm"
+#MISE description="Build and validate the grep, glob and candidate search components"
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
@@ -21,3 +21,4 @@ build_tool() {
 
 build_tool trogonai-grep-tool
 build_tool trogonai-glob-tool --features glob
+build_tool trogonai-candidates-tool --features candidates
