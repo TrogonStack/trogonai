@@ -3,7 +3,7 @@ use anyhow::anyhow;
 use sha2::{Digest as _, Sha256};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
-use trogon_team_rpc::{ToolExecutionScope, TrustedExecutionLease, TrustedToolCall, consume_one_use_tool_permission};
+use trogon_team_rpc::{ExactToolExecutionOwner, ToolExecutionScope, TrustedToolCall, consume_one_use_tool_permission};
 
 use trogon_team_nats::{
     ProvisionedToolOperation, SessionToolGrantPublisher, SessionToolGrantReceipt, ToolOperationInventory,
@@ -84,24 +84,6 @@ fn consume(
     }
 }
 
-struct Lease<'a> {
-    inventory: ToolOperationInventory,
-    operation: &'a ProvisionedToolOperation,
-    revision: u64,
-}
-
-#[async_trait::async_trait]
-impl TrustedExecutionLease for Lease<'_> {
-    async fn recheck(&self, operation_id: &str) -> Result<()> {
-        let (record, revision) = self.inventory.resolve(operation_id).await?;
-        anyhow::ensure!(
-            &record == self.operation && revision == self.revision,
-            "operation lease lost"
-        );
-        Ok(())
-    }
-}
-
 struct ReservedHandoff {
     id: String,
     owner: TrustedPeerOwner,
@@ -112,7 +94,12 @@ struct ReservedHandoff {
     operation_id: String,
 }
 
-async fn reserve_and_provision(broker: &Broker, setup: &Setup, host: &Host, key: &str) -> Result<ReservedHandoff> {
+async fn reserve_and_provision(
+    broker: &Broker,
+    setup: &Setup,
+    host: &Host,
+    key: &str,
+) -> Result<(ReservedHandoff, ExactToolExecutionOwner)> {
     let quinn = broker.rpc("quinn").await?;
     let remy = broker.rpc("remy").await?;
     let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
@@ -168,19 +155,38 @@ async fn reserve_and_provision(broker: &Broker, setup: &Setup, host: &Host, key:
         expires_at_ms: now_ms()? + 300_000,
     };
     let operation_id = operation.operation_id()?;
-    ToolOperationInventory::open(&setup.js)
-        .await?
-        .provision(&operation)
-        .await?;
-    Ok(ReservedHandoff {
-        id,
-        owner: TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("remy")?),
-        peer_id: reference.peer_id.clone(),
-        connector_id: reference.connector_id.clone(),
-        generation: reference.generation,
-        operation,
-        operation_id,
-    })
+    let inventory = ToolOperationInventory::open(&setup.js).await?;
+    assert!(
+        ExactToolExecutionOwner::register(
+            inventory,
+            operation.clone(),
+            b"operation-shell".to_vec(),
+            b"other".to_vec(),
+        )
+        .await
+        .is_err()
+    );
+    let inventory = ToolOperationInventory::open(&setup.js).await?;
+    assert!(inventory.resolve(&operation_id).await.is_err());
+    let executor = ExactToolExecutionOwner::register(
+        inventory,
+        operation.clone(),
+        b"operation-shell".to_vec(),
+        b"arguments-shell".to_vec(),
+    )
+    .await?;
+    Ok((
+        ReservedHandoff {
+            id,
+            owner: TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("remy")?),
+            peer_id: reference.peer_id.clone(),
+            connector_id: reference.connector_id.clone(),
+            generation: reference.generation,
+            operation,
+            operation_id,
+        },
+        executor,
+    ))
 }
 
 fn request(handoff: &ReservedHandoff) -> Vec<u8> {
@@ -232,7 +238,7 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
     );
     let app = operator.router(&setup, &host);
 
-    let handoff = reserve_and_provision(&broker, &setup, host.as_ref(), "tool-permission-1").await?;
+    let (handoff, left_owner) = reserve_and_provision(&broker, &setup, host.as_ref(), "tool-permission-1").await?;
     let exercise = async {
         let worker = broker.tool_client("remy").await?;
         let body = request(&handoff);
@@ -341,17 +347,13 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
             handoff.generation,
         )
         .encode_to_vec();
-        let inventory = ToolOperationInventory::open(&setup.js).await?;
-        let (_, revision) = inventory.resolve(&handoff.operation_id).await?;
-        let lease = Lease {
-            inventory,
-            operation: &handoff.operation,
-            revision,
-        };
-        let scope = ToolExecutionScope {
-            project: setup::project(),
-            team: setup::team(),
-        };
+        let right_owner = ExactToolExecutionOwner::register(
+            ToolOperationInventory::open(&setup.js).await?,
+            handoff.operation.clone(),
+            b"operation-shell".to_vec(),
+            b"arguments-shell".to_vec(),
+        )
+        .await?;
         let proof = peer::AttachmentRef {
             peer_id: handoff.peer_id.clone(),
             connector_id: handoff.connector_id.clone(),
@@ -376,15 +378,26 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
                 Ok(())
             }
         };
+        // Wrong local bytes still fail closed even when the live lease holds.
         assert!(
-            consume_one_use_tool_permission(&worker, &scope, &proof, call(b"other")?, &lease, execute)
-                .await
-                .is_err()
+            consume_one_use_tool_permission(
+                &worker,
+                &ToolExecutionScope {
+                    project: setup::project(),
+                    team: setup::team(),
+                },
+                &proof,
+                call(b"other")?,
+                &left_owner,
+                execute,
+            )
+            .await
+            .is_err()
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
         let (left, right) = tokio::join!(
-            consume_one_use_tool_permission(&worker, &scope, &proof, call(b"arguments-shell")?, &lease, execute),
-            consume_one_use_tool_permission(&worker, &scope, &proof, call(b"arguments-shell")?, &lease, execute)
+            left_owner.execute(&worker, execute),
+            right_owner.execute(&worker, execute)
         );
         assert_ne!(left.is_ok(), right.is_ok(), "left {left:?}, right {right:?}");
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -447,6 +460,76 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
 }
 
 #[tokio::test]
+async fn revoked_operation_inventory_blocks_owner_dispatch_before_consume() -> Result<()> {
+    let broker = Broker::tool_reviewer().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.tool_permission_host().await?;
+    let grants = SessionToolGrantPublisher::open(&setup.js, setup::tenant()).await?;
+    let server = host.register(&service).await?;
+    let tool_server = host.register_tool_permissions(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    assert_eq!(
+        operator.activity(&setup, &host).await?.session_tool_permissions_enabled,
+        Some(true)
+    );
+    let app = operator.router(&setup, &host);
+
+    let (handoff, owner) =
+        reserve_and_provision(&broker, &setup, host.as_ref(), "tool-permission-owner-revoke-1").await?;
+    let exercise = async {
+        let pending = RequestSessionToolPermissionResponse::decode_from_slice(
+            &host
+                .worker_tool_permission(&handoff.owner, "RequestSessionToolPermission", &request(&handoff))
+                .await?,
+        )?
+        .permission;
+        assert_eq!(pending.state.as_deref(), Some("pending"));
+        let _receipt = issue_grant(&grants, &handoff.operation, &operator).await?;
+        let approved = DecideSessionToolPermissionResponse::decode_from_slice(
+            &invoke(
+                &app,
+                &operator,
+                DECIDE,
+                &decide(&pending, "approve_once"),
+                StatusCode::OK,
+            )
+            .await?,
+        )?
+        .permission;
+        assert_eq!(approved.state.as_deref(), Some("approved"));
+
+        let inventory = ToolOperationInventory::open(&setup.js).await?;
+        let (_, revision) = inventory.resolve(&handoff.operation_id).await?;
+        inventory.revoke(&handoff.operation, revision).await?;
+
+        let worker = broker.tool_client("remy").await?;
+        let calls = AtomicUsize::new(0);
+        let execute = |operation: Vec<u8>, arguments: Vec<u8>| {
+            let calls = &calls;
+            async move {
+                assert_eq!(operation, b"operation-shell");
+                assert_eq!(arguments, b"arguments-shell");
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        };
+        assert!(owner.execute(&worker, execute).await.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        Ok::<(), anyhow::Error>(())
+    };
+    tokio::select! {
+        result=exercise=>result?,
+        lost=maintain_attachment(&broker,&handoff)=>lost?,
+    }
+    tool_server.stop().await.map_err(|_| anyhow!("stop tool permissions"))?;
+    server.stop().await.map_err(|_| anyhow!("stop peer"))?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn revoked_person_grant_prevents_worker_consume_of_an_approval() -> Result<()> {
     let broker = Broker::tool_reviewer().await?;
     let service = broker.service().await?;
@@ -463,7 +546,8 @@ async fn revoked_person_grant_prevents_worker_consume_of_an_approval() -> Result
     );
     let app = operator.router(&setup, &host);
 
-    let handoff = reserve_and_provision(&broker, &setup, host.as_ref(), "tool-permission-revoke-1").await?;
+    let (handoff, _executor) =
+        reserve_and_provision(&broker, &setup, host.as_ref(), "tool-permission-revoke-1").await?;
     let exercise = async {
         let pending = RequestSessionToolPermissionResponse::decode_from_slice(
             &host

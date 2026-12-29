@@ -6,7 +6,10 @@
 //! authorizes execution. Conflict and lost replies fail closed without retry.
 //! There is no raw ACP access and no permissive adapter.
 
+mod owner;
 mod view;
+
+pub use owner::ExactToolExecutionOwner;
 use view::{
     ApprovalProgress, BoundApproval, bind_for_consume, bind_trusted_identity, classify_approval, match_consumed,
     permission_view, validate_trusted,

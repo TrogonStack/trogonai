@@ -1582,7 +1582,16 @@ team-runtime-inventory --operator-nats-file "$EXECUTION_NATS_FILE" \
   operations revoke --expected-revision "$OPERATION_REVISION" < "$OPERATION_RECORD"
 ```
 
-In a trusted Rust connector, construct `TrustedToolCall` from the operation
+If the Rust connector owns the inventory record, pass its
+`ToolOperationInventory`, the registration and both byte buffers to
+`ExactToolExecutionOwner::register`. This verifies both digests before
+writing. Keep the returned owner while the reviewer decides. Call
+`execute` with the worker’s `ToolPermissionRpcClient` and the dispatch
+callback. It consumes the owner and checks the original record and
+revision before and after consuming the approval.
+
+If a separate service owns the execution lease, construct
+`TrustedToolCall` from the operation
 and argument bytes that the executor will use. Call
 `consume_one_use_tool_permission` with the live attachment and a
 `TrustedExecutionLease` that rechecks the same operation. Dispatch only

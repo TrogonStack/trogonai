@@ -45,5 +45,8 @@ pub use enrolled::{
 };
 pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
 pub use server::{TeamRpcServeError, serve_team_rpc};
-pub use tool_execution::{ToolExecutionScope, TrustedExecutionLease, TrustedToolCall, consume_one_use_tool_permission};
+pub use tool_execution::{
+    ExactToolExecutionOwner, ToolExecutionScope, TrustedExecutionLease, TrustedToolCall,
+    consume_one_use_tool_permission,
+};
 pub use work_pool::{ClaimNextError, PrivateRole, claim_next_for_role, wait_for_private_role, wait_for_role};
