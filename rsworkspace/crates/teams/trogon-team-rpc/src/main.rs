@@ -32,6 +32,9 @@ struct Options {
     /// Require managed Session authority and enable peer handoff and operator controls.
     #[arg(long)]
     managed_peers: bool,
+    /// Emit only confirmed Peer append and Work completion stages on stderr.
+    #[arg(long, requires = "managed_peers")]
+    trace_handoffs: bool,
     /// Require assignment-backed Session bindings and deny legacy v1 owners.
     #[arg(long, requires = "managed_peers")]
     require_session_assignments: bool,
@@ -117,6 +120,28 @@ async fn main() -> Result<()> {
         return check::run(check::Options::parse_from(std::env::args_os().skip(1))).await;
     }
     let options = Options::parse();
+    if options.trace_handoffs {
+        use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
+
+        // Never enable a general log filter on a host handling private content.
+        let stages = tracing_subscriber::filter::filter_fn(|meta| {
+            meta.is_event()
+                && *meta.level() == tracing::Level::INFO
+                && matches!(
+                    meta.target(),
+                    "trogon_peer_nats::telemetry" | "trogon_team_rpc::handoff"
+                )
+                && meta.fields().field("trogonai.peer.stage").is_some()
+        });
+        let output = tracing_subscriber::fmt::layer()
+            .with_writer(std::io::stderr)
+            .without_time()
+            .with_ansi(false)
+            .with_level(false)
+            .with_target(false)
+            .with_filter(stages);
+        tracing_subscriber::registry().with(output).try_init()?;
+    }
     trogon_std::tls::install_default_crypto_provider();
     ensure!(options.listen.ip().is_loopback(), "Console listener requires loopback");
     ensure!(!options.project.is_empty(), "a Project is required");

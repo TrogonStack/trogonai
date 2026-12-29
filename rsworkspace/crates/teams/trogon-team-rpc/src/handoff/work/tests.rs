@@ -523,3 +523,43 @@ async fn invalid_offer_identifiers_never_create_a_task() {
     let accepted = dispatch(&api, &human(100), "OfferWork", &offer_body()).await.unwrap();
     assert_eq!(decode_offer(&accepted).work.revision, Some(1));
 }
+
+#[tokio::test]
+async fn completion_trace_requires_a_committed_result_and_skips_exact_replays() {
+    use trogon_std::log_capture::{CapturedEvents, LevelFilter};
+    let capture = CapturedEvents::new();
+    let _guard = capture.install(LevelFilter::INFO);
+    let api = WorkApi::new(MemoryStore::new());
+    dispatch(&api, &human(100), "OfferWork", &offer_body()).await.unwrap();
+    dispatch(&api, &agent(100), "ClaimWork", &claim_body(1)).await.unwrap();
+    let body = |fence| {
+        wire::CompleteWorkRequest {
+            project_id: project().into(),
+            team_id: team().into(),
+            task_id: Some("verify-retry".into()),
+            expected_revision: Some(2),
+            fencing_token: Some(fence),
+            result_id: Some("private-result".into()),
+            correlation_id: Some("private-correlation".into()),
+            evidence_ref: Some("private-evidence".into()),
+        }
+        .encode_to_vec()
+    };
+    let confirmations = || {
+        capture
+            .at(tracing::Level::INFO)
+            .into_iter()
+            .filter(|e| e.field("trogonai.peer.stage").is_some())
+            .collect::<Vec<_>>()
+    };
+    assert!(dispatch(&api, &agent(120), "CompleteWork", &body(2)).await.is_err());
+    assert!(confirmations().is_empty());
+    for _ in 0..2 {
+        dispatch(&api, &agent(120), "CompleteWork", &body(1)).await.unwrap();
+        let events = confirmations();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].field("trogonai.peer.stage"), Some("work_completed"));
+        let fields = format!("{events:?}");
+        assert!(!fields.contains("private-") && !fields.contains("verify-retry"));
+    }
+}

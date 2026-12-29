@@ -319,3 +319,23 @@ async fn reserved_prompt_rejects_substituted_text_without_consuming_the_turn() {
     assert_eq!(reply.stop_reason, StopReason::EndTurn);
     assert_eq!(chunks.lock().unwrap().as_slice(), ["agent reply"]);
 }
+
+#[tokio::test]
+async fn trace_only_admits_the_matching_prompt_once_even_when_the_turn_fails() {
+    use trogon_std::log_capture::{CapturedEvents, LevelFilter};
+
+    let capture = CapturedEvents::new();
+    let _guard = capture.install(LevelFilter::INFO);
+    let agent = bind(RecordingClient::default(), |_| async { Err(()) });
+    assert!(agent.prompt(peer_prompt("private substitute")).await.is_err());
+    assert!(capture.at(tracing::Level::INFO).is_empty());
+    assert!(agent.prompt(peer_prompt(FRAMED)).await.is_err());
+    assert!(agent.prompt(peer_prompt(FRAMED)).await.is_err());
+    let events = capture.at(tracing::Level::INFO);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].field("trogonai.peer.stage"), Some("prompt_admitted"));
+    let fields = format!("{events:?}");
+    for private in [FRAMED, "untrusted assignment", SESSION, MESSAGE] {
+        assert!(!fields.contains(private));
+    }
+}

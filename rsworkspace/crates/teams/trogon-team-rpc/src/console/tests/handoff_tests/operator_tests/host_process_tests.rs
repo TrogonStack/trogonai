@@ -9,8 +9,36 @@ use tokio::{
     process::Child,
 };
 
+const STAGES: [&str; 5] = ["accepted", "intake", "prepared", "application_acknowledged", "settled"];
+
+#[derive(Default)]
+struct HandoffTrace([usize; 5]);
+
+impl HandoffTrace {
+    async fn drain(&mut self, host: &mut RunningHost, until_complete: bool) -> Result<()> {
+        timeout(Duration::from_secs(20), async {
+            while let Some(line) = host.trace_lines.next_line().await? {
+                // Exact allowlist also rejects private fields, IDs and false Work completion.
+                let index = STAGES
+                    .iter()
+                    .position(|stage| line.trim() == format!("peer event append confirmed trogonai.peer.stage={stage}"))
+                    .ok_or_else(|| anyhow!("unexpected host trace format"))?;
+                self.0[index] += 1;
+                ensure!(self.0[index] <= 2, "duplicate host stage");
+                if until_complete && self.0 == [2; 5] {
+                    break;
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
+        Ok(())
+    }
+}
+
 struct RunningHost {
     process: Child,
+    trace_lines: tokio::io::Lines<BufReader<tokio::process::ChildStderr>>,
     endpoint: SocketAddr,
     http: reqwest::Client,
 }
@@ -32,8 +60,9 @@ impl RunningHost {
             .env("TROGONAI_TEAM_OIDC_CA_PEM", &issuer.ca)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()?;
+        let stderr = process.stderr.take().ok_or_else(|| anyhow!("missing host stderr"))?;
         let output = process.stdout.take().ok_or_else(|| anyhow!("missing host stdout"))?;
         let mut stdout = BufReader::new(output).lines();
         let address = timeout(Duration::from_secs(25), stdout.next_line())
@@ -51,6 +80,7 @@ impl RunningHost {
             .build()?;
         Ok(Self {
             process,
+            trace_lines: BufReader::new(stderr).lines(),
             endpoint,
             http,
         })
@@ -99,9 +129,10 @@ impl RunningHost {
 #[tokio::test]
 async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_process_loss() -> Result<()> {
     let broker = Broker::start().await?;
-    let Some(command) = broker.host_process()? else {
+    let Some(mut command) = broker.host_process()? else {
         return Ok(());
     };
+    command.arg("--trace-handoffs");
     let issuer = Issuer::start(&setup::project().value).await?;
     let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
     setup
@@ -127,13 +158,13 @@ async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_proc
     let id = send().await?;
     host.control(&issuer, &id, "pause", 1).await?;
     host.process.kill().await?;
+    let mut traces = HandoffTrace::default();
+    traces.drain(&mut host, false).await?;
+    assert_eq!(traces.0[0], 1);
     drop(host);
-    let mut replacement = RunningHost::start(
-        broker.host_process()?.ok_or_else(|| anyhow!("missing host"))?,
-        &setup,
-        &issuer,
-    )
-    .await?;
+    let mut replacement_command = broker.host_process()?.ok_or_else(|| anyhow!("missing host"))?;
+    replacement_command.arg("--trace-handoffs");
+    let mut replacement = RunningHost::start(replacement_command, &setup, &issuer).await?;
     let pending = replacement.activity(&issuer).await?;
     assert_eq!(pending.entries.len(), 1);
     assert_eq!(pending.entries[0].handoff_id.as_deref(), Some(id.as_str()));
@@ -170,6 +201,8 @@ async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_proc
             .count(),
         1
     );
+    traces.drain(&mut replacement, true).await?;
+    assert_eq!(traces.0, [2; 5]);
 
     setup
         .roles
@@ -189,5 +222,6 @@ async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_proc
         "revoked destination remained reachable"
     );
     replacement.process.kill().await?;
+    traces.drain(&mut replacement, false).await?;
     Ok(())
 }
