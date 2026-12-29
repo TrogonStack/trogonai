@@ -18,6 +18,9 @@ pub enum SessionError {
     UserMessageConflict,
     #[error("Assistant message conflicts with recorded evidence")]
     AssistantMessageConflict,
+    /// The authenticated head is still present, but new facts require a fresh read.
+    #[error("Session history advanced during Ready authorization")]
+    ConcurrentProgress,
     #[error("Session source changed before the guarded transition")]
     SourceChanged,
     #[error("Session append acknowledgement remains uncertain")]

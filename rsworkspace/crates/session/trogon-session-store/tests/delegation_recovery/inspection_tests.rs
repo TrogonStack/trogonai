@@ -2,18 +2,25 @@ use super::*;
 use trogon_decider_runtime::StreamPosition;
 use trogon_session_store::{SessionError, SessionInspectionState};
 
-struct StaleHead {
-    store: Arc<NativeStore>,
+enum HeadChange {
+    Missing,
+    Replaced,
+    Retired,
 }
 
-impl StreamRead<SessionKey> for StaleHead {
+struct StaleHead<'a> {
+    harness: &'a Harness,
+    change: HeadChange,
+}
+
+impl StreamRead<SessionKey> for StaleHead<'_> {
     type Error = <NativeStore as StreamRead<SessionKey>>::Error;
 
     async fn read_stream(
         &self,
         request: ReadStreamRequest<'_, SessionKey>,
     ) -> Result<trogon_decider_runtime::ReadStreamResponse, Self::Error> {
-        self.store.read_stream(request).await
+        self.harness.store.read_stream(request).await
     }
 
     async fn read_stream_bounded(
@@ -22,13 +29,23 @@ impl StreamRead<SessionKey> for StaleHead {
         maximum: u64,
     ) -> Result<trogon_decider_runtime::ReadStreamResponse, Self::Error> {
         let reconfirm = matches!(request.from, ReadFrom::Position(_));
-        let mut response = self.store.read_stream_bounded(request, maximum).await?;
+        if reconfirm && matches!(self.change, HeadChange::Retired) {
+            self.harness
+                .append_lifecycle_fact(request.stream_id, &lifecycle_history_tests::ended("moving", "first"))
+                .await;
+            return self.harness.store.read_stream_bounded(request, maximum).await;
+        }
+        let mut response = self.harness.store.read_stream_bounded(request, maximum).await?;
         if reconfirm {
             let advanced = response
                 .current_position
                 .and_then(|position| StreamPosition::try_new(u64::from(position) + 1).ok())
                 .unwrap_or_else(|| StreamPosition::try_new(2).unwrap());
-            response.events.clear();
+            if matches!(self.change, HeadChange::Replaced) {
+                response.events[0].event.content.push(0);
+            } else {
+                response.events.clear();
+            }
             response.current_position = Some(advanced);
         }
         Ok(response)
@@ -179,7 +196,8 @@ async fn inspect_session_returns_none_when_the_head_changes_before_reconfirm() {
 
     let runtime = SessionRuntime::new(
         Arc::new(StaleHead {
-            store: Arc::clone(&harness.store),
+            harness: &harness,
+            change: HeadChange::Missing,
         }),
         Arc::clone(&harness.admission),
         Arc::clone(&harness.codec),
@@ -191,4 +209,53 @@ async fn inspect_session_returns_none_when_the_head_changes_before_reconfirm() {
             .unwrap()
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn ready_recheck_reports_progress_only_for_an_intact_prefix_and_rechecks_retirement() {
+    let harness = Harness::new().await;
+    let key = key("moving");
+    let session = started("moving", b"original plan");
+    let pinned = session.execution_plan.plan_digest.as_option().unwrap().clone();
+    harness.seed_session(&key, &session).await;
+    harness
+        .append_lifecycle_fact(&key, &lifecycle_history_tests::attempt(&session, "first", 1, None))
+        .await;
+    harness
+        .append_lifecycle_fact(&key, &lifecycle_history_tests::ready("moving", "first"))
+        .await;
+    let runtime = |change| {
+        SessionRuntime::new(
+            Arc::new(StaleHead {
+                harness: &harness,
+                change,
+            }),
+            Arc::clone(&harness.admission),
+            Arc::clone(&harness.codec),
+        )
+    };
+    for change in [HeadChange::Missing, HeadChange::Replaced] {
+        assert!(matches!(
+            runtime(change)
+                .authorize_ready_evidence_leased(&caller(), &key, "first", &pinned)
+                .await,
+            Ok(None)
+        ));
+    }
+
+    // End the actual attempt after authenticated replay but before the
+    // bounded reread. No reader may use the earlier Ready evidence.
+    let retiring = runtime(HeadChange::Retired);
+    assert!(matches!(
+        retiring
+            .authorize_ready_evidence_leased(&caller(), &key, "first", &pinned)
+            .await,
+        Err(SessionError::ConcurrentProgress)
+    ));
+    assert!(matches!(
+        retiring
+            .authorize_ready_evidence_leased(&caller(), &key, "first", &pinned)
+            .await,
+        Ok(None)
+    ));
 }

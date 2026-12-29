@@ -250,7 +250,7 @@ where
         key: &SessionKey,
         ready: &AuthorizedHistory<A::Lease>,
         plan_lease: &A::Lease,
-    ) -> Result<bool, SessionError> {
+    ) -> Result<Option<StreamPosition>, SessionError> {
         let position = ready.history.position;
         let confirmed = guarded(&[&ready.source, plan_lease], ready.deadline, async {
             self.store
@@ -265,9 +265,16 @@ where
                 .map_err(|error| SessionError::Persistence(Box::new(error)))
         })
         .await?;
-        let retained_head = ready.history.originals.last().map(|(event, _, _)| event.id);
-        let confirmed_head = confirmed.events.first().map(|event| event.event.id);
-        Ok(confirmed.current_position == Some(position) && retained_head.is_some() && retained_head == confirmed_head)
+        let [observed] = confirmed.events.as_slice() else {
+            return Ok(None);
+        };
+        if observed.stream_id != key.to_string()
+            || observed.stream_position != position
+            || ready.history.originals.last().map(|(event, _, _)| event) != Some(&observed.event)
+        {
+            return Ok(None);
+        }
+        Ok(confirmed.current_position)
     }
 
     /// Returns the current plan identity without returning the retained plan or configuration bytes.
@@ -302,6 +309,8 @@ where
     /// Returns the same snapshot as [`Self::authorize_ready_evidence`],
     /// followed by the source lease and then the plan lease. Both leases
     /// retain their original deadlines and withdrawal signals.
+    /// A concurrent append returns [`SessionError::ConcurrentProgress`] without
+    /// evidence. A supervisor must reauthorize the entire attempt on retry.
     pub async fn authorize_ready_evidence_leased(
         &self,
         caller: &SubjectPrincipal,
@@ -333,7 +342,13 @@ where
             .ok_or(SessionError::UnsupportedHistory)?
             .clone();
         let position = ready.history.position;
-        if !self.confirm_history_head(key, &ready, &plan_lease).await? {
+        let head = self.confirm_history_head(key, &ready, &plan_lease).await?;
+        // Never return stale evidence. Only an intact prefix allows a supervisor
+        // to start over, since the new suffix could also retire this attempt.
+        if head.is_some_and(|latest| latest > position) {
+            return Err(SessionError::ConcurrentProgress);
+        }
+        if head != Some(position) {
             return Ok(None);
         }
         Ok(Some((
