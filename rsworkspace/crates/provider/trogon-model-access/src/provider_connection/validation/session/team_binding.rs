@@ -6,6 +6,8 @@
 mod tests;
 
 use std::future::Future;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use std::num::NonZeroU32;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -18,6 +20,10 @@ use trogon_team_nats::{
     ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher, TrustedTeamSessionRuntime,
     VerifiedBrokerAccount,
 };
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use trogon_team_rpc::{InputRpcClient, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use trogonai_proto::teams::ProjectId;
 
 use super::{
     ApprovedPrimaryAccess, ManagedReadyPlanIdentity, PrimaryGrantAuthority, ReadyEvidenceReader, ReadyLaunchAuthority,
@@ -39,6 +45,16 @@ pub struct OwnedPeerLaunch {
     assignment: TrustedTeamSessionRuntime,
     peer: PeerRequesterConfig,
     expires_at_ms: u64,
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    review: Option<ReviewAttempt>,
+}
+
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+#[derive(Debug, Clone)]
+struct ReviewAttempt {
+    key: SessionKey,
+    attempt: String,
+    plan_digest: [u8; 32],
 }
 
 impl OwnedPeerLaunch {
@@ -61,7 +77,55 @@ impl OwnedPeerLaunch {
             assignment,
             peer,
             expires_at_ms,
+            #[cfg(any(test, feature = "trusted-acp-peer"))]
+            review: None,
         })
+    }
+
+    /// Derive the enrolled ACP run from this launch's exact Ready mapping.
+    ///
+    /// Callers supply only the deployment ACP prefix and turn budget. The
+    /// Session ID and enrollment fields come from the pinned mapping, never
+    /// from a second caller-supplied assignment. Pass the result into the
+    /// existing `run_with_owned_peer` callback with `run_enrolled_attached`.
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    pub fn trusted_peer_run(
+        &self,
+        acp_prefix: impl Into<String>,
+        max_turns: NonZeroU32,
+    ) -> Result<TrustedPeerRun, TrustedPeerRunError> {
+        TrustedPeerRun::new(self.assignment.clone(), acp_prefix, max_turns)
+    }
+
+    /// Derive the review project from verified Ready evidence. Pass the
+    /// returned launch to `run_with_owned_peer` and the run to its callback.
+    /// Ownership refuses a different Session, attempt or approved plan.
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    pub fn into_review_run(
+        mut self,
+        acp_prefix: impl Into<String>,
+        max_turns: NonZeroU32,
+        restricted_client: async_nats::Client,
+        ready: &super::VerifiedReadyRoute,
+        strategy: ReviewPromptStrategy,
+    ) -> Result<(Self, TrustedPeerRun), TrustedPeerRunError> {
+        let launch = ready.launch();
+        if self.review.is_some() || self.broker.as_str() != launch.tenant.as_str() {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        let run = self.trusted_peer_run(acp_prefix, max_turns)?.with_review(
+            InputRpcClient::new(restricted_client, self.peer.clone()),
+            ProjectId {
+                value: ready.identity().project_id().value.clone(),
+            },
+            strategy,
+        )?;
+        self.review = Some(ReviewAttempt {
+            key: launch.key.clone(),
+            attempt: launch.attempt.clone(),
+            plan_digest: *ready.identity().plan_digest(),
+        });
+        Ok((self, run))
     }
 }
 
@@ -186,6 +250,12 @@ where
         // Check the deployment's account pin before publishing. The binding
         // independently verifies Ready and its primary approval for this account.
         if launch.broker.as_str() != self.tenant.as_str() || access.tenant != self.tenant {
+            return Err(TeamBindingError::Assignment);
+        }
+        #[cfg(any(test, feature = "trusted-acp-peer"))]
+        if launch.review.as_ref().is_some_and(|pin| {
+            pin.key != access.key || pin.attempt != access.attempt || pin.plan_digest != access.plan_digest
+        }) {
             return Err(TeamBindingError::Assignment);
         }
         let peer = launch.peer;

@@ -2,6 +2,7 @@
 //! [`super::OwnedPeerLaunch`] provenance checks.
 
 use std::future;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use tokio::sync::oneshot;
@@ -10,6 +11,7 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
 };
 use trogon_team_nats::TrustedTeamSessionRuntime;
+use trogon_team_rpc::TrustedPeerRunError;
 
 use super::{OwnedPeerLaunch, TeamBinding, TeamBindingError};
 
@@ -75,6 +77,33 @@ fn owned_peer_launch_refuses_fixture_peer_accounts() {
     assert!(matches!(
         OwnedPeerLaunch::new(broker(), mapping("quinn"), fixture, u64::MAX),
         Err(TeamBindingError::Assignment)
+    ));
+}
+
+#[test]
+fn trusted_peer_run_uses_launch_mapping_and_rejects_bad_bind_targets() {
+    let launch = OwnedPeerLaunch::new(broker(), mapping("quinn"), peer("quinn"), u64::MAX).unwrap();
+    assert!(matches!(
+        launch.trusted_peer_run("", NonZeroU32::MIN),
+        Err(TrustedPeerRunError::Assignment)
+    ));
+    assert!(matches!(
+        launch.trusted_peer_run("bad prefix", NonZeroU32::MIN),
+        Err(TrustedPeerRunError::Assignment)
+    ));
+    assert!(launch.trusted_peer_run("checkout_reviewer", NonZeroU32::MIN).is_ok());
+}
+
+#[test]
+fn trusted_peer_run_rejects_invalid_native_session_from_mapping() {
+    let mut invalid = mapping("quinn");
+    invalid.native_session_id = "bad session".into();
+    // OwnedPeerLaunch admits any non-empty validated mapping; ACP bind targets
+    // are checked when deriving TrustedPeerRun so RPC never sees a bad Session.
+    let launch = OwnedPeerLaunch::new(broker(), invalid, peer("quinn"), u64::MAX).unwrap();
+    assert!(matches!(
+        launch.trusted_peer_run("checkout_reviewer", NonZeroU32::MIN),
+        Err(TrustedPeerRunError::Assignment)
     ));
 }
 
