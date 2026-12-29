@@ -22,6 +22,8 @@ workspace_crate(
         ":trogon-team-rpc_bin",
     ],
     unit_test_tags = ["requires-network"],
+    # Bazel supplies the packaged host and Peer for process tests.
+    binaries = {"trogon-team-rpc": {"test_args": ["--include-ignored"]}},
     integration_tests = {
         "check_cli": {"tags": ["requires-network"]},
         "exchange": {"tags": ["requires-network"]},
