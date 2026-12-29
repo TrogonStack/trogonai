@@ -4,8 +4,8 @@
 mod claimed;
 mod once;
 pub use claimed::{ClaimedAssignment, run_claimed};
-pub(crate) use once::run_attached_once_confirmed;
 pub use once::{ExpectedReply, run_attached_reply};
+pub(crate) use once::{hold_sender_binding, run_attached_once_confirmed};
 
 use std::{
     num::{NonZeroU32, NonZeroU64},

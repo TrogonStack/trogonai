@@ -44,6 +44,8 @@ pub enum TrustedPeerRunError {
     Run,
     #[error("peer delivery confirmed but ACP responder shutdown was not confirmed")]
     ResponderShutdown,
+    #[error("reply acknowledged but reviewer shutdown could not be confirmed")]
+    ReviewerShutdown,
     #[error("cannot detach managed peer")]
     Detach,
 }
