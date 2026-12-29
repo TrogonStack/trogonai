@@ -5,7 +5,9 @@
 mod support;
 
 use std::collections::VecDeque;
+use std::num::NonZeroU64;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -14,7 +16,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 use trogonai_harness_config::Registry;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport};
 use trogonai_harness_types::Credential;
-use trogonai_harness_wasmtime_host::hosted::{HostedModel, run_hosted};
+use trogonai_harness_wasmtime_host::hosted::{HostedLimits, HostedModel, run_hosted, run_hosted_with_limits};
 
 const KEY: &str = "secret-proxy-key";
 const REGISTRY: &str = r#"{"localproxy":{"protocol":"openai-chat-completions","base_url":"http://127.0.0.1:9/v1",
@@ -152,25 +154,34 @@ fn approve(method: &str, params: &Value) -> Value {
     }
 }
 
-/// Runs `turn` against the guest, then closes the connection and waits for it.
-async fn serve(component: &str, route: &Route, turn: impl AsyncFnOnce(&mut Client)) -> anyhow::Result<()> {
+fn model(transport: Arc<dyn HttpTransport>) -> anyhow::Result<HostedModel> {
     let registry = Registry::parse_json(REGISTRY).expect("registry");
-    let model = HostedModel::new(
+    Ok(HostedModel::new(
         &registry.definitions[0],
         &Credential::new(KEY).expect("credential"),
-        Arc::new(route.clone()),
-    )?;
-    let component = support::required_component(component);
+        transport,
+    )?)
+}
+
+fn connect() -> (Client, DuplexStream, DuplexStream) {
     let (input, guest_input) = tokio::io::duplex(1 << 16);
     let (guest_output, output) = tokio::io::duplex(1 << 16);
-    let served =
-        tokio::spawn(async move { run_hosted(&component, REGISTRY.into(), model, guest_input, guest_output).await });
-    let mut client = Client {
+    let client = Client {
         input: Some(input),
         output: BufReader::new(output).lines(),
         transcript: String::new(),
         next_id: 0,
     };
+    (client, guest_input, guest_output)
+}
+
+/// Runs `turn` against the guest, then closes the connection and waits for it.
+async fn serve(component: &str, route: &Route, turn: impl AsyncFnOnce(&mut Client)) -> anyhow::Result<()> {
+    let model = model(Arc::new(route.clone()))?;
+    let component = support::required_component(component);
+    let (mut client, guest_input, guest_output) = connect();
+    let served =
+        tokio::spawn(async move { run_hosted(&component, REGISTRY.into(), model, guest_input, guest_output).await });
     tokio::time::timeout(support::HANG_GUARD, turn(&mut client))
         .await
         .expect("the turn finishes");
@@ -261,4 +272,111 @@ async fn a_component_that_asks_for_the_network_is_refused() {
         .expect_err("the exporter imports HTTP");
     assert!(format!("{refused:#}").contains("wasi:http/"), "{refused:#}");
     assert!(route.requests.lock().unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "component tests are skipped")]
+async fn exhausted_guest_fuel_cannot_reach_the_provider() {
+    let route = Arc::new(Route::default());
+    let component = support::required_component("trogonai-hosted-acp.wasm");
+    let (_client, input, output) = connect();
+    let limits = HostedLimits {
+        fuel: NonZeroU64::MIN,
+        ..HostedLimits::default()
+    };
+    let guest = run_hosted_with_limits(
+        &component,
+        REGISTRY.into(),
+        model(route.clone()).unwrap(),
+        input,
+        output,
+        limits,
+    );
+    let failure = tokio::time::timeout(support::HANG_GUARD, guest)
+        .await
+        .expect("the budget stops the guest")
+        .expect_err("one fuel unit is insufficient");
+    assert_eq!(failure.to_string(), "hosted guest fuel exhausted");
+    assert!(route.requests.lock().unwrap().is_empty());
+}
+
+struct BlockedRoute {
+    started: tokio::sync::Notify,
+    completed: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+}
+
+#[async_trait]
+impl HttpTransport for BlockedRoute {
+    async fn send(&self, _: HttpRequest) -> Result<HttpResponse, HttpError> {
+        let guard = self.completed.lock().unwrap().take().expect("only one approved POST");
+        self.started.notify_one();
+        std::future::pending::<()>().await;
+        drop(guard);
+        Err(HttpError::Timeout)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "component tests are skipped")]
+async fn a_deadline_drops_an_approved_but_blocked_model_call() {
+    blocked_model_call(Stop::Deadline).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(trogonai_skip_component_tests, ignore = "component tests are skipped")]
+async fn cancelling_the_guest_drops_an_approved_but_blocked_model_call() {
+    blocked_model_call(Stop::Supervisor).await;
+}
+
+enum Stop {
+    Deadline,
+    Supervisor,
+}
+
+async fn blocked_model_call(stop: Stop) {
+    let (sender, mut closed) = tokio::sync::oneshot::channel();
+    let route = Arc::new(BlockedRoute {
+        started: tokio::sync::Notify::new(),
+        completed: Mutex::new(Some(sender)),
+    });
+    let component = support::required_component("trogonai-hosted-acp.wasm");
+    let (mut client, input, output) = connect();
+    let limits = HostedLimits {
+        timeout: Duration::from_secs(5),
+        ..HostedLimits::default()
+    };
+    let model = model(route.clone()).unwrap();
+    let guest =
+        tokio::spawn(
+            async move { run_hosted_with_limits(&component, REGISTRY.into(), model, input, output, limits).await },
+        );
+    tokio::time::timeout(support::HANG_GUARD, async {
+        let session = client.open().await;
+        tokio::select! {
+            () = route.started.notified() => {},
+            reply = client.prompt(&session, approve) => panic!("unexpected completion: {reply}"),
+        }
+        match stop {
+            Stop::Deadline => {
+                let failure = guest.await.expect("no panic").expect_err("blocked model must time out");
+                assert_eq!(failure.to_string(), "hosted guest deadline exceeded");
+            }
+            Stop::Supervisor => {
+                guest.abort();
+                assert!(
+                    guest
+                        .await
+                        .expect_err("the supervisor cancelled the task")
+                        .is_cancelled()
+                );
+            }
+        }
+        assert_eq!(
+            closed.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
+        assert!(client.output.next_line().await.unwrap().is_none(), "no late response");
+    })
+    .await
+    .expect("stopping the guest must release the host");
 }

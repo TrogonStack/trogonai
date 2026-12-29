@@ -81,3 +81,31 @@ fn a_component_that_cannot_run_ends_the_launch_without_a_native_turn() {
     assert!(proxy.accept().is_err(), "a failed launch reached the proxy");
     assert_eq!(std::fs::read_dir(home.path()).expect("home").count(), 0);
 }
+
+#[test]
+fn invalid_guest_limits_stop_before_component_loading() {
+    let home = tempfile::tempdir().expect("home");
+    for name in ["TROGONAI_HOSTED_COMPONENT_FUEL", "TROGONAI_HOSTED_COMPONENT_TIMEOUT_MS"] {
+        for value in ["", "0", "-1", "+2", "1.5", "18446744073709551616", "private value"] {
+            let ended = command(Path::new("/missing.wasm"), home.path(), 9)
+                .env(name, value)
+                .output()
+                .expect("launch");
+            assert!(!ended.status.success());
+            assert!(ended.stdout.is_empty());
+            let diagnostic = String::from_utf8_lossy(&ended.stderr);
+            assert!(
+                diagnostic.contains(&format!("{name} must be a positive integer")),
+                "{diagnostic}"
+            );
+            assert!(!diagnostic.contains("private value"));
+        }
+        let native = command(Path::new("/missing.wasm"), home.path(), 9)
+            .env_remove("TROGONAI_HOSTED_COMPONENT")
+            .env(name, "1")
+            .output()
+            .expect("native launch");
+        assert!(!native.status.success());
+        assert!(String::from_utf8_lossy(&native.stderr).contains("limits require TROGONAI_HOSTED_COMPONENT"));
+    }
+}
