@@ -4,8 +4,10 @@ package trogonai.scheduler.schedules.queries.v1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
+import "trogonai/scheduler/schedules/v1/delivery.proto";
+import "trogonai/scheduler/schedules/v1/schedule.proto";
 
-// Schedule timing as seen by its owner, without delivery payload or headers.
+// A schedule as seen by its owner, without the message payload or headers.
 message ScheduleSummary {
   // Object id of the schedule, `sch_<uuid>`.
   string schedule_id = 1 [
@@ -21,4 +23,10 @@ message ScheduleSummary {
   // Cadence anchor of an interval schedule created with a start time. Absent
   // for every other schedule, including intervals anchored at planning time.
   google.protobuf.Timestamp every_starts_at = 6;
+  // Timing definition recorded at creation. Absent in replies from schedulers
+  // that predate this field.
+  trogonai.scheduler.schedules.v1.Schedule schedule = 7;
+  // Delivery definition recorded at creation. Absent in replies from
+  // schedulers that predate this field.
+  trogonai.scheduler.schedules.v1.Delivery delivery = 8;
 }

@@ -6,13 +6,15 @@ import type { GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
 import type { ScheduleSummary } from "./schedule_summary_pb";
 import { file_trogonai_scheduler_schedules_queries_v1_schedule_summary } from "./schedule_summary_pb";
+import type { Message as Message$1 } from "../../v1/message_pb";
+import { file_trogonai_scheduler_schedules_v1_message } from "../../v1/message_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file trogonai/scheduler/schedules/queries/v1/get_schedule_response.proto.
  */
 export const file_trogonai_scheduler_schedules_queries_v1_get_schedule_response: GenFile = /*@__PURE__*/
-  fileDesc("CkN0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvZ2V0X3NjaGVkdWxlX3Jlc3BvbnNlLnByb3RvEid0cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnF1ZXJpZXMudjEiaAoTR2V0U2NoZWR1bGVSZXNwb25zZRJRCghzY2hlZHVsZRgBIAEoCzI4LnRyb2dvbmFpLnNjaGVkdWxlci5zY2hlZHVsZXMucXVlcmllcy52MS5TY2hlZHVsZVN1bW1hcnlCBaoBAggDYghlZGl0aW9uc3DpBw", [file_trogonai_scheduler_schedules_queries_v1_schedule_summary]);
+  fileDesc("CkN0cm9nb25haS9zY2hlZHVsZXIvc2NoZWR1bGVzL3F1ZXJpZXMvdjEvZ2V0X3NjaGVkdWxlX3Jlc3BvbnNlLnByb3RvEid0cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnF1ZXJpZXMudjEiowEKE0dldFNjaGVkdWxlUmVzcG9uc2USUQoIc2NoZWR1bGUYASABKAsyOC50cm9nb25haS5zY2hlZHVsZXIuc2NoZWR1bGVzLnF1ZXJpZXMudjEuU2NoZWR1bGVTdW1tYXJ5QgWqAQIIAxI5CgdtZXNzYWdlGAIgASgLMigudHJvZ29uYWkuc2NoZWR1bGVyLnNjaGVkdWxlcy52MS5NZXNzYWdlYghlZGl0aW9uc3DpBw", [file_trogonai_scheduler_schedules_queries_v1_schedule_summary, file_trogonai_scheduler_schedules_v1_message]);
 
 /**
  * A missing schedule and another principal's schedule both yield NOT_FOUND.
@@ -24,6 +26,15 @@ export type GetScheduleResponse = Message<"trogonai.scheduler.schedules.queries.
    * @generated from field: trogonai.scheduler.schedules.queries.v1.ScheduleSummary schedule = 1 [features.field_presence = LEGACY_REQUIRED];
    */
   schedule?: ScheduleSummary | undefined;
+
+  /**
+   * Static payload and headers recorded at creation. Only this lookup returns
+   * them, so lists stay small. Absent in replies from schedulers that predate
+   * this field.
+   *
+   * @generated from field: trogonai.scheduler.schedules.v1.Message message = 2;
+   */
+  message?: Message$1 | undefined;
 };
 
 /**
