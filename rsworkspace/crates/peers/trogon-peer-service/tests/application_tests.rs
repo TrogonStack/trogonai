@@ -280,6 +280,87 @@ async fn send_render_admission_keeps_existing_key_semantic_conflicts_owned_by_co
 }
 
 #[tokio::test]
+async fn send_admission_rejects_full_sender_before_sealing() -> TestResult {
+    let mut f = Fixture::new().await?;
+    let original = f.app().send(&f.alice, f.send("quota_0", "body")).await?;
+    for index in 1..10 {
+        f.app()
+            .send(&f.alice, f.send(&format!("quota_{index}"), "body"))
+            .await?;
+    }
+    let sender = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let seals = f.content.calls.load(Ordering::SeqCst);
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    assert!(matches!(
+        f.app().send(&f.alice, f.send("quota_10", "body")).await,
+        Err(PeerApplicationError::Message(CommandError::Decide(
+            MessageError::RateLimited
+        )))
+    ));
+    assert_eq!(f.content.calls.load(Ordering::SeqCst), seals);
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    assert_eq!(f.history(&sender).await?.outbox.len(), 10);
+    assert_eq!(f.app().send(&f.alice, f.send("quota_0", "body")).await?, original);
+    f.advance_and_resume(Duration::seconds(60)).await?;
+    for index in 10..16 {
+        f.app()
+            .send(&f.alice, f.send(&format!("quota_{index}"), "body"))
+            .await?;
+    }
+    assert_eq!(f.history(&sender).await?.outbox.len(), 16);
+    let seals = f.content.calls.load(Ordering::SeqCst);
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    assert!(matches!(
+        f.app().send(&f.alice, f.send("quota_16", "body")).await,
+        Err(PeerApplicationError::Message(CommandError::Decide(
+            MessageError::SenderCapacity
+        )))
+    ));
+    assert_eq!(f.content.calls.load(Ordering::SeqCst), seals);
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    assert_eq!(f.history(&sender).await?.outbox.len(), 16);
+    assert_eq!(f.app().send(&f.alice, f.send("quota_0", "body")).await?, original);
+    Ok(())
+}
+
+#[tokio::test]
+async fn send_admission_rechecks_the_last_rate_slot_after_a_concurrent_append() -> TestResult {
+    let f = Fixture::new().await?;
+    for index in 0..9 {
+        f.app()
+            .send(&f.alice, f.send(&format!("quota_{index}"), "body"))
+            .await?;
+    }
+    // Both requests have passed admission when their appends reach this barrier.
+    let gate = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+    *f.store.append_barrier.lock().map_err(|_| PeerPortError::Unavailable)? = Some(gate.clone());
+    let app = f.app();
+    let (left, right, released) = tokio::join!(
+        app.send(&f.alice, f.send("left", "left body")),
+        app.send(&f.alice, f.send("right", "right body")),
+        async {
+            gate.wait().await;
+            *f.store.append_barrier.lock().map_err(|_| PeerPortError::Unavailable)? = None;
+            Ok::<_, PeerPortError>(())
+        }
+    );
+    released?;
+    let (winner, loser) = if left.is_ok() { (left, right) } else { (right, left) };
+    let receipt = winner?;
+    assert!(matches!(
+        loser,
+        Err(PeerApplicationError::Message(CommandError::Decide(
+            MessageError::RateLimited
+        )))
+    ));
+    let sender = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let history = f.history(&sender).await?;
+    assert_eq!(history.outbox.len(), 10);
+    assert_eq!(history.outbox[9].message, receipt.message);
+    Ok(())
+}
+
+#[tokio::test]
 async fn durable_acceptance_survives_reconstruction_and_exact_retry_with_new_content_location() -> TestResult {
     let f = Fixture::new().await?;
     let sent = f

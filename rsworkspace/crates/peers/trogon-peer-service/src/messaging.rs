@@ -302,6 +302,8 @@ where
             text: Some(admission.text.as_str().to_owned()),
         };
         PeerContext::render(&batch, &[message])?;
+        SendMessage::check_sender_limits(admission.sender, admission.text.as_str().len() as u32, admission_time)
+            .map_err(|error| PeerApplicationError::Message(CommandError::Decide(error)))?;
         Ok(())
     }
 
