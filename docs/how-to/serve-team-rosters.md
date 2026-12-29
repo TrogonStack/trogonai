@@ -1177,6 +1177,18 @@ first fresh snapshot. Presence alone never authorizes a send.
    through pages of up to 100 messages. **Refresh activity** updates the
    current page. Choose **Latest handoffs** to see new arrivals or to
    start over after a membership change.
+1. Choose **Member graph** under **Observed paths** and select an Agent.
+   The graph shows up to six recent paths in each direction on this
+   page. Select an incoming or outgoing path to inspect the latest
+   handoff. The center shows Session status and, when authorized, the
+   saved routing policy. Earlier messages can remain visible after a
+   route closes.
+
+   Read a joined channel below the activity panel. If the selected
+   Agent posted or was mentioned on that channel page, the graph shows
+   the counts. Select the channel name to return to its posts. Changing
+   the selected Agent does not change your identity or read another
+   channel.
 1. To hold the assignment, choose **Pause**, supply a reason
    and confirm. A paused assignment stays at its position in the inbox.
    Choose **Resume** before continuing. **Cancel** ends pending delivery

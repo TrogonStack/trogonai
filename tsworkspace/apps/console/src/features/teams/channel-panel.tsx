@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArchiveIcon, MessagesSquareIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -21,6 +21,8 @@ import {
   type ChannelSnapshot,
   type ChannelSummary,
 } from './channel-client';
+import { MemberChannelFlow } from './member-channel-flow';
+import { MemberFlowDetail } from './member-flow-detail';
 
 /** Domain `ChannelState::validate_references` mention cardinality. */
 const MAX_CHANNEL_MENTIONS = 128;
@@ -105,6 +107,7 @@ function ChannelView({
   client?: ChannelClient;
 }) {
   const queries = useQueryClient();
+  const posts = useRef<HTMLUListElement>(null);
   const transport = useMemo(() => client ?? channelClient(tag), [client, tag]);
   const [draftId, setDraftId] = useState('');
   const [successorDraft, setSuccessorDraft] = useState('');
@@ -746,8 +749,23 @@ function ChannelView({
                 </p>
               )}
 
+              <MemberFlowDetail>
+                {(focus) => (
+                  <MemberChannelFlow
+                    focus={focus}
+                    channelId={channelId}
+                    snapshot={snapshot}
+                    onOpen={() => posts.current?.focus()}
+                  />
+                )}
+              </MemberFlowDetail>
               {snapshot.posts.length ? (
-                <ul className="divide-y rounded-md border" aria-label="Channel posts">
+                <ul
+                  ref={posts}
+                  tabIndex={-1}
+                  className="focus-visible:ring-ring divide-y rounded-md border focus-visible:ring-2"
+                  aria-label="Channel posts"
+                >
                   {snapshot.posts.map((item) => (
                     <li key={item.messageId} className="grid gap-2 px-4 py-3">
                       <div className="flex flex-wrap items-center gap-2">
