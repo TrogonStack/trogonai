@@ -1,6 +1,8 @@
 //! ACP participants on a live broker. No Peer calls are made here.
 mod model;
 mod sandbox_create_tests;
+mod server;
+mod server_tests;
 
 pub(super) use model::assignment_text;
 use std::{process::Stdio, time::Duration};

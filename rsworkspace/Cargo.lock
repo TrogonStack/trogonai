@@ -16106,6 +16106,7 @@ version = "0.1.0"
 dependencies = [
  "a2a-auth-callout",
  "acp-nats",
+ "acp-nats-agent",
  "agent-client-protocol",
  "anyhow",
  "async-nats",
@@ -16120,6 +16121,7 @@ dependencies = [
  "futures",
  "grpc-nats-micro",
  "hex",
+ "jsonrpc-nats",
  "jsonwebtoken 11.1.0",
  "nkeys",
  "opentelemetry",

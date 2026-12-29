@@ -53,12 +53,14 @@ trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
+acp-nats-agent = { workspace = true }
 axum-server.workspace = true
 bytes.workspace = true
 rcgen.workspace = true
 reqwest.workspace = true
 tokio = { workspace = true, features = ["io-util", "process"] }
 base64.workspace = true
+jsonrpc-nats = { workspace = true }
 jsonwebtoken.workspace = true
 rand_core.workspace = true
 rsa.workspace = true

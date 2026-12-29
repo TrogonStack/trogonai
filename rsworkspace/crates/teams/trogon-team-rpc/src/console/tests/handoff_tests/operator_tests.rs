@@ -8,6 +8,7 @@ mod input_tests;
 mod outage_tests;
 mod packaged_channel_tests;
 mod packaged_tests;
+pub(super) use packaged_tests::invoke;
 mod presence_tests;
 mod retirement_tests;
 mod revision_tests;
