@@ -16160,6 +16160,7 @@ dependencies = [
  "toml",
  "tower",
  "tracing",
+ "tracing-subscriber",
  "trogon-dashboard-auth",
  "trogon-decider-nats",
  "trogon-decider-runtime",

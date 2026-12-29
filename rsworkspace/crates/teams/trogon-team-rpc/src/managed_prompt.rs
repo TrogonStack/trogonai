@@ -175,6 +175,8 @@ where
             return Err(invalid_prompt());
         }
         let on_prompt = self.take_callback()?;
+        // Admission proves only the exact framed request reached its bound handler.
+        tracing::info!(target: "trogon_team_rpc::handoff", { "trogonai.peer.stage" = %"prompt_admitted" }, "managed prompt admitted");
 
         let outcome = tokio::select! {
             biased;

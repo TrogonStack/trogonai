@@ -272,18 +272,25 @@ where
             } else {
                 require_holder(&live, eligibility, context.now())?;
             }
-            api.complete(CompleteWork::new(CompleteWorkParams {
-                stream: request.stream.clone(),
-                expected_revision: complete.expected,
-                fencing_token: FencingToken::new(complete.fencing_token).map_err(|_| Error::InvalidInput)?,
-                caller: eligibility.caller.clone(),
-                result_id: ResultId::new(complete.result_id).map_err(|_| Error::InvalidInput)?,
-                correlation: CorrelationId::new(complete.correlation_id).map_err(|_| Error::InvalidInput)?,
-                evidence: EvidenceRef::new(complete.evidence_ref).map_err(|_| Error::InvalidInput)?,
-                now: context.now(),
-            }))
-            .await
-            .map_err(rejected)?
+            let completed = api
+                .complete(CompleteWork::new(CompleteWorkParams {
+                    stream: request.stream.clone(),
+                    expected_revision: complete.expected,
+                    fencing_token: FencingToken::new(complete.fencing_token).map_err(|_| Error::InvalidInput)?,
+                    caller: eligibility.caller.clone(),
+                    result_id: ResultId::new(complete.result_id).map_err(|_| Error::InvalidInput)?,
+                    correlation: CorrelationId::new(complete.correlation_id).map_err(|_| Error::InvalidInput)?,
+                    evidence: EvidenceRef::new(complete.evidence_ref).map_err(|_| Error::InvalidInput)?,
+                    now: context.now(),
+                }))
+                .await
+                .map_err(rejected)?;
+            if !matches!(live.phase(), WorkPhase::Completed { .. })
+                && matches!(completed.phase(), WorkPhase::Completed { .. })
+            {
+                tracing::info!(target: "trogon_team_rpc::handoff", { "trogonai.peer.stage" = %"work_completed" }, "work completion confirmed");
+            }
+            completed
         }
     };
 

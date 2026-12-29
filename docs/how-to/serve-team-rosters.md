@@ -1258,6 +1258,33 @@ still repeat that effect. Use idempotent tools and retain approval checks.
 An acknowledgment records delivery to the application. It does not
 certify that the work succeeded.
 
+### Trace delivery and Work separately
+
+Add `--trace-handoffs` to the Team host alongside `--managed-peers`.
+Keep the flag on replacement hosts. The host writes stage names to
+standard error. It keeps the listener address on standard output.
+Tracing is off by default.
+
+| Stage | What the host confirmed |
+| --- | --- |
+| `accepted` | The sender stored the message. |
+| `intake` | The recipient recorded it in the inbox. |
+| `prepared` | The recipient stored a batch for presentation. |
+| `application_acknowledged` | The application acknowledged the batch. |
+| `settled` | The sender recorded the recipient's disposition. |
+| `work_completed` | A holder completed a Work claim with a fenced result. |
+
+Settlement can precede acknowledgment. Acknowledging a batch never
+completes a Work claim. An owner running `ManagedPromptAgent` can
+also subscribe to the `trogon_team_rpc::handoff` tracing target for
+`prompt_admitted`. That event means the exact Session, message and
+framed text passed the one-shot check. A model call can still fail.
+
+These observations omit message text and identifiers. A process can
+stop between a commit and its log entry. Use signed decision history,
+sender status and `GetWork` to reconcile a particular assignment.
+Never authorize a retry from a missing log line.
+
 ### Check automatic turn limits
 
 Upgrade the host before starting updated workers. Drain older workers

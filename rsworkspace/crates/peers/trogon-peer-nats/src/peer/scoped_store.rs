@@ -125,7 +125,19 @@ impl StreamAppend<PeerId> for PeerJetStreamStore {
         &self,
         request: AppendStreamRequest<'_, PeerId>,
     ) -> Result<AppendStreamResponse, Self::Error> {
-        self.inner.append_stream(request).await
+        if !tracing::level_enabled!(tracing::Level::INFO) {
+            return self.inner.append_stream(request).await;
+        }
+        let stages = request
+            .events
+            .iter()
+            .filter_map(|event| crate::telemetry::peer_stage_for_event_type(&event.r#type))
+            .collect::<Vec<_>>();
+        let response = self.inner.append_stream(request).await?;
+        for stage in stages {
+            crate::telemetry::record_append_confirmed(stage);
+        }
+        Ok(response)
     }
     fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
         self.inner.classify_append_failure(error)

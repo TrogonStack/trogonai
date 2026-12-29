@@ -108,3 +108,11 @@ fn manage_team_membership_is_opt_in_without_managed_peers() -> Result<(), clap::
     assert!(!enabled.managed_peers);
     Ok(())
 }
+
+#[test]
+fn tracing_is_explicit_and_requires_a_managed_host() -> Result<(), clap::Error> {
+    assert!(parse(["--trace-handoffs"]).is_err());
+    assert!(!parse(["--managed-peers"])?.trace_handoffs);
+    assert!(parse(["--managed-peers", "--trace-handoffs"])?.trace_handoffs);
+    Ok(())
+}
