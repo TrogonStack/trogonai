@@ -28,7 +28,9 @@ use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::workspace::{Com
 use trogonai_harness_wasmtime_host::embed::exports::trogonstack::trogonai::agent::{
     Disposition, Observation, PermissionChoice, SessionEvent, TurnOutcome,
 };
-use trogonai_harness_wasmtime_host::tool_role::bindings::trogonstack::trogonai_tool::types::LabelArgKind;
+use trogonai_harness_wasmtime_host::tool_role::bindings::trogonstack::trogonai_tool::types::{
+    ApprovalPolicy, LabelArgKind, PermissionTarget, Risk,
+};
 use trogonai_harness_wasmtime_host::{
     Capability, HostProviderBackend, HostState, HostStores, HostToolCallContext, NativeBootstrapOptions,
     NativeCapabilityOptions, NativeToolRoles, StoreScope, StoreSelection, ToolComponentPath, embed, embed_linker,
@@ -586,28 +588,64 @@ async fn startup_error(options: NativeBootstrapOptions) -> String {
 
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
 #[tokio::test]
-async fn native_startup_serves_grep_and_glob_beside_the_file_tools() -> anyhow::Result<()> {
+async fn native_startup_serves_search_roles_beside_the_file_tools() -> anyhow::Result<()> {
+    use trogonai_harness_host::Environment as _;
+    use trogonai_harness_host_native::ProcessEnvironment;
+
+    // Native startup admits the process working directory. Isolate it from other tests.
+    let child = "TROGONAI_SEARCH_BOOTSTRAP_CHILD";
+    if !ProcessEnvironment.contains(child) {
+        let workspace = Workspace::new();
+        let home = tempfile::tempdir()?;
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "native_startup_serves_search_roles_beside_the_file_tools"])
+            .current_dir(&workspace.0)
+            .env(child, "1")
+            .env("TROGONAI_AGENT_HOME", home.path().canonicalize()?.join("profile"))
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return Ok(());
+    }
+
     let state = native_host_state(offline(NativeBootstrapOptions {
         workspace_files: true,
         file_tool_components: Some(support::file_tool_directory()),
-        tool_components: components([grep_artifact(), glob_artifact()]),
+        tool_components: components([grep_artifact(), glob_artifact(), candidate_component()]),
         ..NativeBootstrapOptions::default()
     }))
     .await?;
 
     let tools = state.list_host_tools().expect("tools");
-    for name in ["read_file", "grep_files", "glob_files"] {
+    for name in ["read_file", "grep_files", "glob_files", "candidate_files"] {
         assert_eq!(tools.iter().filter(|tool| tool.name == name).count(), 1, "{name}");
     }
     let found = state
         .call_host_tool(tool_call(
             "grep_files",
             "c1",
-            &serde_json::json!({"pattern": env!("CARGO_PKG_NAME"), "path": "."}).to_string(),
+            &serde_json::json!({"pattern": MARKER, "path": "."}).to_string(),
         ))
         .await
-        .expect("the crate manifest names the crate");
-    assert!(matches!(&found.content[0], RichContent::Text(text) if text.contains("Cargo.toml:")));
+        .expect("search the admitted workspace");
+    assert!(
+        matches!(&found.content[0], RichContent::Text(text) if text.contains("control.txt:") && text.contains(MARKER))
+    );
+    let listing = state
+        .call_host_tool(tool_call("candidate_files", "c2", "{}"))
+        .await
+        .expect("list the admitted workspace");
+    let [RichContent::Text(text)] = listing.content.as_slice() else {
+        panic!("expected a candidate page");
+    };
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(text)?["paths"],
+        serde_json::json!(["control.txt"])
+    );
+    assert!(!text.contains(MARKER));
     Ok(())
 }
 
@@ -682,4 +720,112 @@ async fn startup_refuses_a_component_that_mixes_read_and_search_worlds() {
     .await;
     assert!(error.contains("mixed.wasm"), "{error}");
     assert!(error.contains("no tool-role world combines"), "{error}");
+}
+
+fn candidate_component() -> PathBuf {
+    required_component("trogonai-candidates-tool.wasm")
+}
+
+async fn candidate_page(
+    roles: &NativeToolRoles,
+    input: serde_json::Value,
+    limit: u64,
+) -> Result<serde_json::Value, ToolError> {
+    let request = tool_call("candidate_files", "candidate", &input.to_string());
+    let result = roles.call(request, context(limit)).await?;
+    assert!(!result.is_error);
+    let [RichContent::Text(text)] = result.content.as_slice() else {
+        panic!("a candidate listing returns one text page");
+    };
+    assert!(text.len() as u64 <= limit);
+    assert!(!text.contains(MARKER), "file contents must stay private");
+    Ok(serde_json::from_str(text).expect("structured candidate page"))
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
+#[tokio::test]
+async fn candidate_files_pages_only_paths_under_the_admitted_root() -> anyhow::Result<()> {
+    let workspace = Workspace::new();
+    let directory = workspace.0.join("src");
+    std::fs::create_dir(&directory)?;
+    for name in ["a.rs", "b.rs", "other.txt"] {
+        std::fs::write(directory.join(name), MARKER)?;
+    }
+    std::fs::write(workspace.0.join("outside.rs"), MARKER)?;
+    let roles = NativeToolRoles::load(&components([candidate_component()]), Some(&workspace.0)).await?;
+    let definitions = roles.definitions();
+    let [definition] = definitions.as_slice() else {
+        panic!("one search component declares one tool");
+    };
+    assert_eq!(definition.name, "candidate_files");
+    assert!(definition.requires_approval);
+    assert!(matches!(definition.risk, Risk::ReadOnly));
+    assert!(matches!(definition.approval_policy, ApprovalPolicy::Standard));
+    assert!(matches!(
+        definition.permission_target,
+        PermissionTarget::PathOptionalExisting
+    ));
+    assert!(matches!(definition.presentation.label_arg_kind, LabelArgKind::Path));
+    let schema: serde_json::Value = serde_json::from_str(&definition.input_schema_json)?;
+    assert_eq!(schema["additionalProperties"], false);
+    assert_eq!(schema["properties"]["head_limit"]["maximum"], 100);
+    assert!(schema["properties"].get("pattern").is_none());
+
+    let byte_limited = candidate_page(&roles, serde_json::json!({"path":"src","include":"*.rs"}), 550).await?;
+    assert_eq!(byte_limited["paths"], serde_json::json!(["src/a.rs"]));
+    assert!(byte_limited["cursor"].is_string());
+    assert_eq!(byte_limited["truncated"], true);
+
+    let mut query = serde_json::json!({"path":"src","include":"*.rs","head_limit":1});
+    let first = candidate_page(&roles, query.clone(), 4096).await?;
+    assert_eq!(first["paths"], serde_json::json!(["src/a.rs"]));
+    assert_eq!(first["truncated"], true);
+    assert_eq!(first["incomplete"], false);
+    assert!(first["cursor"].is_string());
+    query["cursor"] = first["cursor"].clone();
+    let last = candidate_page(&roles, query.clone(), 4096).await?;
+    assert_eq!(last["paths"], serde_json::json!(["src/b.rs"]));
+    assert_eq!(last["truncated"], false);
+    assert!(last["cursor"].is_null());
+
+    query["include"] = serde_json::json!("*.txt");
+    assert_eq!(
+        candidate_page(&roles, query, 4096).await,
+        Err(ToolError::InvalidRequest)
+    );
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
+#[tokio::test]
+async fn candidate_files_rejects_undeclared_inputs_and_ungranted_roots() -> anyhow::Result<()> {
+    let workspace = Workspace::new();
+    let paths = components([candidate_component()]);
+    let error = NativeToolRoles::load(&paths, None).await.expect_err("missing grant");
+    assert!(format!("{error:#}").contains("no workspace was admitted"));
+    let roles = NativeToolRoles::load(&paths, Some(&workspace.0)).await?;
+    for input in [
+        serde_json::json!({"include":"a".repeat(64 * 1024)}),
+        serde_json::json!({"head_limit":0}),
+        serde_json::json!({"head_limit":101}),
+        serde_json::json!({"cursor":"forged"}),
+        serde_json::json!({"path":""}),
+        serde_json::json!({"semantic":"unavailable"}),
+        serde_json::json!({"pattern":"unavailable"}),
+    ] {
+        assert_eq!(
+            candidate_page(&roles, input, 4096).await,
+            Err(ToolError::InvalidRequest)
+        );
+    }
+    let outside = Workspace::new();
+    for path in [PathBuf::from("../"), outside.0.clone()] {
+        let input = serde_json::json!({"path": path});
+        assert_eq!(candidate_page(&roles, input, 4096).await, Err(ToolError::Denied));
+    }
+    assert_eq!(
+        candidate_page(&roles, serde_json::json!({}), 512).await,
+        Err(ToolError::Failed)
+    );
+    Ok(())
 }

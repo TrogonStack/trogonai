@@ -8,6 +8,11 @@ license = "Apache-2.0"
 repository = "https://github.com/TrogonStack/trogonai"
 publish = false
 
+# The features select mutually exclusive WIT worlds, including a terminal
+# backend with no entry points.
+[package.metadata.wasm-guest]
+per-artifact = true
+
 [dependencies]
 trogonai-harness-subagent = { workspace = true }
 trogonai-harness-permissions = { workspace = true }
