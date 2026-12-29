@@ -8,13 +8,14 @@ mod tests;
 
 use super::acknowledgment::transient_receipt_error;
 use anyhow::{Result, anyhow, ensure};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval, timeout, timeout_at};
 use trogon_peer::{MessageId, PeerId};
-use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
+use trogon_peer_nats::{PeerRequestError, PeerRpcClient, PeerRpcClientError};
 use trogonai_proto::peers::v1alpha1 as peer;
 
 use super::{HandoffCapacityError, acknowledge, deliver, heartbeat, prepare, report_presence};
-use crate::constants::{POLL, ROSTER_PAGE_BOUND, TURN_TIMEOUT};
+use crate::constants::{HEARTBEAT, POLL, ROSTER_PAGE_BOUND, TURN_TIMEOUT};
 
 /// Sender pin for one managed reply: the original request, the reviewer who must
 /// send it, and the live attachment that must be the exact recipient.
@@ -212,6 +213,7 @@ where
     let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
     report_presence(rpc, attachment, capability, true, None).await?;
     let deadline = mode.presentation_deadline();
+    let reply_committed = AtomicBool::new(false);
     let consume = async {
         let mut ticks = interval(POLL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -241,6 +243,7 @@ where
                 Err(error) if error.is::<HandoffCapacityError>() => continue,
                 result => result?,
             };
+            reply_committed.store(committed.is_some(), Ordering::Relaxed);
             acknowledge(rpc, attachment, batch).await?;
             let Some(reply_id) = committed else {
                 return Ok(());
@@ -249,10 +252,43 @@ where
             return Ok(());
         }
     };
+    let renew = async {
+        let request = super::presence_request(attachment, capability, true, None);
+        let mut ticks = tokio::time::interval_at(Instant::now() + HEARTBEAT, HEARTBEAT);
+        ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            renew_once(&reply_committed, async || rpc.heartbeat(&request).await).await?;
+        }
+    };
     tokio::select! {
-        result = heartbeat(rpc, attachment, capability, || true, None) => result,
+        result = renew => result,
         result = consume => result,
     }
+}
+
+async fn renew_once(
+    committed: &AtomicBool,
+    mut send: impl AsyncFnMut() -> Result<peer::HeartbeatResponse, PeerRpcClientError>,
+) -> Result<()> {
+    // Allow two heartbeat intervals for a host restart. The host still
+    // fences the original attachment against its ten-second lease.
+    let deadline = Instant::now() + 2 * HEARTBEAT;
+    let mut result = send().await;
+    // A reply may commit while the first renewal is in flight. Only retry
+    // requests known to have reached no subscriber, never an ambiguous send.
+    while committed.load(Ordering::Relaxed)
+        && matches!(&result, Err(PeerRpcClientError::Request(PeerRequestError::Transport(error)))
+            if error.kind() == async_nats::RequestErrorKind::NoResponders)
+    {
+        result = timeout_at(deadline, async {
+            tokio::time::sleep(POLL).await;
+            send().await
+        })
+        .await
+        .map_err(|_| anyhow!("managed lease lost"))?;
+    }
+    result.map(|_| ()).map_err(|_| anyhow!("managed lease lost"))
 }
 
 async fn wait_for_managed_reply_ack(

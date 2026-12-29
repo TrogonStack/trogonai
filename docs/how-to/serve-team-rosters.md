@@ -2294,6 +2294,11 @@ case also replaces the packaged Team host. Both cases reopen the journal
 and reject a stale assignment revision, a wrong turn, a missing request
 and a different sealing authority before acknowledging the original reply.
 The original Session supervisor and its test key service remain live.
+The reviewer must stay attached until the recovered sender acknowledges
+the reply. Once the reply is committed, an unanswered heartbeat with
+no broker subscriber can retry for up to six seconds. The host checks
+the original attachment and its expiry on every renewal. A timeout,
+denial or expired lease stops the reviewer.
 
 Use `--test_arg=ready_pair_joined_rpc_two_owned_guests` to run the
 autonomous and signed cases without preissued inventory. Both assignment
