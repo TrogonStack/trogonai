@@ -1,5 +1,6 @@
 mod admission;
 mod artifact;
+mod authority;
 mod composition;
 mod constants;
 mod decoder;
@@ -20,6 +21,10 @@ pub use artifact::{
     AgentConfigurationArtifactStoreError, AgentConfigurationArtifactWriteError, AgentConfigurationArtifactWriteOutcome,
     AgentConfigurationArtifactWriter, MAX_AGENT_CONFIGURATION_BYTES, MAX_STORED_AGENT_CONFIGURATION_BYTES,
     provision_agent_configuration_artifact_stream,
+};
+pub use authority::{
+    AgentRevisionAuthorityLease, AgentRevisionPlanSource, AgentRevisionSourceLimits,
+    DEFAULT_REVISION_SOURCE_OBSERVE_INTERVAL, DEFAULT_REVISION_SOURCE_READ_TIMEOUT, MAX_REVISION_SOURCE_LEASE_TTL,
 };
 pub use composition::{
     CombinedLease, DelegationAuthority, ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease,

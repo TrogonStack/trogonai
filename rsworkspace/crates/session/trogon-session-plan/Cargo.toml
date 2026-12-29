@@ -15,7 +15,7 @@ buffa-types = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 trogon-nats = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-session-store = { path = "../trogon-session-store" }

@@ -1140,7 +1140,30 @@ impl AgentRevisionReader {
         revision_number: u64,
     ) -> Result<AgentRevisionRead, AgentRevisionReadError> {
         let replayed = replay_registry(&self.history, stream_id, self.max_events).await?;
-        let Some(agent) = replayed.state.present() else {
+        replayed.revision(revision_number)
+    }
+
+    // Genesis identifies the original placement. The caller separately
+    // authorizes current placement and access to the Session.
+    pub(crate) async fn read_active_configuration_for_project(
+        &self,
+        reference: &agent::AgentRevisionRef,
+        project_id: &str,
+    ) -> Result<(AgentRevisionConfiguration, u64), AgentRevisionReadError> {
+        let stream_id = AgentRevisionStreamId::new(reference.agent_id.clone())?;
+        let replayed = replay_registry(&self.history, &stream_id, self.max_events).await?;
+        let revision = replayed.revision(reference.revision_number)?;
+        if replayed.parent.as_deref() != Some(project_id) || revision.reference() != reference {
+            return Err(AgentRevisionReadError::RevisionMismatch);
+        }
+        revision.require_active()?;
+        Ok((self.join_configuration(revision).await?, replayed.last_archive))
+    }
+}
+
+impl ReplayedAgentRegistry {
+    fn revision(&self, revision_number: u64) -> Result<AgentRevisionRead, AgentRevisionReadError> {
+        let Some(agent) = self.state.present() else {
             return Err(AgentRevisionReadError::MissingHistory);
         };
         let lifecycle = agent
@@ -1174,6 +1197,8 @@ impl AgentRevisionReader {
 
 #[derive(Clone, Debug)]
 struct ReplayedAgentRegistry {
+    parent: Option<String>,
+    last_archive: u64,
     state: AgentRegistryState,
     current_position: Option<StreamPosition>,
     events: Vec<StreamEvent>,
@@ -1201,12 +1226,16 @@ async fn replay_registry(
             Err(AgentRevisionReadError::IncompleteHistory)
         } else {
             Ok(ReplayedAgentRegistry {
+                parent: None,
+                last_archive: 0,
                 state: AgentRegistryState::default(),
                 current_position: None,
                 events: Vec::new(),
             })
         };
     }
+    let mut parent = None;
+    let mut last_archive = 0;
     let mut state = AgentRegistryState::default();
     let mut previous: Option<StreamPosition> = None;
     let mut event_ids = BTreeSet::new();
@@ -1231,6 +1260,12 @@ async fn replay_registry(
         let EventDecodeOutcome::Decoded(decoded) = decoded else {
             return Err(AgentRevisionReadError::UnknownEvent(event.event.r#type.clone()));
         };
+        use agent::__buffa::oneof::agent_event::Event;
+        match &decoded.0.event {
+            Some(Event::AgentProvisioned(genesis)) => parent = Some(genesis.parent.clone()),
+            Some(Event::AgentArchived(_)) => last_archive = event.stream_position.as_u64(),
+            _ => {}
+        }
         state = state
             .evolve(&decoded)
             .map_err(|error| AgentRevisionReadError::Evolve(error.to_string()))?;
@@ -1247,6 +1282,8 @@ async fn replay_registry(
         return Err(AgentRevisionReadError::StreamIdentityMismatch);
     }
     Ok(ReplayedAgentRegistry {
+        parent,
+        last_archive,
         state,
         current_position: response.current_position,
         events: response.events,
