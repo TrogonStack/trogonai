@@ -4,14 +4,12 @@ use std::num::NonZeroU32;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
-use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
-    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentRegistryEvent,
-    AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId, ManagedReadyPlanIdentity,
-    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream, wire::agent,
+    AgentConfigurationArtifactReader, AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionReader,
+    AgentRevisionStreamId, ManagedReadyPlanIdentity, provision_agent_revision_history_stream, wire::agent,
     wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
 };
 use trogon_team_nats::{
@@ -20,6 +18,8 @@ use trogon_team_nats::{
 };
 use trogon_team_service::{TeamCaller, TeamService};
 use trogonai_proto::teams::{AddMemberRequest, AgentId, CreateTeamRequest, ProjectId, TeamId, TenantId};
+
+use super::super::plan;
 
 type Membership = TeamService<TeamJetStreamStore, ProjectTeamPolicy<LiveTeamHierarchy>, ProjectAgentDirectory>;
 
@@ -72,7 +72,29 @@ async fn bucket(js: &jetstream::Context, name: &str) -> kv::Store {
     .unwrap()
 }
 
-async fn provision_agent(
+/// Confirms the Session already provisioned this Agent revision under the shared registry.
+async fn require_existing_agent(
+    js: &jetstream::Context,
+    registry: &AgentRevisionHistoryConfig,
+    plan: &ManagedReadyPlanIdentity,
+) {
+    let reader = AgentRevisionReader::open(js.clone(), registry.clone()).await.unwrap();
+    let existing = reader.read_active(plan.agent_revision()).await.unwrap();
+    assert_eq!(existing.reference(), plan.agent_revision());
+    assert_eq!(
+        existing
+            .configuration()
+            .configuration_digest
+            .as_option()
+            .unwrap()
+            .value
+            .as_slice(),
+        plan.configuration_digest().as_slice()
+    );
+}
+
+/// Seeds a mismatched registry for negative assignment checks only.
+async fn provision_mismatched_agent(
     js: &jetstream::Context,
     registry: &AgentRevisionHistoryConfig,
     plan: &ManagedReadyPlanIdentity,
@@ -83,6 +105,7 @@ async fn provision_agent(
         StreamSubject::new(registry.subject_for(&AgentRevisionStreamId::new(agent.as_str()).unwrap())).unwrap();
     let change = RegistryChange::AgentProvisioned(Box::new(agent::AgentProvisioned {
         agent_id: agent.clone(),
+        display_name: format!("mismatched fixture {agent}"),
         parent: plan.project_id().value.clone(),
         revision: plan.agent_revision().revision_number,
         configuration_ref: agent::AgentConfigurationRef {
@@ -93,7 +116,10 @@ async fn provision_agent(
             .into(),
         }
         .into(),
-        public_identity_key: agent::Ed25519PublicJwk { x: "A".repeat(43) }.into(),
+        public_identity_key: agent::Ed25519PublicJwk {
+            x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+        }
+        .into(),
         ..Default::default()
     }));
     let event = AgentRegistryEvent(agent::AgentEvent { event: Some(change) });
@@ -123,20 +149,19 @@ async fn membership(js: &jetstream::Context, registry: &AgentRevisionHistoryConf
     TeamService::new(store, policy, directory)
 }
 
-/// Seeds live project placement, admin membership, registry pins and a checkout
-/// Team for `plans`.
+/// Seeds live project placement, admin membership, and a checkout Team for
+/// Agents that Session Start already provisioned into the shared registry.
 ///
 /// Caller must already create an empty `TEAM_SESSIONS` bucket. This helper never
-/// writes session bindings or assignment inventory.
+/// writes session bindings or assignment inventory, and never appends Agent
+/// registry history a second time.
 async fn seed_team_roster(
     js: &jetstream::Context,
     plans: &[&ManagedReadyPlanIdentity],
 ) -> (AgentRevisionHistoryConfig, ProjectId) {
     assert!(!plans.is_empty());
     let project = project_from(plans[0]);
-    let registry = AgentRevisionHistoryConfig::new("TEAM_AGENT_REGISTRY", "fixture.team.registry", 1).unwrap();
-    provision_agent_revision_history_stream(js, &registry).await.unwrap();
-
+    let registry = plan::registry_config();
     let hierarchy = bucket(js, RESOURCE_HIERARCHY).await;
     let roles = bucket(js, PROJECT_MEMBERSHIP_BUCKET).await;
     hierarchy
@@ -168,7 +193,7 @@ async fn seed_team_roster(
             )
             .await
             .unwrap();
-        provision_agent(js, &registry, plan, plan.configuration_digest()).await;
+        require_existing_agent(js, &registry, plan).await;
     }
 
     let service = membership(js, &registry, project.clone()).await;
@@ -231,32 +256,23 @@ pub(super) async fn paired_team_access(
     (access, registry)
 }
 
-/// Publish the exact configuration bytes used to attest each Ready Session.
+/// Read the original configuration through the same lookup-only API used for grants.
 pub(super) async fn paired_role_access(
     js: &jetstream::Context,
     registry: AgentRevisionHistoryConfig,
     plans: [(&ManagedReadyPlanIdentity, &[u8]); 2],
 ) -> (TeamRolePublisher, ManagedRoleAccess) {
     let project = project_from(plans[0].0);
-    let artifacts =
-        AgentConfigurationArtifactStoreConfig::new("TEAM_AGENT_CONFIG", "fixture.team.configurations", 1).unwrap();
-    provision_agent_configuration_artifact_stream(js, &artifacts)
-        .await
-        .unwrap();
-    let writer = AgentConfigurationArtifactWriter::open(js.clone(), artifacts.clone())
+    let artifacts = plan::artifact_config();
+    let reader = AgentConfigurationArtifactReader::open(js, artifacts.clone())
         .await
         .unwrap();
     for (plan, bytes) in plans {
-        assert_eq!(Sha256::digest(bytes).as_slice(), plan.configuration_digest().as_slice());
-        let artifact = agent::StoredAgentConfiguration {
-            configuration_digest: agent::Digest {
-                algorithm: "sha256".into(),
-                value: plan.configuration_digest().to_vec(),
-            }
-            .into(),
-            configuration_bytes: bytes.to_vec(),
-        };
-        writer.store_once(&artifact).await.unwrap();
+        let original = reader
+            .lookup(plan.agent_revision().configuration.as_option().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(original.configuration_bytes, bytes);
     }
     bucket(js, TEAM_ROLE_ASSIGNMENTS).await;
     let publisher = TeamRolePublisher::open(js, registry.clone(), artifacts.clone())
@@ -274,7 +290,7 @@ pub(super) async fn mismatched_registry(js: &jetstream::Context, plan: &ManagedR
     provision_agent_revision_history_stream(js, &registry).await.unwrap();
     let mut digest = *plan.configuration_digest();
     digest[0] ^= 1;
-    provision_agent(js, &registry, plan, &digest).await;
+    provision_mismatched_agent(js, &registry, plan, &digest).await;
     ManagedTeamAccess::open(js.clone(), tenant(), project_from(plan), registry, capacity())
         .await
         .unwrap()

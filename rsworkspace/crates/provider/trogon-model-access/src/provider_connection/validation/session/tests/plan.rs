@@ -1,17 +1,23 @@
 use std::{sync::Arc, time::Instant};
 
+use async_nats::jetstream::Context;
 use buffa::{Message, MessageName};
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
+use trogon_decider_runtime::CommandId;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::{
-    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPrimaryModelResolver,
-    ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease, PlanError, PlanOwnerContext,
-    PlanOwners, RegisteredPlanDecoder, RuntimePlanInterpreter, VerifiedPlanSourceLease,
+    AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter,
+    AgentProvisionCommand, AgentRevisionAuthorityLease, AgentRevisionHistoryConfig, AgentRevisionPlanSource,
+    AgentRevisionReader, AgentRevisionWriter, DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter,
+    ManagedPrimaryModelResolver, ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease,
+    PlanError, PlanOwnerContext, PlanOwners, RegisteredPlanDecoder, RuntimePlanInterpreter, VerifiedPlanSourceLease,
+    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
     wire::{agent, plan},
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
+use uuid::Uuid;
 
 use super::super::{ApprovalLease, ProviderProtocol};
 
@@ -19,6 +25,12 @@ pub(super) const ATTEMPT_ID: &str = "attempt";
 pub(super) const REMOTE_SUBJECT: &str = "supervisor";
 const HOST_STORAGE: &str = "fixture-host";
 pub(super) const HOST_BYTES: &[u8] = b"host";
+
+/// Shared protected registry used by managed Sessions and Team roster fixtures.
+pub(super) const REGISTRY_STREAM: &str = "TEAM_AGENT_REGISTRY";
+pub(super) const REGISTRY_SUBJECT_PREFIX: &str = "fixture.team.registry";
+pub(super) const ARTIFACT_STREAM: &str = "TEAM_AGENT_CONFIG";
+pub(super) const ARTIFACT_SUBJECT_PREFIX: &str = "fixture.team.configurations";
 
 pub(super) fn launch_owner() -> SubjectPrincipal {
     SubjectPrincipal::from_tokens("service", "supervisor").unwrap()
@@ -96,10 +108,26 @@ pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDrive
     named_driver(driver_name(route.protocol.and_then(|value| value.as_known()).unwrap()))
 }
 
+fn public_identity_key() -> agent::Ed25519PublicJwk {
+    agent::Ed25519PublicJwk {
+        x: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".into(),
+    }
+}
+
+pub(super) fn registry_config() -> AgentRevisionHistoryConfig {
+    AgentRevisionHistoryConfig::new(REGISTRY_STREAM, REGISTRY_SUBJECT_PREFIX, 1).unwrap()
+}
+
+pub(super) fn artifact_config() -> AgentConfigurationArtifactStoreConfig {
+    AgentConfigurationArtifactStoreConfig::new(ARTIFACT_STREAM, ARTIFACT_SUBJECT_PREFIX, 1).unwrap()
+}
+
 /// Only the matching Session may complete a dynamic model turn.
 pub(super) type ExpectedTurn = Arc<std::sync::OnceLock<(uuid::Uuid, String)>>;
 
-pub(super) fn managed_named(
+/// Builds the managed plan and provisions its original Agent revision before Session Start.
+pub(super) async fn managed_named(
+    js: &Context,
     project: &str,
     mut route: plan::ResolvedModelRoute,
     session_id: &str,
@@ -184,22 +212,121 @@ pub(super) fn managed_named(
         .into(),
         candidate_ref: Default::default(),
     };
+    let interpreter = Interpreter {
+        implementation,
+        settings,
+    };
+    let deadline = Instant::now() + super::AUTHORITY_LIFETIME;
+    let retained = Box::pin(provision_and_admit(
+        js,
+        project,
+        &revision,
+        &original,
+        interpreter,
+        deadline,
+    ))
+    .await;
     let owners = Owners {
         expected_turn,
         model_policy,
         project: project.into(),
         key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
         revision,
-        original: original.clone(),
-        implementation,
-        settings,
+        retained: Arc::new(retained),
         route,
-        deadline: Instant::now() + super::AUTHORITY_LIFETIME,
+        deadline,
     };
     (Arc::new(owners), command, plan, original)
 }
 
-// Keep the approved provider route and the original native settings outside the submitted plan.
+/// Provisions the original artifact and Agent revision, then retains one plan-source lease.
+async fn provision_and_admit(
+    js: &Context,
+    project: &str,
+    revision: &agent::AgentRevisionRef,
+    original: &[u8],
+    interpreter: Interpreter,
+    deadline: Instant,
+) -> VerifiedPlanSourceLease<AgentRevisionAuthorityLease, Interpreter> {
+    let registry = registry_config();
+    let artifacts = artifact_config();
+    provision_agent_revision_history_stream(js, &registry).await.unwrap();
+    provision_agent_configuration_artifact_stream(js, &artifacts)
+        .await
+        .unwrap();
+    let artifact_writer = AgentConfigurationArtifactWriter::open(js.clone(), artifacts.clone())
+        .await
+        .unwrap();
+    let configuration = revision.configuration.as_option().unwrap().clone();
+    artifact_writer
+        .store_once(&agent::StoredAgentConfiguration {
+            configuration_digest: configuration.configuration_digest.clone(),
+            configuration_bytes: original.to_vec(),
+        })
+        .await
+        .unwrap();
+    let artifact_reader = AgentConfigurationArtifactReader::open(js, artifacts).await.unwrap();
+    let writer = AgentRevisionWriter::open(js.clone(), registry.clone(), artifact_reader.clone())
+        .await
+        .unwrap();
+    let provisioned = writer
+        .provision(AgentProvisionCommand {
+            command_id: CommandId::new(Uuid::new_v4()),
+            agent_id: revision.agent_id.clone(),
+            display_name: format!("managed fixture {}", revision.agent_id),
+            parent: project.into(),
+            configuration,
+            public_identity_key: public_identity_key(),
+            provisioning_id: None,
+            fork_origin: None,
+        })
+        .await
+        .unwrap();
+    assert_eq!(provisioned.revision().reference(), revision);
+    let reader = AgentRevisionReader::open(js.clone(), registry)
+        .await
+        .unwrap()
+        .with_artifact_reader(artifact_reader);
+    let plan_source = AgentRevisionPlanSource::new(reader, interpreter);
+    let retained = plan_source.admit(project, revision.clone(), deadline).await.unwrap();
+    retained.require_live().unwrap();
+    retained
+}
+
+/// Runtime projection for the retained Agent revision. Kept separate from
+/// [`Owners`] so [`AgentRevisionPlanSource`] does not recurse through itself.
+#[derive(Clone)]
+pub(super) struct Interpreter {
+    implementation: agent::AgentImplementation,
+    settings: agent::NativeConfiguration,
+}
+
+impl RuntimePlanInterpreter for Interpreter {
+    fn implementation(&self) -> &agent::AgentImplementation {
+        &self.implementation
+    }
+    fn settings_contract(&self) -> &agent::ConfigurationContractRef {
+        &self.settings.contract
+    }
+    fn settings_type_url(&self) -> &str {
+        agent::ModelSelection::TYPE_URL
+    }
+    fn execution_contract(&self) -> &agent::ConfigurationContractRef {
+        self.settings_contract()
+    }
+    fn validate_and_project(
+        &self,
+        original: &agent::AgentConfiguration,
+        _: &plan::SessionExecutionPlan,
+    ) -> Result<agent::NativeConfiguration, PlanError> {
+        if original.settings.value.as_ref() != self.settings.configuration_bytes {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        Ok(self.settings.clone())
+    }
+}
+
+// Keep the approved provider route and retained registry authority outside the submitted plan.
 #[derive(Clone)]
 pub(super) struct Owners {
     expected_turn: ExpectedTurn,
@@ -207,16 +334,14 @@ pub(super) struct Owners {
     project: String,
     key: SessionKey,
     revision: agent::AgentRevisionRef,
-    original: Vec<u8>,
-    implementation: agent::AgentImplementation,
-    settings: agent::NativeConfiguration,
+    retained: Arc<VerifiedPlanSourceLease<AgentRevisionAuthorityLease, Interpreter>>,
     route: plan::ResolvedModelRoute,
     deadline: Instant,
 }
 
 impl PlanOwners for Owners {
     type SourceLease = Self;
-    type PlanLease = ManagedVerifiedPlanSourceLease<Self, Self, ApprovalLease>;
+    type PlanLease = ManagedVerifiedPlanSourceLease<AgentRevisionAuthorityLease, Interpreter, ApprovalLease>;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
         if (caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() && caller != &launch_owner())
@@ -229,17 +354,10 @@ impl PlanOwners for Owners {
     }
 
     async fn admit_plan(&self, context: PlanOwnerContext<'_>) -> Result<Self::PlanLease, PlanError> {
-        let authority = self.authorize_source(context.caller, context.key).await?;
-        let source = VerifiedPlanSourceLease::new(
-            authority,
-            self.revision.clone(),
-            self.original.clone(),
-            None,
-            self.project.clone(),
-            self.clone(),
-        )?;
+        self.authorize_source(context.caller, context.key).await?;
+        self.retained.require_live()?;
         let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
-        ManagedVerifiedPlanSourceLease::new(source, policy, self)
+        ManagedVerifiedPlanSourceLease::new(self.retained.as_ref().clone(), policy, self)
     }
 
     async fn authorize_delegation(&self, _: DelegationOwnerContext<'_>) -> Result<Self, PlanError> {
@@ -323,42 +441,18 @@ impl SessionAdmissionLease for Owners {
     type Error = PlanError;
 
     fn require_live(&self) -> Result<(), PlanError> {
+        self.retained.require_live()?;
         (Instant::now() < self.deadline)
             .then_some(())
             .ok_or(PlanError::AuthorityWithdrawn)
     }
 
     fn deadline(&self) -> Instant {
-        self.deadline
+        self.deadline.min(self.retained.deadline())
     }
 
     async fn withdrawn(&self) {
-        tokio::time::sleep_until(self.deadline.into()).await;
-    }
-}
-
-impl RuntimePlanInterpreter for Owners {
-    fn implementation(&self) -> &agent::AgentImplementation {
-        &self.implementation
-    }
-    fn settings_contract(&self) -> &agent::ConfigurationContractRef {
-        &self.settings.contract
-    }
-    fn settings_type_url(&self) -> &str {
-        agent::ModelSelection::TYPE_URL
-    }
-    fn execution_contract(&self) -> &agent::ConfigurationContractRef {
-        self.settings_contract()
-    }
-    fn validate_and_project(
-        &self,
-        original: &agent::AgentConfiguration,
-        _: &plan::SessionExecutionPlan,
-    ) -> Result<agent::NativeConfiguration, PlanError> {
-        if original.settings.value.as_ref() != self.settings.configuration_bytes {
-            return Err(PlanError::OriginalSourceMismatch);
-        }
-        Ok(self.settings.clone())
+        self.retained.withdrawn().await;
     }
 }
 

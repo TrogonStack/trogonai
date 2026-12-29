@@ -36,6 +36,7 @@ pub(super) struct ManagedSession {
     digest: wire::Digest,
     /// Exact AgentConfiguration bytes behind the pinned digest for this Session.
     original_configuration: Vec<u8>,
+    agent_revision: trogon_session_plan::wire::agent::AgentRevisionRef,
     supervisor: Arc<SupervisorReady>,
     relay_key: trogon_connector_relay::RelayConfirmationKey,
     signature: ed25519_dalek::Signature,
@@ -65,8 +66,16 @@ impl ManagedSession {
         let driver = plan::route_driver(&route);
         let expected_turn = plan::ExpectedTurn::default();
         let (model_policy, policy) = watch::channel(true);
-        let (owners, command, plan, original_configuration) =
-            plan::managed_named(project, route, session_id, agent_id, expected_turn.clone(), policy);
+        let (owners, command, plan, original_configuration) = Box::pin(plan::managed_named(
+            js,
+            project,
+            route,
+            session_id,
+            agent_id,
+            expected_turn.clone(),
+            policy,
+        ))
+        .await;
         let mut history = History::create(js, tenant, owners, &command, broker).await;
         let start_digest = history.start().await;
         let namespace = history.key.namespace().clone();
@@ -195,6 +204,7 @@ impl ManagedSession {
                 driver,
                 digest,
                 original_configuration,
+                agent_revision: plan.agent_revision.as_option().unwrap().clone(),
                 expected_turn,
                 supervisor: Arc::new(supervisor),
                 signature,

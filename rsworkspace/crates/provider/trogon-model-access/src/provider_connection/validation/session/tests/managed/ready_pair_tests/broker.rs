@@ -72,13 +72,26 @@ fn host_denied_kv_writes() -> Vec<&'static str> {
 fn host_denied_publishes() -> Vec<String> {
     let mut deny: Vec<String> = host_denied_kv_writes().into_iter().map(str::to_owned).collect();
     deny.extend([
+        "fixture.team.registry.>".to_owned(),
+        "fixture.team.configurations.>".to_owned(),
         "_INBOX.*.approvals.>".to_owned(),
         "*.model-access.approvals.>".to_owned(),
         "*.model_access.v1.sender_recovery.>".to_owned(),
         "$JS.API.STREAM.LIST".to_owned(),
         "$JS.API.STREAM.NAMES".to_owned(),
     ]);
-    for stream in [APPROVAL_STREAM, "PROVIDER_SENDER_RECOVERIES"] {
+    for operation in [
+        "CREATE",
+        "UPDATE",
+        "DELETE",
+        "PURGE",
+        "RESTORE",
+        "SNAPSHOT",
+        "MSG.DELETE",
+    ] {
+        deny.push(format!("$JS.API.STREAM.{operation}.TEAM_AGENT_REGISTRY"));
+    }
+    for stream in [APPROVAL_STREAM, "PROVIDER_SENDER_RECOVERIES", "TEAM_AGENT_CONFIG"] {
         // Stream and consumer APIs place the stream name after one or
         // two operation tokens. Deny both exact and suffixed forms.
         for prefix in ["$JS.API.*.*", "$JS.API.*.*.*"] {
@@ -189,7 +202,7 @@ impl Broker {
                     },
                     "subscribe": {
                         "allow": [">"],
-                        "deny": ["_INBOX.*.approvals.>", "*.model-access.approvals.>", "*.model_access.v1.sender_recovery.>"]
+                        "deny": ["fixture.team.registry.>", "fixture.team.configurations.>", "_INBOX.*.approvals.>", "*.model-access.approvals.>", "*.model_access.v1.sender_recovery.>"]
                     },
                 }
             }),
