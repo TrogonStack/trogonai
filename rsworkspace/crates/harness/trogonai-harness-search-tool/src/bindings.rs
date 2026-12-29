@@ -18,7 +18,7 @@ pub(super) use workspace_search::{Match, MatchCounts};
 
 use super::{Value, render, shown_under, string_field};
 use crate::constants::{
-    ACTION_LABEL, COMPLETED_ACTION_LABEL, DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA,
+    ACTION_LABEL, CANDIDATES, COMPLETED_ACTION_LABEL, DEFAULT_ENTRIES, DESCRIPTION, FOOTER_RESERVE_BYTES, NAME, SCHEMA,
 };
 #[cfg(not(feature = "glob"))]
 use crate::constants::{MAX_CONTEXT_LINES, MAX_ENTRIES};
@@ -59,7 +59,11 @@ impl Guest for Component {
                 activity: ActivityKind::Read,
                 action_label: ACTION_LABEL.to_owned(),
                 completed_action_label: COMPLETED_ACTION_LABEL.to_owned(),
-                label_arg_kind: LabelArgKind::Pattern,
+                label_arg_kind: if CANDIDATES {
+                    LabelArgKind::Path
+                } else {
+                    LabelArgKind::Pattern
+                },
                 label_arg_default: "files".to_owned(),
             },
             file_mutation: None,
@@ -79,16 +83,26 @@ impl Guest for Component {
             return Err(CallError::Cancelled);
         }
 
+        if CANDIDATES && request.input_json.len() > crate::constants::MAX_CANDIDATE_INPUT_BYTES {
+            return Err(CallError::InvalidArguments(
+                "candidate request exceeds 64 KiB".to_owned(),
+            ));
+        }
         let input: Value = serde_json::from_str(&request.input_json)
             .map_err(|error| CallError::InvalidArguments(error.to_string()))?;
-        let pattern = string_field(&input, "pattern")?
-            .filter(|pattern| !pattern.is_empty())
-            .ok_or_else(|| CallError::InvalidArguments("missing pattern".to_owned()))?;
-        let path = search_path(&input)?;
         let cursor = cursor(&input)?;
+        let (query, pattern, grep_options) = if CANDIDATES {
+            validate_candidates(&input)?;
+            (Query::Candidates, None, None)
+        } else {
+            let pattern = string_field(&input, "pattern")?
+                .filter(|pattern| !pattern.is_empty())
+                .ok_or_else(|| CallError::InvalidArguments("missing pattern".to_owned()))?;
+            let options = grep_options(&input, cursor.is_some())?;
+            (query(&input, pattern.clone())?, Some(pattern), options)
+        };
+        let path = search_path(&input)?;
         let max_entries = max_entries(&input)?;
-        let grep_options = grep_options(&input, cursor.is_some())?;
-        let query = query(&input, pattern.clone())?;
         let glob_filter = if cfg!(feature = "glob") {
             None
         } else {
@@ -160,7 +174,10 @@ impl Guest for Component {
         }
 
         Ok(Outcome {
-            content: render(&page, &pattern, grep_options.map(|options| options.mode)),
+            content: match pattern {
+                Some(pattern) => render(&page, &pattern, grep_options.map(|options| options.mode)),
+                None => candidate_page(&page, limit)?,
+            },
             images: Vec::new(),
             is_error: false,
             touched_paths: Vec::new(),
@@ -169,6 +186,47 @@ impl Guest for Component {
             observations: None,
         })
     }
+}
+
+fn validate_candidates(input: &Value) -> Result<(), CallError> {
+    let fields = input
+        .as_object()
+        .ok_or_else(|| CallError::InvalidArguments("expected an object".to_owned()))?;
+    for (name, value) in fields {
+        let valid = match name.as_str() {
+            "path" | "include" | "cursor" => value.as_str().is_some_and(|text| !text.is_empty()),
+            "head_limit" => value
+                .as_u64()
+                .is_some_and(|limit| (1..=u64::from(DEFAULT_ENTRIES)).contains(&limit)),
+            _ => false,
+        };
+        if !valid {
+            return Err(CallError::InvalidArguments("invalid candidate search field".to_owned()));
+        }
+    }
+    Ok(())
+}
+
+fn candidate_page(page: &Page, limit: u64) -> Result<String, CallError> {
+    let paths = page
+        .matches
+        .iter()
+        .map(|hit| &hit.path.relative_path)
+        .collect::<Vec<_>>();
+    let content = serde_json::json!({
+        "paths": paths,
+        "cursor": page.next,
+        "incomplete": page.incomplete,
+        "truncated": page.truncated,
+    })
+    .to_string();
+    // Quoting paths and expanding an admitted root can outgrow the host's raw page.
+    if content.len() as u64 > limit {
+        return Err(CallError::Failed(
+            "candidate page exceeds the result limit; reduce head_limit".to_owned(),
+        ));
+    }
+    Ok(content)
 }
 
 #[cfg(not(feature = "glob"))]

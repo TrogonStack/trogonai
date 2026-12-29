@@ -1,4 +1,11 @@
 //! Host admission of model and tool calls in a single hosted turn.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The checkpoint payload is assembled from dynamic call state."
+    )
+)]
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};

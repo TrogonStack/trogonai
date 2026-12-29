@@ -16,3 +16,14 @@ relay:
     url: tls://nats.example.com:4222
     credentialsSecret:
       name: console-nats-credentials
+natsAdministration:
+  # Set enabled to true and provide a dedicated NATS identity plus access policy.
+  enabled: false
+  nats:
+    url: tls://nats.example.com:4222
+    credentialsSecret:
+      name: console-nats-administration-credentials
+      key: credentials.creds
+  accessSecret:
+    name: console-nats-administration
+    key: access.toml

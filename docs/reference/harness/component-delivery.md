@@ -29,7 +29,7 @@ async ABI.
 | `skills-embed` | Typed `agent` sessions with a host-supplied skill catalog and grant checks on each read | `rsworkspace/target/components/trogonai-skills-embed.wasm` | `trogonai-harness-core-component` with feature `skills-embed` |
 | `workspace-read-tool` | `tool` (`describe`, `call`); reads and lists through host `workspace-read` | `rsworkspace/target/components/trogonai-workspace-read-tool.wasm` (`read_file`), `rsworkspace/target/components/trogonai-list-files-tool.wasm` (`list_files`) | `trogonai-harness-workspace-read-tool`, with feature `list` for the second artifact |
 | `workspace-mutation-tool` | `tool` (`describe`, `call`); stages, authorizes, and commits through host `workspace-mutate` | `rsworkspace/target/components/trogonai-write-tool.wasm` (`write_file`), `rsworkspace/target/components/trogonai-edit-tool.wasm` (`edit_file`), `rsworkspace/target/components/trogonai-create-folder-tool.wasm` (`create_folder`), `rsworkspace/target/components/trogonai-delete-tool.wasm` (`delete_file`), `rsworkspace/target/components/trogonai-rename-tool.wasm` (`rename_file`), `rsworkspace/target/components/trogonai-copy-tool.wasm` (`copy_file`) | `trogonai-harness-mutation-tool`, with feature `edit`, `create-folder`, `delete-file`, `rename-file` or `copy-file` for each artifact after the first |
-| `search-tool` | `tool` (`describe`, `call`); searches through host `workspace-search` | `rsworkspace/target/components/trogonai-grep-tool.wasm` (`grep_files`), `rsworkspace/target/components/trogonai-glob-tool.wasm` (`glob_files`) | `trogonai-harness-search-tool`, with feature `glob` for the second artifact |
+| `search-tool` | `tool` (`describe`, `call`); searches through host `workspace-search` | `rsworkspace/target/components/trogonai-grep-tool.wasm` (`grep_files`), `rsworkspace/target/components/trogonai-glob-tool.wasm` (`glob_files`), `rsworkspace/target/components/trogonai-candidates-tool.wasm` (`candidate_files`) | `trogonai-harness-search-tool`, with `glob` for path globs or `candidates` for candidate paths |
 | `process-tool` | `tool` (`describe`, `call`); runs one shell command through host `process` | `rsworkspace/target/components/trogonai-process-tool.wasm` (`workspace_execute`) | `trogonai-harness-process-tool` |
 | `check-tool` | `tool` (`describe`, `call`); runs one declared check through host `process`, reading input revisions through `workspace-read` and receipts through `check-receipts` | `rsworkspace/target/components/trogonai-check-tool.wasm` (`run_check`) | `trogonai-harness-check-tool` |
 | `desktop-tool` | `tool` (`describe`, `call`); opens one approved URL or path through host `url-opener` | `rsworkspace/target/components/trogonai-desktop-tool.wasm` (`open_file`) | `trogonai-harness-desktop-tool` |
@@ -82,13 +82,14 @@ no workspace, network or process access. Shipped tool roles include
 `workspace-read-tool` (guest
 `rsworkspace/target/components/trogonai-workspace-read-tool.wasm`), `workspace-mutation-tool` (guests
 `rsworkspace/target/components/trogonai-write-tool.wasm` and `rsworkspace/target/components/trogonai-edit-tool.wasm`), and `search-tool` (guests
-`rsworkspace/target/components/trogonai-grep-tool.wasm` and `rsworkspace/target/components/trogonai-glob-tool.wasm`), `process-tool` (guest
+`rsworkspace/target/components/trogonai-grep-tool.wasm`, `rsworkspace/target/components/trogonai-glob-tool.wasm` and
+`rsworkspace/target/components/trogonai-candidates-tool.wasm`), `process-tool` (guest
 `rsworkspace/target/components/trogonai-process-tool.wasm`), `pty-tool` (guest
 `rsworkspace/target/components/trogonai-pty-tool.wasm`), `http-tool` (guest
 `rsworkspace/target/components/trogonai-http-tool.wasm`), and `desktop-tool` (guest
 `rsworkspace/target/components/trogonai-desktop-tool.wasm`),
 loaded by `trogonai_harness_wasmtime_host::tool_role`. One role component describes exactly
-one tool, so the two search tools are two artifacts built from one crate. The
+one tool. The search tools share a crate and each has its own artifact. The
 loader reads the world a component targets from the imports it declares, links
 only that world's imports, and refuses a component that matches no supported
 world. The host loads `stream-provider` through `component_roles::provider`,
@@ -125,8 +126,8 @@ specific to each fixture in [component evidence](/reference/harness/component-ev
 write/edit acceptance runs through the read, write and edit tool components that
 `--allow-workspace-files` serves. Each role call runs in a fresh store under a resource budget, and
 the invocation's
-cancellation is the role's cancellation. The search tools are `grep_files` and
-`glob_files`, read-only and approved by path. `grep_files` carries `mode`
+cancellation is the role's cancellation. The search tools `grep_files`, `glob_files` and
+`candidate_files` are read-only and require path approval. `grep_files` carries `mode`
 (`matches`, `files_with_matches`, `count`), `head_limit`, `offset`, and
 `context_lines` (capped at 5 per side, read from files up to 200 KiB) and
 renders the `[grep]` output text,
@@ -674,10 +675,16 @@ durability or recovery from every crash point; see
   larger source is refused.
 - `grep_files` confines its search root to the one admitted workspace (no
   external paths), and a page holds at most 100 results, with at most 2000
-  matches collected per search. `glob_files` has no `mode`, `offset`, or
-  `context_lines`.
+  matches collected per search. `glob_files` accepts `matches` or `count`
+  as its `mode`. It has no `offset` or `context_lines`.
 - `workspace-search` serves `glob`, `grep` and bounded `candidates` queries.
-  The shipped search components issue only `glob` and `grep`. A component
-  can request `candidates` to list matching paths without reading file contents.
+  Load `trogonai-candidates-tool.wasm` with `--tool-component` to opt into
+  `candidate_files`. The default file tools stay unchanged. The tool lists
+  paths without reading file contents. A request of up to 64 KiB accepts
+  an optional `path`, an `include` glob, a `head_limit` from 1 to 100
+  (default 100) and a `cursor` from a previous page. The JSON result has
+  `paths`, `truncated`, `incomplete` and `cursor`. When `cursor` is a string,
+  pass it with the same path and filter to fetch more. When `incomplete`
+  is true, the host may have skipped paths even on the last page.
   The host refuses `semantic` queries. A cursor binds the workspace, query,
   filters and preceding page. It does not pin a revision of the workspace.

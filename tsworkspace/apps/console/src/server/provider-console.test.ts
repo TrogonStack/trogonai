@@ -5,13 +5,11 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { workflowManagement } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
 import { matchesProviderPage, providerConsole } from './provider-console';
-import { workflowPaths, workflowPort, workflowService } from './workflow-gateway';
 
 const origin = 'https://localhost:8443';
 const features = new Set(['provider-settings'] as const);
@@ -26,15 +24,15 @@ beforeEach(() => {
   writeFileSync(join(dist, 'assets', 'demo-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'settings-test.js'), 'export {}');
   writeFileSync(join(dist, 'assets', 'board-console-test.js'), 'export {}');
-  writeFileSync(join(dist, 'assets', 'workflows-test.js'), 'export {}');
+  writeFileSync(join(dist, 'assets', 'nats-administration-test.js'), 'export {}');
   mkdirSync(join(dist, '.vite'));
   writeFileSync(
     join(dist, '.vite', 'manifest.json'),
     JSON.stringify({
       'index.html': { file: 'assets/index-test.js' },
       'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
-      'src/routes/workflows.tsx?tsr-split=component': { file: 'assets/workflows-test.js' },
       'src/board-console.tsx': { file: 'assets/board-console-test.js' },
+      'src/routes/nats-administration.index.tsx': { file: 'assets/nats-administration-test.js' },
     }),
   );
 });
@@ -192,6 +190,85 @@ it('requires a live relay session for settings code, forwarding only the Console
   expect(await call('GET', script, { cookie })).toMatchObject({ status: 401, text: '' });
   expect(seen).toHaveBeenCalledTimes(3);
   for (const args of seen.mock.calls) expect(args).toEqual(['POST', '/auth/session', origin, session]);
+});
+
+it('sends only the NATS Administration RPC to the Console-owned backend', async () => {
+  const relay = vi.fn<RequestListener>((_, res) => res.writeHead(200).end('provider relay'));
+  const nats = vi.fn<RequestListener>((_, res) => res.writeHead(200).end('console nats backend'));
+  const relayPort = await listen(relay);
+  const natsAdministrationPort = await listen(nats);
+  const consolePort = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration'] as const),
+      dist,
+      origin,
+      relayPort,
+      natsAdministrationPort,
+    }),
+  );
+  const call = client(consolePort, origin);
+  const natsPath = '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
+  const providerPath =
+    '/trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus';
+  expect((await call('POST', natsPath, { origin }, 'request')).text).toBe('console nats backend');
+  expect((await call('POST', providerPath, { origin }, 'request')).text).toBe('provider relay');
+  expect(nats).toHaveBeenCalledOnce();
+  expect(nats.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', url: natsPath });
+  expect(relay).toHaveBeenCalledOnce();
+  expect(relay.mock.calls[0]?.[0]).toMatchObject({ method: 'POST', url: providerPath });
+});
+
+it('serves NATS Administration only when the relay feature is configured', async () => {
+  const relay = vi.fn<RequestListener>((req, res) =>
+    req.url === '/auth/session'
+      ? res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end()
+      : res.writeHead(500).end(),
+  );
+  const nats = vi.fn<RequestListener>((_, res) => res.writeHead(503).end());
+  const relayPort = await listen(relay);
+  const natsAdministrationPort = await listen(nats);
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  const enabled = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration']),
+      dist,
+      origin,
+      relayPort,
+      natsAdministrationPort,
+    }),
+  );
+  const enabledCall = client(enabled, origin);
+  expect((await enabledCall('GET', '/nats-administration?environmentId=production', { origin, cookie })).status).toBe(
+    200,
+  );
+  expect((await enabledCall('GET', '/api/capabilities', { origin, cookie })).text).toContain('nats-administration');
+
+  const disabled = await listen(providerConsole({ features, dist, origin, relayPort, natsAdministrationPort }));
+  const disabledCall = client(disabled, origin);
+  expect((await disabledCall('GET', '/nats-administration?environmentId=production', { origin, cookie })).status).toBe(
+    404,
+  );
+  expect((await disabledCall('GET', '/api/capabilities', { origin, cookie })).text).not.toContain(
+    'nats-administration',
+  );
+});
+
+it('preserves the selected NATS environment through the hosted sign-in redirect', async () => {
+  const relayPort = await listen((_, res) => res.writeHead(500).end());
+  const consolePort = await listen(
+    providerConsole({
+      features: new Set(['provider-settings', 'nats-administration'] as const),
+      dist,
+      origin,
+      relayPort,
+    }),
+  );
+  const reply = await client(consolePort, origin)('GET', '/nats-administration?environmentId=staging', { origin });
+  expect(reply).toMatchObject({
+    status: 303,
+    headers: { location: '/provider-settings?view=personal#/nats-administration?environmentId=staging' },
+    text: '',
+  });
 });
 
 it('binds direct sign-out to the session the page names, without exposing the cookie', async () => {
@@ -487,11 +564,11 @@ it('never dispatches isolated OAuth endpoints from the managed Console', async (
 it('reads accounts from the relay across Console instances and never shares browser state', async () => {
   let connected = true;
   const paths: string[] = [];
-  const browser = { origin, cookie: '__Host-trogon_console=' + 's'.repeat(43) };
-  const other = { origin, cookie: '__Host-trogon_console=' + 'o'.repeat(43) };
+  const firstSession = '__Host-trogon_console=' + 'f'.repeat(43);
+  const otherSession = '__Host-trogon_console=' + 'o'.repeat(43);
   const relayPort = await listen((req, res) => {
     paths.push(req.url!);
-    if (req.headers.cookie !== browser.cookie) return res.writeHead(401).end();
+    if (req.headers.cookie !== firstSession) return res.writeHead(401).end();
     if (req.url === '/auth/provider/disconnect') {
       connected = false;
       return res.writeHead(204).end();
@@ -502,11 +579,12 @@ it('reads accounts from the relay across Console instances and never shares brow
     res.writeHead(404).end();
   });
   const first = await consoleClient(relayPort);
+  const browser = { origin, cookie: firstSession };
   const status = '/auth/provider/status';
   expect((await first('POST', status, browser)).text).toBe('active');
   const second = await consoleClient(relayPort);
   expect((await second('POST', status, browser)).text).toBe('active');
-  expect((await second('POST', status, other)).status).toBe(401);
+  expect((await second('POST', status, { origin, cookie: otherSession })).status).toBe(401);
   expect((await second('POST', status, { origin })).status).toBe(401);
   expect((await second('POST', '/auth/provider/disconnect', browser)).status).toBe(204);
   expect((await first('POST', status, browser)).text).toBe('disconnected');
@@ -580,116 +658,6 @@ const authorization = 'Bearer header.payload.signature';
 const callbackCookie = '__Host-trogon_connector_oauth=callback';
 const rpc = '/trogonai.model_access.provider_management.v1alpha1.ProviderCredentialService/ListEligibleCredentials';
 
-it('serves direct OIDC on the public host with only the Console and callback cookies', async () => {
-  const session = '__Host-trogon_console=' + 's'.repeat(43);
-  const seen = vi.fn();
-  const relayPort = await listen((req, res) => {
-    seen(req.url, req.headers.cookie, req.headers.authorization, req.headers['x-forwarded-user']);
-    if (req.url === '/auth/login') {
-      return res
-        .writeHead(303, { Location: 'https://identity.example/login', 'Set-Cookie': session + '; Secure; HttpOnly' })
-        .end();
-    }
-    if (req.url === '/auth/logout') return res.writeHead(204).end();
-    if (!req.headers.cookie) return res.writeHead(401).end();
-    if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end();
-    res.writeHead(303, { Location: '/provider-settings' }).end();
-  });
-  const handler = providerConsole({ features, dist, origin: proxyOrigin, relayPort, authMode: 'direct-oidc' });
-  const port = await listen((req, res) => {
-    Object.defineProperty(req.socket, 'remoteAddress', { value: '192.0.2.1', configurable: true });
-    handler(req, res);
-  });
-  const call = client(port, proxyOrigin);
-  const browser = { origin: proxyOrigin, authorization, 'x-forwarded-user': 'ignored' };
-  expect(await call('GET', '/?return_to=https://other.example')).toMatchObject({
-    status: 303,
-    headers: { location: '/provider-settings' },
-  });
-  expect((await call('GET', '/provider-settings')).text).toContain(
-    'name="trogonai-console-sign-in" content="required"',
-  );
-  expect((await call('GET', '/provider-settings', { host: 'wrong.example' })).status).toBe(403);
-  for (const path of ['/auth/login', '/auth/logout', '/auth/session', rpc]) {
-    expect((await call('POST', path, { ...browser, origin })).status).toBe(403);
-    expect((await call('POST', path, { ...browser, host: 'wrong.example' })).status).toBe(403);
-  }
-  for (const path of ['/internal/board-credential', '/internal/provider-ready', '/oauth/logout', '/oauth2/sign_out']) {
-    for (const method of ['GET', 'POST']) expect((await call(method, path, browser)).status).toBe(404);
-  }
-  expect((await call('GET', '/assets/settings-test.js', browser)).status).toBe(401);
-  expect((await call('POST', '/auth/session', browser)).status).toBe(401);
-  expect((await call('POST', '/auth/login', { ...browser, cookie: session + '; ' + session })).status).toBe(400);
-  expect(seen).not.toHaveBeenCalled();
-  expect((await call('POST', rpc, browser)).status).toBe(401);
-  expect(seen).toHaveBeenLastCalledWith(rpc, undefined, undefined, undefined);
-  expect(await call('POST', '/auth/login', browser)).toMatchObject({
-    status: 303,
-    headers: { location: 'https://identity.example/login', 'set-cookie': [session + '; Secure; HttpOnly'] },
-  });
-  const signedIn = { ...browser, cookie: 'unrelated=ignored; ' + session + '; ' + callbackCookie };
-  const callback = '/auth/callback?code=opaque&state=opaque';
-  expect(await call('GET', callback, signedIn)).toMatchObject({
-    status: 303,
-    headers: { location: '/provider-settings' },
-  });
-  expect(seen).toHaveBeenLastCalledWith(callback, session, undefined, undefined);
-  expect((await call('GET', '/assets/settings-test.js', signedIn)).status).toBe(200);
-  expect(seen).toHaveBeenLastCalledWith('/auth/session', session, undefined, undefined);
-  await call('GET', '/auth/provider/callback', signedIn);
-  expect(seen).toHaveBeenLastCalledWith(
-    '/auth/provider/callback',
-    session + '; ' + callbackCookie,
-    undefined,
-    undefined,
-  );
-  await call('GET', '/auth/provider/callback', { ...browser, cookie: 'unrelated=ignored; ' + callbackCookie });
-  expect(seen).toHaveBeenLastCalledWith('/auth/provider/callback', callbackCookie, undefined, undefined);
-  expect((await call('POST', '/auth/logout', signedIn)).status).toBe(204);
-  expect(seen).toHaveBeenLastCalledWith('/auth/logout', session, undefined, undefined);
-});
-
-it('returns rejected hosted callbacks to a fixed retry page and suppresses the relay response', async () => {
-  let status = 400;
-  const relayPort = await listen((_, res) => {
-    res.writeHead(status, { Location: 'https://wrong.example', 'Set-Cookie': 'other=ignored' }).end('private');
-  });
-  const port = await listen(
-    providerConsole({ features, dist, origin: proxyOrigin, relayPort, authMode: 'direct-oidc' }),
-  );
-  const call = client(port, proxyOrigin);
-  for (status of [400, 401, 403]) {
-    const reply = await call('GET', '/auth/callback?error=access_denied&return_to=https://wrong.example');
-    expect(reply).toMatchObject({ status: 303, headers: { location: '/provider-settings?signin=denied' }, text: '' });
-    expect(reply.headers['set-cookie']).toBeUndefined();
-  }
-  status = 503;
-  expect((await call('GET', '/auth/callback')).status).toBe(503);
-});
-
-it('checks hosted terminal Host and Origin and refuses a browser bearer as a sandbox credential', async () => {
-  const handler = providerConsole({
-    features: new Set(['provider-settings', 'board']),
-    dist,
-    origin: proxyOrigin,
-    relayPort: 8316,
-    authMode: 'direct-oidc',
-    boardUpstream: new URL('http://127.0.0.1:1'),
-  });
-  const server = createServer(handler);
-  server.on('upgrade', handler.upgrade);
-  servers.add(server);
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  const address = server.address();
-  if (!address || typeof address === 'string') throw new Error('Expected loopback');
-  const call = client(address.port, proxyOrigin);
-  const headers = { connection: 'Upgrade', upgrade: 'websocket', origin: proxyOrigin, authorization };
-  expect((await call('GET', '/v1/ws', { ...headers, host: 'wrong.example' })).status).toBe(403);
-  expect((await call('GET', '/v1/ws', { ...headers, origin })).status).toBe(403);
-  expect((await call('GET', '/v1/ws', headers)).status).toBe(503);
-});
-
 it('redirects the trusted proxy root only when Board is enabled', async () => {
   const relay = vi.fn();
   const relayPort = await listen(relay);
@@ -724,44 +692,6 @@ it('redirects the trusted proxy root only when Board is enabled', async () => {
   expect((await call('POST', '/')).status).toBe(404);
   expect(relay).not.toHaveBeenCalled();
 });
-
-it.each(['oidc', 'trusted-proxy'] as const)(
-  'returns %s sign-in to the Board when Provider Settings is disabled',
-  async (authMode) => {
-    writeFileSync(
-      join(dist, '.vite', 'manifest.json'),
-      JSON.stringify({
-        'index.html': { file: 'assets/index-test.js' },
-        'src/features/provider-settings/provider-settings.tsx': { file: 'assets/settings-test.js' },
-        'src/board-console.tsx': { file: 'assets/board-console-test.js' },
-        'src/demo.tsx': { file: 'assets/demo-test.js' },
-      }),
-    );
-    const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
-    const call = client(
-      await listen(
-        providerConsole({
-          features: new Set(['board']),
-          dist,
-          origin,
-          relayPort: await listen(relay),
-          authMode,
-          boardUpstream: new URL('http://127.0.0.1:1'),
-        }),
-      ),
-      origin,
-    );
-    for (const method of ['GET', 'HEAD']) {
-      for (const path of ['/provider-settings', '/provider-settings/', '/provider-settings?return_to=//other.test']) {
-        expect(await call(method, path)).toMatchObject({ status: 303, headers: { location: '/boards' }, text: '' });
-      }
-      expect((await call(method, '/boards')).status).toBe(200);
-    }
-    expect((await call('POST', '/provider-settings', { origin })).status).toBe(404);
-    expect((await call('GET', '/assets/settings-test.js')).status).toBe(404);
-    expect(relay).not.toHaveBeenCalled();
-  },
-);
 
 it('checks proxy sessions at the Rust relay before serving private settings code', async () => {
   const seen = vi.fn();
@@ -951,7 +881,13 @@ it.each(['oidc', 'trusted-proxy'] as const)(
     ]) {
       expect((await call('GET', path, { authorization })).status).toBe(404);
     }
-    for (const path of ['/auth/login', '/auth/provider/connect', '/auth/provider/disconnect', rpc]) {
+    for (const path of [
+      '/auth/login',
+      '/auth/provider/connect',
+      '/auth/provider/disconnect',
+      rpc,
+      '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory',
+    ]) {
       expect((await call('POST', path, { origin, authorization })).status).toBe(404);
     }
     expect(relay).not.toHaveBeenCalled();
@@ -1030,177 +966,4 @@ it('redirects Vite visitors only to opted-in pages and discards untrusted return
   expect((await gateway('GET', '/projects/123')).status).toBe(404);
   expect((await gateway('GET', '/assets/settings.js')).status).toBe(404);
   expect((await gateway('GET', '/dashboard.toml')).status).toBe(404);
-});
-
-const workflowRpc = '/' + workflowService + '/ControlRun';
-const workflowHeaders = {
-  origin,
-  'content-type': 'application/proto',
-  'connect-protocol-version': '1',
-  'trogonai-session': 'shown',
-};
-
-it('keeps workflow exposure in sync with reviewed unary RPCs and permits only a literal loopback port', () => {
-  const service = workflowManagement.WorkflowManagementService;
-  expect(service.typeName).toBe(workflowService);
-  expect(new Set(service.methods.map((method) => '/' + service.typeName + '/' + method.name))).toEqual(workflowPaths);
-  expect(service.methods.every((method) => method.methodKind === 'unary')).toBe(true);
-  expect(workflowPort(undefined)).toBeUndefined();
-  expect(workflowPort('http://127.0.0.1:8754/')).toBe(8754);
-  for (const value of [
-    'http://127.0.0.1:0',
-    'http://127.0.0.1:65536',
-    'http://example.com:8754',
-    'http://user@127.0.0.1:8754',
-    'http://127.0.0.1:8754/path',
-    'http://127.0.0.1:8754?test',
-    'http://127.0.0.1:8754#fragment',
-  ])
-    expect(() => workflowPort(value)).toThrow();
-});
-
-it('requires both workflow opt-ins for the route, protected bundle and service', async () => {
-  const relayPort = await listen((_, res) => res.writeHead(500).end());
-  for (const config of [
-    { features: new Set(['workflows'] as const) },
-    { features, workflowUpstream: 'http://127.0.0.1:1234' },
-  ]) {
-    const call = client(await listen(providerConsole({ dist, origin, relayPort, ...config })), origin);
-    expect((await call('GET', '/workflows')).status).toBe(404);
-    expect((await call('GET', '/assets/workflows-test.js')).status).toBe(404);
-    expect((await call('POST', workflowRpc, workflowHeaders)).status).toBe(404);
-  }
-});
-
-it.each(['oidc', 'trusted-proxy'] as const)(
-  'returns %s sign-in to Workflows when Board is configured but disabled',
-  async (authMode) => {
-    const relay = vi.fn<RequestListener>((_, res) => res.writeHead(500).end());
-    const call = client(
-      await listen(
-        providerConsole({
-          features: new Set(['workflows']),
-          dist,
-          origin,
-          relayPort: await listen(relay),
-          authMode,
-          boardUpstream: new URL('http://127.0.0.1:1'),
-          workflowUpstream: 'http://127.0.0.1:1234',
-        }),
-      ),
-      origin,
-    );
-    for (const path of ['/', '/provider-settings']) {
-      expect(await call('GET', path)).toMatchObject({ status: 303, headers: { location: '/workflows' } });
-    }
-    expect((await call('GET', '/boards')).status).toBe(404);
-    expect(relay).not.toHaveBeenCalled();
-  },
-);
-
-async function workflowProxy(upstream: RequestListener) {
-  const workflowUpstream = 'http://127.0.0.1:' + (await listen(upstream));
-  const relayPort = await listen((req, res) => {
-    if (req.url !== '/auth/session' || req.headers.authorization !== authorization) return res.writeHead(401).end();
-    if (req.headers['trogonai-session'] === 'stale')
-      return res.writeHead(409, { 'trogonai-session': 'mismatch' }).end();
-    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
-  });
-  return client(
-    await listen(
-      providerConsole({
-        features: new Set(['workflows']),
-        dist,
-        origin,
-        relayPort,
-        authMode: 'trusted-proxy',
-        workflowUpstream,
-      }),
-    ),
-    origin,
-  );
-}
-
-it.each([
-  { type: 'application/json; charset=utf-8', upstream: 400, expected: 'application/json', status: 400 },
-  { type: 'application/json', upstream: 503, expected: 'application/json', status: 503 },
-  { type: 'application/json', upstream: 200, expected: undefined, status: 502 },
-  { type: 'application/proto', upstream: 400, expected: undefined, status: 502 },
-  { type: 'application/json', upstream: 302, expected: undefined, status: 502 },
-  { type: 'application/json', upstream: 600, expected: undefined, status: 502 },
-  { type: 'application/proto', upstream: 200, expected: 'application/proto', status: 200 },
-  { type: 'text/html', upstream: 200, expected: undefined, status: 502 },
-  { type: ['application/proto', 'text/html'], upstream: 200, expected: undefined, status: 502 },
-])('limits workflow responses for $upstream $type', async ({ type, upstream, expected, status }) => {
-  const call = await workflowProxy((_, res) => {
-    res.setHeader('content-type', type);
-    res.writeHead(upstream, { 'x-upstream': 'private' }).end('reply');
-  });
-  const reply = await call('POST', workflowRpc, { ...workflowHeaders, authorization });
-  expect(reply.status).toBe(status);
-  expect(reply.headers['content-type']).toBe(expected);
-  expect(reply.headers['x-upstream']).toBeUndefined();
-  expect(reply.text).toBe(expected ? 'reply' : '');
-});
-
-it('checks the proxy session, strips ambient credentials and forwards only exact workflow calls', async () => {
-  const received = vi.fn();
-  const call = await workflowProxy((req, res) => {
-    received(req.url, req.headers);
-    res
-      .writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignore=1', location: '/other' })
-      .end('reply');
-  });
-  const headers = { ...workflowHeaders, authorization, cookie: 'ignored=1', 'x-tenant': 'untrusted' };
-  expect((await call('GET', '/')).headers.location).toBe('/workflows');
-  expect((await call('GET', '/workflows')).text).toContain('content="workflows"');
-  expect((await call('GET', '/assets/workflows-test.js')).status).toBe(401);
-  expect((await call('GET', '/assets/workflows-test.js', { authorization })).status).toBe(200);
-  for (const path of [workflowRpc + '?x', workflowRpc + '/', workflowRpc + 'Other'])
-    expect((await call('POST', path, headers)).status).toBe(404);
-  expect((await call('GET', workflowRpc, headers)).status).toBe(404);
-  expect((await call('POST', workflowRpc, { ...headers, origin: 'https://other.example' })).status).toBe(403);
-  expect(
-    (await call('POST', workflowRpc, { ...workflowHeaders, Authorization: [authorization, authorization] })).status,
-  ).toBe(401);
-  expect(await call('POST', workflowRpc, { ...headers, 'trogonai-session': 'stale' })).toMatchObject({
-    status: 409,
-    headers: { 'trogonai-session': 'mismatch' },
-  });
-  expect((await call('POST', workflowRpc, { ...headers, 'content-type': 'text/plain' })).status).toBe(415);
-  expect(received).not.toHaveBeenCalled();
-  const reply = await call('POST', workflowRpc, headers, 'body');
-  expect(reply).toMatchObject({ status: 200, text: 'reply' });
-  expect(reply.headers['set-cookie']).toBeUndefined();
-  expect(reply.headers.location).toBeUndefined();
-  expect(received).toHaveBeenCalledExactlyOnceWith(workflowRpc, expect.objectContaining({ origin, authorization }));
-  for (const key of ['cookie', 'x-tenant', 'trogonai-session']) expect(received.mock.calls[0][1][key]).toBeUndefined();
-});
-
-it('uses only the session credential for a direct sign-in and rejects a stale tab', async () => {
-  const received = vi.fn();
-  const workflowUpstream =
-    'http://127.0.0.1:' +
-    (await listen((req, res) => {
-      received(req.headers.authorization, req.headers.cookie, req.headers.origin);
-      res.writeHead(200, { 'content-type': 'application/proto' }).end();
-    }));
-  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
-  const relayPort = await listen((req, res) => {
-    if (req.headers.cookie !== cookie || req.headers.origin !== origin) return res.writeHead(401).end();
-    if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '900' }).end();
-    if (req.url === '/internal/board-credential')
-      return res.writeHead(200).end(JSON.stringify({ token: authorization.slice(7) }));
-    res.writeHead(404).end();
-  });
-  const call = client(
-    await listen(providerConsole({ features: new Set(['workflows']), dist, origin, relayPort, workflowUpstream })),
-    origin,
-  );
-  const tag = (await call('POST', '/auth/session', { origin, cookie })).headers['trogonai-session'];
-  const headers = { ...workflowHeaders, cookie, authorization: 'ignored' };
-  expect((await call('POST', workflowRpc, headers)).status).toBe(409);
-  expect(received).not.toHaveBeenCalled();
-  expect((await call('POST', workflowRpc, { ...headers, 'trogonai-session': tag })).status).toBe(200);
-  expect(received).toHaveBeenCalledExactlyOnceWith(authorization, undefined, origin);
 });

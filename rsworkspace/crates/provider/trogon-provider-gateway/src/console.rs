@@ -22,8 +22,7 @@ use axum::{
 };
 use serde::Deserialize;
 use trogon_dashboard_auth::{
-    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH,
-    proxy::{ExternalSession, TrustedProxy},
+    AUTHENTICATION_CONFIG_PATH, PublicDashboardAuthentication, WELL_KNOWN_AUTHENTICATION_PATH, proxy::TrustedProxy,
 };
 use trogon_nats::NatsConfig;
 use trogon_oidc::{AuthConfig, BrowserAuth, ClaimPolicy};
@@ -41,7 +40,7 @@ use trogon_provider_gateway::operator::validate_nats_security;
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ConsoleError {
-    #[error("invalid Console origin, tenant or authentication settings")]
+    #[error("invalid Console origin or tenant")]
     Configuration,
     #[error("Console requires authenticated TLS to NATS")]
     Connection,
@@ -61,6 +60,13 @@ struct ProviderConsole {
     origin: HeaderValue,
     auth: Authenticator,
     oauth: Option<oauth::Personal>,
+}
+
+#[derive(serde::Serialize)]
+struct RelaySession {
+    #[serde(flatten)]
+    session: trogon_dashboard_auth::proxy::ExternalSession,
+    principal: String,
 }
 
 fn public_origin(value: &str) -> Result<HeaderValue, ConsoleError> {
@@ -95,9 +101,12 @@ async fn authentication_config(
 async fn external_session(
     State(proxy): State<TrustedProxy>,
     headers: HeaderMap,
-) -> Result<Json<ExternalSession>, authentication::AuthenticationError> {
-    let (_, identity) = authentication::external_identity(&proxy, &headers).await?;
-    Ok(Json(identity.session().clone()))
+) -> Result<Json<RelaySession>, authentication::AuthenticationError> {
+    let (person, identity) = authentication::external_identity(&proxy, &headers).await?;
+    Ok(Json(RelaySession {
+        session: identity.session().clone(),
+        principal: person.id().as_str().to_owned(),
+    }))
 }
 
 #[derive(Deserialize)]
@@ -144,6 +153,7 @@ async fn session(State(app): State<Arc<Console>>, headers: HeaderMap) -> Respons
 #[derive(serde::Serialize)]
 struct BoardCredential<'a> {
     token: &'a str,
+    principal: &'a str,
 }
 
 /// Hands the Console server the signed-in person's ID token so it can call Board for them. The browser never reaches
@@ -152,12 +162,13 @@ async fn board_credential(State(app): State<Arc<Console>>, headers: HeaderMap) -
     if !same_origin(&headers, &app.origin) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    match app.sessions.credential(&headers) {
-        Some(credential) => Json(BoardCredential {
+    match (app.sessions.authenticate(&headers), app.sessions.credential(&headers)) {
+        (Some(person), Some(credential)) => Json(BoardCredential {
             token: credential.expose(),
+            principal: person.id().as_str(),
         })
         .into_response(),
-        None => StatusCode::UNAUTHORIZED.into_response(),
+        _ => StatusCode::UNAUTHORIZED.into_response(),
     }
 }
 
@@ -219,7 +230,6 @@ fn proxy_router(
         Authenticator::External(proxy) => Router::new()
             .route("/auth/session", get(external_session))
             .with_state(proxy.clone()),
-        // Without a browser session there is nothing to publish.
         Authenticator::JwtOnly(_) | Authenticator::Direct(_) => Router::new(),
     };
     let providers = ProviderConsole { origin, auth, oauth };

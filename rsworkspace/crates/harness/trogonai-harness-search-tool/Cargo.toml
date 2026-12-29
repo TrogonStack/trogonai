@@ -1,6 +1,6 @@
 [package]
 name = "trogonai-harness-search-tool"
-description = "search-tool role guest: grep_files by default, glob_files with the `glob` feature."
+description = "Search roles for content matches, path globs and candidate paths."
 version = "0.0.1"
 edition = "2024"
 rust-version = "1.90"
@@ -14,6 +14,7 @@ crate-type = ["cdylib"]
 
 [features]
 default = []
+candidates = []
 # glob_files renders its output with trogonai-harness-workspace's glob code.
 glob = ["dep:trogonai-harness-workspace"]
 
@@ -28,6 +29,7 @@ wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"
 [package.metadata.wasm-guest.artifacts]
 trogonai-grep-tool = {}
 trogonai-glob-tool = { features = ["glob"] }
+trogonai-candidates-tool = { features = ["candidates"] }
 
 [lints.rust]
 unsafe_code = "deny"

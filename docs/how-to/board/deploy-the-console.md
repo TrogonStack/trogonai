@@ -7,9 +7,9 @@ session cookie. Board verifies the token and checks project permissions
 on each request.
 
 The Console chart installs the web server and its relay from one image.
-Deploy Board, NATS and your identity provider separately. Direct sign-in
-needs no authentication proxy. If your organization runs one, follow
-[Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
+Deploy Board, NATS and your identity provider separately. The chart requires
+an authenticating proxy for hosted sign-in. If your organization runs one,
+follow [Use a trusted proxy](#use-a-trusted-proxy) before upgrading.
 
 ## Prepare Board and the OIDC client
 
@@ -55,7 +55,7 @@ relay:
   tenant: TENANT_ACCOUNT
   oidc:
     issuer: https://identity.example.com
-    clientId: console
+    proxyAudience: console
   nats:
     url: tls://nats.example.com:4222
     credentialsSecret:
@@ -66,42 +66,22 @@ relay:
 - `console-nats-credentials` holds `credentials.creds` for the tenant relay.
   For mutual TLS instead, omit the credentials Secret and set
   `natsTLS.existingSecret` to a Secret with `ca.crt`, `tls.crt` and `tls.key`.
-- `relay.oidc.clientId` selects direct sign-in. Set it to the public client ID.
+- `relay.oidc.proxyAudience` is the audience the authenticating proxy places in
+  the forwarded token. The chart no longer accepts `clientId` here.
 - `console.board.upstreamUrl` enables Board alongside Provider settings.
-  Hosted direct sign-in leaves the sandbox terminal off. It never grants
+  Hosted sign-in leaves the sandbox terminal off. It never grants
   a shared sandbox key to everyone who can sign in.
 - To enable personal provider connections, set
   `relay.providerOAuth.existingSecret` to a Secret containing
   `provider-oauth.toml` and its callback keys.
 
-### Restrict direct sign-in
+### Restrict sign-in at the proxy
 
-The relay verifies the ID token's signature, issuer, audience, subject,
-expiry and nonce. It checks `azp` when present and requires it for multiple
-audiences. By default it requests only the `openid` scope.
-
-To restrict sign-in to members of `console-users` who used a one-time
-password and have a verified email, add these settings to `relay.oidc`.
-
-```yaml
-relay:
-  oidc:
-    requiredClaims:
-      - groups=console-users
-      - amr=otp
-    requireVerifiedEmail: true
-```
-
-Every rule must match the same verified ID token. Each `NAME=VALUE` matches
-a top-level string or an entry in a flat string array exactly. To require
-membership in multiple groups, add a separate `groups=...` entry for each
-group. Configure your issuer to include these claims in the ID token and
-restrict who can change them.
-
-`requireVerifiedEmail` is independent. It requests the `email` scope and
-requires a nonblank `email` and the boolean `email_verified: true`.
-If you upgrade with an existing `requiredClaim`, the chart enforces that
-rule as well. You can move it into `requiredClaims` and remove the old key.
+The relay verifies the forwarded token's signature, issuer, audience, subject
+and expiry. Apply group, authentication-method and verified-email restrictions
+at the authenticating proxy. The Console values no longer accept
+`requiredClaims`, `requiredClaim`, `requireVerifiedEmail` or `clientId` under
+`relay.oidc`.
 
 ### Example with Keycloak
 
@@ -117,10 +97,7 @@ and set these Console values.
 relay:
   oidc:
     issuer: https://identity.example.com/realms/trogonai
-    clientId: console
-    requiredClaims:
-      - console_roles=console-user
-    requireVerifiedEmail: true
+    proxyAudience: console
 ```
 
 ### Optionally route Board RPCs over NATS
@@ -178,7 +155,7 @@ To return all Board RPCs to the HTTP upstream, remove the
 then upgrade the Console release. Partial configuration prevents the
 Console from starting.
 
-## Route HTTPS for direct sign-in
+## Route HTTPS for hosted sign-in
 
 Route the public hostname to the `https` port of the Console ClusterIP
 Service (443). The web server listens on 8443. The relay stays on
@@ -235,12 +212,12 @@ helm upgrade --install console "${CONSOLE_CHART_REF}" --namespace console \
 kubectl --namespace console rollout status deployment/console-trogonai-console --timeout=10m
 ```
 
-## Verify direct sign-in
+## Verify hosted sign-in
 
 1. Open `https://console.example.com/boards` in a new browser session.
    Select **Sign in**. An account with access should return to Board.
    In the browser's network panel, check that
-   `POST /auth/session` returns `204`.
+   `POST /auth/session` returns the expected successful session response.
 1. Check that the person can open a permitted board and cannot open a
    project without a grant. For a Board `401`, check the issuer, audience
    and `azp`.
