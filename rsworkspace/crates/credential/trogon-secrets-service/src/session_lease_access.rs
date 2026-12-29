@@ -14,6 +14,10 @@
 //! trusted, capacity-bounded set of independent exact scopes; withdrawing one
 //! generation never revives a previous handle, and a retained live lease
 //! fences in-flight issuance with its invalidation revision and deadline.
+//!
+//! Production grants bind [`SessionLeaseGrants::from_watch`] to one Ready
+//! health generation and re-check that watch on every install, retain, and
+//! live fence so coalesced Unhealthy→Ready resumes cannot keep prior grants.
 
 mod grants;
 mod operation;

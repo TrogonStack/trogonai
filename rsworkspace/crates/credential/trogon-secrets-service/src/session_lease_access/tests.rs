@@ -1,8 +1,16 @@
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
+use async_nats::jetstream::{kv, stream::StorageType};
 use nkeys::KeyPair;
+use tokio_util::sync::CancellationToken;
 use trogon_identity_types::{PrincipalId, PrincipalKind, SubjectPrincipal};
+use trogon_key_custody::session_invalidation::{
+    SEALING_KEY_INVALIDATIONS_BUCKET, SessionInvalidationDenied, SessionInvalidationReceiver,
+    SessionInvalidationUnhealthy, SessionInvalidationWatch,
+};
+use trogon_nats::test_support::JetStreamTestServer;
+use trogon_sealing::SeriesId;
 
 use super::{
     SESSION_EVENTS_STORE, SessionLeaseAccessError, SessionLeaseGrants, SessionLeaseNotGranted, SessionLeaseOperation,
@@ -255,4 +263,165 @@ async fn old_handles_cannot_withdraw_reinstalled_or_independently_issued_grants(
         .await
         .unwrap();
     assert_eq!(lease.require_live(), Err(SessionLeaseNotGranted::Withdrawn));
+}
+
+async fn provision_invalidations(server: &JetStreamTestServer) -> (async_nats::jetstream::Context, kv::Store) {
+    let js = server.jetstream().await;
+    let store = js
+        .create_key_value(kv::Config {
+            bucket: SEALING_KEY_INVALIDATIONS_BUCKET.into(),
+            history: 1,
+            max_age: Duration::from_secs(3600),
+            storage: StorageType::File,
+            num_replicas: 1,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    (js, store)
+}
+
+async fn wait_ready(receiver: &mut SessionInvalidationReceiver) {
+    loop {
+        if receiver.require_ready().is_ok() {
+            return;
+        }
+        receiver.changed().await.unwrap();
+    }
+}
+
+async fn ready_watch(
+    js: async_nats::jetstream::Context,
+    series: SeriesId,
+) -> (
+    SessionInvalidationReceiver,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let watch = SessionInvalidationWatch::bind_with_replicas(js, series, 1)
+        .await
+        .unwrap();
+    let mut receiver = watch.subscribe();
+    let shutdown = CancellationToken::new();
+    let task = tokio::spawn({
+        let shutdown = shutdown.child_token();
+        async move {
+            watch.run(shutdown).await.unwrap();
+        }
+    });
+    wait_ready(&mut receiver).await;
+    (receiver, shutdown, task)
+}
+
+#[tokio::test]
+async fn from_watch_requires_matching_tenant_and_ready_state() {
+    let server = JetStreamTestServer::start().await;
+    let (js, _) = provision_invalidations(&server).await;
+    let account = tenant();
+    let series: SeriesId = format!("{}.SESSION_EVENTS", account.as_str()).parse().unwrap();
+    let (receiver, shutdown, task) = ready_watch(js.clone(), series).await;
+
+    let grants = SessionLeaseGrants::from_watch(account.clone(), NonZeroUsize::MIN, receiver.clone()).unwrap();
+    assert_eq!(grants.tenant(), &account);
+    assert_eq!(grants.advertised_revision().unwrap(), 0);
+
+    let foreign = tenant();
+    assert_eq!(
+        SessionLeaseGrants::from_watch(foreign, NonZeroUsize::MIN, receiver).unwrap_err(),
+        SessionLeaseAccessError::Tenant
+    );
+
+    shutdown.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn from_watch_refuses_before_ready() {
+    let server = JetStreamTestServer::start().await;
+    let (js, _) = provision_invalidations(&server).await;
+    let account = tenant();
+    let series: SeriesId = format!("{}.SESSION_EVENTS", account.as_str()).parse().unwrap();
+    let watch = SessionInvalidationWatch::bind_with_replicas(js, series, 1)
+        .await
+        .unwrap();
+    let receiver = watch.subscribe();
+    assert_eq!(
+        SessionLeaseGrants::from_watch(account, NonZeroUsize::MIN, receiver).unwrap_err(),
+        SessionLeaseAccessError::InvalidationWatch(SessionInvalidationDenied::NotReady)
+    );
+}
+
+#[tokio::test]
+async fn watch_backed_retain_and_live_fence_read_advertised_revision_directly() {
+    let server = JetStreamTestServer::start().await;
+    let (js, store) = provision_invalidations(&server).await;
+    let account = tenant();
+    let series: SeriesId = format!("{}.SESSION_EVENTS", account.as_str()).parse().unwrap();
+    let (receiver, shutdown, task) = ready_watch(js, series.clone()).await;
+    let grants = SessionLeaseGrants::from_watch(account.clone(), NonZeroUsize::new(1).unwrap(), receiver).unwrap();
+    let seal = scope(&account, "writer", SessionLeaseOperation::Seal);
+    grants.install(seal.clone()).unwrap();
+
+    let live = grants.retain(&seal, deadline()).unwrap();
+    assert_eq!(live.issuer_invalidation_revision(), 0);
+    assert_eq!(grants.advertised_revision().unwrap(), 0);
+    live.require_live().unwrap();
+
+    let revision = store
+        .put(series.to_string(), bytes::Bytes::from_static(b"x"))
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), live.withdrawn())
+        .await
+        .expect("invalidation should cancel in-flight issuance");
+    assert_eq!(live.require_live(), Err(SessionLeaseNotGranted::InvalidationRevision));
+    assert_eq!(
+        grants.retain(&seal, deadline()).unwrap().issuer_invalidation_revision(),
+        revision
+    );
+    assert_eq!(grants.advertised_revision().unwrap(), revision);
+
+    shutdown.cancel();
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn watch_loss_withdraws_grants_until_fresh_from_watch() {
+    let server = JetStreamTestServer::start().await;
+    let (js, _) = provision_invalidations(&server).await;
+    let account = tenant();
+    let series: SeriesId = format!("{}.SESSION_EVENTS", account.as_str()).parse().unwrap();
+    let (receiver, shutdown, task) = ready_watch(js.clone(), series.clone()).await;
+    let grants = SessionLeaseGrants::from_watch(account.clone(), NonZeroUsize::MIN, receiver).unwrap();
+    let seal = scope(&account, "writer", SessionLeaseOperation::Seal);
+    grants.install(seal.clone()).unwrap();
+    let live = grants.retain(&seal, deadline()).unwrap();
+
+    shutdown.cancel();
+    task.await.unwrap();
+
+    assert_eq!(live.require_live(), Err(SessionLeaseNotGranted::Withdrawn));
+    assert_eq!(
+        grants.retain(&seal, deadline()).err(),
+        Some(SessionLeaseNotGranted::Withdrawn)
+    );
+    assert!(matches!(
+        grants.advertised_revision(),
+        Err(SessionLeaseAccessError::InvalidationWatch(
+            SessionInvalidationDenied::Unhealthy(SessionInvalidationUnhealthy::WatchLost)
+        ))
+    ));
+    assert!(matches!(
+        grants.install(seal),
+        Err(SessionLeaseAccessError::InvalidationWatch(_))
+    ));
+
+    // Recovery requires a new watch generation and a fresh grants instance.
+    let (receiver, shutdown, task) = ready_watch(js, series).await;
+    let recovered = SessionLeaseGrants::from_watch(account.clone(), NonZeroUsize::MIN, receiver).unwrap();
+    let seal = scope(&account, "writer", SessionLeaseOperation::Seal);
+    recovered.install(seal.clone()).unwrap();
+    recovered.retain(&seal, deadline()).unwrap().require_live().unwrap();
+    shutdown.cancel();
+    task.await.unwrap();
 }

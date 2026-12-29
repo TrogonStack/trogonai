@@ -13417,6 +13417,7 @@ dependencies = [
  "buffa-types",
  "bytes",
  "clap",
+ "futures",
  "getrandom 0.4.4",
  "nkeys",
  "reqwest 0.12.28",

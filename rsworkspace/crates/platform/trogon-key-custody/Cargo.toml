@@ -23,6 +23,7 @@ buffa = { workspace = true }
 buffa-types = { workspace = true }
 bytes = { workspace = true }
 clap = { workspace = true, features = ["derive"] }
+futures = { workspace = true }
 getrandom = { workspace = true }
 nkeys = { workspace = true }
 reqwest = { workspace = true }

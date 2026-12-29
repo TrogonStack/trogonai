@@ -4,22 +4,47 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use tokio::sync::watch;
+use trogon_key_custody::session_invalidation::{
+    SessionInvalidationDenied, SessionInvalidationReady, SessionInvalidationReceiver,
+};
+use trogon_sealing::{SeriesId, StoreName, StreamName, TenantId};
 
-use super::SessionLeaseScope;
+use super::{SESSION_EVENTS_STORE, SessionLeaseScope};
 use crate::TenantAccount;
 
 /// Exact grants for one tenant's Session stream. Each install creates a
 /// private channel. Closing it withdraws all retained leases for that grant.
+///
+/// Production instances bind [`Self::from_watch`] to one Ready health
+/// generation. Authority is read from that watch on every install, retain,
+/// and live check so a coalesced recovery cannot keep grants
+/// issued under a prior generation.
 #[derive(Debug)]
 pub struct SessionLeaseGrants {
     tenant: TenantAccount,
     capacity: NonZeroUsize,
+    authority: GrantAuthority,
     inner: Mutex<GrantsState>,
+}
+
+#[derive(Debug)]
+enum GrantAuthority {
+    /// Test-only fixed catch-up watermark. Manual advancement stays off the
+    /// production path so issuance cannot race an asynchronous forwarder.
+    #[cfg(test)]
+    Fixed,
+    /// Single healthy generation of a series-bound invalidation watch.
+    Watch {
+        receiver: SessionInvalidationReceiver,
+        health_generation: u64,
+    },
 }
 
 #[derive(Debug)]
 struct GrantsState {
     slots: HashMap<SessionLeaseScope, watch::Sender<u64>>,
+    /// Fixed-path watermark only. Watch-backed grants read the receiver.
+    #[cfg(test)]
     revision: u64,
 }
 
@@ -44,6 +69,7 @@ pub struct LiveSessionLease {
     generation: watch::Receiver<u64>,
     deadline: Instant,
     revision: u64,
+    authority: GrantAuthority,
 }
 
 impl LiveSessionLease {
@@ -64,17 +90,62 @@ impl LiveSessionLease {
             return Err(SessionLeaseNotGranted::Deadline);
         }
         match self.generation.has_changed() {
-            Err(_) => Err(SessionLeaseNotGranted::Withdrawn),
-            Ok(true) => Err(SessionLeaseNotGranted::InvalidationRevision),
-            Ok(false) => Ok(()),
+            Err(_) => return Err(SessionLeaseNotGranted::Withdrawn),
+            Ok(true) => return Err(SessionLeaseNotGranted::InvalidationRevision),
+            Ok(false) => {}
         }
+        self.verify_watch_live()
     }
 
     pub async fn withdrawn(&self) {
         let mut generation = self.generation.clone();
-        tokio::select! {
-            _ = generation.changed() => {}
-            () = tokio::time::sleep_until(self.deadline.into()) => {}
+        match &self.authority {
+            #[cfg(test)]
+            GrantAuthority::Fixed => {
+                tokio::select! {
+                    _ = generation.changed() => {}
+                    () = tokio::time::sleep_until(self.deadline.into()) => {}
+                }
+            }
+            GrantAuthority::Watch {
+                receiver,
+                health_generation,
+            } => {
+                let mut receiver = receiver.clone();
+                let pinned = *health_generation;
+                let revision = self.revision;
+                tokio::select! {
+                    _ = generation.changed() => {}
+                    () = tokio::time::sleep_until(self.deadline.into()) => {}
+                    () = async {
+                        loop {
+                            if watch_invalidates(&receiver, pinned, revision) {
+                                return;
+                            }
+                            if receiver.changed().await.is_err() {
+                                return;
+                            }
+                        }
+                    } => {}
+                }
+            }
+        }
+    }
+
+    fn verify_watch_live(&self) -> Result<(), SessionLeaseNotGranted> {
+        match &self.authority {
+            #[cfg(test)]
+            GrantAuthority::Fixed => Ok(()),
+            GrantAuthority::Watch {
+                receiver,
+                health_generation,
+            } => match verify_bound_ready(receiver, *health_generation) {
+                Ok(ready) if ready.advertised_revision() > self.revision => {
+                    Err(SessionLeaseNotGranted::InvalidationRevision)
+                }
+                Ok(_) => Ok(()),
+                Err(_) => Err(SessionLeaseNotGranted::Withdrawn),
+            },
         }
     }
 }
@@ -82,10 +153,15 @@ impl LiveSessionLease {
 impl SessionLeaseGrants {
     /// The initial revision is the fixed catch-up boundary of the issuer's
     /// invalidation watch. Install grants only after custody reconciliation.
+    ///
+    /// Production issuers must use [`Self::from_watch`] so every retain and
+    /// live check reads the watch directly.
+    #[cfg(test)]
     pub fn new(tenant: TenantAccount, capacity: NonZeroUsize, initial_revision: u64) -> Self {
         Self {
             tenant,
             capacity,
+            authority: GrantAuthority::Fixed,
             inner: Mutex::new(GrantsState {
                 slots: HashMap::new(),
                 revision: initial_revision,
@@ -93,23 +169,87 @@ impl SessionLeaseGrants {
         }
     }
 
+    /// Binds grants to one Ready health generation of a matching series watch.
+    ///
+    /// The instance stays usable only while that generation remains Ready.
+    /// After watch loss, closure or any generation change, reconciliation
+    /// must build a fresh grant set before installation or use.
+    pub fn from_watch(
+        tenant: TenantAccount,
+        capacity: NonZeroUsize,
+        receiver: SessionInvalidationReceiver,
+    ) -> Result<Self, SessionLeaseAccessError> {
+        if receiver.series() != &session_series(&tenant) {
+            return Err(SessionLeaseAccessError::Tenant);
+        }
+        let ready = receiver.require_ready()?;
+        Ok(Self {
+            tenant,
+            capacity,
+            authority: GrantAuthority::Watch {
+                receiver,
+                health_generation: ready.health_generation(),
+            },
+            inner: Mutex::new(GrantsState {
+                slots: HashMap::new(),
+                #[cfg(test)]
+                revision: ready.advertised_revision(),
+            }),
+        })
+    }
+
     pub fn tenant(&self) -> &TenantAccount {
         &self.tenant
+    }
+
+    /// Greater of the fixed catch-up boundary and the applied series watermark.
+    ///
+    /// Refuses when the bound watch is not Ready on the pinned generation, so
+    /// callers never advertise an unverified high watermark.
+    pub fn advertised_revision(&self) -> Result<u64, SessionLeaseAccessError> {
+        Ok(self.require_authority()?.revision)
     }
 
     fn lock(&self) -> MutexGuard<'_, GrantsState> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn require_authority(&self) -> Result<AuthoritySnapshot, SessionLeaseAccessError> {
+        match &self.authority {
+            #[cfg(test)]
+            GrantAuthority::Fixed => {
+                let revision = self.lock().revision;
+                Ok(AuthoritySnapshot {
+                    revision,
+                    live: GrantAuthority::Fixed,
+                })
+            }
+            GrantAuthority::Watch {
+                receiver,
+                health_generation,
+            } => {
+                let ready = verify_bound_ready(receiver, *health_generation)?;
+                Ok(AuthoritySnapshot {
+                    revision: ready.advertised_revision(),
+                    live: GrantAuthority::Watch {
+                        receiver: receiver.clone(),
+                        health_generation: *health_generation,
+                    },
+                })
+            }
+        }
+    }
+
     pub fn install(&self, scope: SessionLeaseScope) -> Result<SessionLeaseGrantHandle, SessionLeaseAccessError> {
         if scope.tenant() != &self.tenant {
             return Err(SessionLeaseAccessError::Tenant);
         }
+        let revision = self.require_authority()?.revision;
         let mut state = self.lock();
         if !state.slots.contains_key(&scope) && state.slots.len() >= self.capacity.get() {
             return Err(SessionLeaseAccessError::Capacity);
         }
-        let (live, generation) = watch::channel(state.revision);
+        let (live, generation) = watch::channel(revision);
         state.slots.insert(scope.clone(), live);
         Ok(SessionLeaseGrantHandle { scope, generation })
     }
@@ -127,7 +267,8 @@ impl SessionLeaseGrants {
         Ok(())
     }
 
-    /// Called by the tenant's Session watch after applying an invalidation.
+    /// Called by tests that drive a fixed invalidation watermark without a watch.
+    #[cfg(test)]
     pub fn apply_invalidation(&self, revision: u64) {
         let mut state = self.lock();
         if revision > state.revision {
@@ -138,7 +279,9 @@ impl SessionLeaseGrants {
         }
     }
 
-    /// Drop all live authorizations if the trusted watch is lost.
+    /// Drop all live authorizations. Production recovery builds a fresh
+    /// [`Self::from_watch`] after reconciliation instead of advancing manually.
+    #[cfg(test)]
     pub fn withdraw_all(&self) {
         self.lock().slots.clear();
     }
@@ -148,6 +291,9 @@ impl SessionLeaseGrants {
         scope: &SessionLeaseScope,
         deadline: Instant,
     ) -> Result<LiveSessionLease, SessionLeaseNotGranted> {
+        let authority = self
+            .require_authority()
+            .map_err(|_| SessionLeaseNotGranted::Withdrawn)?;
         let state = self.lock();
         if Instant::now() >= deadline {
             return Err(SessionLeaseNotGranted::Deadline);
@@ -157,7 +303,8 @@ impl SessionLeaseGrants {
             scope: scope.clone(),
             generation: slot.subscribe(),
             deadline,
-            revision: state.revision,
+            revision: authority.revision,
+            authority: authority.live,
         })
     }
 
@@ -171,6 +318,39 @@ impl SessionLeaseGrants {
     }
 }
 
+struct AuthoritySnapshot {
+    revision: u64,
+    live: GrantAuthority,
+}
+
+fn session_series(tenant: &TenantAccount) -> SeriesId {
+    let tenant = TenantId::new(tenant.as_str())
+        .unwrap_or_else(|_| unreachable!("TenantAccount is a validated account public key"));
+    let store =
+        StreamName::new(SESSION_EVENTS_STORE).unwrap_or_else(|_| unreachable!("SESSION_EVENTS is a valid stream name"));
+    SeriesId::new(tenant, StoreName::from(store))
+}
+
+fn verify_bound_ready(
+    receiver: &SessionInvalidationReceiver,
+    health_generation: u64,
+) -> Result<SessionInvalidationReady, SessionInvalidationDenied> {
+    let ready = receiver.require_ready()?;
+    if ready.health_generation() != health_generation {
+        return Err(SessionInvalidationDenied::Unhealthy(
+            trogon_key_custody::session_invalidation::SessionInvalidationUnhealthy::WatchLost,
+        ));
+    }
+    Ok(ready)
+}
+
+fn watch_invalidates(receiver: &SessionInvalidationReceiver, health_generation: u64, revision: u64) -> bool {
+    match verify_bound_ready(receiver, health_generation) {
+        Ok(ready) => ready.advertised_revision() > revision,
+        Err(_) => true,
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SessionLeaseAccessError {
     #[error("the Session grant belongs to another tenant")]
@@ -179,6 +359,8 @@ pub enum SessionLeaseAccessError {
     Capacity,
     #[error("session lease grant handle does not name the live generation")]
     StaleHandle,
+    #[error(transparent)]
+    InvalidationWatch(#[from] SessionInvalidationDenied),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
