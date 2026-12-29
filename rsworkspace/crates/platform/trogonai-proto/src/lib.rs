@@ -20,6 +20,7 @@
     feature = "files",
     feature = "agent-vault",
     feature = "project-memberships",
+    feature = "hierarchy-agent-placements",
     feature = "grpc-nats-micro",
     feature = "rex",
     feature = "policy",
@@ -95,6 +96,22 @@ pub mod agent_vault;
 #[cfg(feature = "project-memberships")]
 pub mod project_memberships;
 
+/// Hierarchy-owned Agent placement contracts (ADR#0025, ADR#0066).
+///
+/// Re-exported under this name because `trogonai_proto::hierarchy` already
+/// means `trogon.hierarchy` (`NodeId`).
+#[cfg(feature = "hierarchy-agent-placements")]
+pub mod hierarchy_agent_placements {
+    pub use crate::r#gen::trogon::hierarchy::v1alpha1 as hierarchy_v1alpha1;
+    pub use crate::r#gen::trogonai::agents::agents::v1alpha1 as agents_v1alpha1;
+    pub use crate::r#gen::trogonai::hierarchy::agent_placements::state::v1alpha1 as state_v1alpha1;
+    pub use crate::r#gen::trogonai::hierarchy::agent_placements::v1alpha1;
+    pub use crate::r#gen::trogonai::projects::projects::v1alpha1 as projects_v1alpha1;
+
+    pub use state_v1alpha1::__buffa::oneof::state::State as AgentPlacementStateCase;
+    pub use v1alpha1::__buffa::oneof::agent_placement_event::Event as AgentPlacementEventCase;
+}
+
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;
 
@@ -151,14 +168,25 @@ pub use crate::r#gen::trogonai::tools;
     feature = "policy",
     feature = "model-access",
     feature = "files",
-    feature = "project-memberships"
+    feature = "project-memberships",
+    feature = "hierarchy-agent-placements"
 ))]
 pub use crate::r#gen::trogonai::projects;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+#[cfg(any(
+    feature = "policy",
+    feature = "model-access",
+    feature = "evaluation",
+    feature = "hierarchy-agent-placements"
+))]
 pub use crate::r#gen::trogon::hierarchy;
 
-#[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
+#[cfg(any(
+    feature = "policy",
+    feature = "model-access",
+    feature = "evaluation",
+    feature = "hierarchy-agent-placements"
+))]
 pub use crate::r#gen::trogonai::agents;
 
 #[cfg(feature = "grpc-nats-micro")]

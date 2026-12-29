@@ -65,7 +65,7 @@ history before acknowledgment. Each journal uses its own sealing keys.
 | `TEAM_ROLE_POLICY_<hex tenant>` | Trusted issuer via `RolePolicyApi` and a separate operator via the API or [signed Console](../how-to/serve-team-rosters.md#manage-an-operator-delegation-in-the-console) | With [`--require-role-policy`](../how-to/serve-team-rosters.md#require-independent-approval-for-role-claims), each Work resolution requires a live operator grant for the same Project, Team, Agent and revision. Only shared roles and capabilities apply, with the smaller capacity and earlier deadline. |
 | `TEAM_WORK_LIMITS` | Trusted policy owner via `WorkLimits::publish` | Optional limits on active units, concurrent claims, cumulative units and private role delegation for one Project and Team. |
 | `TEAM_INPUT_GRANTS` | Trusted publisher outside the Team host | Exact Person grant for `review_focus` on one Project, Team and Agent. Exclusive `expires_at` in Unix milliseconds. Rechecked on every signed read or answer. Never substitutes for Project membership or a managed Session. |
-| `RESOURCE_HIERARCHY` | Hierarchy owner via `project-lifecycle-feed` for Projects and `ResourceHierarchyProjection` for Agents | Live Project and Agent placement. The Team host only reads it. |
+| `RESOURCE_HIERARCHY` | Hierarchy owner via `project-lifecycle-feed` for Projects and `agent-placement` (`AgentPlacementProjection`) for Agents | Live Project and Agent placement. The Team host only reads it. |
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
@@ -115,10 +115,20 @@ requires the owner to replay the Project again. Team readers see the
 previous placement until the hierarchy update commits. A replaced stream
 requires the owner to verify the restored history and reopen it.
 
-The hierarchy owner supplies current placement to
-`ResourceHierarchyProjection::place_agent`. Moves and removals require
-the exact Agent revision. The parent in the Project creation event only
-records where the Project started. It cannot authorize a move.
+The hierarchy owner records each Agent’s placement in a protected
+tenant and Agent event stream. Place and move require a live destination.
+The first placement requires an empty stream. Later mutations require the
+exact placement revision. The owner reserves the final slot in the 4,096
+event limit for removal. Repeated moves to the current Project and repeated
+removals at the current revision confirm without appending.
+
+The `agent-placement` command updates the projection after a successful
+append. Its `feed` subcommand recovers missed updates from a durable
+checkpoint independent of Project lifecycle. It verifies the history and
+hierarchy stream identities and replays pages of up to 128 records.
+A committed removal leaves a tombstone. Missing history alone cannot
+delete a placement. Use `reconcile` to apply committed history for one Agent.
+Project creation records only the original parent and cannot authorize moves.
 
 ## Rebuildable views and transport
 

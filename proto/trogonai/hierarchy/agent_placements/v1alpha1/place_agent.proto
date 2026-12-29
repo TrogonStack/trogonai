@@ -1,0 +1,36 @@
+edition = "2024";
+
+package trogonai.hierarchy.agent_placements.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/hierarchy/v1alpha1/node.proto";
+import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+// hierarchy.agent_placements owns current Agent placement under a Project for
+// one tenant. AgentProvisioned.parent is birth placement only (ADR#0025) and
+// never authorizes this command. Project membership and Team roles grant no
+// placement write authority here; admission checks live Project liveness and
+// hierarchy administration separately. There is no Team service write RPC for
+// these mutations.
+//
+// NoStream creation requires a nonempty Decider command_id and no
+// expected_revision; retries preserve the id. The authenticated actor and
+// envelope metadata come from the Decider host (ADR#0069, ADR#0026), never
+// from this payload. IDs must be exact: nonempty, trimmed, at most 128 bytes,
+// and free of NATS wildcards or control characters.
+message PlaceAgent {
+  option (buf.validate.message).cel = {
+    id: "place_agent.exact_ids"
+    message: "tenant, agent, and project ids must be exact and unambiguous"
+    expression: "this.tenant.value.trim() == this.tenant.value && size(bytes(this.tenant.value)) > 0 && size(bytes(this.tenant.value)) <= 128 && !this.tenant.value.contains('*') && !this.tenant.value.contains('>') && !this.tenant.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*') && this.agent_id.value.trim() == this.agent_id.value && size(bytes(this.agent_id.value)) > 0 && size(bytes(this.agent_id.value)) <= 128 && !this.agent_id.value.contains('*') && !this.agent_id.value.contains('>') && !this.agent_id.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*') && this.project_id.value.trim() == this.project_id.value && size(bytes(this.project_id.value)) > 0 && size(bytes(this.project_id.value)) <= 128 && !this.project_id.value.contains('*') && !this.project_id.value.contains('>') && !this.project_id.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*')"
+  };
+
+  // Tenant whose RESOURCE_HIERARCHY scope this placement belongs to.
+  trogon.hierarchy.v1alpha1.NodeId tenant = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Destination Project. The Agent is absent from the hierarchy stream until
+  // this command succeeds; a different Project for an already placed Agent is
+  // MoveAgent, not another PlaceAgent.
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 3 [features.field_presence = LEGACY_REQUIRED];
+}

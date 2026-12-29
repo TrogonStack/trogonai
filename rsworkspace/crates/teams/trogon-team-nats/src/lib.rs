@@ -36,8 +36,10 @@ pub use config::TeamStoreConfig;
 pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryPage, ControlState, HandoffControls};
 pub use error::TeamStoreError;
 pub use hierarchy::{
-    ApplyError, CatchUpFailure, CheckpointError, LiveTeamHierarchy, ProjectHistoryConfig, ProjectLifecycle,
-    ProjectLifecycleFeed, ProjectLifecyclePublisher, ResourceHierarchyProjection,
+    AgentPlacementFeed, AgentPlacementOwner, AgentPlacementProjection, ApplyError, CatchUpFailure, CheckpointError,
+    LiveTeamHierarchy, PlacementApplyError, PlacementCatchUpFailure, PlacementHistoryConfig, PlacementView,
+    ProjectHistoryConfig, ProjectLifecycle, ProjectLifecycleFeed, ProjectLifecyclePublisher,
+    ResourceHierarchyProjection,
 };
 pub use input::SessionInputs;
 pub use input_grant::{

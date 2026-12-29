@@ -3,9 +3,12 @@
 //! Team hosts and consumers open [`LiveTeamHierarchy`] and never receive write
 //! access through this module. The trusted hierarchy owner publishes through
 //! [`ResourceHierarchyProjection`], fed by authenticated Project lifecycle via
-//! [`ProjectLifecyclePublisher`] and the restartable [`ProjectLifecycleFeed`].
+//! [`ProjectLifecyclePublisher`] and [`ProjectLifecycleFeed`], and by committed
+//! placement via [`AgentPlacementOwner`] and [`AgentPlacementFeed`].
 
+mod checkpoint;
 mod lifecycle;
+mod placement_owner;
 mod projection;
 
 use async_nats::jetstream;
@@ -17,6 +20,10 @@ use crate::{TeamHierarchy, authority::Authority, constants::RESOURCE_HIERARCHY};
 pub use lifecycle::{
     ApplyError, CatchUpFailure, CheckpointError, ProjectHistoryConfig, ProjectLifecycle, ProjectLifecycleFeed,
     ProjectLifecyclePublisher,
+};
+pub use placement_owner::{
+    AgentPlacementFeed, AgentPlacementOwner, AgentPlacementProjection, PlacementApplyError, PlacementCatchUpFailure,
+    PlacementHistoryConfig, PlacementView,
 };
 pub use projection::ResourceHierarchyProjection;
 

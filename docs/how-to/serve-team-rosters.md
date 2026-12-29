@@ -22,7 +22,9 @@ ID, so hosts for different Projects would receive the same requests.
 3. Connect the hierarchy owner to the native JetStream KV bucket
    `RESOURCE_HIERARCHY`. The Team host only reads this bucket. Run the
    dedicated `project-lifecycle-feed` binary as that owner to publish Project
-   creation, archival and reopening. Keep write access off the Team host.
+   creation, archival and reopening. Use the separate `agent-placement`
+   command for durable Agent place, move, remove and hierarchy reconcile.
+   Keep write access off the Team host.
 
 Provision the protected Project events stream, snapshot bucket, and a
 checkpoint KV bucket dedicated to this feed before starting the owner.
@@ -41,9 +43,52 @@ project-lifecycle-feed \
   --poll-interval-ms 1000
 ```
 
+Provision a protected Agent placement stream with file storage, atomic
+publishes, no expiry, and no deletes, purges, or rollups. Use the exact
+subject scope `<prefix>.>`. Configure discard-new if the stream has a size
+limit. Create a snapshot bucket and a separate checkpoint bucket.
+
+Grant the hierarchy owner access to read placement history, append only on
+its tenant’s subjects and update its tenant’s Agent keys and checkpoints.
+Restrict these credentials to the hierarchy owner service. The service
+records its own identity on each transition. Its event history does not
+identify the person operating the CLI.
+
+```sh
+placement_owner() {
+  agent-placement \
+    --operator-nats-file /etc/trogon/hierarchy-owner-nats.toml \
+    --tenant "$TENANT_ID" \
+    --events-stream "$AGENT_PLACEMENT_EVENTS_STREAM" \
+    --snapshots-bucket "$AGENT_PLACEMENT_SNAPSHOTS_BUCKET" \
+    --subject-prefix "$AGENT_PLACEMENT_SUBJECT_PREFIX" "$@"
+}
+
+placement_owner feed --checkpoints-bucket "$AGENT_PLACEMENT_CHECKPOINTS_BUCKET" --cadence continuous
+```
+
+Run the feed as a separate process. Use `--cadence once` to catch up to
+the current tail and exit. In a second shell with the same function,
+read the Agent’s placement before changing it. Omit `--expected-revision`
+only for the first placement. For each subsequent command, use the latest
+placement `revision` returned by `get`. The hierarchy KV revision is separate.
+
+```sh
+placement_owner get --agent "$AGENT_ID"
+placement_owner place --agent "$AGENT_ID" --project "$PROJECT_ID"
+placement_owner move --agent "$AGENT_ID" --source "$PROJECT_ID" \
+  --destination "$TO_PROJECT" --expected-revision "$PLACED_REVISION"
+placement_owner remove --agent "$AGENT_ID" --source "$TO_PROJECT" \
+  --expected-revision "$MOVED_REVISION"
+```
+
+If a command loses its acknowledgment, inspect `get` before taking further
+action. If history committed but projection failed, run
+`placement_owner reconcile --agent "$AGENT_ID"`. Do not repeat the mutation.
+
 Use a TOML file with a `tls://` URL and absolute file paths. Omit `ca`
-for a publicly trusted server. The owner ignores ambient credentials and
-trust roots and refuses a nonempty `NATS_TLS_DISABLED`.
+for a publicly trusted server. Both hierarchy-owner binaries ignore ambient
+credentials and trust roots and refuse a nonempty `NATS_TLS_DISABLED`.
 
 ```toml
 url = "tls://nats.internal:4222"
@@ -51,8 +96,8 @@ creds = "/run/secrets/hierarchy-owner.creds"
 ca = "/etc/trogon/nats-ca.pem"
 ```
 
-Wait for the first successful catch-up before serving Team traffic.
-Stop Team admission if the feed exits or falls behind. Existing readers
+Wait for both feeds to catch up before serving Team traffic.
+Stop Team admission if either feed exits or falls behind. Existing readers
 continue to see the last committed values during an outage.
 
 Encode each key component in lowercase hex over the UTF-8 bytes of its ID.
