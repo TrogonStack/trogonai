@@ -31,6 +31,12 @@ func main() {
 			Type:    check.RuleTypeBreaking,
 			Handler: check.RuleHandlerFunc(checkNewMessages),
 		},
+		{
+			ID:      "BOUNDED_PROCESS_LIFECYCLE",
+			Purpose: "Require lifecycle options to describe a reachable, terminal, bounded process graph.",
+			Type:    check.RuleTypeLint,
+			Handler: check.RuleHandlerFunc(checkLifecycles),
+		},
 	}})
 }
 
