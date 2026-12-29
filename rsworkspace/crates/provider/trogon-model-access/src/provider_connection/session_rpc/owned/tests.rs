@@ -8,7 +8,7 @@ use trogon_secrets_client::TenantAccount;
 use uuid::Uuid;
 
 use super::super::super::settings_rpc::{Caller, unavailable};
-use super::super::{Request, Response, denied, matches};
+use super::super::{BrokerTurns, Dispatch, Operation, Request, Response, denied, matches};
 use super::*;
 
 struct RecordingTurns {
@@ -153,4 +153,39 @@ async fn owned_turn_honors_the_installed_operation_timeout() {
         .expect("operation timeout was skipped")
         .unwrap_err();
     assert_eq!(fault.status().code, 14);
+}
+
+#[tokio::test]
+async fn reserved_session_rejects_direct_rpc_before_the_owned_turn() {
+    let turns = Arc::new(RecordingTurns {
+        project: "project".into(),
+        connection: "primary".into(),
+        calls: Mutex::new(Vec::new()),
+        live: Mutex::new(true),
+    });
+    let encoding = ContentType::Protobuf;
+    let request = Request {
+        parent_node_id: turns.project.clone(),
+        connection_id: turns.connection.clone(),
+        expected_revision: 1,
+        turn_id: Uuid::new_v4().to_string(),
+        prompt: "direct".into(),
+    };
+    let bytes = encoding.encode(&request).unwrap();
+    let mut broker = BrokerTurns {
+        dispatch: Dispatch::Reserved,
+        turns: turns.clone(),
+    };
+    let refused = broker.call(&caller(), &bytes, encoding).await;
+    assert!(matches!(refused, Err(err) if err.status().code == 8));
+    assert!(turns.calls.lock().unwrap().is_empty());
+    let turn = bound(turns.clone());
+    let _guard = turn.retire_on_drop();
+    turn.run(StreamPosition::try_new(1).unwrap(), Uuid::new_v4(), "approved")
+        .await
+        .unwrap();
+    assert_eq!(turns.calls.lock().unwrap()[0].prompt, "approved");
+    broker.dispatch = Dispatch::Shared;
+    broker.call(&caller(), &bytes, encoding).await.unwrap();
+    assert_eq!(turns.calls.lock().unwrap()[1].prompt, "direct");
 }

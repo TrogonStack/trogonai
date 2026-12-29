@@ -305,6 +305,34 @@ where
     }
 }
 
+#[derive(Clone, Copy)]
+enum Dispatch {
+    Shared,
+    #[cfg(any(test, feature = "team-sessions"))]
+    Reserved,
+}
+
+// Keep the authenticated endpoint responsive during an owner reservation,
+// without giving a second publisher a path around the review decision.
+struct BrokerTurns<R> {
+    dispatch: Dispatch,
+    turns: R,
+}
+
+impl<R: Operation> Operation for BrokerTurns<R> {
+    const SERVICE: &'static str = R::SERVICE;
+    const METHOD: &'static str = R::METHOD;
+    const DESCRIPTION: &'static str = R::DESCRIPTION;
+    const TIMEOUT: Duration = R::TIMEOUT;
+
+    async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
+        if !matches!(self.dispatch, Dispatch::Shared) {
+            return Err(fault(Code::RESOURCE_EXHAUSTED, "Session busy"));
+        }
+        self.turns.call(caller, bytes, encoding).await
+    }
+}
+
 struct Lifetime<L> {
     live: Arc<L>,
     host: HostProviderLease,
@@ -459,8 +487,8 @@ where
         F: FnOnce(trogon_peer_nats::PeerRpcClient) -> Fut,
         Fut: Future<Output = T>,
     {
-        self.run_with_owned_session_turn(
-            nats,
+        self.run_joined(
+            (nats, Dispatch::Shared),
             js,
             launch,
             peer_client,
@@ -473,12 +501,31 @@ where
         .await
     }
 
-    /// Like [`Self::run_with_owned_peer`], and also lend the exact installed
-    /// Session turn to the admitted worker beside the restricted Peer client.
+    /// Reserve the installed Session for one in-process turn. Direct RPC
+    /// turns report busy from installation through teardown, including while
+    /// a human review is pending. For a separate RPC relay use [`Self::run_with_owned_peer`].
     #[cfg(any(test, feature = "team-sessions"))]
     pub async fn run_with_owned_session_turn<F, Fut, T>(
         self,
         nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        peer_client: async_nats::Client,
+        worker: F,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<T>, SessionPeerError>
+    where
+        F: FnOnce(trogon_peer_nats::PeerRpcClient, OwnedSessionTurn) -> Fut,
+        Fut: Future<Output = T>,
+    {
+        self.run_joined((nats, Dispatch::Reserved), js, launch, peer_client, worker, shutdown)
+            .await
+    }
+
+    #[cfg(any(test, feature = "team-sessions"))]
+    async fn run_joined<F, Fut, T>(
+        self,
+        (nats, dispatch): (&NatsConfig, Dispatch),
         js: &async_nats::jetstream::Context,
         launch: OwnedPeerLaunch,
         peer_client: async_nats::Client,
@@ -503,7 +550,7 @@ where
             tenant: access.tenant.clone(),
             person: access.reader.clone(),
         };
-        let (installed, turns) = Self::install_with_stop(vec![self], &client, None, stop.clone()).await?;
+        let (installed, turns) = Self::install_with_stop(vec![self], &client, None, stop.clone(), dispatch).await?;
         let (project, connection) = turns.sole_key()?.clone();
         let turn = OwnedSessionTurn::bind(turns, project, connection, caller);
         let peer = routes.supervise_owned_peer_worker(runtime, &access, js, launch, peer_client, |rpc| async {
@@ -549,7 +596,7 @@ where
         endpoint: Option<MessagesEndpoint>,
     ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
         Ok(
-            Self::install_with_stop(workers, client, endpoint, CancellationToken::new())
+            Self::install_with_stop(workers, client, endpoint, CancellationToken::new(), Dispatch::Shared)
                 .await?
                 .0,
         )
@@ -560,6 +607,7 @@ where
         client: &async_nats::Client,
         endpoint: Option<MessagesEndpoint>,
         stopped: CancellationToken,
+        dispatch: Dispatch,
     ) -> Result<
         (
             Installed<CombinedLease<L::Lease, ApprovalLease>>,
@@ -610,7 +658,11 @@ where
         }
         let turns = Arc::new(turns);
         let messages = endpoint.map(|local| local.attach(turns.clone()));
-        let service = settings_rpc::serve_on(client, turns.clone(), &prefix).await?;
+        let broker = BrokerTurns {
+            dispatch,
+            turns: turns.clone(),
+        };
+        let service = settings_rpc::serve_on(client, broker, &prefix).await?;
         Ok((
             Installed {
                 messages,

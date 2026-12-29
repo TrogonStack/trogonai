@@ -40,6 +40,5 @@ pub(super) async fn send_for_review(broker: &Broker, host: &Host, reviewer: &str
     send.args(["send", "--to", target, "--request-id", "review-installed"]);
     let id = peer::invoke(send, Some(task)).await?;
     ensure!(!id.is_empty(), "missing assignment");
-    host.answer_review(&id, "security").await?;
     Ok(id)
 }

@@ -40,8 +40,13 @@ pub(super) struct PinnedSessionTurn {
     pub(super) revision: u64,
 }
 
-/// Publish one framed prompt on the installed Session RPC and decode the sealed reply.
-async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &str) -> Result<RunSessionTurnResponse> {
+/// Use the restricted relay to exercise the actual signed Session endpoint.
+pub(super) async fn request_turn(
+    client: &Client,
+    pinned: &PinnedSessionTurn,
+    turn: Uuid,
+    prompt: &str,
+) -> Result<(RunSessionTurnRequest, async_nats::Message)> {
     let query = RunSessionTurnRequest {
         parent_node_id: pinned.project.clone(),
         connection_id: pinned.connection.clone(),
@@ -67,6 +72,11 @@ async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &s
         .await
         .map_err(|_| anyhow!("Session RPC turn timed out"))?
         .ok_or_else(|| anyhow!("missing Session RPC reply"))?;
+    Ok((query, reply))
+}
+
+async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &str) -> Result<RunSessionTurnResponse> {
+    let (query, reply) = request_turn(client, pinned, turn, prompt).await?;
     let response: RunSessionTurnResponse = decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf)
         .map_err(|_| anyhow!("Session RPC reply failed"))?;
     ensure!(

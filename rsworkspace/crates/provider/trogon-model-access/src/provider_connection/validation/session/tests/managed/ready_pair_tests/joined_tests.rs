@@ -43,6 +43,8 @@ pub(in super::super::super) enum JoinedRpc {
     SignedReview,
     GuestReview,
     AssignedReview,
+    AssignedReviewWithdrawn,
+    AssignedDecline,
     OwnedGuestReview,
     OwnedDecline,
     DeclineReview,
@@ -70,6 +72,8 @@ async fn check(case: JoinedRpc) {
         JoinedRpc::SignedReview
             | JoinedRpc::GuestReview
             | JoinedRpc::AssignedReview
+            | JoinedRpc::AssignedReviewWithdrawn
+            | JoinedRpc::AssignedDecline
             | JoinedRpc::OwnedGuestReview
             | JoinedRpc::OwnedDecline
             | JoinedRpc::DeclineReview
@@ -153,6 +157,18 @@ async fn ready_pair_joined_rpc_broker_stall_drops_worker_before_cleanup_over_tls
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_discovers_assigned_reviewer_over_tls() {
     check(JoinedRpc::AssignedReview).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_assigned_review_withdrawal_during_pending_over_tls() {
+    check(JoinedRpc::AssignedReviewWithdrawn).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_assigned_review_decline_over_tls() {
+    check(JoinedRpc::AssignedDecline).await;
 }
 
 impl ManagedSession {
@@ -402,7 +418,7 @@ impl ManagedSession {
                 }
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
             }
-            JoinedRpc::AssignedReview => {
+            JoinedRpc::AssignedReview | JoinedRpc::AssignedReviewWithdrawn | JoinedRpc::AssignedDecline => {
                 let lead = routes
                     .own_team_session(
                         self.history.runtime.clone(),
@@ -486,13 +502,50 @@ impl ManagedSession {
                 assert!(sessions.entry(&session_key).await.unwrap().is_none());
                 assert_eq!(endpoint().await.status, Some(async_nats::StatusCode::NO_RESPONDERS));
                 let review = worker().run_preissued_session_review_once(&owner, js, config("remy"), future::pending());
+                let withdrawn = matches!(case, JoinedRpc::AssignedReviewWithdrawn);
                 let operate = async {
                     let id = assigned::send_for_review(broker, &team_host, reviewer_id, &task)
                         .await
                         .unwrap();
-                    let prompt = check_review_prompt(&mut prompts, true).await;
-                    ensure_assigned_prompt(&prompt, &task).unwrap();
-                    let reply = provider.answer(turn_id, &pinned, custody, &prompt).await.unwrap();
+                    let decline = matches!(case, JoinedRpc::AssignedDecline);
+                    let pending = team_host
+                        .pending_answer(&id, if decline { "decline" } else { "security" })
+                        .await
+                        .unwrap();
+                    // The signed input is open. Even an authenticated relay cannot
+                    // spend the owner's turn before the human decision.
+                    let (_, active) = guest_handoff::request_turn(
+                        &broker.relay().await,
+                        &pinned,
+                        uuid::Uuid::new_v4(),
+                        "direct turn",
+                    )
+                    .await
+                    .unwrap();
+                    let response = decode_reply::<RunSessionTurnResponse>(
+                        active.headers.as_ref(),
+                        &active.payload,
+                        ContentType::Protobuf,
+                    );
+                    assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 8));
+                    if withdrawn {
+                        issuer
+                            .revoke(review_ready.identity(), &account, &pin, &remy, inventory_revision)
+                            .await
+                            .unwrap();
+                        assert!(*review_grant.borrow());
+                        assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+                        team_host.reject_withdrawn_answer(pending).await.unwrap();
+                        return;
+                    }
+                    team_host.submit_answer(pending).await.unwrap();
+                    let reply = if decline {
+                        "No review ran because the signed review choice was declined or expired.".to_owned()
+                    } else {
+                        let prompt = check_review_prompt(&mut prompts, true).await;
+                        ensure_assigned_prompt(&prompt, &task).unwrap();
+                        provider.answer(turn_id, &pinned, custody, &prompt).await.unwrap()
+                    };
                     tokio::time::timeout(Duration::from_secs(60), observe_unread_reply(&team_host, &id))
                         .await
                         .unwrap()
@@ -502,7 +555,24 @@ impl ManagedSession {
                         .unwrap();
                 };
                 let both = async {
-                    let check_review = async { assert_eq!(review.await.unwrap(), Some(())) };
+                    let check_review = async {
+                        let result = review.await;
+                        if withdrawn {
+                            // The host may deny detach on the next input poll before
+                            // the supervisor observes the withdrawn inventory.
+                            assert!(
+                                matches!(
+                                    result,
+                                    Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                        TeamBindingError::Assignment
+                                    )) | PreissuedSessionReviewError::Review(TrustedPeerRunError::Detach))
+                                ),
+                                "{result:?}"
+                            );
+                        } else {
+                            assert_eq!(result.unwrap(), Some(()));
+                        }
+                    };
                     tokio::join!(Box::pin(check_review), Box::pin(operate));
                 };
                 tokio::time::timeout(Duration::from_secs(300), lead.supervise(Box::pin(both)))
@@ -511,18 +581,30 @@ impl ManagedSession {
                     .unwrap();
                 assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
                 assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
-                assert_eq!(
+                if !matches!(case, JoinedRpc::AssignedReview) {
+                    let prefix = acp_nats::AcpPrefix::new("checkout_reviewer").unwrap();
+                    let name = acp_nats::nats::AcpStream::Commands.stream_name(&prefix);
+                    let mut stream = js.get_stream(name).await.unwrap();
+                    assert_eq!(stream.info().await.unwrap().state.last_sequence, 0);
+                    assert!(reviewer.expected_turn.get().is_none());
+                }
+                if withdrawn {
+                    let activity = team_host.activity().await.unwrap();
+                    assert!(activity.entries.iter().all(|entry| entry.reply_to.is_none()));
+                } else {
+                    assert_eq!(
+                        issuer
+                            .read_nonexclusive(review_ready.identity(), &account, &pin)
+                            .await
+                            .unwrap()
+                            .revision(),
+                        inventory_revision
+                    );
                     issuer
-                        .read_nonexclusive(review_ready.identity(), &account, &pin)
+                        .revoke(review_ready.identity(), &account, &pin, &remy, inventory_revision)
                         .await
-                        .unwrap()
-                        .revision(),
-                    inventory_revision
-                );
-                issuer
-                    .revoke(review_ready.identity(), &account, &pin, &remy, inventory_revision)
-                    .await
-                    .unwrap();
+                        .unwrap();
+                }
                 assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
                 team_host.stop().await.unwrap();
@@ -611,46 +693,58 @@ impl ManagedSession {
                         revision: turn::revision(&review_routes, &review_ready).await.as_u64(),
                     };
                     let guest_pin = pinned.clone();
-                    let joined = worker().run_with_owned_session_turn(
-                        &owner,
-                        js,
-                        owned,
-                        worker_client,
-                        |rpc, turn| async move {
-                            admit.send(()).unwrap();
-                            let task: String = start_worker.await.unwrap();
-                            let result = if let Some(agent) = responder {
-                                trogon_team_rpc::run_enrolled_once(
-                                    &rpc,
-                                    acp,
-                                    agent,
-                                    run,
-                                    async move |prompt: String| {
-                                        assert!(matches!(case, JoinedRpc::OwnedGuestReview), "decline invoked guest");
-                                        ensure_assigned_prompt(&prompt, &task)?;
-                                        let reply = guest_handoff::serve_turn(
-                                            guest_handoff::Endpoint::Owned(turn),
-                                            &guest_routes,
-                                            row,
-                                            guest_pin,
-                                            custody,
-                                            prompt,
-                                        )
-                                        .await?;
-                                        seal.send(reply.clone())
-                                            .map_err(|_| anyhow::anyhow!("observer closed"))?;
-                                        Ok(reply)
-                                    },
+                    let consume = |rpc, turn: Option<crate::provider_connection::session_rpc::OwnedSessionTurn>| async move {
+                        admit.send(()).unwrap();
+                        let task: String = start_worker.await.unwrap();
+                        let result = if let Some(agent) = responder {
+                            trogon_team_rpc::run_enrolled_once(&rpc, acp, agent, run, async move |prompt: String| {
+                                assert!(matches!(case, JoinedRpc::OwnedGuestReview), "decline invoked guest");
+                                ensure_assigned_prompt(&prompt, &task)?;
+                                let reply = guest_handoff::serve_turn(
+                                    guest_handoff::Endpoint::Owned(turn.unwrap()),
+                                    &guest_routes,
+                                    row,
+                                    guest_pin,
+                                    custody,
+                                    prompt,
+                                )
+                                .await?;
+                                seal.send(reply.clone())
+                                    .map_err(|_| anyhow::anyhow!("observer closed"))?;
+                                Ok(reply)
+                            })
+                            .await
+                        } else {
+                            run_enrolled_attached(&rpc, acp, run).await
+                        };
+                        completed.send(result).unwrap();
+                        released.await.unwrap();
+                    };
+                    let joined = async {
+                        if direct {
+                            worker()
+                                .run_with_owned_session_turn(
+                                    &owner,
+                                    js,
+                                    owned,
+                                    worker_client,
+                                    |rpc, turn| consume(rpc, Some(turn)),
+                                    future::pending(),
                                 )
                                 .await
-                            } else {
-                                run_enrolled_attached(&rpc, acp, run).await
-                            };
-                            completed.send(result).unwrap();
-                            released.await.unwrap();
-                        },
-                        future::pending(),
-                    );
+                        } else {
+                            worker()
+                                .run_with_owned_peer(
+                                    &owner,
+                                    js,
+                                    owned,
+                                    worker_client,
+                                    |rpc| consume(rpc, None),
+                                    future::pending(),
+                                )
+                                .await
+                        }
+                    };
                     let operate = async {
                         admitted.await.unwrap();
                         let recipient = access.resolve("remy").await.unwrap();
@@ -661,7 +755,8 @@ impl ManagedSession {
                             &active.payload,
                             ContentType::Protobuf,
                         );
-                        assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 3));
+                        let expected = if direct { 8 } else { 3 };
+                        assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == expected));
                         let (id, task) = super::paused_assignment(broker, &team_host).await.unwrap();
                         let mut replacement = broker.host();
                         if review {

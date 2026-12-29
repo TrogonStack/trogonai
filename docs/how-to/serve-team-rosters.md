@@ -400,6 +400,12 @@ nonzero turn ID. The restricted Peer connection needs both review input
 and ACP client grants. Keep the owner credentials separate. The worker
 releases its binding on completion and leaves the assignment for its issuer.
 
+This path reserves the Session for the entire review. A direct
+`RunSessionTurn` call returns `RESOURCE_EXHAUSTED` while the worker owns
+the turn, including while it waits for a person to answer. Only the
+in-process handle can start the guest. Use `run_with_owned_peer` for a
+separate relay that needs the signed RPC endpoint.
+
 Preprovision the streams for a dedicated ACP prefix. Use lowercase ASCII
 letters, digits, underscores and hyphens. Never share a prefix between
 Sessions because client subscriptions and stream reads span the prefix.
@@ -2003,6 +2009,15 @@ skips the guest and publishes no prompt. To test loss of authority, use
 `--test_arg=ready_pair_joined_rpc_broker_stall`. The test pauses the TLS
 broker until the worker stops, resumes it and checks both records are
 retired, further enrollment and delivery fail, and Session RPC has stopped.
+
+Use `--test_arg=ready_pair_joined_rpc_discovers_assigned_reviewer` to
+exercise the full preissued review. Quinn discovers the enrolled Agent,
+sends a request and consumes the sealed reply. The signed reviewer choice
+must arrive before the guest receives a prompt. With
+`--test_arg=ready_pair_joined_rpc_assigned_review_`, check both refusal
+paths. A decline returns a fixed reply. Withdrawal of the assignment
+while input is pending must retire the binding without a reply. Neither
+path may publish an ACP prompt.
 
 The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host
