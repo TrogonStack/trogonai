@@ -1,6 +1,9 @@
 //! Which slice of a history a conversation writer still owes the log.
 
+use trogonai_harness_types::context_note::{CapturedRuntimeContext, ContextNoteKind, PersistedContextNote};
 use trogonai_harness_types::history::{ContextHistoryCut, HistoryTurn};
+
+use crate::durable_state::{DurableHistory, DurableSessionState};
 
 /// Why a context cut does not fit the history it names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +45,15 @@ pub fn context_history_range(
             break;
         }
         let mut turn = original.clone();
+        if index == start.turns
+            && start.tool_steps > 0
+            && let HistoryTurn::Interrupted(entry) = &mut turn
+        {
+            entry.settle_answered_call();
+            // Legacy names describe the whole turn and have no step offsets.
+            // The retained steps still carry their own calls and results.
+            entry.completed_tool_names.clear();
+        }
         let execution = match &mut turn {
             HistoryTurn::Assistant(entry) => &mut entry.execution,
             HistoryTurn::Interrupted(entry) => &mut entry.execution,
@@ -73,6 +85,18 @@ pub fn context_history_range(
             || !external_cut_is_valid(execution, last_step, last_external)
         {
             return Err(ContextHistoryError::InvalidContextHistoryStart);
+        }
+        if partial_end {
+            execution.context_notes.retain(|entry| {
+                entry.after_tool_steps <= last_step && entry.note.kind != ContextNoteKind::AnswerStatus
+            });
+        }
+        if index == start.turns {
+            retain_context_suffix(
+                &mut execution.context_notes,
+                &mut execution.initial_runtime_context,
+                start,
+            );
         }
         execution.tool_steps = execution.tool_steps[first_step..last_step].to_vec();
         execution.steering = execution.steering[first_steering..last_steering].to_vec();
@@ -110,6 +134,28 @@ pub fn context_history_range(
     Ok(view)
 }
 
+// Context precedes steering and observations at the same boundary. Only
+// answer status follows the final reply, which is outside a partial cut.
+pub(crate) fn retain_context_suffix(
+    notes: &mut Vec<PersistedContextNote>,
+    initial: &mut Option<CapturedRuntimeContext>,
+    cut: ContextHistoryCut,
+) {
+    if cut.tool_steps == 0 && cut.steering == 0 && cut.external_observations == 0 {
+        return;
+    }
+    *initial = None;
+    notes.retain_mut(|entry| {
+        if entry.after_tool_steps < cut.tool_steps
+            || (entry.after_tool_steps == cut.tool_steps && entry.note.kind != ContextNoteKind::AnswerStatus)
+        {
+            return false;
+        }
+        entry.after_tool_steps -= cut.tool_steps;
+        true
+    });
+}
+
 fn external_cut_is_valid(execution: &trogonai_harness_types::ExecutionMemory, tool_steps: usize, count: usize) -> bool {
     count <= execution.external_observations.len()
         && execution.external_observations[..count]
@@ -118,6 +164,102 @@ fn external_cut_is_valid(execution: &trogonai_harness_types::ExecutionMemory, to
         && execution.external_observations[count..]
             .iter()
             .all(|entry| entry.after_tool_steps >= tool_steps)
+}
+
+/// Whether a new checkpoint follows the unchanged archive and keeps only a
+/// causal suffix of its previous model context, as [`DurableHistory::compact`] does.
+#[must_use]
+pub fn is_context_compaction(previous: &DurableHistory, next: &DurableHistory) -> bool {
+    let Some((HistoryTurn::CompactedSummary(summary), retained)) = next.context().split_first() else {
+        return false;
+    };
+    let archive = &next.turns()[..next.context_start()];
+    let Some(prefix) = archive.get(previous.len()..) else {
+        return false;
+    };
+    if !previous
+        .turns()
+        .iter()
+        .zip(archive)
+        .all(|(before, after)| same_archive_turn(before, after))
+    {
+        return false;
+    }
+    if summary.summary.trim().is_empty()
+        || (!prefix.is_empty()
+            && !matches!(prefix, [HistoryTurn::Assistant(entry)] if entry.assistant.is_empty() && entry.provider_replay.is_none()))
+    {
+        return false;
+    }
+    let raw = raw_history_turn_count(archive);
+    if summary.compaction_count != archive.len() - raw + 1
+        || summary.removed_turn_count != raw
+        || !summary.legacy.root_user_messages.is_empty()
+        || !summary.legacy.permission_feedback.is_empty()
+    {
+        return false;
+    }
+    let mut source = archive[previous.context_start()..]
+        .iter()
+        .rev()
+        .filter(|turn| !matches!(turn, HistoryTurn::CompactedSummary(_)));
+    for (index, kept) in retained.iter().enumerate().rev() {
+        let Some(original) = source.next() else {
+            return false;
+        };
+        if original == kept {
+            continue;
+        }
+        // Only the first retained turn can cross the cut.
+        if index != 0 || !is_turn_suffix(original, kept) {
+            return false;
+        }
+    }
+    true
+}
+
+// The durable codec omits the two legacy completeness flags. On decode
+// they depend on the removed count, unlike a newly constructed summary.
+fn same_archive_turn(before: &HistoryTurn, after: &HistoryTurn) -> bool {
+    match (before, after) {
+        (HistoryTurn::CompactedSummary(left), HistoryTurn::CompactedSummary(right)) => {
+            left.summary == right.summary
+                && left.removed_turn_count == right.removed_turn_count
+                && left.compaction_count == right.compaction_count
+                && left.legacy.root_user_messages == right.legacy.root_user_messages
+                && left.legacy.permission_feedback == right.legacy.permission_feedback
+        }
+        _ => before == after,
+    }
+}
+
+fn is_turn_suffix(original: &HistoryTurn, kept: &HistoryTurn) -> bool {
+    let (Some(before), Some(after)) = (original.execution(), kept.execution()) else {
+        return false;
+    };
+    let cut = ContextHistoryCut {
+        tool_steps: before.tool_steps.len().saturating_sub(after.tool_steps.len()),
+        steering: before.steering.len().saturating_sub(after.steering.len()),
+        external_observations: before
+            .external_observations
+            .len()
+            .saturating_sub(after.external_observations.len()),
+        ..Default::default()
+    };
+    context_history_range(std::slice::from_ref(original), cut, None)
+        .is_ok_and(|suffix| suffix.as_slice() == std::slice::from_ref(kept))
+}
+
+pub(crate) fn valid_adoption_replacement(previous: &DurableSessionState, next: &DurableSessionState) -> bool {
+    if previous.adopted_transcript.is_empty() {
+        return true;
+    }
+    if is_context_compaction(&previous.history, &next.history) {
+        next.adopted_transcript.is_empty()
+    } else {
+        previous.history.context_start() == next.history.context_start()
+            && next.adopted_transcript.retains(&previous.adopted_transcript)
+    }
 }
 
 /// Replaces an older prefix with one summary turn and the retained suffix.

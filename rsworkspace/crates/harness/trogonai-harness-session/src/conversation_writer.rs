@@ -13,7 +13,7 @@ use trogonai_harness_types::history::{
 
 use crate::context_history::{self, ContextHistoryError};
 use crate::conversation_event::{
-    ConversationCheckpoint, ConversationEnvelope, ConversationEvent, ConversationEventError,
+    ConversationCheckpoint, ConversationContextState, ConversationEnvelope, ConversationEvent, ConversationEventError,
     append_history_turn_conversation_events, decode_conversation_envelope, encode_conversation_frame,
     validate_envelope_transition,
 };
@@ -145,7 +145,59 @@ struct PendingAssistant {
     has_replay: bool,
 }
 
+#[derive(Default)]
+struct OpenTurnContext {
+    covered: ConversationProgress,
+    written: Option<ConversationContextState>,
+}
+
+impl OpenTurnContext {
+    fn prepare(&self, original: &HistoryTurn, unwritten: &mut HistoryTurn) -> Result<(), ConversationWriterError> {
+        let original = original
+            .execution()
+            .ok_or(ConversationWriterError::InvalidConversationFrame)?;
+        let target = unwritten
+            .execution_mut()
+            .ok_or(ConversationWriterError::InvalidConversationFrame)?;
+        // The journal has one ContextState per physical turn. A late record
+        // needs absolute offsets, even when the model sees just a suffix.
+        if let Some(written) = &self.written {
+            let mut retained = written.clone();
+            context_history::retain_context_suffix(
+                &mut retained.notes,
+                &mut retained.initial_runtime_context,
+                self.covered.point,
+            );
+            if retained.notes != original.context_notes
+                || retained.initial_runtime_context != original.initial_runtime_context
+            {
+                return Err(ConversationWriterError::InvalidConversationEvent(
+                    "context-state-changed",
+                ));
+            }
+            target.context_notes.clear();
+            target.initial_runtime_context = None;
+        } else {
+            target
+                .initial_runtime_context
+                .clone_from(&original.initial_runtime_context);
+            target.context_notes.clone_from(&original.context_notes);
+            for note in &mut target.context_notes {
+                note.after_tool_steps = note
+                    .after_tool_steps
+                    .checked_add(self.covered.point.tool_steps)
+                    .ok_or(ConversationWriterError::InvalidContextHistoryStart)?;
+            }
+        }
+        Ok(())
+    }
+}
+
 impl ConversationProgress {
+    pub(crate) fn current_cut(&self) -> ContextHistoryCut {
+        self.point
+    }
+
     pub(crate) fn observe(
         &mut self,
         seq: u64,
@@ -899,7 +951,7 @@ impl ConversationWriter {
     ) -> Result<(), ConversationWriterError> {
         let unwritten = if self.turn_open {
             let mut progress = ConversationProgress::default();
-            self.scan_context(&mut progress, None).await?;
+            let context = self.scan_context(&mut progress, None).await?;
             let view = context_history::context_history_range(
                 std::slice::from_ref(turn),
                 ContextHistoryCut {
@@ -911,9 +963,10 @@ impl ConversationWriter {
                 None,
             )?;
             let mut turns = view.into_iter();
-            let (Some(only), None) = (turns.next(), turns.next()) else {
+            let (Some(mut only), None) = (turns.next(), turns.next()) else {
                 return Err(ConversationWriterError::InvalidConversationEvent("compaction-history"));
             };
+            context.prepare(turn, &mut only)?;
             only
         } else {
             turn.clone()
@@ -956,7 +1009,8 @@ impl ConversationWriter {
         &self,
         progress: &mut ConversationProgress,
         cut: Option<ContextHistoryCut>,
-    ) -> Result<(), ConversationWriterError> {
+    ) -> Result<OpenTurnContext, ConversationWriterError> {
+        let mut context = OpenTurnContext::default();
         progress.coverage = self.latest_checkpoint_coverage;
         let text = self.read_committed_text().await?;
         let mut offset = 0u64;
@@ -966,10 +1020,24 @@ impl ConversationWriter {
             let decoded = decode_conversation_envelope(line.bytes)?;
             if decoded.seq > self.latest_checkpoint_coverage {
                 progress.observe(decoded.seq, &decoded.event, cut)?;
+            } else if cut.is_none() {
+                context.covered.observe(decoded.seq, &decoded.event, None)?;
+            }
+            if cut.is_none() {
+                match decoded.event {
+                    ConversationEvent::User(_) => {
+                        context.written = None;
+                        if decoded.seq > self.latest_checkpoint_coverage {
+                            context.covered = ConversationProgress::default();
+                        }
+                    }
+                    ConversationEvent::ContextState(value) => context.written = Some(value),
+                    _ => {}
+                }
             }
             offset = line.next_offset;
         }
-        Ok(())
+        Ok(context)
     }
 
     pub(crate) async fn context_coverage(

@@ -215,6 +215,10 @@ fn validate(messages: &[Message]) -> Result<(), ()> {
                         return Err(());
                     }
                     if let Some(memory) = memory {
+                        // The hosted wire has no local result store or truncation marker.
+                        if memory.was_truncated() || memory.output().handle().is_some() {
+                            return Err(());
+                        }
                         validate_images(memory)?;
                     }
                 }

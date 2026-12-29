@@ -118,3 +118,57 @@ fn only_a_carried_summary_opens_the_source_as_a_prior_handoff() {
     );
     assert_eq!(opening(&[summary, turn]), CompactionSourceOpening::PriorHandoff);
 }
+
+#[test]
+fn history_window_rebases_notes_without_replaying_trimmed_tool_state() {
+    use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
+
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("inspect"), "complete");
+    for (index, name) in ["expired", "current"].into_iter().enumerate() {
+        let id = ToolCallId::new(name).expect("call id");
+        let tool = ToolName::new("lookup").expect("tool");
+        turn.execution.tool_steps.push(ToolExecutionStep::new(
+            vec![ToolCall::local(id.clone(), tool.clone(), "{}".into())],
+            vec![PersistedToolResult::new(id, tool, PersistedToolStatus::Success, name)],
+        ));
+        turn.execution.context_notes.push(PersistedContextNote {
+            after_tool_steps: index + 1,
+            note: ContextNote {
+                kind: ContextNoteKind::StepStatus,
+                sources: Vec::new(),
+                text: name.into(),
+            },
+        });
+    }
+    let window = prepare_retained_compaction_window(
+        &[HistoryTurn::Assistant(Box::new(turn))],
+        None,
+        &Capabilities::resolve("rust/fixture1", None),
+        1_000,
+        selection(),
+        RetainedWindowOptions { target: Some(1_000) },
+    )
+    .expect("one step retained");
+    assert_eq!(window.cut.tool_steps, 1);
+    let HistoryTurn::Assistant(retained) = &window.retained_history[0] else {
+        panic!("assistant")
+    };
+    assert_eq!(retained.execution.context_notes.len(), 1);
+    assert_eq!(retained.execution.context_notes[0].after_tool_steps, 1);
+    assert_eq!(retained.execution.context_notes[0].note.text, "current");
+    assert!(
+        !window
+            .source
+            .iter()
+            .any(|m| matches!(m, Message::ContextNote { note } if note.text == "current"))
+    );
+    assert!(
+        !window
+            .retained_messages
+            .iter()
+            .any(|m| matches!(m, Message::ContextNote { note } if note.text == "expired"))
+    );
+    for messages in [&window.source, &window.retained_messages] {
+        trogonai_harness_gateway::history::validate_tool_message_history(messages).expect("complete exchange");
+    }
+}

@@ -1124,7 +1124,9 @@ fn reduce_replacement(
     }
     if !replaced.reply_usage.retains(&prior.reply_usage)
         || !replaced.task_contract.retains(&prior.task_contract)
-        || !replaced.adopted_transcript.retains(&prior.adopted_transcript)
+        || (start.reason != ReplacementReason::Compaction
+            && !replaced.adopted_transcript.retains(&prior.adopted_transcript))
+        || !crate::context_history::valid_adoption_replacement(prior, &replaced)
     {
         return Err(EventLogError::InvalidReplacement);
     }
@@ -1234,6 +1236,13 @@ fn apply_to(state: &mut DurableSessionState, timestamp: UnixMillis, event: Event
             if association == WorkIdAssociation::CopyEvent {
                 let work_id = payload.work_id.as_ref().ok_or(EventLogError::InvalidFrame)?;
                 copy_work_id_to_turn(&mut turn, work_id).map_err(|_| EventLogError::InvalidFrame)?;
+            }
+            if let HistoryTurn::CompactedSummary(summary) = &turn {
+                if summary.summary.trim().is_empty() {
+                    return Err(EventLogError::InvalidFrame);
+                }
+                state.adopted_transcript = Default::default();
+                state.history.start_context_at(state.history.len());
             }
             state.history.push(turn);
             state.conversation_language = payload.conversation_language;

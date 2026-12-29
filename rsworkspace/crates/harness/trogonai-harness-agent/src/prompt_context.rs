@@ -471,6 +471,7 @@ pub fn select_recent_context(
     input_capacity: Option<usize>,
     options: SelectRecentContextOptions<'_>,
 ) -> RetainedContext {
+    let target = input_capacity.map_or(target, |capacity| target.min(capacity.saturating_sub(1)));
     let mut raw_count = raw_history_turn_count(history);
     let mut selected = ContextHistoryCut {
         turns: raw_count,
@@ -509,10 +510,14 @@ pub fn select_recent_context(
             .saturating_add(text_tokens(reply))
             .saturating_add(replay_tokens(replay, options.provider))
             .saturating_add(8);
+        let mut note_index = execution.context_notes.len();
         let mut steering_index = execution.steering.len();
         let mut external_index = execution.external_observations.len();
         let mut step_index = execution.tool_steps.len();
         if step_index == 0 {
+            for entry in &execution.context_notes {
+                base = base.saturating_add(text_tokens(&entry.note.render()));
+            }
             for entry in &execution.external_observations {
                 base = base.saturating_add(external_observation_tokens(&entry.observation));
             }
@@ -548,6 +553,12 @@ pub fn select_recent_context(
                 &execution.tool_steps[step_index],
                 options.provider,
             ));
+            while note_index > 0
+                && (step_index == 0 || execution.context_notes[note_index - 1].after_tool_steps > step_index)
+            {
+                note_index -= 1;
+                cost = cost.saturating_add(text_tokens(&execution.context_notes[note_index].note.render()));
+            }
             while external_index > 0
                 && execution.external_observations[external_index - 1].after_tool_steps >= step_index
             {
@@ -647,6 +658,9 @@ fn execution_step_tokens(step: &ToolExecutionStep, provider: Option<&ProviderSel
             .saturating_add(8);
     }
     for result in &step.tool_results {
+        for feedback in &result.permission_feedback {
+            total = total.saturating_add(text_tokens(feedback));
+        }
         total = total
             .saturating_add(text_tokens(result.call.as_str()))
             .saturating_add(text_tokens(result.tool_name.as_str()))

@@ -51,8 +51,9 @@ use crate::assistant_stream::{
 };
 use crate::attempt_loop::{
     AnsweredAttempt, AttemptLoopEnd, AttemptLoopError, AttemptLoopSeams, AttemptLoopTurn, ParentDelivery,
-    TurnCredential, TurnProviders, run_attempt_loop,
+    TurnCredential, TurnProviders, run_attempt_loop_with_overflow,
 };
+use crate::context_overflow_retry::ContextOverflowRetry;
 use crate::finalization::{
     AssistantTerminal, FailedTurnNotice, FinalizationError, PromptFinishTrace, PromptOutcome, TurnClosing,
     TurnFinalizationGuard, finish_assistant_terminal, finish_failed_turn_with_notice,
@@ -1082,10 +1083,16 @@ async fn run_step_loop(
     let mut completed_reply_count = 0_u64;
     let mut empty_replies = 0_u8;
     let mut last_input_tokens = None;
+    let mut overflow = ContextOverflowRetry::keeping(opening.listing_in_history.clone()).under(config.history);
     // Only a turn with a hook replays what the session adopted; without one, every call carries
     // the turn's own layout as it always has.
     let mut model_calls = match (seams.model_call, seams.adoptions) {
-        (Some(_), Some(adoptions)) => ModelCallLedger::resuming(adoptions.latest().await),
+        (Some(_), Some(adoptions)) => ModelCallLedger::resuming(
+            adoptions
+                .latest()
+                .await
+                .filter(|_| !overflow.trimmed_opening(&turn.job.history, &opening.capabilities)),
+        ),
         _ => ModelCallLedger::default(),
     };
     let turn_id = NonZeroU64::new(open.turn_id.get()).ok_or(TurnExecutionError::Unnamed)?;
@@ -1112,6 +1119,7 @@ async fn run_step_loop(
                 .await
         {
             state.invalidate_request_token_calibration();
+            model_calls.history_changed();
         }
         last_input_tokens = None;
         state.length_resend.begin_step();
@@ -1300,7 +1308,7 @@ async fn run_step_loop(
                 step,
                 StepRequestInput {
                     stable_prefix: &opening.stable_prefix,
-                    durable_history: &opening.history_messages,
+                    durable_history: overflow.durable_history(&opening.history_messages),
                     current_user_message: &opening.current_user_message,
                     within_turn_suffix: suffix.messages(),
                 },
@@ -1368,7 +1376,7 @@ async fn run_step_loop(
                 state.recovery.restore_source = false;
             }
 
-            let end = run_attempt_loop(
+            let end = run_attempt_loop_with_overflow(
                 AttemptLoopSeams {
                     usage: seams.usage,
                     session_spent: seams.session_spent,
@@ -1440,6 +1448,7 @@ async fn run_step_loop(
                     vision_tool_registered: turn.vision_tool_registered,
                     offered_tools: turn.offered_tools.clone(),
                 },
+                &mut overflow,
             )
             .await?;
 
