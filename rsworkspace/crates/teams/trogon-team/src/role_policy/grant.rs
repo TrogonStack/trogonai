@@ -59,7 +59,7 @@ impl Decider for GrantOperatorRole {
         let params = &command.params;
         require_non_empty_roles(&params.roles)?;
         require_future(params.now, params.expires_at)?;
-        let revision = state.next_revision(&params.stream, params.expected_revision)?;
+        let revision = state.next_grant_mutation_revision(&params.stream, params.expected_revision)?;
         let RolePolicyPhase::Bound { ceiling, grant } = state.phase() else {
             return match state.phase() {
                 RolePolicyPhase::CeilingRevoked { .. } => Err(RolePolicyError::CeilingRevoked),
