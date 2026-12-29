@@ -11,7 +11,7 @@ use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
-    session_rpc::{ManagedSessionWorker, PreissuedSenderRecovery, SenderReconnect},
+    session_rpc::{ManagedAssignment, PreissuedSenderRecovery, SenderReconnect},
     validation::session::{
         ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM,
         SenderRecoveryJournal, SupervisedSessionScope, TurnAccessPins, managed_turn_pins, sender_recovery_subjects,
@@ -301,6 +301,7 @@ impl ManagedSession {
         let lead_sealing = turn::completions_authority(&routes.tenant);
         let attach_worker = async |session: &ManagedSession,
                                    routes: &Arc<Routes>,
+                                   issued: &approvals::Issued,
                                    launch: ApprovedLaunch,
                                    policy: ApprovedPrimaryAccess,
                                    authority: turn::CompletionsAuthority| {
@@ -310,38 +311,30 @@ impl ManagedSession {
             if managed {
                 let storage = turn::storage(session);
                 host.outcome_writer = plan::outcome_writer();
-                let writer = broker.leases.as_ref().expect("managed issuer").connect_writer().await;
+                let writer = Box::pin(broker.leases.as_ref().expect("managed issuer").connect_writer()).await;
                 let scope = SupervisedSessionScope {
                     tenant: routes.tenant.clone(),
                     key: session.history.key.clone(),
                     caller: plan::launch_owner(),
                 };
-                let runtime = writer
-                    .open(
-                        scope,
-                        &storage.profile,
-                        session.js.clone(),
-                        &storage.snapshots,
-                        session.history.owners.clone(),
-                    )
-                    .await
-                    .unwrap();
-                let (attached, _) = storage
-                    .attach(launch, session.history.admission.clone(), session.history.codec.clone())
-                    .await
-                    .unwrap();
-                assert!(attached.review_lease(&shared).is_err());
                 let approvals = AttemptApprovals::open(&broker.approval_reader().await, routes.tenant.clone())
                     .await
                     .unwrap();
-                let worker = ManagedSessionWorker {
-                    routes: attached.clone(),
-                    runtime,
-                    access: Arc::new(policy),
+                let assignment = ManagedAssignment {
+                    scope,
+                    launch: launch.launch,
+                    access: issued.primary_pins(),
                     approvals,
+                    owners: session.history.owners.clone(),
                     host,
                     guest: turn::bound_guest(session.guest.as_ref().unwrap()),
                 };
+                let worker = Box::pin(storage.attach_managed_worker(assignment, &writer))
+                    .await
+                    .unwrap();
+                let attached = worker.routes.clone();
+                shared.live = attached.launches.live.clone();
+                assert!(attached.review_lease(&shared).is_err());
                 (InstalledPeer::Managed(Box::new(worker)), attached)
             } else {
                 let attach = async |access| {
@@ -371,7 +364,7 @@ impl ManagedSession {
             let issued = approvals::Issued::new(broker, session, routes, model).await;
             let (launch, policy) = issued.read(broker).await;
             let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
-            let (worker, attached) = attach_worker(session, routes, launch, policy, authority).await;
+            let (worker, attached) = Box::pin(attach_worker(session, routes, &issued, launch, policy, authority)).await;
             let upstream = Upstream::install(&attached, row).await.unwrap();
             let revision = turn::revision(routes, &ready).await;
             let pinned = PinnedSessionTurn {
@@ -607,14 +600,22 @@ impl ManagedSession {
                     let access = with_worker!(&sender, |worker| worker.access.clone());
                     let inventory_revision = launch.preissued_revision().unwrap();
                     let attach_replacement = async |authority, change_approval: bool| {
-                        let (launch, mut policy) = sender_approvals.read(broker).await;
-                        // Only the fault injection case substitutes a controllable publisher.
+                        let (launch, policy) = sender_approvals.read(broker).await;
+                        let (mut worker, _) = Box::pin(attach_worker(
+                            self,
+                            routes,
+                            &sender_approvals,
+                            launch,
+                            policy,
+                            authority,
+                        ))
+                        .await;
+                        // Inject withdrawal only after the worker has opened both real approval watches.
                         let grant = change_approval.then(|| {
                             let (owner, signal) = tokio::sync::watch::channel(true);
-                            policy.live = signal;
+                            with_worker!(&mut worker, |worker| Arc::make_mut(&mut worker.access).live = signal);
                             owner
                         });
-                        let (worker, _) = Box::pin(attach_worker(self, routes, launch, policy, authority)).await;
                         (grant, worker)
                     };
                     let recover =
@@ -798,27 +799,27 @@ impl ManagedSession {
                             launch,
                             lead_config.client.clone(),
                             |rpc, turn| async move {
-                                trogon_team_rpc::run_enrolled_sender_once(
+                                Box::pin(trogon_team_rpc::run_enrolled_sender_once(
                                     &rpc,
                                     lead_config.client,
                                     lead_config.responder,
                                     run,
                                     async move |frame: String| {
-                                        let sealed = turn.run(revision, lead_turn, frame).await.unwrap();
+                                        let sealed = Box::pin(turn.run(revision, lead_turn, frame)).await.unwrap();
                                         assert!(!sealed.text.is_empty());
                                         // Lose the owner answer after durable completion, before the Peer ACK.
                                         Err(anyhow::anyhow!("lost owner response"))
                                     },
                                     async move |frame: String| {
                                         let releases = custody.audit.releases().len();
-                                        confirm(frame).await?;
+                                        Box::pin(confirm(frame)).await?;
                                         assert_eq!(custody.audit.releases().len(), releases);
                                         let host = take_host.await.unwrap();
                                         pending_reply(&host).await;
                                         *inspected = Some(host);
                                         Ok(())
                                     },
-                                )
+                                ))
                                 .await
                             },
                             future::pending(),

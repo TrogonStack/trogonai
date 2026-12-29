@@ -2817,7 +2817,11 @@ refuses to run without an adapter. It uses `DOCKER_HOST` when set and
 otherwise reads the active Docker context.
 
 Each check sends Quinn’s request to Remy and verifies the exact reply
-back at Quinn. The checks use separate Sessions and a disposable TLS broker.
+back at Quinn. A disposable TLS broker holds Team and Session history.
+A separate three-node TLS cluster serves Session sealing leases. The
+creator and supervisor use different identities. Every replacement
+supervisor opens a fresh invalidation watch before reading the Session.
+The key store and identity provider are local test fixtures.
 
 1. Remy answers without operator input.
 2. The Team host passes a signed review choice to Remy before the untrusted

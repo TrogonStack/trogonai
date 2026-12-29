@@ -50,7 +50,16 @@ type LeasedCodec = ManagedSessionFactCodec<SessionHolderWatermark>;
 /// Dispatches local in-memory sealing or an optional Ready-pair leased creator codec.
 pub(super) enum Codec {
     Local(LocalCodec),
-    Leased(Arc<LeasedCodec>),
+    Leased(Arc<LeasedCodec>, Arc<InMemoryKeyManagement>),
+}
+
+impl Codec {
+    pub(super) fn stream_name(&self) -> &'static str {
+        match self {
+            Self::Local(_) => SESSION_STREAM,
+            Self::Leased(..) => trogon_secrets_client::SESSION_EVENTS_STORE,
+        }
+    }
 }
 
 impl SessionFactCodec for Codec {
@@ -68,7 +77,7 @@ impl SessionFactCodec for Codec {
                 .seal(key, event_id, event_type, original_plaintext)
                 .await
                 .map_err(std::io::Error::other),
-            Self::Leased(codec) => codec
+            Self::Leased(codec, _) => codec
                 .seal(key, event_id, event_type, original_plaintext)
                 .await
                 .map_err(std::io::Error::other),
@@ -87,7 +96,7 @@ impl SessionFactCodec for Codec {
                 .open(key, event_id, event_type, envelope)
                 .await
                 .map_err(std::io::Error::other),
-            Self::Leased(codec) => codec
+            Self::Leased(codec, _) => codec
                 .open(key, event_id, event_type, envelope)
                 .await
                 .map_err(std::io::Error::other),
@@ -95,7 +104,7 @@ impl SessionFactCodec for Codec {
     }
 }
 
-pub(super) const SESSION_STREAM: &str = trogon_secrets_client::SESSION_EVENTS_STORE;
+pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
 pub(super) const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
 mod supervisor_loss_tests;
@@ -145,7 +154,14 @@ impl History {
         let namespace = NatsToken::new("workspace").unwrap();
         let key = SessionKey::new(namespace.clone(), &command.session_id).unwrap();
         let caller = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
-        let name = SESSION_STREAM;
+        let codec = Arc::new(
+            match broker {
+                Some(broker) => broker.creator_codec().await,
+                None => None,
+            }
+            .unwrap_or_else(|| Codec::Local(sealed_codec(tenant, SESSION_STREAM))),
+        );
+        let name = codec.stream_name();
         // One account-level history stream and snapshot bucket serve every Session in the fixture.
         let stream = js
             .get_or_create_stream(jetstream::stream::Config {
@@ -177,13 +193,6 @@ impl History {
         };
         let resolver = SessionSubjectResolver::new(SessionStreamProfile::new(name, namespace, 1).unwrap());
         let store = Arc::new(JetStreamStore::builder(js.clone(), stream, snapshots).with_subject_resolver(resolver));
-        let codec = Arc::new(match broker {
-            Some(broker) => match broker.creator_codec().await {
-                Some(leased) => Codec::Leased(leased),
-                None => Codec::Local(sealed_codec(tenant, name)),
-            },
-            None => Codec::Local(sealed_codec(tenant, name)),
-        });
         let admission = Arc::new(
             ManagedPlanAdmission::new(RegisteredPlanDecoder::managed_primary_contract(), owners.clone()).unwrap(),
         );
@@ -258,10 +267,11 @@ impl History {
     }
 
     pub(super) fn set_sealing_admission(&self, admission: TestAdmission) {
-        let Codec::Local(codec) = &*self.codec else {
-            panic!("set_sealing_admission requires the local in-memory Session fact codec");
+        let kms = match &*self.codec {
+            Codec::Local(codec) => codec.authority().kms(),
+            Codec::Leased(_, kms) => kms.as_ref(),
         };
-        codec.authority().kms().set_admission(admission).unwrap();
+        kms.set_admission(admission).unwrap();
     }
 
     /// Starts the fixture attempt through the authorized Session command path.

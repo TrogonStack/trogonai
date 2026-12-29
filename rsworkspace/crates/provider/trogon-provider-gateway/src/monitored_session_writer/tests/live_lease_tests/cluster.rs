@@ -276,7 +276,7 @@ pub(super) async fn live_cluster() -> LiveCluster {
     let tiers = FakeTiers::default();
     let admission = FixtureAdmission::default();
     let kms = SharedKms(Arc::new(InMemoryKeyManagement::default()));
-    install_platform(&history, &tiers, &admission, &kms);
+    install_platform(&tenant_id(), &history, &tiers, &admission, &kms);
 
     let issuer_config = cluster.config(&issuer).expect("issuer certificate");
     let provision_client = connect_once_with_inbox_prefix(

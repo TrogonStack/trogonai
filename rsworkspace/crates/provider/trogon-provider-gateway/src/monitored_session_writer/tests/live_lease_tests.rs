@@ -3,6 +3,7 @@
 //! key custody. Only the scheduler can approve the retained start command.
 
 mod cluster;
+#[path = "../../../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
 mod custody;
 mod history;
 mod plan;
@@ -13,7 +14,7 @@ use buffa::Message as _;
 use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_identity_types::{PrincipalId, PrincipalKind, SubjectPrincipal};
-use trogon_key_management::{KeyPurpose, KeyRef, TenantId};
+use trogon_key_management::TenantId;
 use trogon_model_access::provider_connection::validation::session::{
     ApprovalPermissions, ApprovalRole, AttemptApprovals, StartCommandPins, SupervisedSessionScope,
 };
@@ -50,14 +51,6 @@ fn tenant_id() -> TenantId {
 
 fn series() -> SeriesId {
     format!("{ACCOUNT}.{SESSION_EVENTS_STORE}").parse().expect("series")
-}
-
-fn purpose() -> KeyPurpose {
-    KeyPurpose::new("sealing").expect("purpose")
-}
-
-fn key(name: &str) -> KeyRef {
-    KeyRef::new(name).expect("key ref")
 }
 
 fn service_principal(id: &str) -> SubjectPrincipal {

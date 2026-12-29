@@ -3,6 +3,7 @@
 //! seals the initial history. Each supervisor connects again on replacement.
 //! Only the key custody adapters are in memory.
 
+#[path = "../../../../../../../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
 mod custody;
 
 use std::num::NonZeroUsize;
@@ -24,7 +25,7 @@ use trogon_nats::{
     DottedNatsToken, NatsConfig, NatsToken, connect_once, connect_once_with_inbox_prefix,
     test_support::TlsJetStreamCluster,
 };
-use trogon_sealing::SeriesId;
+use trogon_sealing::{InvalidationWatermark, SeriesId};
 use trogon_secrets_client::{
     RuntimeService, SESSION_EVENTS_STORE, ServiceXkey, SessionLeaseClient, SessionLeaseClientConfig,
     SessionLeasePermission, SessionLeaseTimeout, TenantAccount as ClientTenantAccount,
@@ -120,13 +121,27 @@ async fn caught_up(rx: &mut trogon_key_custody::session_invalidation::SessionInv
     .expect("watch caught up");
 }
 
-/// Live Session lease issuer and holder watch for Ready-pair managed writers.
+/// A replacement starts a new watch and drops it with its last codec.
+pub(super) struct WriterWatch {
+    holder: SessionHolderWatermark,
+    _task: tokio_util::task::AbortOnDropHandle<()>,
+}
+
+impl InvalidationWatermark for WriterWatch {
+    fn applied_revision(&self, series: &SeriesId) -> Option<u64> {
+        self.holder.applied_revision(series)
+    }
+}
+
+/// Live Session lease issuer and creator watch for managed writers.
 ///
 /// Dropping individual writers does not stop the issuer or watches. Call
 /// [`Self::connect_writer`] after sender replacement and [`Self::creator_codec`]
 /// for a separate creator lease. Call [`Self::stop`] to shut the fixture down.
 pub(super) struct LeaseFixture {
     _cluster: TlsJetStreamCluster,
+    pub(super) kms: Arc<InMemoryKeyManagement>,
+    monitor: NatsConfig,
     writer_nats: NatsConfig,
     creator_nats: NatsConfig,
     writer_config: SessionLeaseClientConfig,
@@ -266,8 +281,8 @@ impl LeaseFixture {
             .await
             .expect("bind protected invalidation publisher");
         let keys = KeyCustodyTokenSetKeySeries::new(current, history, tiers, admission);
-        let custody =
-            SessionGenerationCustody::new(keys, kms, custody_tenant, series.clone(), publisher).expect("custody");
+        let custody = SessionGenerationCustody::new(keys, kms.clone(), custody_tenant, series.clone(), publisher)
+            .expect("custody");
         let registry = SessionGenerationRegistry::bind(provision_js)
             .await
             .expect("bind registry");
@@ -360,6 +375,8 @@ impl LeaseFixture {
         });
 
         Self {
+            kms: kms.0,
+            monitor: monitor_config,
             writer_nats: cluster.config(&writer).unwrap(),
             creator_nats: cluster.config(&creator).unwrap(),
             writer_config,
@@ -372,8 +389,30 @@ impl LeaseFixture {
     }
 
     /// Connect a managed writer for the fixture's supervisor lease identity.
-    pub(super) async fn connect_writer(&self) -> ManagedSessionWriter<SessionHolderWatermark> {
-        ManagedSessionWriter::connect(&self.writer_nats, self.writer_config.clone(), self.holder.clone())
+    pub(super) async fn connect_writer(&self) -> ManagedSessionWriter<WriterWatch> {
+        let client = connect_once_with_inbox_prefix(
+            &self.monitor,
+            self.monitor.auth.clone(),
+            WAIT,
+            &DottedNatsToken::new("_INBOX.monitor").unwrap(),
+        )
+        .await
+        .expect("writer monitor");
+        let watch =
+            SessionInvalidationWatch::bind(async_nats::jetstream::new(client), series(self.writer_config.tenant()))
+                .await
+                .expect("writer watch");
+        let mut ready = watch.subscribe();
+        let stop = self.shutdown.child_token();
+        let task = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            watch.run(stop).await.expect("writer watch");
+        }));
+        caught_up(&mut ready, 0).await;
+        let watermark = WriterWatch {
+            holder: ready.holder().expect("writer holder"),
+            _task: task,
+        };
+        ManagedSessionWriter::connect(&self.writer_nats, self.writer_config.clone(), watermark)
             .await
             .expect("managed Session writer")
     }

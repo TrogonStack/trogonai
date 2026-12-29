@@ -148,16 +148,12 @@ fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<
 }
 
 impl Broker {
-    pub(in super::super::super) async fn creator_codec(
-        &self,
-    ) -> Option<
-        std::sync::Arc<
-            crate::provider_connection::session_writer::ManagedSessionFactCodec<
-                trogon_key_custody::session_invalidation::SessionHolderWatermark,
-            >,
-        >,
-    > {
-        Some(self.leases.as_ref()?.creator_codec().await)
+    pub(in super::super::super) async fn creator_codec(&self) -> Option<super::super::super::history::Codec> {
+        let leases = self.leases.as_ref()?;
+        Some(super::super::super::history::Codec::Leased(
+            leases.creator_codec().await,
+            leases.kms.clone(),
+        ))
     }
 
     pub(crate) async fn start() -> Self {

@@ -2,6 +2,7 @@ load("@aspect_bazel_lib//lib:copy_to_bin.bzl", "copy_to_bin")
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    compile_data = ["//rsworkspace/crates/credential/trogon-secrets-service:tests/support/session_lease_custody.rs"],
     binaries = {
         "trogon-provider-gateway": {
             "compile_data": [
