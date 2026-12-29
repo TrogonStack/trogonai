@@ -179,7 +179,7 @@ launch authority and dedicated ACP Sessions.
 1. Provision `TEAM_SESSION_ASSIGNMENTS` with the same KV protections.
    Only the trusted runtime can write assignments. Give the Session
    owner and Team host read access. Keep both buckets private from
-   workers. Upgrade the Team host before publishing version 2 bindings.
+   workers. Upgrade the Team host before publishing version 2 or 3 bindings.
 1. In the runtime, verify the active attempt with `SessionRoutes::verify_ready`.
    Open `trogon_team_nats::TeamSessionAssignmentPublisher` and call
    `create` with the verified plan identity, broker account from the
@@ -195,16 +195,32 @@ launch authority and dedicated ACP Sessions.
    that revision. A replacement needs a new attempt and caller.
 1. Run one owner per attempt. Call `SessionRoutes::bind_team_session`
    with the Session runtime, approved primary access and the owner's
-   JetStream context. It verifies Ready again and publishes a version 2
+   JetStream context. It verifies Ready again and publishes a version 3
    binding pinned to the assignment revision and Agent configuration.
-   If either source is unavailable, leave the worker stopped.
+   A second owner cannot adopt a live binding. If either source is
+   unavailable, leave the worker stopped.
 
-   Keep the returned `TeamBinding` alive. Await `stop()` when the Session
-   ends to confirm removal of that exact binding. Launch or primary
-   approval withdrawal and assignment expiry also trigger removal.
-   The owner rechecks Ready
-   and the binding every five seconds. Dropping the handle requests
-   cleanup without waiting for confirmation.
+   To supervise a Peer worker directly against this assignment, use
+   `OwnedPeerLaunch::from_preissued` with the verified Ready route,
+   broker account, owner JetStream context and restricted worker
+   requester. Pass that launch to `SessionWorker::run_with_owned_peer`.
+   It claims the binding itself, so skip the separate
+   `bind_team_session` call. A different caller, tenant, assignment
+   revision or runtime mapping prevents startup. Stopping this worker
+   removes its binding and leaves the assignment for its issuer to revoke.
+   Use a fresh attempt and caller for the next worker.
+
+   If you called `bind_team_session`, keep the returned `TeamBinding`
+   alive. Await `stop()` when the Session ends to confirm removal of
+   that exact binding. Dropping the handle requests cleanup without
+   waiting for confirmation.
+
+   Both paths remove the binding on launch or primary approval withdrawal
+   and assignment expiry. Every five seconds the owner rechecks Ready
+   and the binding. If an authorized turn advances the history during
+   the check, the owner reads the evidence again within the same
+   five-second deadline. A changed attempt or a failed authority read
+   stops the worker.
 
    To stop access independently, revoke the assignment at its original
    revision with the original plan, broker account, attempt and runtime.
@@ -290,7 +306,9 @@ host and the Console.
 Upgrade the Team host before using this API. It writes version 2 assignment
 records so a separate publisher cannot confirm the same assignment or bind
 a second owner. The separate publication path still uses version 1 assignment
-records. Both paths issue version 2 Session bindings.
+records. The single owner issues version 2 Session bindings. A supervisor
+claiming a separate publisher's assignment issues version 3 Session
+bindings. Older hosts reject those claims. Upgrade all readers first.
 
 Start the worker only after the call returns a `TeamBinding`. The owner
 caps expiry at the earliest authorization deadline. A competing start

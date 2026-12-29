@@ -103,6 +103,17 @@ impl SessionAssignmentRecord {
         self.expires_at_ms <= now_ms
     }
 
+    pub(in crate::publisher) fn runtime(&self) -> TrustedTeamSessionRuntime {
+        TrustedTeamSessionRuntime {
+            tenant_id: self.tenant_id.clone(),
+            team_id: self.team_id.clone(),
+            installation_id: self.installation_id.clone(),
+            native_session_id: self.native_session_id.clone(),
+            caller_id: self.caller_id.clone(),
+            collaboration_ref: self.collaboration_ref.clone(),
+        }
+    }
+
     fn validate(&self) -> Result<(), TeamServiceError> {
         if !matches!(
             self.version,

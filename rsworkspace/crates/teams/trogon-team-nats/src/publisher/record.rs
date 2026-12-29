@@ -5,6 +5,10 @@ use super::session_assignment::{SessionAssignmentRecord, is_sha256_hex};
 
 use super::{TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 
+/// An exclusive claim on independently issued inventory. A legacy publisher
+/// must never confirm this record and obtain its revocation receipt.
+pub(super) const CLAIMED_BINDING_VERSION: u64 = 3;
+
 /// Trusted Session owner record written into `TEAM_SESSIONS`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -112,6 +116,9 @@ impl SessionOwnerRecord {
     }
 
     pub(crate) fn matches_assignment(&self, assignment: &SessionAssignmentRecord) -> bool {
+        if self.version == CLAIMED_BINDING_VERSION && assignment.is_exclusive() {
+            return false;
+        }
         self.assignment
             .as_ref()
             .is_some_and(|pin| *pin == AssignmentPin::new(assignment, pin.revision))
@@ -140,7 +147,7 @@ impl SessionOwnerRecord {
             && !self.caller_id.is_empty();
         match (self.version, &self.assignment) {
             (1, None) if common_ok => Ok(()),
-            (2, Some(pin))
+            (2 | CLAIMED_BINDING_VERSION, Some(pin))
                 if common_ok
                     && pin.revision > 0
                     && pin.expires_at_ms > 0

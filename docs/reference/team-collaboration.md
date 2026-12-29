@@ -58,12 +58,16 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
-With `--managed-peers --require-session-assignments`, only version 2 Session
-bindings qualify. The default also accepts legacy version 1 bindings.
-Both modes reject version 2 bindings when the assignment is missing,
+With `--managed-peers --require-session-assignments`, only version 2 and
+version 3 Session bindings qualify. Version 3 marks a single owner's claim
+on independently issued inventory. The older publisher cannot confirm
+that claim or acquire its revocation receipt. The default also accepts
+legacy version 1 bindings.
+
+Both modes reject assigned bindings when the assignment is missing,
 expired or changed. Neither mode grants access from a native Session ID alone.
 The running host pins the assignment bucket on first use. If the bucket is
-replaced, the host rejects version 2 access even when the new bucket has
+replaced, the host rejects assigned access even when the new bucket has
 identical records and revisions. Verify current grants and deletion markers
 before restarting the host against a restored inventory.
 
