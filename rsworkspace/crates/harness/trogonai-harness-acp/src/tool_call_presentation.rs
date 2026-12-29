@@ -114,15 +114,20 @@ pub fn active_tool_registry<Transport>(state: &ServerState<Transport>, cfg: &Lau
 #[must_use]
 pub fn active_tool_set<Transport>(state: &ServerState<Transport>, cfg: &LaunchConfig<Transport>) -> ActiveToolSet {
     let connection = state.connection.borrow();
-    if let Some(manifest) = connection.host_tools_manifest.as_ref()
-        && let Ok(runtime) = HostToolRuntime::parse(Some(manifest), registry_only_executor())
-    {
+    if let Some(manifest) = connection.host_tools_manifest.as_ref() {
+        let runtime = if connection.hosted.is_some() {
+            HostToolRuntime::parse_hosted(Some(manifest), registry_only_executor())
+        } else {
+            HostToolRuntime::parse(Some(manifest), registry_only_executor())
+        };
         let mut registry = Registry::new();
-        if runtime.register_into(&mut registry).is_ok() {
+        if let Ok(runtime) = runtime
+            && runtime.register_into(&mut registry).is_ok()
+        {
             return ActiveToolSet { registry };
         }
     }
-    if cfg!(target_arch = "wasm32") {
+    if connection.hosted.is_some() || cfg!(target_arch = "wasm32") {
         return ActiveToolSet {
             registry: Registry::new(),
         };

@@ -39,6 +39,10 @@ fn launch(url: &str, home: &Path) -> Command {
     if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }
+    // Runs every scenario here through the hosted component when one is named.
+    if let Some(component) = SystemEnv.var_os("TROGONAI_HOSTED_COMPONENT") {
+        command.env("TROGONAI_HOSTED_COMPONENT", component);
+    }
     command.arg("hosted-acp").current_dir(home)
         .env("HOME", home)
         .env("HTTP_PROXY", "http://127.0.0.1:1")

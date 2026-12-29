@@ -56,6 +56,9 @@ impl ActiveToolSet {
     {
         let connection = handles.connection.borrow();
         let Some(manifest) = connection.host_tools_manifest.as_ref() else {
+            if connection.hosted.is_some() {
+                return Err(ParseError::InvalidHostTool.into());
+            }
             // The launch admitted its file tools to the directory it started
             // in; a session the client opened elsewhere gets them at its own root.
             let mut registry = match handles.workspace_root.as_ref() {
@@ -146,7 +149,11 @@ impl ActiveToolSet {
             return Ok(Self { registry, native_mcp });
         };
         let executor = Arc::new(OutboundHostToolExecutor::for_handles(handles));
-        let runtime = HostToolRuntime::parse(Some(manifest), executor)?;
+        let runtime = if connection.hosted.is_some() {
+            HostToolRuntime::parse_hosted(Some(manifest), executor)?
+        } else {
+            HostToolRuntime::parse(Some(manifest), executor)?
+        };
         let mut registry = Registry::new();
         runtime
             .register_into(&mut registry)
@@ -374,7 +381,7 @@ impl HostToolExecutor for OutboundHostToolExecutor {
         }
 
         if let Some(hosted) = &self.hosted {
-            self.admit_hosted(hosted, &invocation).await?;
+            self.until_cancelled(self.admit_hosted(hosted, &invocation)).await??;
         }
         let outbound_id = self.outbound.begin(OutboundKind::HostTool).ok_or_else(|| {
             trogonai_harness_contracts::ToolError::Failed("Host tool request limit reached".to_owned())
@@ -384,7 +391,7 @@ impl HostToolExecutor for OutboundHostToolExecutor {
             .dispatch_reserved(
                 outbound_id,
                 &invocation.call_id,
-                invocation.name.as_str(),
+                &invocation.name,
                 &invocation.arguments_json,
                 usize::try_from(invocation.max_result_bytes.get()).unwrap_or(usize::MAX),
                 &invocation.cancel,
@@ -429,6 +436,16 @@ struct BatchEntry<'a> {
 }
 
 impl OutboundHostToolExecutor {
+    async fn until_cancelled<T>(&self, pending: impl Future<Output = T>) -> Result<T, ToolError> {
+        use futures_util::future::{Either, select};
+        let pending = std::pin::pin!(pending);
+        let cancelled = std::pin::pin!(self.cancel_token.cancelled());
+        match select(pending, cancelled).await {
+            Either::Left((result, _)) => Ok(result),
+            Either::Right(_) => Err(ToolError::Cancelled),
+        }
+    }
+
     fn interrupt(&self) -> ToolError {
         self.cancel_flag.store(true, Ordering::SeqCst);
         self.cancel_token.cancel();
@@ -510,20 +527,18 @@ impl OutboundHostToolExecutor {
         &self,
         outbound_id: u64,
         call_id: &ToolCallId,
-        name: &str,
+        name: &ToolName,
         arguments_json: &str,
         max_result_bytes: usize,
         cancel: &trogonai_harness_host::CancelToken,
     ) -> Result<ToolOutcome, trogonai_harness_contracts::ToolError> {
         let input = serde_json::from_str::<serde_json::Value>(arguments_json)
             .unwrap_or_else(|_| serde_json::Value::String(arguments_json.to_owned()));
-        let params = tool_call_params(self.session_id.as_str(), call_id.as_str(), name, input);
-        let state = self.hosted.as_ref().and_then(|turn| turn.tool_state.as_ref());
-        if let Some(state) = state
-            && !state.dispatch(call_id, name)
-        {
-            return Err(self.interrupt());
-        }
+        let params = tool_call_params(self.session_id.as_str(), call_id.as_str(), name.as_str(), input);
+        let dispatch = match self.hosted.as_ref().and_then(|turn| turn.tool_state.as_ref()) {
+            Some(state) => Some(state.dispatch(call_id, name).ok_or_else(|| self.interrupt())?),
+            None => None,
+        };
         self.writer
             .lock()
             .write_request(
@@ -533,7 +548,13 @@ impl OutboundHostToolExecutor {
             )
             .map_err(|error| trogonai_harness_contracts::ToolError::Failed(error.to_owned()))?;
 
-        let Some(response) = self.outbound.await_response(outbound_id, OutboundKind::HostTool).await else {
+        let pending = self.outbound.await_response(outbound_id, OutboundKind::HostTool);
+        let response = if self.hosted.is_some() {
+            self.until_cancelled(pending).await?
+        } else {
+            pending.await
+        };
+        let Some(response) = response else {
             return Err(trogonai_harness_contracts::ToolError::Failed(
                 "Host tool request failed".to_owned(),
             ));
@@ -575,14 +596,13 @@ impl OutboundHostToolExecutor {
             },
         )?;
         let terminal = raw["terminal"] == true && !outcome.is_error;
-        if state.is_some() && !recognized_result(&raw, &outcome) {
+        if dispatch.is_some() && !recognized_result(&raw, &outcome) {
             return Err(self.interrupt());
         }
         if let Some(hosted) = &self.hosted
             && terminal
         {
-            let tool = ToolName::new(name).map_err(|_| self.interrupt())?;
-            let mut result = Message::tool_result(call_id.clone(), tool, &outcome.content, ToolStatus::Success);
+            let mut result = Message::tool_result(call_id.clone(), name.clone(), &outcome.content, ToolStatus::Success);
             if !outcome.images.is_empty() {
                 let size = outcome.content.len();
                 result =
@@ -590,10 +610,8 @@ impl OutboundHostToolExecutor {
             }
             *hosted.terminal_result.lock().map_err(|_| self.interrupt())? = Some(result);
         }
-        if let Some(state) = state
-            && !state.settle(call_id, outcome.is_error, terminal)
-        {
-            return Err(self.interrupt());
+        if let Some(dispatch) = dispatch {
+            dispatch.settle(outcome.is_error, terminal);
         }
         if let Some(hosted) = &self.hosted
             && terminal
@@ -689,5 +707,7 @@ fn parse_host_tool_result(
     ))
 }
 
+#[cfg(test)]
+mod hosted_tests;
 #[cfg(test)]
 mod tests;
