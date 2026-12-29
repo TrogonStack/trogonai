@@ -1,10 +1,12 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use trogon_decider_runtime::{AppendStreamRequest, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
+use trogon_peer::PeerId;
 use trogon_peer_service::{
-    ContentBinding, ContentSeal, HistoryError, MessageText, PeerAccess, PeerApplication, PeerApplicationError,
-    PeerPortError,
+    ContentBinding, ContentSeal, HistoryError, MAX_HISTORY_EVENTS, MessageText, PeerAccess, PeerApplication,
+    PeerApplicationError, PeerPortError, PeerService,
 };
+use trogonai_proto::peers::v1alpha1 as proto;
 mod support;
 use support::*;
 
@@ -90,5 +92,184 @@ async fn send_rejects_unknown_authority_committed_during_content_sealing() -> Te
         3,
         "no message may commit after the unknown authority event"
     );
+    Ok(())
+}
+
+fn heartbeat_request(attachment: &proto::AttachmentRef) -> proto::HeartbeatRequest {
+    proto::HeartbeatRequest {
+        attachment_ref: attachment.clone().into(),
+        availability: Some(proto::PeerAvailability::PEER_AVAILABILITY_READY.into()),
+        ..Default::default()
+    }
+}
+
+async fn peer_event_count(store: &StoreFixture, peer: &PeerId) -> TestResult<usize> {
+    Ok(store
+        .read_stream(ReadStreamRequest {
+            stream_id: peer,
+            from: ReadFrom::Beginning,
+        })
+        .await?
+        .events
+        .len())
+}
+
+// Repeat the last valid heartbeat without re-reading thousands of prefixes.
+async fn pad_after_heartbeat(store: &StoreFixture, peer: &PeerId, remaining: usize) -> TestResult {
+    let before = store
+        .read_stream(ReadStreamRequest {
+            stream_id: peer,
+            from: ReadFrom::Beginning,
+        })
+        .await?;
+    let template = before.events.last().ok_or(PeerPortError::Integrity)?.event.clone();
+    let target = usize::try_from(MAX_HISTORY_EVENTS)? - remaining;
+    store
+        .append_stream(AppendStreamRequest {
+            stream_id: peer,
+            stream_write_precondition: before.current_position.into(),
+            events: vec![template; target - before.events.len()],
+        })
+        .await?;
+    assert_eq!(peer_event_count(store, peer).await?, target);
+    Ok(())
+}
+
+#[tokio::test]
+async fn exhausted_peer_history_keeps_exact_receipt_retry_and_stays_readable() -> TestResult {
+    let f = Fixture::new().await?;
+    let peer = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let service = PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone());
+
+    let accepted = f
+        .app()
+        .send(&f.alice, f.send("capacity-receipt", "retain exact receipt"))
+        .await?;
+    service.heartbeat(&f.alice, heartbeat_request(&f.a)).await?;
+    pad_after_heartbeat(&f.store, &peer, 1).await?;
+
+    f.store.lose_append_reply.store(true, Ordering::SeqCst);
+    assert!(
+        service.heartbeat(&f.alice, heartbeat_request(&f.a)).await.is_err(),
+        "the capacity-filling heartbeat must commit before its reply is lost"
+    );
+    assert_eq!(peer_event_count(&f.store, &peer).await?, 4096);
+
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let receipt = f
+        .app()
+        .send(&f.alice, f.send("capacity-receipt", "retain exact receipt"))
+        .await?;
+    assert_eq!(receipt.message, accepted.message);
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    assert_eq!(peer_event_count(&f.store, &peer).await?, 4096);
+
+    *f.clock.time.lock().map_err(|_| PeerPortError::Unavailable)? += chrono::Duration::seconds(1);
+    let refused = service.heartbeat(&f.alice, heartbeat_request(&f.a)).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(PeerApplicationError::Heartbeat(
+                trogon_decider_runtime::CommandError::ReplayLimitExceeded(_)
+            ))
+        ),
+        "a new heartbeat past capacity must refuse without appending: {refused:?}"
+    );
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    assert_eq!(peer_event_count(&f.store, &peer).await?, 4096);
+
+    let seals = f.content.calls.load(Ordering::SeqCst);
+    assert!(matches!(
+        f.app().send(&f.alice, f.send("fresh", "no room")).await,
+        Err(PeerApplicationError::History(HistoryError::Limit))
+    ));
+    assert_eq!(f.content.calls.load(Ordering::SeqCst), seals);
+
+    let resumed = service.enroll(&f.alice, Fixture::enrollment("alice")).await?;
+    assert_eq!(resumed.peer_id.as_deref(), Some(peer.as_str()));
+    assert_eq!(resumed.attachment.attachment_ref.as_option(), Some(&f.a));
+    assert_eq!(peer_event_count(&f.store, &peer).await?, 4096);
+    let readable = f.history(&peer).await?;
+    assert_eq!(readable.enrollment.peer_id.as_deref(), Some(peer.as_str()));
+    assert_eq!(readable.attachment.attachment_ref.as_option(), Some(&f.a));
+    assert_eq!(readable.outbox.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn exhausted_recipient_refuses_fresh_send_before_seal_and_keeps_exact_retry() -> TestResult {
+    let f = Fixture::new().await?;
+    let peer = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let service = PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone());
+    let accepted = f.intake("capacity-receipt", "retain exact receipt").await?;
+    service.heartbeat(&f.bob, heartbeat_request(&f.b)).await?;
+    pad_after_heartbeat(&f.store, &peer, 0).await?;
+
+    let seals = f.content.calls.load(Ordering::SeqCst);
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    assert!(matches!(
+        f.app().send(&f.alice, f.send("fresh", "no room")).await,
+        Err(PeerApplicationError::History(HistoryError::Limit))
+    ));
+    assert_eq!(f.content.calls.load(Ordering::SeqCst), seals);
+    assert!(matches!(
+        f.app().prepare_batch(&f.bob, f.prepare()).await,
+        Err(PeerApplicationError::History(HistoryError::Limit))
+    ));
+    assert_eq!(f.cache.calls.load(Ordering::SeqCst), 0);
+
+    let receipt = f
+        .app()
+        .send(&f.alice, f.send("capacity-receipt", "retain exact receipt"))
+        .await?;
+    assert_eq!(receipt.message, accepted.message);
+    assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
+    Ok(())
+}
+
+struct HeartbeatDuringOpen<'a>(&'a Fixture);
+
+impl trogon_peer_service::ContentOpen for HeartbeatDuringOpen<'_> {
+    async fn open(&self, scope: &PeerAccess, binding: &ContentBinding) -> Result<Option<MessageText>, PeerPortError> {
+        let f = self.0;
+        PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone())
+            .heartbeat(&f.bob, heartbeat_request(&f.b))
+            .await
+            .map_err(|error| PeerPortError::Backend(Box::new(error)))?;
+        trogon_peer_service::ContentOpen::open(&f.content, scope, binding).await
+    }
+}
+
+#[tokio::test]
+async fn exhausted_history_during_open_orphans_only_the_rejected_presentation() -> TestResult {
+    let f = Fixture::new().await?;
+    f.intake("race", "pending context").await?;
+    let peer = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone())
+        .heartbeat(&f.bob, heartbeat_request(&f.b))
+        .await?;
+    pad_after_heartbeat(&f.store, &peer, 1).await?;
+    let app = PeerApplication::new(
+        f.store.clone(),
+        f.policy.clone(),
+        f.clock.clone(),
+        HeartbeatDuringOpen(&f),
+        f.cache.clone(),
+        f.ids.clone(),
+        f.catalog.clone(),
+    );
+    assert!(matches!(
+        app.prepare_batch(&f.bob, f.prepare()).await,
+        Err(PeerApplicationError::Message(
+            trogon_decider_runtime::CommandError::ReplayLimitExceeded(_)
+        ))
+    ));
+    assert_eq!(peer_event_count(&f.store, &peer).await?, 4096);
+    assert!(f.history(&peer).await?.batches.is_empty());
+    let orphans = f.cache.orphans.lock().map_err(|_| PeerPortError::Unavailable)?;
+    let records = f.cache.records.lock().map_err(|_| PeerPortError::Unavailable)?;
+    assert_eq!(orphans.len(), 1);
+    assert_eq!(records.len(), 1);
+    assert!(records.contains_key(&orphans[0]));
     Ok(())
 }

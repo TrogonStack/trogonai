@@ -666,8 +666,12 @@ launch authority and dedicated ACP Sessions.
 
 The host accepts up to 128 retained Peer histories. Monitor storage and
 history length before enabling long-running workers. Each heartbeat consumes
-one event toward the 4,096-event Peer replay limit. This mode is intended
-for bounded Sessions. An unavailable authority stops delivery.
+one event toward the 4,096-event Peer replay limit. At the limit the host
+can still read the history and return an existing receipt after checking
+the caller and the original request. It refuses any command that would
+append another event, including a heartbeat, acknowledgment or retirement.
+An active attachment can therefore expire before a retry. Move to a new
+Session before the history fills. An unavailable authority stops delivery.
 
 ### Run a single trusted owner for both records
 

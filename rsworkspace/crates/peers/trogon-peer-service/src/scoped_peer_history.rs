@@ -29,6 +29,13 @@ impl ScopedPeerHistory {
     pub(crate) fn accepted(&self, key: &IdempotencyKey) -> Option<&AcceptedMessage> {
         self.history.accepted(key)
     }
+
+    pub(crate) fn require_capacity<E>(&self) -> Result<(), crate::HistoryError<E>> {
+        if self.history.event_count() >= crate::MAX_HISTORY_EVENTS {
+            return Err(crate::HistoryError::Limit);
+        }
+        Ok(())
+    }
 }
 
 impl Deref for ScopedPeerHistory {

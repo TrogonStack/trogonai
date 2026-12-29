@@ -219,6 +219,18 @@ Nothing forces the override when a limit is configured, so "a stream far past th
 never read in full" is a property of the store, not of `ReplayLimit`. The default is
 unlimited.
 
+`with_replay_and_append_limit` also counts the proposed batch before
+encoding or writing it. If the combined count exceeds the limit, the
+command returns `ReplayLimitExceeded` with the projected count. A decision
+that recognizes an existing receipt can still return it at capacity.
+Each conflict retry uses the history from its own read. The last limit
+builder called determines which check applies.
+
+Peer streams use this option with full replay and conditional writes.
+An execution starting from a snapshot counts only the events after that
+snapshot. An unconditional write cannot protect a stream against another
+writer using the same remaining space.
+
 ### Chunked replay
 
 `with_replay_chunk_size` (`ReplayChunkSize`, a non-zero event count) answers a different

@@ -1,8 +1,7 @@
 //! A retirement and its audit record are one append on the recipient.
 //! Never acknowledge a batch on behalf of an application.
-use std::num::NonZeroU64;
 
-use trogon_decider_runtime::{CommandError, CommandExecution, PrincipalKind, ReplayLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, PrincipalKind};
 use trogon_peer::RetireBatch;
 use trogon_team_nats::ControlDecision;
 use trogonai_proto::{
@@ -153,10 +152,11 @@ impl Host {
         let command = RetireBatch::new(recipient.id().clone(), event);
         CommandExecution::new(&self.store, &command)
             .with_principal(caller.principal().clone())
-            .with_replay_limit(ReplayLimit::new(NonZeroU64::MIN.saturating_add(4095)))
+            .with_replay_and_append_limit(trogon_peer_service::PEER_REPLAY_LIMIT)
             .execute()
             .await
             .map_err(|error| match error {
+                CommandError::ReplayLimitExceeded(_) => Error::HistoryLimit,
                 CommandError::Decide(_) | CommandError::PreconditionConflict(_) => Error::Conflict,
                 _ => Error::Unavailable,
             })?;

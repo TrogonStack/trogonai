@@ -37,7 +37,14 @@ command authorizer is installed by this crate. `CommandExecution` authorizes
 again before its own history reads and guarded append.
 
 All writes use core decisions and the existing runtime's storage and CAS
-orchestration. Replay has a 4096-event ceiling. A command without a caller-supplied
+orchestration. Each Peer retains at most 4,096 events. The runtime checks
+the replayed count plus the entire proposed batch on each attempt. An
+authorized retry can still recover an existing receipt at the ceiling.
+Fresh sends check both histories before sealing content. This check does
+not reserve room on the recipient. A concurrent heartbeat can still use
+its last slot before intake.
+
+A command without a caller-supplied
 revision may re-read and re-decide once after a backend-classified CAS conflict;
 infrastructure failures are not automatically retried. Read-side folds use runtime bounded-read
 primitives and core evolution. The physical I/O bound requires a store adapter

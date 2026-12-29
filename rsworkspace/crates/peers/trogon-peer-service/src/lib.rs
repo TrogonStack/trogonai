@@ -1,5 +1,5 @@
 mod constants;
-pub use constants::MAX_HISTORY_EVENTS;
+pub use constants::{MAX_HISTORY_EVENTS, PEER_REPLAY_LIMIT};
 mod execution_error;
 mod history;
 mod history_error;

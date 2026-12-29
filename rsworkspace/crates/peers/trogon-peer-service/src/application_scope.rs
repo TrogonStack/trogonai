@@ -122,7 +122,7 @@ where
                 .with_expected_revision(position)
                 .with_principal(principal)
                 .with_authorizer(&self.policy)
-                .with_replay_limit(PEER_REPLAY_LIMIT)
+                .with_replay_and_append_limit(PEER_REPLAY_LIMIT)
                 .execute()
                 .await
                 .map(|result| result.state)
@@ -172,7 +172,7 @@ where
             .with_expected_revision(position)
             .with_principal(principal)
             .with_authorizer(&self.policy)
-            .with_replay_limit(PEER_REPLAY_LIMIT)
+            .with_replay_and_append_limit(PEER_REPLAY_LIMIT)
             .execute()
             .await
             .map(|result| result.state)
