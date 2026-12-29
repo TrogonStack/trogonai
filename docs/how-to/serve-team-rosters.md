@@ -444,21 +444,30 @@ source access and the plan before dispatch.
 
 ### Serve approved turns over RPC
 
-1. Connect a `ManagedSessionWriter` with a separate authenticated TLS
-   identity, the executor's writer configuration and a live
-   [Session invalidation monitor](../reference/session-sealing-leases.md#invalidation-and-recovery).
-   The writer requires `SESSION_EVENTS`. Keep the primary completion and
-   sender recovery journals on their own sealing authorities.
+1. Give the invalidation monitor, Session writer and RPC server separate
+   authenticated TLS identities. The monitor uses `_INBOX.monitor.>` and needs
+   [Session invalidation permissions](../reference/session-sealing-leases.md#invalidation-and-recovery).
+   Pin the tenant, runtime service and issuer public key at startup in
+   `SessionLeaseClientConfig`. Grant the writer seal and open access to
+   `SESSION_EVENTS`. Keep the primary completion and sender recovery journals
+   on their own sealing authorities.
 1. Supply the supervisor's service identity in `SupervisedSessionScope`.
    The signed-in reader is a person. The outcome writer is a service.
    Build `ManagedAssignment` with independently resolved `ReadyLaunch` and
    `PrimaryAccessPins`, a read-only approval connection, plan owners, host
    and measured guest. The worker opens both watches on that connection
    before opening the Session and checks the lease again after admission.
-1. Call `SessionStorage::attach_managed_worker`, then
-   `ManagedSessionWorker::run` with the RPC owner's broker configuration.
-   For multiple connections belonging to one person, use `run_many`.
-   Give the relay only the person's turn subject and reply inbox.
+1. In the gateway library, call `MonitoredSessionWriter::run_worker` with
+   the three broker configurations, lease configuration, `SessionStorage`,
+   assignment and shutdown token. It waits for the monitor to catch up,
+   attaches the worker and serves one Session. Give the relay only the
+   person's turn subject and reply inbox.
+1. For multiple connections belonging to one person, use
+   `MonitoredSessionWriter::run`. Inside its callback, attach each worker
+   with `SessionStorage::attach_managed_worker` and await
+   `ManagedSessionWorker::run_many`. Keep the workers inside the callback.
+   Shutdown or loss of monitor health drops it. After losing authority,
+   reconcile outstanding turns and start a fresh watch before resuming.
 1. Send `RunSessionTurn` with the approved turn ID, Project, connection,
    revision and prompt. The worker reads the authenticated Started digest
    and checks the approval on each call, including retries. An altered
