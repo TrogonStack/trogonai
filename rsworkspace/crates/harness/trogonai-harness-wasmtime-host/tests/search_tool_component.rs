@@ -588,28 +588,64 @@ async fn startup_error(options: NativeBootstrapOptions) -> String {
 
 #[cfg_attr(trogonai_skip_component_tests, ignore = "requires built search tool components")]
 #[tokio::test]
-async fn native_startup_serves_grep_and_glob_beside_the_file_tools() -> anyhow::Result<()> {
+async fn native_startup_serves_search_roles_beside_the_file_tools() -> anyhow::Result<()> {
+    use trogonai_harness_host::Environment as _;
+    use trogonai_harness_host_native::ProcessEnvironment;
+
+    // Native startup admits the process working directory. Isolate it from other tests.
+    let child = "TROGONAI_SEARCH_BOOTSTRAP_CHILD";
+    if !ProcessEnvironment.contains(child) {
+        let workspace = Workspace::new();
+        let home = tempfile::tempdir()?;
+        let output = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", "native_startup_serves_search_roles_beside_the_file_tools"])
+            .current_dir(&workspace.0)
+            .env(child, "1")
+            .env("TROGONAI_AGENT_HOME", home.path().canonicalize()?.join("profile"))
+            .output()?;
+        assert!(output.status.success(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return Ok(());
+    }
+
     let state = native_host_state(offline(NativeBootstrapOptions {
         workspace_files: true,
         file_tool_components: Some(support::file_tool_directory()),
-        tool_components: components([grep_artifact(), glob_artifact()]),
+        tool_components: components([grep_artifact(), glob_artifact(), candidate_component()]),
         ..NativeBootstrapOptions::default()
     }))
     .await?;
 
     let tools = state.list_host_tools().expect("tools");
-    for name in ["read_file", "grep_files", "glob_files"] {
+    for name in ["read_file", "grep_files", "glob_files", "candidate_files"] {
         assert_eq!(tools.iter().filter(|tool| tool.name == name).count(), 1, "{name}");
     }
     let found = state
         .call_host_tool(tool_call(
             "grep_files",
             "c1",
-            &serde_json::json!({"pattern": env!("CARGO_PKG_NAME"), "path": "."}).to_string(),
+            &serde_json::json!({"pattern": MARKER, "path": "."}).to_string(),
         ))
         .await
-        .expect("the crate manifest names the crate");
-    assert!(matches!(&found.content[0], RichContent::Text(text) if text.contains("Cargo.toml:")));
+        .expect("search the admitted workspace");
+    assert!(
+        matches!(&found.content[0], RichContent::Text(text) if text.contains("control.txt:") && text.contains(MARKER))
+    );
+    let listing = state
+        .call_host_tool(tool_call("candidate_files", "c2", "{}"))
+        .await
+        .expect("list the admitted workspace");
+    let [RichContent::Text(text)] = listing.content.as_slice() else {
+        panic!("expected a candidate page");
+    };
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(text)?["paths"],
+        serde_json::json!(["control.txt"])
+    );
+    assert!(!text.contains(MARKER));
     Ok(())
 }
 
