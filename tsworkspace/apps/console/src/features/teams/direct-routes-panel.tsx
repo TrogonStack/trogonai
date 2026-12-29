@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 
+import type { HandoffEntry } from './activity-client';
 import { DirectRouteTopology } from './direct-route-topology';
 import {
   directRoutesClient,
@@ -25,6 +26,7 @@ import {
   type DirectRoutesClient,
   type DirectRoutesMode,
 } from './direct-routes-client';
+import { MemberRouteInspector } from './member-route-inspector';
 
 function routesKey(tag: string, project: string, teamId: string) {
   return ['team-direct-routes', tag, project, teamId] as const;
@@ -64,14 +66,17 @@ function draftEquals(current: DirectRoutes, mode: DirectRoutesMode, supervisorAg
   return mode === 'mesh' ? true : current.supervisorAgentId === supervisorAgentId;
 }
 
-export function DirectRoutesPanel(props: {
+type DirectRoutesPanelProps = {
+  activity?: { entries: readonly HandoffEntry[]; onSelect: (handoffId: string) => void };
   project: string;
   teamId: string;
   memberIds: readonly string[];
   onUnauthenticated: () => void;
   client?: DirectRoutesClient;
   tag?: string;
-}) {
+};
+
+export function DirectRoutesPanel(props: DirectRoutesPanelProps) {
   return <DirectRoutesView key={JSON.stringify([props.project, props.teamId])} {...props} />;
 }
 
@@ -82,14 +87,8 @@ function DirectRoutesView({
   onUnauthenticated,
   client: injected,
   tag: tagProp,
-}: {
-  project: string;
-  teamId: string;
-  memberIds: readonly string[];
-  onUnauthenticated: () => void;
-  client?: DirectRoutesClient;
-  tag?: string;
-}) {
+  activity,
+}: DirectRoutesPanelProps) {
   const sessionTag = useContext(ConsoleSessionTag);
   const tag = tagProp ?? sessionTag ?? 'current';
   const queries = useQueryClient();
@@ -284,11 +283,22 @@ function DirectRoutesView({
                 </p>
               )}
               {!query.isFetching && !save.isPending && (
-                <DirectRouteTopology
-                  mode={current.mode}
-                  supervisorAgentId={current.supervisorAgentId}
-                  memberIds={members}
-                />
+                <>
+                  <DirectRouteTopology
+                    mode={current.mode}
+                    supervisorAgentId={current.supervisorAgentId}
+                    memberIds={members}
+                  />
+                  {activity && members.length > 1 && (
+                    <MemberRouteInspector
+                      key={current.revision.toString()}
+                      routes={current}
+                      memberIds={members}
+                      entries={activity.entries}
+                      onSelect={activity.onSelect}
+                    />
+                  )}
+                </>
               )}
             </section>
 

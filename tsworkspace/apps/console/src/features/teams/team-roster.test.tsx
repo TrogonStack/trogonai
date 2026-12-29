@@ -16,6 +16,8 @@ const route = window.location.origin + '/trogonai.teams.v1alpha1.TeamService/Get
 const channelRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamChannelService/ListChannels';
 const activityRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity';
 const directRoutesRoute = activityRoute.replace('GetActivity', 'GetDirectRoutes');
+const historyRoute = activityRoute.replace('GetActivity', 'GetHandoffHistory');
+const setDirectRoutesRoute = activityRoute.replace('GetActivity', 'SetDirectRoutes');
 
 function reply({
   id = teamId,
@@ -247,7 +249,6 @@ it('links only to enabled Console modules', () => {
 
 it('edits direct routes through the signed admin view and sends only the selected member and scope', async () => {
   rosterRefresh.intervalMs = 60_000;
-  const set = activityRoute.replace('GetActivity', 'SetDirectRoutes');
   const request = vi.fn<typeof fetch>(async (path) => {
     const proto = (body: Uint8Array) =>
       new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
@@ -261,7 +262,7 @@ it('edits direct routes through the signed admin view and sends only the selecte
       const schema = teamCollaboration.GetDirectRoutesResponseSchema;
       return proto(toBinary(schema, create(schema, { revision: 1n, mode: 'mesh' })));
     }
-    if (path === set) {
+    if (path === setDirectRoutesRoute) {
       const schema = teamCollaboration.SetDirectRoutesResponseSchema;
       return proto(
         toBinary(
@@ -284,11 +285,11 @@ it('edits direct routes through the signed admin view and sends only the selecte
   fireEvent.click(screen.getByRole('button', { name: 'Review change' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm apply' }));
   expect(await screen.findByText('Revision 2')).toBeVisible();
-  for (const endpoint of [directRoutesRoute, set]) {
+  for (const endpoint of [directRoutesRoute, setDirectRoutesRoute]) {
     const init = request.mock.calls.find(([path]) => path === endpoint)?.[1];
     expect(new Headers(init?.headers).get('trogonai-session')).toBe('admin');
     expect(new Headers(init?.headers).has('authorization')).toBe(false);
-    if (endpoint === set) {
+    if (endpoint === setDirectRoutesRoute) {
       const command = fromBinary(teamCollaboration.SetDirectRoutesRequestSchema, init?.body as Uint8Array);
       expect(command).toEqual(
         create(teamCollaboration.SetDirectRoutesRequestSchema, {
@@ -303,6 +304,113 @@ it('edits direct routes through the signed admin view and sends only the selecte
       expect(command.requestId).toBeTruthy();
     }
   }
+});
+
+it('opens saved member-route history over signed Connect without writing and hides it when access ends', async () => {
+  rosterRefresh.intervalMs = 60_000;
+  let denyRoutes = false;
+  const members = ['agent:quinn', 'agent:remy', 'agent:sage'];
+  const request = vi.fn<typeof fetch>(async (path) => {
+    const proto = (body: Uint8Array) =>
+      new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+    if (path === route) return reply({ members });
+    if (path === channelRoute) return proto(new Uint8Array());
+    if (path === activityRoute) {
+      const schema = teamCollaboration.GetActivityResponseSchema;
+      return proto(
+        toBinary(
+          schema,
+          create(schema, {
+            canControl: true,
+            entries: [
+              {
+                handoffId: 'blocked-in',
+                senderAgentId: 'agent:sage',
+                recipientAgentId: 'agent:remy',
+                status: 'retired',
+                replyTo: '',
+                revision: 9007199254740993n,
+                timestampMs: 1_700_000_000_050n,
+              },
+              {
+                handoffId: 'blocked-out',
+                senderAgentId: 'agent:remy',
+                recipientAgentId: 'agent:sage',
+                status: 'cancelled',
+                replyTo: '',
+                revision: 9007199254740994n,
+                timestampMs: 1_700_000_000_100n,
+              },
+            ],
+          }),
+        ),
+      );
+    }
+    if (path === directRoutesRoute) {
+      if (denyRoutes) return Response.json({ code: 'permission_denied' }, { status: 403 });
+      const schema = teamCollaboration.GetDirectRoutesResponseSchema;
+      return proto(
+        toBinary(
+          schema,
+          create(schema, {
+            revision: 1n,
+            mode: 'supervisor',
+            supervisorAgentId: { value: 'agent:quinn' },
+          }),
+        ),
+      );
+    }
+    if (path === historyRoute) {
+      const schema = teamCollaboration.GetHandoffHistoryResponseSchema;
+      return proto(toBinary(schema, create(schema, { decisions: [], nextBeforeRevision: 0n })));
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', request);
+  render(page('admin'));
+  submit();
+
+  const memberRoutes = () => screen.getByRole('region', { name: 'Member routes' });
+  const region = await screen.findByRole('region', { name: 'Member routes' });
+  fireEvent.change(within(region).getByLabelText('Team member'), { target: { value: 'agent:remy' } });
+  expect(within(memberRoutes()).getByText('Blocked by saved routes')).toBeVisible();
+
+  fireEvent.click(screen.getByRole('radio', { name: /Mesh/ }));
+  expect(screen.getByRole('radio', { name: /Mesh/ })).toBeChecked();
+  expect(within(memberRoutes()).getByText('Blocked by saved routes')).toBeVisible();
+  expect(request.mock.calls.some(([path]) => path === setDirectRoutesRoute)).toBe(false);
+
+  fireEvent.click(within(memberRoutes()).getByRole('button', { name: 'Open latest incoming from agent:sage' }));
+  await waitFor(() => expect(request.mock.calls.some(([path]) => path === historyRoute)).toBe(true));
+  fireEvent.click(within(memberRoutes()).getByRole('button', { name: 'Open latest outgoing to agent:sage' }));
+  await waitFor(() => {
+    const ids = request.mock.calls
+      .filter(([path]) => path === historyRoute)
+      .map(
+        ([, init]) => fromBinary(teamCollaboration.GetHandoffHistoryRequestSchema, init?.body as Uint8Array).handoffId,
+      );
+    expect(ids).toEqual(['blocked-in', 'blocked-out']);
+  });
+  for (const [, init] of request.mock.calls.filter(([path]) => path === historyRoute)) {
+    const headers = new Headers(init?.headers);
+    expect(headers.get('trogonai-session')).toBe('admin');
+    expect(headers.has('authorization')).toBe(false);
+    const body = fromBinary(teamCollaboration.GetHandoffHistoryRequestSchema, init?.body as Uint8Array);
+    expect(body).toEqual(
+      create(teamCollaboration.GetHandoffHistoryRequestSchema, {
+        projectId: { value: projectId },
+        teamId: { value: teamId },
+        handoffId: body.handoffId,
+      }),
+    );
+  }
+  expect(request.mock.calls.some(([path]) => path === setDirectRoutesRoute)).toBe(false);
+
+  denyRoutes = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh routes' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access to direct message routing');
+  expect(screen.queryByRole('region', { name: 'Member routes' })).toBeNull();
+  expect(request.mock.calls.some(([path]) => path === setDirectRoutesRoute)).toBe(false);
 });
 
 it('polls GetTeam while visible and updates membership without overlapping reads', async () => {

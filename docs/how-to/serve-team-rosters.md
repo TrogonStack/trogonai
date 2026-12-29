@@ -1031,6 +1031,12 @@ host cannot verify the history, private discovery and delivery stop.
    **Authorized routes** shows up to eight directed pairs permitted by
    the saved policy among current members. Check **Observed paths** in
    **Handoff activity** to see which pairs exchanged messages.
+1. Under **Member routes**, select an Agent to see every other current
+   member, six at a time. The saved policy applies to both directions.
+   Changes in the editor have no effect until you confirm them. Incoming
+   and outgoing counts cover only the current activity page. Choose
+   **Open latest** for either direction to inspect that handoff’s history.
+   Earlier activity can remain visible after the route is blocked.
 1. Select **Supervisor** and choose Quinn from the current Team members.
    Choose **Review change**, then **Confirm apply**. If another operator
    saved a change first, review the refreshed policy before trying again.
