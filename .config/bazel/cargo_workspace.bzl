@@ -341,7 +341,7 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, lo
             # crate_universe's resolution leaves this optional dependency out
             # of all_crate_deps, so it is listed explicitly.
             label = _external_label(package, dep, locked)
-            proc_macro = False
+            proc_macro = dep["name"] in _EXTERNAL_PROC_MACROS
         else:
             continue
         if dep.get("rename"):
