@@ -7,7 +7,7 @@
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use trogonai_harness_contracts::permission::PermissionMode;
-use trogonai_harness_contracts::{HostToolEffect, ToolConcurrencyCapacity};
+use trogonai_harness_contracts::{HostToolConcurrency, HostToolEffect, ToolConcurrencyCapacity};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_permissions::grant::SessionGrants;
 use trogonai_harness_tooling::Registry;
@@ -175,14 +175,22 @@ impl ParallelAdmission {
     /// A turn owing a Vision call is going to refuse most of them anyway; rules
     /// the model has not read yet change what a call is allowed to do; and an
     /// authority outside the runtime may answer one call differently because of another.
-    /// A mode that stops to ask has a person in the middle of a read-only
-    /// batch, but not of a subagent group: each child asks for itself.
+    /// A mode that stops to ask has a person in the middle of a generic
+    /// read-only batch, but not of a subagent group: each child asks for
+    /// itself. A bounded host read asks for every member before any member is
+    /// dispatched, so the approvals are already bound when the reads overlap.
     #[must_use]
     pub fn of(conditions: StepConditions, kind: GroupKind) -> Self {
         let asks_nobody = matches!(conditions.permission_mode, PermissionMode::Auto | PermissionMode::Yolo);
         let mode_admits = match kind {
             GroupKind::None => false,
             GroupKind::ReadOnly => asks_nobody,
+            GroupKind::BoundedRead => {
+                matches!(
+                    conditions.permission_mode,
+                    PermissionMode::Auto | PermissionMode::Yolo | PermissionMode::Ask
+                )
+            }
             GroupKind::Subagent => true,
         };
         if conditions.awaiting_vision || conditions.context_delta || !mode_admits || conditions.live_authority {
@@ -269,6 +277,18 @@ pub fn parallel_subagent_prefix_len(registry: &Registry, calls: &[ToolCall]) -> 
     calls.iter().take_while(|call| is_subagent_call(registry, call)).count()
 }
 
+/// Whether a host explicitly admitted this call as one bounded read beside its peers.
+fn declares_bounded_read(registry: &Registry, call: &ToolCall) -> bool {
+    call.provider_result().is_none()
+        && registry
+            .get(&call.name)
+            .and_then(|tool| tool.host_execution_policy())
+            .is_some_and(|policy| {
+                policy.effect() == HostToolEffect::ReadOnly
+                    && matches!(policy.concurrency(), HostToolConcurrency::BoundedRead(_))
+            })
+}
+
 /// Which kind of parallel group, if any, leads the batch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum GroupKind {
@@ -277,6 +297,8 @@ pub enum GroupKind {
     None,
     /// Read-only calls may run together.
     ReadOnly,
+    /// Host-declared bounded reads may run together after per-call approval.
+    BoundedRead,
     /// Subagent calls may run together.
     Subagent,
 }
@@ -295,8 +317,16 @@ pub struct LeadingGroup {
 pub fn leading_parallel_group(registry: &Registry, calls: &[ToolCall]) -> LeadingGroup {
     let read_only_len = parallel_read_only_prefix_len(registry, calls);
     if read_only_len > 0 {
+        let kind = if calls[..read_only_len]
+            .iter()
+            .all(|call| declares_bounded_read(registry, call))
+        {
+            GroupKind::BoundedRead
+        } else {
+            GroupKind::ReadOnly
+        };
         return LeadingGroup {
-            kind: GroupKind::ReadOnly,
+            kind,
             len: read_only_len,
         };
     }

@@ -155,6 +155,7 @@ fn registry() -> Registry {
         Described::registered("read_file", true),
         Described::registered("grep_files", true),
         Described::registered("file_info", true),
+        Described::registered("exclusive_read", false),
         Described::registered("write_file", false),
         Described::registered("ask_user_question", false),
     ] {
@@ -204,6 +205,17 @@ impl Tool for Served {
     fn host_execution_policy(&self) -> Option<HostToolExecutionPolicy> {
         Some(self.policy)
     }
+
+    fn runs_in_parallel(&self) -> bool {
+        matches!(self.policy.concurrency(), HostToolConcurrency::BoundedRead(_))
+    }
+
+    fn parallel_capacity(&self) -> ToolConcurrencyCapacity {
+        match self.policy.concurrency() {
+            HostToolConcurrency::Serial => ToolConcurrencyCapacity::SERIAL,
+            HostToolConcurrency::BoundedRead(capacity) => capacity,
+        }
+    }
 }
 
 fn served(name: &str, effect: HostToolEffect) -> Arc<dyn Tool> {
@@ -218,6 +230,26 @@ fn served(name: &str, effect: HostToolEffect) -> Arc<dyn Tool> {
         },
         policy: HostToolExecutionPolicy::new(effect, HostToolConcurrency::Serial, HostToolReplayPolicy::Never)
             .expect("a serial policy"),
+    })
+}
+
+fn bounded_served_read(name: &str, capacity: usize) -> Arc<dyn Tool> {
+    let capacity = ToolConcurrencyCapacity::new(capacity).expect("a static capacity");
+    Arc::new(Served {
+        spec: ToolSpec {
+            name: tool(name),
+            description: String::new(),
+            input_schema: serde_json::json!({}),
+            permission_target: PermissionTarget::ToolName,
+            risk: ToolRisk::ReadOnly,
+            permission_category: None,
+        },
+        policy: HostToolExecutionPolicy::new(
+            HostToolEffect::ReadOnly,
+            HostToolConcurrency::BoundedRead(capacity),
+            HostToolReplayPolicy::Idempotent,
+        )
+        .expect("a bounded read policy"),
     })
 }
 
@@ -283,6 +315,75 @@ fn the_classifier_keeps_one_leading_subagent_group() {
 }
 
 #[test]
+fn every_declared_bounded_host_read_makes_one_bounded_group() {
+    let mut registry = Registry::new();
+    for one in [
+        bounded_served_read("lookup_one", 2),
+        bounded_served_read("lookup_two", 3),
+        bounded_served_read("lookup_three", 2),
+    ] {
+        registry.register(one).expect("distinct names");
+    }
+    let calls = [
+        call("first", "lookup_one"),
+        call("second", "lookup_two"),
+        call("third", "lookup_three"),
+    ];
+
+    let group = leading_parallel_group(&registry, &calls);
+
+    assert_eq!(group.kind, GroupKind::BoundedRead);
+    assert_eq!(group.len, 2);
+}
+
+#[test]
+fn a_mixed_read_group_does_not_claim_the_bounded_host_policy() {
+    let mut registry = Registry::new();
+    for one in [
+        bounded_served_read("lookup", 2),
+        Described::registered("read_file", true),
+    ] {
+        registry.register(one).expect("distinct names");
+    }
+    let calls = [call("first", "lookup"), call("second", "read_file")];
+
+    let group = leading_parallel_group(&registry, &calls);
+
+    assert_eq!(group.kind, GroupKind::ReadOnly);
+    assert_eq!(group.len, 2);
+}
+
+#[test]
+fn a_bounded_host_read_of_capacity_one_is_not_a_run() {
+    let mut registry = Registry::new();
+    registry
+        .register(bounded_served_read("lookup", 1))
+        .expect("distinct names");
+    let calls = [call("first", "lookup"), call("second", "lookup")];
+    let asking = StepConditions {
+        permission_mode: PermissionMode::Ask,
+        ..conditions()
+    };
+
+    let group = leading_parallel_group(&registry, &calls);
+
+    assert_eq!(group.kind, GroupKind::BoundedRead);
+    assert_eq!(group.len, 1);
+    assert_eq!(ParallelAdmission::of(asking, group.kind).run_length(group.len), 0);
+}
+
+#[test]
+fn a_serial_host_read_stays_outside_a_parallel_group() {
+    let mut registry = Registry::new();
+    registry
+        .register(served("lookup", HostToolEffect::ReadOnly))
+        .expect("distinct names");
+    let calls = [call("first", "lookup"), call("second", "lookup")];
+
+    assert_eq!(leading_parallel_group(&registry, &calls), LeadingGroup::default());
+}
+
+#[test]
 fn the_group_stops_at_the_first_call_that_could_change_something() {
     let calls = [
         call("r-read", "read_file"),
@@ -292,6 +393,17 @@ fn the_group_stops_at_the_first_call_that_could_change_something() {
     ];
 
     assert_eq!(parallel_read_only_prefix_len(&registry(), &calls), 2);
+}
+
+#[test]
+fn an_exclusive_read_fences_the_group_even_when_it_only_reads() {
+    let calls = [
+        call("read_1", "read_file"),
+        call("exclusive_1", "exclusive_read"),
+        call("read_2", "grep_files"),
+    ];
+
+    assert_eq!(parallel_read_only_prefix_len(&registry(), &calls), 1);
 }
 
 /// Which calls were observed, and whether the slow one had finished then.
@@ -456,6 +568,112 @@ fn calls_run_together_and_come_back_in_the_order_they_were_asked_for() {
     assert!(output(&run.attempts()[1]).contains("TestExpectedEqual"));
     assert!(run.first_cancelled_index().is_none());
     assert!(fixture.max_in_flight() > 1, "the group is not running together");
+}
+
+#[test]
+fn a_bounded_group_overlaps_only_up_to_its_capacity_and_keeps_call_order() {
+    let fixture = Fixture::new(vec![
+        Plan {
+            output: "first output",
+            yields: 5,
+            ..Plan::default()
+        },
+        Plan {
+            output: "second output",
+            yields: 3,
+            ..Plan::default()
+        },
+        Plan {
+            output: "third output",
+            yields: 4,
+            ..Plan::default()
+        },
+        Plan {
+            output: "fourth output",
+            yields: 1,
+            ..Plan::default()
+        },
+    ]);
+    let capacity = ToolConcurrencyCapacity::new(2).expect("a static capacity");
+    let calls = [
+        call("first", "read_file"),
+        call("second", "grep_files"),
+        call("third", "file_info"),
+        call("fourth", "read_file"),
+    ];
+
+    let run = block_on(run_bounded_read_only_calls(
+        &calls,
+        &fixture,
+        Some(&fixture.cancel),
+        None,
+        capacity,
+    ));
+
+    assert_eq!(fixture.max_in_flight(), 2);
+    assert_eq!(
+        run.attempts()
+            .iter()
+            .filter_map(|attempt| attempt.completed().map(|result| result.execution.model_output.as_str()))
+            .collect::<Vec<_>>(),
+        ["first output", "second output", "third output", "fourth output"],
+    );
+}
+
+#[test]
+fn a_stop_in_a_bounded_group_never_starts_calls_waiting_behind_the_capacity() {
+    let fixture = Fixture::new(vec![
+        Plan {
+            answers_cancelled: true,
+            cancels: true,
+            yields: 2,
+            ..Plan::default()
+        },
+        Plan {
+            output: "second output",
+            yields: 5,
+            ..Plan::default()
+        },
+        Plan {
+            output: "must not run",
+            ..Plan::default()
+        },
+        Plan {
+            output: "must not run",
+            ..Plan::default()
+        },
+    ]);
+    let capacity = ToolConcurrencyCapacity::new(2).expect("a static capacity");
+    let calls = [
+        call("first", "read_file"),
+        call("second", "grep_files"),
+        call("third", "file_info"),
+        call("fourth", "file_info"),
+    ];
+
+    let run = block_on(run_bounded_read_only_calls(
+        &calls,
+        &fixture,
+        Some(&fixture.cancel),
+        None,
+        capacity,
+    ));
+
+    assert_eq!(fixture.max_in_flight(), 2);
+    assert_eq!(run.first_cancelled_index(), Some(0));
+    assert!(matches!(
+        run.attempts()[0],
+        ParallelToolAttempt::Cancelled { dispatched: true }
+    ));
+    assert_eq!(output(&run.attempts()[1]), "second output");
+    assert!(matches!(
+        run.attempts()[2],
+        ParallelToolAttempt::Cancelled { dispatched: false }
+    ));
+    assert!(matches!(
+        run.attempts()[3],
+        ParallelToolAttempt::Cancelled { dispatched: false }
+    ));
 }
 
 #[test]
@@ -862,6 +1080,50 @@ fn a_step_that_stops_to_ask_runs_its_calls_one_at_a_time() {
         ),
         ParallelAdmission::Refused
     );
+}
+
+#[test]
+fn a_step_that_stops_to_ask_runs_only_declared_bounded_host_reads_together() {
+    let asking = StepConditions {
+        permission_mode: PermissionMode::Ask,
+        ..conditions()
+    };
+
+    assert_eq!(
+        ParallelAdmission::of(asking, GroupKind::BoundedRead),
+        ParallelAdmission::Admitted
+    );
+    assert_eq!(
+        ParallelAdmission::of(asking, GroupKind::ReadOnly),
+        ParallelAdmission::Refused
+    );
+    assert_eq!(
+        ParallelAdmission::of(asking, GroupKind::Subagent),
+        ParallelAdmission::Admitted
+    );
+}
+
+#[test]
+fn bounded_host_reads_keep_every_independence_fence() {
+    for conditions in [
+        StepConditions {
+            awaiting_vision: true,
+            ..conditions()
+        },
+        StepConditions {
+            context_delta: true,
+            ..conditions()
+        },
+        StepConditions {
+            live_authority: true,
+            ..conditions()
+        },
+    ] {
+        assert_eq!(
+            ParallelAdmission::of(conditions, GroupKind::BoundedRead),
+            ParallelAdmission::Refused
+        );
+    }
 }
 
 #[test]

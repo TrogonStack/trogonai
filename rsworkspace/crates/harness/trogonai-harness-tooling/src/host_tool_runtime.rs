@@ -99,6 +99,16 @@ impl HostToolDefinition {
             arguments: ArgumentMapping::default(),
         }
     }
+
+    fn hosted(mut spec: ToolSpec, execution_policy: HostToolExecutionPolicy) -> Self {
+        if execution_policy.effect() == HostToolEffect::ReadOnly {
+            spec.risk = ToolRisk::ReadOnly;
+        }
+        Self {
+            execution_policy,
+            ..Self::legacy(spec)
+        }
+    }
 }
 
 /// Executes one host tool call on the embedding side.
@@ -359,6 +369,9 @@ impl HostToolRuntime {
     /// Parses a JSON array of host tool definitions, or returns an empty runtime
     /// when `value` is absent.
     ///
+    /// Generic non-hosted callers use this entry so every manifest tool keeps
+    /// the conservative serial, non-replayable, approval-required default.
+    ///
     /// # Errors
     ///
     /// Returns [`ParseError`] when the manifest is malformed or out of bounds.
@@ -369,7 +382,37 @@ impl HostToolRuntime {
         Self::from_definitions(Self::parse_manifest(value)?, executor)
     }
 
+    /// Parses a hosted JSON array of host tool definitions, or returns an empty
+    /// runtime when `value` is absent.
+    ///
+    /// Unlike [`Self::parse`], this entry honors an explicit `executionPolicy`
+    /// opt-in parsed by [`Self::parse_hosted_manifest`] and validates every
+    /// definition through [`Self::from_definitions`], preserving standard
+    /// approval (`requires_approval = true`), non-script-callability, and all
+    /// size and replay invariants.
+    ///
+    /// Required callers: hosted ACP turn tool-set construction
+    /// (`ActiveToolSet::for_turn` and `active_tool_set` when serving a hosted
+    /// turn). Generic non-hosted ACP turns must continue calling [`Self::parse`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when the hosted manifest is malformed, out of
+    /// bounds, or declares contradictory or unauthorized tool behavior.
+    pub fn parse_hosted(
+        value: Option<&serde_json::Value>,
+        executor: Arc<dyn HostToolExecutor>,
+    ) -> Result<Self, ParseError> {
+        let Some(value) = value else {
+            return Ok(Self::empty());
+        };
+        Self::from_definitions(Self::parse_hosted_manifest(value)?, executor)
+    }
+
     /// Validates a complete client catalog before a session and its executor exist.
+    ///
+    /// Generic non-hosted clients keep legacy serial, unknown-effect,
+    /// non-replayable defaults regardless of extra fields in the JSON entry.
     ///
     /// # Errors
     /// Refuses malformed, duplicate or oversized declarations.
@@ -382,38 +425,61 @@ impl HostToolRuntime {
 
         for entry in entries {
             let object = entry.as_object().ok_or(ParseError::InvalidHostTool)?;
-            let name_value = object.get("name").ok_or(ParseError::InvalidHostTool)?;
-            let description_value = object.get("description").ok_or(ParseError::InvalidHostTool)?;
-            let schema_value = object.get("inputSchema").ok_or(ParseError::InvalidHostTool)?;
-            let name_str = name_value.as_str().ok_or(ParseError::InvalidHostTool)?;
-            let description = description_value.as_str().ok_or(ParseError::InvalidHostTool)?;
-            let schema_object = schema_value.as_object().ok_or(ParseError::InvalidHostTool)?;
+            let spec = parse_manifest_spec(object, &mut names)?;
+            definitions.push(HostToolDefinition::legacy(spec));
+        }
 
-            if !valid_name(name_str) {
-                return Err(ParseError::InvalidHostToolName);
-            }
-            if !names.insert(name_str) {
-                return Err(ParseError::DuplicateHostToolName);
-            }
-            if description.len() > MAX_DESCRIPTION_BYTES {
-                return Err(ParseError::HostToolDescriptionTooLarge);
-            }
-            let schema_json = serde_json::to_string(schema_object).map_err(|_| ParseError::InvalidHostTool)?;
-            if schema_json.len() > MAX_SCHEMA_BYTES {
-                return Err(ParseError::HostToolSchemaTooLarge);
-            }
-            let input_schema: serde_json::Value =
-                serde_json::from_str(&schema_json).map_err(|_| ParseError::InvalidHostTool)?;
+        Ok(definitions)
+    }
 
-            let name = ToolName::new(name_str).map_err(|_| ParseError::InvalidHostToolName)?;
-            definitions.push(HostToolDefinition::legacy(ToolSpec {
-                name,
-                description: description.to_owned(),
-                input_schema,
-                risk: ToolRisk::Reversible,
-                permission_target: PermissionTarget::ToolName,
-                permission_category: None,
-            }));
+    /// Validates a hosted client tool catalog before a session and its executor
+    /// exist, applying explicit opt-in [`HostToolExecutionPolicy`] declarations.
+    ///
+    /// Each entry must be a JSON object with `name`, `description`, and
+    /// `inputSchema`, plus optional `exclusive` (boolean, defaults to `false`)
+    /// and optional `executionPolicy` (object, defaults to
+    /// [`HostToolExecutionPolicy::default`]).
+    ///
+    /// When `executionPolicy` is present, it accepts:
+    /// - `effect`: `"unknown"`, `"read_only"`, or `"write"` (required)
+    /// - `replay`: `"never"` or `"idempotent"` (required)
+    /// - `concurrency`: `"serial"` or `{"boundedRead": 1..=64}` (optional; when
+    ///   omitted, resolves via [`HostToolConcurrency::host_default`])
+    ///
+    /// Nonbehavioral top-level metadata keys are ignored for backward
+    /// compatibility with legacy hosted manifests. Refuses unauthorized
+    /// execution, scheduling, approval, or descriptor overrides (such as
+    /// `requiresApproval`, `runsInParallel`, `providerExecuted`, `fileMutation`,
+    /// `approvalPolicy`, `risk`, `parallel`, `concurrency`, `effect`, or
+    /// `replay` at top level), unknown fields inside `executionPolicy`,
+    /// out-of-bounds capacities, non-read-only bounded concurrency, and
+    /// `exclusive: true` paired with bounded-read concurrency (explicit or
+    /// defaulted). Standard approval and all manifest byte limits remain
+    /// enforced.
+    ///
+    /// Required callers: hosted ACP initialization and preflight validation
+    /// (`HostedTurn::parse` and `hosted::preflight::check`), paired with
+    /// [`Self::parse_hosted`] when building the turn's runtime. Generic
+    /// non-hosted clients must continue calling [`Self::parse_manifest`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ParseError`] when the hosted manifest is malformed, duplicate,
+    /// oversized, or requests unsupported or contradictory behavior.
+    pub fn parse_hosted_manifest(value: &serde_json::Value) -> Result<Vec<HostToolDefinition>, ParseError> {
+        let Some(entries) = value.as_array() else {
+            return Err(ParseError::InvalidHostTool);
+        };
+        let mut names = std::collections::BTreeSet::new();
+        let mut definitions = Vec::with_capacity(entries.len());
+
+        for entry in entries {
+            let object = entry.as_object().ok_or(ParseError::InvalidHostTool)?;
+            let spec = parse_manifest_spec(object, &mut names)?;
+            validate_hosted_entry_keys(object)?;
+            let exclusive = parse_hosted_exclusive(object)?;
+            let execution_policy = parse_hosted_execution_policy(object.get("executionPolicy"), exclusive)?;
+            definitions.push(HostToolDefinition::hosted(spec, execution_policy));
         }
 
         Ok(definitions)
@@ -602,6 +668,159 @@ impl HostToolRuntime {
     #[must_use]
     pub fn read_only_names(&self) -> ReadOnlyTools {
         ReadOnlyTools::only(self.order.clone())
+    }
+}
+
+fn parse_manifest_spec<'a>(
+    object: &'a serde_json::Map<String, serde_json::Value>,
+    names: &mut std::collections::BTreeSet<&'a str>,
+) -> Result<ToolSpec, ParseError> {
+    let name_value = object.get("name").ok_or(ParseError::InvalidHostTool)?;
+    let description_value = object.get("description").ok_or(ParseError::InvalidHostTool)?;
+    let schema_value = object.get("inputSchema").ok_or(ParseError::InvalidHostTool)?;
+    let name_str = name_value.as_str().ok_or(ParseError::InvalidHostTool)?;
+    let description = description_value.as_str().ok_or(ParseError::InvalidHostTool)?;
+    let schema_object = schema_value.as_object().ok_or(ParseError::InvalidHostTool)?;
+
+    if !valid_name(name_str) {
+        return Err(ParseError::InvalidHostToolName);
+    }
+    if !names.insert(name_str) {
+        return Err(ParseError::DuplicateHostToolName);
+    }
+    if description.len() > MAX_DESCRIPTION_BYTES {
+        return Err(ParseError::HostToolDescriptionTooLarge);
+    }
+    let schema_json = serde_json::to_string(schema_object).map_err(|_| ParseError::InvalidHostTool)?;
+    if schema_json.len() > MAX_SCHEMA_BYTES {
+        return Err(ParseError::HostToolSchemaTooLarge);
+    }
+    let input_schema: serde_json::Value =
+        serde_json::from_str(&schema_json).map_err(|_| ParseError::InvalidHostTool)?;
+
+    let name = ToolName::new(name_str).map_err(|_| ParseError::InvalidHostToolName)?;
+    Ok(ToolSpec {
+        name,
+        description: description.to_owned(),
+        input_schema,
+        risk: ToolRisk::Reversible,
+        permission_target: PermissionTarget::ToolName,
+        permission_category: None,
+    })
+}
+
+fn is_unauthorized_hosted_behavior_key(key: &str) -> bool {
+    matches!(
+        key,
+        "requiresApproval"
+            | "requires_approval"
+            | "approvalPolicy"
+            | "approval_policy"
+            | "autoApprove"
+            | "auto_approve"
+            | "runsInParallel"
+            | "runs_in_parallel"
+            | "parallel"
+            | "maxConcurrency"
+            | "max_concurrency"
+            | "replayPolicy"
+            | "replay_policy"
+            | "providerExecuted"
+            | "provider_executed"
+            | "fileMutation"
+            | "file_mutation"
+            | "risk"
+            | "permissionTarget"
+            | "permission_target"
+            | "permissionCategory"
+            | "permission_category"
+            | "scriptCallable"
+            | "script_callable"
+            | "available"
+            | "advertised"
+            | "guidance"
+            | "presentation"
+            | "arguments"
+    )
+}
+
+fn validate_hosted_entry_keys(object: &serde_json::Map<String, serde_json::Value>) -> Result<(), ParseError> {
+    for key in object.keys() {
+        match key.as_str() {
+            "name" | "description" | "inputSchema" | "exclusive" | "executionPolicy" => continue,
+            "execution_policy" => return Err(ParseError::InvalidHostTool),
+            "effect" | "concurrency" | "replay" => return Err(ParseError::UnsupportedHostToolBehavior),
+            other if is_unauthorized_hosted_behavior_key(other) => {
+                return Err(ParseError::UnsupportedHostToolBehavior);
+            }
+            // Nonbehavioral top-level metadata remains ignored for backward compatibility
+            // with legacy hosted manifests.
+            _ => continue,
+        }
+    }
+    Ok(())
+}
+
+fn parse_hosted_exclusive(object: &serde_json::Map<String, serde_json::Value>) -> Result<bool, ParseError> {
+    match object.get("exclusive") {
+        None => Ok(false),
+        Some(value) => value.as_bool().ok_or(ParseError::InvalidHostTool),
+    }
+}
+
+fn parse_hosted_execution_policy(
+    value: Option<&serde_json::Value>,
+    exclusive: bool,
+) -> Result<HostToolExecutionPolicy, ParseError> {
+    let Some(value) = value else {
+        return Ok(HostToolExecutionPolicy::default());
+    };
+    let object = value.as_object().ok_or(ParseError::InvalidHostTool)?;
+    for key in object.keys() {
+        if matches!(key.as_str(), "effect" | "concurrency" | "replay") {
+            continue;
+        }
+        if is_unauthorized_hosted_behavior_key(key.as_str()) {
+            return Err(ParseError::UnsupportedHostToolBehavior);
+        }
+        return Err(ParseError::InvalidHostTool);
+    }
+    let effect = match object.get("effect").and_then(serde_json::Value::as_str) {
+        Some("unknown") => HostToolEffect::Unknown,
+        Some("read_only") => HostToolEffect::ReadOnly,
+        Some("write") => HostToolEffect::Write,
+        _ => return Err(ParseError::InvalidHostTool),
+    };
+    let replay = match object.get("replay").and_then(serde_json::Value::as_str) {
+        Some("never") => HostToolReplayPolicy::Never,
+        Some("idempotent") => HostToolReplayPolicy::Idempotent,
+        _ => return Err(ParseError::InvalidHostTool),
+    };
+    let concurrency = match object.get("concurrency") {
+        None => HostToolConcurrency::host_default(effect, replay),
+        Some(raw) => parse_hosted_concurrency(raw)?,
+    };
+    let policy = HostToolExecutionPolicy::new(effect, concurrency, replay)
+        .map_err(|_| ParseError::UnsupportedHostToolBehavior)?;
+    if exclusive && matches!(policy.concurrency(), HostToolConcurrency::BoundedRead(_)) {
+        return Err(ParseError::UnsupportedHostToolBehavior);
+    }
+    Ok(policy)
+}
+
+fn parse_hosted_concurrency(value: &serde_json::Value) -> Result<HostToolConcurrency, ParseError> {
+    match value {
+        serde_json::Value::String(mode) if mode == "serial" => Ok(HostToolConcurrency::Serial),
+        serde_json::Value::Object(map) if map.len() == 1 => {
+            let capacity_value = map.get("boundedRead").ok_or(ParseError::InvalidHostTool)?;
+            let raw_capacity = capacity_value.as_u64().ok_or(ParseError::InvalidHostTool)?;
+            let capacity = usize::try_from(raw_capacity)
+                .ok()
+                .and_then(|value| ToolConcurrencyCapacity::new(value).ok())
+                .ok_or(ParseError::UnsupportedHostToolBehavior)?;
+            Ok(HostToolConcurrency::BoundedRead(capacity))
+        }
+        _ => Err(ParseError::InvalidHostTool),
     }
 }
 

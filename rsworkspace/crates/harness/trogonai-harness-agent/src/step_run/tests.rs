@@ -1,4 +1,8 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::task::{Context, Poll};
 
 use async_trait::async_trait;
 use futures_executor::block_on;
@@ -134,6 +138,21 @@ fn a_read(id: &str) -> ToolCall {
         ToolName::new("read_file").expect("a static tool name"),
         r#"{"path":"/w/note.txt"}"#.to_owned(),
     )
+}
+
+struct Yields(usize);
+
+impl Future for Yields {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.0 == 0 {
+            return Poll::Ready(());
+        }
+        self.0 -= 1;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
 }
 
 fn admitted(outcome: AdmittedGroup) -> ParallelGroup {
@@ -977,6 +996,78 @@ fn every_member_of_a_run_reaches_its_tool() {
             ("b-call".to_owned(), ToolActivityPhase::Succeeded),
         ]
     );
+}
+
+/// Reads that overlap while they run, and record each call once.
+struct OverlappingReads {
+    in_flight: AtomicUsize,
+    max_in_flight: AtomicUsize,
+    ran: Mutex<Vec<String>>,
+}
+
+impl OverlappingReads {
+    fn new() -> Self {
+        Self {
+            in_flight: AtomicUsize::new(0),
+            max_in_flight: AtomicUsize::new(0),
+            ran: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn max_in_flight(&self) -> usize {
+        self.max_in_flight.load(Ordering::SeqCst)
+    }
+
+    fn ran(&self) -> Vec<String> {
+        self.ran.lock().expect("no panic held the reads").clone()
+    }
+}
+
+#[async_trait(?Send)]
+impl ParallelToolRunner for OverlappingReads {
+    async fn execute(&self, call: &ToolCall, _index: usize) -> Result<ToolExecutionResult, ToolRunError> {
+        let id = call.id.as_str().to_owned();
+        self.ran.lock().expect("no panic held the reads").push(id.clone());
+        let in_flight = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+        self.max_in_flight.fetch_max(in_flight, Ordering::SeqCst);
+        Yields(if id == "slow" { 4 } else { 0 }).await;
+        self.in_flight.fetch_sub(1, Ordering::SeqCst);
+        Ok(ToolExecutionResult::success(format!("{id} output")))
+    }
+
+    fn format_error(&self, _tool_name: &ToolName, error: &ToolRunError) -> String {
+        error.label().to_owned()
+    }
+}
+
+#[test]
+fn an_admitted_read_group_overlaps_while_output_and_accounting_stay_in_call_order() {
+    let prepared = vec![
+        PreparedToolCall::Ready(a_read("slow")),
+        PreparedToolCall::Ready(a_read("fast")),
+    ];
+    let group = ParallelGroup::of(prepared.len());
+    let sink = Rows::default();
+    let heard = Heard::default();
+    let cancel = CancelToken::new();
+    let runner = OverlappingReads::new();
+
+    let (outcome, batch, suffix, _) = run(
+        &sink,
+        &cancel,
+        &runner,
+        &heard,
+        &group,
+        &prepared,
+        &[executable(0), executable(1)],
+    );
+
+    assert!(matches!(outcome, GroupRun::Ran));
+    assert_eq!(runner.ran(), vec!["slow".to_owned(), "fast".to_owned()]);
+    assert!(runner.max_in_flight() > 1);
+    assert_eq!(told(&suffix), vec!["slow output".to_owned(), "fast output".to_owned()]);
+    assert_eq!(batch.total_count(), 2);
+    assert_eq!(closed(&sink), ["slow", "fast"]);
 }
 
 #[test]
