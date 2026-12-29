@@ -22,7 +22,7 @@ use trogon_nats::jetstream::ClaimBucket;
 
 use super::{history::History, plan, *};
 
-type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
+pub(super) type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 
 pub(super) struct ManagedSession {
     expected_turn: plan::ExpectedTurn,
@@ -244,6 +244,26 @@ impl ManagedSession {
                 &self.digest,
             )
             .await
+    }
+
+    pub(super) async fn check_supervisor_loss(self, broker: &Broker, routes: &mut Routes, matching: bool) {
+        let verified = self.verify(routes).await.unwrap();
+        let mut live = routes.launches.live.clone();
+        broker
+            .revoke_attempt_launch(&routes.launches.launch, self.launch_revision.unwrap())
+            .await;
+        tokio::time::timeout(Duration::from_secs(5), live.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!*live.borrow());
+        assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Attestation)));
+        let supervisor = Arc::downgrade(&self.supervisor);
+        drop(self.supervisor);
+        drop(self.relay_key);
+        self.history
+            .recover_exit(broker, supervisor, routes, &verified, matching)
+            .await;
     }
 
     pub(super) async fn check_authority(&self, routes: &mut Routes) {

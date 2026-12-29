@@ -10,8 +10,8 @@ use trogon_session_plan::wire::agent;
 use trogon_session_store::{SessionKey, wire};
 
 use super::{
-    EndCommandPins, GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, StartCommandPins, TenantAccount,
-    end_command_digest, launch_digest, primary_digest, start_command_digest,
+    EndCommandPins, GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, RecoveredExitPins, StartCommandPins,
+    TenantAccount, end_command_digest, launch_digest, primary_digest, recovered_exit_digest, start_command_digest,
 };
 
 fn tenant() -> TenantAccount {
@@ -282,6 +282,31 @@ fn start_and_end_command_domains_stay_separated() {
     let start = start_pins();
     let end = end_pins();
     assert_ne!(start_command_digest(&start).unwrap(), end_command_digest(&end).unwrap());
+}
+
+#[test]
+fn recovered_exit_digest_binds_end_and_start_and_stays_domain_separated() {
+    let end = end_pins();
+    let recovered = RecoveredExitPins {
+        end: end.clone(),
+        start_digest: [7; 32],
+    };
+    let baseline = recovered_exit_digest(&recovered).unwrap();
+    assert_ne!(baseline, end_command_digest(&end).unwrap());
+
+    let mut changed_end = recovered.clone();
+    let mut command = wire::EndExecutionAttempt::decode_from_slice(&changed_end.end.original).unwrap();
+    command.detail = Some("changed".into());
+    changed_end.end.original = command.encode_to_vec();
+    assert_ne!(recovered_exit_digest(&changed_end).unwrap(), baseline);
+
+    let mut changed_start = recovered.clone();
+    changed_start.start_digest[0] ^= 1;
+    assert_ne!(recovered_exit_digest(&changed_start).unwrap(), baseline);
+
+    let mut denied = recovered;
+    denied.end.original = start_command(denied.end.key.session_id(), &denied.end.attempt);
+    assert!(matches!(recovered_exit_digest(&denied), Err(GrantError::Denied)));
 }
 
 #[test]

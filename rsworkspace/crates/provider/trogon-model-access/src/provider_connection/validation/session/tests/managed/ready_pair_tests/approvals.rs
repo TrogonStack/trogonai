@@ -25,7 +25,14 @@ fn expiry() -> u64 {
 }
 
 impl Broker {
-    pub(in super::super) async fn approve_attempt_launch(&self, launch: ReadyLaunch) -> (ApprovedLaunch, u64) {
+    pub(in super::super) async fn revoke_attempt_launch(&self, launch: &ReadyLaunch, revision: u64) {
+        let issuer = AttemptApprovals::open(&self.launch_issuer().await, launch.tenant.clone())
+            .await
+            .unwrap();
+        issuer.revoke_launch(launch, revision).await.unwrap();
+    }
+
+    pub(in super::super::super) async fn approve_attempt_launch(&self, launch: ReadyLaunch) -> (ApprovedLaunch, u64) {
         let issuer = AttemptApprovals::open(&self.launch_issuer().await, launch.tenant.clone())
             .await
             .unwrap();
@@ -83,13 +90,9 @@ impl Issued {
     }
 
     pub(super) async fn revoke_launch(&self, broker: &Broker) {
-        let issuer = AttemptApprovals::open(&broker.launch_issuer().await, self.launch.tenant.clone())
-            .await
-            .unwrap();
-        issuer
-            .revoke_launch(&self.launch, self.execution_revision)
-            .await
-            .unwrap();
+        broker
+            .revoke_attempt_launch(&self.launch, self.execution_revision)
+            .await;
     }
 
     pub(super) async fn revoke_primary(&self, broker: &Broker) {

@@ -5,7 +5,7 @@
 mod inventory;
 pub use inventory::{
     APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, EndCommandPins,
-    PrimaryAccessPins, StartCommandPins, approval_stream_config, approval_subjects,
+    PrimaryAccessPins, RecoveredExitPins, StartCommandPins, approval_stream_config, approval_subjects,
 };
 
 use std::time::Instant;
@@ -123,6 +123,15 @@ pub struct ApprovedStartCommand {
 #[derive(Clone)]
 pub struct ApprovedEndCommand {
     pub(super) pins: EndCommandPins,
+    pub(super) live: watch::Receiver<bool>,
+    pub(super) deadline: Instant,
+}
+
+/// Exit-observer approval for retirement after supervisor loss. Shares the
+/// same decision slot as ordinary exit with a distinct digest.
+#[derive(Clone)]
+pub struct ApprovedRecoveredExit {
+    pub(super) pins: RecoveredExitPins,
     pub(super) live: watch::Receiver<bool>,
     pub(super) deadline: Instant,
 }
