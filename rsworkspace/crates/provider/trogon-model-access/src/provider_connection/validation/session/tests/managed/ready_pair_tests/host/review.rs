@@ -40,7 +40,7 @@ impl Host {
         Ok(())
     }
 
-    pub(in super::super) async fn answer_review(&self, id: &str) -> Result<()> {
+    pub(in super::super) async fn answer_review(&self, id: &str, decision: &str) -> Result<()> {
         let read = GetSessionInputRequest {
             project_id: ProjectId {
                 value: self.project.clone(),
@@ -78,15 +78,20 @@ impl Host {
             handoff_id: read.handoff_id,
             request_id: Some("stale".into()),
             expected_revision: pending.revision,
-            decision: Some("security".into()),
+            decision: Some(decision.into()),
         };
         self.post(ANSWER, answer.clone(), StatusCode::CONFLICT).await?;
         answer.request_id = pending.request_id.clone();
         let response = self.post(ANSWER, answer, StatusCode::OK).await?;
         let answered = AnswerSessionInputResponse::decode_from_slice(&response)?.input;
         ensure!(answered.request_id == pending.request_id && answered.handoff_id == pending.handoff_id);
-        ensure!(answered.state.as_deref() == Some("answered") && answered.revision == Some(2));
-        ensure!(answered.choice.as_deref() == Some("security"));
+        ensure!(answered.revision == Some(2));
+        let (state, choice) = match decision {
+            "security" => ("answered", Some("security")),
+            "decline" => ("declined", None),
+            _ => anyhow::bail!("unexpected review decision"),
+        };
+        ensure!(answered.state.as_deref() == Some(state) && answered.choice.as_deref() == choice);
         Ok(())
     }
 }
