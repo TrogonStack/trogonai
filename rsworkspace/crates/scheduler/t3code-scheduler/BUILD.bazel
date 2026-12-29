@@ -1,8 +1,12 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    # These start NATS and Postgres in containers through Docker.
     integration_tests = {
-        "service": {"tags": ["requires-network"]},
+        "service": {
+            "compile_data": ["//rsworkspace/crates/scheduler/trogon-scheduler:tests/support/postgres.rs"],
+            "tags": ["requires-network"],
+        },
     },
     unit_test_tags = ["requires-network"],
 )

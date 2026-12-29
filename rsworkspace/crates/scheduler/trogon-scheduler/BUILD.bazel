@@ -1,5 +1,11 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+# The service tests in t3code-scheduler include this helper by path.
+exports_files(
+    ["tests/support/postgres.rs"],
+    visibility = ["//rsworkspace/crates/scheduler/t3code-scheduler:__pkg__"],
+)
+
 workspace_crate(
     # The migrations are embedded by sqlx::migrate!, and tests/support is pulled in
     # by #[path] attributes, both at compile time.

@@ -6,7 +6,8 @@ Run them through `leadership::run_as_leader`, which holds a NATS lease so that
 only one process owns a scheduler store at a time. Every host of one account
 has to use the same lease.
 [Run the T3 Code scheduler](../how-to/run-t3code-scheduler.md) for a standalone
-host with the prefix `t3code.scheduler.v1` and the JetStream KV read model.
+host with the prefix `t3code.scheduler.v1` that reads from JetStream KV or
+Postgres.
 
 ## Commands and ownership
 
@@ -60,16 +61,44 @@ error handling as commands.
 
 | Method | Request | Reply |
 | --- | --- | --- |
-| `ScheduleQueryService.GetSchedule` | `GetScheduleRequest` with `schedule_id` | `GetScheduleResponse.schedule` or `NOT_FOUND` |
+| `ScheduleQueryService.GetSchedule` | `GetScheduleRequest` with `schedule_id` | `GetScheduleResponse` with `schedule` and `message`, or `NOT_FOUND` |
 | `ScheduleQueryService.ListSchedules` | `ListSchedulesRequest` | `ListSchedulesResponse.schedules` |
 
 Only the principal's own schedules are visible. A foreign ID and a missing ID
-return the same error. Summaries include the ID, enabled and completed flags,
-and the next and last occurrence times when available. For an interval
-schedule with a start time, the summary also carries `every_starts_at`. The read model can
-lag an accepted command while its projection catches up. Lists are
-unpaginated. If a reply exceeds the broker's payload limit the caller
-receives `RESOURCE_EXHAUSTED`. Use `GetSchedule` for individual IDs.
+return the same error. Both methods describe a schedule with the same summary.
+
+| Summary field | Meaning |
+| --- | --- |
+| `schedule_id` | ID in the `sch_` form |
+| `enabled`, `completed` | Whether the schedule can still fire, and whether it has run to its end |
+| `next_occurrence_at`, `last_occurrence_at` | Planned and most recent occurrence, when there is one |
+| `every_starts_at` | Start time of an interval schedule that has one |
+| `schedule` | Timing definition recorded at creation, with its catch-up window. A timezone carries the IANA database release the scheduler validated it against. |
+| `delivery` | Delivery definition recorded at creation: subject, TTL and sampling source |
+
+`GetScheduleResponse.message` holds the payload and headers recorded at
+creation. `ListSchedules` omits both. With a sampling source, the message
+is what the schedule recorded, not what a delivery carries. Replies from
+schedulers that predate `schedule`, `delivery` and `message` leave them unset.
+
+The read model can lag an accepted command while its projection catches up.
+Lists are unpaginated. If a reply exceeds the broker's payload limit the caller
+receives `RESOURCE_EXHAUSTED`. Use `GetSchedule` for individual IDs. When the
+read model cannot be reached the caller receives `UNAVAILABLE`.
+
+`ScheduleQueryHost::subscribe` takes a `ScheduleReadModel`, which is the
+JetStream KV bucket or, with the `postgres` feature, a
+`PostgresSchedulesProjection`. Ownership, refusals and replies are the same for
+both, with these differences in what Postgres can hold.
+
+- Postgres keeps timestamps to the microsecond.
+- A schedule with a value Postgres cannot store, such as a NUL character in its
+  content type, is logged and left out. Its timers and deliveries are unaffected.
+
+`SchedulesProjector` fills the Postgres read model. Call `catch_up` before
+answering queries, then `run`, and call `catch_up` again whenever `run` returns.
+`catch_up` rebuilds the read model when its checkpoint does not match the event
+stream, for example after the stream was recreated.
 
 ## Delivery and recovery
 

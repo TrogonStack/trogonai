@@ -364,3 +364,103 @@ async fn database_failure_leaves_the_event_available_for_retry() {
     assert_eq!(orders.status, ScheduleEventStatus::Paused);
     assert!(pg.read_checkpoint().await.unwrap() > checkpoint);
 }
+
+#[tokio::test]
+async fn a_checkpoint_from_another_event_stream_is_rebuilt_not_served() {
+    let (_pg_container, pg) = postgres::start().await;
+    let (_first_container, first) = nats::start().await;
+    let (_second_container, second) = nats::start().await;
+    let projector = SchedulesProjector::new(pg.clone());
+    let listed = async || {
+        projection_queries::list_schedules(&pg, ListSchedulesCommand)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|schedule| schedule.id)
+            .collect::<Vec<_>>()
+    };
+
+    let first_store = connect_store(first.clone()).await.unwrap();
+    let first = async_nats::jetstream::new(first);
+    for label in ["orders", "reports"] {
+        CommandExecution::new(&first_store.event_store, &base_schedule(label))
+            .execute()
+            .await
+            .unwrap();
+    }
+    projector.catch_up(&first).await.unwrap();
+    assert_eq!(
+        listed().await,
+        [schedule_object_id("orders"), schedule_object_id("reports")]
+    );
+
+    // The database now follows a new, empty stream.
+    let second_store = connect_store(second.clone()).await.unwrap();
+    let second = async_nats::jetstream::new(second);
+    projector.catch_up(&second).await.unwrap();
+    assert!(listed().await.is_empty());
+    assert_eq!(pg.read_checkpoint().await.unwrap(), 0);
+
+    // The checkpoint is ahead of the stream's tail.
+    projector.catch_up(&first).await.unwrap();
+    CommandExecution::new(&second_store.event_store, &base_schedule("ghost"))
+        .execute()
+        .await
+        .unwrap();
+    projector.catch_up(&second).await.unwrap();
+    assert_eq!(listed().await, [schedule_object_id("ghost")]);
+    assert_eq!(pg.read_checkpoint().await.unwrap(), 1);
+
+    // The checkpoint is behind the tail, so its sequence alone looks valid.
+    projector.catch_up(&first).await.unwrap();
+    assert_eq!(
+        listed().await,
+        [schedule_object_id("orders"), schedule_object_id("reports")]
+    );
+}
+
+#[tokio::test]
+async fn an_event_postgres_cannot_store_does_not_block_later_events() {
+    let (_pg_container, pg) = postgres::start().await;
+    let (_nats_container, client) = nats::start().await;
+    let store = connect_store(client.clone()).await.unwrap();
+    let js = async_nats::jetstream::new(client);
+    let projector = SchedulesProjector::new(pg.clone());
+    let mut unstorable = base_schedule("ghost");
+    unstorable.message.content = command_domain::MessageContent::with_content_type("{}", "text/\0plain");
+    CommandExecution::new(&store.event_store, &unstorable)
+        .execute()
+        .await
+        .unwrap();
+    CommandExecution::new(&store.event_store, &base_schedule("orders"))
+        .execute()
+        .await
+        .unwrap();
+
+    projector.catch_up(&js).await.expect("rebuild past the event");
+    let ids = |schedules: Vec<trogon_scheduler::Schedule>| schedules.into_iter().map(|row| row.id).collect::<Vec<_>>();
+    let listed = projection_queries::list_schedules(&pg, ListSchedulesCommand)
+        .await
+        .unwrap();
+    assert_eq!(ids(listed), [schedule_object_id("orders")]);
+
+    // Fold the same events again as a resume, which writes one row per event.
+    pg.delete_projection(&ScheduleId::from(
+        command_domain::ScheduleId::from_recorded(&fixture_schedule_id("orders")).unwrap(),
+    ))
+    .await
+    .unwrap();
+    pg.write_checkpoint(1).await.unwrap();
+    let mut another = base_schedule("reports");
+    another.message.content = command_domain::MessageContent::with_content_type("{}", "text/\0plain");
+    CommandExecution::new(&store.event_store, &another)
+        .execute()
+        .await
+        .unwrap();
+    projector.catch_up(&js).await.expect("resume past the event");
+    let listed = projection_queries::list_schedules(&pg, ListSchedulesCommand)
+        .await
+        .unwrap();
+    assert_eq!(ids(listed), [schedule_object_id("orders")]);
+    assert_eq!(pg.read_checkpoint().await.unwrap(), 3);
+}
