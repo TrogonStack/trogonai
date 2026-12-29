@@ -45,14 +45,32 @@ export function consoleListener(origin: string, env: NodeJS.ProcessEnv) {
       'Set TROGONAI_CONSOLE_LISTEN_PORT to a separate port from 1024 to 65535 for hosted sign-in. Leave it unset for local sign-in.',
     );
   }
+  const natsPort = env.TROGONAI_NATS_ADMINISTRATION_PORT;
+  const natsAdministrationPort =
+    natsPort === undefined || natsPort === ''
+      ? undefined
+      : validateNatsAdministrationPort(natsPort, Number(listen ?? (url.port || 443)), relay);
   return {
     authMode,
     proxyCAFile,
     relayPort: relay,
+    ...(natsAdministrationPort === undefined ? {} : { natsAdministrationPort }),
     port: Number(listen ?? (url.port || 443)),
     host: hosted ? '0.0.0.0' : '127.0.0.1',
   } as const;
 }
+
+function validateNatsAdministrationPort(value: string | undefined, listener: number, relay: number) {
+  const port = Number(value);
+  if (!value || !/^[1-9]\d{0,4}$/.test(value) || port > 65535 || port === listener || port === relay) {
+    throw new RelayStartupError(
+      'Set TROGONAI_NATS_ADMINISTRATION_PORT to the Console-owned NATS Administration port, separate from the Console and provider relay ports.',
+    );
+  }
+  return port;
+}
+
+export const natsAdministrationPort = validateNatsAdministrationPort;
 
 export function relayPort(value: string | undefined, origin: string) {
   const port = Number(value);

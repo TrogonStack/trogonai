@@ -19,6 +19,7 @@ artifacts=(
   target/components/trogonai-list-files-tool.wasm
   target/components/trogonai-grep-tool.wasm
   target/components/trogonai-glob-tool.wasm
+  target/components/trogonai-candidates-tool.wasm
   target/components/trogonai-write-tool.wasm
   target/components/trogonai-edit-tool.wasm
   target/components/trogonai-create-folder-tool.wasm

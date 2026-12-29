@@ -44,12 +44,21 @@ pub struct Caller {
 
 impl Caller {
     pub fn parse(service: &str, method: &str, metadata: RequestMetadata<'_>) -> Option<Self> {
+        Self::parse_namespaced("model_access", service, method, metadata)
+    }
+
+    pub fn parse_namespaced(
+        namespace: &str,
+        service: &str,
+        method: &str,
+        metadata: RequestMetadata<'_>,
+    ) -> Option<Self> {
         validate_published_subject(metadata.subject).ok()?;
         let parts: Vec<_> = metadata.subject.split('.').collect();
-        let [tenant, "model_access", "v1", "person", id, target, operation] = parts[..] else {
+        let [tenant, expected_namespace, "v1", "person", id, target, operation] = parts[..] else {
             return None;
         };
-        if target != service || operation != method {
+        if expected_namespace != namespace || target != service || operation != method {
             return None;
         }
         let reply = metadata.reply?;
@@ -69,6 +78,7 @@ impl Caller {
 }
 
 pub trait Operation: Send + Sync + 'static {
+    const NAMESPACE: &'static str = "model_access";
     const SERVICE: &'static str;
     const METHOD: &'static str;
     const DESCRIPTION: &'static str;
@@ -87,7 +97,7 @@ impl<R: Operation> EndpointAdmission for Endpoint<R> {
     fn admit(&self, metadata: RequestMetadata<'_>) -> Option<Box<dyn EndpointHandler + '_>> {
         Some(Box::new(Invocation {
             operation: &self.0,
-            caller: Caller::parse(R::SERVICE, R::METHOD, metadata)?,
+            caller: Caller::parse_namespaced(R::NAMESPACE, R::SERVICE, R::METHOD, metadata)?,
         }))
     }
 }
@@ -134,7 +144,7 @@ pub async fn serve<R: Operation>(
     serve_on(client, operation, "*.model_access.v1.person.*").await
 }
 
-pub(super) async fn serve_on<R: Operation>(
+pub async fn serve_on<R: Operation>(
     client: &async_nats::Client,
     operation: R,
     prefix: &str,

@@ -1,5 +1,12 @@
 //! One client-owned turn over ACP. Only the launcher chooses the model endpoint.
 //! A connection cannot change its tools, resume another session or run another prompt.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        constant_outside_constants_module,
+        reason = "This compatibility bound belongs to the hosted route module."
+    )
+)]
 
 mod constants;
 mod continuation;

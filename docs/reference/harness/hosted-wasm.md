@@ -58,8 +58,32 @@ import, and the launcher links nothing else.
 - **Effects.** Tool calls reach the client as ACP requests. The component has no
   way to perform one itself.
 - **Resources.** Linear memory is limited to 1 GiB, and a request body to 8 MiB.
-  The transport deadline is the native one. The host does not limit CPU time or
-  turn duration. Enforce those by ending the process.
+  The model transport retains its own deadline. The guest also has one fuel
+  budget and one deadline for the entire connection.
+
+## Limit guest execution
+
+The launcher sets these limits before it instantiates the guest. Initialization,
+input waits, model calls, tool approvals and shutdown share the same deadline.
+Waiting consumes elapsed time but does not burn guest instruction fuel.
+
+| Launcher variable | Default | Unit |
+| --- | ---: | --- |
+| `TROGONAI_HOSTED_COMPONENT_FUEL` | 100000000000 | Wasmtime fuel units |
+| `TROGONAI_HOSTED_COMPONENT_TIMEOUT_MS` | 900000 | Milliseconds |
+
+Both overrides require `TROGONAI_HOSTED_COMPONENT`. Use positive decimal integers.
+An empty, invalid or zero value stops the launch. Neither a prompt nor a tool
+result can raise a limit. Rust hosts can pass `HostedLimits` to
+`run_hosted_with_limits` or `run_hosted_stdio_with_limits`.
+
+Fuel limits guest instructions. It does not measure the host's CPU time.
+Loading and compiling the component happen before the deadline. Use a process
+supervisor to bound startup and any blocking work outside the guest.
+
+When a limit expires, the host drops the guest and any pending model request
+without retrying the turn. An already dispatched request may have reached the
+provider. Reconcile that request before starting a replacement turn.
 
 A guest trap ends the process with a failure status, possibly before the prompt
 is answered. Treat it as a crash and reconcile outstanding operations as the

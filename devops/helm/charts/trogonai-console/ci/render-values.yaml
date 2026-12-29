@@ -18,3 +18,5 @@ relay:
     credentialsSecret:
       name: existing-console-nats
       key: service.creds
+natsAdministration:
+  enabled: false

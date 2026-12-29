@@ -1,4 +1,8 @@
 //! Non-streaming Responses for a hosted proxy. Validate the full batch before announcing a tool.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(serde_json_macro, reason = "Responses events preserve a dynamic upstream envelope.")
+)]
 
 use std::collections::HashSet;
 

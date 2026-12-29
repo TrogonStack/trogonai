@@ -1,5 +1,5 @@
-//! `search-tool` guest: one `grep_files` or `glob_files` tool over the host's
-//! bounded workspace search. The `glob` feature selects `glob_files`.
+//! The `search-tool` guest serves `grep_files` by default. The `glob` and
+//! `candidates` features select `glob_files` and `candidate_files` respectively.
 //!
 //! `glob_files` has `matches` and `count` modes and answers with the `[glob]`
 //! output rendered by `trogonai-harness-workspace`. A search root outside the
