@@ -352,17 +352,22 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let row = provider_wire::ProviderWire(endpoint);
     let (model, host) = (row.model(), row.host());
     let server;
-    let (js, custody_client) = match &check {
+    let (js, custody_client, account_id) = match &check {
         Check::ReadyPair(Some(broker)) | Check::ReadyPairOwnedPeer(broker) | Check::ReadyPairJoinedRpc(broker, _) => (
             async_nats::jetstream::new(broker.service().await),
             broker.service().await,
+            broker.account_id.clone(),
         ),
         _ => {
             server = JetStreamTestServer::start_with_atomic_batches().await;
-            (server.jetstream().await, server.client().await)
+            (
+                server.jetstream().await,
+                server.client().await,
+                KeyPair::new_account().public_key(),
+            )
         }
     };
-    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let tenant = TenantAccount::parse(&account_id).unwrap();
     let stream = "MANAGED_SESSION_ROUTE";
     let prefix = "model-access.events.provider-connections";
     for (name, subject) in [
