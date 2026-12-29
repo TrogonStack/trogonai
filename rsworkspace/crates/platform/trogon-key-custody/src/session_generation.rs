@@ -24,6 +24,19 @@ pub trait SessionGenerationCustody: Sync {
     /// Proves that every required wrap matches the authoritative ordered key set and opens
     /// under the exact tenant, purpose, series and generation binding.
     fn verify(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    /// Verify the stored wraps. Return false only when they still open but the
+    /// tenant now requires a different key set. A failed check must return an error.
+    fn verify_for_reuse(
+        &self,
+        key_ref: &DataKeyRef,
+        wraps: &ShareWraps,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
+        async move {
+            self.verify(key_ref, wraps).await?;
+            Ok(true)
+        }
+    }
 }
 
 struct SessionCustody<'a, C: SessionGenerationCustody>(&'a C);
@@ -37,6 +50,14 @@ impl<C: SessionGenerationCustody> SharedCustody for SessionCustody<'_, C> {
 
     fn verify(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> impl Future<Output = Result<(), Self::Error>> + Send {
         self.0.verify(key_ref, wraps)
+    }
+
+    fn verify_for_reuse(
+        &self,
+        key_ref: &DataKeyRef,
+        wraps: &ShareWraps,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
+        self.0.verify_for_reuse(key_ref, wraps)
     }
 }
 
@@ -162,7 +183,7 @@ impl SessionGenerationRegistry {
     }
 
     /// Charges units on the exact verified current generation, installing a verified successor
-    /// and its first debit in the same CAS when age or the unit budget requires rotation.
+    /// and its first debit in the same CAS when age, budget or a changed key set requires rotation.
     pub async fn reserve(
         &self,
         series: &SeriesId,

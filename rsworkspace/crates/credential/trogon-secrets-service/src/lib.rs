@@ -201,6 +201,8 @@ mod service_command;
 mod service_config;
 mod service_config_error;
 mod service_config_wire;
+pub mod session_generation_custody;
+pub mod session_lease_access;
 mod setting_source;
 mod setting_value;
 pub mod stage_custody;

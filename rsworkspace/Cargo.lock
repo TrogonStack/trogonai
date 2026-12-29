@@ -15921,6 +15921,7 @@ dependencies = [
  "trogon-nats",
  "trogon-policy-eval",
  "trogon-proto-preflight",
+ "trogon-sealing",
  "trogon-secret-store",
  "trogon-secrets-client",
  "trogon-semconv",
