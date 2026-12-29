@@ -2,6 +2,9 @@
 //! principal. The deployment owns both validity publishers and the pins.
 //! Neither approval may be constructed from a caller's proposed plan or Ready object.
 
+mod inventory;
+pub use inventory::{APPROVAL_STREAM, AttemptApprovals, PrimaryAccessPins, approval_subjects};
+
 use std::time::Instant;
 
 use tokio::sync::watch;

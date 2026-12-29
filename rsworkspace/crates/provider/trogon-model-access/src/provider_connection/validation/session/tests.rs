@@ -345,7 +345,7 @@ enum Check<'a> {
     ReadyOwner(managed::ReadyOwner),
     ReadyPair(Option<&'a managed::Broker>),
     ReadyPairOwnedPeer(&'a managed::Broker),
-    ReadyPairPreissued(&'a managed::Broker, bool),
+    ReadyPairPreissued(&'a managed::Broker, managed::Stop),
     ReadyPairJoinedRpc(&'a managed::Broker, managed::JoinedRpc),
     TeamPublication,
     Lifecycle,
@@ -580,8 +580,8 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             Box::pin(session.check_ready_pair_owned_peer(&routes, model, route, broker)).await;
             revoke.await;
         }
-        Check::ReadyPairPreissued(broker, revoke_inventory) => {
-            Box::pin(session.check_ready_pair_preissued(&routes, model, route, broker, revoke_inventory)).await;
+        Check::ReadyPairPreissued(broker, stop) => {
+            Box::pin(session.check_ready_pair_preissued(&routes, model, route, broker, stop)).await;
             revoke.await;
         }
         Check::ReadyPairJoinedRpc(broker, case) => {

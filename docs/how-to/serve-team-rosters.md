@@ -156,6 +156,41 @@ checks the signed person's Project administrator role on each write.
    access and clear the roster. If storage is unavailable, it should show
    an error without displaying a previous result.
 
+## Publish independent Session approvals
+
+Use this procedure when the launch and model owners keep their
+approvals in JetStream. The deployment must authenticate the execution
+inventory, reader and model release independently of the Ready object.
+
+1. Provision `PROVIDER_ATTEMPT_APPROVALS` with the filter returned by
+   `approval_subjects(&tenant)` for each broker account. Use protected
+   file storage, synchronous persistence, acknowledged atomic publication
+   and limits retention. Reject new writes when full. Disable expiry,
+   deletion, purge, rollups, transforms, sources, mirrors and republishing.
+1. Give each issuer and the Session reader access to stream info,
+   message get and its own reply inbox. Restrict publication to
+   `<account>.model-access.approvals.launch.*` for the execution owner
+   and `<account>.model-access.approvals.primary.*` for the model owner.
+   Give the reader neither publication grant. Keep all three identities
+   separate from the Team host and Peer workers. Deny those workloads
+   access to the approval subjects, reply inboxes, stream administration,
+   direct reads and consumer APIs. Give each identity its own inbox prefix.
+1. Open `AttemptApprovals` under each identity. The execution owner calls
+   `approve_launch` with its measured `ReadyLaunch`. The model owner calls
+   `approve_primary` with its own `PrimaryAccessPins`. Choose short absolute
+   expiries in Unix milliseconds. Keep each returned revision. An exact
+   retry recovers the same revision without extending its deadline.
+1. In the Session host, call `watch_launch` and `watch_primary` with
+   independently resolved pins. Pass both results to
+   `SessionStorage::attach_approved_worker`. A missing record or a digest
+   mismatch stops admission. Neither watch creates a grant.
+1. To stop an attempt, the corresponding owner calls `revoke_launch` or
+   `revoke_primary` with the original pins and revision. The reader checks
+   every 250 milliseconds after a successful read. Each read has a
+   two-second timeout. Withdrawal therefore takes time to propagate.
+   Expiry, a failed read or a replaced stream invalidates the watch.
+   Never reuse a withdrawn attempt or recreate a missing stream to resume it.
+
 ## Enable private assignments
 
 Use one active Team host for a tenant account. Stop the old host before

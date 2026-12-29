@@ -1,0 +1,8 @@
+use std::time::Duration;
+
+pub const APPROVAL_STREAM: &str = "PROVIDER_ATTEMPT_APPROVALS";
+pub(super) const APPROVAL_FILTER_SUFFIX: &str = ".model-access.approvals.*.*";
+pub(super) const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const READ_TIMEOUT: Duration = Duration::from_secs(2);
+pub(super) const LAUNCH_DOMAIN: &[u8] = b"trogonai.ready-launch.v1\0";
+pub(super) const PRIMARY_DOMAIN: &[u8] = b"trogonai.primary-access.v1\0";

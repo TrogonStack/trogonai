@@ -14,6 +14,10 @@ mod owner_tests;
 /// Ready Session person token used by managed Session fixtures (`History::create`).
 const READY_PERSON: &str = "person.fixture";
 
+/// Protected attempt-approval history stream. Deployment provisions it; fixtures
+/// grant role-scoped writes and shared JetStream reads only.
+const APPROVAL_STREAM: &str = "PROVIDER_ATTEMPT_APPROVALS";
+
 /// TLS JetStream broker for verified Ready Session to packaged Peer handoff tests.
 pub(crate) struct Broker {
     pub(super) server: TlsTestServer,
@@ -23,6 +27,12 @@ pub(crate) struct Broker {
     owner: KeyPair,
     host: KeyPair,
     relay: KeyPair,
+    /// Independent launch-role approval issuer. Distinct from primary and reader.
+    launch_issuer: KeyPair,
+    /// Independent primary-role approval issuer. Distinct from launch and reader.
+    primary_issuer: KeyPair,
+    /// Read-only approval history identity. Cannot grant either role.
+    approval_reader: KeyPair,
     agents: Vec<(String, KeyPair)>,
     responders: Vec<(String, KeyPair, AgentPermissions)>,
 }
@@ -51,6 +61,50 @@ fn host_denied_kv_writes() -> Vec<&'static str> {
         "$KV.TEAM_INPUT_GRANTS.>",
         "$KV.TEAM_WORK_LIMITS.>",
     ]
+}
+
+/// Team host must not forge attempt approvals or sealed sender recovery, and
+/// must not read those streams through the JetStream API.
+fn host_denied_publishes() -> Vec<String> {
+    let mut deny: Vec<String> = host_denied_kv_writes().into_iter().map(str::to_owned).collect();
+    deny.extend([
+        "_INBOX.*.approvals.>".to_owned(),
+        "*.model-access.approvals.>".to_owned(),
+        "*.model_access.v1.sender_recovery.>".to_owned(),
+        "$JS.API.STREAM.LIST".to_owned(),
+        "$JS.API.STREAM.NAMES".to_owned(),
+    ]);
+    for stream in [APPROVAL_STREAM, "PROVIDER_SENDER_RECOVERIES"] {
+        // Stream and consumer APIs place the stream name after one or
+        // two operation tokens. Deny both exact and suffixed forms.
+        for prefix in ["$JS.API.*.*", "$JS.API.*.*.*"] {
+            deny.push(format!("{prefix}.{stream}"));
+            deny.push(format!("{prefix}.{stream}.>"));
+        }
+    }
+    deny
+}
+
+fn approval_stream_reads() -> Vec<String> {
+    vec![
+        format!("$JS.API.STREAM.INFO.{APPROVAL_STREAM}"),
+        format!("$JS.API.STREAM.MSG.GET.{APPROVAL_STREAM}"),
+    ]
+}
+
+fn approval_inbox(account: &str, role: &str) -> String {
+    format!("_INBOX.{account}.approvals.{role}")
+}
+
+fn approval_permissions(account: &str, role: &str) -> serde_json::Value {
+    let mut publish = approval_stream_reads();
+    if matches!(role, "launch" | "primary") {
+        publish.push(format!("{account}.model-access.approvals.{role}.*"));
+    }
+    json!({
+        "publish": publish,
+        "subscribe": [format!("{}.>", approval_inbox(account, role))],
+    })
 }
 
 /// Serve one Ready person's Session RPC surface and reply only on that inbox.
@@ -87,6 +141,9 @@ impl Broker {
         let account_id = KeyPair::new_account().public_key();
         let host = KeyPair::new_user();
         let relay = KeyPair::new_user();
+        let launch_issuer = KeyPair::new_user();
+        let primary_issuer = KeyPair::new_user();
+        let approval_reader = KeyPair::new_user();
         let agents: Vec<_> = ["quinn", "remy"]
             .into_iter()
             .map(|name| (name.to_owned(), KeyPair::new_user()))
@@ -124,10 +181,25 @@ impl Broker {
                 "permissions": {
                     "publish": {
                         "allow": [">"],
-                        "deny": host_denied_kv_writes(),
+                        "deny": host_denied_publishes(),
                     },
-                    "subscribe": [">"],
+                    "subscribe": {
+                        "allow": [">"],
+                        "deny": ["_INBOX.*.approvals.>", "*.model-access.approvals.>", "*.model_access.v1.sender_recovery.>"]
+                    },
                 }
+            }),
+            json!({
+                "nkey": launch_issuer.public_key(),
+                "permissions": approval_permissions(&account_id, "launch"),
+            }),
+            json!({
+                "nkey": primary_issuer.public_key(),
+                "permissions": approval_permissions(&account_id, "primary"),
+            }),
+            json!({
+                "nkey": approval_reader.public_key(),
+                "permissions": approval_permissions(&account_id, "reader"),
             }),
         ];
 
@@ -179,6 +251,9 @@ impl Broker {
             owner,
             host,
             relay,
+            launch_issuer,
+            primary_issuer,
+            approval_reader,
             agents,
             responders,
         }
@@ -190,6 +265,30 @@ impl Broker {
 
     pub(crate) async fn service(&self) -> async_nats::Client {
         self.connect(&self.service, None).await
+    }
+
+    /// Least-privilege JetStream client that may grant launch-role attempt approvals.
+    pub(super) async fn launch_issuer(&self) -> async_nats::jetstream::Context {
+        async_nats::jetstream::new(
+            self.connect(&self.launch_issuer, Some(approval_inbox(&self.account_id, "launch")))
+                .await,
+        )
+    }
+
+    /// Least-privilege JetStream client that may grant primary-role attempt approvals.
+    pub(super) async fn primary_issuer(&self) -> async_nats::jetstream::Context {
+        async_nats::jetstream::new(
+            self.connect(&self.primary_issuer, Some(approval_inbox(&self.account_id, "primary")))
+                .await,
+        )
+    }
+
+    /// Least-privilege JetStream client that may inspect attempt-approval history only.
+    pub(super) async fn approval_reader(&self) -> async_nats::jetstream::Context {
+        async_nats::jetstream::new(
+            self.connect(&self.approval_reader, Some(approval_inbox(&self.account_id, "reader")))
+                .await,
+        )
     }
 
     async fn connect(&self, key: &KeyPair, inbox: Option<String>) -> async_nats::Client {

@@ -1,5 +1,6 @@
 //! Two independently attested Sessions share a Team and a broker account.
 
+mod approvals;
 mod broker;
 mod guest_handoff;
 mod host;
@@ -10,6 +11,7 @@ mod preissued_tests;
 pub(in super::super) use broker::Broker;
 use host::Host;
 pub(in super::super) use joined_tests::JoinedRpc;
+pub(in super::super) use preissued_tests::Stop;
 use std::future;
 use std::sync::Arc;
 use std::time::Duration;
