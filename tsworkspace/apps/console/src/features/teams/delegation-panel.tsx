@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -27,6 +27,8 @@ import {
   type DelegationRef,
 } from './delegation-client';
 import { delegationFailure, formatExpiry, grantExpired as boundExpired, useGrantExpired } from './delegation-display';
+import { AssignmentOverlapBesideDelegation, resetOverlap } from './effective-grant-overlap';
+import { roleGrantClient, type RoleGrantClient } from './role-grant-client';
 
 type AgentChoice = {
   agentId: string;
@@ -62,6 +64,7 @@ type PanelProps = {
   onUnauthenticated: () => void;
   onDelegationInvalidated?: () => void;
   client?: DelegationClient;
+  roleGrants?: RoleGrantClient;
 };
 
 export function DelegationPanel(props: PanelProps) {
@@ -76,8 +79,10 @@ function DelegationView({
   onUnauthenticated,
   onDelegationInvalidated,
   client,
+  roleGrants,
 }: PanelProps) {
   const transport = useMemo(() => client ?? delegationClient(tag), [client, tag]);
+  const assignments = useMemo(() => roleGrants ?? roleGrantClient(tag), [roleGrants, tag]);
   const choices = listedAgents(agents);
   const [selection, select] = useState('');
   const selected = choices.find((agent) => choiceKey(agent) === selection);
@@ -146,6 +151,7 @@ function DelegationView({
                 tag={tag}
                 scope={{ projectId: project, teamId, ...selected }}
                 client={transport}
+                roleGrants={assignments}
                 refuse={refuse}
                 onDelegationInvalidated={onDelegationInvalidated}
               />
@@ -161,11 +167,13 @@ type ReaderProps = {
   tag: string;
   scope: DelegationRef;
   client: DelegationClient;
+  roleGrants: RoleGrantClient;
   refuse: (code: Code) => void;
   onDelegationInvalidated?: () => void;
 };
 
-function DelegationReader({ tag, scope, client, refuse, onDelegationInvalidated }: ReaderProps) {
+function DelegationReader({ tag, scope, client, roleGrants, refuse, onDelegationInvalidated }: ReaderProps) {
+  const queries = useQueryClient();
   const [revoked, setRevoked] = useState<bigint>();
   const [conflict, setConflict] = useState(false);
   const query = useQuery({
@@ -177,6 +185,9 @@ function DelegationReader({ tag, scope, client, refuse, onDelegationInvalidated 
     refetchOnWindowFocus: false,
     enabled: revoked === undefined,
   });
+  useEffect(() => {
+    if (query.isFetching) resetOverlap(queries, 'delegation', tag, scope);
+  }, [query.isFetching, queries, tag, scope.projectId, scope.teamId, scope.agentId, scope.agentRevision]);
   const code = query.error && ConnectError.from(query.error).code;
   useEffect(() => {
     if (code === Code.Unauthenticated || code === Code.PermissionDenied) refuse(code);
@@ -251,10 +262,12 @@ function DelegationReader({ tag, scope, client, refuse, onDelegationInvalidated 
       {conflict && <p role="alert">This delegation policy changed. Review the current view before trying again.</p>}
       <DelegationEditor
         key={[current.policyRevision.toString(), current.grant?.expiresAtMs.toString() ?? 'none'].join(':')}
+        tag={tag}
         current={{ ...current, ceiling: current.ceiling }}
         ceilingIsExpired={ceilingIsExpired}
         grantIsExpired={grantIsExpired}
         client={client}
+        roleGrants={roleGrants}
         scope={scope}
         refresh={refresh}
         refuse={refuse}
@@ -265,7 +278,7 @@ function DelegationReader({ tag, scope, client, refuse, onDelegationInvalidated 
   );
 }
 
-type EditorProps = Omit<ReaderProps, 'tag'> & {
+type EditorProps = ReaderProps & {
   current: DelegationRead & { ceiling: DelegationBound };
   ceilingIsExpired: boolean;
   grantIsExpired: boolean;
@@ -274,16 +287,19 @@ type EditorProps = Omit<ReaderProps, 'tag'> & {
 };
 
 function DelegationEditor({
+  tag,
   current,
   ceilingIsExpired,
   grantIsExpired,
   client,
+  roleGrants,
   scope,
   refresh,
   refuse,
   revoked,
   onDelegationInvalidated,
 }: EditorProps) {
+  const queries = useQueryClient();
   const ceiling = current.ceiling;
   const storedGrant = current.grant;
   const liveGrant = storedGrant && !grantIsExpired ? storedGrant : undefined;
@@ -329,6 +345,10 @@ function DelegationEditor({
   // Host-derived can_modify_grant covers the original operator; revoke stays available for expired grants.
   const canRevoke = current.canModifyGrant && storedGrant !== undefined;
   const command = useMutation({
+    // A revised grant also affects the other panel if this editor was closed mid-request.
+    onSettled: () => {
+      resetOverlap(queries, 'delegation', tag, scope);
+    },
     onSuccess: onDelegationInvalidated,
     mutationFn: async (operation: 'grant' | 'reduce' | 'revoke') => {
       const input = { ...scope, expectedRevision: current.policyRevision };
@@ -417,9 +437,14 @@ function DelegationEditor({
           <p role="status">No stored operator grant. Grant within the ceiling when permitted.</p>
         )}
         {liveGrant && (
-          <p className="text-muted-foreground text-sm">
-            Work also requires a matching role assignment. The smaller capacity and earlier deadline apply.
-          </p>
+          <AssignmentOverlapBesideDelegation
+            tag={tag}
+            scope={scope}
+            operatorGrant={liveGrant}
+            observedAtMs={current.observedAtMs}
+            client={roleGrants}
+            onUnauthenticated={() => refuse(Code.Unauthenticated)}
+          />
         )}
         {ceilingIsExpired && <p role="status">The ceiling has expired for this Agent revision.</p>}
         {!current.canModifyGrant && (

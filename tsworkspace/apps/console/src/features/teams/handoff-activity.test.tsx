@@ -1830,9 +1830,11 @@ it('ends the session and drops history when the history credential expires', asy
   render(panel({ client, onUnauthenticated: signedOut }));
   await screen.findByText('handoff-1');
   fireEvent.click(screen.getByRole('button', { name: 'Decision history' }));
-  await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
-  expect(screen.queryByText('handoff-1')).toBeNull();
-  expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  await waitFor(() => {
+    expect(signedOut).toHaveBeenCalledOnce();
+    expect(screen.queryAllByText('handoff-1')).toHaveLength(0);
+    expect(screen.queryByRole('list', { name: 'Handoff decision history' })).toBeNull();
+  });
 });
 
 it('does not retain history after hide and does not fetch until opened again', async () => {

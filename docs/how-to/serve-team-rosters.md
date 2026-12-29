@@ -1020,6 +1020,12 @@ restore a revoked assignment.
    delegation** and review the current ceiling before granting again.
    Work loses that approval between revocation and the new grant.
 
+With independent approval enabled, **Role grants** and **Operator delegation**
+show **Observed Work limits** for the selected Agent revision. Check the
+shared roles and capabilities, the lower claim capacity and the earlier
+expiry. A capacity limit of 3 can include units already reserved. Check
+reservations separately. The host checks both grants again at claim time.
+
 If another operator owns the grant, ask that operator or the issuer
 to revoke it. If a change times out or the revision changes, reload
 before retrying. The Console cannot publish or reopen a ceiling.
