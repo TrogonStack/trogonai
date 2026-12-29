@@ -3,6 +3,7 @@
 mod channel;
 mod commands;
 pub mod input;
+pub mod role_policy;
 pub mod work;
 pub mod workflow;
 
@@ -28,6 +29,15 @@ pub use workflow::{
     WorkflowEvent, WorkflowPhase, WorkflowSnapshot, WorkflowState, WorkflowStreamId,
 };
 pub use workflow::{EvidenceRef as WorkflowEvidenceRef, ResultId as WorkflowResultId};
+
+pub use role_policy::{
+    GrantOperatorRole, GrantOperatorRoleParams, OperatorId, OperatorRoleGrant, OperatorRoleGranted,
+    OperatorRoleReduced, OperatorRoleRevoked, PolicyIssuerId, PublishRoleCeiling, PublishRoleCeilingParams,
+    ROLE_POLICY_HISTORY_LIMIT, ReduceOperatorRole, ReduceOperatorRoleParams, RevokeOperatorRole,
+    RevokeOperatorRoleParams, RevokeRoleCeiling, RevokeRoleCeilingParams, RoleCeiling, RoleCeilingPublished,
+    RoleCeilingRevoked, RolePolicyActor, RolePolicyError, RolePolicyEvent, RolePolicyPhase, RolePolicyScope,
+    RolePolicySnapshot, RolePolicyState, RolePolicyStreamId,
+};
 
 // Compatibility aliases matching the standalone commit APIs. Prefer the Work*
 // / Workflow* names at the crate root when both domains are in scope.

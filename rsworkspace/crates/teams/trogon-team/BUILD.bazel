@@ -4,6 +4,7 @@ workspace_crate(
     integration_tests = {
         "channel": {},
         "membership": {},
+        "role_policy": {},
         "runtime": {},
         "work": {},
         "workflow": {},
