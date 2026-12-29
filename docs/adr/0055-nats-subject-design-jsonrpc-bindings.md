@@ -68,15 +68,12 @@ This standard governs the subjects this repository designs for **message-oriente
 bindings**: the JSON-RPC protocol profiles (MCP, ACP, A2A) and the operational
 profile below.
 
-It does **not** govern protobuf RPC endpoints, whose subject is derived
-mechanically from the service descriptor by
-[ADR#0016](./0016-protobuf-rpc-over-nats-micro-binding.md)
-(`<group>.<EndpointName>`, the endpoint name mirroring the gRPC method name).
-That derivation is owned by the micro binding and deliberately does not carry a
-`v{major}` token or lower_snake terminals, because a NATS micro service versions
-through its service descriptor rather than its subject. Cardinality (below) still
-applies: a micro endpoint subject is bounded by the service and method set, never
-by request.
+[ADR#0016](./0016-protobuf-rpc-over-nats-micro-binding.md) governs protobuf
+RPC endpoints. The micro binding resolves a finite set of subjects from
+service layouts or explicit method subjects. Micro services report versions
+through discovery, so their subjects need no `v{major}` token or lower_snake
+terminals. The cardinality rule below still applies. The set of endpoint
+subjects is fixed at registration and independent of individual requests.
 
 ### Canonical grammar
 

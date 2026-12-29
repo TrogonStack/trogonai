@@ -7,6 +7,12 @@
 //! and the wire payload is either protobuf binary or canonical proto3 JSON,
 //! negotiated per `Content-Type` (see [`content_type`]).
 //!
+//! Build a [`ServiceBinding`] from the service and method options. [`serve`]
+//! subscribes one handler per method to every distinct subject for that method.
+//! Clients call [`ServiceBinding::endpoint`] with an exact subject when the
+//! method has multiple subjects. Passing `None` selects the only subject of a
+//! single-subject method. [`client::request`] publishes to that destination once.
+//!
 //! See `docs/adr/0016-protobuf-rpc-over-nats-micro-binding.md` for the full
 //! binding specification this crate implements.
 
@@ -32,7 +38,7 @@ pub mod status_codec;
 pub mod subject_prefix;
 pub mod subject_prefix_input;
 
-pub use binding::{EndpointBinding, ServiceBinding, ServiceDescriptor};
+pub use binding::{BindingError, EndpointBinding, MethodBinding, SelectionError, ServiceBinding, ServiceDescriptor};
 pub use content_type::ContentType;
 pub use content_type_input::ContentTypeInput;
 pub use discovery_metadata::{DiscoveryMetadata, DiscoveryMetadataError};

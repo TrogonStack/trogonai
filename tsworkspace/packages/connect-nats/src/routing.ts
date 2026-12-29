@@ -8,6 +8,7 @@ import {
 import { type DescMethod, type DescService, getOption } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 
+import { streamControlParent } from './protocol.js';
 import type { Encoding } from './wire.js';
 
 export interface RoutingOptions {
@@ -17,6 +18,11 @@ export interface RoutingOptions {
   defaultLayout?: 'prefix-service-method' | 'package-method';
   /** Local policy, independent of the broker's control line and payload limits. */
   subjectLimits?: { minTokens?: number; maxTokens?: number; maxBytes?: number };
+}
+
+export interface ClientRoutingOptions extends RoutingOptions {
+  /** Choose a declared publish subject when preparing a method. Required for multiple distinct routes. */
+  selectSubject?: (method: DescMethod, subjects: readonly string[]) => string | undefined;
 }
 
 export function serviceOptions(descriptor: DescService) {
@@ -47,60 +53,119 @@ export function validateSubject(
   }
 }
 
-/** Resolve exactly one publish subject. An explicit method subject replaces the entire derived route. */
-export function resolveSubject(rpc: DescMethod, options: RoutingOptions = {}): string {
-  return prepareEndpoint(rpc, serviceOptions(rpc.parent), options).subject;
+/** Every subject a responder registers for this method. */
+export function resolveSubjects(rpc: DescMethod, options: RoutingOptions = {}): readonly string[] {
+  return prepareEndpoint(rpc, serviceOptions(rpc.parent), options).subjects;
+}
+
+/** Resolve one publish subject without relying on descriptor ordering. */
+export function resolveSubject(rpc: DescMethod, options: ClientRoutingOptions = {}): string {
+  return publishSubject(rpc, resolveSubjects(rpc, options), options);
+}
+
+function publishSubject(rpc: DescMethod, subjects: readonly string[], { selectSubject }: ClientRoutingOptions) {
+  const selected = selectSubject?.(rpc, subjects);
+  if (selected === undefined) {
+    if (subjects.length === 1) return subjects[0];
+    invalid(`Select a NATS subject for ${rpc.parent.typeName}.${rpc.name}`);
+  }
+  if (!subjects.includes(selected)) invalid(`Undeclared NATS subject for ${rpc.parent.typeName}.${rpc.name}`);
+  return selected;
+}
+
+function convention(layout: SubjectLayout, options: RoutingOptions) {
+  switch (layout) {
+    case SubjectLayout.UNSPECIFIED:
+      return options.defaultLayout ?? 'prefix-service-method';
+    case SubjectLayout.PREFIX_SERVICE_METHOD:
+      return 'prefix-service-method';
+    case SubjectLayout.PACKAGE_METHOD:
+      return 'package-method';
+    default:
+      invalid('Unknown NATS subject layout');
+  }
+}
+
+// Rust orders discovery names by UTF-8 bytes, equivalent to Unicode code point order.
+function compareSubjects(a: string, b: string) {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    const difference = a.codePointAt(i)! - b.codePointAt(i)!;
+    if (difference) return difference;
+  }
+  return a.length - b.length;
+}
+
+function usesStreamControls(rpc?: DescMethod) {
+  return rpc?.methodKind === 'client_streaming' || rpc?.methodKind === 'bidi_streaming';
 }
 
 export function prepareEndpoint(rpc: DescMethod, { subjectLayouts }: ServiceOptions, options: RoutingOptions) {
   const { endpointSubjects, metadata } = getOption(rpc, method);
-  if (endpointSubjects.length > 1 || subjectLayouts.length > 1) invalid('Ambiguous NATS routing options');
-  const [layout = SubjectLayout.UNSPECIFIED] = subjectLayouts;
-  let convention;
-  switch (layout) {
-    case SubjectLayout.UNSPECIFIED:
-      convention = options.defaultLayout ?? 'prefix-service-method';
-      break;
-    case SubjectLayout.PREFIX_SERVICE_METHOD:
-      convention = 'prefix-service-method';
-      break;
-    case SubjectLayout.PACKAGE_METHOD:
-      convention = 'package-method';
-      break;
-    default:
-      invalid('Unknown NATS subject layout');
-  }
-
-  let [subject] = endpointSubjects;
-  if (!endpointSubjects.length) {
-    if (convention === 'package-method') {
+  const subjects = new Set(endpointSubjects);
+  for (const layout of subjectLayouts.length ? subjectLayouts : [SubjectLayout.UNSPECIFIED]) {
+    const format = convention(layout, options);
+    if (endpointSubjects.length) continue;
+    if (format === 'package-method') {
       if (!rpc.parent.file.proto.package) invalid('Package-method routing requires a protobuf package');
-      subject = `${rpc.parent.file.proto.package}.${rpc.name}`;
-    } else if (convention === 'prefix-service-method') {
+      subjects.add(`${rpc.parent.file.proto.package}.${rpc.name}`);
+    } else if (format === 'prefix-service-method') {
       const prefix = options.subjectPrefix ?? rpc.parent.file.proto.package;
       if (!prefix) invalid('Prefix-service-method routing requires a protobuf package or a nonempty subjectPrefix');
-      subject = `${prefix}.${rpc.parent.name}.${rpc.name}`;
+      subjects.add(`${prefix}.${rpc.parent.name}.${rpc.name}`);
     } else {
       invalid('Unknown default subject layout');
     }
   }
-  validateSubject(subject, options.subjectLimits);
-  return { subject, metadata };
+  for (const subject of subjects) {
+    validateSubject(subject, options.subjectLimits);
+    const parent = streamControlParent(subject);
+    if (parent && subjects.has(parent) && usesStreamControls(rpc)) {
+      invalid(`NATS stream control collision on ${subject}`);
+    }
+  }
+  return { subjects: Object.freeze([...subjects].sort(compareSubjects)), metadata };
 }
 
-export function claimSubject(routes: Map<string, DescMethod>, subject: string, rpc: DescMethod) {
-  const existing = routes.get(subject);
-  if (existing && existing !== rpc) invalid(`NATS subject collision on ${subject}`);
-  routes.set(subject, rpc);
+export class RouteClaims {
+  readonly methods = new Map<string, DescMethod>();
+  // Remember literal endpoints under ._rpc.* in case their parent is registered later.
+  readonly #controlParents = new Set<string>();
+
+  constructor(existing?: ReadonlyMap<string, DescMethod>) {
+    if (existing) {
+      for (const [subject, rpc] of existing) this.#add(subject, rpc);
+    }
+  }
+
+  #add(subject: string, rpc: DescMethod) {
+    this.methods.set(subject, rpc);
+    const parent = streamControlParent(subject);
+    if (parent) this.#controlParents.add(parent);
+  }
+
+  claim(subjects: readonly string[], rpc: DescMethod) {
+    for (const subject of subjects) {
+      const existing = this.methods.get(subject);
+      if (existing && existing !== rpc) invalid(`NATS subject collision on ${subject}`);
+      const parent = streamControlParent(subject);
+      if (
+        (parent && usesStreamControls(this.methods.get(parent))) ||
+        (usesStreamControls(rpc) && this.#controlParents.has(subject))
+      ) {
+        invalid(`NATS stream control collision on ${subject}`);
+      }
+    }
+    for (const subject of subjects) this.#add(subject, rpc);
+  }
 }
 
 /** Preflight all routes together to catch collisions across service boundaries. */
 export function validateRoutes(services: readonly DescService[], options: RoutingOptions = {}): void {
-  const routes = new Map<string, DescMethod>();
+  const routes = new RouteClaims();
   for (const descriptor of services) {
     const discovery = serviceOptions(descriptor);
     for (const rpc of descriptor.methods) {
-      claimSubject(routes, prepareEndpoint(rpc, discovery, options).subject, rpc);
+      routes.claim(prepareEndpoint(rpc, discovery, options).subjects, rpc);
     }
   }
 }
@@ -144,9 +209,9 @@ export interface PreparedMethod {
 
 /** Each transport owns its routes. Two transports may bind a descriptor differently. */
 export function createMethodResolver(
-  options: RoutingOptions,
+  options: ClientRoutingOptions,
   requested: Encoding | undefined,
-  subjects: Map<string, DescMethod>,
+  routes: RouteClaims,
 ) {
   const methods = new Map<DescMethod, PreparedMethod>();
   const services = new WeakMap<DescService, { discovery: ServiceOptions; encoding: Encoding }>();
@@ -161,8 +226,9 @@ export function createMethodResolver(
       binding = { discovery, encoding };
       services.set(rpc.parent, binding);
     }
-    const { subject } = prepareEndpoint(rpc, binding.discovery, options);
-    claimSubject(subjects, subject, rpc);
+    const { subjects } = prepareEndpoint(rpc, binding.discovery, options);
+    const subject = publishSubject(rpc, subjects, options);
+    routes.claim(subjects, rpc);
     const prepared = { subject, encoding: binding.encoding, url: `nats:///${subject}` };
     methods.set(rpc, prepared);
     return prepared;

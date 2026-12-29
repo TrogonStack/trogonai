@@ -22,7 +22,9 @@ use trogon_nats::test_support::CoreTestServer;
 use trogon_nats::{NatsConfig, NatsTls, RequestClient};
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use trogonai_proto::grpc_nats_micro::v1::{FailRequest, FailResponse, SayRequest, SayResponse};
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_proto::nats::micro::v1alpha1::{
+    ContentType as ProtoContentType, MethodOptions, ServiceOptions, SubjectLayout,
+};
 
 const SUBJECT_PREFIX: &str = "echo.v1";
 const SERVICE_NAME: &str = "EchoService";
@@ -101,21 +103,31 @@ impl EndpointHandler for FailHandler {
 }
 
 fn echo_service_binding() -> ServiceBinding {
-    ServiceBinding::new(
+    binding_with_policy(ServiceOptions::default())
+}
+
+fn service_binding(options: ServiceOptions) -> ServiceBinding {
+    ServiceBinding::from_options(
         ServiceName::from_input(&ServiceNameInput::new(SERVICE_NAME)).expect("valid service name"),
         ServiceVersion::from_input(&ServiceVersionInput::new(SERVICE_VERSION)).expect("valid service version"),
-        SubjectPrefix::from_input(&SubjectPrefixInput::new(SUBJECT_PREFIX)).expect("valid subject prefix"),
+        Some(SubjectPrefix::from_input(&SubjectPrefixInput::new("trogonai.grpc_nats_micro.v1")).expect("package")),
+        Some(SubjectPrefix::from_input(&SubjectPrefixInput::new(SUBJECT_PREFIX)).expect("valid subject prefix")),
+        options,
     )
-    .with_description(SERVICE_DESCRIPTION)
-    .with_metadata(metadata([(SERVICE_METADATA_KEY, SERVICE_METADATA_VALUE)]))
-    .with_method(method(SAY_METHOD), DiscoveryMetadata::default())
-    .expect("derive Say subject")
-    // Mirrors the `always-faults` annotation `Fail` carries in echo.proto.
-    .with_method(
-        method(FAIL_METHOD),
-        metadata([(FAIL_METADATA_KEY, FAIL_METADATA_VALUE)]),
-    )
-    .expect("derive Fail subject")
+    .expect("valid service options")
+}
+
+fn binding_with_policy(options: ServiceOptions) -> ServiceBinding {
+    service_binding(options)
+        .with_description(SERVICE_DESCRIPTION)
+        .with_metadata(metadata([(SERVICE_METADATA_KEY, SERVICE_METADATA_VALUE)]))
+        .with_method(method(SAY_METHOD), DiscoveryMetadata::default())
+        .expect("derive Say subject")
+        .with_method(
+            method(FAIL_METHOD),
+            metadata([(FAIL_METADATA_KEY, FAIL_METADATA_VALUE)]),
+        )
+        .expect("derive Fail subject")
 }
 
 fn method(name: &str) -> MethodName {
@@ -145,10 +157,10 @@ async fn start_fixture_with_policy(content_type_policy: ServiceOptions) -> EchoF
     let server = CoreTestServer::start().await;
     let client = connect(&server).await.expect("connect to the NATS testcontainer");
 
-    let binding = echo_service_binding();
+    let binding = binding_with_policy(content_type_policy);
     let handlers: Vec<Box<dyn EndpointHandler>> = vec![Box::new(SayHandler), Box::new(FailHandler)];
 
-    let service = grpc_nats_micro::serve(&client, &binding, content_type_policy, handlers)
+    let service = grpc_nats_micro::serve(&client, &binding, handlers)
         .await
         .expect("start EchoService");
 
@@ -161,12 +173,7 @@ async fn start_fixture_with_policy(content_type_policy: ServiceOptions) -> EchoF
 }
 
 async fn say(fixture: &EchoFixture, content_type: ContentType, message: &str) -> async_nats::Message {
-    let endpoint = fixture
-        .binding
-        .endpoints()
-        .iter()
-        .find(|endpoint| endpoint.method_name().as_str() == SAY_METHOD)
-        .expect("Say endpoint registered");
+    let endpoint = endpoint(fixture, SAY_METHOD);
 
     let request = SayRequest {
         message: Some(message.to_string()),
@@ -189,12 +196,7 @@ async fn say(fixture: &EchoFixture, content_type: ContentType, message: &str) ->
 }
 
 async fn fail(fixture: &EchoFixture, content_type: ContentType, code: Code, message: &str) -> async_nats::Message {
-    let endpoint = fixture
-        .binding
-        .endpoints()
-        .iter()
-        .find(|endpoint| endpoint.method_name().as_str() == FAIL_METHOD)
-        .expect("Fail endpoint registered");
+    let endpoint = endpoint(fixture, FAIL_METHOD);
 
     let request = FailRequest {
         code: Some(code.into()),
@@ -267,7 +269,7 @@ async fn assert_fail_details_reach_the_client(content_type: ContentType) {
     };
     let error = grpc_nats_micro::client::request::<_, FailRequest, FailResponse>(
         &fixture.client,
-        endpoint,
+        &endpoint,
         content_type,
         &request,
         REQUEST_TIMEOUT,
@@ -302,13 +304,8 @@ fn service_error(
     }
 }
 
-fn endpoint<'a>(fixture: &'a EchoFixture, method_name: &str) -> &'a grpc_nats_micro::EndpointBinding {
-    fixture
-        .binding
-        .endpoints()
-        .iter()
-        .find(|endpoint| endpoint.method_name().as_str() == method_name)
-        .expect("endpoint registered")
+fn endpoint(fixture: &EchoFixture, method_name: &str) -> EndpointBinding {
+    fixture.binding.endpoint(method_name, None).expect("sole endpoint")
 }
 
 #[tokio::test]
@@ -403,7 +400,7 @@ async fn rejected_content_type_reports_the_policy_status() {
     };
     let error = grpc_nats_micro::client::request::<_, SayRequest, SayResponse>(
         &fixture.client,
-        endpoint,
+        &endpoint,
         ContentType::Json,
         &request,
         REQUEST_TIMEOUT,
@@ -446,7 +443,6 @@ async fn a_handler_count_mismatch_is_rejected_before_startup() {
     let error = grpc_nats_micro::serve(
         &client,
         &binding,
-        ServiceOptions::default(),
         vec![Box::new(SayHandler) as Box<dyn EndpointHandler>],
     )
     .await
@@ -455,7 +451,7 @@ async fn a_handler_count_mismatch_is_rejected_before_startup() {
     assert!(matches!(
         error,
         grpc_nats_micro::ServeError::HandlerCount {
-            endpoints: 2,
+            methods: 2,
             handlers: 1
         }
     ));
@@ -469,18 +465,14 @@ async fn stopping_the_service_leaves_its_subjects_without_a_responder() {
     let client = connect(&server).await.expect("connect to the NATS testcontainer");
     let binding = echo_service_binding();
     let handlers: Vec<Box<dyn EndpointHandler>> = vec![Box::new(SayHandler), Box::new(FailHandler)];
-    let service = grpc_nats_micro::serve(&client, &binding, ServiceOptions::default(), handlers)
+    let service = grpc_nats_micro::serve(&client, &binding, handlers)
         .await
         .expect("start EchoService");
 
     service.stop().await.expect("stop EchoService");
 
-    let endpoint = binding
-        .endpoints()
-        .iter()
-        .find(|endpoint| endpoint.method_name().as_str() == SAY_METHOD)
-        .expect("Say endpoint registered");
-    let error = wait_for_no_responder(&client, endpoint).await;
+    let endpoint = binding.endpoint(SAY_METHOD, None).expect("Say subject");
+    let error = wait_for_no_responder(&client, &endpoint).await;
 
     assert!(
         matches!(error, RequestError::Transport { .. }),
@@ -550,12 +542,7 @@ async fn round3_cancelling_partial_registration_retires_discovery() {
             .expect("additional endpoint");
         handlers.push(Box::new(SayHandler));
     }
-    let mut registration = Box::pin(grpc_nats_micro::serve(
-        &client,
-        &binding,
-        ServiceOptions::default(),
-        handlers,
-    ));
+    let mut registration = Box::pin(grpc_nats_micro::serve(&client, &binding, handlers));
     let subject = format!("$SRV.INFO.{SERVICE_NAME}");
     tokio::time::timeout(REQUEST_TIMEOUT, async {
         loop {
@@ -593,4 +580,93 @@ async fn round3_cancelling_partial_registration_retires_discovery() {
     })
     .await
     .expect("partial discovery responder was not stopped");
+}
+
+// Match the service and method annotations in grpc_nats_micro/v1/echo.proto.
+fn multi_route_binding() -> ServiceBinding {
+    service_binding(ServiceOptions {
+        version: Some(SERVICE_VERSION.to_owned()),
+        subject_layouts: vec![
+            SubjectLayout::PrefixServiceMethod.into(),
+            SubjectLayout::PackageMethod.into(),
+        ],
+        ..Default::default()
+    })
+    .with_method_options(method(SAY_METHOD), MethodOptions::default())
+    .expect("derive both Say routes")
+    .with_method_options(
+        method(FAIL_METHOD),
+        MethodOptions {
+            endpoint_subjects: vec!["echo.fail".to_owned(), "legacy.echo.fail".to_owned()],
+            metadata: [(FAIL_METADATA_KEY.to_owned(), FAIL_METADATA_VALUE.to_owned())]
+                .into_iter()
+                .collect(),
+        },
+    )
+    .expect("override the Fail routes")
+}
+
+#[tokio::test]
+async fn one_handler_serves_each_announced_route_and_stops_with_the_service() {
+    let server = CoreTestServer::start().await;
+    let client = connect(&server).await.expect("NATS connection");
+    let binding = multi_route_binding();
+    let service = grpc_nats_micro::serve(&client, &binding, vec![Box::new(SayHandler), Box::new(FailHandler)])
+        .await
+        .expect("start multi-route EchoService");
+    let info = service_info(&client).await;
+    let endpoints = info["endpoints"].as_array().expect("discovery endpoints");
+    let routes = [
+        ("Say-1", "echo.v1.EchoService.Say", SAY_METHOD),
+        ("Say-2", "trogonai.grpc_nats_micro.v1.Say", SAY_METHOD),
+        ("Fail-1", "echo.fail", FAIL_METHOD),
+        ("Fail-2", "legacy.echo.fail", FAIL_METHOD),
+    ];
+    assert_eq!(endpoints.len(), routes.len());
+    assert!(binding.endpoint(FAIL_METHOD, Some("echo.v1.EchoService.Fail")).is_err());
+    assert!(binding.endpoint(SAY_METHOD, None).is_err());
+    for (name, subject, rpc) in routes {
+        let record = endpoints
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .expect("route advertised");
+        assert_eq!(record["subject"], subject);
+        let endpoint = binding.endpoint(rpc, Some(subject)).expect("select advertised route");
+        if rpc == SAY_METHOD {
+            let sent = SayRequest {
+                message: Some(subject.to_owned()),
+            };
+            let reply: SayResponse =
+                grpc_nats_micro::client::request(&client, &endpoint, ContentType::Protobuf, &sent, REQUEST_TIMEOUT)
+                    .await
+                    .expect("reply on selected route");
+            assert_eq!(reply.message, sent.message);
+        } else {
+            assert_eq!(record["metadata"][FAIL_METADATA_KEY], FAIL_METADATA_VALUE);
+            let sent = FailRequest {
+                code: Some(Code::RESOURCE_EXHAUSTED.into()),
+                message: Some(subject.to_owned()),
+            };
+            let error = grpc_nats_micro::client::request::<_, _, FailResponse>(
+                &client,
+                &endpoint,
+                ContentType::Json,
+                &sent,
+                REQUEST_TIMEOUT,
+            )
+            .await
+            .expect_err("typed fault on selected route");
+            let fault = service_error(error);
+            assert_eq!(fault.code().code(), Code::RESOURCE_EXHAUSTED);
+            assert_eq!(fault.message(), subject);
+        }
+    }
+    service.stop().await.expect("stop service");
+    for (_, subject, rpc) in routes {
+        let endpoint = binding.endpoint(rpc, Some(subject)).unwrap();
+        assert!(matches!(
+            wait_for_no_responder(&client, &endpoint).await,
+            RequestError::Transport { .. }
+        ));
+    }
 }

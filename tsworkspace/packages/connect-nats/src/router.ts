@@ -3,7 +3,7 @@ import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@co
 import { createAsyncIterable, createMethodUrl, mergeNonProtocolHeaders } from '@connectrpc/connect/protocol';
 
 import { maxTimerMs } from './deadline.js';
-import { claimSubject } from './routing.js';
+import { RouteClaims } from './routing.js';
 import { type NatsTransportOptions, prepareTransport } from './transport.js';
 
 // Separate routers and broker connections may intentionally use identical subjects.
@@ -48,8 +48,8 @@ export function registerNatsRoutes(
   const connections: RoutesByConnection = registered.get(router) ?? new Map();
   const { connection, timeoutMs, ...settings } = options;
   const { transport, routes, metadata } = prepareTransport({ ...settings, connection, timeoutMs }, selected);
-  const allRoutes = new Map(connections.get(connection));
-  for (const [subject, method] of routes) claimSubject(allRoutes, subject, method);
+  const allRoutes = new RouteClaims(connections.get(connection));
+  for (const [subject, method] of routes.methods) allRoutes.claim([subject], method);
 
   async function openStream<I extends DescMessage, O extends DescMessage>(
     method: DescMethodStreaming<I, O>,
@@ -111,6 +111,6 @@ export function registerNatsRoutes(
       });
     }
   }
-  connections.set(connection, allRoutes);
+  connections.set(connection, allRoutes.methods);
   registered.set(router, connections);
 }

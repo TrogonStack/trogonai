@@ -1,5 +1,4 @@
-//! The subject one `rpc` method is reachable on, derived per ADR 0016 §2 as
-//! `<subject_prefix>.<service-name>.<MethodName>`.
+//! One concrete publishable RPC address (ADR 0016 §2).
 
 use std::sync::Arc;
 
@@ -25,12 +24,7 @@ pub struct EndpointSubjectError {
     pub source: SubjectViolationError,
 }
 
-/// A NATS subject derived from a subject prefix, service name, and method
-/// name. Always constructed through [`EndpointSubject::new`], so the ADR 0016
-/// §2 derivation rule cannot drift out of sync at a call site.
-///
-/// Each component validates itself, which leaves only the whole-subject
-/// budget (token count, byte length) to check here.
+/// A validated literal or layout-derived subject.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct EndpointSubject(Arc<str>);
 
@@ -47,6 +41,11 @@ impl EndpointSubject {
             method_name: method_name.clone(),
             source,
         })?;
+        Ok(Self(subject.into()))
+    }
+
+    pub(crate) fn literal(subject: String) -> Result<Self, SubjectViolationError> {
+        validate_published_subject(&subject)?;
         Ok(Self(subject.into()))
     }
 

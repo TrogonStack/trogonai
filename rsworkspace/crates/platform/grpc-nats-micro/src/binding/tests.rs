@@ -1,4 +1,6 @@
-use super::ServiceBinding;
+use trogonai_proto::nats::micro::v1alpha1::{MethodOptions, ServiceOptions, SubjectLayout};
+
+use super::{BindingError, SelectionError, ServiceBinding};
 use crate::discovery_metadata::DiscoveryMetadata;
 use crate::method_name::MethodName;
 use crate::method_name_input::MethodNameInput;
@@ -28,8 +30,8 @@ fn binding() -> ServiceBinding {
 fn derives_endpoint_subjects_under_its_own_prefix() {
     let binding = binding();
 
-    assert_eq!(binding.subject_prefix().as_str(), SUBJECT_PREFIX);
-    let endpoint = binding.endpoints().first().expect("the Say endpoint is registered");
+    assert_eq!(binding.subject_prefix().expect("prefix").as_str(), SUBJECT_PREFIX);
+    let endpoint = binding.endpoint("Say", None).expect("the sole Say subject");
     assert_eq!(endpoint.method_name().as_str(), "Say");
     assert_eq!(endpoint.subject().as_str(), "echo.v1.EchoService.Say");
 }
@@ -62,5 +64,112 @@ fn rejects_a_method_whose_subject_is_not_derivable() {
     )
     .expect_err("a subject over the token budget is rejected");
 
-    assert_eq!(error.method_name.as_str(), "Say");
+    assert!(matches!(error, super::BindingError::Derivation(error) if error.method_name.as_str() == "Say"));
+}
+
+fn prefix(value: &str) -> SubjectPrefix {
+    SubjectPrefix::from_input(&SubjectPrefixInput::new(value)).expect("prefix")
+}
+
+fn method(value: &str) -> MethodName {
+    MethodName::from_input(&MethodNameInput::new(value)).expect("method")
+}
+
+fn from_options(options: ServiceOptions, package: Option<SubjectPrefix>) -> Result<ServiceBinding, BindingError> {
+    ServiceBinding::from_options(
+        ServiceName::from_input(&ServiceNameInput::new("EchoService")).expect("name"),
+        ServiceVersion::from_input(&ServiceVersionInput::new("1.0.0")).expect("version"),
+        package,
+        None,
+        options,
+    )
+}
+
+fn explicit(values: &[&str]) -> MethodOptions {
+    MethodOptions {
+        endpoint_subjects: values.iter().copied().map(str::to_owned).collect(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn equivalent_layouts_collapse_to_one_subject_and_the_prefix_defaults_to_the_package() {
+    let options = ServiceOptions {
+        subject_layouts: vec![
+            SubjectLayout::PrefixServiceMethod.into(),
+            SubjectLayout::Unspecified.into(),
+        ],
+        ..Default::default()
+    };
+    let routes = from_options(options, Some(prefix("sample.v1")))
+        .unwrap()
+        .with_method_options(method("Say"), MethodOptions::default())
+        .unwrap();
+    assert_eq!(
+        routes.endpoint("Say", None).unwrap().subject().as_str(),
+        "sample.v1.EchoService.Say"
+    );
+    assert!(matches!(
+        routes.endpoint("Say", Some("other.Say")),
+        Err(SelectionError::NotAllowed(_))
+    ));
+}
+
+#[test]
+fn unknown_layouts_fail_even_when_a_method_would_override_them() {
+    let options = ServiceOptions {
+        subject_layouts: vec![SubjectLayout::PackageMethod.into(), buffa::EnumValue::Unknown(99)],
+        ..Default::default()
+    };
+    assert!(matches!(
+        from_options(options, None),
+        Err(BindingError::UnknownLayout(99))
+    ));
+}
+
+#[test]
+fn explicit_subjects_replace_derivation_and_are_validated_before_registration() {
+    let options = ServiceOptions {
+        subject_layouts: vec![SubjectLayout::PackageMethod.into()],
+        ..Default::default()
+    };
+    let routes = from_options(options, None).unwrap();
+    assert!(matches!(
+        routes
+            .clone()
+            .with_method_options(method("Say"), MethodOptions::default()),
+        Err(BindingError::MissingPackage)
+    ));
+    for invalid in [
+        "",
+        "say",
+        "echo.*",
+        "echo.>",
+        "echo..say",
+        "echo.bad subject",
+        "echo.bad\0",
+    ] {
+        let result = routes
+            .clone()
+            .with_method_options(method("Say"), explicit(&["echo.say", invalid]));
+        assert!(matches!(result, Err(BindingError::InvalidSubject(_))), "{invalid:?}");
+    }
+    let routes = routes
+        .with_method_options(method("Say"), explicit(&["echo.say", "echo.say"]))
+        .unwrap();
+    assert_eq!(routes.endpoint("Say", None).unwrap().subject().as_str(), "echo.say");
+}
+
+#[test]
+fn another_method_cannot_claim_any_existing_subject() {
+    let routes = binding();
+    let overlapping = explicit(&["legacy.fail", "echo.v1.EchoService.Say"]);
+    assert!(matches!(
+        routes.clone().with_method_options(method("Fail"), overlapping),
+        Err(BindingError::Collision(subject)) if subject.as_str() == "echo.v1.EchoService.Say"
+    ));
+    assert!(matches!(
+        routes.with_method_options(method("Say"), explicit(&["legacy.say"])),
+        Err(BindingError::DuplicateMethod(_))
+    ));
 }

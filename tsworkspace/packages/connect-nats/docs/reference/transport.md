@@ -13,10 +13,12 @@ server-streaming, client-streaming and bidirectional methods.
 | `maxPendingMessages` | `256`           | Maximum unread replies per call. Also the advertised multi-input window. Overflow fails with `Code.ResourceExhausted`. |
 | `encoding`           | Service default | Binary protobuf or protobuf JSON, subject to the service restriction.                                                  |
 | `interceptors`       | None            | Connect client interceptors.                                                                                           |
+| `selectSubject`      | Sole candidate  | Select one allowed publish subject for each method with multiple routes.                                               |
 
 The transport also accepts [routing options](routing.md) and the
 [wire options](wire.md) `allowedHeaders` and `registry`.
-Distinct methods on one transport must resolve to distinct subjects.
+Distinct methods on one transport must have disjoint subject sets, even
+when the selected publish subjects differ.
 
 ## Return values
 

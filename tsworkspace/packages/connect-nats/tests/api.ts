@@ -2,7 +2,14 @@ import type { GenService } from '@bufbuild/protobuf/codegenv2';
 import type { StringValue, StringValueSchema } from '@bufbuild/protobuf/wkt';
 import { type ConnectRouter, createClient } from '@connectrpc/connect';
 import type { NatsConnection } from '@nats-io/nats-core';
-import { createNatsTransport, registerNatsRoutes, registerNatsService } from '@trogonstack/connect-nats';
+import {
+  type ClientRoutingOptions,
+  createNatsTransport,
+  registerNatsRoutes,
+  registerNatsService,
+  resolveSubject,
+  resolveSubjects,
+} from '@trogonstack/connect-nats';
 
 // Same type shape emitted by protoc-gen-es for the test fixture.
 type EchoMethod = { input: typeof StringValueSchema; output: typeof StringValueSchema };
@@ -19,6 +26,17 @@ declare const router: ConnectRouter;
 declare const inputs: AsyncIterable<{ value: string }>;
 
 const options = { connection };
+const policy: ClientRoutingOptions = {
+  selectSubject(method, subjects) {
+    // @ts-expect-error A client cannot add routes to the descriptor's candidates.
+    subjects.push('extra.route');
+    return method === echo.method.say ? 'echo.say' : undefined;
+  },
+};
+const candidates: readonly string[] = resolveSubjects(echo.method.say);
+const selected: string = resolveSubject(echo.method.say, policy);
+const routed = { ...options, ...policy };
+createNatsTransport(routed);
 const client = createClient(echo, createNatsTransport(options));
 const unary: Promise<StringValue> = client.say({ value: 'hello' });
 const stream: AsyncIterable<StringValue> = client.watch({ value: 'world' });
@@ -29,7 +47,7 @@ const conversation: AsyncIterable<StringValue> = duplexClient.watch(inputs);
 client.say({ value: 42 });
 // @ts-expect-error A gateway can expose only explicitly selected RPCs.
 registerNatsRoutes(router, [echo], options);
-registerNatsRoutes(router, [echo.method.say], options);
+registerNatsRoutes(router, [echo.method.say], routed);
 registerNatsRoutes(router, [duplex.method.say, duplex.method.watch], options);
 
 void registerNatsService(options, echo, {
@@ -53,4 +71,4 @@ void registerNatsService(options, duplex, {
   },
 });
 
-export { unary, stream, collected, conversation };
+export { unary, stream, collected, conversation, candidates, selected };
