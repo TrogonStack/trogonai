@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Build and validate target/components/trogonai-hosted-acp.wasm, the opt-in hosted ACP guest"
+set -euo pipefail
+
+ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT/rsworkspace"
+
+wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
+
+cargo build --release --target wasm32-unknown-unknown -p trogonai-harness-core-component --no-default-features --features hosted
+mkdir -p target/components
+"$wasm_tools_bin" component new \
+  target/wasm32-unknown-unknown/release/trogonai_harness_core_component.wasm \
+  -o target/components/trogonai-hosted-acp.wasm
+"$wasm_tools_bin" validate --features cm-async target/components/trogonai-hosted-acp.wasm
+"$wasm_tools_bin" component targets wit --world hosted-acp target/components/trogonai-hosted-acp.wasm
+
+# The world is the isolation boundary: a dependency that reaches for anything
+# else has to be noticed here, not when the host refuses to link it.
+allowed='^(wasi:cli/(stdin|stdout|types)|wasi:clocks/(system-clock|monotonic-clock|types)|wasi:random/random)@|^trogonstack:trogonai/(types|hosted-model)@'
+imports="$("$wasm_tools_bin" component wit target/components/trogonai-hosted-acp.wasm |
+  sed -n '/^world root {$/,/^}$/s/^  import \(.*\);$/\1/p')"
+if ! printf '%s\n' "$imports" | grep -Fx 'trogonstack:trogonai/hosted-model@0.1.0' >/dev/null; then
+  echo "trogonai-hosted-acp.wasm is missing its hosted-model import" >&2
+  exit 1
+fi
+if unexpected="$(printf '%s\n' "$imports" | grep -Ev "$allowed")"; then
+  printf 'trogonai-hosted-acp.wasm has unexpected imports:\n%s\n' "$unexpected" >&2
+  exit 1
+fi

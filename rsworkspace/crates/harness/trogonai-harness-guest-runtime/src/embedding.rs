@@ -8,6 +8,9 @@ use std::sync::Arc;
 
 #[path = "embedding_journal.rs"]
 mod durable;
+#[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
+#[path = "embedding_skills.rs"]
+mod skills;
 use std::task::{Poll, Waker};
 
 use trogonai_harness_acp::embedding::{
@@ -27,10 +30,10 @@ use super::bindings::trogonstack::trogonai::artifacts;
 use super::{WasiHttpTransport, WasmSessionBackend, WitPromptHistoryHandler, WitSessionStore};
 
 #[cfg(feature = "durable-worker")]
+use super::durable_worker::Ownership;
+#[cfg(feature = "durable-worker")]
 type JournalBinding = Arc<super::durable_store::BoundStore>;
 #[cfg(feature = "durable-worker")]
-#[cfg(feature = "durable-worker")]
-use super::durable_worker::Ownership;
 type LiveRuntime = Rc<SessionRuntime<WasiHttpTransport>>;
 #[cfg(not(feature = "durable-worker"))]
 type LiveRuntime = SessionRuntime<WasiHttpTransport>;
@@ -157,9 +160,6 @@ pub struct Session {
 
 #[cfg(feature = "durable-worker")]
 impl Session {
-    pub(super) fn canonical_id(&self) -> &str {
-        self.runtime.id().as_str()
-    }
     async fn admit_turn(
         &self,
         ownership: &Ownership,
@@ -206,6 +206,9 @@ impl Session {
             .map_err(|error| format!("durable owner start refused: {error:?}"))
     }
 
+    pub(super) fn canonical_id(&self) -> &str {
+        self.runtime.id().as_str()
+    }
 }
 
 impl Drop for Session {
@@ -264,6 +267,10 @@ async fn open_session(
     let cfg = Rc::get_mut(&mut component.state.cfg)
         .ok_or_else(|| wit::SessionError::Failed("configuration is already shared".to_owned()))?;
     cfg.home_override = Some(PathBuf::from("/"));
+    #[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
+    skills::install(&mut component.state)
+        .await
+        .map_err(wit::SessionError::Failed)?;
     let store = WitSessionStore::default();
     let pending_images = store.pending_images.clone();
     let backend = Rc::new(
@@ -407,6 +414,12 @@ impl wit::GuestSession for Session {
     }
 
     async fn attach_journal(&self) -> Result<(), wit::SessionError> {
+        #[cfg(feature = "durable-worker")]
+        let ownership = self.ownership.lock().await;
+        #[cfg(feature = "durable-worker")]
+        if !matches!(*ownership, Ownership::Unbound) {
+            return Err(wit::SessionError::Failed("session already has a durable worker".into()));
+        }
         let store = durable::WasmJournalStore::open(self.runtime.id())
             .await
             .map_err(|error| wit::SessionError::Failed(error.to_string()))?;
@@ -414,12 +427,6 @@ impl wit::GuestSession for Session {
             .attach_journal(store, durable::WasmJournalStore::id())
             .await
             .map_err(|error| wit::SessionError::Failed(error.to_string()))
-        #[cfg(feature = "durable-worker")]
-        let ownership = self.ownership.lock().await;
-        #[cfg(feature = "durable-worker")]
-        if !matches!(*ownership, Ownership::Unbound) {
-            return Err(wit::SessionError::Failed("session already has a durable worker".into()));
-        }
     }
 
     async fn follow_up(&self, request_id: String, text: String, images: Vec<wit::EmbeddedImage>) -> wit::CommandResult {
@@ -448,37 +455,37 @@ impl wit::GuestSession for Session {
             Ok(input) => input,
             Err(error) => return rejected(request_id, error.to_string()),
         };
-        let (result, task) = self.runtime.run_pending(&request_id, &input).await;
-        self.spawn_turn(task);
-        command(result)
-    }
-
-    async fn resume(&self, request_id: String) -> wit::CommandResult {
-        let (result, task) = self.runtime.resume_in_fresh_host(&request_id).await;
         #[cfg(feature = "durable-worker")]
         let mut ownership = self.ownership.lock().await;
         #[cfg(feature = "durable-worker")]
         if let Err(message) = self.admit_turn(&ownership, &request_id, Some(&input)).await {
             return rejected(request_id, message);
         }
-        self.spawn_turn(task);
+        let (result, task) = self.runtime.run_pending(&request_id, &input).await;
         #[cfg(feature = "durable-worker")]
         if task.is_some()
             && let Ownership::Restored(binding) = &*ownership
         {
             *ownership = Ownership::Attached(binding.clone());
         }
+        self.spawn_turn(task);
         command(result)
     }
 
-    async fn snapshot_journal(&self) -> Result<(), wit::SessionError> {
-        self.runtime
+    async fn resume(&self, request_id: String) -> wit::CommandResult {
         #[cfg(feature = "durable-worker")]
         let ownership = self.ownership.lock().await;
         #[cfg(feature = "durable-worker")]
         if !matches!(*ownership, Ownership::Unbound) {
             return rejected(request_id, "use worker activation to resume a bound session".into());
         }
+        let (result, task) = self.runtime.resume_in_fresh_host(&request_id).await;
+        self.spawn_turn(task);
+        command(result)
+    }
+
+    async fn snapshot_journal(&self) -> Result<(), wit::SessionError> {
+        self.runtime
             .snapshot_journal()
             .await
             .map_err(|error| wit::SessionError::Failed(error.to_string()))
@@ -500,6 +507,12 @@ impl wit::GuestSession for Session {
             return rejected(request_id, message);
         }
         let (result, task) = self.runtime.prompt(&request_id, &text, &images).await;
+        #[cfg(feature = "durable-worker")]
+        if task.is_some()
+            && let Ownership::Restored(binding) = &*ownership
+        {
+            *ownership = Ownership::Attached(binding.clone());
+        }
         self.spawn_turn(task);
         command(result)
     }
@@ -507,12 +520,6 @@ impl wit::GuestSession for Session {
     async fn steer(&self, request_id: String, text: String, images: Vec<wit::ArtifactRef>) -> wit::CommandResult {
         command(
             self.runtime
-        #[cfg(feature = "durable-worker")]
-        if task.is_some()
-            && let Ownership::Restored(binding) = &*ownership
-        {
-            *ownership = Ownership::Attached(binding.clone());
-        }
                 .steer_durable(&request_id, &text, &steer_refs(images))
                 .await,
         )
