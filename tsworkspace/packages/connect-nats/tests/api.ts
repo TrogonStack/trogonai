@@ -10,18 +10,27 @@ declare const echo: GenService<{
   say: EchoMethod & { methodKind: 'unary' };
   watch: EchoMethod & { methodKind: 'server_streaming' };
 }>;
+declare const duplex: GenService<{
+  say: EchoMethod & { methodKind: 'client_streaming' };
+  watch: EchoMethod & { methodKind: 'bidi_streaming' };
+}>;
 declare const connection: NatsConnection;
 declare const router: ConnectRouter;
+declare const inputs: AsyncIterable<{ value: string }>;
 
 const options = { connection };
 const client = createClient(echo, createNatsTransport(options));
 const unary: Promise<StringValue> = client.say({ value: 'hello' });
 const stream: AsyncIterable<StringValue> = client.watch({ value: 'world' });
+const duplexClient = createClient(duplex, createNatsTransport(options));
+const collected: Promise<StringValue> = duplexClient.say(inputs);
+const conversation: AsyncIterable<StringValue> = duplexClient.watch(inputs);
 // @ts-expect-error The input type comes from the descriptor.
 client.say({ value: 42 });
 // @ts-expect-error A gateway can expose only explicitly selected RPCs.
 registerNatsRoutes(router, [echo], options);
 registerNatsRoutes(router, [echo.method.say], options);
+registerNatsRoutes(router, [duplex.method.say, duplex.method.watch], options);
 
 void registerNatsService(options, echo, {
   say(request) {
@@ -31,5 +40,17 @@ void registerNatsService(options, echo, {
     if (!context.signal.aborted) yield request;
   },
 });
+void registerNatsService(options, duplex, {
+  async say(requests) {
+    let value = '';
+    for await (const request of requests) value = request.value;
+    return { value };
+  },
+  async *watch(requests, context) {
+    for await (const request of requests) {
+      if (!context.signal.aborted) yield request;
+    }
+  },
+});
 
-export { unary, stream };
+export { unary, stream, collected, conversation };

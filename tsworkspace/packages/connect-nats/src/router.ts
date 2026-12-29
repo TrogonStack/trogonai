@@ -1,4 +1,4 @@
-import type { DescMethod, DescMethodServerStreaming, DescMethodUnary } from '@bufbuild/protobuf';
+import type { DescMethod, DescMessage, DescMethodStreaming, DescMethodUnary, MessageShape } from '@bufbuild/protobuf';
 import { Code, ConnectError, type ConnectRouter, type HandlerContext } from '@connectrpc/connect';
 import { createAsyncIterable, createMethodUrl, mergeNonProtocolHeaders } from '@connectrpc/connect/protocol';
 
@@ -10,15 +10,20 @@ import { type NatsTransportOptions, prepareTransport } from './transport.js';
 type RoutesByConnection = Map<NatsTransportOptions['connection'], ReadonlyMap<string, DescMethod>>;
 const registered = new WeakMap<ConnectRouter, RoutesByConnection>();
 
-function acceptsSingleRequest(method: DescMethod): method is DescMethodUnary | DescMethodServerStreaming {
-  return method.methodKind === 'unary' || method.methodKind === 'server_streaming';
-}
-
 function timeout(context: HandlerContext, limit?: number): number | undefined {
   const remaining = context.timeoutMs();
   if (remaining === undefined) return limit;
   if (remaining <= 0) throw new ConnectError('RPC deadline exceeded', Code.DeadlineExceeded);
   return Math.min(remaining, limit ?? maxTimerMs);
+}
+
+function supported(method: DescMethod): method is DescMethodUnary | DescMethodStreaming {
+  return (
+    method.methodKind === 'unary' ||
+    method.methodKind === 'server_streaming' ||
+    method.methodKind === 'client_streaming' ||
+    method.methodKind === 'bidi_streaming'
+  );
 }
 
 /**
@@ -30,11 +35,10 @@ export function registerNatsRoutes(
   methods: readonly DescMethod[],
   options: NatsTransportOptions,
 ): void {
-  if (!methods.every(acceptsSingleRequest)) {
-    throw new ConnectError('NATS routes require a single request per RPC', Code.Unimplemented);
-  }
+  if (!methods.every(supported)) throw new ConnectError('Unsupported RPC kind', Code.Unimplemented);
+  const selected: readonly (DescMethodUnary | DescMethodStreaming)[] = methods;
   const paths = new Set(router.handlers.map((handler) => handler.requestPath));
-  for (const method of methods) {
+  for (const method of selected) {
     const path = createMethodUrl('', method);
     if (paths.has(path)) {
       throw new ConnectError(`RPC route already registered: ${path}`, Code.AlreadyExists);
@@ -42,12 +46,29 @@ export function registerNatsRoutes(
     paths.add(path);
   }
   const connections: RoutesByConnection = registered.get(router) ?? new Map();
-  const { connection, timeoutMs } = options;
-  const { transport, routes, metadata } = prepareTransport(options, methods);
+  const { connection, timeoutMs, ...settings } = options;
+  const { transport, routes, metadata } = prepareTransport({ ...settings, connection, timeoutMs }, selected);
   const allRoutes = new Map(connections.get(connection));
   for (const [subject, method] of routes) claimSubject(allRoutes, subject, method);
 
-  for (const method of methods) {
+  async function openStream<I extends DescMessage, O extends DescMessage>(
+    method: DescMethodStreaming<I, O>,
+    input: AsyncIterable<MessageShape<I>>,
+    context: HandlerContext,
+  ) {
+    const response = await transport.stream(
+      method,
+      context.signal,
+      timeout(context, timeoutMs),
+      metadata.filter(context.requestHeader),
+      input,
+      context.values,
+    );
+    mergeNonProtocolHeaders(context.responseHeader, response.header);
+    return response;
+  }
+
+  for (const method of selected) {
     if (method.methodKind === 'unary') {
       router.rpc(method, async (request, context) => {
         const response = await transport.unary(
@@ -62,17 +83,29 @@ export function registerNatsRoutes(
         mergeNonProtocolHeaders(context.responseTrailer, response.trailer);
         return response.message;
       });
-    } else {
+    } else if (method.methodKind === 'server_streaming') {
       router.rpc(method, async function* (request, context) {
-        const response = await transport.stream(
-          method,
-          context.signal,
-          timeout(context, timeoutMs),
-          metadata.filter(context.requestHeader),
-          createAsyncIterable([request]),
-          context.values,
-        );
-        mergeNonProtocolHeaders(context.responseHeader, response.header);
+        const response = await openStream(method, createAsyncIterable([request]), context);
+        yield* response.message;
+        mergeNonProtocolHeaders(context.responseTrailer, response.trailer);
+      });
+    } else if (method.methodKind === 'client_streaming') {
+      router.rpc(method, async (requests, context) => {
+        const response = await openStream(method, requests, context);
+        let message;
+        for await (const item of response.message) {
+          if (message !== undefined) throw new ConnectError('Extra NATS client-streaming response', Code.DataLoss);
+          message = item;
+        }
+        if (message === undefined) {
+          throw new ConnectError('Invalid NATS client-streaming response', Code.DataLoss);
+        }
+        mergeNonProtocolHeaders(context.responseTrailer, response.trailer);
+        return message;
+      });
+    } else {
+      router.rpc(method, async function* (requests, context) {
+        const response = await openStream(method, requests, context);
         yield* response.message;
         mergeNonProtocolHeaders(context.responseTrailer, response.trailer);
       });
