@@ -53,6 +53,9 @@ pub use trogonai_harness_types::{ModelId, SessionId, TurnTokens};
 /// Application-supplied provider contracts, independent of any HTTP client.
 pub mod provider;
 
+/// Explicit, bounded host-supplied skill capabilities for SDK profiles.
+pub mod skills;
+
 /// Why session admission or execution could not complete.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -240,6 +243,7 @@ pub struct HostProfile {
     canonical_sessions: bool,
     permission_mode: PermissionMode,
     permission_rules: Option<PermissionRuleSet>,
+    skills: Option<skills::SkillCatalog>,
 }
 
 impl HostProfile {
@@ -254,6 +258,7 @@ impl HostProfile {
             permission_mode: PermissionMode::Auto,
             permission_rules: None,
             canonical_sessions: false,
+            skills: None,
         })
     }
 
@@ -274,6 +279,21 @@ impl HostProfile {
         self.permission_mode = mode;
         self.permission_rules = Some(rules);
         Ok(self)
+    }
+
+    /// Explicitly exposes a bounded host-supplied skill catalog to this profile.
+    ///
+    /// Profiles expose no skills by default. Attaching a catalog grants no
+    /// filesystem, home, workspace, credential, or plugin authority.
+    pub fn with_skills(mut self, skills: skills::SkillCatalog) -> Result<Self, Error> {
+        self.skills = Some(skills);
+        Ok(self)
+    }
+
+    /// The explicitly admitted host-supplied skill catalog, if any.
+    #[must_use]
+    pub fn skills(&self) -> Option<&skills::SkillCatalog> {
+        self.skills.as_ref()
     }
 }
 

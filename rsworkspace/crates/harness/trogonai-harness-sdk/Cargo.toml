@@ -16,6 +16,7 @@ trogonai-harness-auth = { workspace = true }
 trogonai-harness-config = { workspace = true }
 trogonai-harness-gateway = { workspace = true }
 trogonai-harness-session = { workspace = true }
+trogonai-harness-skills = { workspace = true }
 trogonai-harness-tooling = { workspace = true }
 trogonai-harness-tools = { workspace = true }
 futures-core = { workspace = true }

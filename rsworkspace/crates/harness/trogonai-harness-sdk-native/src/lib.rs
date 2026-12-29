@@ -7,8 +7,13 @@ mod directories;
 mod file_tools;
 mod files;
 mod journal;
+/// Explicit, bounded host-directory loading into SDK skill catalogs.
+pub mod skills;
 
 pub use journal::{JournalLimits, LocalJournal};
+pub use skills::{
+    LoadedSkillDirectory, LocalSkills, SkillDirectoryDiagnostic, SkillDirectoryDiagnosticCause, SkillDirectoryError,
+};
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -107,6 +112,7 @@ pub fn register_file_tools(
 pub struct LocalHost {
     workspace: PathBuf,
     sessions_root: Option<PathBuf>,
+    skills: Option<trogonai_harness_sdk::skills::SkillCatalog>,
 }
 
 impl LocalHost {
@@ -132,21 +138,37 @@ impl LocalHost {
         Ok(Self {
             workspace,
             sessions_root: None,
+            skills: None,
         })
+    }
+
+    /// Explicitly attaches a bounded host-supplied skill catalog to this profile.
+    ///
+    /// Profiles expose no skills by default. Attaching a catalog grants no
+    /// additional filesystem, home, workspace, credential, or plugin authority.
+    #[must_use]
+    pub fn with_skills(mut self, skills: trogonai_harness_sdk::skills::SkillCatalog) -> Self {
+        self.skills = Some(skills);
+        self
     }
 
     /// Describes the profile without opening native capabilities or running work.
     pub fn profile(self) -> Result<HostProfile, Error> {
         let canonical = self.sessions_root.is_some();
         let workspace = self.workspace.clone();
+        let skills = self.skills;
         let factory = Rc::new(ReadOnlyNative {
             workspace: self.workspace,
             sessions_root: self.sessions_root,
         });
-        if canonical {
-            HostProfile::canonical_read_only(workspace, factory)
+        let profile = if canonical {
+            HostProfile::canonical_read_only(workspace, factory)?
         } else {
-            HostProfile::volatile_read_only(workspace, factory)
+            HostProfile::volatile_read_only(workspace, factory)?
+        };
+        match skills {
+            Some(catalog) => profile.with_skills(catalog),
+            None => Ok(profile),
         }
     }
 }
