@@ -1855,8 +1855,15 @@ mise exec -- bazel test --config=ci --strategy=TestRunner=local \
   //rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test
 ```
 
-Check that no selected tests were ignored. One Session must never use
-the other Session's approval. The joined RPC tests check startup refusal,
+Check that no selected tests were ignored. Each ACP responder uses a
+separate NKey and private inbox from
+`AgentPermissions::for_assigned_session`. The operator provisions the
+streams before the responder connects. Run with
+`--test_arg=ready_pair_tests::` to include the broker checks for
+cross-Session replies, Session RPC access and storage writes.
+
+One Session must never use the other Session's approval.
+The joined RPC tests check startup refusal,
 worker completion, shutdown and approval withdrawal. Confirm the RPC
 stops responding and both ownership records are retired after a live
 worker stops. The joined handoff test replaces the Team host while the
@@ -1868,7 +1875,22 @@ Check that it rejects a stale request ID, accepts the administrator's
 security choice and includes that focus before the untrusted Peer text
 in the reviewer's ACP prompt. The ordinary handoff must omit the focus.
 Check the reply against the reviewer's actual output and confirm both
-acknowledgments before retiring the reviewer. The packaged handoff test uses
+acknowledgments before retiring the reviewer.
+
+In the signed decline test, no reviewer starts. Check that the reviewer's
+ACP command stream stays at sequence zero and Quinn receives the fixed
+decline reply. The author and Quinn can still invoke the local model.
+
+To isolate the measured guest case, replace `--test_arg=ready_pair_` with
+`--test_arg=ready_pair_joined_rpc_review_through_measured_guest`. The test
+forwards the signed review prompt through `RunSessionTurn` to the Ready
+Session's measured WebAssembly guest. A local TLS endpoint checks the
+provider request and returns the reviewer's output. The Session must seal
+that exact text for the same turn, project, connection, revision and model
+before the ACP responder sends it back. The guest has a 45-second deadline,
+including inference. Token counts come from the test endpoint.
+
+The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host
 with `--require-session-assignments`. A signed Console administrator
 pauses the assignment. Retrying the send must return the same ID.

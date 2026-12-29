@@ -19,7 +19,10 @@ pub(super) fn caller(session: &ManagedSession, routes: &Routes) -> Caller {
 }
 
 /// The connection revision a caller would have read before asking for a turn.
-pub(super) async fn revision(routes: &Routes, route: &VerifiedReadyRoute) -> trogon_decider_runtime::StreamPosition {
+pub(in crate::provider_connection::validation::session::tests::managed) async fn revision(
+    routes: &Routes,
+    route: &VerifiedReadyRoute,
+) -> trogon_decider_runtime::StreamPosition {
     if let Some(revision) = route.oauth_revision {
         return trogon_decider_runtime::StreamPosition::try_new(revision).unwrap();
     }

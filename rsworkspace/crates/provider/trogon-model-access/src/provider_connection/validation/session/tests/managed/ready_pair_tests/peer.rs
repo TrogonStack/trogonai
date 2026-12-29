@@ -45,13 +45,27 @@ pub(super) async fn served_turn(
     expected: String,
     worker: impl Future<Output = Result<()>>,
 ) -> Result<String> {
+    served_turn_with_relay(agent, namespace, session, expected, worker, None).await
+}
+
+pub(super) async fn served_turn_with_relay(
+    agent: Client,
+    namespace: &'static str,
+    session: &'static str,
+    expected: String,
+    worker: impl Future<Output = Result<()>>,
+    relay: Option<server::Relay>,
+) -> Result<String> {
     server::on_local_set(async {
-        let handler = server::SessionServer::new(session);
+        let mut handler = server::SessionServer::new(session);
+        handler.relay = relay;
         handler.expect(expected).await;
         let (ready, started) = oneshot::channel();
         let (stop, shutdown) = oneshot::channel();
         let serving = tokio::task::spawn_local(handler.clone().serve(agent, namespace, ready, shutdown));
-        timeout(Duration::from_secs(20), started).await??;
+        timeout(Duration::from_secs(20), started)
+            .await?
+            .map_err(|_| anyhow!("ACP server stopped before readiness"))?;
         let result = worker.await;
         let _ = stop.send(());
         timeout(Duration::from_secs(15), serving).await???;
@@ -63,6 +77,10 @@ pub(super) async fn served_turn(
         handler.last_reply().await
     })
     .await
+}
+
+pub(super) async fn review_model(prompt: &str) -> Result<String> {
+    model::respond("session-remy", prompt).await
 }
 
 pub(super) async fn turn(agent: Client, mut worker: Command, caller: &str, expected: String) -> Result<String> {

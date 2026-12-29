@@ -1,0 +1,130 @@
+//! Forward one ACP review through the measured guest and its local TLS provider.
+
+use std::time::Duration;
+
+use anyhow::{Result, anyhow, ensure};
+use async_nats::Client;
+use buffa::Message as _;
+use futures_util::StreamExt;
+use grpc_nats_micro::{ContentType, status_codec::decode_reply};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{mpsc, oneshot},
+};
+use tokio_rustls::rustls::pki_types::ServerName;
+use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
+use uuid::Uuid;
+
+use super::{
+    super::{Routes, provider_wire::ProviderWire},
+    peer,
+};
+use crate::provider_connection::{
+    session_rpc,
+    transport::{
+        ProviderTransport,
+        tests::{custody_tests::SessionCustody, read_request},
+    },
+    validation::issuer::tests::local_tls_fixture,
+};
+
+/// The owner takes the route and identity from Ready admission before receiving the prompt.
+pub(super) struct PinnedSessionTurn {
+    pub(super) expected: super::super::plan::ExpectedTurn,
+    pub(super) key: trogon_session_store::SessionKey,
+    pub(super) tenant: String,
+    pub(super) person: String,
+    pub(super) project: String,
+    pub(super) connection: String,
+    pub(super) revision: u64,
+}
+
+/// Publish one framed prompt on the installed Session RPC and decode the sealed reply.
+async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &str) -> Result<RunSessionTurnResponse> {
+    let query = RunSessionTurnRequest {
+        parent_node_id: pinned.project.clone(),
+        connection_id: pinned.connection.clone(),
+        expected_revision: pinned.revision,
+        turn_id: turn.to_string(),
+        prompt: prompt.into(),
+    };
+    let subject = format!(
+        "{}.model_access.v1.{}.ProviderSessionService.RunSessionTurn",
+        pinned.tenant, pinned.person
+    );
+    let inbox = format!(
+        "_INBOX.{}.{}.guest-handoff.{}",
+        pinned.tenant,
+        pinned.person,
+        Uuid::new_v4().simple()
+    );
+    let mut replies = client.subscribe(inbox.clone()).await?;
+    client
+        .publish_with_reply(subject, inbox, query.encode_to_vec().into())
+        .await?;
+    let reply = tokio::time::timeout(Duration::from_secs(90), replies.next())
+        .await
+        .map_err(|_| anyhow!("Session RPC turn timed out"))?
+        .ok_or_else(|| anyhow!("missing Session RPC reply"))?;
+    let response: RunSessionTurnResponse = decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf)
+        .map_err(|_| anyhow!("Session RPC reply failed"))?;
+    ensure!(
+        session_rpc::matches(&query, &response),
+        "sealed Session response did not correlate with the pinned turn"
+    );
+    ensure!(!response.text.trim().is_empty(), "empty sealed Session text");
+    Ok(response)
+}
+
+/// Accept one framed prompt from this responder only. Keep the authenticated
+/// Session connection out of the ACP handler and bind it to a single turn.
+pub(super) async fn serve(
+    mut incoming: mpsc::Receiver<(String, oneshot::Sender<String>)>,
+    client: Client,
+    routes: &Routes,
+    row: ProviderWire,
+    pinned: PinnedSessionTurn,
+    custody: &SessionCustody,
+) -> Result<String> {
+    let (prompt, reply) = tokio::time::timeout(Duration::from_secs(90), incoming.recv())
+        .await?
+        .ok_or_else(|| anyhow!("no ACP prompt"))?;
+    let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
+    *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
+        row.uri(),
+        listener.local_addr()?,
+        ServerName::try_from(row.host())?,
+        connector,
+        Duration::from_secs(60),
+    ));
+    let turn = Uuid::new_v4();
+    let upstream = async {
+        let (socket, _) = listener.accept().await?;
+        let mut tls = acceptor.accept(socket).await?;
+        let (headers, body) = read_request(&mut tls, row.body(&prompt).len()).await;
+        row.assert_request(&headers, &body, &prompt, custody);
+        let text = peer::review_model(&prompt).await?;
+        ensure!(!text.trim().is_empty(), "empty model output");
+        // The Session journal scopes the caller's RPC UUID to the owner
+        // and Session. Pin that identity separately from the wire reply.
+        let scope = format!(
+            "trogonai.session.primary-turn.v1\0{}\0{}\0{}",
+            pinned.tenant, pinned.person, pinned.key
+        );
+        let journal_id = trogon_decider_runtime::CommandId::derive(&turn, scope.as_bytes()).as_uuid();
+        ensure!(
+            pinned.expected.set((journal_id, text.clone())).is_ok(),
+            "duplicate provider turn"
+        );
+        tls.write_all(&row.reply_with_text(&text, "", 1)).await?;
+        tls.shutdown().await?;
+        Ok::<_, anyhow::Error>(text)
+    };
+    let (response, text) = tokio::try_join!(run(&client, &pinned, turn, &prompt), upstream)?;
+    ensure!(
+        response.text == text && response.model == row.model_name(),
+        "unexpected sealed provider response"
+    );
+    reply.send(response.text).map_err(|_| anyhow!("ACP handler closed"))?;
+    Ok(text)
+}

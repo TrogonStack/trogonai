@@ -81,15 +81,19 @@ pub(super) fn managed(
     wire::CreateSession,
     plan::SessionExecutionPlan,
 ) {
-    let (admission, command, plan, _) = managed_named(project, route, "session", "agent");
+    let (admission, command, plan, _) = managed_named(project, route, "session", "agent", ExpectedTurn::default());
     (admission, command, plan)
 }
+
+/// Only the matching Session may complete a dynamic model turn.
+pub(super) type ExpectedTurn = Arc<std::sync::OnceLock<(uuid::Uuid, String)>>;
 
 pub(super) fn managed_named(
     project: &str,
     mut route: plan::ResolvedModelRoute,
     session_id: &str,
     agent_id: &str,
+    expected_turn: ExpectedTurn,
 ) -> (
     ManagedPlanAdmission<Owners>,
     wire::CreateSession,
@@ -174,6 +178,7 @@ pub(super) fn managed_named(
         candidate_ref: Default::default(),
     };
     let owners = Owners {
+        expected_turn,
         project: project.into(),
         key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
         revision,
@@ -194,6 +199,7 @@ pub(super) fn managed_named(
 // Keep the approved provider route and the original native settings outside the submitted plan.
 #[derive(Clone)]
 pub(super) struct Owners {
+    expected_turn: ExpectedTurn,
     project: String,
     key: SessionKey,
     revision: agent::AgentRevisionRef,
@@ -247,7 +253,13 @@ impl ManagedOutcomeWriter for Owners {
                 let (expected, tokens) = match material.start.turn_id.as_str() {
                     "complete" => (format!("hi{}", "x".repeat(64 * 1024 - 2)), 4096),
                     "host" | "recover" | "restart" => ("hi".to_owned(), 1),
-                    id if uuid::Uuid::parse_str(id).is_ok() => ("hi".to_owned(), 1),
+                    id if uuid::Uuid::parse_str(id).is_ok() => match self.expected_turn.get() {
+                        Some((turn, text)) => {
+                            assert_eq!(id, turn.to_string());
+                            (text.clone(), 1)
+                        }
+                        None => ("hi".to_owned(), 1),
+                    },
                     _ => panic!("unexpected completion"),
                 };
                 assert_eq!(result.message.usage.output_tokens, Some(tokens));

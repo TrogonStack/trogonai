@@ -1,6 +1,7 @@
 //! Two independently attested Sessions share a Team and a broker account.
 
 mod broker;
+mod guest_handoff;
 mod host;
 mod joined;
 mod peer;
@@ -321,7 +322,7 @@ async fn handoff(broker: &Broker, host: &Host, author: &str, reviewer: &str) -> 
     let (id, task) = paused_assignment(broker, host).await?;
     host.control(&id, "resume", 2).await?;
 
-    let reply = peer::turn(broker.service().await, broker.peer("remy"), "remy", task).await?;
+    let reply = peer::turn(broker.agent_client("remy").await, broker.peer("remy"), "remy", task).await?;
     finish_handoff(broker, host, author, reviewer, id, reply).await
 }
 
@@ -361,7 +362,7 @@ async fn finish_handoff(
     id: String,
     reply: String,
 ) -> anyhow::Result<()> {
-    peer::turn(broker.service().await, broker.peer("quinn"), "quinn", reply).await?;
+    peer::turn(broker.agent_client("quinn").await, broker.peer("quinn"), "quinn", reply).await?;
     let activity = host.activity().await?;
     assert_eq!(activity.entries.len(), 2);
     let mut replies = 0;
