@@ -11,6 +11,11 @@ import { eligibleSessionInputHandoffs, SessionInputPanel } from './session-input
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
 const expiresAtMs = 4_102_444_800_000n;
+const pollMs = 5_000;
+
+async function advancePoll() {
+  await act(() => vi.advanceTimersByTimeAsync(pollMs));
+}
 
 function entry(overrides: Partial<HandoffEntry> = {}): HandoffEntry {
   return {
@@ -561,4 +566,121 @@ it('explains when no eligible handoffs are listed', () => {
   render(page({ entries: [entry({ status: 'accepted' })] }));
   expect(screen.getByRole('status')).toHaveTextContent('No prepared or exhausted handoffs on this page');
   expect(screen.queryByLabelText('Eligible handoff')).toBeNull();
+});
+
+it('polls a loaded pending review while visible and keeps decision focus across unchanged reads', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const client = mockClient();
+  await loadHandoff(client);
+  const security = screen.getByRole('button', { name: 'Security' });
+  security.focus();
+  expect(security).toHaveFocus();
+  await advancePoll();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+  expect(screen.getByText(sessionInputQuestion)).toBeVisible();
+  expect(screen.queryByText('Loading review choice…')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Security' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Security' })).toHaveFocus();
+
+  const callsWhileVisible = vi.mocked(client.getSessionInput).mock.calls.length;
+  visibility.mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  await advancePoll();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(callsWhileVisible);
+});
+
+it('reflects a second operator answer without clearing an unchanged pending view first', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'answered', choice: 'security' })),
+  });
+  await loadHandoff(client);
+  expect(screen.getByRole('button', { name: 'Security' })).toBeEnabled();
+  await advancePoll();
+  expect(await screen.findByText('Answered with Security.')).toBeVisible();
+  expect(screen.queryByText('Loading review choice…')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Correctness' })).toBeNull();
+  const callsAfterAnswer = vi.mocked(client.getSessionInput).mock.calls.length;
+  await advancePoll();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(callsAfterAnswer);
+});
+
+it('removes withdrawn decisions and stops revalidation', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'withdrawn' })),
+  });
+  await loadHandoff(client);
+  await advancePoll();
+  expect(await screen.findByText(/withdrawn and cannot be answered/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  const callsAfterWithdrawn = vi.mocked(client.getSessionInput).mock.calls.length;
+  await advancePoll();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(callsAfterWithdrawn);
+});
+
+it('removes decisions when a later poll loses access and stops revalidation', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const signedOut = vi.fn();
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  render(page({ client, onUnauthenticated: signedOut }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  await advancePoll();
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(signedOut).not.toHaveBeenCalled();
+  const callsAfterDenied = vi.mocked(client.getSessionInput).mock.calls.length;
+  await advancePoll();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(callsAfterDenied);
+});
+
+it('does not revalidate while an answer is in flight', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let finish!: (value: SessionInputView) => void;
+  const pendingAnswer = new Promise<SessionInputView>((resolve) => {
+    finish = resolve;
+  });
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockReturnValueOnce(pendingAnswer)
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'answered', choice: 'correctness' })),
+    answerSessionInput: vi.fn(() => pendingAnswer),
+  });
+  await loadHandoff(client);
+  await advancePoll();
+  const poll = vi.mocked(client.getSessionInput).mock.calls[1][0];
+  expect(poll.signal?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Correctness' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
+  await advancePoll();
+  expect(poll.signal?.aborted).toBe(true);
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+  expect(client.answerSessionInput).toHaveBeenCalledWith(
+    expect.objectContaining({ requestId: 'req-1', expectedRevision: 3n, decision: 'correctness' }),
+  );
+  finish(input({ revision: 4n, state: 'answered', choice: 'correctness' }));
+  expect(await screen.findByText('Answered with Correctness.')).toBeVisible();
 });
