@@ -94,6 +94,9 @@ pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {
 /// balance is quota, not pacing, so it never slows the requests after it.
 #[must_use]
 pub(crate) fn refusal_kind(status: HttpStatus, body: &str) -> StreamFailureKind {
+    if status.denies_access() {
+        return failure_kind(status);
+    }
     if refuses_for_quota(status.code(), body) {
         return StreamFailureKind::QuotaExhausted;
     }
@@ -174,18 +177,16 @@ fn names_code(detail: &str, code: &str) -> bool {
             .and_then(Value::as_object)
             .is_some_and(|root| body_names(root, code));
     }
-    let Some(mut named) = rest.strip_prefix(" · ") else {
-        return false;
-    };
-    if let Some(provider) = named.strip_prefix("Provider: ") {
-        let Some((_, after)) = provider.split_once(" · ") else {
-            return false;
-        };
-        named = after;
-    }
-    named
-        .strip_prefix(code)
-        .is_some_and(|after| after.is_empty() || after.starts_with(": "))
+    rest.strip_prefix(" [")
+        .and_then(|rest| rest.split_once(']'))
+        .is_some_and(|(name, _)| name == code)
+}
+
+/// Only a structured provider field may appear beside the status, before any free text.
+pub(crate) fn recovery_code(root: &Map<String, Value>) -> Option<&'static str> {
+    [MISSING_MODEL, REQUEST_TOO_LARGE]
+        .into_iter()
+        .find(|code| body_names(root, code))
 }
 
 fn body_names(root: &Map<String, Value>, code: &str) -> bool {
