@@ -98,3 +98,13 @@ fn require_role_policy_is_opt_in_and_requires_managed_work() -> Result<(), clap:
     assert!(enabled.require_role_policy);
     Ok(())
 }
+
+#[test]
+fn manage_team_membership_is_opt_in_without_managed_peers() -> Result<(), clap::Error> {
+    let default = parse([])?;
+    assert!(!default.manage_team_membership);
+    let enabled = parse(["--manage-team-membership"])?;
+    assert!(enabled.manage_team_membership);
+    assert!(!enabled.managed_peers);
+    Ok(())
+}

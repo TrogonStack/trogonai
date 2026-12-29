@@ -56,6 +56,9 @@ struct Options {
     /// Allow Project administrators to inspect, reduce and revoke existing role grants.
     #[arg(long, requires = "managed_work")]
     manage_role_grants: bool,
+    /// Expose CreateTeam, AddMember and RemoveMember on the signed Console endpoint.
+    #[arg(long)]
+    manage_team_membership: bool,
     /// Apply preauthorized, revision-bound policies to private role offers.
     #[arg(long, requires = "managed_work")]
     automatic_private_offers: bool,
@@ -219,7 +222,14 @@ async fn main() -> Result<()> {
         None
     };
     let service = open(js, tenant.clone(), project, registry, options.max_bytes).await?;
-    let router = console::router(service.clone(), proxy, options.origin, tenant.clone(), peers.clone());
+    let router = console::router(
+        service.clone(),
+        proxy,
+        options.origin,
+        tenant.clone(),
+        peers.clone(),
+        options.manage_team_membership,
+    );
     let mut registrations = Vec::new();
     if let Some(host) = &peers {
         registrations.push(("Peer", host.register(&client).await?));

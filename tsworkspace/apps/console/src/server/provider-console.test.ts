@@ -31,6 +31,7 @@ import {
   teamJobService,
   teamDelegationPaths,
   teamDelegationService,
+  teamMembershipPaths,
   teamRolePaths,
   teamRoleService,
   teamWorkPaths,
@@ -1383,6 +1384,19 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   const service = teams.TeamService;
   expect(getTeamPath).toBe('/' + service.typeName + '/' + service.method.getTeam.name);
   expect(service.method.getTeam.methodKind).toBe('unary');
+  expect(teamMembershipPaths).toEqual(
+    new Set(
+      ['createTeam', 'addMember', 'removeMember'].map(
+        (name) =>
+          '/' + service.typeName + '/' + service.method[name as 'createTeam' | 'addMember' | 'removeMember'].name,
+      ),
+    ),
+  );
+  expect(
+    ['createTeam', 'addMember', 'removeMember'].every(
+      (name) => service.method[name as 'createTeam' | 'addMember' | 'removeMember'].methodKind === 'unary',
+    ),
+  ).toBe(true);
   const collaboration = teamCollaboration.TeamCollaborationService;
   expect(collaboration.typeName).toBe(teamCollaborationService);
   expect(new Set(collaboration.methods.map((method) => '/' + collaboration.typeName + '/' + method.name))).toEqual(
@@ -1457,6 +1471,7 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
     expect((await call('GET', '/assets/team-roster.js')).status).toBe(404);
     expect((await call('POST', getTeamPath, workflowHeaders)).status).toBe(404);
     for (const path of [
+      ...teamMembershipPaths,
       ...teamCollaborationPaths,
       ...teamChannelPaths,
       ...teamWorkPaths,
@@ -1497,6 +1512,10 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
   expect((await call('GET', '/assets/team-roster.js')).status).toBe(401);
   expect((await call('GET', '/assets/team-roster.js', { authorization })).status).toBe(200);
   expect((await call('GET', '/assets/demo-test.js', { authorization })).status).toBe(404);
+  expect(JSON.parse((await call('GET', '/api/capabilities', { authorization })).text)).toEqual({
+    kind: 'DashboardFeatures',
+    spec: { enabled: ['teams'] },
+  });
   const headers = {
     ...workflowHeaders,
     authorization,
@@ -1516,7 +1535,8 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     workflowRpc,
     getTeamPath + '?x',
     getTeamPath + '/',
-    ...['CreateTeam', 'AddMember', 'RemoveMember'].map((name) => getTeamPath.replace('GetTeam', name)),
+    ...teamMembershipPaths,
+    ...[...teamMembershipPaths].map((path) => path + '/'),
     ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
     ...['CreateChannel', 'ReadChannel', 'ListChannels'].map((name) => '/' + teamChannelService + '/' + name + '/'),
     ...['AssignRoleGrant', 'GetRoleGrant/', 'RevokeRoleGrant/'].map((name) => '/' + teamRoleService + '/' + name),
@@ -1539,6 +1559,64 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
   }
   expect(seen).not.toHaveBeenCalled();
   for (const path of teamRpcPaths) {
+    seen.mockClear();
+    const result = await call('POST', path, headers, 'body');
+    expect(result).toMatchObject({ status: 200, text: 'reply' });
+    expect(result.headers['cache-control']).toBe('no-store');
+    expect(result.headers['set-cookie']).toBeUndefined();
+    expect(seen).toHaveBeenCalledExactlyOnceWith(path, expect.objectContaining({ origin, authorization }));
+    for (const key of ['cookie', 'x-tenant', 'x-forwarded-user', 'trogonai-session'])
+      expect(seen.mock.calls[0][1][key]).toBeUndefined();
+  }
+});
+
+it('routes CreateTeam, AddMember and RemoveMember only with the team-membership opt-in', async () => {
+  const seen = vi.fn();
+  const upstream = await listen((req, res) => {
+    seen(req.url, req.headers);
+    res.writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignored=1' }).end('reply');
+  });
+  const relayPort = await listen((req, res) => {
+    if (req.url !== '/auth/session' || req.headers.authorization !== authorization) return res.writeHead(401).end();
+    if (req.headers['trogonai-session'] === 'stale')
+      return res.writeHead(409, { 'trogonai-session': 'mismatch' }).end();
+    res.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+  });
+  const call = client(
+    await listen(
+      providerConsole({
+        features: new Set(['teams', 'team-membership']),
+        dist,
+        origin,
+        relayPort,
+        authMode: 'trusted-proxy',
+        teamUpstream: 'http://127.0.0.1:' + upstream,
+      }),
+    ),
+    origin,
+  );
+  expect(JSON.parse((await call('GET', '/api/capabilities', { authorization })).text)).toEqual({
+    kind: 'DashboardFeatures',
+    spec: { enabled: ['teams', 'team-membership'] },
+  });
+  const headers = {
+    ...workflowHeaders,
+    authorization,
+    cookie: 'ignored=1',
+    'x-tenant': 'fake',
+    'x-forwarded-user': 'other',
+  };
+  for (const target of [...teamMembershipPaths].flatMap((path) => [path + '?x', path + '/', path + 'Other']))
+    expect((await call('POST', target, headers)).status).toBe(404);
+  for (const path of teamMembershipPaths) {
+    expect((await call('GET', path, headers)).status).toBe(404);
+    expect((await call('POST', path, workflowHeaders)).status).toBe(401);
+    expect((await call('POST', path, { ...headers, origin: 'https://other.example' })).status).toBe(403);
+    expect((await call('POST', path, { ...headers, 'trogonai-session': 'stale' })).status).toBe(409);
+  }
+  expect(seen).not.toHaveBeenCalled();
+  expect((await call('POST', getTeamPath, headers, 'body')).status).toBe(200);
+  for (const path of teamMembershipPaths) {
     seen.mockClear();
     const result = await call('POST', path, headers, 'body');
     expect(result).toMatchObject({ status: 200, text: 'reply' });

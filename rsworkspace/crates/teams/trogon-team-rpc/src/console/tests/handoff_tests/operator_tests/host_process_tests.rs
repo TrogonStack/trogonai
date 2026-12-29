@@ -1,3 +1,5 @@
+mod membership;
+
 use super::super::{agent, issuer::Issuer};
 use super::*;
 use anyhow::{anyhow, ensure};

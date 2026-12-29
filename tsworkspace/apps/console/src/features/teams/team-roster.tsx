@@ -1,66 +1,24 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
-import { BotIcon, RefreshCwIcon, SearchIcon, UsersRoundIcon } from 'lucide-react';
+import { RefreshCwIcon, SearchIcon } from 'lucide-react';
 import { useContext, useMemo, useState, type ReactNode } from 'react';
 
 import { ConsoleSessionTag, ConsoleSignOut } from '@/components/console-session';
 import { useDashboardCapabilities } from '@/components/dashboard-capabilities';
 import { PageHeader } from '@/components/page-header';
 import { ThemeProvider } from '@/components/theme-provider';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useExternalSession, usePublicAuthConfig } from '@/lib/auth-config';
 
 import { TeamChannelPanel } from './channel-panel';
 import { HandoffActivityPanel } from './handoff-activity';
-import { rosterClient, type Roster } from './roster-client';
+import { Members } from './members';
+import { MembershipPanel } from './membership-panel';
+import { rosterClient } from './roster-client';
 
 export const rosterRefresh = { intervalMs: 5_000 };
-
-function Members({ roster }: { roster: Roster }) {
-  return (
-    <Card>
-      <CardHeader className="flex-wrap">
-        <CardTitle className="flex items-center gap-2">
-          <UsersRoundIcon aria-hidden className="text-primary-ink size-4" /> Agent IDs
-          <Badge variant="secondary">{roster.members.length}</Badge>
-        </CardTitle>
-        <span className="font-mono text-xs">Revision {roster.revision.toString()}</span>
-      </CardHeader>
-      <dl className="bg-muted/40 grid gap-4 border-b p-4 sm:grid-cols-3">
-        {[
-          ['Tenant', roster.tenant],
-          ['Project', roster.project],
-          ['Team', roster.teamId],
-        ].map(([key, value]) => (
-          <div key={key} className="flex flex-col gap-1">
-            <dt className="micro text-muted-foreground">{key}</dt>
-            <dd className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">
-              <bdi>{value}</bdi>
-            </dd>
-          </div>
-        ))}
-      </dl>
-      {roster.members.length ? (
-        <ul className="divide-y" aria-label="Team members">
-          {roster.members.map((id) => (
-            <li key={id} className="flex items-center gap-3 px-4 py-3">
-              <span className="bg-primary/15 text-primary-ink grid size-8 shrink-0 place-items-center rounded-lg">
-                <BotIcon aria-hidden className="size-4" />
-              </span>
-              <bdi className="font-mono text-sm wrap-anywhere whitespace-pre-wrap">{id}</bdi>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-muted-foreground p-6 text-center text-sm">This team has no members.</p>
-      )}
-    </Card>
-  );
-}
 
 function SignInNotice() {
   return (
@@ -94,6 +52,7 @@ function canRefresh(error: unknown) {
 }
 
 function Lookup({ tag }: { tag: string }) {
+  const membership = useDashboardCapabilities().has('team-membership');
   const getTeam = useMemo(() => rosterClient(tag), [tag]);
   const [project, setProject] = useState('');
   const [team, setTeam] = useState('');
@@ -101,7 +60,14 @@ function Lookup({ tag }: { tag: string }) {
   const [signedOut, setSignedOut] = useState(false);
   const query = useQuery({
     queryKey: ['roster', project, team],
-    queryFn: ({ signal }) => getTeam(project, team, signal),
+    queryFn: async ({ signal }) => {
+      try {
+        return await getTeam(project, team, signal);
+      } catch (error) {
+        if (ConnectError.from(error).code === Code.NotFound) return null;
+        throw error;
+      }
+    },
     enabled: submitted && !signedOut,
     retry: false,
     gcTime: 0,
@@ -170,25 +136,44 @@ function Lookup({ tag }: { tag: string }) {
               {failure(error)}
             </p>
           ) : (
-            query.data && (
-              <>
+            <>
+              {membership ? (
+                <MembershipPanel
+                  tag={tag}
+                  project={project}
+                  teamId={team}
+                  roster={query.data ?? undefined}
+                  onChanged={async () => {
+                    await query.refetch();
+                  }}
+                  onUnauthenticated={() => setSignedOut(true)}
+                />
+              ) : query.data ? (
                 <Members roster={query.data} />
-                <HandoffActivityPanel
-                  key={query.data.revision.toString()}
-                  memberIds={query.data.members}
-                  project={query.data.project}
-                  teamId={query.data.teamId}
-                  tag={tag}
-                  onUnauthenticated={() => setSignedOut(true)}
-                />
-                <TeamChannelPanel
-                  project={query.data.project}
-                  teamId={query.data.teamId}
-                  tag={tag}
-                  onUnauthenticated={() => setSignedOut(true)}
-                />
-              </>
-            )
+              ) : (
+                <p role="alert" className="text-danger-ink">
+                  {failure(Code.NotFound)}
+                </p>
+              )}
+              {query.data && (
+                <>
+                  <HandoffActivityPanel
+                    key={query.data.revision.toString()}
+                    memberIds={query.data.members}
+                    project={query.data.project}
+                    teamId={query.data.teamId}
+                    tag={tag}
+                    onUnauthenticated={() => setSignedOut(true)}
+                  />
+                  <TeamChannelPanel
+                    project={query.data.project}
+                    teamId={query.data.teamId}
+                    tag={tag}
+                    onUnauthenticated={() => setSignedOut(true)}
+                  />
+                </>
+              )}
+            </>
           ))}
       </div>
     </>

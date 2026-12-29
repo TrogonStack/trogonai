@@ -4,6 +4,9 @@ import { headerValues, type ConsoleRequest, type ConsoleResponse } from './conso
 import { RelayStartupError } from './provider-relay.ts';
 
 export const getTeamPath = '/trogonai.teams.v1alpha1.TeamService/GetTeam';
+export const teamMembershipPaths: ReadonlySet<string> = new Set(
+  ['CreateTeam', 'AddMember', 'RemoveMember'].map((method) => getTeamPath.replace('GetTeam', method)),
+);
 export const teamCollaborationService = 'trogonai.teams.v1alpha1.TeamCollaborationService';
 export const teamCollaborationPaths: ReadonlySet<string> = new Set(
   ['GetActivity', 'ControlHandoff', 'GetHandoffHistory', 'GetDirectRoutes', 'SetDirectRoutes', 'GetReviewCycle'].map(
@@ -60,7 +63,8 @@ export function upstreamPort(module: 'TEAMS' | 'WORKFLOWS', value?: string) {
   return Number(match[1]);
 }
 
-export function rpcPort(target: string, workflows?: number, teams?: number) {
+export function rpcPort(target: string, workflows?: number, teams?: number, membership?: number) {
+  if (teamMembershipPaths.has(target)) return membership;
   if (
     target === getTeamPath ||
     teamCollaborationPaths.has(target) ||

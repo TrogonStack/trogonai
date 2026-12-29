@@ -1,4 +1,8 @@
 pub(super) const GET_TEAM: &str = "/trogonai.teams.v1alpha1.TeamService/GetTeam";
+pub(super) const CREATE_TEAM: &str = "/trogonai.teams.v1alpha1.TeamService/CreateTeam";
+pub(super) const ADD_MEMBER: &str = "/trogonai.teams.v1alpha1.TeamService/AddMember";
+pub(super) const REMOVE_MEMBER: &str = "/trogonai.teams.v1alpha1.TeamService/RemoveMember";
+pub(super) const MEMBERSHIP_METHODS: [&str; 3] = [CREATE_TEAM, ADD_MEMBER, REMOVE_MEMBER];
 pub(super) const ACTIVITY: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity";
 pub(super) const REVIEW_CYCLE: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetReviewCycle";
 pub(super) const HISTORY: &str = "/trogonai.teams.v1alpha1.TeamCollaborationService/GetHandoffHistory";

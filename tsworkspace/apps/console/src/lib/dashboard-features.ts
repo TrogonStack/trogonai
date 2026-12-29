@@ -4,6 +4,7 @@ const modules = [
   'board',
   'workflows',
   'teams',
+  'team-membership',
   'provider-settings',
   'gateway',
   'worker-access',
@@ -14,6 +15,13 @@ const modules = [
 
 export type DashboardFeature = (typeof modules)[number];
 export const capabilitiesPath = '/api/capabilities';
+
+const hostedWithoutSettings: ReadonlySet<DashboardFeature> = new Set([
+  'board',
+  'workflows',
+  'teams',
+  'team-membership',
+]);
 
 function isFeature(value: unknown): value is DashboardFeature {
   return modules.some((name) => value === name);
@@ -37,10 +45,8 @@ export function parseDashboardFeatures(value: unknown): ReadonlySet<DashboardFea
     throw new Error('Invalid DashboardFeatures configuration');
   const enabled = new Set(value.spec.enabled);
   if (enabled.size !== value.spec.enabled.length) throw new Error('Repeated dashboard feature');
-  if (
-    !enabled.has('provider-settings') &&
-    value.spec.enabled.some((feature) => feature !== 'board' && feature !== 'workflows' && feature !== 'teams')
-  )
+  if (enabled.has('team-membership') && !enabled.has('teams')) throw new Error('team-membership requires teams');
+  if (!enabled.has('provider-settings') && value.spec.enabled.some((feature) => !hostedWithoutSettings.has(feature)))
     throw new Error('Console modules require provider-settings');
   return enabled;
 }

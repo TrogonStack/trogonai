@@ -57,7 +57,10 @@ it('rejects missing, unreadable and malformed configuration without disclosing i
     document(['board']).replace('DashboardFeatures', 'Other'),
     document(['board', 'unknown']),
     document(['board', 'board']),
-    ...['gateway', 'worker-access', 'request-history', 'setup', 'sample-dashboard'].map((name) => document([name])),
+    ...['gateway', 'worker-access', 'request-history', 'setup', 'sample-dashboard', 'team-membership'].map((name) =>
+      document([name]),
+    ),
+    document(['team-membership', 'provider-settings']),
     JSON.stringify(config(['board'])),
     new Uint8Array([0xff]),
   ]) {
@@ -78,6 +81,8 @@ it('keeps the public capabilities contract strict even though configuration is T
     config([{ board: null }]),
     config(['board', 'board']),
     config(['unknown']),
+    config(['team-membership']),
+    config(['team-membership', 'provider-settings']),
     { ...config(['board']), kind: 'Other' },
     { ...config(['board']), extra: true },
     { kind: 'DashboardFeatures', spec: { enabled: ['board'], extra: true } },
@@ -88,6 +93,7 @@ it('keeps the public capabilities contract strict even though configuration is T
     'provider-settings',
     'gateway',
   ]);
+  expect([...parseDashboardFeatures(config(['teams', 'team-membership']))]).toEqual(['teams', 'team-membership']);
 });
 
 it.each([false, true])('keeps all Console surfaces off with no Console opt-in (board=%s)', async (board) => {

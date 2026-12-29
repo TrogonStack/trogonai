@@ -285,6 +285,11 @@ expose the Team listener. Pin a separate Team host image with
 `tenant`, `project`, `issuer` and `audience`, plus Agent registry stream
 settings and a NATS identity that is distinct from the Console relay.
 
+Leave `teamHost.manageMembership` false for read-only rosters. Setting it
+to true enables the `team-membership` dashboard feature and starts the Team
+host with `--manage-team-membership`. Project administrators can then create
+Teams and add or remove registered Agents through the signed Console.
+
 Managed peers always pass `--require-session-assignments` and need a vault key
 Secret for `TROGONAI_PEER_VAULT_KEY_HEX`. Managed work is optional and requires
 the Agent configuration stream, prefix and minimum replica settings. Keep one

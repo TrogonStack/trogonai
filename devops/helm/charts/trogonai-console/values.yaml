@@ -77,6 +77,8 @@ natsTLS:
 # never embeds secret values.
 teamHost:
   enabled: false
+  # Enable signed Project administrator membership edits in both processes.
+  manageMembership: false
   image:
     repository: ghcr.io/trogonstack/images/trogonai/trogon-team-rpc
     tag: ""

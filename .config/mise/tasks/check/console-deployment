@@ -179,6 +179,12 @@ teamHost:
 VALUES
 check_console "${work}/team-host-rendered.yaml" console,relay,team-host -f "${values}" -f "${work}/team-host.yaml"
 assert_dashboard "${work}/team-host-rendered.yaml" provider-settings,board,teams
+check_console "${work}/members.yaml" console,relay,team-host -f "${values}" -f "${work}/team-host.yaml" --set teamHost.manageMembership=true
+assert_dashboard "${work}/members.yaml" provider-settings,board,teams,team-membership
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec.containers[2] |
+  ([.args[] | select(. == "--manage-team-membership")] | length) == 1
+' "${work}/members.yaml"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
   (.containers[0].env[] | select(.name == "TROGONAI_TEAMS_UPSTREAM_URL") | .value == "http://127.0.0.1:8187") and
