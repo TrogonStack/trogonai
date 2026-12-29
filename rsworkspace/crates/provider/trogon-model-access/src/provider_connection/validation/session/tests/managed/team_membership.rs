@@ -4,16 +4,19 @@ use std::num::NonZeroU32;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
+use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
-    AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId,
-    ManagedReadyPlanIdentity, provision_agent_revision_history_stream, wire::agent,
+    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentRegistryEvent,
+    AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId, ManagedReadyPlanIdentity,
+    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream, wire::agent,
     wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
 };
 use trogon_team_nats::{
-    LiveTeamHierarchy, ManagedTeamAccess, ProjectAgentDirectory, ProjectTeamPolicy, TeamJetStreamStore, TeamStoreConfig,
+    LiveTeamHierarchy, ManagedRoleAccess, ManagedTeamAccess, ProjectAgentDirectory, ProjectTeamPolicy,
+    TeamJetStreamStore, TeamRolePublisher, TeamStoreConfig,
 };
 use trogon_team_service::{TeamCaller, TeamService};
 use trogonai_proto::teams::{AddMemberRequest, AgentId, CreateTeamRequest, ProjectId, TeamId, TenantId};
@@ -21,6 +24,7 @@ use trogonai_proto::teams::{AddMemberRequest, AgentId, CreateTeamRequest, Projec
 type Membership = TeamService<TeamJetStreamStore, ProjectTeamPolicy<LiveTeamHierarchy>, ProjectAgentDirectory>;
 
 const RESOURCE_HIERARCHY: &str = "RESOURCE_HIERARCHY";
+const TEAM_ROLE_ASSIGNMENTS: &str = "TEAM_ROLE_ASSIGNMENTS";
 const TENANT: &str = "demo";
 const TEAM: &str = "checkout";
 const ADMIN: &str = "admin";
@@ -217,13 +221,51 @@ pub(super) async fn paired_team_access(
     js: &jetstream::Context,
     first: &ManagedReadyPlanIdentity,
     second: &ManagedReadyPlanIdentity,
-) -> ManagedTeamAccess {
+) -> (ManagedTeamAccess, AgentRevisionHistoryConfig) {
     assert_ne!(first.agent_revision().agent_id, second.agent_revision().agent_id);
     let (registry, project) = seed_team_roster(js, &[first, second]).await;
-    ManagedTeamAccess::open(js.clone(), tenant(), project, registry, capacity())
+    let access = ManagedTeamAccess::open(js.clone(), tenant(), project, registry.clone(), capacity())
         .await
         .unwrap()
-        .with_required_session_assignments()
+        .with_required_session_assignments();
+    (access, registry)
+}
+
+/// Publish the exact configuration bytes used to attest each Ready Session.
+pub(super) async fn paired_role_access(
+    js: &jetstream::Context,
+    registry: AgentRevisionHistoryConfig,
+    plans: [(&ManagedReadyPlanIdentity, &[u8]); 2],
+) -> (TeamRolePublisher, ManagedRoleAccess) {
+    let project = project_from(plans[0].0);
+    let artifacts =
+        AgentConfigurationArtifactStoreConfig::new("TEAM_AGENT_CONFIG", "fixture.team.configurations", 1).unwrap();
+    provision_agent_configuration_artifact_stream(js, &artifacts)
+        .await
+        .unwrap();
+    let writer = AgentConfigurationArtifactWriter::open(js.clone(), artifacts.clone())
+        .await
+        .unwrap();
+    for (plan, bytes) in plans {
+        assert_eq!(Sha256::digest(bytes).as_slice(), plan.configuration_digest().as_slice());
+        let artifact = agent::StoredAgentConfiguration {
+            configuration_digest: agent::Digest {
+                algorithm: "sha256".into(),
+                value: plan.configuration_digest().to_vec(),
+            }
+            .into(),
+            configuration_bytes: bytes.to_vec(),
+        };
+        writer.store_once(&artifact).await.unwrap();
+    }
+    bucket(js, TEAM_ROLE_ASSIGNMENTS).await;
+    let publisher = TeamRolePublisher::open(js, registry.clone(), artifacts.clone())
+        .await
+        .unwrap();
+    let roles = ManagedRoleAccess::open(js.clone(), tenant(), project, registry, artifacts, capacity())
+        .await
+        .unwrap();
+    (publisher, roles)
 }
 
 /// The same Agent and revision in a registry with different configuration.

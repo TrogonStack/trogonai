@@ -33,9 +33,25 @@ async fn signed_admin_reduces_then_revokes_a_live_grant_without_elevating_a_work
     assert_eq!(operator.activity(&setup, &host).await?.can_manage_roles, Some(true));
     let remy = broker.rpc("remy").await?;
     remy.enroll(&enrollment("remy", "one")).await?;
-    setup.grant("remy").await?;
+    setup.set_grant("remy", &["obsolete", "verify"], 3, 300_000).await?;
     send(&app, &operator, WORK, "OfferWork", &offer(), StatusCode::OK).await?;
     let live = broker.work("remy").await?;
+    assert!(live.list_eligible_work(&list()).await.is_err_and(denied));
+    let obsolete = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(obsolete.grant.capabilities, ["obsolete", "verify"]);
+    assert!(obsolete.reserved_claim_budget.is_none());
+    let repair = ReduceRoleGrantRequest {
+        project_id: get.project_id.clone(),
+        team_id: get.team_id.clone(),
+        agent_id: get.agent_id.clone(),
+        agent_revision: get.agent_revision,
+        expected_revision: obsolete.grant.revision,
+        roles: obsolete.grant.roles.clone(),
+        capabilities: vec!["verify".into()],
+        claim_capacity: obsolete.grant.claim_capacity,
+        expires_at_ms: obsolete.grant.expires_at_ms,
+    };
+    send(&app, &operator, ROLE, "ReduceRoleGrant", &repair, StatusCode::OK).await?;
     assert_eq!(live.list_eligible_work(&list()).await?, expected_offers(1));
 
     let mut foreign = get.clone();
@@ -87,6 +103,13 @@ async fn signed_admin_reduces_then_revokes_a_live_grant_without_elevating_a_work
     assert!(cut.revision > grant.revision);
     assert_eq!(cut.claim_capacity, Some(2));
     assert!(live.list_eligible_work(&list()).await?.offers.is_empty());
+    // A missing configuration blocks Work but must not strand a grant.
+    setup.js.delete_stream(setup::ARTIFACT_STREAM).await?;
+    assert!(live.list_eligible_work(&list()).await.is_err());
+    let unavailable = read_role_grant(&app, &operator, "remy").await?;
+    assert_eq!(unavailable.grant.revision, cut.revision);
+    assert!(unavailable.reserved_claim_budget.is_none());
+    assert!(unavailable.work_usage.as_option().is_none());
     let mut revoke = RevokeRoleGrantRequest {
         project_id: get.project_id.clone(),
         team_id: get.team_id.clone(),

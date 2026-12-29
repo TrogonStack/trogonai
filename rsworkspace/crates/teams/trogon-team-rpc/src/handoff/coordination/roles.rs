@@ -115,11 +115,17 @@ impl Host {
                 self.administrators
                     .authorize(caller.principal(), scope, TeamOperation::ManageWork)
                     .await?;
-                let assignment = owner.roles.resolve(team, &agent, observed_at).await?;
-                if assignment.agent_revision != pin {
-                    return Err(Error::Conflict);
-                }
-                let observation = self.observe_work(owner, caller, scope, &assignment, observed_at).await;
+                // An administrator must be able to repair a stored grant that
+                // exceeds the Agent's offer. Only observe usage for a live
+                // assignment. Recheck read authority and the revision below.
+                let observation = match owner.roles.resolve(team, &agent, observed_at).await {
+                    Ok(assignment) if assignment.agent_revision == pin => {
+                        self.observe_work(owner, caller, scope, &assignment, observed_at).await
+                    }
+                    Ok(_) => return Err(Error::Conflict),
+                    Err(Error::Denied | Error::Unavailable) => None,
+                    Err(error) => return Err(error),
+                };
                 let current = api.get(caller, team, &agent, pin).await?;
                 if current.revision != view.revision {
                     return Err(Error::Conflict);

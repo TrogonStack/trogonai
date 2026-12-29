@@ -16,7 +16,7 @@ use buffa::Message;
 use scheduler::PendingRoleScheduler;
 use trogon_decider_runtime::{Headers, PrincipalKind};
 use trogon_peer::TrustedPeerOwner;
-use trogon_session_plan::AgentRevisionHistoryConfig;
+use trogon_session_plan::{AgentConfigurationArtifactStoreConfig, AgentRevisionHistoryConfig};
 use trogon_team::TeamStreamId;
 use trogon_team_nats::{
     ManagedRoleAccess, TeamJetStreamStore, TeamStoreConfig, WorkApi, WorkJetStreamStore, WorkStoreConfig, WorkflowApi,
@@ -72,14 +72,22 @@ impl Host {
         mut self,
         js: jetstream::Context,
         registry: AgentRevisionHistoryConfig,
+        artifacts: AgentConfigurationArtifactStoreConfig,
         capacity: NonZeroU32,
         manages_roles: bool,
     ) -> anyhow::Result<Self> {
         let tenant = TenantId {
             value: self.tenant.as_str().into(),
         };
-        let roles =
-            ManagedRoleAccess::open(js.clone(), tenant.clone(), self.project.clone(), registry, capacity).await?;
+        let roles = ManagedRoleAccess::open(
+            js.clone(),
+            tenant.clone(),
+            self.project.clone(),
+            registry,
+            artifacts,
+            capacity,
+        )
+        .await?;
         let tasks =
             WorkApi::new(WorkJetStreamStore::open(js.clone(), &WorkStoreConfig::new(tenant.clone(), capacity)?).await?);
         let jobs = WorkflowApi::new(

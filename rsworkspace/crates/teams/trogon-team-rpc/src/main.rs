@@ -10,7 +10,7 @@ use clap::Parser;
 use tokio::net::TcpListener;
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 use trogon_nats::NatsToken;
-use trogon_session_plan::{AgentRevisionHistoryConfig, AgentRevisionReader};
+use trogon_session_plan::{AgentConfigurationArtifactStoreConfig, AgentRevisionHistoryConfig, AgentRevisionReader};
 use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_team_nats::{
     LiveTeamHierarchy, ProjectAgentDirectory, ProjectTeamPolicy, TeamJetStreamStore, TeamStoreConfig,
@@ -56,6 +56,15 @@ struct Options {
     /// Enable opt-in TeamInputService for protected session review choices.
     #[arg(long, requires = "managed_peers")]
     session_input: bool,
+    /// JetStream stream that stores digest-addressed Agent configuration artifacts.
+    #[arg(long, requires = "managed_work", required_if_eq("managed_work", "true"))]
+    agent_configuration_stream: Option<String>,
+    /// Subject prefix for Agent configuration artifact messages.
+    #[arg(long, requires = "managed_work", required_if_eq("managed_work", "true"))]
+    agent_configuration_prefix: Option<String>,
+    /// Minimum JetStream replicas for the Agent configuration artifact stream.
+    #[arg(long, requires = "managed_work", required_if_eq("managed_work", "true"))]
+    agent_configuration_minimum_replicas: Option<usize>,
     #[arg(long)]
     project: String,
     #[arg(long)]
@@ -144,9 +153,21 @@ async fn main() -> Result<()> {
             host
         };
         let host = if options.managed_work {
+            let artifacts = AgentConfigurationArtifactStoreConfig::new(
+                options
+                    .agent_configuration_stream
+                    .ok_or_else(|| anyhow::anyhow!("agent configuration stream is required"))?,
+                options
+                    .agent_configuration_prefix
+                    .ok_or_else(|| anyhow::anyhow!("agent configuration prefix is required"))?,
+                options
+                    .agent_configuration_minimum_replicas
+                    .ok_or_else(|| anyhow::anyhow!("agent configuration minimum replicas is required"))?,
+            )?;
             host.with_work(
                 js.clone(),
                 registry.clone(),
+                artifacts,
                 options.max_bytes,
                 options.manage_role_grants,
             )
@@ -228,3 +249,6 @@ async fn main() -> Result<()> {
     client.drain().await?;
     Ok(result?)
 }
+
+#[cfg(test)]
+mod options_tests;

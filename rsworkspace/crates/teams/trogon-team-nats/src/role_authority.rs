@@ -7,6 +7,7 @@
 
 mod grant;
 mod management;
+mod offer;
 mod plan;
 mod record;
 
@@ -15,7 +16,8 @@ use std::num::NonZeroU32;
 use async_nats::jetstream::{self, kv};
 use trogon_nats::jetstream::{JetStreamKeyValueDeleteExpectRevision, JetStreamKeyValueUpdate};
 use trogon_session_plan::{
-    AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionReadError, AgentRevisionReader,
+    AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig, AgentRevisionHistoryConfig,
+    AgentRevisionHistoryError, AgentRevisionReadError, AgentRevisionReader, wire::agent,
 };
 use trogon_team::TeamStreamId;
 use trogon_team_service::{TeamServiceError, replay_team};
@@ -52,14 +54,69 @@ pub struct RoleAssignment {
 /// unguarded client endpoint.
 pub struct TeamRolePublisher {
     store: Authority,
+    revisions: AgentRevisionReader,
+    artifacts: AgentConfigurationArtifactReader,
 }
 
 impl TeamRolePublisher {
     /// Opens the native `TEAM_ROLE_ASSIGNMENTS` bucket and refuses an unsafe KV profile.
-    pub async fn open(js: &jetstream::Context) -> Result<Self, TeamServiceError> {
+    pub async fn open(
+        js: &jetstream::Context,
+        registry: AgentRevisionHistoryConfig,
+        artifacts: AgentConfigurationArtifactStoreConfig,
+    ) -> Result<Self, TeamServiceError> {
         Ok(Self {
             store: Authority::open(js, TEAM_ROLE_ASSIGNMENTS).await?,
+            revisions: AgentRevisionReader::open(js.clone(), registry)
+                .await
+                .map_err(revision_open_error)?,
+            artifacts: AgentConfigurationArtifactReader::open(js, artifacts)
+                .await
+                .map_err(|_| TeamServiceError::Unavailable)?,
         })
+    }
+
+    async fn active_configuration(
+        &self,
+        record: &RoleAssignmentRecord,
+    ) -> Result<agent::AgentConfigurationRef, TeamServiceError> {
+        let revision = self
+            .revisions
+            .resolve(&record.agent_id, record.agent_revision)
+            .await
+            .map_err(revision_read_error)?;
+        revision.require_active().map_err(revision_read_error)?;
+        Ok(revision.configuration().clone())
+    }
+
+    async fn require_plan_offer(
+        &self,
+        plan: &impl VerifiedTeamRolePlan,
+        desired: &RoleAssignmentRecord,
+    ) -> Result<(), TeamServiceError> {
+        let configuration = self.active_configuration(desired).await?;
+        if let Some(expected) = plan.ready_configuration_digest() {
+            let digest = configuration
+                .configuration_digest
+                .as_option()
+                .ok_or(TeamServiceError::Denied)?;
+            if digest.algorithm != "sha256" || digest.value.as_slice() != expected {
+                return Err(TeamServiceError::Denied);
+            }
+        }
+        self.require_offer(&configuration, desired).await
+    }
+
+    async fn require_offer(
+        &self,
+        configuration: &agent::AgentConfigurationRef,
+        record: &RoleAssignmentRecord,
+    ) -> Result<(), TeamServiceError> {
+        if record.capabilities.is_empty() {
+            return Ok(());
+        }
+        let artifact = self.artifacts.lookup(configuration).await.map_err(offer::read_error)?;
+        offer::require_skills(&artifact.configuration_bytes, &record.capabilities)
     }
 
     /// Create or confirm the Agent's grant. Plan identity fields come only from `plan`.
@@ -80,6 +137,7 @@ impl TeamRolePublisher {
         if payload.len() > VALUE_LIMIT {
             return Err(TeamServiceError::InvalidInput);
         }
+        self.require_plan_offer(plan, &desired).await?;
         if let Some(current) = self.store.read(&key).await? {
             return confirm(current, &desired);
         }
@@ -123,6 +181,7 @@ impl TeamRolePublisher {
         if payload.len() > VALUE_LIMIT {
             return Err(TeamServiceError::InvalidInput);
         }
+        self.require_plan_offer(plan, &desired).await?;
         JetStreamKeyValueUpdate::update(self.store.bucket(), &key, payload.into(), expected_revision)
             .await
             .map_err(|error| match error.kind() {
@@ -176,7 +235,6 @@ pub struct ManagedRoleAccess {
     grants: TeamRolePublisher,
     hierarchy: LiveTeamHierarchy,
     store: TeamJetStreamStore,
-    revisions: AgentRevisionReader,
 }
 
 impl ManagedRoleAccess {
@@ -185,6 +243,7 @@ impl ManagedRoleAccess {
         tenant: TenantId,
         project: ProjectId,
         registry: AgentRevisionHistoryConfig,
+        artifacts: AgentConfigurationArtifactStoreConfig,
         capacity: NonZeroU32,
     ) -> Result<Self, TeamServiceError> {
         if tenant.value.is_empty() || project.value.is_empty() {
@@ -195,23 +254,22 @@ impl ManagedRoleAccess {
             .await
             .map_err(store_error)?;
         let hierarchy = LiveTeamHierarchy::open(&js, tenant.clone(), project.clone()).await?;
-        let revisions = AgentRevisionReader::open(js.clone(), registry)
-            .await
-            .map_err(revision_open_error)?;
         Ok(Self {
             tenant,
             project,
-            grants: TeamRolePublisher::open(&js).await?,
+            grants: TeamRolePublisher::open(&js, registry, artifacts).await?,
             hierarchy,
             store,
-            revisions,
         })
     }
 
     /// Recheck the trusted grant, placement, pinned revision and membership.
     pub async fn resolve(&self, team_id: &str, agent_id: &str, now: u64) -> Result<RoleAssignment, TeamServiceError> {
         let (entry, record) = self.load(team_id, agent_id, now).await?;
-        self.recheck_standing(&record).await?;
+        let configuration = self.recheck_standing(&record).await?;
+        // Administrators can still inspect and narrow an obsolete grant.
+        // Work admission must reject the entire overbroad grant.
+        self.grants.require_offer(&configuration, &record).await?;
         // Revocation during the registry and membership reads must take effect too.
         let key = assignment_key(&self.tenant.value, &self.project.value, team_id, agent_id);
         if self.grants.store.read(&key).await?.map(|e| e.revision) != Some(entry.revision) {
@@ -292,7 +350,10 @@ impl ManagedRoleAccess {
         Ok((entry, record))
     }
 
-    async fn recheck_standing(&self, record: &RoleAssignmentRecord) -> Result<(), TeamServiceError> {
+    async fn recheck_standing(
+        &self,
+        record: &RoleAssignmentRecord,
+    ) -> Result<agent::AgentConfigurationRef, TeamServiceError> {
         if !self.hierarchy.project_is_live(&self.tenant, &self.project).await? {
             return Err(TeamServiceError::Denied);
         }
@@ -306,12 +367,6 @@ impl ManagedRoleAccess {
         {
             return Err(TeamServiceError::Denied);
         }
-        self.revisions
-            .resolve(&record.agent_id, record.agent_revision)
-            .await
-            .map_err(revision_read_error)?
-            .require_active()
-            .map_err(revision_read_error)?;
         let stream = TeamStreamId::try_from(TeamScope {
             tenant_id: self.tenant.clone().into(),
             project_id: self.project.clone().into(),
@@ -325,7 +380,7 @@ impl ManagedRoleAccess {
         if !team.member_ids.iter().any(|member| member.value == record.agent_id) {
             return Err(TeamServiceError::Denied);
         }
-        Ok(())
+        self.grants.active_configuration(record).await
     }
 }
 

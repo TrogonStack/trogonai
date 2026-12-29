@@ -402,6 +402,12 @@ async fn agents_discover_only_eligible_open_or_expired_work_over_tls() -> Result
     let quinn = broker.work("quinn").await?;
     let remy = broker.work("remy").await?;
     assert!(quinn.list_eligible_work(&list()).await.is_err_and(denied));
+    // A role cannot grant a skill outside the pinned Agent interface,
+    // even when the same grant also includes the skill the offer needs.
+    setup
+        .set_grant("quinn", &["forged-skill", "verify"], 3, 300_000)
+        .await?;
+    assert!(quinn.list_eligible_work(&list()).await.is_err_and(denied));
     setup.set_grant("quinn", &["other"], 3, 300_000).await?;
     assert!(quinn.list_eligible_work(&list()).await?.offers.is_empty());
     setup.set_role_grant("quinn", "author", &["verify"], 3, 300_000).await?;

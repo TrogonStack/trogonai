@@ -3,15 +3,17 @@ mod management_tests;
 use std::num::NonZeroU32;
 
 use async_nats::jetstream::{self, kv};
-use buffa::MessageField;
+use buffa::{Message as _, MessageField};
 use serde_json::{Value, json};
+use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
-    AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId,
-    provision_agent_revision_history_stream, wire::agent,
+    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentRegistryEvent,
+    AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId,
+    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream, wire::agent,
     wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
 };
 use trogon_team_service::{TeamCaller, TeamService, TeamServiceError};
@@ -34,9 +36,14 @@ struct FixturePlan {
     project_id: &'static str,
     agent_id: &'static str,
     agent_revision: u64,
+    digest: [u8; 32],
 }
 
-impl super::plan::sealed::Sealed for FixturePlan {}
+impl super::plan::sealed::Sealed for FixturePlan {
+    fn ready_configuration_digest(&self) -> Option<[u8; 32]> {
+        Some(self.digest)
+    }
+}
 
 impl VerifiedTeamRolePlan for FixturePlan {
     fn project_id(&self) -> &str {
@@ -57,6 +64,7 @@ fn plan(agent: &'static str) -> FixturePlan {
         project_id: "shop",
         agent_id: agent,
         agent_revision: 1,
+        digest: Sha256::digest(configuration_bytes(agent)).into(),
     }
 }
 
@@ -109,20 +117,61 @@ async fn bucket(js: &jetstream::Context, name: &str) -> TestResult<kv::Store> {
         .await?)
 }
 
-async fn provision_agent(js: &jetstream::Context, registry: &AgentRevisionHistoryConfig, agent: &str) -> TestResult {
+fn configuration_bytes(agent: &str) -> Vec<u8> {
+    agent::AgentConfiguration {
+        contract_version: 1,
+        description: format!("Configuration for {agent}"),
+        interface: agent::AgentInterface {
+            offered_skills: vec![agent::OfferedSkill {
+                skill_key: "verify-payment".into(),
+                display_name: "Verify".into(),
+                description: "Verify a payment".into(),
+                ..Default::default()
+            }],
+            default_input_media_types: vec!["text/plain".into()],
+            default_output_media_types: vec!["text/plain".into()],
+            interaction: agent::InteractionCapabilities::default().into(),
+        }
+        .into(),
+        ..Default::default()
+    }
+    .encode_to_vec()
+}
+
+async fn store_configuration(
+    js: &jetstream::Context,
+    artifacts: &AgentConfigurationArtifactStoreConfig,
+    agent: &str,
+) -> TestResult<agent::AgentConfigurationRef> {
+    let configuration_bytes = configuration_bytes(agent);
+    let artifact = agent::StoredAgentConfiguration {
+        configuration_digest: agent::Digest {
+            algorithm: "sha256".into(),
+            value: Sha256::digest(&configuration_bytes).to_vec(),
+        }
+        .into(),
+        configuration_bytes,
+    };
+    let writer = AgentConfigurationArtifactWriter::open(js.clone(), artifacts.clone()).await?;
+    writer.store_once(&artifact).await?;
+    Ok(agent::AgentConfigurationRef {
+        configuration_digest: artifact.configuration_digest,
+    })
+}
+
+async fn provision_agent(
+    js: &jetstream::Context,
+    registry: &AgentRevisionHistoryConfig,
+    artifacts: &AgentConfigurationArtifactStoreConfig,
+    agent: &str,
+) -> TestResult {
+    let configuration_ref = store_configuration(js, artifacts, agent).await?;
     let subject = StreamSubject::new(registry.subject_for(&AgentRevisionStreamId::new(agent)?))?;
     let change = RegistryChange::AgentProvisioned(Box::new(agent::AgentProvisioned {
         agent_id: agent.into(),
         parent: "shop".into(),
         revision: 1,
-        configuration_ref: agent::AgentConfigurationRef {
-            configuration_digest: agent::Digest {
-                algorithm: "sha256".into(),
-                value: vec![1; 32],
-            }
-            .into(),
-        }
-        .into(),
+        configuration_ref: configuration_ref.into(),
         public_identity_key: agent::Ed25519PublicJwk { x: "A".repeat(43) }.into(),
         ..Default::default()
     }));
@@ -161,8 +210,19 @@ fn admin() -> TestResult<TeamCaller> {
     ))
 }
 
+async fn open_streams(
+    js: &jetstream::Context,
+) -> TestResult<(AgentRevisionHistoryConfig, AgentConfigurationArtifactStoreConfig)> {
+    let registry = AgentRevisionHistoryConfig::new("TEAM_AGENT_REGISTRY", "fixture.team.registry", 1)?;
+    let artifacts = AgentConfigurationArtifactStoreConfig::new("TEAM_AGENT_CONFIG", "fixture.team.configurations", 1)?;
+    provision_agent_revision_history_stream(js, &registry).await?;
+    provision_agent_configuration_artifact_stream(js, &artifacts).await?;
+    Ok((registry, artifacts))
+}
+
 struct PublisherFixture {
     _broker: JetStreamTestServer,
+    js: jetstream::Context,
     publisher: TeamRolePublisher,
     grants: kv::Store,
 }
@@ -170,10 +230,13 @@ struct PublisherFixture {
 async fn open_publisher() -> TestResult<PublisherFixture> {
     let broker = JetStreamTestServer::start_with_atomic_batches().await;
     let js = broker.jetstream().await;
+    let (registry, artifacts) = open_streams(&js).await?;
     let grants = bucket(&js, TEAM_ROLE_ASSIGNMENTS).await?;
-    let publisher = TeamRolePublisher::open(&js).await?;
+    provision_agent(&js, &registry, &artifacts, "sol").await?;
+    let publisher = TeamRolePublisher::open(&js, registry, artifacts).await?;
     Ok(PublisherFixture {
         _broker: broker,
+        js,
         publisher,
         grants,
     })
@@ -198,8 +261,7 @@ impl AccessFixture {
     async fn open() -> TestResult<Self> {
         let broker = JetStreamTestServer::start_with_atomic_batches().await;
         let js = broker.jetstream().await;
-        let registry = AgentRevisionHistoryConfig::new("TEAM_AGENT_REGISTRY", "fixture.team.registry", 1)?;
-        provision_agent_revision_history_stream(&js, &registry).await?;
+        let (registry, artifacts) = open_streams(&js).await?;
 
         let hierarchy = bucket(&js, RESOURCE_HIERARCHY).await?;
         let grants = bucket(&js, TEAM_ROLE_ASSIGNMENTS).await?;
@@ -233,7 +295,7 @@ impl AccessFixture {
             )
             .await?;
         for (revision, agent) in [(1u64, "sol"), (2, "kit")] {
-            provision_agent(&js, &registry, agent).await?;
+            provision_agent(&js, &registry, &artifacts, agent).await?;
             hierarchy
                 .put(
                     format!("agents.{}.{}", hex::encode(tenant().value), hex::encode(agent)),
@@ -253,8 +315,9 @@ impl AccessFixture {
                 .await?;
         }
 
-        let publisher = TeamRolePublisher::open(&js).await?;
-        let access = ManagedRoleAccess::open(js.clone(), tenant(), project(), registry.clone(), capacity()).await?;
+        let publisher = TeamRolePublisher::open(&js, registry.clone(), artifacts.clone()).await?;
+        let access =
+            ManagedRoleAccess::open(js.clone(), tenant(), project(), registry.clone(), artifacts, capacity()).await?;
         let policy_hierarchy = LiveTeamHierarchy::open(&js, tenant(), project()).await?;
         let policy = ProjectTeamPolicy::open(tenant(), &js, policy_hierarchy).await?;
         Ok(Self {
@@ -368,15 +431,15 @@ async fn revoke_removes_the_matching_revision_and_rejects_stale_attempts() -> Te
 
 #[tokio::test]
 async fn assign_refuses_an_altered_role_bucket_profile() -> TestResult {
-    let broker = JetStreamTestServer::start_with_atomic_batches().await;
-    let js = broker.jetstream().await;
-    let grants = bucket(&js, TEAM_ROLE_ASSIGNMENTS).await?;
-    let publisher = TeamRolePublisher::open(&js).await?;
-    let mut config = grants.stream.get_info().await?.config;
+    let fixture = open_publisher().await?;
+    let mut config = fixture.grants.stream.get_info().await?.config;
     config.max_age = std::time::Duration::from_secs(3600);
-    js.update_stream(config).await?;
+    fixture.js.update_stream(config).await?;
     assert_eq!(
-        publisher.assign(&plan("sol"), &grant(&["tester"], 10, 1_000)).await,
+        fixture
+            .publisher
+            .assign(&plan("sol"), &grant(&["tester"], 10, 1_000))
+            .await,
         Err(TeamServiceError::Unavailable)
     );
     Ok(())
@@ -411,6 +474,29 @@ async fn authorize_returns_the_live_grant_for_a_current_member() -> TestResult {
     assert_eq!(assignment.capabilities, vec!["verify-payment"]);
     assert_eq!(assignment.claim_capacity, 25);
     assert_eq!(assignment.expires_at, 5_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_pinned_artifact_denies_only_the_candidate_while_store_loss_stops_selection() -> TestResult {
+    let fixture = AccessFixture::open().await?;
+    let grant = grant(&["tester"], 10, 5_000);
+    fixture.publisher.assign(&plan("sol"), &grant).await?;
+    fixture.publisher.assign(&plan("kit"), &grant).await?;
+    let config = fixture.publisher.artifacts.config();
+    fixture.js.delete_stream(config.stream_name()).await?;
+    let resolve = || fixture.access.resolve("checkout", "sol", 1_000);
+    assert_eq!(resolve().await, Err(TeamServiceError::Unavailable));
+
+    provision_agent_configuration_artifact_stream(&fixture.js, config).await?;
+    store_configuration(&fixture.js, config, "kit").await?;
+    assert_eq!(resolve().await, Err(TeamServiceError::Denied));
+    assert_eq!(
+        fixture.access.resolve("checkout", "kit", 1_000).await?.capabilities,
+        grant.capabilities
+    );
+    store_configuration(&fixture.js, config, "sol").await?;
+    assert_eq!(resolve().await?.capabilities, grant.capabilities);
     Ok(())
 }
 
@@ -513,10 +599,91 @@ async fn resolve_denies_a_stale_pinned_revision() -> TestResult {
     let fixture = AccessFixture::open().await?;
     let mut stale = plan("sol");
     stale.agent_revision = 99;
-    fixture.publisher.assign(&stale, &grant(&["tester"], 10, 5_000)).await?;
+    assert_eq!(
+        fixture.publisher.assign(&stale, &grant(&["tester"], 10, 5_000)).await,
+        Err(TeamServiceError::AgentUnavailable)
+    );
+    fixture
+        .grants
+        .put(
+            key("sol"),
+            super::RoleAssignmentRecord::from_verified(&stale, &grant(&["tester"], 10, 5_000))?
+                .encode()?
+                .into(),
+        )
+        .await?;
     assert_eq!(
         fixture.access.resolve("checkout", "sol", 1_000).await,
         Err(TeamServiceError::AgentUnavailable)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn assign_and_replace_deny_unoffered_capabilities_without_writing() -> TestResult {
+    let fixture = open_publisher().await?;
+    let agent = plan("sol");
+    let mut other_plan = agent.clone();
+    other_plan.digest[0] ^= 1;
+    let offered = grant(&["tester"], 10, 1_000);
+    assert_eq!(
+        fixture.publisher.assign(&other_plan, &offered).await,
+        Err(TeamServiceError::Denied)
+    );
+    let mut unoffered = grant(&["tester"], 10, 1_000);
+    unoffered.capabilities = vec!["forged-skill".into()];
+    assert_eq!(
+        fixture.publisher.assign(&agent, &unoffered).await,
+        Err(TeamServiceError::Denied)
+    );
+    assert!(fixture.grants.entry(key("sol")).await?.is_none());
+
+    let revision = fixture.publisher.assign(&agent, &offered).await?;
+    assert_eq!(
+        fixture
+            .publisher
+            .replace(&other_plan, &offered, &offered, revision)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let mut next = offered.clone();
+    next.capabilities = vec!["forged-skill".into()];
+    assert_eq!(
+        fixture.publisher.replace(&agent, &offered, &next, revision).await,
+        Err(TeamServiceError::Denied)
+    );
+    let entry = fixture.grants.entry(key("sol")).await?.ok_or("missing grant")?;
+    assert_eq!(entry.revision, revision);
+    let record: Value = serde_json::from_slice(&entry.value)?;
+    assert_eq!(record["capabilities"], json!(["verify-payment"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authorize_denies_injected_unoffered_capabilities_while_revoke_still_works() -> TestResult {
+    let fixture = AccessFixture::open().await?;
+    let mut mismatched = grant(&["tester"], 10, 5_000);
+    mismatched.capabilities = vec!["forged-skill".into()];
+    let revision = fixture
+        .grants
+        .put(
+            key("sol"),
+            super::RoleAssignmentRecord::from_verified(&plan("sol"), &mismatched)?
+                .encode()?
+                .into(),
+        )
+        .await?;
+    assert_eq!(
+        fixture.access.authorize("checkout", "sol", "tester", 1, 1_000).await,
+        Err(TeamServiceError::Denied)
+    );
+    fixture.publisher.revoke(&plan("sol"), &mismatched, revision).await?;
+    assert!(
+        fixture
+            .grants
+            .entry(key("sol"))
+            .await?
+            .is_none_or(|entry| entry.operation != kv::Operation::Put)
     );
     Ok(())
 }

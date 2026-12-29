@@ -1,0 +1,80 @@
+use super::Options;
+use clap::Parser;
+
+fn base() -> [&'static str; 21] {
+    [
+        "trogon-team-rpc",
+        "--tenant",
+        "demo",
+        "--project",
+        "shop",
+        "--agent-stream",
+        "AGENTS",
+        "--agent-prefix",
+        "test.registry",
+        "--agent-minimum-replicas",
+        "1",
+        "--max-bytes",
+        "1048576",
+        "--listen",
+        "127.0.0.1:0",
+        "--issuer",
+        "https://issuer.example",
+        "--audience",
+        "console",
+        "--origin",
+        "https://console.example",
+    ]
+}
+
+fn parse<'a>(args: impl IntoIterator<Item = &'a str>) -> Result<Options, clap::Error> {
+    Options::try_parse_from(base().into_iter().chain(args))
+}
+
+fn artifacts() -> [&'static str; 6] {
+    [
+        "--agent-configuration-stream",
+        "AGENT_CONFIGS",
+        "--agent-configuration-prefix",
+        "test.configurations",
+        "--agent-configuration-minimum-replicas",
+        "1",
+    ]
+}
+
+#[test]
+fn managed_work_requires_an_explicit_agent_configuration_store() -> Result<(), clap::Error> {
+    let work = ["--managed-peers", "--managed-work"];
+    assert!(parse(work).is_err());
+    let flags = artifacts();
+    for (index, pair) in flags.as_chunks::<2>().0.iter().enumerate() {
+        let rest = flags
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .flat_map(|(_, pair)| pair.iter().copied());
+        assert!(parse(work.into_iter().chain(rest)).is_err());
+        assert!(parse(["--managed-peers"].into_iter().chain(pair.iter().copied())).is_err());
+    }
+    let options = parse(work.into_iter().chain(flags))?;
+    assert_eq!(options.agent_configuration_stream.as_deref(), Some("AGENT_CONFIGS"));
+    assert_eq!(
+        options.agent_configuration_prefix.as_deref(),
+        Some("test.configurations")
+    );
+    assert_eq!(options.agent_configuration_minimum_replicas, Some(1));
+    Ok(())
+}
+
+#[test]
+fn managed_peers_without_work_omits_agent_configuration() -> Result<(), clap::Error> {
+    assert!(parse(["--managed-peers"].into_iter().chain(artifacts())).is_err());
+    let options = parse(["--managed-peers"])?;
+    assert!(!options.managed_work);
+    assert!(options.agent_configuration_stream.is_none());
+    assert!(options.agent_configuration_prefix.is_none());
+    assert!(options.agent_configuration_minimum_replicas.is_none());
+    Ok(())
+}

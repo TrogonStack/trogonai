@@ -177,7 +177,12 @@ impl RoleAssignmentRecord {
 // Only reuse the pin read from the protected record for a conditional change.
 struct StoredGrantPlan<'a>(&'a RoleAssignmentRecord);
 
-impl super::plan::sealed::Sealed for StoredGrantPlan<'_> {}
+impl super::plan::sealed::Sealed for StoredGrantPlan<'_> {
+    fn ready_configuration_digest(&self) -> Option<[u8; 32]> {
+        // An administrator can only remove authority from this exact revision.
+        None
+    }
+}
 
 impl VerifiedTeamRolePlan for StoredGrantPlan<'_> {
     fn project_id(&self) -> &str {

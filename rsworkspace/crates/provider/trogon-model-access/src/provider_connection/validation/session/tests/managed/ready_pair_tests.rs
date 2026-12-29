@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use async_nats::jetstream::kv;
 use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
-use trogon_team_nats::TrustedTeamSessionRuntime;
+use trogon_session_plan::{AgentRevisionHistoryConfig, ManagedReadyPlanIdentity};
+use trogon_team_nats::{TrustedTeamRoleGrant, TrustedTeamSessionRuntime};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::peers::v1alpha1::{DetachRequest, EnrollRequest, PrepareBatchRequest};
 
@@ -54,9 +55,9 @@ impl ManagedSession {
         .await;
         let review_routes = Arc::new(review_routes);
         reviewer.mark_ready(&review_routes).await;
-        let review = reviewer.verify(&review_routes).await.unwrap();
-        assert_ne!(author.identity().plan_digest(), review.identity().plan_digest());
-        assert_ne!(author.launch().confirmation_key, review.launch().confirmation_key);
+        let review_ready = reviewer.verify(&review_routes).await.unwrap();
+        assert_ne!(author.identity().plan_digest(), review_ready.identity().plan_digest());
+        assert_ne!(author.launch().confirmation_key, review_ready.launch().confirmation_key);
         for name in ["TEAM_SESSIONS", "TEAM_SESSION_ASSIGNMENTS"] {
             js.create_key_value(kv::Config {
                 bucket: name.into(),
@@ -66,7 +67,8 @@ impl ManagedSession {
             .await
             .unwrap();
         }
-        let access = team_membership::paired_team_access(js, author.identity(), review.identity()).await;
+        let (access, registry) =
+            team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
         let (_lead_grant, lead_policy) = grants::approve(self, routes, model);
         let (review_grant, review_policy) = grants::approve(&reviewer, &review_routes, model);
         // A primary grant for the other Session cannot authorize this launch.
@@ -110,6 +112,17 @@ impl ManagedSession {
         assert_eq!(recipient.session_id, "review-session");
         assert_eq!(recipient.native_session_id, "session-remy");
         assert_eq!(access.resolve(&recipient.agent_id).await, Err(TeamServiceError::Denied));
+
+        if broker.is_none() {
+            Box::pin(check_role_grants(
+                js,
+                registry,
+                &sender.team_id,
+                (author.identity(), &self.original_configuration),
+                (review_ready.identity(), &reviewer.original_configuration),
+            ))
+            .await;
+        }
 
         let lead_worker = async {
             let host = if let Some(broker) = broker {
@@ -227,4 +240,51 @@ async fn attach_reviewer(rpc: &PeerRpcClient, connector: &str) -> anyhow::Result
     };
     assert!(!rpc.prepare_batch(&prepare).await?.batch.is_set());
     Ok((request, prepare))
+}
+
+async fn check_role_grants(
+    js: &async_nats::jetstream::Context,
+    registry: AgentRevisionHistoryConfig,
+    team: &str,
+    author: (&ManagedReadyPlanIdentity, &[u8]),
+    reviewer: (&ManagedReadyPlanIdentity, &[u8]),
+) {
+    let (publisher, roles) = team_membership::paired_role_access(js, registry, [author, reviewer]).await;
+    let (author, reviewer) = (author.0, reviewer.0);
+    let offered = TrustedTeamRoleGrant {
+        tenant_id: "demo".into(),
+        team_id: team.into(),
+        roles: vec!["reviewer".into()],
+        capabilities: vec!["verify".into()],
+        claim_capacity: 1,
+        expires_at: 5000,
+    };
+    let forged = TrustedTeamRoleGrant {
+        capabilities: vec!["forged".into()],
+        ..offered.clone()
+    };
+    assert_eq!(publisher.assign(author, &offered).await, Err(TeamServiceError::Denied));
+    assert_eq!(publisher.assign(reviewer, &forged).await, Err(TeamServiceError::Denied));
+    let revision = publisher.assign(reviewer, &offered).await.unwrap();
+    let agent = &reviewer.agent_revision().agent_id;
+    let assignment = roles.authorize(team, agent, "reviewer", 1, 1000).await.unwrap();
+    assert_eq!(assignment.capabilities, ["verify"]);
+
+    let rotated = TrustedTeamRoleGrant {
+        roles: vec!["tester".into()],
+        claim_capacity: 2,
+        ..offered.clone()
+    };
+    let later = publisher.replace(reviewer, &offered, &rotated, revision).await.unwrap();
+    assert!(later > revision);
+    assert_eq!(
+        roles.authorize(team, agent, "reviewer", 1, 1000).await,
+        Err(TeamServiceError::Denied)
+    );
+    assert!(roles.authorize(team, agent, "tester", 2, 1000).await.is_ok());
+    publisher.revoke(reviewer, &rotated, later).await.unwrap();
+    assert_eq!(
+        roles.authorize(team, agent, "tester", 1, 1000).await,
+        Err(TeamServiceError::Denied)
+    );
 }

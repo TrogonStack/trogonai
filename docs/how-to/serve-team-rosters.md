@@ -804,6 +804,37 @@ Enable [private assignments](#enable-private-assignments) first. Add
 `--managed-work` alongside `--managed-peers` on the Team host. Leave the
 flag off to run channels and private handoffs without role infrastructure.
 
+Before upgrading an existing Work host, configure its access to the
+protected Agent configuration stream. Every host using `--managed-work`
+now requires these three options, including replacement hosts.
+
+| Option | Value from the Agent configuration owner |
+| --- | --- |
+| `--agent-configuration-stream` | Existing artifact stream name |
+| `--agent-configuration-prefix` | Exact subject prefix without a wildcard |
+| `--agent-configuration-minimum-replicas` | Minimum accepted replica count |
+
+Give the Team host and trusted role publisher read access to the Agent
+registry and configuration artifacts in the same tenant broker account.
+Keep configuration writes with the Agent owner. Workers and the Console
+need no direct artifact access. The host refuses to start with missing
+or unprotected storage.
+
+Check existing grants before enabling Work. For each capability, look up
+the exact `skill_key` in the pinned revision's `interface.offered_skills`.
+Keys are case-sensitive. A display name or tag does not count. One
+unoffered capability blocks the entire grant, even for a task that only
+needs an offered skill. Reduce or revoke the grant, or launch a new
+revision that offers the required skill. Declaring a skill never gives
+the Agent a role, a tool permission or a claim budget.
+
+Keep the artifact stream available throughout each claim. A missing or
+unreadable artifact blocks work that relies on a capability grant, including
+renewal and completion. Restore the original bytes before retrying. On a
+running host, an authorized administrator can still inspect and revoke
+the stored grant. Usage totals are omitted when the host cannot verify
+the grant.
+
 1. Provision a protected `TEAM_ROLE_ASSIGNMENTS` bucket with the same KV
    settings as `TEAM_SESSIONS`. By default the policy owner writes grants
    and the host only needs read access. Allow the host to manage the tenant's
@@ -811,7 +842,9 @@ flag off to run channels and private handoffs without role infrastructure.
    their respective `TEAM_WORK_SNAPSHOTS_<hex tenant>` and
    `TEAM_WORKFLOW_SNAPSHOTS_<hex tenant>` buckets. Each has its own
    `--max-bytes` limit. Each task or job accepts up to 16,384 events.
-1. From the trusted policy owner, call `TeamRolePublisher::assign` with
+1. From the trusted policy owner, open `TeamRolePublisher` with the
+   JetStream context, Agent revision history configuration and Agent
+   configuration artifact store configuration. Call `assign` with
    the verified Ready plan and a `TrustedTeamRoleGrant`. Set the effective
    roles and capabilities separately. For example, give both Quinn and
    Remy the role `reviewer`, capability `verify` and a claim capacity of 3

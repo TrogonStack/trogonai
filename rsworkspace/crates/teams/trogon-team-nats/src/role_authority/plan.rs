@@ -1,7 +1,11 @@
 use trogon_session_plan::ManagedReadyPlanIdentity;
 
 pub(super) mod sealed;
-impl sealed::Sealed for ManagedReadyPlanIdentity {}
+impl sealed::Sealed for ManagedReadyPlanIdentity {
+    fn ready_configuration_digest(&self) -> Option<[u8; 32]> {
+        Some(*self.configuration_digest())
+    }
+}
 
 /// Plan fields a role grant may cite. Callers never supply these as raw strings.
 pub trait VerifiedTeamRolePlan: sealed::Sealed {

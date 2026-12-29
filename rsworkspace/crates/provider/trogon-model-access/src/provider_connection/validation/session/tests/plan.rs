@@ -81,7 +81,8 @@ pub(super) fn managed(
     wire::CreateSession,
     plan::SessionExecutionPlan,
 ) {
-    managed_named(project, route, "session", "agent")
+    let (admission, command, plan, _) = managed_named(project, route, "session", "agent");
+    (admission, command, plan)
 }
 
 pub(super) fn managed_named(
@@ -93,6 +94,7 @@ pub(super) fn managed_named(
     ManagedPlanAdmission<Owners>,
     wire::CreateSession,
     plan::SessionExecutionPlan,
+    Vec<u8>,
 ) {
     let selection = agent::ModelSelection {
         version_ref: route.catalog_pin.version_ref.clone(),
@@ -119,6 +121,21 @@ pub(super) fn managed_named(
     let any = source.settings.get_or_insert_default();
     any.type_url = agent::ModelSelection::TYPE_URL.into();
     any.value = settings.configuration_bytes.clone().into();
+    // Only the named reviewer advertises a skill so other fixtures keep an empty offer.
+    if agent_id == "review-agent" {
+        source.interface = agent::AgentInterface {
+            offered_skills: vec![agent::OfferedSkill {
+                skill_key: "verify".into(),
+                display_name: "Verify".into(),
+                description: "Verify a review".into(),
+                ..Default::default()
+            }],
+            default_input_media_types: vec!["text/plain".into()],
+            default_output_media_types: vec!["text/plain".into()],
+            interaction: agent::InteractionCapabilities::default().into(),
+        }
+        .into();
+    }
     let original = source.encode_to_vec();
     let configuration = agent::AgentConfigurationRef {
         configuration_digest: digest(&original).into(),
@@ -160,7 +177,7 @@ pub(super) fn managed_named(
         project: project.into(),
         key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
         revision,
-        original,
+        original: original.clone(),
         implementation,
         settings,
         route,
@@ -170,6 +187,7 @@ pub(super) fn managed_named(
         ManagedPlanAdmission::new(contract_ref, Arc::new(owners)).unwrap(),
         command,
         plan,
+        original,
     )
 }
 

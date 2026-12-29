@@ -1,9 +1,10 @@
 use crate::{Membership, handoff::Host};
 use anyhow::Result;
 use async_nats::jetstream::{self, kv};
-use buffa::MessageField;
+use buffa::{Message as _, MessageField};
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
+use sha2::{Digest as _, Sha256};
 use std::{num::NonZeroU32, sync::Arc};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
@@ -14,8 +15,10 @@ use trogon_peer_nats::{
 };
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
-    AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionStreamId, provision_agent_revision_history_stream,
-    wire::agent, wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
+    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentRegistryEvent,
+    AgentRevisionHistoryConfig, AgentRevisionStreamId, provision_agent_configuration_artifact_stream,
+    provision_agent_revision_history_stream, wire::agent,
+    wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
 };
 use trogon_team::{
     Budget, CallerId, CapabilityId, ClaimWork, ClaimWorkParams, RoleId, TaskId, UnixMillis, WorkScope, WorkStreamId,
@@ -27,12 +30,18 @@ use trogonai_proto::teams::{
     TeamScope, TenantId,
 };
 
+/// Capability keys trusted role grants use across handoff work fixtures.
+const OFFERED_SKILL_KEYS: &[&str] = &["verify", "other", "author"];
+pub(super) const ARTIFACT_STREAM: &str = "AGENT_CONFIGS";
+const ARTIFACT_PREFIX: &str = "test.configurations";
+
 pub(super) struct Setup {
     pub js: jetstream::Context,
     pub membership: Arc<Membership>,
     pub roles: kv::Store,
     key: [u8; 32],
     registry: AgentRevisionHistoryConfig,
+    artifacts: AgentConfigurationArtifactStoreConfig,
     admin: TeamCaller,
     capacity: NonZeroU32,
 }
@@ -48,13 +57,45 @@ pub(super) fn team() -> TeamId {
     }
 }
 
-fn configuration_ref(seed: u8) -> agent::AgentConfigurationRef {
-    agent::AgentConfigurationRef {
-        configuration_digest: agent::Digest {
-            algorithm: "sha256".into(),
-            value: vec![seed; 32],
+fn offered_skills() -> Vec<agent::OfferedSkill> {
+    OFFERED_SKILL_KEYS
+        .iter()
+        .map(|skill_key| agent::OfferedSkill {
+            skill_key: (*skill_key).into(),
+            display_name: (*skill_key).into(),
+            description: format!("Perform {skill_key}"),
+            ..Default::default()
+        })
+        .collect()
+}
+
+fn stored_configuration(seed: u8) -> agent::StoredAgentConfiguration {
+    let configuration_bytes = agent::AgentConfiguration {
+        contract_version: 1,
+        description: format!("handoff fixture configuration {seed}"),
+        interface: agent::AgentInterface {
+            offered_skills: offered_skills(),
+            default_input_media_types: vec!["text/plain".into()],
+            default_output_media_types: vec!["text/plain".into()],
+            interaction: agent::InteractionCapabilities::default().into(),
         }
         .into(),
+        ..Default::default()
+    }
+    .encode_to_vec();
+    agent::StoredAgentConfiguration {
+        configuration_digest: agent::Digest {
+            algorithm: "sha256".into(),
+            value: Sha256::digest(&configuration_bytes).to_vec(),
+        }
+        .into(),
+        configuration_bytes,
+    }
+}
+
+pub(super) fn configuration_ref(seed: u8) -> agent::AgentConfigurationRef {
+    agent::AgentConfigurationRef {
+        configuration_digest: stored_configuration(seed).configuration_digest,
     }
 }
 
@@ -98,7 +139,26 @@ async fn record(
     Ok(())
 }
 
-async fn provision(js: &jetstream::Context, registry: &AgentRevisionHistoryConfig, agent: &str) -> Result<()> {
+async fn provision_configuration(
+    js: &jetstream::Context,
+    artifacts: &AgentConfigurationArtifactStoreConfig,
+    seed: u8,
+) -> Result<agent::AgentConfigurationRef> {
+    let artifact = stored_configuration(seed);
+    let reference = agent::AgentConfigurationRef {
+        configuration_digest: artifact.configuration_digest.clone(),
+    };
+    let writer = AgentConfigurationArtifactWriter::open(js.clone(), artifacts.clone()).await?;
+    writer.store_once(&artifact).await?;
+    Ok(reference)
+}
+
+async fn provision(
+    js: &jetstream::Context,
+    registry: &AgentRevisionHistoryConfig,
+    configuration: &agent::AgentConfigurationRef,
+    agent: &str,
+) -> Result<()> {
     record(
         js,
         registry,
@@ -107,7 +167,7 @@ async fn provision(js: &jetstream::Context, registry: &AgentRevisionHistoryConfi
             agent_id: agent.into(),
             parent: "shop".into(),
             revision: 1,
-            configuration_ref: configuration_ref(1).into(),
+            configuration_ref: configuration.clone().into(),
             public_identity_key: agent::Ed25519PublicJwk { x: "A".repeat(43) }.into(),
             ..Default::default()
         })),
@@ -139,6 +199,9 @@ impl Setup {
     pub async fn with_callers(js: jetstream::Context, agents: &[(&str, &str)]) -> Result<Self> {
         let registry = AgentRevisionHistoryConfig::new("AGENTS", "test.registry", 1)?;
         provision_agent_revision_history_stream(&js, &registry).await?;
+        let artifacts = AgentConfigurationArtifactStoreConfig::new(ARTIFACT_STREAM, ARTIFACT_PREFIX, 1)?;
+        provision_agent_configuration_artifact_stream(&js, &artifacts).await?;
+        let configuration = provision_configuration(&js, &artifacts, 1).await?;
         let roles = bucket(&js, PROJECT_MEMBERSHIP_BUCKET).await?;
         let hierarchy = bucket(&js, "RESOURCE_HIERARCHY").await?;
         let sessions = bucket(&js, "TEAM_SESSIONS").await?;
@@ -182,7 +245,7 @@ impl Setup {
                 continue;
             }
             let revision = u64::try_from(members.len())?;
-            provision(&js, &registry, name).await?;
+            provision(&js, &registry, &configuration, name).await?;
             hierarchy
                 .put(format!("agents.64656d6f.{}", hex::encode(name)), "shop".into())
                 .await?;
@@ -206,6 +269,7 @@ impl Setup {
             roles,
             key,
             registry,
+            artifacts,
             admin,
             capacity,
         })
@@ -313,10 +377,13 @@ impl Setup {
         let previous_revision = revision
             .checked_sub(1)
             .ok_or_else(|| anyhow::anyhow!("revision must follow a prior pin"))?;
+        let seed = u8::try_from(revision)?;
+        // Distinct digest per revision while keeping the same offered skill ceiling.
+        provision_configuration(&self.js, &self.artifacts, seed).await?;
         let change = RegistryChange::AgentRevisionActivated(Box::new(agent::AgentRevisionActivated {
             previous_revision: revision_ref(agent, previous_revision, u8::try_from(previous_revision)?).into(),
             revision: agent::AgentRevision {
-                reference: revision_ref(agent, revision, u8::try_from(revision)?).into(),
+                reference: revision_ref(agent, revision, seed).into(),
                 source: Some(agent::__buffa::oneof::agent_revision::Source::ProposalId(format!(
                     "proposal-{agent}-{revision}"
                 ))),
@@ -381,7 +448,13 @@ impl Setup {
         )
         .await?;
         let host = host
-            .with_work(self.js.clone(), self.registry.clone(), self.capacity, manage_roles)
+            .with_work(
+                self.js.clone(),
+                self.registry.clone(),
+                self.artifacts.clone(),
+                self.capacity,
+                manage_roles,
+            )
             .await?;
         Ok(Arc::new(if automatic_offers {
             bucket(&self.js, "TEAM_PRIVATE_OFFER_POLICIES").await?;

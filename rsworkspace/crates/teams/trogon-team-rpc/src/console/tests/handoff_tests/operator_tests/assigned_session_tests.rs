@@ -65,7 +65,7 @@ async fn provision_assigned_owner(sessions: &kv::Store, assignments: &kv::Store,
     let start_digest = digest(0x33);
     let plan_digest = digest(0x11);
     // Setup provisions Agent revision 1 with configuration seed 1.
-    let configuration_digest = digest(1);
+    let configuration_digest = hex::encode(&setup::configuration_ref(1).configuration_digest.value);
     let expires_at_ms = expires_at_ms()?;
 
     // The inventory stores the owner fields and the launch pins together.
@@ -323,7 +323,8 @@ async fn peer_callers_cannot_modify_either_session_authority_bucket() -> Result<
         // Prove the same connection can deliver its own authorized Peer traffic.
         let route = format!("peer.v1.{caller}.PeerService.Enroll");
         let mut received = service.subscribe(route.clone()).await?;
-        service.flush().await?;
+        // Wait for the server to process SUB before publishing on another connection.
+        setup.js.query_account().await?;
         client.publish(route, "alive".into()).await?;
         client.flush().await?;
         let message = timeout(DENIAL_TIMEOUT, received.next())

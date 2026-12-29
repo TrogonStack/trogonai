@@ -31,6 +31,8 @@ pub(super) struct ManagedSession {
     pub(super) history: History,
     pub(super) driver: trogon_session_plan::wire::plan::ModelDriverRef,
     digest: wire::Digest,
+    /// Exact AgentConfiguration bytes behind the pinned digest for this Session.
+    original_configuration: Vec<u8>,
     supervisor: Arc<SupervisorReady>,
     relay_key: trogon_connector_relay::RelayConfirmationKey,
     signature: ed25519_dalek::Signature,
@@ -58,7 +60,8 @@ impl ManagedSession {
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
-        let (admission, command, plan) = plan::managed_named(project, route, session_id, agent_id);
+        let (admission, command, plan, original_configuration) =
+            plan::managed_named(project, route, session_id, agent_id);
         let mut history = History::create(js, tenant, admission, &command).await;
         let started = history.start().await;
         let namespace = history.key.namespace().clone();
@@ -156,6 +159,7 @@ impl ManagedSession {
                 history,
                 driver,
                 digest,
+                original_configuration,
                 supervisor: Arc::new(supervisor),
                 signature,
             },
