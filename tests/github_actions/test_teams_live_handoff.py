@@ -20,6 +20,9 @@ FILTERS = [
     "ready_pair_joined_rpc_two_preissued_guests_managed_over_tls",
     "ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls",
 ]
+HOST_REPLACEMENT_FILTER = (
+    "ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls"
+)
 
 
 def write_executable(path: Path, content: str) -> Path:
@@ -42,6 +45,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "TMPDIR": str(self.root / "tmp"),
             "usage_apple": "false",
+            "usage_host_replacement": "false",
         }
         self.env.pop("DOCKER_HOST", None)
         self.env.pop("TROGONAI_TEAM_TEST_AGENT", None)
@@ -101,9 +105,10 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "        'agent': os.environ.get('TROGONAI_TEAM_TEST_AGENT'),\n"
             "    }) + '\\n')\n"
             "roles = ('author', 'session-remy', 'session-quinn')\n"
+            "cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
+            "count = len(cases)\n"
             "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced'):\n"
-            "    print('running 3 tests')\n"
-            "    cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
+            "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
             "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
             "        print(f'test session::tests::{case} ... ', end='')\n"
@@ -112,7 +117,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "        for role in roles:\n"
             "            if mode == 'misplaced' and i == 1 and role == 'author': continue\n"
             "            print(f'Local test agent {role} completed with 42 bytes')\n"
-            "    print('test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    print(f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
             "    raise SystemExit(0)\n"
             "if mode == 'zero':\n"
             "    print('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s')\n"
@@ -121,10 +126,10 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "    print('Local test agent author completed with 42 bytes')\n"
             "    print('Local test agent session-remy completed with 42 bytes')\n"
             "    print('Local test agent session-quinn completed with 42 bytes')\n"
-            "    print('test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    print(f'test result: ok. {max(count - 1, 0)} passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
             "    raise SystemExit(0)\n"
             "if mode == 'no-completions':\n"
-            "    print('test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    print(f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
             "    raise SystemExit(0)\n"
             "if mode == 'prompt-leak':\n"
             "    print('untrusted synthetic prompt')\n"
@@ -205,13 +210,45 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertIn("--test_timeout=1200", argv)
         for name in FILTERS:
             self.assertIn(f"--test_arg={name}", argv)
+        self.assertNotIn(f"--test_arg={HOST_REPLACEMENT_FILTER}", argv)
         self.assertEqual(argv[-1], TARGET)
+        self.assertIn("Passed all 3 handoffs with 9 local adapter completions", result.stdout)
         docker_calls = [
             json.loads(line)
             for line in self.calls.read_text(encoding="utf-8").splitlines()
             if '"tool": "docker"' in line
         ]
         self.assertEqual(len(docker_calls), 1)
+
+    def test_host_replacement_opt_in_adds_managed_worker_loss_case(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(path),
+                "usage_host_replacement": "true",
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.bazel_call()
+        argv = call["argv"]
+        for name in FILTERS:
+            self.assertIn(f"--test_arg={name}", argv)
+        self.assertIn(f"--test_arg={HOST_REPLACEMENT_FILTER}", argv)
+        self.assertIn("Passed all 4 handoffs with 12 local adapter completions", result.stdout)
+        self.assertIn("sender-worker loss across host replacement", result.stdout)
+
+    def test_host_replacement_still_fails_without_real_model_completions(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(path),
+                "usage_host_replacement": "true",
+                "FAKE_BAZEL_MODE": "no-completions",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing real-model completions", result.stderr)
+        self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
 
     def test_honors_provided_docker_host(self):
         path = self.agent()

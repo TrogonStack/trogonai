@@ -2616,6 +2616,14 @@ and `session-quinn`. The task suppresses raw test output because a failed
 assertion can contain message text. A failed check, missing response or
 duplicate invocation fails the run.
 
+Add `--host-replacement` to stop the sender worker and replace the Team
+host after the model answers. The replacement recovers the sealed result
+without repeating the turn. Expect four passes and twelve adapter completions.
+
+```sh
+mise run teams:live-handoff --apple --host-replacement
+```
+
 The issuer and TLS provider endpoints are local test participants.
 These checks cover delivery and operator control. They do not assess
 answer quality or exercise a deployed identity provider.

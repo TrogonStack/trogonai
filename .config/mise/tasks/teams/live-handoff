@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Verify local Team handoffs with a model executable"
 #USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
+#USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
 #
 # Local operator check for the Apple Foundation Models recipe in
 # docs/how-to/serve-team-rosters.md, plus the managed lost-sender recovery case.
@@ -19,8 +20,15 @@ cases=(
   ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls
 )
 APPLE="${usage_apple:-false}"
+HOST_REPLACEMENT="${usage_host_replacement:-false}"
 scratch=""
 agent=""
+
+if [[ "$HOST_REPLACEMENT" == "true" ]]; then
+  cases+=(
+    ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls
+  )
+fi
 
 cleanup() {
   local status=$?
@@ -115,7 +123,13 @@ export DOCKER_HOST
 DOCKER_HOST="$(resolve_docker_host)"
 export TROGONAI_TEAM_TEST_AGENT="$agent"
 
-printf '%s\n' 'Checking autonomous delivery, signed review and lost-response recovery over TLS...'
+case_count=${#cases[@]}
+completion_count=$((case_count * 3))
+if [[ "$HOST_REPLACEMENT" == "true" ]]; then
+  printf '%s\n' 'Checking autonomous delivery, signed review, lost-response recovery and sender-worker loss across host replacement over TLS...'
+else
+  printf '%s\n' 'Checking autonomous delivery, signed review and lost-response recovery over TLS...'
+fi
 bazel test \
   --config=ci \
   --lockfile_mode=error \
@@ -139,4 +153,4 @@ bazel test \
     fi
     exit "${status[1]}"
   }
-printf '%s\n' 'Passed all 3 handoffs with 9 local adapter completions and no ignored tests.'
+printf '%s\n' "Passed all ${case_count} handoffs with ${completion_count} local adapter completions and no ignored tests."
