@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "vite dev --port 3000",
     "generate-routes": "tsr generate",
-    "build": "vite build && pnpm build:board-nats",
+    "build": "vite build && pnpm build:board-nats && pnpm build:scheduler",
     "build:board-nats": "vite build --config vite.board-nats.config.ts",
+    "build:scheduler": "vite build --config vite.server.config.ts",
     "preview": "vite preview",
     "serve:relay": "sh src/server/start-provider-relay.sh",
     "serve:oauth": "pnpm build && node src/server/start-provider-console.ts --mkcert",

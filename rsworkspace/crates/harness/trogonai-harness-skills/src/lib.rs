@@ -16,6 +16,7 @@ pub mod discovery;
 pub mod display;
 #[cfg(test)]
 pub(crate) mod hooked_directories;
+pub mod host_catalog;
 pub mod install;
 pub mod install_source;
 pub mod invocation;
@@ -60,11 +61,14 @@ pub use diagnostic::{
     resource_is_skill_file, skill_resource_segments, trace_diagnostics,
 };
 pub use discovery::{
-    SkillCandidateOpening, SkillDiscovery, linked_candidate_refusal, load_visible_skills,
-    load_visible_skills_with_authorities, open_validated_skill_candidate,
-    open_validated_skill_candidate_with_authorities, skill_file_refusal,
+    SkillCandidateOpening, SkillDiscovery, linked_candidate_refusal, load_explicit_skill_roots,
+    load_explicit_skill_roots_with_authorities, load_visible_skills, load_visible_skills_with_authorities,
+    open_validated_skill_candidate, open_validated_skill_candidate_with_authorities, skill_file_refusal,
 };
 pub use display::{CONTENT_NAME_PREFIX, display_name_from_output};
+pub use host_catalog::{
+    HostSkill, HostSkillRead, HostSkillReadError, HostSkillReadRequest, SkillCatalog, SkillError, SkillLimits,
+};
 pub use install::{
     FetchFailed, FetchFailedError, InstallError, InstallHost, ManagedSkills, NoSkillFetcher, SkillFetcher,
 };

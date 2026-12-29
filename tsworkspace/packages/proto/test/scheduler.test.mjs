@@ -49,3 +49,18 @@ test('scheduler queries preserve an optional next occurrence and a completed sch
   assert.equal(list.schedules[0].nextOccurrenceAt, undefined);
   assert.deepEqual(list.schedules[0].lastOccurrenceAt, row.nextOccurrenceAt);
 });
+
+test('schedule lookups carry the definition, delivery and message recorded at creation', () => {
+  const schedule = {
+    scheduleId: 's',
+    enabled: true,
+    completed: false,
+    schedule: { kind: { case: 'every', value: { every: { seconds: 300n } } } },
+    delivery: { kind: { case: 'natsMessage', value: { subject: 'due.task' } } },
+  };
+  const message = { content: { contentType: 'text/plain', data: new Uint8Array([1, 2]) }, headers: [] };
+  const found = roundTrip(api.GetScheduleResponseSchema, { schedule, message });
+  assert.equal(found.schedule.schedule.kind.value.every.seconds, 300n);
+  assert.equal(found.schedule.delivery.kind.value.subject, 'due.task');
+  assert.deepEqual([...found.message.content.data], [1, 2]);
+});

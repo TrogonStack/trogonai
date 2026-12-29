@@ -2,10 +2,11 @@
 //!
 //! The terminal guest holds no connections. The host does, behind the
 //! `trogonstack:trogonai-mcp/client` import, so `/mcp` here reads what the host has
-//! configured and shows it. Adding, removing, authenticating, and browsing
-//! features stay with the host; asking the guest for them answers
-//! [`ProviderError::Unsupported`], which is a capability nobody wired up
-//! rather than one that failed.
+//! configured and shows it, and `/mcp resource` and `/mcp prompt` ask one
+//! configured server through the same import. Adding, removing and
+//! authenticating servers stay with the host; asking the guest for them
+//! answers [`ProviderError::Unsupported`], which is a capability nobody wired
+//! up rather than one that failed.
 //!
 //! The listing is written from what the broker says and nothing more. The
 //! native `/mcp list` knows where a server was configured and how it is
@@ -14,19 +15,35 @@
 
 use crate::constants::{HOST_ONLY_SUBCOMMANDS, NAME_ECHO_LIMIT, WRITE_CANNOT_FAIL};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
-use trogonai_harness_mcp::command_provider::{Display, Outcome, ProviderError, Request, ServerCatalog};
+use futures_util::FutureExt;
+use trogonai_harness_host::NoFileSystem;
+use trogonai_harness_mcp::command::McpCommands;
+use trogonai_harness_mcp::command_provider::{Display, Outcome, Provider, ProviderError, Request, ServerCatalog};
 use trogonai_harness_text::TerminalSafe;
 
 use crate::bindings::trogonstack::trogonai_invocation::capability_discovery;
 use crate::bindings::trogonstack::trogonai_invocation::types::Capability;
 use crate::bindings::trogonstack::trogonai_mcp::client;
 
-/// One configured server as the broker reported it, with its tool names when
-/// it offers tools.
+mod features;
+use features::{HostFeatures, Listing};
+
+/// One configured server as the broker reported it.
 struct ServerEntry {
     server: client::ConfiguredServer,
-    tools: Option<Vec<String>>,
+    tools: ToolListing,
+}
+
+/// What asking one server for its tools came to.
+enum ToolListing {
+    /// The server offers no tools.
+    NotOffered,
+    /// Every tool it offers, by name.
+    Names(Vec<String>),
+    /// It offers tools and would not list them.
+    Failed(ProviderError),
 }
 
 /// The listing and summary `/mcp` shows, read once from the host broker.
@@ -36,7 +53,8 @@ pub(crate) struct HostCatalog {
 }
 
 impl HostCatalog {
-    /// Reads every configured server and its tools from the host broker.
+    /// Reads every configured server and its tools from the host broker. A
+    /// server that cannot list its tools says so without hiding the others.
     ///
     /// # Errors
     ///
@@ -51,9 +69,12 @@ impl HostCatalog {
         let mut entries = Vec::with_capacity(servers.len());
         for server in servers {
             let tools = if server.capabilities.tools {
-                Some(tool_names(&broker, &server.id).await?)
+                match tool_names(&broker, &server.id).await {
+                    Ok(names) => ToolListing::Names(names),
+                    Err(error) => ToolListing::Failed(error),
+                }
             } else {
-                None
+                ToolListing::NotOffered
             };
             entries.push(ServerEntry { server, tools });
         }
@@ -98,11 +119,41 @@ pub(crate) fn answer(rest: &str, request: &Request<'_>) -> Result<Outcome, Provi
             request.catalog.list_servers_and_tools()?,
         )));
     }
-    let subcommand = trimmed.split([' ', '\t']).next().unwrap_or_default();
+    let (subcommand, arguments) = trimmed.split_once([' ', '\t']).unwrap_or((trimmed, ""));
+    match subcommand {
+        "resource" | "prompt" if arguments.is_empty() => {
+            let usage = if subcommand == "resource" {
+                "usage: /mcp resource [list|templates|read|complete] ..."
+            } else {
+                "usage: /mcp prompt [list|get|complete] ..."
+            };
+            return Ok(Outcome::shown(Display::Line(usage.to_owned())));
+        }
+        "resource" | "prompt" => return browse(&format!("{subcommand} {arguments}"), request),
+        _ => {}
+    }
     if HOST_ONLY_SUBCOMMANDS.contains(&subcommand) {
         return Err(ProviderError::Unsupported);
     }
-    Ok(Outcome::shown(Display::Line("usage: /mcp [list]".to_owned())))
+    Ok(Outcome::shown(Display::Line(
+        "usage: /mcp [list|resource|prompt]".to_owned(),
+    )))
+}
+
+/// Answers `resource` and `prompt` with the native command's own parsing and
+/// wording, over the host broker. It is given no files or home, so none of the
+/// commands that change a profile could act from here.
+fn browse(command: &str, request: &Request<'_>) -> Result<Outcome, ProviderError> {
+    let request = Request {
+        home: None,
+        catalog: request.catalog,
+        authentication: None,
+        features: Some(request.features.unwrap_or(&HostFeatures)),
+    };
+    McpCommands::new(Arc::new(NoFileSystem))
+        .handle(command, &request)
+        .now_or_never()
+        .unwrap_or(Err(ProviderError::Unsupported))
 }
 
 /// Whether `command` is `/mcp` or `/mcp <rest>`, and if so what `<rest>` is.
@@ -120,12 +171,16 @@ fn granted() -> bool {
 }
 
 async fn tool_names(broker: &client::Broker, server: &client::ServerId) -> Result<Vec<String>, ProviderError> {
+    let mut listing = Listing::default();
     let mut names = Vec::new();
     let mut cursor = None;
     loop {
         let page = broker.list_tools(server.clone(), cursor).await.map_err(broker_error)?;
-        names.extend(page.tools.into_iter().map(|tool| tool.name));
-        cursor = page.next_cursor;
+        for tool in page.tools {
+            listing.count_item(tool.name.len())?;
+            names.push(tool.name);
+        }
+        cursor = listing.turn_page(page.next_cursor)?;
         if cursor.is_none() {
             return Ok(names);
         }
@@ -152,15 +207,31 @@ fn render_listing(entries: &[ServerEntry]) -> String {
             writeln!(out, "    name={} version={}", safe(&info.name), safe(&info.version)).expect(WRITE_CANNOT_FAIL);
         }
         match &entry.tools {
-            Some(names) if names.is_empty() => out.push_str("    tools=0\n"),
-            Some(names) => {
+            ToolListing::Names(names) if names.is_empty() => out.push_str("    tools=0\n"),
+            ToolListing::Names(names) => {
                 write!(out, "    tools={}:", names.len()).expect(WRITE_CANNOT_FAIL);
                 for name in names {
                     write!(out, " {}", safe(name)).expect(WRITE_CANNOT_FAIL);
                 }
                 out.push('\n');
             }
-            None => out.push_str("    tools=unavailable\n"),
+            ToolListing::NotOffered => out.push_str("    tools=unavailable\n"),
+            ToolListing::Failed(error) => {
+                writeln!(out, "    tools=failed: {}", safe(&error.to_string())).expect(WRITE_CANNOT_FAIL);
+            }
+        }
+        let offered = &server.capabilities;
+        let features: Vec<&str> = [
+            (offered.resources, "resources"),
+            (offered.resource_templates, "templates"),
+            (offered.prompts, "prompts"),
+            (offered.completion, "completion"),
+        ]
+        .into_iter()
+        .filter_map(|(offered, name)| offered.then_some(name))
+        .collect();
+        if !features.is_empty() {
+            writeln!(out, "    features={}", features.join(",")).expect(WRITE_CANNOT_FAIL);
         }
     }
     out

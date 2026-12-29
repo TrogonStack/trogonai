@@ -46,6 +46,10 @@ fn launch(url: &str, home: &Path) -> Command {
     if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }
+    // Runs every scenario here through the hosted component when one is named.
+    if let Some(component) = SystemEnv.var_os("TROGONAI_HOSTED_COMPONENT") {
+        command.env("TROGONAI_HOSTED_COMPONENT", component);
+    }
     command.arg("hosted-acp").current_dir(home)
         .env("HOME", home)
         .env("HTTP_PROXY", "http://127.0.0.1:1")
@@ -328,9 +332,61 @@ fn hosted_checkpoints_fail_closed() {
             "_libtrogonai/before_model_call" | "_libtrogonai/before_tool_call" => json!({}),
             _ => panic!("unexpected {method}"),
         });
-        assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+        let expected = if before_model { "refusal" } else { "cancelled" };
+        assert_eq!(response["result"]["stopReason"], expected, "{response}");
         assert!(response.get("error").is_none(), "{response}");
         assert_eq!(provider.request_count(), usize::from(!before_model));
+    }
+}
+
+#[test]
+fn hosted_refusal_keeps_receipts_only_for_answered_calls() {
+    for answered in 0..=2 {
+        let provider = Provider::hosted(vec![
+            tool("first", "send", json!({})),
+            tool("second", "send", json!({})),
+        ]);
+        let home = tempfile::tempdir().expect("home");
+        let mut client = AcpClient::start(launch(provider.url(), home.path()));
+        let mut init = initialize(&["send"], 3);
+        let hosted = &mut init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"];
+        hosted["trackCorrections"] = json!(true);
+        hosted["callUsage"] = json!(true);
+        hosted["reconcileTools"] = json!(true);
+        let id = session(&mut client, init);
+        let mut checkpoints = 0;
+        let response = run(&mut client, &id, |method, params| match method {
+            "_libtrogonai/before_model_call" if answered == 0 => {
+                json!({"messages":[{"id":"same","text":"one"},{"id":"same","text":"two"}]})
+            }
+            "_libtrogonai/before_model_call" => json!({"messages":[]}),
+            "_libtrogonai/after_model_call" => {
+                checkpoints += 1;
+                assert_eq!(params["sessionId"], id);
+                assert_eq!(params["step"], checkpoints);
+                assert_eq!(params["call"], checkpoints);
+                if checkpoints == answered {
+                    json!({})
+                } else {
+                    json!({"messages":[{"id":"revise","text":CORRECTION}]})
+                }
+            }
+            other => panic!("unexpected {other}"),
+        });
+        assert_eq!(response["result"]["stopReason"], "refusal", "{response}");
+        assert_eq!(checkpoints, answered);
+        assert_eq!(provider.request_count(), answered);
+        let receipts = response["result"]["_meta"]["libtrogonai"]["hosted"]["calls"]
+            .as_array()
+            .expect("call receipts");
+        assert_eq!(receipts.len(), answered);
+        for (index, receipt) in receipts.iter().enumerate() {
+            assert_eq!(receipt["call"], index + 1);
+            assert_eq!(receipt["step"], index + 1);
+            assert_eq!(receipt["attempt"], 1);
+            assert!(receipt["elapsedMs"].is_u64());
+            assert!(receipt["usage"].is_object());
+        }
     }
 }
 

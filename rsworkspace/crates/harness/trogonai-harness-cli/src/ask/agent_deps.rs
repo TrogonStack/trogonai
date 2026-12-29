@@ -2065,6 +2065,19 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
     config: RuntimeConfig,
     queued: QueuedPrompt,
 ) -> Result<(), ProcessQueuedPromptError> {
+    process_queued_prompt_with_model_call(ctx, semantic, lifecycle, config, queued, None).await
+}
+
+/// [`process_queued_prompt_default`], running `model_call` around each model
+/// call of this turn. Subagents the turn starts do not receive it.
+pub(crate) async fn process_queued_prompt_with_model_call<T: HttpTransport + Clone + 'static>(
+    ctx: &AskContext<'_, T>,
+    semantic: Option<Rc<dyn SemanticPresentationSink>>,
+    lifecycle: LifecycleContext<'_>,
+    config: RuntimeConfig,
+    queued: QueuedPrompt,
+    model_call: Option<Arc<dyn trogonai_harness_agent::model_call_hook::ModelCallHook>>,
+) -> Result<(), ProcessQueuedPromptError> {
     let credential = ctx.provider_credential().map_err(|error| ProcessQueuedPromptError {
         message: error.to_string(),
     })?;
@@ -2176,7 +2189,7 @@ pub(crate) async fn process_queued_prompt_default<T: HttpTransport + Clone + 'st
         context: TraceContext::default(),
         steering: None,
         subagent_status_renderer,
-        model_call: None,
+        model_call: model_call.as_deref(),
         adoptions: None,
         history_recovery: None,
     };

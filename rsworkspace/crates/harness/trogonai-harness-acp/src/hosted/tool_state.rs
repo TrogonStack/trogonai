@@ -7,11 +7,13 @@
     )
 )]
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use serde::Serialize;
 use serde_json::Value;
+use trogonai_harness_contracts::{HostToolConcurrency, ToolConcurrencyCapacity};
+use trogonai_harness_tooling::host_tool_runtime::HostToolDefinition;
 use trogonai_harness_types::{ToolCall, ToolCallId, ToolName};
 
 use crate::jsonrpc::{ErrorData, RpcError, error_code};
@@ -26,6 +28,9 @@ enum Outcome {
     Succeeded,
     Failed,
     Terminal,
+    // A terminal snapshot cannot promise a reply for a callback still waiting.
+    #[serde(rename = "unknown")]
+    InFlight,
     Unknown,
 }
 
@@ -39,6 +44,7 @@ struct Receipt {
 
 #[derive(Default)]
 struct Ledger {
+    reads: HashMap<ToolName, ToolConcurrencyCapacity>,
     seen: HashSet<ToolCallId>,
     batches: Vec<Vec<Receipt>>,
 }
@@ -55,11 +61,38 @@ impl Ledger {
             .find(|entry| entry.tool_call_id == *id)
     }
 
-    fn unknown(&self) -> Option<&Receipt> {
+    fn pending(&self) -> Option<&Receipt> {
         self.batches
             .last()?
             .iter()
-            .find(|entry| entry.outcome == Outcome::Unknown)
+            .find(|entry| matches!(entry.outcome, Outcome::Unknown | Outcome::InFlight))
+    }
+
+    fn admits(&self, name: &ToolName, id: Option<&ToolCallId>) -> bool {
+        let Some(batch) = self.batches.last() else { return true };
+        let mut capacity = self.reads.get(name).copied().unwrap_or(ToolConcurrencyCapacity::SERIAL);
+        let mut active = 0;
+        let mut group = 0;
+        let mut selected_group = None;
+        for entry in batch {
+            if entry.outcome == Outcome::Unknown {
+                return false;
+            }
+            let read = self.reads.get(&entry.name);
+            if read.is_none() {
+                group += 1;
+            }
+            if entry.outcome == Outcome::InFlight {
+                active += 1;
+                capacity = capacity.min(read.copied().unwrap_or(ToolConcurrencyCapacity::SERIAL));
+            }
+            if (entry.outcome == Outcome::InFlight || id == Some(&entry.tool_call_id))
+                && *selected_group.get_or_insert(group) != group
+            {
+                return false;
+            }
+        }
+        active < capacity.get()
     }
 }
 
@@ -67,9 +100,27 @@ impl Ledger {
 pub(crate) struct ToolState(Mutex<Ledger>);
 
 impl ToolState {
+    pub(crate) fn new(tools: &[HostToolDefinition]) -> Self {
+        let reads = tools
+            .iter()
+            .filter_map(|tool| match tool.execution_policy.concurrency() {
+                HostToolConcurrency::BoundedRead(capacity) => Some((tool.spec.name.clone(), capacity)),
+                HostToolConcurrency::Serial => None,
+            })
+            .collect();
+        Self(Mutex::new(Ledger {
+            reads,
+            ..Ledger::default()
+        }))
+    }
+
+    pub(crate) fn restricted(&self, name: &ToolName) -> bool {
+        !self.0.lock().is_ok_and(|ledger| ledger.admits(name, None))
+    }
+
     pub(crate) fn begin_batch(&self, calls: &[ToolCall], exclusive: &HashSet<ToolName>) {
         let Ok(mut ledger) = self.0.lock() else { return };
-        if calls.is_empty() || ledger.unknown().is_some() {
+        if calls.is_empty() || ledger.pending().is_some() {
             return;
         }
         let mut batch = Vec::with_capacity(calls.len());
@@ -99,7 +150,7 @@ impl ToolState {
     }
 
     pub(crate) fn blocked(&self) -> bool {
-        !self.0.lock().is_ok_and(|ledger| ledger.unknown().is_none())
+        !self.0.lock().is_ok_and(|ledger| ledger.pending().is_none())
     }
 
     pub(crate) fn eligible(&self, id: &ToolCallId) -> bool {
@@ -131,34 +182,21 @@ impl ToolState {
         }
     }
 
-    // A dropped future may never return from the write or the wait. Only a validated response can clear uncertainty.
-    pub(crate) fn dispatch(&self, id: &ToolCallId, name: &str) -> bool {
-        let Ok(mut ledger) = self.0.lock() else { return false };
-        if ledger.unknown().is_some() {
-            return false;
+    pub(crate) fn dispatch<'a>(&'a self, id: &'a ToolCallId, name: &ToolName) -> Option<Dispatch<'a>> {
+        let mut ledger = self.0.lock().ok()?;
+        if !ledger.admits(name, Some(id)) {
+            return None;
         }
-        let Some(entry) = ledger.current(id) else { return false };
-        if entry.name.as_str() != name || entry.outcome != Outcome::NotDispatched {
-            return false;
+        let entry = ledger.current(id)?;
+        if entry.name != *name || entry.outcome != Outcome::NotDispatched {
+            return None;
         }
-        entry.outcome = Outcome::Unknown;
-        true
-    }
-
-    pub(crate) fn settle(&self, id: &ToolCallId, failed: bool, terminal: bool) -> bool {
-        let Ok(mut ledger) = self.0.lock() else { return false };
-        let Some(entry) = ledger.current(id) else { return false };
-        if entry.outcome != Outcome::Unknown {
-            return false;
-        }
-        entry.outcome = if failed {
-            Outcome::Failed
-        } else if terminal {
-            Outcome::Terminal
-        } else {
-            Outcome::Succeeded
-        };
-        true
+        entry.outcome = Outcome::InFlight;
+        Some(Dispatch {
+            state: self,
+            id,
+            outcome: Outcome::Unknown,
+        })
     }
 
     pub(crate) fn batches(&self) -> Value {
@@ -168,7 +206,7 @@ impl ToolState {
 
     pub(crate) fn error(&self) -> Option<RpcError> {
         let ledger = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        let pending = ledger.unknown()?;
+        let pending = ledger.pending()?;
         let error = RpcError {
             code: error_code::INTERNAL_ERROR,
             message: "The host must reconcile the tool call before retrying.".into(),
@@ -178,6 +216,34 @@ impl ToolState {
             }),
         };
         Some(error.with_hosted(Value::Object(Default::default())))
+    }
+}
+
+// Dropping a callback during the write or wait leaves its own receipt unknown.
+pub(crate) struct Dispatch<'a> {
+    state: &'a ToolState,
+    id: &'a ToolCallId,
+    outcome: Outcome,
+}
+
+impl Dispatch<'_> {
+    pub(crate) fn settle(mut self, failed: bool, terminal: bool) {
+        self.outcome = if failed {
+            Outcome::Failed
+        } else if terminal {
+            Outcome::Terminal
+        } else {
+            Outcome::Succeeded
+        };
+    }
+}
+
+impl Drop for Dispatch<'_> {
+    fn drop(&mut self) {
+        let mut ledger = self.state.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = ledger.current(self.id) {
+            entry.outcome = self.outcome;
+        }
     }
 }
 

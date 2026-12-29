@@ -24,6 +24,20 @@ pub fn error_message(status: HttpStatus, detail: &str) -> String {
     http_diagnostic(status, detail, Some(title), MAX_PUBLISHED_ERROR_BYTES)
 }
 
+/// Keeps a `413` readable as one once it travels as a bad request.
+pub(crate) fn oversized_request_detail(detail: String) -> String {
+    let rendered = detail
+        .strip_prefix("API request failed · ")
+        .unwrap_or(&detail)
+        .strip_prefix("HTTP 413")
+        .is_some_and(|after| after.is_empty() || after.starts_with(": ") || after.starts_with(" · "));
+    if rendered || crate::stream_failure::names_oversized_request(&detail) {
+        detail
+    } else {
+        error_message(HttpStatus::new(413), &detail)
+    }
+}
+
 /// What a retry policy is told when a request failed.
 ///
 /// The same body without the headline: a policy reads the status, the provider
@@ -38,22 +52,35 @@ fn http_diagnostic(status: HttpStatus, detail: &str, title: Option<&str>, max_by
         return format!("HTTP {status}");
     }
 
-    let Some(error) = error_object(detail) else {
+    let Ok(Value::Object(root)) = serde_json::from_str(detail) else {
+        return fallback_bounded(status, detail, max_bytes);
+    };
+    let recovery_code = crate::stream_failure::recovery_code(&root);
+    let Some(error) = root
+        .get("error")
+        .and_then(Value::as_object)
+        .or_else(|| recovery_code.map(|_| root.get("providerError").and_then(Value::as_object).unwrap_or(&root)))
+    else {
         return fallback_bounded(status, detail, max_bytes);
     };
 
     let param = error.get("param").and_then(Value::as_object);
-    let code = string_field(&error, "code")
-        .or_else(|| string_field(&error, "type"))
+    let code = string_field(error, "code")
+        .or_else(|| string_field(error, "type"))
         .or_else(|| param.and_then(|param| string_field(param, "name")));
-    let message = string_field(&error, "message").or_else(|| param.and_then(|param| string_field(param, "message")));
-    let provider = string_field(&error, "provider").or_else(|| message.and_then(provider_from_gateway_message));
+    let message = string_field(error, "message").or_else(|| param.and_then(|param| string_field(param, "message")));
+    let provider = string_field(error, "provider").or_else(|| message.and_then(provider_from_gateway_message));
 
     let mut raw = String::new();
     if let Some(title) = title {
         let _ = write!(raw, "{title} · ");
     }
     let _ = write!(raw, "HTTP {status}");
+    if let Some(name) = recovery_code {
+        let _ = write!(raw, " [{name}]");
+    }
+    let code = code.filter(|&name| Some(name) != recovery_code);
+    let message = message.filter(|&text| Some(text) != recovery_code);
     if let Some(provider) = provider {
         let _ = write!(raw, " · Provider: {provider}");
     }

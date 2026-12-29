@@ -2229,6 +2229,94 @@ fn start_prompt_stores_a_turn_that_resolves_through_the_handler() {
 }
 
 #[test]
+fn hosted_route_opens_one_session_without_a_home_or_backend() {
+    let registry = trogonai_harness_config::Registry::parse_json(
+        r#"{"localproxy":{
+            "protocol":"openai-chat-completions","base_url":"http://127.0.0.1:1234",
+            "auth":{"type":"bearer","env":"TEST_PROXY_KEY"},
+            "model_metadata":{"test/model":{"context_window":128000,"max_output_tokens":4096}}
+        }}"#,
+    )
+    .expect("route");
+    let route = crate::hosted::HostedRoute::new(registry, Credential::new("fixture").unwrap()).unwrap();
+    let sink = Collected::default();
+    let mut state = route.server(OfflineTransport, Box::new(sink.clone()), crate::fixture::server_host());
+    let backend: Rc<dyn SessionBackend<_>> = Rc::new(crate::session_backend::NoSessionBackend);
+    let handler: Rc<dyn PromptHandler<_>> = Rc::new(NoPromptHandler);
+    let mut request = |id, method: &str, params| {
+        let message = Message {
+            id: Some(RequestId::Integer(id)),
+            method: method.to_owned(),
+            params: Some(params),
+            ..Message::default()
+        };
+        block_on(dispatch(&mut state, &message, &backend, &handler)).expect("request delivered");
+        sink.frames()
+            .iter()
+            .map(|frame| serde_json::from_str::<serde_json::Value>(frame).unwrap())
+            .find(|frame| frame["id"] == id)
+            .expect("response")
+    };
+    let initialized = request(
+        1,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": 1, "clientCapabilities": {"_meta": {"libtrogonai": {
+                "instructions": "Answer", "tools": [], "hosted": {"version": 1, "maxSteps": 1}
+            }}}
+        }),
+    );
+    assert_eq!(initialized["result"]["protocolVersion"], 1, "{initialized}");
+    let params = serde_json::json!({"cwd":"/","mcpServers":[]});
+    let opened = request(2, "session/new", params.clone());
+    let id = opened["result"]["sessionId"].as_str().expect("session id");
+    let duplicate = request(3, "session/new", params);
+    assert_eq!(duplicate["error"]["code"], error_code::INVALID_PARAMS);
+    assert_eq!(state.active_session_id(), Some(id));
+}
+
+#[test]
+fn hosted_prompt_only_consumes_the_turn_after_validation() {
+    let sink = Collected::default();
+    let mut state = crate::fixture::server_state_writing(sink.clone());
+    state.active_session = Some(crate::fixture::active_session());
+    let params = serde_json::json!({
+        "protocolVersion": 1, "clientCapabilities": {"_meta": {"libtrogonai": {
+            "instructions": "Answer", "tools": [],
+            "hosted": {"version": 1, "maxSteps": 1}
+        }}}
+    });
+    let init = parse_initialize_request(Some(&params), true, SessionMethods::NONE).expect("initialize");
+    let (hosted, _, _) =
+        crate::hosted::HostedTurn::parse(&init, Some(&params), Default::default()).expect("hosted turn");
+    state.connection.borrow_mut().hosted = Some(hosted.into());
+    let session = state.active_session_id().expect("session").to_owned();
+    let prompt = |id, text: &str| Message {
+        id: Some(RequestId::Integer(id)),
+        method: "session/prompt".to_owned(),
+        params: Some(serde_json::json!({"sessionId":session,"prompt":[{"type":"text","text":text}]})),
+        ..Message::default()
+    };
+    let handler: Rc<dyn PromptHandler<OfflineTransport>> = Rc::new(NoPromptHandler);
+    let blank = prompt(1, " \t\n");
+    crate::hosted::admit_request(&state, AcpMethod::SessionPrompt, blank.params.as_ref()).expect("literal text");
+    block_on(start_prompt(&mut state, &blank, &handler)).expect("refusal delivered");
+    assert!(state.active_prompt.is_none());
+    let error: serde_json::Value = serde_json::from_str(&sink.frames()[0]).expect("prompt refusal");
+    assert_eq!(error["error"]["code"], error_code::INVALID_PARAMS);
+
+    let corrected = prompt(2, "hello");
+    crate::hosted::admit_request(&state, AcpMethod::SessionPrompt, corrected.params.as_ref()).expect("retry");
+    block_on(start_prompt(&mut state, &corrected, &handler)).expect("turn started");
+    assert!(state.active_prompt.is_some());
+    let next = prompt(3, "again");
+    assert!(crate::hosted::admit_request(&state, AcpMethod::SessionPrompt, next.params.as_ref()).is_err());
+    state.reap_active_prompt_if_ready().expect("answer delivered");
+    assert!(state.active_prompt.is_none());
+    assert!(crate::hosted::admit_request(&state, AcpMethod::SessionPrompt, next.params.as_ref()).is_err());
+}
+
+#[test]
 fn identified_prompt_retries_replay_the_terminal_response() {
     let sink = Collected::default();
     let mut state = crate::fixture::server_state_writing(sink.clone());
@@ -2731,6 +2819,9 @@ fn changed_host_tool_schemas_report_a_mismatch_without_restoring_old_tools() {
 #[cfg(unix)]
 #[path = "tool_cancellation_tests.rs"]
 mod tool_cancellation_tests;
+
+#[path = "server_catalog_refresh_tests.rs"]
+mod catalog_refresh_tests;
 
 #[test]
 fn a_replayed_provider_failure_keeps_the_code_a_client_matches_on() {

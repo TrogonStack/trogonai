@@ -8,6 +8,7 @@ import { startBoardNats, type BoardNats } from './board-nats-config.ts';
 import { composeGateway, composeTLS } from './compose-demo.ts';
 import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
+import { hostedScheduler, refuseScheduler, SchedulerSetupError } from './hosted-scheduler.ts';
 import { gatewayProbe } from './llm-gateway.ts';
 import { localOAuth } from './local-oauth.ts';
 import { localhostTLS } from './localhost-tls.ts';
@@ -20,6 +21,8 @@ let boardNats: BoardNats | undefined;
 async function start() {
   const { features } = dashboardOptions(process.argv.slice(2));
   const compose = process.env.TROGONAI_COMPOSE_DEMO === '1';
+  if (!compose) refuseScheduler(process.env);
+  const scheduler = compose ? await hostedScheduler(process.env, features) : undefined;
   const boardConfigured =
     compose &&
     (boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL) !== undefined ||
@@ -65,11 +68,15 @@ async function start() {
     composeIssuer: compose ? config.issuer : undefined,
     board: compose ? localBoardGateway(process.env, origin, boardNats) : undefined,
     boardConfigured,
+    scheduler,
   });
   const { server } = createConsoleServer(compose ? composeTLS(directory) : localhostTLS(), handler);
   server.on('upgrade', handler.upgrade);
-  server.once('close', () => void boardNats?.close());
-  server.once('close', backend.close);
+  server.once('close', () => {
+    backend.close();
+    handler.close();
+    void boardNats?.close();
+  });
   server.on('error', () => {
     void boardNats?.close();
     backend.close();
@@ -94,7 +101,7 @@ try {
   await boardNats?.close();
   // The Compose path parses the saved leaf key, so its errors can quote it.
   console.error(
-    error instanceof DashboardConfigError
+    error instanceof DashboardConfigError || error instanceof SchedulerSetupError
       ? error.message
       : process.env.TROGONAI_COMPOSE_DEMO === '1'
         ? 'Cannot start the Compose Console. Verify setup and backend health.'

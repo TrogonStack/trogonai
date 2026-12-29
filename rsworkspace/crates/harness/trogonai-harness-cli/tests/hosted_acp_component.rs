@@ -1,0 +1,80 @@
+//! A launch that names a component runs in it or does not run.
+#![allow(clippy::expect_used, clippy::panic)]
+
+use std::net::TcpListener;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use serde_json::json;
+
+fn launch(component: &Path, home: &Path, port: u16) -> Output {
+    command(component, home, port).output().expect("launch")
+}
+
+fn command(component: &Path, home: &Path, port: u16) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    command
+        .env_clear()
+        .arg("hosted-acp")
+        .current_dir(home)
+        .env("HOME", home)
+        .env("TROGONAI_HOSTED_COMPONENT", component)
+        .env(
+            "TROGONAI_HOSTED_PROVIDER",
+            json!({"localproxy":{
+                "protocol":"openai-chat-completions", "base_url":format!("http://127.0.0.1:{port}/v1"),
+                "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
+                "model_metadata":{"pty/model":{"context_window":128000}}
+            }})
+            .to_string(),
+        )
+        .env("TROGONAI_HOSTED_PROXY_KEY", "secret-proxy-key");
+    command
+}
+
+#[test]
+fn a_component_launch_refuses_lifecycle_hooks_it_cannot_run() {
+    let home = tempfile::tempdir().expect("home");
+    let ended = command(Path::new("/hosted.wasm"), home.path(), 9)
+        .env("TROGONAI_HOSTED_HOOK_COMPONENT", "/hook.wasm")
+        .output()
+        .expect("launch");
+    let stderr = String::from_utf8_lossy(&ended.stderr);
+    assert!(!ended.status.success());
+    assert!(ended.stdout.is_empty());
+    assert!(stderr.contains("cannot run lifecycle hooks"), "{stderr}");
+}
+
+#[test]
+fn a_component_that_cannot_run_ends_the_launch_without_a_native_turn() {
+    let home = tempfile::tempdir().expect("home");
+    let files = tempfile::tempdir().expect("files");
+    let garbage = files.path().join("garbage.wasm");
+    std::fs::write(&garbage, b"private file").expect("write");
+    let empty = files.path().join("empty.wasm");
+    // A valid component that exports none of the hosted world.
+    std::fs::write(&empty, b"\0asm\x0d\0\x01\0").expect("write");
+    let proxy = TcpListener::bind("127.0.0.1:0").expect("proxy");
+    proxy.set_nonblocking(true).expect("nonblocking");
+    let port = proxy.local_addr().expect("address").port();
+
+    for (component, reason) in [
+        (Path::new(""), "absolute component path"),
+        (Path::new("relative.wasm"), "absolute component path"),
+        (&files.path().join("missing.wasm"), "component:"),
+        (&garbage, "component:"),
+        (&empty, "component:"),
+    ] {
+        let ended = launch(component, home.path(), port);
+        let stderr = String::from_utf8_lossy(&ended.stderr);
+        assert!(!ended.status.success(), "{}", component.display());
+        assert!(ended.stdout.is_empty(), "{}", component.display());
+        assert!(stderr.contains(reason), "{}: {stderr}", component.display());
+        assert!(
+            !stderr.contains("secret-proxy-key") && !stderr.contains("private file"),
+            "{stderr}"
+        );
+    }
+    assert!(proxy.accept().is_err(), "a failed launch reached the proxy");
+    assert_eq!(std::fs::read_dir(home.path()).expect("home").count(), 0);
+}

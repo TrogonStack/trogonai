@@ -18,6 +18,8 @@ use trogonai_harness_types::{Layout, Metrics, Span};
 
 use crate::{Runtime, WasiTerminalOutput};
 
+pub(crate) mod feedback;
+
 #[derive(Default)]
 pub(crate) struct Rendering {
     pub(crate) transcript: TranscriptRuntime,
@@ -31,6 +33,7 @@ pub(crate) struct Rendering {
     selection: Option<Span>,
     /// The full-transcript screen, when Ctrl+O has given it the terminal.
     pub(crate) full_transcript: FullTranscriptSurface,
+    status: feedback::TurnStatus,
 }
 
 impl Runtime {
@@ -183,6 +186,7 @@ impl Rendering {
             rows: self.transcript.layout.rows(),
             cols: self.transcript.layout.cols(),
         };
+        let context = &self.with_status(context);
         let mut requests = std::mem::take(&mut self.transcript.render_requests);
         let result = AppRenderRuntime::new(&mut requests)
             .flush_requested_frame(

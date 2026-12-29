@@ -1,8 +1,11 @@
 //! How a failed provider stream is classified, by HTTP status or by the code
 //! the provider names.
 
+use serde_json::{Map, Value};
 use trogonai_harness_contracts::provider::refuses_for_quota;
 use trogonai_harness_types::HttpStatus;
+
+use crate::constants::{MISSING_MODEL, REQUEST_TOO_LARGE};
 
 /// How a non-success HTTP status is classified for a direct Responses turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +69,9 @@ pub(crate) fn named_failure_kind(code: &str) -> Option<StreamFailureKind> {
 #[must_use]
 pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {
     match status.code() {
-        400 => StreamFailureKind::InvalidRequest,
+        // An unknown model or route and an unprocessable request fail the same
+        // way when sent again, and the catch-all below is retried as a 502.
+        400 | 404 | 422 => StreamFailureKind::InvalidRequest,
         401 => StreamFailureKind::Unauthorized,
         403 => StreamFailureKind::Forbidden,
         413 => StreamFailureKind::RequestTooLarge,
@@ -86,20 +91,85 @@ pub const fn failure_kind(status: HttpStatus) -> StreamFailureKind {
 /// balance is quota, not pacing, so it never slows the requests after it.
 #[must_use]
 pub(crate) fn refusal_kind(status: HttpStatus, body: &str) -> StreamFailureKind {
+    if status.denies_access() {
+        return failure_kind(status);
+    }
     if refuses_for_quota(status.code(), body) {
         return StreamFailureKind::QuotaExhausted;
     }
-    let names_missing_model = serde_json::from_str::<serde_json::Value>(body).is_ok_and(|value| {
-        value.get("error").is_some_and(|error| {
-            ["code", "type"]
-                .iter()
-                .any(|field| error.get(field).and_then(serde_json::Value::as_str) == Some("model_not_found"))
-        })
-    });
-    if names_missing_model {
+    if serde_json::from_str::<Value>(body)
+        .ok()
+        .as_ref()
+        .and_then(Value::as_object)
+        .is_some_and(|root| body_names(root, MISSING_MODEL))
+    {
         return StreamFailureKind::InvalidRequest;
     }
     failure_kind(status)
+}
+
+/// Whether a refusal says the requested model does not exist.
+///
+/// Reads the provider's own JSON body and the diagnostic [`crate::error_message`]
+/// renders from it, so a refusal keeps this meaning after it crossed a host.
+#[must_use]
+pub fn names_missing_model(detail: &str) -> bool {
+    names_code(detail, MISSING_MODEL)
+}
+
+/// Whether a refusal carries the structured code for a request too large to send.
+#[must_use]
+pub fn names_oversized_request(detail: &str) -> bool {
+    names_code(detail, REQUEST_TOO_LARGE)
+}
+
+fn names_code(detail: &str, code: &str) -> bool {
+    if let Ok(Value::Object(root)) = serde_json::from_str::<Value>(detail) {
+        return body_names(&root, code);
+    }
+    let rendered = detail
+        .strip_prefix("API request failed · ")
+        .or_else(|| detail.strip_prefix("API access denied · "))
+        .unwrap_or(detail);
+    let Some(rest) = rendered.strip_prefix("HTTP ") else {
+        return false;
+    };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return false;
+    }
+    let rest = &rest[digits..];
+    if let Some(body) = rest.strip_prefix(": ") {
+        return serde_json::from_str::<Value>(body)
+            .ok()
+            .as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(|root| body_names(root, code));
+    }
+    rest.strip_prefix(" [")
+        .and_then(|rest| rest.split_once(']'))
+        .is_some_and(|(name, _)| name == code)
+}
+
+/// Only a structured provider field may appear beside the status, before any free text.
+pub(crate) fn recovery_code(root: &Map<String, Value>) -> Option<&'static str> {
+    [MISSING_MODEL, REQUEST_TOO_LARGE]
+        .into_iter()
+        .find(|code| body_names(root, code))
+}
+
+fn body_names(root: &Map<String, Value>, code: &str) -> bool {
+    let names = |object: &Map<String, Value>| {
+        ["code", "type"]
+            .iter()
+            .any(|field| object.get(*field).and_then(Value::as_str) == Some(code))
+    };
+    root.get("code").and_then(Value::as_str) == Some(code)
+        || ["error", "providerError"].iter().any(|key| {
+            root.get(*key)
+                .and_then(Value::as_object)
+                .is_some_and(|error| names(error) || error.get("error").and_then(Value::as_object).is_some_and(names))
+        })
 }
 
 #[cfg(test)]

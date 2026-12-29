@@ -22,16 +22,25 @@ use trogonai_harness_types::{ProviderUsage, SessionId, ToolCallId, ToolName};
 use crate::HostState;
 use crate::core::trogonstack::trogonai_telemetry::{sink, types};
 
+mod constants;
+mod gate;
+
+use constants::{MAX_CONTEXT_PATH_BYTES, MAX_IDENTIFIER_BYTES, MAX_SHORT_LABEL_BYTES};
+
 impl sink::Host for HostState {
     fn enabled(&mut self) -> bool {
-        self.telemetry.is_some()
+        self.telemetry.as_ref().is_some_and(gate::sink_enabled)
     }
 
     fn submit(&mut self, entry: types::TelemetryRecord) {
-        if let Some(sink) = &self.telemetry
-            && let Some(record) = record_in(entry)
-        {
-            sink.record(record);
+        let Some(sink) = self.telemetry.as_ref() else {
+            return;
+        };
+        if !gate::sink_enabled(sink) {
+            return;
+        }
+        if let Some(record) = record_in(entry) {
+            gate::submit(sink, record);
         }
     }
 }
@@ -133,6 +142,72 @@ const fn network_kind_in(kind: types::NetworkCallKind) -> NetworkCallKind {
     }
 }
 
+fn is_sha256_hex(raw: &str) -> bool {
+    raw.len() == 64 && raw.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn valid_agent_version(raw: Option<String>) -> Option<String> {
+    raw.filter(|value| value.strip_prefix("sha256:").is_some_and(is_sha256_hex))
+}
+
+fn valid_identifier(raw: &str, max_bytes: usize) -> bool {
+    !raw.is_empty()
+        && raw.len() <= max_bytes
+        && !raw.starts_with(['/', '\\'])
+        && raw.as_bytes().get(1) != Some(&b':')
+        && !raw.contains("..")
+        && raw
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-' | b'/' | b':' | b'@' | b'+'))
+}
+
+fn optional_identifier(raw: Option<String>, max_bytes: usize) -> Option<String> {
+    raw.filter(|value| valid_identifier(value, max_bytes))
+}
+
+fn valid_short_label(raw: Option<String>) -> Option<String> {
+    raw.filter(|value| {
+        !value.is_empty()
+            && value.len() <= MAX_SHORT_LABEL_BYTES
+            && value
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    })
+}
+
+fn valid_context_path(path: &str) -> bool {
+    if path.is_empty()
+        || path.len() > MAX_CONTEXT_PATH_BYTES
+        || path.starts_with(['/', '\\'])
+        || path.as_bytes().get(1) == Some(&b':')
+        || path.bytes().any(|byte| byte < 0x20 || byte == 0x7f)
+    {
+        return false;
+    }
+    if path.starts_with('~') && path != "~" && !path.starts_with("~/") {
+        return false;
+    }
+    !path.split(['/', '\\']).any(|segment| segment == "..")
+}
+
+fn usage_in(usage: types::TokenUsage) -> Option<ProviderUsage> {
+    let usage = ProviderUsage {
+        input_tokens: usage.input,
+        output_tokens: usage.output,
+        cache_read_tokens: usage.cache_read,
+        cache_write_tokens: usage.cache_write,
+        reasoning_tokens: usage.reasoning,
+        charged_micros: usage.charged_micros,
+    };
+    (usage.input_tokens.is_some()
+        || usage.output_tokens.is_some()
+        || usage.cache_read_tokens.is_some()
+        || usage.cache_write_tokens.is_some()
+        || usage.reasoning_tokens.is_some()
+        || usage.charged_micros.is_some())
+    .then_some(usage)
+}
+
 fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
     Some(match record {
         types::TelemetryRecord::TurnStarted(started) => TelemetryRecord::TurnStarted(TurnStartedRecord {
@@ -141,8 +216,8 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             started_at: unix(started.started_at),
             trace_state: started.trace_state.as_deref().and_then(TraceState::new),
             previous_turn: started.previous_turn.and_then(context_in),
-            agent_version: started.agent_version,
-            model_profile: started.model_profile,
+            agent_version: valid_agent_version(started.agent_version),
+            model_profile: optional_identifier(started.model_profile, MAX_IDENTIFIER_BYTES),
         }),
         types::TelemetryRecord::TurnFinished(finished) => TelemetryRecord::TurnFinished(TurnFinishedRecord {
             span: position_in(finished.span)?,
@@ -150,47 +225,52 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             started_at: unix(finished.started_at),
             duration: Duration::from_nanos(finished.duration_nanos),
             outcome: outcome_in(finished.outcome),
-            agent_version: finished.agent_version,
-            model_profile: finished.model_profile,
+            agent_version: valid_agent_version(finished.agent_version),
+            model_profile: optional_identifier(finished.model_profile, MAX_IDENTIFIER_BYTES),
         }),
-        types::TelemetryRecord::ModelCall(call) => TelemetryRecord::ModelCall(Box::new(ModelCallRecord {
-            span: position_in(call.span)?,
-            scope: scope_in(call.scope),
-            started_at: unix(call.started_at),
-            duration: Duration::from_nanos(call.duration_nanos),
-            first_output_at: call.first_output_at.map(unix),
-            purpose: purpose_in(call.purpose),
-            attempt: call.attempt,
-            provider: call.provider,
-            requested_model: call.requested_model,
-            response_model: call.response_model,
-            response_id: call.response_id,
-            usage: call.usage.map(|usage| ProviderUsage {
-                input_tokens: usage.input,
-                output_tokens: usage.output,
-                cache_read_tokens: usage.cache_read,
-                cache_write_tokens: usage.cache_write,
-                reasoning_tokens: usage.reasoning,
-                charged_micros: usage.charged_micros,
-            }),
-            finish_reason: call.finish_reason,
-            failure: call.failure.map(failure_in),
-        })),
-        types::TelemetryRecord::ToolCall(call) => TelemetryRecord::ToolCall(ToolCallRecord {
-            span: position_in(call.span)?,
-            scope: scope_in(call.scope),
-            started_at: unix(call.started_at),
-            duration: Duration::from_nanos(call.duration_nanos),
-            tool: ToolName::new(call.tool).ok()?,
-            call_id: ToolCallId::new(call.call_id).ok()?,
-            kind: kind_in(call.kind),
-            outcome: tool_outcome_in(call.outcome),
-            // What the component reports leaves the machine: only names a
-            // skill could have are kept, never a host path.
-            skill: call
-                .skill
-                .and_then(|skill| trogonai_harness_skills::skill_use(&skill.name, skill.resource.as_deref())),
-        }),
+        types::TelemetryRecord::ModelCall(call) => {
+            if call.attempt == 0 || !valid_identifier(&call.requested_model, MAX_IDENTIFIER_BYTES) {
+                return None;
+            }
+            TelemetryRecord::ModelCall(Box::new(ModelCallRecord {
+                span: position_in(call.span)?,
+                scope: scope_in(call.scope),
+                started_at: unix(call.started_at),
+                duration: Duration::from_nanos(call.duration_nanos),
+                first_output_at: call.first_output_at.filter(|first| *first >= call.started_at).map(unix),
+                purpose: purpose_in(call.purpose),
+                attempt: call.attempt,
+                provider: valid_short_label(call.provider),
+                requested_model: call.requested_model,
+                response_model: optional_identifier(call.response_model, MAX_IDENTIFIER_BYTES),
+                response_id: optional_identifier(call.response_id, MAX_IDENTIFIER_BYTES),
+                usage: call.usage.and_then(usage_in),
+                finish_reason: valid_short_label(call.finish_reason),
+                failure: call.failure.map(failure_in),
+            }))
+        }
+        types::TelemetryRecord::ToolCall(call) => {
+            if !valid_identifier(&call.tool, MAX_IDENTIFIER_BYTES)
+                || !valid_identifier(&call.call_id, MAX_IDENTIFIER_BYTES)
+            {
+                return None;
+            }
+            TelemetryRecord::ToolCall(ToolCallRecord {
+                span: position_in(call.span)?,
+                scope: scope_in(call.scope),
+                started_at: unix(call.started_at),
+                duration: Duration::from_nanos(call.duration_nanos),
+                tool: ToolName::new(call.tool).ok()?,
+                call_id: ToolCallId::new(call.call_id).ok()?,
+                kind: kind_in(call.kind),
+                outcome: tool_outcome_in(call.outcome),
+                // What the component reports leaves the machine: only names a
+                // skill could have are kept, never a host path.
+                skill: call
+                    .skill
+                    .and_then(|skill| trogonai_harness_skills::skill_use(&skill.name, skill.resource.as_deref())),
+            })
+        }
         types::TelemetryRecord::NetworkCall(call) => {
             TelemetryRecord::NetworkCall(NetworkCallRecord {
                 span: position_in(call.span)?,
@@ -205,9 +285,10 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
             })
         }
         types::TelemetryRecord::ContextRule(rule) => {
-            // The path leaves the machine, so one that names it is dropped
-            // here rather than trusted to the component.
-            if rule.path.starts_with(['/', '\\']) || rule.path.as_bytes().get(1) == Some(&b':') {
+            // The path and revision leave the machine, so host paths, traversals,
+            // control characters, and raw text are dropped here rather than trusted
+            // to the component.
+            if !valid_context_path(&rule.path) {
                 return None;
             }
             TelemetryRecord::ContextRule(ContextRuleRecord {
@@ -220,7 +301,7 @@ fn record_in(record: types::TelemetryRecord) -> Option<TelemetryRecord> {
                     types::ContextRuleLoadReason::TurnStart => ContextRuleLoadReason::TurnStart,
                     types::ContextRuleLoadReason::ToolTarget => ContextRuleLoadReason::ToolTarget,
                 },
-                action: rule_action_in(rule.action),
+                action: rule_action_in(rule.action)?,
             })
         }
     })
@@ -235,17 +316,27 @@ const fn rule_scope_in(scope: types::ContextRuleScope) -> ContextRuleScope {
     }
 }
 
-fn rule_action_in(action: types::ContextRuleAction) -> ContextRuleAction {
-    match action {
-        types::ContextRuleAction::Loaded(shown) => ContextRuleAction::Loaded {
-            bytes: shown.bytes,
-            revision: shown.revision,
-        },
-        types::ContextRuleAction::Truncated(cut) => ContextRuleAction::Truncated {
-            bytes: cut.bytes,
-            observed_bytes: cut.observed_bytes,
-            revision: cut.revision,
-        },
+fn rule_action_in(action: types::ContextRuleAction) -> Option<ContextRuleAction> {
+    Some(match action {
+        types::ContextRuleAction::Loaded(shown) => {
+            if !is_sha256_hex(&shown.revision) {
+                return None;
+            }
+            ContextRuleAction::Loaded {
+                bytes: shown.bytes,
+                revision: shown.revision,
+            }
+        }
+        types::ContextRuleAction::Truncated(cut) => {
+            if cut.bytes > cut.observed_bytes || !is_sha256_hex(&cut.revision) {
+                return None;
+            }
+            ContextRuleAction::Truncated {
+                bytes: cut.bytes,
+                observed_bytes: cut.observed_bytes,
+                revision: cut.revision,
+            }
+        }
         types::ContextRuleAction::Omitted(reason) => ContextRuleAction::Omitted(match reason {
             types::ContextRuleOmission::HomeUnavailable => ContextRuleOmission::HomeUnavailable,
             types::ContextRuleOmission::HomeOutsideWorkspace => ContextRuleOmission::HomeOutsideWorkspace,
@@ -257,7 +348,7 @@ fn rule_action_in(action: types::ContextRuleAction) -> ContextRuleAction {
             types::ContextRuleOmission::SelectionCap => ContextRuleOmission::SelectionCap,
             types::ContextRuleOmission::TotalLimit => ContextRuleOmission::TotalLimit,
         }),
-    }
+    })
 }
 
 #[cfg(test)]

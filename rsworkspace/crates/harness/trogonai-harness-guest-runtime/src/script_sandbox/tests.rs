@@ -49,3 +49,32 @@ fn limits_cross_to_the_host_in_its_units() {
         (2_000, 7, 1 << 20)
     );
 }
+
+#[test]
+fn a_program_cancelled_before_it_starts_never_reaches_the_host() {
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    let inputs = ScriptInputs::derived(std::time::SystemTime::UNIX_EPOCH, "return 1");
+
+    let step = futures_executor::block_on(WitScriptSandbox.start("return 1", ScriptLimits::default(), inputs, cancel))
+        .expect("a cancelled start is a stopped program, not a missing sandbox");
+
+    assert!(matches!(
+        step,
+        ScriptStep::Stopped {
+            stop: ScriptStopError::Cancelled,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn a_host_that_refuses_to_start_says_why() {
+    for refused in [
+        wit::StartError::Unavailable("no sandbox".to_owned()),
+        wit::StartError::InvalidLimits("no sandbox".to_owned()),
+    ] {
+        let ScriptStartError::Unavailable(reason) = start_error(refused);
+        assert_eq!(reason, "no sandbox");
+    }
+}

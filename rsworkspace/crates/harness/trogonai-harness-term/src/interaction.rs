@@ -24,6 +24,7 @@ pub(crate) struct State {
     pub question: QuestionPrompt,
     approval_reply: Option<oneshot::Sender<PromptAnswer>>,
     question_reply: Option<oneshot::Sender<Answered>>,
+    opened: u64,
 }
 
 pub(crate) struct Interaction {
@@ -46,11 +47,18 @@ impl Interaction {
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().expect("terminal interaction")
     }
+    /// Whether a person is being asked something.
+    pub fn waiting(&self) -> bool {
+        let state = self.state();
+        state.approval_reply.is_some() || state.question_reply.is_some()
+    }
     pub fn take_redraw(&self) -> bool {
         self.redraw.swap(false, Ordering::SeqCst)
     }
     pub fn clear(&self) {
-        let mut state = self.state();
+        self.close(&mut self.state());
+    }
+    fn close(&self, state: &mut State) {
         state.approval.clear(&self.tracer);
         state.question.discard(&self.tracer, "turn_closed");
         state.approval_reply.take();
@@ -88,6 +96,9 @@ impl Interaction {
         cancel: &CancelToken,
         remember: bool,
     ) -> Option<PromptAnswer> {
+        if cancel.is_cancelled() {
+            return None;
+        }
         let request_id = loop {
             let current = self.next_request.load(Ordering::SeqCst);
             let next = current.checked_add(1)?;
@@ -101,7 +112,7 @@ impl Interaction {
         };
         let request = request.numbered(request_id).without_amendment();
         let (sender, receiver) = oneshot::channel();
-        {
+        let opened = {
             let mut state = self.state();
             if state.approval_reply.is_some() || state.question_reply.is_some() {
                 return None;
@@ -113,16 +124,18 @@ impl Interaction {
                 OfferedAnswers::WithoutRemembering
             });
             state.approval_reply = Some(sender);
-        }
+            state.opened = state.opened.wrapping_add(1);
+            state.opened
+        };
         self.redraw.store(true, Ordering::SeqCst);
+        let _closing = Closing(self, opened);
         let cancelled = cancel.cancelled();
         futures_util::pin_mut!(receiver, cancelled);
         let answer = match futures_util::future::select(receiver, cancelled).await {
             futures_util::future::Either::Left((answer, _)) => answer.ok(),
             futures_util::future::Either::Right(_) => None,
         };
-        self.clear();
-        answer
+        answer.filter(|_| !cancel.is_cancelled())
     }
 
     pub fn approval_byte(&self, byte: u8) -> bool {
@@ -223,19 +236,34 @@ impl Interaction {
     }
 }
 
+/// Takes a prompt down when whoever asked it stops waiting.
+struct Closing<'a>(&'a Interaction, u64);
+
+impl Drop for Closing<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        if state.opened == self.1 {
+            self.0.close(&mut state);
+        }
+    }
+}
+
 #[async_trait]
 impl QuestionAsker for Interaction {
     async fn ask(&self, entries: &[QuestionBatchEntry]) -> Result<Answered, AskFailure> {
         let (sender, receiver) = oneshot::channel();
-        {
+        let opened = {
             let mut state = self.state();
             if state.approval_reply.is_some() || state.question_reply.is_some() {
                 return Err(AskFailure::Unreachable);
             }
             state.question.sync(&self.tracer, entries, FreeformSlot::Offered);
             state.question_reply = Some(sender);
-        }
+            state.opened = state.opened.wrapping_add(1);
+            state.opened
+        };
         self.redraw.store(true, Ordering::SeqCst);
+        let _closing = Closing(self, opened);
         receiver.await.map_err(|_| AskFailure::Interrupted)
     }
 }
@@ -248,10 +276,12 @@ pub(crate) fn label(call: &ToolCall) -> String {
 /// The question about `call` when nothing knows more about it than its name
 /// and what it was given: the arguments, masked for secrets and escaped.
 pub(crate) fn described(call: &ToolCall) -> Option<PermissionRequest> {
-    let preview =
-        ProseDisplay::encode(trogonai_harness_text::mask_secrets(&call.arguments_json).as_str(), 4096).into_string();
+    let preview = ProseDisplay::encode(&crate::rendering::feedback::redacted(&call.arguments_json), 4096).into_string();
     PermissionRequest::new(0, label(call))
         .ok()?
         .showing_arguments(preview)
         .ok()
 }
+
+#[cfg(test)]
+mod tests;

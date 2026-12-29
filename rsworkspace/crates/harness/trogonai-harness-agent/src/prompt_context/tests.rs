@@ -1,4 +1,5 @@
 use trogonai_harness_types::ToolCall;
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
 
 use super::*;
 use crate::permission_recovery::PERMISSION_RECOVERY_FINAL_GUIDANCE;
@@ -1028,4 +1029,36 @@ fn only_fallback_can_trade_output_space_for_input_inside_the_window() {
         assert_eq!(policy.reduced_output(&caps, 24_000), None);
         assert_eq!(policy.context_after_reply(15_615, "abcde"), 15_615);
     }
+}
+
+#[test]
+fn history_window_respects_input_capacity_even_when_the_target_is_larger() {
+    let turns: Vec<_> = (0..4)
+        .map(|_| HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new("request"), "answer"))))
+        .collect();
+    let newest = select_recent_context(&turns, 1, None, Default::default()).estimated_tokens;
+    let selected = select_recent_context(&turns, 1_000, Some(2 * newest), Default::default());
+    assert_eq!(selected.cut.turns, 3);
+    assert_eq!(selected.estimated_tokens, newest);
+}
+
+#[test]
+fn history_window_accounts_for_runtime_notes_before_keeping_an_exchange() {
+    let mut turn = AssistantHistoryTurn::new(UserTurn::new("task"), "done");
+    turn.execution.context_notes.push(PersistedContextNote {
+        after_tool_steps: 0,
+        note: ContextNote {
+            kind: ContextNoteKind::RuntimeGuidance,
+            sources: Vec::new(),
+            text: "large ".repeat(500),
+        },
+    });
+    let selected = select_recent_context(
+        &[HistoryTurn::Assistant(Box::new(turn))],
+        100,
+        Some(100),
+        Default::default(),
+    );
+    assert_eq!(selected.cut.turns, 1);
+    assert_eq!(selected.estimated_tokens, 0);
 }

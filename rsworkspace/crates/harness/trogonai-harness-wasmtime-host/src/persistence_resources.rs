@@ -11,6 +11,14 @@ struct Budget {
     limit: usize,
 }
 pub(crate) struct Lease(Arc<Budget>);
+
+pub(crate) struct Suspension(Arc<Budget>);
+impl Drop for Suspension {
+    fn drop(&mut self) {
+        self.0.used.store(0, Ordering::Release);
+    }
+}
+
 impl Drop for Lease {
     fn drop(&mut self) {
         self.0.used.fetch_sub(1, Ordering::AcqRel);
@@ -28,6 +36,16 @@ impl PersistenceResources {
             limit,
         }))
     }
+    /// Reserve an idle budget until settlement finishes. The checked increment in
+    /// acquire cannot admit a lease at usize::MAX, even with an unlimited budget.
+    pub(crate) fn try_suspend(&self) -> Option<Suspension> {
+        self.0
+            .used
+            .compare_exchange(0, usize::MAX, Ordering::AcqRel, Ordering::Acquire)
+            .ok()?;
+        Some(Suspension(self.0.clone()))
+    }
+
     pub fn acquire(&self) -> Option<Arc<Lease>> {
         #[allow(
             deprecated,
@@ -42,3 +60,6 @@ impl PersistenceResources {
         Some(Arc::new(Lease(self.0.clone())))
     }
 }
+
+#[cfg(test)]
+mod tests;

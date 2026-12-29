@@ -27,7 +27,7 @@ mod residency_lifecycle_tests;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
@@ -40,7 +40,7 @@ use trogonai_harness_agent::external_work::{
     DeliveryId, DispatchState, ExternalAcceptance, ExternalAcceptanceId, ExternalLookup, ExternalOperationId,
     ExternalTransport, ExternalTransportError, ProducerId, RegisteredOperation,
 };
-use trogonai_harness_agent::portable_journal::{Journal, JournalToolResult};
+use trogonai_harness_agent::portable_journal::{Journal, JournalEvent, JournalToolResult};
 use trogonai_harness_contracts::provider::{
     EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
 };
@@ -56,22 +56,25 @@ use trogonai_harness_types::{
     ToolName, UnixMillis,
 };
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::{
-    config_store, host_tools, prompt_history, result_store, session_store, workspace,
+    config_store, guest_journal, host_tools, prompt_history, result_store, session_store, workspace,
 };
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai_tool::types as tool_types;
 use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogonai::agent::{
     Disposition, Observation, PermissionChoice, SessionEvent,
 };
-use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogonai::durable_worker_v1::LifecycleError;
+use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogonai::durable_worker_v1::{
+    LifecycleError, Restoration,
+};
 use trogonai_harness_wasmtime_host::durable_embed::trogonstack::trogonai::durable_journal_v1 as journal;
 use trogonai_harness_wasmtime_host::durable_journal::JournalGrant;
+use trogonai_harness_wasmtime_host::guest_journal::JournalAuthority;
 use trogonai_harness_wasmtime_host::{
     Capability, HostPolicy, HostProviderBackend, HostState, StoreScope, durable_embed, durable_embed_linker, engine,
     store,
 };
 use wasmtime::StoreContextMut;
 use wasmtime::component::Resource;
-use wasmtime::component::{Component, ResourceAny, Source, StreamConsumer, StreamResult};
+use wasmtime::component::{Component, HasSelf, ResourceAny, Source, StreamConsumer, StreamResult};
 
 const OPEN: &[u8] = br#"{"defaultModel":"rust/test1"}"#;
 const ARGUMENTS: &str = r#"{"request":"exact read-only request"}"#;
@@ -182,6 +185,7 @@ impl Drop for Directory {
 
 #[derive(Default)]
 struct Activity {
+    deny_session: AtomicBool,
     requests: Mutex<Vec<ProviderRequest>>,
     calls: Mutex<Vec<host_tools::ToolCall>>,
     token: Mutex<Option<CancelToken>>,
@@ -215,6 +219,9 @@ impl HostPolicy for ToolHost {
         Ok(())
     }
     fn session_access(&self) -> Result<(), session_store::SessionError> {
+        if self.activity.deny_session.load(Ordering::SeqCst) {
+            return Err(session_store::SessionError::NotFound);
+        }
         Ok(())
     }
     fn history_access(&self) -> Result<(), prompt_history::HistoryError> {
@@ -615,6 +622,84 @@ impl Harness {
         .unwrap();
         assert_eq!(self.activity.streams.load(Ordering::SeqCst), 0);
     }
+    async fn reopen(&mut self, id: &str) -> Result<Restoration, LifecycleError> {
+        let lifecycle = self.instance.trogonstack_trogonai_durable_worker_v1();
+        self.store
+            .run_concurrent(async |accessor| {
+                lifecycle
+                    .call_reopen(accessor, id.to_owned(), Some(OPEN.to_vec()))
+                    .await
+            })
+            .await
+            .unwrap()
+            .unwrap()
+    }
+    async fn activate(&mut self, worker: ResourceAny, request: &str) -> Disposition {
+        let lifecycle = self.instance.trogonstack_trogonai_durable_worker_v1();
+        let receipt = self
+            .store
+            .run_concurrent(async |accessor| {
+                lifecycle
+                    .worker()
+                    .call_activate(accessor, worker, request.to_owned())
+                    .await
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.request_id, request);
+        receipt.disposition
+    }
+    async fn refuse_direct_resume(&mut self, session: ResourceAny) {
+        let agent = self.instance.trogonstack_trogonai_agent();
+        let receipt = self
+            .store
+            .run_concurrent(async |accessor| agent.session().call_resume(accessor, session, "continue".into()).await)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.disposition, Disposition::Rejected);
+        assert!(self.activity.requests.lock().unwrap().is_empty());
+        assert!(self.activity.calls.lock().unwrap().is_empty());
+    }
+
+    async fn queue_follow_up(&mut self, session: ResourceAny) {
+        let agent = self.instance.trogonstack_trogonai_agent();
+        let receipt = self
+            .store
+            .run_concurrent(async |accessor| {
+                agent
+                    .session()
+                    .call_follow_up(
+                        accessor,
+                        session,
+                        "queued".into(),
+                        "read remote work".into(),
+                        Vec::new(),
+                    )
+                    .await
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.disposition, Disposition::Accepted, "{receipt:?}");
+    }
+
+    async fn run_pending(&mut self, session: ResourceAny, request: &str, input: &str) -> Disposition {
+        let agent = self.instance.trogonstack_trogonai_agent();
+        self.store
+            .run_concurrent(async |accessor| {
+                agent
+                    .session()
+                    .call_run_pending(accessor, session, request.into(), input.into())
+                    .await
+            })
+            .await
+            .unwrap()
+            .unwrap()
+            .disposition
+    }
+
     async fn attach(&mut self, session: ResourceAny) -> Result<ResourceAny, LifecycleError> {
         let lifecycle = self.instance.trogonstack_trogonai_durable_worker_v1();
         self.store
@@ -896,6 +981,232 @@ fn accept_then_kill(path: &Path) {
     ack.expect("accepting process must ACK durable result before SIGKILL");
 }
 
+async fn assert_continuation(fresh: &mut Harness, session: ResourceAny, worker: ResourceAny) {
+    fresh.refuse_direct_resume(session).await;
+    assert_eq!(fresh.activate(worker, "continue").await, Disposition::Pending);
+    fresh.observe(session).await;
+    let agent = fresh.instance.trogonstack_trogonai_agent();
+    tokio::time::timeout(
+        support::HANG_GUARD,
+        fresh.store.run_concurrent(async |accessor| {
+            loop {
+                let status = agent
+                    .session()
+                    .call_command_status(accessor, session, "continue".into())
+                    .await
+                    .unwrap();
+                if status.disposition == Disposition::Accepted {
+                    assert!(status.message.is_none());
+                    break;
+                }
+                assert_eq!(status.disposition, Disposition::Pending);
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(fresh.activate(worker, "continue").await, Disposition::Accepted);
+    assert_eq!(fresh.activate(worker, "turn").await, Disposition::Rejected);
+    assert_eq!(fresh.activate(worker, "other").await, Disposition::Rejected);
+    assert!(
+        fresh.activity.calls.lock().unwrap().is_empty(),
+        "restoration cannot redispatch remote work"
+    );
+    {
+        let requests = fresh.activity.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT)).count(), 1);
+    }
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn pending_follow_up_requires_current_execution_and_starts_once_after_reopen() {
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
+    let directory = Directory::new();
+    let storage = native_store(&directory.0);
+    let first = claim(storage.as_ref(), None, "queued").await;
+    let mut original = Harness::new_bound(None, false, &artifact).await;
+    let (session, id) = original.open().await;
+    original.grant(storage.clone(), id.clone(), first.clone());
+    let _worker = original.attach(session).await.unwrap();
+    original.queue_follow_up(session).await;
+    original.refuse_direct_resume(session).await;
+    assert_eq!(
+        original.run_pending(session, "turn", "follow_up/missing").await,
+        Disposition::Rejected
+    );
+    storage
+        .start(&first)
+        .await
+        .expect("invalid inputs must not consume the host start");
+    assert_eq!(
+        original.run_pending(session, "turn", "follow_up/queued").await,
+        Disposition::Rejected
+    );
+    let second = claim(storage.as_ref(), Some(first.epoch()), "next").await;
+    let before = storage.load(&journal_id(), LoadBounds::default()).await.unwrap();
+    assert_eq!(
+        original.run_pending(session, "turn", "follow_up/queued").await,
+        Disposition::Rejected
+    );
+    assert_eq!(
+        storage.load(&journal_id(), LoadBounds::default()).await.unwrap(),
+        before
+    );
+    assert!(original.activity.requests.lock().unwrap().is_empty());
+    assert!(original.activity.calls.lock().unwrap().is_empty());
+    drop(original);
+
+    let mut fresh = Harness::new_bound(None, false, &artifact).await;
+    fresh.grant(storage.clone(), id.clone(), second.clone());
+    let restored = fresh.reopen(id.as_str()).await.unwrap();
+    fresh.activity.deny_session.store(true, Ordering::SeqCst);
+    assert_eq!(
+        fresh.run_pending(restored.session, "turn", "follow_up/queued").await,
+        Disposition::Rejected
+    );
+    fresh.activity.deny_session.store(false, Ordering::SeqCst);
+    assert_eq!(
+        fresh.run_pending(restored.session, "turn", "follow_up/queued").await,
+        Disposition::Pending
+    );
+    fresh.observe(restored.session).await;
+    fresh.pending(restored.session).await;
+    assert!(matches!(
+        storage.start(&second).await,
+        Err(trogonai_harness_host::handoff::HandoffError::AlreadyRunning)
+    ));
+    assert_eq!(
+        fresh.run_pending(restored.session, "turn", "follow_up/queued").await,
+        Disposition::Rejected
+    );
+    assert_eq!(fresh.activate(restored.worker, "continue").await, Disposition::Rejected);
+    assert_eq!(fresh.activity.requests.lock().unwrap().len(), 1);
+    assert_eq!(fresh.activity.calls.lock().unwrap().len(), 1);
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires built trogonai-durable-bound-embed.wasm"
+)]
+#[tokio::test]
+async fn interrupted_worker_requires_a_recorded_result_before_continuing_once() {
+    let artifact = support::required_component(durable_bound_lifecycle::ARTIFACT);
+    let directory = Directory::new();
+    let storage = native_store(&directory.0);
+    let first = claim(storage.as_ref(), None, "original").await;
+    let mut original = Harness::new_bound(None, false, &artifact).await;
+    let (session, id) = original.open().await;
+    original.grant(storage.clone(), id.clone(), first.clone());
+    let worker = original.attach(session).await.unwrap();
+    original.prompt(session).await;
+    original.pending(session).await;
+    assert_eq!(original.activate(worker, "turn").await, Disposition::Rejected);
+    drop(original);
+
+    let second = claim(storage.as_ref(), Some(first.epoch()), "reconcile").await;
+    let mut uncertain = Harness::new_bound(None, false, &artifact).await;
+    uncertain.grant(storage.clone(), id.clone(), second.clone());
+    let restored = uncertain.reopen(id.as_str()).await.unwrap();
+    uncertain.queue_follow_up(restored.session).await;
+    let before = storage.load(&journal_id(), LoadBounds::default()).await.unwrap();
+    uncertain.refuse_direct_resume(restored.session).await;
+    assert_eq!(
+        uncertain
+            .run_pending(restored.session, "drain", "follow_up/queued")
+            .await,
+        Disposition::Rejected
+    );
+    assert_eq!(
+        uncertain.activate(restored.worker, "continue").await,
+        Disposition::Rejected
+    );
+    assert_eq!(
+        storage.load(&journal_id(), LoadBounds::default()).await.unwrap(),
+        before
+    );
+    assert!(uncertain.activity.calls.lock().unwrap().is_empty());
+    assert!(uncertain.activity.requests.lock().unwrap().is_empty());
+    drop(uncertain);
+
+    storage
+        .start(&second)
+        .await
+        .expect("refusal did not consume execution admission");
+    let authority =
+        trogonai_harness_acp::worker_handoff::WorkerAuthority::new(storage.store.clone(), second.clone()).unwrap();
+    let mut journal = Journal::open(Arc::new(authority), journal_id()).await.unwrap();
+    assert!(!journal.state().open_turn().unwrap().is_yielded());
+    journal.append(JournalEvent::ToolResult(result())).await.unwrap();
+    drop(journal);
+    let third = claim(storage.as_ref(), Some(second.epoch()), "recover").await;
+    let mut fresh = Harness::new_bound(None, false, &artifact).await;
+    fresh.grant(storage.clone(), id.clone(), third.clone());
+    assert!(matches!(
+        fresh.reopen("other-session").await,
+        Err(LifecycleError::Denied)
+    ));
+    let restored = fresh.reopen(id.as_str()).await.unwrap();
+    fresh.activity.deny_session.store(true, Ordering::SeqCst);
+    assert_eq!(fresh.activate(restored.worker, "continue").await, Disposition::Rejected);
+    fresh.activity.deny_session.store(false, Ordering::SeqCst);
+    assert!(fresh.activity.requests.lock().unwrap().is_empty());
+    assert_continuation(&mut fresh, restored.session, restored.worker).await;
+    let _successor = claim(storage.as_ref(), Some(third.epoch()), "replacement").await;
+    let before = storage.load(&journal_id(), LoadBounds::default()).await.unwrap();
+    assert_eq!(fresh.activate(restored.worker, "continue").await, Disposition::Rejected);
+    assert_eq!(
+        storage.load(&journal_id(), LoadBounds::default()).await.unwrap(),
+        before
+    );
+    assert_eq!(fresh.activity.requests.lock().unwrap().len(), 1);
+    assert!(fresh.activity.calls.lock().unwrap().is_empty());
+}
+
+async fn assert_live_resource_blocks_transfer(
+    harness: &mut Harness,
+    id: &SessionId,
+    worker: ResourceAny,
+    storage: &StoreFixture,
+    claim: &WorkerClaim,
+) {
+    let authority = JournalAuthority::new(harness.scope.clone(), id.clone(), storage.store.clone(), journal_id())
+        .await
+        .unwrap();
+    harness.store.data_mut().grant_journal_authority(authority);
+    let resource = harness
+        .store
+        .run_concurrent(async |accessor| {
+            <HasSelf<HostState> as guest_journal::HostWithStore<HostState>>::open(accessor, id.as_str().into()).await
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let before = storage.load(&journal_id(), LoadBounds::default()).await.unwrap();
+    let lifecycle = harness.instance.trogonstack_trogonai_durable_worker_v1();
+    let refused = harness
+        .store
+        .run_concurrent(async |accessor| lifecycle.worker().call_suspend(accessor, worker).await)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(refused, Err(LifecycleError::Denied)));
+    assert_eq!(
+        storage.load(&journal_id(), LoadBounds::default()).await.unwrap(),
+        before
+    );
+    assert_eq!(storage.settlement(claim).await.unwrap(), None);
+    assert_eq!(harness.activity.live.load(Ordering::SeqCst), 1);
+    assert_eq!(harness.activity.remote_dispatches.load(Ordering::SeqCst), 1);
+    guest_journal::HostHostJournal::drop(harness.store.data_mut(), resource).unwrap();
+}
+
 async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     let directory = Directory::new();
     let storage = native_store(&directory.0);
@@ -923,6 +1234,7 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
         .authority
         .clone();
     durable_bound_lifecycle::assert_captured_registration(&captured_authority);
+    assert_live_resource_blocks_transfer(&mut harness, &id, worker, &storage, &first).await;
     let lifecycle = harness.instance.trogonstack_trogonai_durable_worker_v1();
     let suspension = harness
         .store
@@ -972,15 +1284,31 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
     drop(storage);
     if kill_acceptor {
         accept_then_kill(&directory.0);
-    } else {
-        let accepting_store = native_store(&directory.0);
-        ExternalInbox::new(accepting_store.store, journal_id(), producer())
+    }
+    let reopened = native_store(&directory.0);
+    let inbox = ExternalInbox::new(reopened.store.clone(), journal_id(), producer());
+    let next = claim(reopened.as_ref(), Some(first.epoch()), "fresh-worker").await;
+    let persisted = reopened.store.clone();
+    let mut fresh = Harness::new_bound(Some((reopened.store.clone(), next.clone())), false, artifact).await;
+    fresh.grant(reopened, id.clone(), next);
+    let restored = fresh
+        .reopen(id.as_str())
+        .await
+        .expect("fresh canonical runtime restoration");
+    if !kill_acceptor {
+        assert!(inbox.pending().await.unwrap().is_empty());
+        let before = persisted.load(&journal_id(), LoadBounds::default()).await.unwrap();
+        fresh.refuse_direct_resume(restored.session).await;
+        assert_eq!(fresh.activate(restored.worker, "continue").await, Disposition::Rejected);
+        assert_eq!(
+            persisted.load(&journal_id(), LoadBounds::default()).await.unwrap(),
+            before
+        );
+        inbox
             .accept(&operation().id, DeliveryId::new("delivery-1").unwrap(), result())
             .await
             .unwrap();
     }
-    let reopened = native_store(&directory.0);
-    let inbox = ExternalInbox::new(reopened.store.clone(), journal_id(), producer());
     let pending = inbox.pending().await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].result, result());
@@ -989,22 +1317,6 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
         .await
         .unwrap();
     assert_eq!(pending[0].receipt, receipt);
-    let next = claim(reopened.as_ref(), Some(first.epoch()), "fresh-worker").await;
-    let persisted = reopened.store.clone();
-    let mut fresh = Harness::new_bound(Some((reopened.store.clone(), next.clone())), false, artifact).await;
-    fresh.grant(reopened, id.clone(), next);
-    let lifecycle = fresh.instance.trogonstack_trogonai_durable_worker_v1();
-    let restored = fresh
-        .store
-        .run_concurrent(async |accessor| {
-            lifecycle
-                .call_reopen(accessor, id.as_str().to_owned(), Some(OPEN.to_vec()))
-                .await
-        })
-        .await
-        .unwrap()
-        .unwrap()
-        .expect("fresh canonical runtime restoration");
     let restored_authority = Journal::open(persisted, journal_id())
         .await
         .unwrap()
@@ -1015,50 +1327,17 @@ async fn durable_remote_lifecycle(kill_acceptor: bool, artifact: &Path) {
         .authority
         .clone();
     assert_eq!(restored_authority, captured_authority);
-    let started = fresh
-        .store
-        .run_concurrent(async |accessor| {
-            lifecycle
-                .worker()
-                .call_activate(accessor, restored.worker, "continue".into())
-                .await
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(started.disposition, Disposition::Pending);
-    fresh.observe(restored.session).await;
-    let agent = fresh.instance.trogonstack_trogonai_agent();
-    tokio::time::timeout(
-        support::HANG_GUARD,
-        fresh.store.run_concurrent(async |accessor| {
-            loop {
-                let status = agent
-                    .session()
-                    .call_command_status(accessor, restored.session, "continue".into())
-                    .await
-                    .unwrap();
-                if status.disposition == Disposition::Accepted {
-                    assert!(status.message.is_none());
-                    break;
-                }
-                assert_eq!(status.disposition, Disposition::Pending);
-                tokio::time::sleep(Duration::from_millis(1)).await;
-            }
-        }),
-    )
-    .await
-    .unwrap()
-    .unwrap();
-    assert!(
-        fresh.activity.calls.lock().unwrap().is_empty(),
-        "restoration cannot redispatch remote work"
-    );
-    {
-        let requests = fresh.activity.requests.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0].messages.iter().filter(|message| matches!(message, trogonai_harness_types::chat::Message::ToolResult { content, .. } if support::runtime_note::without_note(content) == RESULT)).count(), 1);
+    for invalid in ["", "invalid request", "turn"] {
+        assert_eq!(fresh.activate(restored.worker, invalid).await, Disposition::Rejected);
+        assert_eq!(
+            inbox.pending().await.unwrap(),
+            pending,
+            "refusal consumed an accepted result"
+        );
     }
+    assert!(fresh.activity.requests.lock().unwrap().is_empty());
+    assert!(fresh.activity.calls.lock().unwrap().is_empty());
+    assert_continuation(&mut fresh, restored.session, restored.worker).await;
     assert!(
         inbox.pending().await.unwrap().is_empty(),
         "one logical result application"

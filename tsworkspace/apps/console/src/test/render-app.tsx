@@ -12,6 +12,7 @@ import { HierarchyClientProvider } from '@/features/hierarchy/context';
 import { NatsAdministrationClientProvider } from '@/features/nats-administration/context';
 import { ProjectsClientProvider } from '@/features/projects/context';
 import { ProviderConnectionsClientProvider } from '@/features/provider-connections/context';
+import type { SchedulesClients } from '@/features/schedules/client';
 import { SchedulesClientProvider } from '@/features/schedules/context';
 import { SecretsClientProvider } from '@/features/secrets/context';
 import type { DashboardFeature } from '@/lib/dashboard-features';
@@ -21,9 +22,14 @@ import { getRouter } from '../router';
 export function renderApp(
   path: string,
   backend: FakeBackend | undefined = createFakeBackend({ latencyMs: 0 }),
-  features: readonly DashboardFeature[] = [],
+  featuresOrSchedules: readonly DashboardFeature[] | SchedulesClients = [],
+  schedulesOverride?: SchedulesClients,
 ) {
   const resolvedBackend = backend ?? createFakeBackend({ latencyMs: 0 });
+  const features = Array.isArray(featuresOrSchedules) ? featuresOrSchedules : [];
+  const schedules: SchedulesClients =
+    schedulesOverride ??
+    (Array.isArray(featuresOrSchedules) ? resolvedBackend.schedules : (featuresOrSchedules as SchedulesClients));
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const router = getRouter(queryClient, createMemoryHistory({ initialEntries: [path] }));
   const view = render(
@@ -36,7 +42,7 @@ export function renderApp(
                 <SecretsClientProvider clients={resolvedBackend.secrets}>
                   <AgentVaultClientProvider clients={resolvedBackend.agentVault}>
                     <SourcesClientProvider clients={resolvedBackend.gatewaySources}>
-                      <SchedulesClientProvider clients={resolvedBackend.schedules}>
+                      <SchedulesClientProvider clients={schedules}>
                         <TenantCustodyClientProvider client={resolvedBackend.keyCustody}>
                           <NatsAdministrationClientProvider client={resolvedBackend.natsAdministration}>
                             <RouterProvider router={router} />

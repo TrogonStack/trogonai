@@ -48,6 +48,7 @@ struct Reports {
     reads: AtomicUsize,
     hold: AtomicBool,
     held: AtomicBool,
+    fail: AtomicBool,
     dropped: Arc<AtomicBool>,
     sent: Mutex<Vec<HttpRequest>>,
 }
@@ -72,6 +73,12 @@ impl HttpTransport for Reports {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
         self.sent.lock().unwrap().push(request);
         self.reads.fetch_add(1, Ordering::SeqCst);
+        if self.fail.load(Ordering::SeqCst) {
+            return Err(HttpError::Transport {
+                message: format!("upstream error carrying {KEY}"),
+                possibly_delivered: false,
+            });
+        }
         if self.hold.load(Ordering::SeqCst) {
             self.held.store(true, Ordering::SeqCst);
             return Ok(HttpResponse {
@@ -80,7 +87,7 @@ impl HttpTransport for Reports {
                 body: Box::pin(Held(self.dropped.clone())),
             });
         }
-        let body = serde_json::json!({ "results": [{ "model": format!("test/{KEY}"), "request_count": 3, "input_tokens": 10, "output_tokens": 20, "total_cost": 1.25 }] });
+        let body = serde_json::json!({ "results": [{ "model": format!("test/{KEY}"), "request_count": 3, "input_tokens": 10, "output_tokens": 20, "cached_input_tokens": 15, "cache_creation_input_tokens": 5, "reasoning_tokens": 4, "total_cost": 1.25 }] });
         Ok(HttpResponse {
             status: 200,
             headers: Default::default(),
@@ -135,6 +142,120 @@ async fn built_terminal_refreshes_usage_and_keeps_reading_keys_while_the_host_wa
             assert_eq!(request.method, trogonai_harness_host::Method::Get);
             assert!(request.url.starts_with("https://ai-gateway.vercel.sh/v1/report?"));
         }
+        keys.press(&[4]);
+        Ok::<(), anyhow::Error>(())
+    };
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person).map(|_| ()) }).await??;
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
+#[tokio::test]
+async fn built_terminal_reports_refused_usage_when_host_denies_grant() -> anyhow::Result<()> {
+    struct Denied;
+    #[async_trait]
+    impl UsageAuthority for Denied {
+        async fn resolve(&self, _: &CancelToken) -> Result<SelectedCredential, HttpError> {
+            Err(HttpError::InvalidRequest("no authorized account".to_owned()))
+        }
+    }
+
+    let reports = Arc::new(Reports::default());
+    let grant = UsageHttpGrant::new(
+        Arc::new(Denied),
+        reports.clone(),
+        Arc::new(trogonai_harness_host_native::BlockingTimer),
+    );
+    usage_failure(Some(grant), "AI Gateway refused this sign-in").await?;
+    assert_eq!(reports.reads.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
+#[tokio::test]
+async fn built_terminal_without_http_hooks_cannot_reach_usage_service() -> anyhow::Result<()> {
+    usage_failure(None, "couldn't reach AI Gateway").await
+}
+
+async fn usage_failure(grant: Option<UsageHttpGrant>, expected: &str) -> anyhow::Result<()> {
+    let path = required_component("trogonai-term.wasm");
+    let keys = Keys::default();
+    let screen = Screen::default();
+    let wasi = WasiCtx::builder()
+        .env("HOME", "/home/trogonai")
+        .env("TERM", "xterm-256color")
+        .stdin(keys.clone())
+        .stdout(screen.clone())
+        .stderr(screen.clone())
+        .build();
+    let capabilities =
+        NativeCapabilityOptions::default().with_terminal(Arc::new(ScriptedTerminal { keys: keys.clone() }));
+    let state = HostState::native_with_wasi(HostStores::in_memory(), capabilities, wasi);
+    let state = match grant {
+        Some(grant) => state.with_http_hooks(grant),
+        None => state,
+    };
+    let run = run_terminal_with_state(&path, state, None);
+    let person = async {
+        screen.wait_for(|text| text.contains('┃')).await?;
+        keys.press(b"/usage\r");
+        screen
+            .wait_for(|text| text.contains(expected) && text.contains("press r to retry"))
+            .await?;
+        assert!(!screen.text().contains(KEY));
+        let before = screen.text().len();
+        keys.press(&[3]);
+        screen.wait_for(|text| text.len() > before && !keys.pending()).await?;
+        keys.press(&[4]);
+        Ok::<(), anyhow::Error>(())
+    };
+    tokio::time::timeout(support::HANG_GUARD, async { tokio::try_join!(run, person).map(|_| ()) }).await??;
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
+#[tokio::test]
+async fn built_terminal_keeps_cached_usage_and_scrubs_errors_when_refresh_fails() -> anyhow::Result<()> {
+    let path = required_component("trogonai-term.wasm");
+    let keys = Keys::default();
+    let screen = Screen::default();
+    let reports = Arc::new(Reports::default());
+    let wasi = WasiCtx::builder()
+        .env("HOME", "/home/trogonai")
+        .env("TERM", "xterm-256color")
+        .stdin(keys.clone())
+        .stdout(screen.clone())
+        .stderr(screen.clone())
+        .build();
+    let capabilities =
+        NativeCapabilityOptions::default().with_terminal(Arc::new(ScriptedTerminal { keys: keys.clone() }));
+    let grant = UsageHttpGrant::new(
+        Arc::new(Authority),
+        reports.clone(),
+        Arc::new(trogonai_harness_host_native::BlockingTimer),
+    );
+    let state = HostState::native_with_wasi(HostStores::in_memory(), capabilities, wasi).with_http_hooks(grant);
+    let run = run_terminal_with_state(&path, state, None);
+    let person = async {
+        screen.wait_for(|text| text.contains('┃')).await?;
+        keys.press(b"/usage\r");
+        screen
+            .wait_for(|text| text.contains("[redacted]") && text.contains("1.25"))
+            .await?;
+        let reads_before = reports.reads.load(Ordering::SeqCst);
+        reports.fail.store(true, Ordering::SeqCst);
+        keys.press(b"r");
+        screen
+            .wait_for(|text| {
+                reports.reads.load(Ordering::SeqCst) > reads_before && text.contains("AI Gateway error, last updated")
+            })
+            .await?;
+        let text = screen.text();
+        assert!(text.contains("1.25"));
+        assert!(!text.contains(KEY));
+        let before = screen.text().len();
+        keys.press(&[3]);
+        screen.wait_for(|text| text.len() > before && !keys.pending()).await?;
         keys.press(&[4]);
         Ok::<(), anyhow::Error>(())
     };

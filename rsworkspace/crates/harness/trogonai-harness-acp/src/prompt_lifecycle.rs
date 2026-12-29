@@ -138,6 +138,9 @@ impl PromptLifecycle {
             .writer
             .lock()
             .write_response(request_id, &v2::prompt_response(&accepted.message_id))?;
+        if let Some(hosted) = &handles.connection.borrow().hosted {
+            let _ = hosted.accepted_message_id.set(accepted.message_id.clone());
+        }
         self.0.borrow_mut().accepted = Some(accepted.clone());
         let echo = v2::update(&Update::UserMessageChunk {
             message_id: &accepted.message_id,
@@ -225,10 +228,21 @@ impl PromptAnswer<'_> {
     ///
     /// Returns what the sink said when the frame could not be delivered.
     pub fn publish(&self, writer: &SharedWriter, id: Option<&RequestId>) -> Result<(), String> {
+        self.publish_with_hosted(writer, id, None)
+    }
+
+    pub(crate) fn publish_with_hosted(
+        &self,
+        writer: &SharedWriter,
+        id: Option<&RequestId>,
+        metadata: Option<serde_json::Value>,
+    ) -> Result<(), String> {
         match self {
             Self::Respond(Ok(result)) => writer.lock().write_response(id, result),
             Self::Respond(Err(error)) => writer.lock().write_error(id, error),
-            Self::Report { session_id, state, .. } => report(writer, session_id, &v2::state_update(*state)),
+            Self::Report { session_id, state, .. } => {
+                report_with_metadata(writer, session_id, &v2::state_update(*state), metadata)
+            }
         }
     }
 
@@ -331,7 +345,20 @@ fn ended_state(outcome: &TerminalOutcome) -> TurnState<'_> {
 
 /// Sends one version 2 update to `session_id`'s client.
 fn report(writer: &SharedWriter, session_id: &str, update_json: &str) -> Result<(), String> {
-    let params: serde_json::Value =
+    report_with_metadata(writer, session_id, update_json, None)
+}
+
+fn report_with_metadata(
+    writer: &SharedWriter,
+    session_id: &str,
+    update_json: &str,
+    metadata: Option<serde_json::Value>,
+) -> Result<(), String> {
+    let mut params: serde_json::Value =
         serde_json::from_str(&v2::session_update(session_id, update_json)).map_err(|error| error.to_string())?;
+    if let Some(metadata) = metadata {
+        params["update"]["_meta"]["libtrogonai/hosted"] = metadata;
+        crate::hosted::bound_response(&mut params["update"]);
+    }
     writer.lock().write_notification("session/update", &params)
 }

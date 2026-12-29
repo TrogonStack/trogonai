@@ -14,10 +14,11 @@ use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpError, ResponseBody};
 use trogonai_harness_types::{HttpStatus, ToolCallId, ToolName};
 
+use crate::diagnostic::oversized_request_detail;
 use crate::responses_reducer::{Reducer, ReducerError, ResponsesStreamSink, StreamLimits};
 use crate::sse::{SseError, SseReadError, SseReader, SseSource};
 use crate::stall::{StallWindow, StreamStallWatch};
-use crate::stream_failure::{StreamFailureKind, failure_kind};
+use crate::stream_failure::{StreamFailureKind, failure_kind, refusal_kind};
 
 struct BufferSource<'a> {
     buffer: &'a [u8],
@@ -287,18 +288,12 @@ fn transport_error(error: HttpError) -> ProviderError {
                 delivery: trogonai_harness_contracts::provider::Delivery::PossiblySent,
             },
         },
-        HttpError::Transport {
+        // Only the response body fails here, so the request was already served.
+        HttpError::Transport { message, .. } => ProviderError::Transport {
             message,
-            possibly_delivered,
-        } => ProviderError::Transport {
-            message,
-            failure: trogonai_harness_contracts::provider::NetworkFailure {
-                cause: trogonai_harness_contracts::provider::NetworkFailureCause::TransportInterrupted,
-                delivery: if possibly_delivered {
-                    trogonai_harness_contracts::provider::Delivery::PossiblySent
-                } else {
-                    trogonai_harness_contracts::provider::Delivery::DefinitelyUnsent
-                },
+            failure: NetworkFailure {
+                cause: NetworkFailureCause::TransportInterrupted,
+                delivery: Delivery::PossiblySent,
             },
         },
     }
@@ -337,7 +332,10 @@ pub fn provider_error_for_failure(kind: StreamFailureKind, detail: String) -> Pr
         StreamFailureKind::QuotaExhausted => ProviderError::QuotaExhausted,
         StreamFailureKind::RateLimited if refuses_for_quota(429, &detail) => ProviderError::QuotaExhausted,
         StreamFailureKind::RateLimited => ProviderError::RateLimited { retry_after: None },
-        StreamFailureKind::InvalidRequest | StreamFailureKind::RequestTooLarge => ProviderError::BadRequest(detail),
+        StreamFailureKind::InvalidRequest => ProviderError::BadRequest(detail),
+        // An `Upstream` 413 would read as an unknown outcome under
+        // `UnknownOutcome::Stop`, so the size refusal stays a bad request.
+        StreamFailureKind::RequestTooLarge => ProviderError::BadRequest(oversized_request_detail(detail)),
         StreamFailureKind::ServerError
         | StreamFailureKind::BadGateway
         | StreamFailureKind::Unavailable
@@ -353,7 +351,11 @@ pub(crate) fn provider_error_for_response(status: HttpStatus, detail: &str) -> P
     if refuses_for_quota(status.code(), detail) {
         return ProviderError::QuotaExhausted;
     }
-    provider_error_for_failure(failure_kind(status), crate::error_message(status, detail))
+    let kind = match failure_kind(status) {
+        kind @ (StreamFailureKind::Unauthorized | StreamFailureKind::Forbidden) => kind,
+        _ => refusal_kind(status, detail),
+    };
+    provider_error_for_failure(kind, crate::error_message(status, detail))
 }
 
 /// Builds one JSON POST with the headers direct Responses transport expects.

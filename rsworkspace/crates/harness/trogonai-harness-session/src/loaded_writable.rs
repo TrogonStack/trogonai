@@ -547,6 +547,7 @@ impl LoadedWritableSession {
         if let Some(failure) = self.conversation_writer.failure() {
             return Err(failure.as_error().into());
         }
+        self.state.adopted_transcript = Default::default();
         Ok(self.finish_conversation_commit(timestamp_ms))
     }
 
@@ -644,6 +645,9 @@ impl LoadedWritableSession {
             .await?;
         if let Some(failure) = self.conversation_writer.failure() {
             return Err(failure.as_error().into());
+        }
+        if matches!(payload.turn, HistoryTurn::CompactedSummary(_)) {
+            self.state.adopted_transcript = Default::default();
         }
         if let Some(work_id) = payload.work_id {
             self.state.last_subagent_work_id = Some(work_id);
@@ -861,24 +865,15 @@ impl LoadedWritableSession {
         state: DurableSessionState,
         timestamp_ms: i64,
     ) -> Result<(), LoadedWritableError> {
-        self.commit_durable_state_replacement_inner(state, None, timestamp_ms)
+        self.commit_durable_state_replacement_inner(state, None, None, timestamp_ms)
             .await
     }
 
-    pub(crate) async fn commit_projected_durable_state_replacement(
-        &mut self,
-        state: DurableSessionState,
-        physical: &crate::durable_state::DurableHistory,
-        timestamp_ms: i64,
-    ) -> Result<(), LoadedWritableError> {
-        self.commit_durable_state_replacement_inner(state, Some(physical), timestamp_ms)
-            .await
-    }
-
-    async fn commit_durable_state_replacement_inner(
+    pub(crate) async fn commit_durable_state_replacement_inner(
         &mut self,
         state: DurableSessionState,
         physical: Option<&crate::durable_state::DurableHistory>,
+        revision_source: Option<&DurableSessionState>,
         timestamp_ms: i64,
     ) -> Result<(), LoadedWritableError> {
         self.require_writable()?;
@@ -891,9 +886,29 @@ impl LoadedWritableSession {
         }
         if !state.reply_usage.retains(&self.state.reply_usage)
             || !state.task_contract.retains(&self.state.task_contract)
-            || !state.adopted_transcript.retains(&self.state.adopted_transcript)
         {
             return Err(LoadedWritableError::Metadata(SessionMetadataError::Invalid));
+        }
+        if !self.state.adopted_transcript.is_empty() {
+            // The history loaded at open can predate subsequent appends. The embed
+            // writer already read the authoritative archive under this lock for CAS.
+            let loaded;
+            let prior = if let Some(current) = revision_source {
+                current
+            } else {
+                loaded = crate::conversation_storage::load_conversation_archive_state_if_present(
+                    self.log.store(),
+                    &self.active_id,
+                )
+                .await?
+                .ok_or(LoadedWritableError::Metadata(SessionMetadataError::Invalid))?;
+                &loaded
+            };
+            if prior.adopted_transcript != self.state.adopted_transcript
+                || !crate::context_history::valid_adoption_replacement(prior, &state)
+            {
+                return Err(LoadedWritableError::Metadata(SessionMetadataError::Invalid));
+            }
         }
         state
             .validate()
@@ -1151,18 +1166,7 @@ async fn create_conversation_session_inner(
             )
             .await?;
     }
-    if let Some(record) = initial_state.adopted_transcript.current() {
-        conversation_writer
-            .append(
-                initial_state.updated_at.as_millis(),
-                ConversationEvent::TranscriptAdopted(Box::new(record.clone())),
-            )
-            .await?;
-    }
     for (index, turn) in initial_state.history.turns().iter().enumerate() {
-        if matches!(turn, HistoryTurn::CompactedSummary(_)) && conversation_writer.last_seq() == 0 {
-            continue;
-        }
         if projected && !matches!(turn, HistoryTurn::CompactedSummary(_)) {
             conversation_writer
                 .append_projected_history_turn(
@@ -1177,6 +1181,15 @@ async fn create_conversation_session_inner(
                 .append_history_turn(initial_state.updated_at.as_millis(), turn)
                 .await?;
         }
+    }
+    // Restoring history can emit checkpoints that supersede earlier adoptions.
+    if let Some(record) = initial_state.adopted_transcript.current() {
+        conversation_writer
+            .append(
+                initial_state.updated_at.as_millis(),
+                ConversationEvent::TranscriptAdopted(Box::new(record.clone())),
+            )
+            .await?;
     }
     let reported = initial_state.reply_usage.total();
     if initial_totals.input_tokens != reported.input_tokens.unwrap_or(0)

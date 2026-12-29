@@ -3005,3 +3005,54 @@ fn a_prepare_request_hook_decides_the_instructions_the_model_is_sent() {
         "the runtime's own config is left alone"
     );
 }
+
+#[test]
+fn history_window_stays_reduced_after_a_tool_call_and_resets_next_turn() {
+    for strategy in [
+        crate::runtime_config::HistoryStrategy::Shed,
+        crate::runtime_config::HistoryStrategy::ReserveTokens(1_000),
+    ] {
+        let mut config = a_config();
+        config.history = strategy;
+        let job = a_job_with_history();
+        let provider = Answering::scripted(vec![
+            Err(overflowed()),
+            Ok(searched("check", "found", Some(FinishReason::ToolCalls))),
+            Ok(answering(Some("fits"), FinishReason::Stop)),
+            Ok(answering(Some("next"), FinishReason::Stop)),
+        ]);
+        let serving = Serving(provider.clone());
+        let rig = Rig::new();
+        rig.run(&config, &job, &serving).expect("tool turn");
+        assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
+        Rig::new().run(&config, &job, &serving).expect("new turn");
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 4);
+        for index in [0, 3] {
+            assert!(sent(&requests[index]).contains("earlier ask 0"));
+        }
+        for request in &requests[1..3] {
+            assert!(!sent(request).contains("earlier ask 0"));
+            assert!(sent(request).contains("earlier ask 5"));
+            assert!(sent(request).contains("rename the file"));
+        }
+        assert!(sent(&requests[2]).contains("found"));
+        trogonai_harness_gateway::history::validate_tool_message_history(&requests[2].messages)
+            .expect("complete tool step");
+    }
+}
+
+#[test]
+fn history_window_a_later_tool_step_cannot_spend_the_same_retry_twice() {
+    let rig = Rig::new();
+    let provider = Answering::scripted(vec![
+        Err(overflowed()),
+        Ok(searched("check", "found", Some(FinishReason::ToolCalls))),
+        Err(overflowed()),
+        Ok(answering(Some("must not run"), FinishReason::Stop)),
+    ]);
+    rig.run(&a_config(), &a_job_with_history(), &Serving(provider.clone()))
+        .expect("turn ends");
+    assert_eq!(provider.requests().len(), 3);
+    assert_eq!(rig.ended(), [TurnPresentationOutcome::Failed]);
+}

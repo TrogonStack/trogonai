@@ -251,10 +251,13 @@ fn same_reply(kept: &Message, laid: &Message) -> bool {
     };
     (content.is_none() || content == kept_content)
         && kept_calls.len() == tool_calls.len()
-        && kept_calls
-            .iter()
-            .zip(tool_calls)
-            .all(|(kept, laid)| kept.id == laid.id && kept.name == laid.name)
+        && kept_calls.iter().zip(tool_calls).all(|(kept, laid)| {
+            kept.id == laid.id
+                && kept.wire_id() == laid.wire_id()
+                && kept.name == laid.name
+                && kept.arguments_json == laid.arguments_json
+                && kept.provenance == laid.provenance
+        })
 }
 
 /// The reply a call got, as an adopted transcript ends with it.
@@ -335,8 +338,24 @@ impl ModelCallLedger {
         }
     }
 
+    /// A cut can move a different, byte-identical reply into the old anchor slot.
+    pub(crate) fn history_changed(&mut self) {
+        self.adopted = None;
+        self.last_good = None;
+    }
+
+    fn replay(&mut self, assembled: &GatewayRequestMessages) -> Option<GatewayRequestMessages> {
+        let replayed = self.adopted.as_ref()?.replay(assembled);
+        // A later step can reuse an id or repeat the missing reply verbatim.
+        if replayed.is_none() {
+            self.history_changed();
+        }
+        replayed
+    }
+
     /// Remembers that the session adopted `transcript`.
     pub(crate) fn adopted(&mut self, transcript: AdoptedTranscript) {
+        self.last_good = None;
         self.adopted = Some(transcript);
     }
 
@@ -487,7 +506,7 @@ impl ModelCallSeam<'_> {
     /// and is not offered to the hook again, so the hook cannot replace the call it was just told
     /// was refused.
     pub(crate) async fn lay_out(
-        &self,
+        &mut self,
         call: ModelCallIndex,
         assembled: GatewayRequestMessages,
         recovery: Option<&RefusalRecovery>,
@@ -499,10 +518,7 @@ impl ModelCallSeam<'_> {
             .filter(|message| matches!(message, Message::Assistant { .. }))
             .count();
         let replies = u64::try_from(replies).unwrap_or(u64::MAX);
-        let replayed = self
-            .adoptions
-            .and(self.ledger.adopted.as_ref())
-            .and_then(|adopted| adopted.replay(&assembled));
+        let replayed = self.adoptions.and_then(|_| self.ledger.replay(&assembled));
         if matches!(recovery, Some(RefusalRecovery::Restore(_))) {
             let restored = self.ledger.restored(suffix).or(replayed);
             let messages = restored.clone().unwrap_or(assembled);

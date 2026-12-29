@@ -1586,6 +1586,9 @@ impl AcpPromptHandler {
                     ))),
                 );
             }
+            if hosted.model_call_refused.load(Ordering::SeqCst) {
+                return Ok(hosted.finish(TerminalOutcome::StopReason(StopReason::Refused)));
+            }
             if matches!(
                 &prompt_result,
                 Err(TurnExecutionError::Attempting(

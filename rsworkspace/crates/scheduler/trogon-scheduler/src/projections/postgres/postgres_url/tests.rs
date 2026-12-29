@@ -221,3 +221,41 @@ fn debug_shows_the_target_but_not_the_password() {
     assert!(debug.contains("db.internal"), "{debug}");
     assert!(debug.contains("VerifyFull"), "{debug}");
 }
+
+#[derive(Clone, Default)]
+struct EventCounter(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl tracing::Subscriber for EventCounter {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _attributes: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+
+    fn event(&self, _event: &tracing::Event<'_>) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn enter(&self, _span: &tracing::span::Id) {}
+
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[test]
+fn logs_nothing_about_parameters_the_driver_does_not_know() {
+    let events = EventCounter::default();
+
+    tracing::subscriber::with_default(events.clone(), || {
+        parse("postgres://db.internal/schedules?sslpassword=hunter2").unwrap();
+        assert_eq!(events.0.load(std::sync::atomic::Ordering::SeqCst), 0);
+        tracing::warn!("the subscriber observes events");
+    });
+
+    assert_eq!(events.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+}

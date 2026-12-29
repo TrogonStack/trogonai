@@ -44,12 +44,14 @@ impl<Transport> AcpPrompter<Transport> {
         if let Some(reason) = hosted.tool_restriction(&call.name) {
             return Some(reason);
         }
-        if hosted
-            .tool_state
-            .as_ref()
-            .is_some_and(|state| !state.eligible(&call.id))
-        {
-            return Some("The call ID is not eligible for dispatch.");
+        if let Some(state) = &hosted.tool_state {
+            // TurnCallIds renames reused provider IDs for the journal. A rename grants no new dispatch.
+            if call.wire_id() != &call.id {
+                state.deny(&call.id);
+            }
+            if !state.eligible(&call.id) {
+                return Some("The call ID is not eligible for dispatch.");
+            }
         }
         None
     }
@@ -122,10 +124,11 @@ impl<Transport> AcpPrompter<Transport> {
                 PromptFailed::Broken("tool arguments are not valid json".into())
             })?;
         let repository_git_programs = request.repository_git_programs_text();
+        let hosted = turn.handles().connection.borrow().hosted.is_some();
         let prompt = PermissionPrompt {
             session_id: turn.session_id(),
             tool_call_id: &tool_call_id,
-            title: request.label(),
+            title: if hosted { call.name.as_str() } else { request.label() },
             kind: map_tool_kind(&call.name),
             raw_input_json: &validated_arguments,
             content_text: repository_git_programs.as_deref(),
@@ -134,12 +137,11 @@ impl<Transport> AcpPrompter<Transport> {
         let version = turn.handles().connection.borrow().protocol_version;
         let mut params: serde_json::Value = serde_json::from_str(&wire::permission_request_params(version, &prompt))
             .map_err(|failure| PromptFailed::Broken(failure.to_string()))?;
-        if turn.handles().connection.borrow().hosted.is_some() {
+        if hosted {
             params["options"]
                 .as_array_mut()
                 .ok_or(PromptFailed::Unavailable)?
                 .retain(|option| option["kind"] != "allow_always");
-            params["toolCall"]["title"] = serde_json::Value::String(call.name.as_str().to_owned());
         }
         let id = i64::try_from(request_id)
             .map_err(|_| PromptFailed::Broken("the request id does not fit a json number".into()))?;

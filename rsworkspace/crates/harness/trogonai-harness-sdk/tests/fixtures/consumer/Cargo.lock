@@ -2532,6 +2532,7 @@ dependencies = [
  "trogonai-harness-output",
  "trogonai-harness-permissions",
  "trogonai-harness-session",
+ "trogonai-harness-skills",
  "trogonai-harness-tooling",
  "trogonai-harness-tools",
  "trogonai-harness-types",

@@ -1,5 +1,5 @@
-//! One client-owned turn over ACP v1. Only the launcher chooses the model endpoint.
-//! A connection cannot change its tools, resume an earlier session or run another prompt.
+//! One client-owned turn over ACP. Only the launcher chooses the model endpoint.
+//! A connection cannot change its tools, resume another session or run another prompt.
 #![cfg_attr(
     dylint_lib = "trogon_dylint_lints",
     allow(
@@ -14,6 +14,7 @@ pub(crate) mod history;
 mod pictures;
 pub(crate) mod preflight;
 mod record;
+pub(crate) use record::bound_response;
 mod responses;
 pub(crate) mod tool_state;
 
@@ -21,11 +22,13 @@ use constants::MAX_HOSTED_RESULT_BYTES;
 use history::HistoryMessage;
 use std::collections::HashSet;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trogonai_harness_config::{MaxAgentSteps, Registry};
+use trogonai_harness_contracts::HostToolConcurrency;
 use trogonai_harness_contracts::permission::PermissionMode;
 use trogonai_harness_tooling::host_tool_runtime::HostToolRuntime;
 use trogonai_harness_types::{
@@ -36,9 +39,11 @@ use trogonai_harness_workspace::root::WorkspaceRoot;
 use crate::jsonrpc;
 use crate::jsonrpc::ProviderFailure;
 use crate::native_sessions::{invalid_params, write_response};
+use crate::prompt::operation::{PromptOperation, prompt_operation};
 use crate::resolved_credential::ResolvedCredential;
 use crate::server::ServerState;
 use crate::session_backend::SessionBackendError;
+use crate::wasm_sessions::{VolatileStore, WasmSessionBackend};
 use crate::wire::{AcpMethod, InitializeRequest, ProtocolVersion};
 use trogonai_harness_agent::context_contract::{EmptyContextProvider, Registry as ContextRegistry};
 use trogonai_harness_agent::launch_config::LaunchConfig;
@@ -75,6 +80,11 @@ struct HostedVersion {
     features: &'static [&'static str],
     #[serde(rename = "maxToolResultBytes")]
     max_tool_result_bytes: usize,
+}
+
+pub(crate) struct HostedConnection {
+    pub route: HostedRoute,
+    pub backend: Rc<WasmSessionBackend<VolatileStore>>,
 }
 
 /// A provider and model bound by the launcher before accepting client input.
@@ -120,9 +130,9 @@ impl HostedRoute {
 
     /// Constructs the server with an empty context provider, host tools only and
     /// one HTTP request per approval. Supply an isolated host with no profile and a
-    /// dedicated transport. Pass a fresh `Rc::new(WasmSessionBackend::new(VolatileStore::default()))`
-    /// from [`crate::wasm_sessions`] to [`ServerState::serve_async`] so the session
-    /// cannot read or persist another turn's history.
+    /// dedicated transport. The hosted connection owns its one volatile session
+    /// independently of the backend passed to the server loop.
+    /// Pass [`NoSessionBackend`](crate::session_backend::NoSessionBackend) to [`ServerState::serve_async`].
     pub fn server<T>(
         self,
         transport: T,
@@ -173,7 +183,10 @@ impl HostedRoute {
         config.permission_override = Some(PermissionMode::Ask);
         let mut state =
             ServerState::new_with_resolved_credential(config, sink, host, resolved).with_libtrogonai_capabilities();
-        state.hosted_route = Some(self);
+        state.hosted_route = Some(HostedConnection {
+            route: self,
+            backend: Rc::new(WasmSessionBackend::new(VolatileStore::default())),
+        });
         state
     }
 
@@ -182,6 +195,7 @@ impl HostedRoute {
         state: &ServerState<T>,
         msg: &jsonrpc::Message,
         request: InitializeRequest,
+        app_version: &str,
     ) -> Result<(), SessionBackendError> {
         let Ok((turn, limit, effort)) = HostedTurn::parse(&request, msg.params.as_ref(), self.requests.clone()) else {
             return invalid_params(
@@ -190,7 +204,7 @@ impl HostedRoute {
                 msg.params
                     .as_ref()
                     .and_then(|params| preflight::check(params).err())
-                    .unwrap_or("expected hosted ACP v1 with instructions, tools and valid turn settings"),
+                    .unwrap_or("expected hosted extension version 1 with instructions, tools and valid turn settings"),
             );
         };
         if turn.result_pictures.is_some()
@@ -215,6 +229,7 @@ impl HostedRoute {
         };
         {
             let mut connection = state.connection.borrow_mut();
+            connection.protocol_version = request.protocol_version;
             connection.workspace_root = Some(root);
             connection.session_titles = false;
             connection.subagent_worktrees = false;
@@ -245,28 +260,33 @@ impl HostedRoute {
             connection.effort = effort;
             connection.initialized = true;
         }
-        let response = serde_json::to_value(InitializeResult {
-            protocol_version: 1,
-            agent_capabilities: serde_json::Map::new(),
-            metadata: InitializeMetadata {
-                libtrogonai: HostedCapabilities {
-                    hosted: HostedVersion {
-                        version: 1,
-                        features: &[
-                            "structuredHistory",
-                            "exportHistory",
-                            "trackCorrections",
-                            "reconcileTools",
-                            "resultPictures",
-                            "callUsage",
-                            "jsonResponses",
-                            "responseScope",
-                        ],
-                        max_tool_result_bytes: result_limit.max_bytes,
-                    },
+        let metadata = InitializeMetadata {
+            libtrogonai: HostedCapabilities {
+                hosted: HostedVersion {
+                    version: 1,
+                    features: &[
+                        "structuredHistory",
+                        "exportHistory",
+                        "trackCorrections",
+                        "reconcileTools",
+                        "boundedReads",
+                        "resultPictures",
+                        "callUsage",
+                        "jsonResponses",
+                        "responseScope",
+                    ],
+                    max_tool_result_bytes: result_limit.max_bytes,
                 },
             },
-        })
+        };
+        let response = match request.protocol_version {
+            ProtocolVersion::V1 => serde_json::to_value(InitializeResult {
+                protocol_version: 1,
+                agent_capabilities: serde_json::Map::new(),
+                metadata,
+            }),
+            ProtocolVersion::V2 => crate::wire::v2::hosted_initialize_response(app_version, &metadata),
+        }
         .map_err(|error| SessionBackendError::Write(error.to_string()))?;
         write_response(state, msg, &response)
     }
@@ -403,10 +423,18 @@ pub(crate) struct HostedTurn {
     response_scope: Option<String>,
     result_pictures: Option<pictures::ResultPictures>,
     pub completed: std::sync::atomic::AtomicBool,
-    started: std::sync::atomic::AtomicBool,
+    pub(crate) model_call_refused: std::sync::atomic::AtomicBool,
+    protocol_version: ProtocolVersion,
+    started: OnceLock<Option<PromptOperation>>,
+    pub(crate) accepted_message_id: OnceLock<String>,
+    pub(crate) terminal_metadata: Mutex<Option<Value>>,
 }
 
 impl HostedTurn {
+    pub(crate) fn mark_started(&self, operation: Option<PromptOperation>) {
+        let _ = self.started.set(operation);
+    }
+
     pub(crate) fn approve_storage(&self, value: Option<Value>) -> Option<()> {
         if value.is_some() && self.response_scope.is_none() {
             return None;
@@ -415,7 +443,10 @@ impl HostedTurn {
     }
 
     pub(crate) fn tool_restriction(&self, name: &ToolName) -> Option<&'static str> {
-        if self.tool_state.as_ref().is_some_and(|state| state.blocked()) {
+        if self.model_call_refused.load(std::sync::atomic::Ordering::SeqCst) {
+            return Some("The host did not approve this model call.");
+        }
+        if self.tool_state.as_ref().is_some_and(|state| state.restricted(name)) {
             return Some("Tool outcome requires reconciliation.");
         }
         if self.completed.load(std::sync::atomic::Ordering::SeqCst) {
@@ -436,17 +467,18 @@ impl HostedTurn {
         requests: Arc<Requests>,
     ) -> Result<(Self, MaxAgentSteps, ReasoningEffort), ()> {
         let params = params.ok_or(())?;
-        let capabilities = &params["clientCapabilities"]["_meta"]["libtrogonai"];
+        let capabilities = preflight::capabilities(params);
         if !capabilities["hosted"].is_object()
-            || request.protocol_version != ProtocolVersion::V1
-            || params["protocolVersion"] != 1
             || !capabilities["instructions"].is_string()
             || request.host_instructions.contains('\0')
         {
             return Err(());
         }
         let manifest = request.host_tools_manifest.as_ref().ok_or(())?;
-        let tools = HostToolRuntime::parse_manifest(manifest).map_err(|_| ())?;
+        let tools = HostToolRuntime::parse_hosted_manifest(manifest).map_err(|_| ())?;
+        let bounded_reads = tools
+            .iter()
+            .any(|tool| matches!(tool.execution_policy.concurrency(), HostToolConcurrency::BoundedRead(_)));
         let options: Options = serde_json::from_value(capabilities["hosted"].clone()).map_err(|_| ())?;
         if options
             .response_scope
@@ -459,11 +491,11 @@ impl HostedTurn {
             return Err(());
         }
         let mut exclusive_tools = HashSet::new();
-        for (entry, definition) in manifest.as_array().ok_or(())?.iter().zip(tools) {
+        for (entry, definition) in manifest.as_array().ok_or(())?.iter().zip(&tools) {
             if let Some(exclusive) = entry.get("exclusive")
                 && exclusive.as_bool().ok_or(())?
             {
-                exclusive_tools.insert(definition.spec.name);
+                exclusive_tools.insert(definition.spec.name.clone());
             }
         }
         let history = history::decode(options.history)?;
@@ -480,16 +512,21 @@ impl HostedTurn {
                 json_responses: options.json_responses,
                 response_scope: options.response_scope,
                 result_pictures: options.result_pictures,
-                tool_state: options
-                    .reconcile_tools
-                    .then(|| Arc::new(tool_state::ToolState::default())),
+                tool_state: (options.reconcile_tools
+                    || bounded_reads
+                    || request.protocol_version == ProtocolVersion::V2)
+                    .then(|| Arc::new(tool_state::ToolState::new(&tools))),
                 terminal_result: Mutex::default(),
                 record: record::TurnRecord::new(options.export_history, options.track_corrections, options.call_usage),
                 batch: Arc::default(),
                 approvals: Mutex::default(),
                 corrections: Arc::default(),
                 completed: false.into(),
-                started: false.into(),
+                model_call_refused: false.into(),
+                protocol_version: request.protocol_version,
+                started: OnceLock::new(),
+                accepted_message_id: OnceLock::new(),
+                terminal_metadata: Mutex::default(),
             },
             MaxAgentSteps::UpTo(options.max_steps),
             options.effort,
@@ -503,42 +540,82 @@ pub(crate) fn targets_active<T>(state: &ServerState<T>, params: Option<&Value>) 
         .is_some_and(|id| params.and_then(|params| params["sessionId"].as_str()) == Some(id))
 }
 
+/// A keyed retry returns the original acceptance without entering the dispatch queue.
 pub(crate) fn admit_request<T>(
     state: &ServerState<T>,
     method: AcpMethod,
     params: Option<&Value>,
-) -> Result<(), &'static str> {
+) -> Result<Option<String>, &'static str> {
     let invalid = "hosted ACP accepts one fresh session and one literal text prompt";
+    let connection = state.connection.borrow();
+    let hosted = connection.hosted.as_ref().ok_or(invalid)?;
+    let version_two = hosted.protocol_version == ProtocolVersion::V2;
+    if version_two && method == AcpMethod::SessionList && params.is_none() {
+        return Ok(None);
+    }
+    let saved = state
+        .hosted_route
+        .as_ref()
+        .and_then(|scope| scope.backend.store().session_id());
     let value = params.ok_or(invalid)?;
     let object = value.as_object().ok_or(invalid)?;
+    let only = |allowed: &[&str]| object.keys().all(|key| allowed.contains(&key.as_str()));
+    let own_session = saved.as_ref().is_some_and(|id| value["sessionId"] == id.as_str());
+    let root = value["cwd"] == "/";
+    let no_servers = value["mcpServers"].as_array().is_some_and(Vec::is_empty)
+        || (version_two && !object.contains_key("mcpServers"));
     match method {
         AcpMethod::SessionNew
-            if state.active_session.is_none()
-                && object.keys().all(|key| matches!(key.as_str(), "cwd" | "mcpServers"))
-                && value["cwd"] == "/"
-                && value["mcpServers"].as_array().is_some_and(Vec::is_empty) =>
-        {
-            Ok(())
-        }
+            if saved.is_none()
+                && state.active_session.is_none()
+                && only(&["cwd", "mcpServers"])
+                && root
+                && no_servers => {}
+        AcpMethod::SessionList
+            if version_two
+                && only(&["cwd", "cursor"])
+                && (root || value["cwd"].is_null())
+                && value["cursor"].is_null() => {}
+        AcpMethod::SessionResume
+            if version_two
+                && own_session
+                && state.active_prompt.is_none()
+                && only(&["sessionId", "cwd", "mcpServers", "replayFrom"])
+                && (root || !object.contains_key("cwd"))
+                && no_servers => {}
+        AcpMethod::SessionClose if version_two && only(&["sessionId"]) && targets_active(state, params) => {}
+        AcpMethod::SessionStatus if version_two && only(&["sessionId"]) && own_session => {}
         AcpMethod::SessionPrompt
             if targets_active(state, params)
-                && object.keys().all(|key| matches!(key.as_str(), "sessionId" | "prompt"))
+                && object.keys().all(|key| {
+                    matches!(key.as_str(), "sessionId" | "prompt") || (version_two && key == "idempotencyKey")
+                })
                 && value["prompt"].as_array().is_some_and(|blocks| {
-                    blocks.len() == 1
-                        && blocks[0]["type"] == "text"
-                        && blocks[0]["text"].as_str().is_some_and(|text| !text.trim().is_empty())
+                    blocks.len() == 1 && blocks[0]["type"] == "text" && blocks[0]["text"].is_string()
                 }) =>
         {
-            let connection = state.connection.borrow();
-            let hosted = connection.hosted.as_ref().ok_or(invalid)?;
-            if hosted.started.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                Err(invalid)
-            } else {
-                Ok(())
+            let Some(started) = hosted.started.get() else {
+                return Ok(None);
+            };
+            let session = state.active_session.as_ref().ok_or(invalid)?;
+            let settings = session.settings();
+            let operation = prompt_operation(
+                hosted.protocol_version,
+                params,
+                &settings.mode,
+                settings.permission_mode,
+            )?;
+            if operation.is_none() || &operation != started {
+                return Err(invalid);
             }
+            return hosted.accepted_message_id.get().cloned().map(Some).ok_or(invalid);
         }
-        AcpMethod::SessionCancel if targets_active(state, params) => Ok(()),
-        AcpMethod::RequestCancel => Ok(()),
-        _ => Err(invalid),
+        AcpMethod::SessionCancel if targets_active(state, params) => {}
+        AcpMethod::RequestCancel => {}
+        _ => return Err(invalid),
     }
+    Ok(None)
 }
+
+#[cfg(test)]
+mod v2_tests;

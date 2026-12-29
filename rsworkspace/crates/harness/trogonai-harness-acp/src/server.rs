@@ -431,7 +431,34 @@ pub async fn describe_configured_model<Transport: HttpTransport>(
     state.connection.borrow_mut().configured_providers = registry;
 }
 
+/// How [`refresh_model_catalog_for_options`] selects a model catalog source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CatalogRefreshPolicy {
+    /// Native builds may describe configured routes and fall back to the
+    /// session credential's gateway catalog when no host catalog is configured.
+    Native,
+    /// WASM builds may refresh only an explicitly configured host-managed
+    /// catalog using [`trogonai_harness_auth::CatalogAccess::HostManaged`].
+    WasmHostOnly,
+}
+
+impl CatalogRefreshPolicy {
+    const fn current() -> Self {
+        if cfg!(target_arch = "wasm32") {
+            Self::WasmHostOnly
+        } else {
+            Self::Native
+        }
+    }
+}
+
 /// Refreshes the model catalog when a session is open and the cache is due.
+///
+/// In `wasm32` builds, only an explicitly configured host-managed model catalog
+/// (`cfg.model_catalog`) may refresh, always using
+/// [`trogonai_harness_auth::CatalogAccess::HostManaged`] and never touching a
+/// local credential or configured HTTP route. Hosted pinned routes are never
+/// altered.
 ///
 /// # Errors
 ///
@@ -439,7 +466,14 @@ pub async fn describe_configured_model<Transport: HttpTransport>(
 pub async fn refresh_model_catalog_for_options<Transport: HttpTransport>(
     state: &mut ServerState<Transport>,
 ) -> Result<(), Cancelled> {
-    if cfg!(target_arch = "wasm32") {
+    refresh_model_catalog_for_options_with_policy(state, CatalogRefreshPolicy::current()).await
+}
+
+async fn refresh_model_catalog_for_options_with_policy<Transport: HttpTransport>(
+    state: &mut ServerState<Transport>,
+    policy: CatalogRefreshPolicy,
+) -> Result<(), Cancelled> {
+    if state.hosted_route.is_some() || state.connection.borrow().hosted.is_some() {
         return Ok(());
     }
     let Some(active) = state.active_session.as_ref() else {
@@ -448,31 +482,45 @@ pub async fn refresh_model_catalog_for_options<Transport: HttpTransport>(
     debug_assert!(state.active_prompt.is_none());
     let provider = active.settings().provider;
     let model = active.settings().model.clone();
-    describe_configured_model(state, provider, Some(&model)).await;
+    if policy == CatalogRefreshPolicy::Native {
+        describe_configured_model(state, provider, Some(&model)).await;
+    }
     let Some(active) = state.active_session.as_ref() else {
         return Ok(());
     };
-    let Some(loader) = catalog_provider_for(&state.cfg, provider) else {
-        return Ok(());
-    };
-    let (credential_source, api_key, gateway_team, endpoint) = {
-        let settings = active.settings();
-        let connection = state.connection.borrow();
-        (
-            settings.credential_source,
-            settings.api_key.clone(),
-            connection.gateway_team.clone(),
-            state.cfg.gateway_models_path.clone(),
-        )
-    };
+    let endpoint = state.cfg.gateway_models_path.clone();
+    let (credential_source, api_key, gateway_team) =
+        if policy == CatalogRefreshPolicy::Native && state.cfg.model_catalog.is_none() {
+            let settings = active.settings();
+            let connection = state.connection.borrow();
+            (
+                settings.credential_source,
+                settings.api_key.clone(),
+                connection.gateway_team.clone(),
+            )
+        } else {
+            (None, None, None)
+        };
     // A host-managed catalog owns its authentication. It can describe the
-    // model before the first turn even when there is no local credential.
+    // model before the first turn even when there is no local credential,
+    // including in WASM when explicitly granted by the host.
     let (loader, access) = match &state.cfg.model_catalog {
-        Some(source) => (
-            CatalogLoader::new(source.as_ref()),
-            trogonai_harness_auth::CatalogAccess::HostManaged,
-        ),
+        Some(source) => {
+            if provider != ProviderId::Gateway || source.provider_id() != provider {
+                return Ok(());
+            }
+            (
+                CatalogLoader::new(source.as_ref()),
+                trogonai_harness_auth::CatalogAccess::HostManaged,
+            )
+        }
         None => {
+            if policy == CatalogRefreshPolicy::WasmHostOnly {
+                return Ok(());
+            }
+            let Some(loader) = catalog_provider_for(&state.cfg, provider) else {
+                return Ok(());
+            };
             let Some(api_key) = api_key.as_ref() else {
                 return Ok(());
             };
@@ -1474,7 +1522,7 @@ pub struct ServerState<Transport> {
     /// When true, `initialize` may read libtrogonai host tools and instructions.
     /// Set with [`ServerState::with_libtrogonai_capabilities`].
     allow_libtrogonai_capabilities: bool,
-    pub(crate) hosted_route: Option<crate::hosted::HostedRoute>,
+    pub(crate) hosted_route: Option<crate::hosted::HostedConnection>,
     /// Optional consumer of the same observations projected onto ACP.
     pub observation: Option<Rc<dyn trogonai_harness_output::session_event::SessionObserver>>,
     /// Which `_libtrogonai/hook` notifications the active session's host asked for.
@@ -1728,8 +1776,17 @@ impl<Transport> ServerState<Transport> {
         outcome: &TerminalOutcome,
         lifecycle: &crate::prompt_lifecycle::PromptLifecycle,
     ) -> Result<(), String> {
-        let version = self.connection.borrow().protocol_version;
-        lifecycle.answer(version, outcome).publish(&self.writer, id)
+        let connection = self.connection.borrow();
+        let metadata = connection.hosted.as_ref().and_then(|hosted| {
+            hosted
+                .terminal_metadata
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+        });
+        lifecycle
+            .answer(connection.protocol_version, outcome)
+            .publish_with_hosted(&self.writer, id, metadata)
     }
 
     /// `releaseActiveSession`: lets the session go for another to open.
@@ -1997,8 +2054,8 @@ pub(crate) async fn handle_initialize<Transport: HttpTransport + Clone + 'static
         }
     };
 
-    if let Some(route) = &state.hosted_route {
-        return route.initialize(state, msg, request);
+    if let Some(hosted) = &state.hosted_route {
+        return hosted.route.initialize(state, msg, request, APP_VERSION);
     }
     let mut startup = match load_configured_startup_state(state).await {
         Ok(startup) => startup,
@@ -2446,7 +2503,7 @@ pub(crate) async fn restore_saved_provider<Transport: HttpTransport>(
     // An embedder serves every turn itself: the route and the model are the
     // host's. Replacing the model the session records would put it out of
     // step with what the host claimed it with.
-    if state.cfg.stream_provider.is_some() {
+    if state.hosted_route.is_some() || state.cfg.stream_provider.is_some() {
         return;
     }
     let Some(session) = state.active_session.clone() else {
@@ -2928,10 +2985,16 @@ pub(crate) fn dispatch_notification<Transport>(state: &mut ServerState<Transport
         return;
     }
     let version = state.connection.borrow().protocol_version;
-    if AcpMethod::parse(version, &msg.method) == AcpMethod::SessionCancel
-        && (state.hosted_route.is_none() || crate::hosted::targets_active(state, msg.params.as_ref()))
-    {
-        state.handle_cancel();
+    match AcpMethod::parse(version, &msg.method) {
+        AcpMethod::RequestCancel if version == ProtocolVersion::V2 => {
+            state.handle_request_cancellation(msg.params.as_ref());
+        }
+        AcpMethod::SessionCancel
+            if state.hosted_route.is_none() || crate::hosted::targets_active(state, msg.params.as_ref()) =>
+        {
+            state.handle_cancel();
+        }
+        _ => {}
     }
 }
 
@@ -3190,6 +3253,9 @@ pub(crate) async fn start_prompt<Transport: 'static>(
     let policy = Rc::clone(&handles.session.execution_policy);
     let handler = Rc::clone(handler);
     let lifecycle = handles.lifecycle.clone();
+    if let Some(hosted) = &state.connection.borrow().hosted {
+        hosted.mark_started(operation.clone());
+    }
     let operation_id = operation.as_ref().map(|operation| operation.id.clone());
     let turn_lifecycle = lifecycle.clone();
     let future: Pin<Box<dyn Future<Output = TerminalOutcome>>> = Box::pin(async move {
@@ -3383,6 +3449,15 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
     // which is enough: every revision defines `initialize`.
     let method = AcpMethod::parse(state.connection.borrow().protocol_version, &msg.method);
 
+    // The caller's backend can contain other users' sessions. Never consult it in a hosted process.
+    let scoped: Rc<dyn SessionBackend<Transport>>;
+    let backend = if let Some(hosted) = &state.hosted_route {
+        scoped = hosted.backend.clone();
+        &scoped
+    } else {
+        backend
+    };
+
     if method == AcpMethod::Initialize {
         return handle_initialize(backend.session_methods(), state, msg).await;
     }
@@ -3391,17 +3466,22 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
         return not_initialized(state, msg);
     }
 
-    if state.hosted_route.is_some()
-        && method == AcpMethod::SessionPrompt
-        && let Some(RequestId::Text(id)) = &msg.id
-        && !serde_json::to_string(id).is_ok_and(|encoded| encoded.len() <= 512)
-    {
-        return invalid_params(state, msg, "use a hosted prompt ID of at most 512 encoded bytes");
+    if state.hosted_route.is_some() && method == AcpMethod::SessionPrompt {
+        let valid = match &msg.id {
+            Some(RequestId::Integer(_)) => true,
+            Some(RequestId::Text(id)) => serde_json::to_string(id).is_ok_and(|encoded| encoded.len() <= 512),
+            Some(RequestId::Null) | None => state.connection.borrow().protocol_version == ProtocolVersion::V1,
+        };
+        if !valid {
+            return invalid_params(state, msg, "use a hosted prompt ID of at most 512 encoded bytes");
+        }
     }
-    if state.hosted_route.is_some()
-        && let Err(reason) = crate::hosted::admit_request(state, method, msg.params.as_ref())
-    {
-        return invalid_params(state, msg, reason);
+    if state.hosted_route.is_some() {
+        match crate::hosted::admit_request(state, method, msg.params.as_ref()) {
+            Ok(Some(message_id)) => return write_response(state, msg, &wire::v2::prompt_response(&message_id)),
+            Ok(None) => {}
+            Err(reason) => return invalid_params(state, msg, reason),
+        }
     }
 
     if method == AcpMethod::SessionCancel {
@@ -3414,7 +3494,8 @@ pub(crate) async fn dispatch<Transport: HttpTransport + Clone + 'static>(
         return Ok(());
     }
 
-    if state.active_prompt.is_some() && waits_for_active_prompt(method, msg.params.as_ref()) {
+    let hosted_listing = state.hosted_route.is_some() && method == AcpMethod::SessionList;
+    if state.active_prompt.is_some() && !hosted_listing && waits_for_active_prompt(method, msg.params.as_ref()) {
         return write_error(state, msg, error_code::INVALID_REQUEST, "Prompt already in progress");
     }
 
@@ -3707,7 +3788,7 @@ impl<Transport> ServerState<Transport> {
         }
     }
 
-    // A hosted turn has one outstanding tool at a time. An unbindable frame cannot settle that dispatch.
+    // An unbound response cannot settle any outstanding hosted dispatch safely.
     fn cancel_unanswered_hosted_tool(&mut self) {
         if self
             .connection

@@ -134,6 +134,7 @@ workspace_crate(
         "native_config_surface": {"tags": ["manual"]},
         # These load components from `target/components`, which the Bazel sandbox
         # does not have: the tests that need one are ignored, or fail naming it.
+        "hosted_acp_hooks": {"tags": ["manual"]},
         "native_code_mode": {"tags": ["manual"]},
         "native_tool_components": {"tags": ["manual"]},
         # On macOS this starts the agent under a nested sandbox-exec profile,

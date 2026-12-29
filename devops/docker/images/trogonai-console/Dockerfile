@@ -1,8 +1,6 @@
 # syntax=docker/dockerfile:1
 #
-# The Console: the Node server, the provider relay that owns sign-in and provider credentials,
-# and the Console-owned NATS Administration backend. All loopback listeners run in separate
-# containers behind the authenticating proxy in the same pod.
+# The chart runs this image once for the HTTPS web server and once for the loopback relay.
 #
 #   docker build -f devops/docker/images/trogonai-console/Dockerfile --target runtime -t trogonai-console:dev .
 
@@ -13,16 +11,15 @@ WORKDIR /build
 RUN npm install --global --ignore-scripts pnpm@11.5.1
 COPY tsworkspace/package.json tsworkspace/pnpm-lock.yaml tsworkspace/pnpm-workspace.yaml tsworkspace/.npmrc ./
 COPY tsworkspace/apps/console/package.json apps/console/
-COPY tsworkspace/packages/connect-nats/package.json packages/connect-nats/
 COPY tsworkspace/packages/proto/package.json packages/proto/
+COPY tsworkspace/packages/connect-nats/package.json packages/connect-nats/
 RUN --mount=type=cache,id=trogonai-pnpm-store,target=/pnpm/store,sharing=locked \
     pnpm --store-dir=/pnpm/store --filter @trogonai/console... install --frozen-lockfile --ignore-scripts
 COPY tsworkspace/apps/console apps/console
-COPY tsworkspace/packages/connect-nats packages/connect-nats
 COPY tsworkspace/packages/proto packages/proto
+COPY tsworkspace/packages/connect-nats packages/connect-nats
 RUN pnpm --filter @trogonstack/connect-nats build
 RUN pnpm --filter @trogonai/console build
-RUN pnpm --filter @trogonai/console deploy --prod --legacy /out/console
 
 # Only the Node runtime itself, for the target platform.
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS node
@@ -62,7 +59,12 @@ RUN apt-get update \
 
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
-COPY --from=web /out/console/ ./
+COPY --from=web /build/apps/console/package.json /build/apps/console/dashboard.toml ./
+COPY --from=web /build/apps/console/node_modules/smol-toml/ node_modules/smol-toml/
+COPY --from=web /build/apps/console/dist dist
+COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts /build/apps/console/src/lib/service-bridge.ts src/lib/
+COPY --from=web /build/apps/console/src/server src/server
+COPY --from=web /build/apps/console/server/dist server/dist
 
 ENV NODE_ENV=production
 USER 65532:65532

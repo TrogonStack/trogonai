@@ -1,6 +1,6 @@
 # Hosted ACP
 
-Run `trogonai-agent hosted-acp` for one ACP v1 turn over standard input and
+Run `trogonai-agent hosted-acp` for one ACP v1 or v2 turn over standard input and
 output. Start one process per turn. The host owns the conversation, tools,
 model proxy and authorization. The process holds one session in memory. It
 does not open a user profile, load project instructions or expose local tools.
@@ -36,10 +36,32 @@ The host enforces network isolation, per-call budgets, first-output and
 whole-turn deadlines, and timeouts on callbacks. On timeout cancel the
 session, reap the child and reconcile outstanding operations before retrying.
 
+## Select a turn component or a hook
+
+For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`.
+For a native turn with a WebAssembly lifecycle hook, set
+`TROGONAI_HOSTED_HOOK_COMPONENT` to the absolute path of a trusted hook.
+Leave both unset for the default native turn. The launcher refuses a launch
+that selects both, an invalid component or a hook with no supported event.
+The client manifest, local profiles and `TROGONAI_AGENT_HOOK_COMPONENT` cannot
+select a hosted hook.
+
+The hook can observe turn start and end, prepare a request, inspect a tool
+call before approval and request a continuation at stop. It can replace
+the client's instructions. A continuation adds a user message that can
+appear in exported history. It spends a step and requires a new model
+approval. Account for both when choosing a hook and retaining history.
+
+The hook can block a tool call. If it changes the arguments, fails or times
+out during that check, the harness denies the call before requesting
+permission. Each hook invocation has a two-second deadline. The hook has
+no network or terminal access and receives no proxy credential.
+
 ## Start a turn
 
 Each wire frame is one line of JSON. The examples show request parameters.
 Send `initialize` with the full manifest, including `tools: []` for no tools.
+This example uses ACP v1.
 
 ```json
 {
@@ -86,12 +108,69 @@ Tool names are unique and at most 64 bytes.
 1. Answer host requests while the prompt is pending. Send `session/cancel`
    with this session ID to interrupt it. Close stdin after the prompt response.
 
-Session restore, additional prompts, MCP servers, setting changes and other
-[general ACP operations](protocols.md) are unavailable in this launch.
+ACP v1 does not support session restore in this launch. Both versions reject
+additional turns, MCP servers, settings changes and local tools.
+
+## Use ACP v2
+
+Offer `protocolVersion: 2` and move the same manifest to
+`capabilities._meta.libtrogonai`. The hosted extension still uses version 1.
+The launcher uses [regular ACP negotiation](protocols.md) and returns `info`,
+`capabilities` and `_meta.libtrogonai.hosted`. Check both versions before
+sending input. The agent advertises session status and accepts only text.
+
+```json
+{
+  "protocolVersion": 2,
+  "info": {"name": "my-host", "version": "1"},
+  "capabilities": {
+    "_meta": {
+      "libtrogonai": {
+        "instructions": "Answer briefly.",
+        "tools": [],
+        "hosted": {"version": 1, "maxSteps": 1, "exportHistory": true}
+      }
+    }
+  }
+}
+```
+
+1. Use `session/new` with `cwd: "/"`. Omit `mcpServers` or pass an empty array.
+1. Send one literal text prompt. The reply contains the accepted `messageId`.
+   The matching `user_message_chunk` and a `running` state follow.
+1. Keep answering callbacks until a `session/update` carries
+   `sessionUpdate: "state_update"`, `state: "idle"` and a `stopReason`.
+   A permission wait reports `requires_action`. Verify the exact tool name
+   in `subject.toolCall.title`, its `toolCallId` and its `rawInput`.
+1. Read terminal receipts and history from
+   `params.update._meta["libtrogonai/hosted"]`. Provider usage has its own
+   `trogonai/usage` key. An accepted turn that fails ends with
+   `stopReason: "error"` and `params.update.error`, including the same
+   `data` fields as a v1 error. A refusal before acceptance is an RPC error.
+
+A prompt may include an `idempotencyKey` of 1 to 255 characters. A matching
+retry on the open session returns the same accepted message ID, even after
+close and resume. It produces no second turn or repeated callbacks. Reusing
+the key with changed input, using another key or sending an unkeyed second
+prompt fails. The host still owns idempotency across processes.
+
+`session/list` with `{}` returns zero or one session. `session/status`
+reports the open state or `saved` after close. Use the exact returned
+`sessionId` to cancel, close or resume. Cancellation and close withdraw
+outstanding requests with `$/cancel_request` and end the running turn.
+A dispatched tool without a confirmed result requires reconciliation.
+Close leaves the session in process memory. Use `session/resume` while
+idle with that ID, the same virtual root and no MCP servers. Omit
+`replayFrom` for state only or supply `{"type":"start"}` to replay committed
+session history followed by `replay_complete`. Both report idle before the
+resume response. Replay excludes the prior history supplied at initialization.
+Resume never resets the turn budget. Closing stdin discards the session.
+Start a fresh process with approved history to authorize another turn.
 
 ## Hosted options
 
-Set options under `clientCapabilities._meta.libtrogonai.hosted`. Require the
+Set options under `clientCapabilities._meta.libtrogonai.hosted` in v1 or
+`capabilities._meta.libtrogonai.hosted` in v2. Require the
 features your integration uses in `result._meta.libtrogonai.hosted.features`
 before starting a session. A client that handles actions and corrections
 should require `structuredHistory`, `exportHistory`, `trackCorrections` and
@@ -108,7 +187,9 @@ should require `structuredHistory`, `exportHistory`, `trackCorrections` and
 | `jsonResponses` | Requests a nonstreaming JSON reply on a Responses route. |
 | `responseScope` | Enables explicit storage grants on a JSON Responses route. |
 
-All flags default to false. Omit optional strings to retain native behavior.
+ACP v2 always enforces tool reconciliation to prevent duplicate dispatch
+and report uncertain effects. Other flags default to false. All flags
+default to false in v1. Omit optional strings to retain native behavior.
 Each ACP frame must fit in 8 MiB with JSON escaping and media included.
 Use a number or a string of at most 512 JSON-encoded bytes for the prompt ID.
 Repeated JSON keys are invalid. A rejected initialization reports the field
@@ -136,8 +217,9 @@ decode to the same object as `input`. A tool entry can carry `images` with
 For a denied or cancelled operation, keep the exported `status` and set
 `isError` to true. System instructions belong in the manifest.
 
-With export enabled, read `result._meta.libtrogonai.hosted.history` on
-`end_turn` or `max_turn_requests`. The export contains the model input,
+With export enabled, read `history` in the terminal metadata on
+`end_turn` or `max_turn_requests`. In v1 this is
+`result._meta.libtrogonai.hosted.history`. The export contains the model input,
 assistant reply and completed results, including a terminal result. It
 excludes system instructions and pending corrections. `historyUnavailable`
 reports `incomplete` or `frame_limit` when a complete export cannot fit or
@@ -155,12 +237,13 @@ does not guarantee a hit after proxy translation.
 Answer each request using its JSON-RPC ID. By default a checkpoint accepts only
 `{"messages":[]}` or `{"messages":["new user input"]}` with nonblank strings
 in arrival order. A missing field, an error or a malformed answer cannot
-authorize a call. Cancel the turn if the host cannot check for new messages.
+authorize a call. A failed model checkpoint ends the turn with `refusal`.
+Send `session/cancel` to cancel the turn if the host cannot check for new messages.
 
 | Request | Host responsibility |
 | --- | --- |
 | `_libtrogonai/before_model_call` | Check `sessionId`, `step` and `call`. Supply pending messages before one model request. |
-| `session/request_permission` | Check the session, tool call ID, exact name in `toolCall.title` and arguments in `toolCall.rawInput`. Select the offered `allow_once` option or deny. |
+| `session/request_permission` | Check the session, tool call ID, exact name in `toolCall.title` and arguments in `toolCall.rawInput`. In v2 read `toolCall` under `subject`. Select the offered `allow_once` option or deny. |
 | `_libtrogonai/before_tool_call` | Compare `sessionId`, `toolCallId`, `name` and `input` with the approval. The ordered `batch` lists every call ID and name in this response. Returning messages blocks this call and the remaining calls until the next model step. |
 | `_libtrogonai/tool_call` | Match the same four fields again. Enforce authorization, unread-message checks and idempotency at the business operation. Return its actual outcome. |
 
@@ -181,8 +264,10 @@ Set `exclusive: true` on any tool that must run alone. It defaults to false.
 If a response includes another call, the harness skips permission and
 execution for the exclusive tool in either order. Other approved tools can
 run. The model can retry the exclusive tool alone after reading the results.
-A pending correction also suppresses permission requests for the rest of
-the batch. It cannot undo an action the host already executed.
+A correction stops calls that have not yet been dispatched. With overlapping
+reads, the host may already have received several permission requests.
+An approval does not guarantee dispatch. A correction cannot undo an action
+the host already executed.
 
 Return a tool result with the matching `toolCallId`, a string `content` and
 an optional boolean `isError`. Chat Completions prefixes failed tool output
@@ -198,9 +283,44 @@ model request. A host that needs another step leaves it unset and supplies
 the correction at the next checkpoint. Retain unconsumed input for the next
 turn if the current turn has already ended.
 
+## Allow independent reads to overlap
+
+Tools run serially by default. For independent reads, add an
+`executionPolicy` to the tool in the initialization manifest. Check for
+`boundedReads` in the returned hosted features before starting the session.
+
+```json
+{
+  "name": "lookup",
+  "description": "Look up an order without changing it.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {"orderId": {"type": "string"}},
+    "required": ["orderId"]
+  },
+  "executionPolicy": {
+    "effect": "read_only",
+    "concurrency": {"boundedRead": 2},
+    "replay": "never"
+  }
+}
+```
+
+`boundedRead` accepts integers from 1 through 64. The harness limits a group
+to eight calls and respects the lowest declared capacity among consecutive
+reads. A write or serial call separates groups. Each call still needs its own
+approval. Match replies by request ID and tool call ID. Replies can arrive
+in any order. The harness keeps results and receipts in model order.
+
+An execution policy requires both `effect` (`read_only`, `write` or `unknown`)
+and `replay` (`never` or `idempotent`). If you omit `concurrency`, only
+idempotent reads can overlap. Use `"concurrency": "serial"` to keep those
+reads sequential. Exclusive tools cannot use bounded reads. Declaring
+idempotence does not request a retry.
+
 ## Interpret the outcome
 
-The ACP v1 response reports `end_turn`, `max_turn_requests`, `max_tokens`,
+The ACP v1 response or v2 terminal update reports `end_turn`, `max_turn_requests`, `max_tokens`,
 `refusal` or `cancelled`. A normal ending alone is no proof of tool success.
 Use the host's records for delivered answers and completed actions.
 Hosted sessions omit runtime notices and route recovery updates. These
@@ -217,8 +337,9 @@ retrying a timeout, interrupted stream or unknown outcome.
 
 ## Dispatch receipts and usage
 
-With `reconcileTools`, terminal metadata includes `toolBatches` in model
-order. Each entry has `toolCallId`, `name` and `outcome`. A call may be
+ACP v2, bounded reads and `reconcileTools` each enable dispatch tracking.
+Terminal metadata includes `toolBatches` in model order. Each entry has
+`toolCallId`, `name` and `outcome`. A call may be
 `not_dispatched`, `skipped_exclusive`, `denied`, `superseded`, `succeeded`,
 `failed`, `terminal` or `unknown`. Reusing an ID in the live turn cannot
 authorize another operation. A skipped exclusive reply on the last step

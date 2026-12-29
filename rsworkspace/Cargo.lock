@@ -11686,13 +11686,20 @@ dependencies = [
  "anyhow",
  "async-nats",
  "axum",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "chrono",
  "clap",
+ "futures",
  "hex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlx",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "tracing",
  "trogon-decider-runtime",
@@ -11700,6 +11707,8 @@ dependencies = [
  "trogon-scheduler",
  "trogon-std",
  "trogon-telemetry",
+ "trogonai-proto",
+ "uuid",
 ]
 
 [[package]]
@@ -16540,6 +16549,7 @@ dependencies = [
  "trogonai-harness-upgrade",
  "trogonai-harness-usage",
  "trogonai-harness-usage-ledger",
+ "trogonai-harness-wasmtime-host",
  "trogonai-harness-workspace",
  "wasmtime 51.0.2",
  "zeroize",
@@ -16680,7 +16690,17 @@ dependencies = [
 name = "trogonai-harness-core-component"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "trogonai-harness-acp",
+ "trogonai-harness-config",
  "trogonai-harness-guest-runtime",
+ "trogonai-harness-host",
+ "trogonai-harness-session",
+ "trogonai-harness-tooling",
+ "trogonai-harness-types",
+ "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -17249,6 +17269,7 @@ dependencies = [
  "trogonai-harness-output",
  "trogonai-harness-permissions",
  "trogonai-harness-session",
+ "trogonai-harness-skills",
  "trogonai-harness-tooling",
  "trogonai-harness-tools",
  "trogonai-harness-types",
@@ -17738,6 +17759,7 @@ dependencies = [
  "opentelemetry-proto",
  "prost 0.14.6",
  "rustix 1.1.6",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",

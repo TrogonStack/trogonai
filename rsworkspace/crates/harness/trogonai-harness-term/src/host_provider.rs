@@ -1,16 +1,13 @@
-use std::pin::Pin;
+use std::future::Future;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
+use trogonai_harness_gateway::retry::settle_missing_model;
 use trogonai_harness_gateway::{Capabilities, GatewayMetadata, ModelFeatures, Reasoning, ReasoningEfforts};
 use trogonai_harness_types::service_tier::{PremiumLatencyCapability, ServedServiceTier, ServiceTierPreference};
 
 use async_trait::async_trait;
-use futures_channel::{mpsc, oneshot};
-use futures_util::future::{Either, select};
-use futures_util::{FutureExt, SinkExt, Stream};
 
-use crate::constants::EVENT_BACKLOG;
+use crate::bindings::trogonstack::trogonai_provider::{host_provider, types as wit};
 use trogonai_harness_contracts::provider::{
     AttemptOwner, Delivery, DynamicFunctionTool, EventStream, NetworkFailure, NetworkFailureCause, ProviderError,
     ProviderRequest, StreamEvent, StreamProvider, ToolChoice, VisionMode,
@@ -21,9 +18,9 @@ use trogonai_harness_types::{
     ProviderFailureCause, ProviderResultFault, ProviderUsage, Role, ToolCall, ToolCallId, ToolIdentityFault, ToolName,
     ToolOutputFragment, ToolStatus,
 };
-use wit_bindgen::rt::async_support::{StreamResult, spawn_local};
 
-use crate::bindings::trogonstack::trogonai_provider::{host_provider, types as wit};
+mod bridge;
+use bridge::bridge_provider_stream;
 
 #[derive(Debug, Clone, Copy)]
 pub struct HostStreamProvider;
@@ -35,44 +32,17 @@ impl StreamProvider for HostStreamProvider {
         model: &ModelId,
         routing: &trogonai_harness_types::ProviderRouting,
     ) -> Result<trogonai_harness_types::service_tier::PremiumLatencyCapability, ProviderError> {
-        let entries = host_provider::model_catalog().await.map_err(error_from_wit)?;
-        Ok(premium_capability_from_catalog(&entries, model, routing))
+        premium_capability_from_host(model, routing, host_provider::model_catalog).await
     }
 
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
         let request = request_to_wit(request)?;
-        let mut reader = host_provider::stream_turn(request).await.map_err(error_from_wit)?;
-        let (mut sender, receiver) = mpsc::channel(EVENT_BACKLOG);
-        let (cancel_sender, cancel_receiver) = oneshot::channel();
-        spawn_local(async move {
-            let mut cancel_receiver = Box::pin(cancel_receiver.fuse());
-            loop {
-                let read = Box::pin(reader.read(Vec::with_capacity(8)).fuse());
-                let (status, items) = match select(read, cancel_receiver).await {
-                    Either::Left((result, remaining_cancel)) => {
-                        cancel_receiver = remaining_cancel;
-                        result
-                    }
-                    Either::Right(_) => return,
-                };
-                for item in items {
-                    let converted = item.map_err(error_from_wit).and_then(event_from_wit);
-                    if sender.send(converted).await.is_err() {
-                        return;
-                    }
-                }
-                if !matches!(status, StreamResult::Complete(_)) {
-                    return;
-                }
-            }
-        });
+        let reader = host_provider::stream_turn(request).await.map_err(error_from_wit)?;
+        let stream = bridge_provider_stream(reader);
         // The bridge must join the lifecycle executor before a synchronous
         // terminal import starts a nested executor.
         wit_bindgen::rt::async_support::yield_async().await;
-        Ok(Box::pin(BridgedEventStream {
-            receiver,
-            cancel: Some(cancel_sender),
-        }))
+        Ok(stream)
     }
 
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
@@ -87,20 +57,38 @@ impl StreamProvider for HostStreamProvider {
     }
 }
 
-fn premium_capability_from_catalog(
-    entries: &[wit::ModelCapabilities],
+async fn premium_capability_from_host<Catalog>(
     model: &ModelId,
     routing: &trogonai_harness_types::ProviderRouting,
-) -> trogonai_harness_types::service_tier::PremiumLatencyCapability {
-    if trogonai_harness_gateway::premium_latency::admit(
+    catalog: impl FnOnce() -> Catalog,
+) -> Result<PremiumLatencyCapability, ProviderError>
+where
+    Catalog: Future<Output = Result<Vec<wit::ModelCapabilities>, wit::ProviderError>>,
+{
+    if !premium_admitted(model, routing) {
+        return Ok(PremiumLatencyCapability::Unsupported);
+    }
+    let entries = catalog().await.map_err(error_from_wit)?;
+    Ok(premium_capability_from_catalog(&entries, model, routing))
+}
+
+fn premium_admitted(model: &ModelId, routing: &trogonai_harness_types::ProviderRouting) -> bool {
+    trogonai_harness_gateway::premium_latency::admit(
         ServiceTierPreference::Ultrafast,
         trogonai_harness_types::ProviderId::Gateway,
         model.as_str(),
         PremiumLatencyCapability::Ultrafast,
         routing,
     )
-    .is_err()
-    {
+    .is_ok()
+}
+
+fn premium_capability_from_catalog(
+    entries: &[wit::ModelCapabilities],
+    model: &ModelId,
+    routing: &trogonai_harness_types::ProviderRouting,
+) -> trogonai_harness_types::service_tier::PremiumLatencyCapability {
+    if !premium_admitted(model, routing) {
         return PremiumLatencyCapability::Unsupported;
     }
     entries
@@ -111,27 +99,6 @@ fn premium_capability_from_catalog(
             wit::PremiumLatencyCapability::Unsupported => PremiumLatencyCapability::Unsupported,
             wit::PremiumLatencyCapability::Ultrafast => PremiumLatencyCapability::Ultrafast,
         })
-}
-
-struct BridgedEventStream {
-    receiver: mpsc::Receiver<Result<StreamEvent, ProviderError>>,
-    cancel: Option<oneshot::Sender<()>>,
-}
-
-impl Stream for BridgedEventStream {
-    type Item = Result<StreamEvent, ProviderError>;
-
-    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.receiver).poll_next(context)
-    }
-}
-
-impl Drop for BridgedEventStream {
-    fn drop(&mut self) {
-        if let Some(cancel) = self.cancel.take() {
-            let _ = cancel.send(());
-        }
-    }
 }
 
 pub fn provider() -> Arc<dyn StreamProvider> {
@@ -532,7 +499,9 @@ fn error_from_wit(value: wit::ProviderError) -> ProviderError {
             retry_after: value.retry_after_millis.map(Duration::from_millis),
         },
         wit::ProviderError::BadRequest(value) => ProviderError::BadRequest(value),
-        wit::ProviderError::Upstream(value) => ProviderError::from_upstream(value.status, value.message),
+        wit::ProviderError::Upstream(value) => {
+            settle_missing_model(ProviderError::from_upstream(value.status, value.message))
+        }
         wit::ProviderError::Transport(value) => ProviderError::Transport {
             message: value.message,
             failure: NetworkFailure {

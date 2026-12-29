@@ -97,6 +97,19 @@ pub(super) fn initialize_response_for(app_version: &str, image_prompts: bool, me
     )
 }
 
+pub(crate) fn hosted_initialize_response(
+    app_version: &str,
+    metadata: &impl serde::Serialize,
+) -> serde_json::Result<serde_json::Value> {
+    let mut result: serde_json::Value = serde_json::from_str(&initialize_response(app_version, false))?;
+    // A hosted route accepts only text and the predeclared host tools.
+    if let Some(session) = result["capabilities"]["session"].as_object_mut() {
+        session.retain(|key, _| key == "status");
+    }
+    result["_meta"] = serde_json::to_value(metadata)?;
+    Ok(result)
+}
+
 /// One update, as the `update` member a version 2 client is sent.
 #[must_use]
 pub fn update(update: &Update<'_>) -> String {

@@ -186,9 +186,6 @@ impl HostedTurn {
             TerminalOutcome::StopReasonWithUsage(reason, usage) => (reason, Some(usage)),
             _ => return ending,
         };
-        let Some(mut response) = wire::prompt_response(ProtocolVersion::V1, reason, usage) else {
-            return ending;
-        };
         if matches!(reason, StopReason::EndTurn | StopReason::MaxModelTurns)
             && let Some(checkpoint) = self.requests.continuation.checkpoint()
         {
@@ -205,34 +202,53 @@ impl HostedTurn {
                 _ => meta["historyUnavailable"] = Value::from("incomplete"),
             }
         }
+        if self.protocol_version == ProtocolVersion::V2 {
+            *self
+                .terminal_metadata
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(meta);
+            return ending;
+        }
+        let Some(mut response) = wire::prompt_response(ProtocolVersion::V1, reason, usage) else {
+            return ending;
+        };
         response["_meta"]["libtrogonai"]["hosted"] = meta;
         bound_response(&mut response);
         TerminalOutcome::Response(response)
     }
 }
 
+fn hosted_metadata(response: &mut Value) -> &mut Value {
+    if response.get("sessionUpdate").is_some() {
+        &mut response["_meta"]["libtrogonai/hosted"]
+    } else {
+        &mut response["_meta"]["libtrogonai"]["hosted"]
+    }
+}
+
 // Keep receipt groups whole. A partial list would wrongly imply a missing action never ran.
-fn bound_response(response: &mut Value) {
+pub(crate) fn bound_response(response: &mut Value) {
     let fits = |value: &Value| {
         serde_json::to_vec(value).is_ok_and(|bytes| bytes.len() + 1024 <= jsonrpc::FRAME_RESOURCE_BYTE_LIMIT)
     };
     if fits(response) {
         return;
     }
-    let meta = &mut response["_meta"]["libtrogonai"]["hosted"];
+    let meta = hosted_metadata(response);
     if meta.as_object_mut().and_then(|obj| obj.remove("history")).is_some() {
         meta["historyUnavailable"] = Value::from("frame_limit");
     }
     if fits(response) {
         return;
     }
-    response["_meta"]["libtrogonai"]["hosted"]["metadataUnavailable"] = Value::from("frame_limit");
+    let meta = hosted_metadata(response);
+    meta["metadataUnavailable"] = Value::from("frame_limit");
     for keys in [
         &["calls"][..],
         &["receivedMessageIds", "pendingMessageIds"],
         &["toolBatches"],
     ] {
-        if let Some(obj) = response["_meta"]["libtrogonai"]["hosted"].as_object_mut() {
+        if let Some(obj) = hosted_metadata(response).as_object_mut() {
             for key in keys {
                 obj.remove(*key);
             }

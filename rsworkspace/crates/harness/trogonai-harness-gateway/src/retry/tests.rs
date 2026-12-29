@@ -449,3 +449,60 @@ fn the_budget_runs_out_on_the_deadline_rather_than_after_it() {
 
     assert!(matches!(action, SetupAction::Retry));
 }
+
+#[test]
+fn a_transport_that_reports_cancellation_ends_the_ladder_as_cancelled() {
+    for now in [Duration::from_millis(10), Duration::from_millis(30_000)] {
+        let action = decide_setup(SetupSnapshot {
+            now,
+            ..ladder(SetupOutcome::Failed(HttpError::Cancelled))
+        });
+        assert!(matches!(action, SetupAction::Cancelled), "{action:?}");
+    }
+}
+
+#[test]
+fn a_failure_that_says_it_was_served_is_not_reopened() {
+    let served = HttpError::Transport {
+        message: "connection reset by peer".to_owned(),
+        possibly_delivered: true,
+    };
+    let action = decide_setup(ladder(SetupOutcome::Failed(served)));
+    assert!(matches!(action, SetupAction::Fail(_)), "{action:?}");
+}
+
+#[test]
+fn the_default_ladder_spends_a_bounded_number_of_attempts() {
+    let mut attempt = 1;
+    while let SetupAction::Retry = decide_setup(SetupSnapshot {
+        attempt,
+        attempt_limit: DEFAULT_ATTEMPT_LIMIT,
+        ..ladder(SetupOutcome::Failed(unreachable()))
+    }) {
+        attempt += 1;
+        assert!(attempt <= DEFAULT_ATTEMPT_LIMIT);
+    }
+    assert_eq!(attempt, DEFAULT_ATTEMPT_LIMIT);
+}
+
+#[test]
+fn a_failure_after_output_cannot_claim_the_request_never_left() {
+    let after = failure_after_output(NetworkFailure {
+        cause: NetworkFailureCause::ConnectivityLost,
+        delivery: Delivery::DefinitelyUnsent,
+    });
+    assert_eq!(after.cause, NetworkFailureCause::TransportInterrupted);
+    assert_eq!(after.delivery, Delivery::PossiblySent);
+    for cause in [
+        NetworkFailureCause::TransportInterrupted,
+        NetworkFailureCause::SystemResumed,
+        NetworkFailureCause::StreamStalled,
+    ] {
+        let after = failure_after_output(NetworkFailure {
+            cause,
+            delivery: Delivery::DefinitelyUnsent,
+        });
+        assert_eq!(after.cause, cause);
+        assert!(!after.is_retry_safe());
+    }
+}

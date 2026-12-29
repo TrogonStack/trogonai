@@ -1,0 +1,52 @@
+package trogonstack:trogonai@0.1.0;
+
+/// Host-owned, immutable, bounded skill catalog for opt-in embed sessions.
+///
+/// Deny-by-default: without an explicit host grant, every call fails closed
+/// with `unavailable` or `denied`. Carries no filesystem paths, home/workspace
+/// roots, or credentials.
+interface host-skills {
+  enum skill-error {
+    unavailable,
+    denied,
+    not-found,
+    invalid-request,
+    limit-exceeded,
+    failed,
+  }
+
+  /// Single rendered catalog view actually consumed by the guest prompt.
+  record skill-catalog {
+    prompt-section: string,
+  }
+
+  record skill-read-request {
+    name: option<string>,
+    location: option<string>,
+    %resource: option<string>,
+    offset: u64,
+  }
+
+  record skill-chunk {
+    skill-name: string,
+    %resource: string,
+    content: string,
+    complete: bool,
+  }
+
+  /// Returns the host-admitted catalog prompt view, or `unavailable`/`denied`
+  /// when skills are not granted to this session.
+  catalog: async func() -> result<skill-catalog, skill-error>;
+
+  /// Reads one bounded chunk of an admitted skill or relative resource,
+  /// checking the current host grant on every call.
+  read: async func(request: skill-read-request) -> result<skill-chunk, skill-error>;
+}
+
+/// Additive opt-in embedding world with bounded host-supplied skills.
+/// Preserves `embed`, `durable-embed`, `durable-bound-embed`, `core`,
+/// `terminal`, and `hosted-acp` unchanged.
+world skills-embed {
+  include embed;
+  import host-skills;
+}

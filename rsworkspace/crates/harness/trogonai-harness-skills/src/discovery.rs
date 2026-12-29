@@ -71,6 +71,44 @@ pub async fn load_visible_skills(
     .await
 }
 
+/// Reads only the explicitly supplied `roots`, without probing workspace,
+/// managed, or home roots or widening symlink authorities.
+///
+/// Relative root paths are refused with a root diagnostic rather than resolved
+/// against ambient process state. Duplicate root paths are scanned once in
+/// caller order.
+pub async fn load_explicit_skill_roots(host: SkillHost<'_>, roots: &[SkillRoot]) -> SkillDiscovery {
+    load_explicit_skill_roots_with_authorities(host, roots, &SymlinkAuthorities::default()).await
+}
+
+/// Like [`load_explicit_skill_roots`], admitting linked candidates that resolve
+/// into `authorities` when a root carries a read authority.
+pub async fn load_explicit_skill_roots_with_authorities(
+    host: SkillHost<'_>,
+    roots: &[SkillRoot],
+    authorities: &SymlinkAuthorities,
+) -> SkillDiscovery {
+    let mut discovery = SkillDiscovery::default();
+    let mut canonical_skill_paths = CanonicalSkillPaths::default();
+    let mut seen_roots: HashSet<&Path> = HashSet::new();
+    for root in roots {
+        if !seen_roots.insert(root.path.as_path()) {
+            continue;
+        }
+        if !root.path.is_absolute() {
+            discovery.diagnostics.push(SkillDiagnostic::new(
+                root.path.clone(),
+                root.source,
+                SkillDiagnosticScope::Root,
+                SkillDiagnosticCause::Unreadable,
+            ));
+            continue;
+        }
+        append_skills_from_root(host, authorities, &mut discovery, &mut canonical_skill_paths, root).await;
+    }
+    discovery
+}
+
 /// Reads every visible root, letting linked skills also resolve into `authorities`.
 pub async fn load_visible_skills_with_authorities(
     host: SkillHost<'_>,
@@ -269,10 +307,22 @@ async fn authorized_directory(
 /// A root with no read authority, which is read exactly where it was named.
 ///
 /// Links above it are whoever named it's own business; a link in its place is not.
+/// A host confined strictly to `path` denies reading `parent`; in that case
+/// `path` is accepted only when it is already a canonical non-symlink directory.
 async fn unlinked_root(files: &dyn FileSystem, path: &Path) -> Result<SkillDirectory, Refusal> {
     let parent = path.parent().ok_or(Refusal::Unreadable)?;
-    let real_parent = files.canonicalize(parent).await.map_err(|error| refusal_for(&error))?;
-    unlinked_directory(files, path, &real_parent).await
+    match files.canonicalize(parent).await {
+        Ok(real_parent) => unlinked_directory(files, path, &real_parent).await,
+        Err(FsError::PermissionDenied(_)) => {
+            directory_at(files, path).await?;
+            let real = files.canonicalize(path).await.map_err(|error| refusal_for(&error))?;
+            if real != path {
+                return Err(Refusal::Unreadable);
+            }
+            Ok(SkillDirectory::resolved(real))
+        }
+        Err(error) => Err(refusal_for(&error)),
+    }
 }
 
 /// The directory at `path`, when it is no link and really is in `real_parent`.

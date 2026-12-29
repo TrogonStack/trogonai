@@ -306,3 +306,157 @@ fn legacy_batches_refuse_partial_or_premature_coverage() {
     assert!(progress.reached);
     assert_eq!(progress.coverage, 3);
 }
+
+fn turn_with_context() -> HistoryTurn {
+    use trogonai_harness_types::context_note::{
+        CapturedRuntimeContext, ContextNote, ContextNoteKind, PersistedContextNote,
+    };
+    let mut turn = AssistantHistoryTurn::new(trogonai_harness_types::UserTurn::new("question"), "done");
+    turn.execution.initial_runtime_context = Some(CapturedRuntimeContext {
+        fixed: vec!["initial".into()],
+        current: vec![],
+    });
+    turn.execution.tool_steps = vec![
+        ToolExecutionStep::default().said("first"),
+        ToolExecutionStep::default().said("second"),
+    ];
+    turn.execution.context_notes = ["opening", "covered", "retained"]
+        .into_iter()
+        .enumerate()
+        .map(|(after_tool_steps, text)| PersistedContextNote {
+            after_tool_steps,
+            note: ContextNote {
+                kind: ContextNoteKind::StepStatus,
+                sources: vec![],
+                text: text.into(),
+            },
+        })
+        .collect();
+    HistoryTurn::Assistant(Box::new(turn))
+}
+
+#[test]
+fn history_window_reopens_context_on_either_side_of_checkpoint_coverage() {
+    use crate::conversation_replay::{load_conversation_archive_from_text, replay_conversation_history};
+    block_on(async {
+        for early in [true, false] {
+            let store = session_dir();
+            let file = create_managed_file(store.as_ref(), EVENTS_FILE).await.expect("create");
+            let mut writer = ConversationWriter::open(file).await.expect("open");
+            let original = turn_with_context();
+            let mut events = Vec::new();
+            append_history_turn_conversation_events(&mut events, &original).expect("events");
+            let context = events.remove(1);
+            assert!(matches!(context, ConversationEvent::ContextState(_)));
+            writer.append(1, events.remove(0)).await.expect("user");
+            if early {
+                writer.append(2, context.clone()).await.expect("early context");
+            }
+            writer.append(3, events.remove(0)).await.expect("first step");
+            if !early {
+                writer.append(4, context).await.expect("late context");
+            }
+            writer.append(5, events.remove(0)).await.expect("second step");
+            let cut = ContextHistoryCut {
+                tool_steps: 1,
+                ..Default::default()
+            };
+            writer
+                .append_context_compaction(6, CompactedSummaryHistoryTurn::new("summary", 1, 1), None, Some(cut))
+                .await
+                .expect("checkpoint");
+            drop(writer);
+            let file = open_managed_file(store.as_ref(), EVENTS_FILE, OpenMode::Writable)
+                .await
+                .expect("reopen");
+            let mut writer = ConversationWriter::open(file).await.expect("open checkpoint");
+            assert!(writer.turn_open());
+            let retained =
+                context_history::context_history_range(std::slice::from_ref(&original), cut, None).expect("retained");
+            writer.append_history_turn(7, &retained[0]).await.expect("finish");
+            drop(writer);
+            let file = open_managed_file(store.as_ref(), EVENTS_FILE, OpenMode::Writable)
+                .await
+                .expect("reopen finished");
+            let writer = ConversationWriter::open(file).await.expect("completed journal");
+            let text = String::from_utf8(writer.read_committed().await.expect("journal")).expect("text");
+            let length = text.len() as u64;
+            assert_eq!(text.matches("context_state").count(), 1);
+            let (history, _, _) = replay_conversation_history(&text, length, None).expect("current view");
+            assert_eq!(history[1], retained[0]);
+            let archive = load_conversation_archive_from_text(&text, length, false).expect("archive");
+            assert_eq!(archive.last(), Some(&original));
+        }
+    });
+}
+
+#[test]
+fn history_window_incremental_writer_records_the_opening_snapshot_and_absolute_note_offsets_once() {
+    use crate::conversation_replay::replay_conversation_history;
+    block_on(async {
+        for early in [false, true] {
+            let store = session_dir();
+            let file = create_managed_file(store.as_ref(), EVENTS_FILE).await.expect("create");
+            let mut writer = ConversationWriter::open(file).await.expect("open");
+            let original = turn_with_context();
+            let mut events = Vec::new();
+            append_history_turn_conversation_events(&mut events, &original).expect("events");
+            for event in events.into_iter().take(3) {
+                if early || !matches!(event, ConversationEvent::ContextState(_)) {
+                    writer.append(1, event).await.expect("prefix");
+                }
+            }
+            writer.append_history_turn(2, &original).await.expect("finish");
+            drop(writer);
+            let file = open_managed_file(store.as_ref(), EVENTS_FILE, OpenMode::Writable)
+                .await
+                .expect("reopen");
+            let writer = ConversationWriter::open(file).await.expect("open");
+            let text = String::from_utf8(writer.read_committed().await.expect("read")).expect("text");
+            let (history, _, _) = replay_conversation_history(&text, text.len() as u64, None).expect("replay");
+            assert_eq!(history, [original]);
+        }
+    });
+}
+
+#[test]
+fn history_window_late_context_after_reopen_is_rebased_once_for_an_interrupted_turn() {
+    use crate::conversation_replay::{load_conversation_archive_from_text, replay_conversation_history};
+    use trogonai_harness_types::history::InterruptedHistoryTurn;
+    block_on(async {
+        let store = session_dir();
+        let file = create_managed_file(store.as_ref(), EVENTS_FILE).await.expect("create");
+        let mut writer = ConversationWriter::open(file).await.expect("open");
+        let mut interrupted = InterruptedHistoryTurn::cancelled(trogonai_harness_types::UserTurn::new("question"));
+        interrupted.execution = turn_with_context().execution().expect("execution").clone();
+        interrupted.execution.context_notes.drain(..2);
+        interrupted.execution.initial_runtime_context = None;
+        let original = HistoryTurn::Interrupted(Box::new(interrupted));
+        let mut events = Vec::new();
+        append_history_turn_conversation_events(&mut events, &original).expect("events");
+        writer.append(1, events.remove(0)).await.expect("user");
+        writer.append(2, events.remove(1)).await.expect("first step");
+        let cut = ContextHistoryCut {
+            tool_steps: 1,
+            ..Default::default()
+        };
+        writer
+            .append_context_compaction(3, CompactedSummaryHistoryTurn::new("summary", 1, 1), None, Some(cut))
+            .await
+            .expect("checkpoint");
+        drop(writer);
+        let file = open_managed_file(store.as_ref(), EVENTS_FILE, OpenMode::Writable)
+            .await
+            .expect("reopen");
+        let mut writer = ConversationWriter::open(file).await.expect("open checkpoint");
+        let retained =
+            context_history::context_history_range(std::slice::from_ref(&original), cut, None).expect("retained");
+        writer.append_history_turn(4, &retained[0]).await.expect("finish");
+        let text = String::from_utf8(writer.read_committed().await.expect("read")).expect("text");
+        let length = text.len() as u64;
+        let (history, _, _) = replay_conversation_history(&text, length, None).expect("replay");
+        assert_eq!(history[1], retained[0]);
+        let archive = load_conversation_archive_from_text(&text, length, false).expect("archive");
+        assert_eq!(archive.last(), Some(&original));
+    });
+}

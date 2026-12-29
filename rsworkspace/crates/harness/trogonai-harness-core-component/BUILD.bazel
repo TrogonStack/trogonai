@@ -1,5 +1,16 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
-    guest_components = {"trogonai-durable-bound-embed": {"require": ["import trogonstack:trogonai-provider/host-provider-binding@0.1.0"]}},
+    # The hosted guest generates its own bindings and includes the shared
+    # guest sources by path.
+    compile_data = ["//rsworkspace:wasm_shared", "//rsworkspace:wit"],
+    guest_components = {
+        "trogonai-durable-bound-embed": {"require": ["import trogonstack:trogonai-provider/host-provider-binding@0.1.0"]},
+        # Keep in step with the allowed imports in `mise run harness:component-hosted-acp`.
+        "trogonai-hosted-acp": {
+            "allow_imports": r"^\s*import (wasi:(cli/(stdin|stdout|types)|clocks/(system-clock|monotonic-clock|types)|random/random)|trogonstack:trogonai/(types|hosted-model))@",
+            "require": ["import trogonstack:trogonai/hosted-model@0.1.0"],
+        },
+        "trogonai-skills-embed": {"require": ["import trogonstack:trogonai/host-skills@0.1.0"]},
+    },
 )
