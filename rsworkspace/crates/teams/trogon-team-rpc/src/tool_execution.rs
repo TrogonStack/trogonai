@@ -10,6 +10,7 @@ mod approved_post;
 mod owner;
 mod view;
 
+pub use approved_post::RegisteredChannelPost;
 pub use owner::ExactToolExecutionOwner;
 use view::{
     ApprovalProgress, BoundApproval, bind_for_consume, bind_trusted_identity, classify_approval, match_consumed,

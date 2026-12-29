@@ -93,3 +93,15 @@ fn post_requires_the_exact_channel_scope_and_complete_request() {
         ..request()
     });
 }
+
+#[test]
+fn turn_requires_the_exact_native_session_and_handoff() -> Result<()> {
+    let op = operation();
+    check_turn(&op, "session-remy", "handoff-1")?;
+    assert!(check_turn(&op, "other-session", "handoff-1").is_err());
+    assert!(check_turn(&op, "session-remy", "other-handoff").is_err());
+    assert!(check_turn(&op, "other-session", "other-handoff").is_err());
+    assert!(check_turn(&op, "", "handoff-1").is_err());
+    assert!(check_turn(&op, "session-remy", "").is_err());
+    Ok(())
+}

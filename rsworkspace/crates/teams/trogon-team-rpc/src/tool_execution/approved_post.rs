@@ -12,7 +12,50 @@ use super::ExactToolExecutionOwner;
 use crate::ChannelRpcClient;
 use crate::constants::POST_TO_CHANNEL as OPERATION;
 
+/// Opaque binding of one registered channel post to a trusted requester.
+///
+/// Preparation attaches and checks only. Dispatch alone opens review and posts.
+/// Deliberately omits Debug and field access so operation bytes stay private.
+pub struct RegisteredChannelPost<'a> {
+    client: &'a ChannelRpcClient,
+    owner: ExactToolExecutionOwner,
+    request: PostToChannelRequest,
+}
+
 impl ChannelRpcClient {
+    /// Attach a registered channel post and verify actor, scope, and request.
+    /// Performs no permission request, consume, or channel write.
+    pub async fn prepare_registered_post(
+        &self,
+        inventory: ToolOperationInventory,
+        broker_account: &str,
+        operation_id: &str,
+        revision: NonZeroU64,
+        request: PostToChannelRequest,
+    ) -> Result<RegisteredChannelPost<'_>> {
+        let owner = ExactToolExecutionOwner::attach(
+            inventory,
+            operation_id,
+            revision,
+            OPERATION.as_bytes().to_vec(),
+            request.encode_to_vec(),
+        )
+        .await?;
+        let (config, _) = self.tool_permission_binding();
+        check_post(
+            owner.operation(),
+            broker_account,
+            config.account().tenant().as_str(),
+            config.caller().as_str(),
+            &request,
+        )?;
+        Ok(RegisteredChannelPost {
+            client: self,
+            owner,
+            request,
+        })
+    }
+
     /// Request human review for an independently registered channel post.
     /// Use the same authenticated requester for review and dispatch. Keep the
     /// enrolled attachment alive separately. A lost reply requires reconciliation.
@@ -24,31 +67,45 @@ impl ChannelRpcClient {
         revision: NonZeroU64,
         request: PostToChannelRequest,
     ) -> Result<PostToChannelResponse> {
-        let owner = ExactToolExecutionOwner::attach(
-            inventory,
-            operation_id,
-            revision,
-            OPERATION.as_bytes().to_vec(),
-            request.encode_to_vec(),
-        )
-        .await?;
-        let (config, tools) = self.tool_permission_binding();
-        check_post(
-            owner.operation(),
-            broker_account,
-            config.account().tenant().as_str(),
-            config.caller().as_str(),
-            &request,
-        )?;
+        self.prepare_registered_post(inventory, broker_account, operation_id, revision, request)
+            .await?
+            .dispatch()
+            .await
+    }
+}
+
+impl RegisteredChannelPost<'_> {
+    /// Deny unless the attached operation names this native Session and handoff.
+    pub(crate) fn require_turn(&self, native_session: &str, handoff: &str) -> anyhow::Result<()> {
+        check_turn(self.owner.operation(), native_session, handoff)
+    }
+
+    /// Request, wait, consume once, then post the pinned request bytes.
+    pub(crate) async fn dispatch(self) -> Result<PostToChannelResponse> {
+        let Self {
+            client,
+            owner,
+            request,
+        } = self;
+        let (_, tools) = client.tool_permission_binding();
         owner
             .execute(&tools, move |_, arguments| async move {
                 ensure!(arguments == request.encode_to_vec(), "channel arguments changed");
-                self.post_to_channel(&request)
+                client
+                    .post_to_channel(&request)
                     .await
                     .map_err(|_| anyhow!("channel post outcome unknown"))
             })
             .await
     }
+}
+
+fn check_turn(operation: &ProvisionedToolOperation, native_session: &str, handoff: &str) -> Result<()> {
+    ensure!(
+        operation.native_session_id == native_session && operation.handoff_id == handoff,
+        "channel turn mismatch"
+    );
+    Ok(())
 }
 
 fn check_post(
