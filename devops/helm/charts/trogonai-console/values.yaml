@@ -125,6 +125,9 @@ teamHost:
     sessionInput: false
     # Require live TEAM_DIRECTORY and TEAM_ACP_SESSIONS reads. Defaults off.
     requireRuntimeInventory: false
+    # Offer one-use Session tool decisions. Requires managedPeers.enabled and
+    # requireRuntimeInventory. Never implied by sessionInput or delivery policy.
+    sessionToolPermissions: false
     # Log confirmed delivery and Work stages on Team host stderr.
     traceHandoffs: false
   managedWork:

@@ -50,7 +50,11 @@ fn expires_at_ms() -> Result<u64> {
 }
 
 /// Upgrade a Setup v1 owner into a synthetic v2 owner pinned to matching inventory.
-async fn provision_assigned_owner(sessions: &kv::Store, assignments: &kv::Store, caller: &str) -> Result<String> {
+pub(in crate::console::tests::handoff_tests) async fn provision_assigned_owner(
+    sessions: &kv::Store,
+    assignments: &kv::Store,
+    caller: &str,
+) -> Result<String> {
     let entry = sessions
         .entry(&binding_key(caller))
         .await?

@@ -8,6 +8,9 @@
 {{- if and .Values.teamHost.managedPeers.requireRuntimeInventory (not $teamHost) -}}
 {{- fail "teamHost.managedPeers.requireRuntimeInventory requires teamHost.enabled" -}}
 {{- end }}
+{{- if and .Values.teamHost.managedPeers.sessionToolPermissions (not $teamHost) -}}
+{{- fail "teamHost.managedPeers.sessionToolPermissions requires teamHost.enabled" -}}
+{{- end }}
 {{- if $teamHost -}}
 {{- include "trogonai-console.teamHost" . }}
 {{- end }}
@@ -235,6 +238,9 @@ spec:
             {{- end }}
             {{- if $team.managedPeers.requireRuntimeInventory }}
             - --require-runtime-inventory
+            {{- end }}
+            {{- if $team.managedPeers.sessionToolPermissions }}
+            - --session-tool-permissions
             {{- end }}
             {{- if $team.managedPeers.traceHandoffs }}
             - --trace-handoffs

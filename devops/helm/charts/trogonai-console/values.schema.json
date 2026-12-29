@@ -557,6 +557,9 @@
             "requireRuntimeInventory": {
               "type": "boolean"
             },
+            "sessionToolPermissions": {
+              "type": "boolean"
+            },
             "traceHandoffs": {
               "type": "boolean"
             }
@@ -567,6 +570,7 @@
             "requireTurnRetryApproval",
             "sessionInput",
             "requireRuntimeInventory",
+            "sessionToolPermissions",
             "traceHandoffs"
           ]
         },
@@ -748,6 +752,33 @@
                         "minLength": 1
                       }
                     }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "managedPeers": {
+                "properties": {
+                  "sessionToolPermissions": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "managedPeers": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "requireRuntimeInventory": {
+                    "const": true
                   }
                 }
               }

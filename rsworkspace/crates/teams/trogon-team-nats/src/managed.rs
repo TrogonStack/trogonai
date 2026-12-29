@@ -96,6 +96,10 @@ impl ManagedTeamAccess {
         Ok(self)
     }
 
+    pub fn requires_runtime_inventory(&self) -> bool {
+        self.runtime.is_some()
+    }
+
     // Legacy deployments may not have an inventory. Pin the bucket on first
     // use so a replacement cannot replay a revoked assignment at the same
     // revision. Only the handle is shared. Each check still reads the leader.

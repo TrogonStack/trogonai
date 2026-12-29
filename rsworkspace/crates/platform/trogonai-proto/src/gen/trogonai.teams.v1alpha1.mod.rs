@@ -8,6 +8,7 @@ include!("trogonai.teams.v1alpha1.team_input_service.rs");
 include!("trogonai.teams.v1alpha1.team_job_service.rs");
 include!("trogonai.teams.v1alpha1.team_role_service.rs");
 include!("trogonai.teams.v1alpha1.team_service.rs");
+include!("trogonai.teams.v1alpha1.team_tool_permission_service.rs");
 include!("trogonai.teams.v1alpha1.team_work_service.rs");
 #[allow(
     non_camel_case_types,
@@ -122,6 +123,25 @@ pub mod __buffa {
         reg.register_json_any(super::__REMOVE_MEMBER_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_TEAM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_TEAM_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__SESSION_TOOL_PERMISSION_JSON_ANY);
+        reg.register_json_any(super::__REQUEST_SESSION_TOOL_PERMISSION_REQUEST_JSON_ANY);
+        reg.register_json_any(
+            super::__REQUEST_SESSION_TOOL_PERMISSION_RESPONSE_JSON_ANY,
+        );
+        reg.register_json_any(super::__GET_SESSION_TOOL_PERMISSION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_SESSION_TOOL_PERMISSION_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__DECIDE_SESSION_TOOL_PERMISSION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__DECIDE_SESSION_TOOL_PERMISSION_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__CONSUME_SESSION_TOOL_PERMISSION_REQUEST_JSON_ANY);
+        reg.register_json_any(
+            super::__CONSUME_SESSION_TOOL_PERMISSION_RESPONSE_JSON_ANY,
+        );
+        reg.register_json_any(
+            super::__WITHDRAW_SESSION_TOOL_PERMISSION_REQUEST_JSON_ANY,
+        );
+        reg.register_json_any(
+            super::__WITHDRAW_SESSION_TOOL_PERMISSION_RESPONSE_JSON_ANY,
+        );
         reg.register_json_any(super::__WORK_VIEW_JSON_ANY);
         reg.register_json_any(super::__OFFER_WORK_REQUEST_JSON_ANY);
         reg.register_json_any(super::__OFFER_WORK_RESPONSE_JSON_ANY);

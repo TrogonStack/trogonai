@@ -177,6 +177,7 @@ impl Host {
             can_manage_roles: Some(self.manages_roles()),
             can_manage_delegations: Some(self.manages_delegations()),
             session_input_enabled: Some(self.session_input_enabled()),
+            session_tool_permissions_enabled: Some(self.tool_permissions_enabled()),
         })
     }
 

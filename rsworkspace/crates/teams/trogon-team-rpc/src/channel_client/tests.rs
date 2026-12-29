@@ -1,5 +1,8 @@
 use super::*;
-use crate::constants::{TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME};
+use crate::constants::{
+    TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME, TEAM_TOOL_PERMISSION_AGENT_METHODS,
+    TEAM_TOOL_PERMISSION_PERSON_METHODS, TEAM_TOOL_PERMISSION_SERVICE_NAME,
+};
 use trogon_peer_nats::{PeerCaller, PeerTenant};
 
 fn principal() -> anyhow::Result<PeerPrincipal> {
@@ -104,4 +107,62 @@ fn worker_and_console_only_share_the_read_method() {
         crate::TEAM_INPUT_PERSON_METHODS,
         ["GetSessionInput", "AnswerSessionInput"]
     );
+}
+
+#[test]
+fn tool_permission_grants_are_exact_and_never_include_decide() -> anyhow::Result<()> {
+    let subjects = tool_permission_publish_subjects(&account()?, &principal()?)?;
+    assert_eq!(subjects.len(), TEAM_TOOL_PERMISSION_AGENT_METHODS.len());
+    for method in TEAM_TOOL_PERMISSION_AGENT_METHODS {
+        assert!(subjects.contains(&format!("peer.v1.remy.{TEAM_TOOL_PERMISSION_SERVICE_NAME}.{method}")));
+    }
+    assert!(
+        subjects
+            .iter()
+            .all(|subject| subject.contains(TEAM_TOOL_PERMISSION_SERVICE_NAME))
+    );
+    assert!(
+        !subjects
+            .iter()
+            .any(|subject| subject.ends_with(".DecideSessionToolPermission")),
+        "workers must never receive DecideSessionToolPermission publish grants"
+    );
+    for forbidden in ["RequestSessionInput", "AnswerSessionInput", "ClaimWork"] {
+        assert!(
+            !subjects.iter().any(|subject| subject.ends_with(forbidden)),
+            "tool permission grants stay scoped to TeamToolPermissionService"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn tool_permission_worker_and_console_reject_the_wrong_actor_methods() {
+    assert_eq!(
+        TEAM_TOOL_PERMISSION_AGENT_METHODS,
+        [
+            "RequestSessionToolPermission",
+            "GetSessionToolPermission",
+            "ConsumeSessionToolPermission",
+            "WithdrawSessionToolPermission",
+        ]
+    );
+    assert_eq!(
+        TEAM_TOOL_PERMISSION_PERSON_METHODS,
+        ["GetSessionToolPermission", "DecideSessionToolPermission"]
+    );
+    assert!(
+        !TEAM_TOOL_PERMISSION_AGENT_METHODS.contains(&"DecideSessionToolPermission"),
+        "DecideSessionToolPermission is signed-person only"
+    );
+    for method in [
+        "RequestSessionToolPermission",
+        "ConsumeSessionToolPermission",
+        "WithdrawSessionToolPermission",
+    ] {
+        assert!(
+            !TEAM_TOOL_PERMISSION_PERSON_METHODS.contains(&method),
+            "{method} stays connector-only"
+        );
+    }
 }

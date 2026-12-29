@@ -11,7 +11,8 @@ use trogon_peer::{CallerId, TenantId, TrustedPeerOwner};
 use trogon_peer_nats::{PeerAccount, PeerIngress, PeerReplySubject, PeerRpcServeError};
 use trogon_team_rpc::{
     TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME,
-    TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+    TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_TOOL_PERMISSION_AGENT_METHODS,
+    TEAM_TOOL_PERMISSION_SERVICE_NAME, TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
 };
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::{
@@ -27,6 +28,7 @@ enum AgentService {
     Work,
     Job,
     Input,
+    ToolPermission,
 }
 
 impl AgentService {
@@ -36,6 +38,7 @@ impl AgentService {
             Self::Work => TEAM_WORK_SERVICE_NAME,
             Self::Job => TEAM_JOB_SERVICE_NAME,
             Self::Input => TEAM_INPUT_SERVICE_NAME,
+            Self::ToolPermission => TEAM_TOOL_PERMISSION_SERVICE_NAME,
         }
     }
 
@@ -45,6 +48,7 @@ impl AgentService {
             Self::Work => &TEAM_WORK_AGENT_METHODS,
             Self::Job => &TEAM_JOB_AGENT_METHODS,
             Self::Input => &TEAM_INPUT_AGENT_METHODS,
+            Self::ToolPermission => &TEAM_TOOL_PERMISSION_AGENT_METHODS,
         }
     }
 
@@ -54,6 +58,7 @@ impl AgentService {
             Self::Work => "Hosted Agent team work operations",
             Self::Job => "Hosted Agent team job operations",
             Self::Input => "Hosted Agent team review choices",
+            Self::ToolPermission => "Hosted Agent team tool permissions",
         }
     }
 
@@ -63,6 +68,7 @@ impl AgentService {
             Self::Work => "expected a protobuf work request",
             Self::Job => "expected a protobuf job request",
             Self::Input => "expected a protobuf review request",
+            Self::ToolPermission => "expected a protobuf tool permission request",
         }
     }
 }
@@ -107,6 +113,14 @@ impl Host {
     ) -> anyhow::Result<async_nats::service::Service> {
         anyhow::ensure!(self.session_input_enabled(), "session input disabled");
         self.register_agent_service(client, AgentService::Input).await
+    }
+
+    pub(crate) async fn register_tool_permissions(
+        self: &Arc<Self>,
+        client: &async_nats::Client,
+    ) -> anyhow::Result<async_nats::service::Service> {
+        anyhow::ensure!(self.tool_permissions_enabled(), "session tool permissions disabled");
+        self.register_agent_service(client, AgentService::ToolPermission).await
     }
 
     async fn register_agent_service(
@@ -214,6 +228,7 @@ impl EndpointHandler for AuthorizedHandler<'_> {
                 AgentService::Work => self.host.agent_work(&self.owner, self.method, bytes).await,
                 AgentService::Job => self.host.agent_job(&self.owner, self.method, bytes).await,
                 AgentService::Input => self.host.worker_input(&self.owner, self.method, bytes).await,
+                AgentService::ToolPermission => self.host.worker_tool_permission(&self.owner, self.method, bytes).await,
             }
             .map_err(|error| agent_fault(self.service, error))
         })
@@ -226,6 +241,7 @@ fn agent_fault(service: AgentService, error: Error) -> ServiceFault {
         AgentService::Work => "work",
         AgentService::Job => "job",
         AgentService::Input => "review",
+        AgentService::ToolPermission => "tool permission",
     };
     let (code, message) = match error {
         Error::InvalidInput => (Code::INVALID_ARGUMENT, format!("invalid {kind} request")),

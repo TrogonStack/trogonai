@@ -66,6 +66,7 @@ function activityReply({
   canManageWork = false,
   canManageRoles = false,
   canManageDelegations = false,
+  sessionToolPermissionsEnabled = false,
   sessionInputEnabled = false,
 }: {
   entries?: ReturnType<typeof entry>[];
@@ -74,6 +75,7 @@ function activityReply({
   canManageWork?: boolean;
   canManageRoles?: boolean;
   canManageDelegations?: boolean;
+  sessionToolPermissionsEnabled?: boolean;
   sessionInputEnabled?: boolean;
 } = {}) {
   const body = toBinary(
@@ -85,6 +87,7 @@ function activityReply({
       canManageWork,
       canManageRoles,
       canManageDelegations,
+      sessionToolPermissionsEnabled,
       sessionInputEnabled,
     }),
   );
@@ -1243,6 +1246,26 @@ it('shows review choice only while the signed host enables session input', async
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   await waitFor(() => expect(screen.queryByText('Review choice')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByText('Review choice')).toBeVisible();
+});
+
+it('shows tool permission for controllers separately from delivery review and review choice', async () => {
+  const entries = [preparedInputEntry()];
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: true }))
+    .mockResolvedValueOnce(activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: false }))
+    .mockResolvedValueOnce(activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: true, sessionInputEnabled: true }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Tool permission')).toBeVisible();
+  expect(screen.queryByText('Review choice')).toBeNull();
+  expect(screen.getByLabelText('Handoff ID')).toBeVisible();
+  expect(screen.getByLabelText('Operation ID')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Tool permission')).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByText('Tool permission')).toBeVisible();
   expect(await screen.findByText('Review choice')).toBeVisible();
 });
 

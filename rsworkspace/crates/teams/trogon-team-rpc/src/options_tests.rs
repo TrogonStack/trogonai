@@ -116,3 +116,22 @@ fn tracing_is_explicit_and_requires_a_managed_host() -> Result<(), clap::Error> 
     assert!(parse(["--managed-peers", "--trace-handoffs"])?.trace_handoffs);
     Ok(())
 }
+
+#[test]
+fn session_tool_permissions_require_runtime_inventory_and_stay_opt_in() -> Result<(), clap::Error> {
+    assert!(parse(["--session-tool-permissions"]).is_err());
+    assert!(parse(["--managed-peers", "--session-tool-permissions"]).is_err());
+    assert!(!parse(["--managed-peers"])?.session_tool_permissions);
+    assert!(!parse(["--managed-peers", "--session-input"])?.session_tool_permissions);
+    assert!(!parse(["--managed-peers", "--require-runtime-inventory"])?.session_tool_permissions);
+    let enabled = parse([
+        "--managed-peers",
+        "--require-runtime-inventory",
+        "--session-tool-permissions",
+    ])?;
+    assert!(enabled.session_tool_permissions);
+    assert!(enabled.require_runtime_inventory);
+    assert!(enabled.managed_peers);
+    assert!(!enabled.session_input);
+    Ok(())
+}

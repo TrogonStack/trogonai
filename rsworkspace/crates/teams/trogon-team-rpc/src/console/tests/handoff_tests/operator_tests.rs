@@ -1,5 +1,6 @@
 mod activity_page_tests;
 mod assigned_session_tests;
+pub(super) use assigned_session_tests::provision_assigned_owner;
 mod channel_tests;
 mod delivery_review_tests;
 mod group_tests;
@@ -8,6 +9,7 @@ mod input_tests;
 mod outage_tests;
 mod packaged_channel_tests;
 mod packaged_tests;
+mod tool_permission_tests;
 pub(super) use packaged_tests::invoke;
 mod presence_tests;
 mod retirement_tests;

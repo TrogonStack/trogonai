@@ -16,7 +16,7 @@ use serde::Serialize;
 use trogon_peer_nats::{PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerTenant};
 use trogon_team_rpc::{
     AcpClientPermissions, channel_publish_subjects, input_publish_subjects, job_publish_subjects,
-    private_role_publish_subjects, work_publish_subjects,
+    private_role_publish_subjects, tool_permission_publish_subjects, work_publish_subjects,
 };
 
 /// Offline NATS permission profile for one TenantAccount caller connection.
@@ -59,6 +59,8 @@ enum Grant {
     PrivateRole,
     Job,
     Input,
+    /// Exact one-use tool permission worker methods. Never includes Decide.
+    ToolPermission,
     /// Session-scoped ACP client grants. Composable with Team client grants.
     AcpClient,
     /// Session-scoped ACP responder grants. Must be selected alone.
@@ -155,6 +157,7 @@ fn render(options: Options) -> Result<PermissionBlock> {
             Grant::PrivateRole => publish.extend(private_role_publish_subjects(&account, &principal)?),
             Grant::Job => publish.extend(job_publish_subjects(&account, &principal)?),
             Grant::Input => publish.extend(input_publish_subjects(&account, &principal)?),
+            Grant::ToolPermission => publish.extend(tool_permission_publish_subjects(&account, &principal)?),
             Grant::AcpClient => {
                 let (prefix, session) = acp_scope(&options)?;
                 let inbox = options.acp_replies.then(|| responder_inbox_prefix(&tenant, &prefix));

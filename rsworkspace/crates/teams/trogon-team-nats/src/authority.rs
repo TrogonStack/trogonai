@@ -9,7 +9,7 @@ use trogon_team_service::TeamServiceError;
 
 use crate::profile::isolated;
 
-use crate::constants::{TEAM_ACP_SESSIONS, TEAM_DIRECTORY, VALUE_LIMIT};
+use crate::constants::{TEAM_ACP_SESSIONS, TEAM_DIRECTORY, TEAM_TOOL_GRANTS, TEAM_TOOL_OPERATIONS, VALUE_LIMIT};
 
 /// Read the leader's current value. A direct read from a replica could still see a revoked grant.
 pub(crate) struct Authority(StrictNativeKvStore);
@@ -34,10 +34,12 @@ impl Authority {
     fn validate(&self, config: &stream::Config) -> Result<(), TeamServiceError> {
         let bucket = self.0.bucket();
         // A global eviction or an expired marker would reopen a retired key.
-        if matches!(bucket.name.as_str(), TEAM_ACP_SESSIONS | TEAM_DIRECTORY)
-            && (config.subject_delete_marker_ttl.is_some()
-                || config.discard_new_per_subject
-                || (config.discard == stream::DiscardPolicy::Old && (config.max_messages > 0 || config.max_bytes > 0)))
+        if matches!(
+            bucket.name.as_str(),
+            TEAM_ACP_SESSIONS | TEAM_DIRECTORY | TEAM_TOOL_GRANTS | TEAM_TOOL_OPERATIONS
+        ) && (config.subject_delete_marker_ttl.is_some()
+            || config.discard_new_per_subject
+            || (config.discard == stream::DiscardPolicy::Old && (config.max_messages > 0 || config.max_bytes > 0)))
         {
             return Err(TeamServiceError::Unavailable);
         }

@@ -39,6 +39,19 @@ pub const TEAM_INPUT_AGENT_METHODS: [&str; 2] = ["RequestSessionInput", "GetSess
 /// Hosted Console signed-person methods. RequestSessionInput is never exposed here.
 pub const TEAM_INPUT_PERSON_METHODS: [&str; 2] = ["GetSessionInput", "AnswerSessionInput"];
 
+/// Authenticated Agent session tool-permission RPCs share the Peer subject grammar.
+/// DecideSessionToolPermission is never registered or granted to workers.
+pub const TEAM_TOOL_PERMISSION_SERVICE_NAME: &str = "TeamToolPermissionService";
+pub const TEAM_TOOL_PERMISSION_AGENT_METHODS: [&str; 4] = [
+    "RequestSessionToolPermission",
+    "GetSessionToolPermission",
+    "ConsumeSessionToolPermission",
+    "WithdrawSessionToolPermission",
+];
+
+/// Hosted Console signed-person methods. Workers never receive Decide here.
+pub const TEAM_TOOL_PERMISSION_PERSON_METHODS: [&str; 2] = ["GetSessionToolPermission", "DecideSessionToolPermission"];
+
 /// One scan bounds contention retries per worker invocation.
 pub(crate) const MAX_CLAIM_ATTEMPTS: usize = 8;
 

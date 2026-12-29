@@ -56,6 +56,16 @@ fn explicit_services_are_independent_and_caller_scoped() -> Result<()> {
             &["RequestSessionInput", "GetSessionInput"][..],
         ),
         (
+            "tool-permission",
+            "TeamToolPermissionService",
+            &[
+                "RequestSessionToolPermission",
+                "GetSessionToolPermission",
+                "ConsumeSessionToolPermission",
+                "WithdrawSessionToolPermission",
+            ][..],
+        ),
+        (
             "private-role",
             "TeamWorkService",
             &["ListEligibleWork", "GetWork", "ClaimPrivateWork", "CompleteWork"][..],
@@ -81,6 +91,28 @@ fn grant_order_does_not_change_the_permission_block() -> Result<()> {
     assert_eq!(block, render(options(&["input", "peer", "private-role"])?)?);
     assert_eq!(block.publish.allow.len(), 14);
     assert_eq!(block.subscribe.allow.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn tool_permission_grants_never_issue_decide_authorization() -> Result<()> {
+    let block = render(options(&["tool-permission"])?)?;
+    assert_eq!(block.publish.allow.len(), 4);
+    assert!(
+        block
+            .publish
+            .allow
+            .iter()
+            .all(|subject| subject.contains("TeamToolPermissionService"))
+    );
+    assert!(
+        !block
+            .publish
+            .allow
+            .iter()
+            .any(|subject| subject.ends_with(".DecideSessionToolPermission")),
+        "team-grants must never mint DecideSessionToolPermission"
+    );
     Ok(())
 }
 

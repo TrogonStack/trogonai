@@ -25,6 +25,7 @@ thiserror = { workspace = true }
 trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
+trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-team = { path = "../trogon-team" }
 trogon-team-service = { path = "../trogon-team-service" }

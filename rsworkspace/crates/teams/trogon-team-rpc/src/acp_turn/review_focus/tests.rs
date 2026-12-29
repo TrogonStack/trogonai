@@ -21,5 +21,9 @@ fn wire_values_round_trip() {
         assert_eq!(ReviewFocus::parse(focus.as_str()), Some(focus));
         assert!(focus.instruction().contains(focus.as_str()));
         assert!(focus.instruction().contains("does not grant tools"));
+        assert!(
+            !focus.instruction().contains("TeamToolPermissionService"),
+            "review focus must never imply session tool permissions"
+        );
     }
 }

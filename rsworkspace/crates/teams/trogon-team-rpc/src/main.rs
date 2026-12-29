@@ -72,6 +72,10 @@ struct Options {
     /// Enable opt-in TeamInputService for protected session review choices.
     #[arg(long, requires = "managed_peers")]
     session_input: bool,
+    /// Enable opt-in TeamToolPermissionService for one-use Session tool decisions.
+    /// Requires managed peers with live runtime inventory. Never implied by review focus.
+    #[arg(long, requires = "require_runtime_inventory")]
+    session_tool_permissions: bool,
     /// JetStream stream that stores digest-addressed Agent configuration artifacts.
     #[arg(long, requires = "managed_work", required_if_eq("managed_work", "true"))]
     agent_configuration_stream: Option<String>,
@@ -246,6 +250,11 @@ async fn main() -> Result<()> {
         } else {
             host
         };
+        let host = if options.session_tool_permissions {
+            host.with_tool_permissions(js.clone(), options.max_bytes).await?
+        } else {
+            host
+        };
         Some(Arc::new(host))
     } else {
         None
@@ -269,6 +278,12 @@ async fn main() -> Result<()> {
         }
         if host.session_input_enabled() {
             registrations.push(("session-input", host.register_session_input(&client).await?));
+        }
+        if host.tool_permissions_enabled() {
+            registrations.push((
+                "session-tool-permissions",
+                host.register_tool_permissions(&client).await?,
+            ));
         }
     }
     let registration = serve_team_rpc(&client, tenant, service).await?;
