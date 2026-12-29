@@ -264,6 +264,9 @@ async fn commit_loaded(
             }) == *expected => {}
         _ => return Err(NativeEmbedSessionStoreError::RevisionConflict),
     }
+    if !crate::context_history::valid_adoption_replacement(&current, &state) {
+        return Err(NativeEmbedSessionStoreError::Malformed);
+    }
     let retained_reader = crate::conversation_storage::read_conversation_metadata(session.log().store())
         .await
         .map_err(|_| NativeEmbedSessionStoreError::Malformed)?
@@ -283,10 +286,7 @@ async fn commit_loaded(
     } else if crate::logical_read::validate_state(&state).map_err(|_| NativeEmbedSessionStoreError::Malformed)?
         || retained_projection
     {
-        if !state.reply_usage.retains(&current.reply_usage)
-            || !state.task_contract.retains(&current.task_contract)
-            || !state.adopted_transcript.retains(&current.adopted_transcript)
-        {
+        if !state.reply_usage.retains(&current.reply_usage) || !state.task_contract.retains(&current.task_contract) {
             return Err(NativeEmbedSessionStoreError::Malformed);
         }
         crate::conversation_storage::admit_raw_result_bodies(
@@ -320,19 +320,15 @@ async fn commit_loaded(
         physical = Some(prepared);
     }
     stage_component_snapshots(session.log().store(), &state).await?;
-    let committed = match physical.as_ref() {
-        Some(physical) => {
-            session
-                .commit_projected_durable_state_replacement(state.clone(), physical, state.updated_at.as_millis())
-                .await
-        }
-        None => {
-            session
-                .commit_durable_state_replacement(state.clone(), state.updated_at.as_millis())
-                .await
-        }
-    };
-    committed.map_err(|_| NativeEmbedSessionStoreError::Unavailable)?;
+    session
+        .commit_durable_state_replacement_inner(
+            state.clone(),
+            physical.as_ref(),
+            Some(&current),
+            state.updated_at.as_millis(),
+        )
+        .await
+        .map_err(|_| NativeEmbedSessionStoreError::Unavailable)?;
     published_revision(session.log().store(), &state.id, component).await
 }
 

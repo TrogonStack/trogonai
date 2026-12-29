@@ -726,3 +726,71 @@ fn a_transcript_that_could_not_be_kept_is_said_and_the_turn_goes_on() {
     assert_eq!(watching.reports().len(), 1);
     assert_eq!(rig.ended(), [TurnPresentationOutcome::Completed]);
 }
+
+#[test]
+fn history_window_overflow_cannot_restore_an_adopted_prefix_at_a_repeated_reply() {
+    let mut job = a_job_with_history();
+    for turn in &mut job.history {
+        let HistoryTurn::Assistant(entry) = turn else {
+            panic!("answered turn")
+        };
+        entry.assistant = "identical reply".into();
+    }
+    let session = Keeping::holding(AdoptedTranscript {
+        messages: vec![
+            Message::system("superseded edit"),
+            Message::assistant(Some("identical reply".into()), vec![]),
+        ],
+        replies: NonZeroU64::MIN,
+    });
+    let watching = Arc::new(Watching::default());
+    let provider = Answering::scripted(vec![
+        Err(overflowed()),
+        Ok(searched("check", "found", Some(FinishReason::ToolCalls))),
+        Ok(answering(Some("done"), FinishReason::Stop)),
+    ]);
+    keeping_rig(&watching, &session)
+        .run(&a_config(), &job, &Serving(provider.clone()))
+        .expect("turn answered");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 3);
+    assert!(body(&requests[0]).contains("superseded edit"));
+    for request in &requests[1..] {
+        let text = body(request);
+        assert!(!text.contains("superseded edit"));
+        assert!(!text.contains("earlier ask 0"));
+        assert!(text.contains("earlier ask 5"));
+    }
+}
+
+#[test]
+fn history_window_an_opening_trim_cannot_reanchor_an_edit_on_a_later_identical_answer() {
+    let mut job = a_job_with_history();
+    for turn in &mut job.history {
+        let HistoryTurn::Assistant(entry) = turn else {
+            panic!("answered turn")
+        };
+        entry.assistant = "identical reply".into();
+    }
+    let session = Keeping::holding(AdoptedTranscript {
+        messages: vec![
+            Message::system("superseded edit"),
+            Message::assistant(Some("identical reply".into()), vec![]),
+        ],
+        replies: NonZeroU64::MIN,
+    });
+    let watching = Arc::new(Watching::default());
+    let provider = Answering::with(vec![answering(Some("done"), FinishReason::Stop)]);
+    let mut config = a_config();
+    config.history = crate::runtime_config::HistoryStrategy::ReserveTokens(u32::MAX);
+    let mut rig = keeping_rig(&watching, &session);
+    rig.catalog.capabilities =
+        Some(Capabilities::for_model("rust/fixture1").with_context_window(std::num::NonZeroU32::new(32_000)));
+    rig.run(&config, &job, &Serving(provider.clone())).expect("answer");
+    let requests = provider.requests();
+    assert_eq!(requests.len(), 1);
+    let text = body(&requests[0]);
+    assert!(!text.contains("superseded edit"));
+    assert!(!text.contains("earlier ask 0"));
+    assert!(text.contains("earlier ask 5"));
+}

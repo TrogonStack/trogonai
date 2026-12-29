@@ -1,6 +1,6 @@
 //! Checkpoint-scoped replay windows for conversation logs.
 
-use trogonai_harness_types::history::{CompactedSummaryHistoryTurn, HistoryTurn};
+use trogonai_harness_types::history::{CompactedSummaryHistoryTurn, ContextHistoryCut, HistoryTurn};
 use trogonai_harness_types::id::WorkId;
 
 use crate::conversation_event::{ConversationCheckpoint, ConversationEvent};
@@ -275,6 +275,7 @@ pub(crate) fn replay_projected_history_scanned(
             window.compaction_count,
         )));
     }
+    let mut covered = ContextHistoryCut::default();
     if let Some(user_offset) = window.active_user_offset {
         let line = read_line_at(text, user_offset, length)?.ok_or(ConversationHistoryError::InvalidFrame)?;
         let decoded = frames.envelope(line.bytes)?;
@@ -282,6 +283,31 @@ pub(crate) fn replay_projected_history_scanned(
             return Err(ConversationHistoryError::InvalidFrame);
         };
         builder.begin(value.clone())?;
+        let mut progress = crate::conversation_writer::ConversationProgress::default();
+        let mut prior_context = None;
+        let mut cursor = line.next_offset;
+        while cursor < offset {
+            let line = read_line_at(text, cursor, offset)?.ok_or(ConversationHistoryError::InvalidFrame)?;
+            let decoded = frames.envelope(line.bytes)?;
+            progress
+                .observe(decoded.seq, &decoded.event, None)
+                .map_err(|_| ConversationHistoryError::InvalidFrame)?;
+            if let ConversationEvent::ContextState(context) = &decoded.event
+                && prior_context.replace(context.clone()).is_some()
+            {
+                return Err(ConversationHistoryError::InvalidFrame);
+            }
+            cursor = line.next_offset;
+        }
+        covered = progress.current_cut();
+        if let Some(mut context) = prior_context {
+            crate::context_history::retain_context_suffix(
+                &mut context.notes,
+                &mut context.initial_runtime_context,
+                covered,
+            );
+            builder.observe(ConversationEvent::ContextState(context))?;
+        }
     }
     let mut checkpoint_turn_open = window.active_user_offset.is_some();
     while offset < length {
@@ -303,8 +329,16 @@ pub(crate) fn replay_projected_history_scanned(
             ConversationEvent::ExternalObservations(value) => {
                 builder.observe(ConversationEvent::ExternalObservations(value))?
             }
-            ConversationEvent::ContextState(value) => builder.observe(ConversationEvent::ContextState(value))?,
+            ConversationEvent::ContextState(mut value) => {
+                crate::context_history::retain_context_suffix(
+                    &mut value.notes,
+                    &mut value.initial_runtime_context,
+                    covered,
+                );
+                builder.observe(ConversationEvent::ContextState(value))?
+            }
             ConversationEvent::User(value) => {
+                covered = ContextHistoryCut::default();
                 builder.begin(value)?;
                 None
             }

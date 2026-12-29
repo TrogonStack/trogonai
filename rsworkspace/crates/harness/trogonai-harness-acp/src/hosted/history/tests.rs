@@ -105,3 +105,20 @@ fn argument_whitespace_round_trips_without_permitting_another_input() {
         assert!(decode_value(history.clone()).is_err());
     }
 }
+
+#[test]
+fn incomplete_output_cannot_become_a_complete_hosted_replay() {
+    for memory in [
+        ToolResultMemory::inline(100, 6, true),
+        ToolResultMemory::inline(100, 100, false).stored("local-handle", "answer"),
+    ] {
+        let mut messages = pair(ToolStatus::Success);
+        let result = messages.pop().expect("result");
+        messages.push(result.remembering(memory));
+        assert!(encode(&messages).is_err());
+    }
+    let mut masked = pair(ToolStatus::Success);
+    let result = masked.pop().expect("result");
+    masked.push(result.remembering(ToolResultMemory::inline(100, 6, false)));
+    assert_eq!(encode(&masked).expect("host-approved replacement")[1]["text"], "answer");
+}

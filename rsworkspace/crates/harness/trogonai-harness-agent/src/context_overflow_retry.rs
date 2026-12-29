@@ -8,9 +8,7 @@ use trogonai_harness_types::Message;
 use trogonai_harness_types::history::HistoryTurn;
 
 use crate::network_record::failure_kind_from_provider_error;
-use crate::provider_stream_failure::{
-    ContextOverflowRecoveryState, is_context_overflow_failure, should_recover_context_overflow,
-};
+use crate::provider_stream_failure::{ContextOverflowRecoveryState, should_recover_context_overflow};
 use crate::runtime_config::HistoryStrategy;
 
 /// Where a turn stands with its one overflow retry.
@@ -55,6 +53,11 @@ impl ContextOverflowRetry {
         Self { strategy, ..self }
     }
 
+    pub(crate) fn trimmed_opening(&self, history: &[HistoryTurn], capabilities: &Capabilities) -> bool {
+        let budget = self.strategy.opening_budget(capabilities);
+        budget.max_tokens().is_some() && CarriedHistory::within(history, budget).turns < history.len()
+    }
+
     /// The history the next request carries.
     #[must_use]
     pub fn durable_history<'a>(&'a self, opened: &'a [Message]) -> &'a [Message] {
@@ -84,16 +87,8 @@ impl ContextOverflowRetry {
         }
         let kind = failure_kind_from_provider_error(error);
         let detail = provider_error_detail(error);
-        if !is_context_overflow_failure(kind, detail) {
-            return false;
-        }
-        let shed = shed_older_history(facts.history, self.strategy.opening_budget(facts.capabilities));
-        if !should_recover_context_overflow(kind, detail, shed.is_some(), facts.replay_safe, true, facts.cancelled) {
-            return false;
-        }
-        self.state = ContextOverflowRecoveryState::Used;
-        self.history = shed.map(|shed| self.keep(shed));
-        true
+        should_recover_context_overflow(kind, detail, true, facts.replay_safe, true, facts.cancelled)
+            && self.shed_for_budget(facts.history, facts.capabilities)
     }
 
     /// Whether the conversation can be shed to fit `capabilities` before a
@@ -145,14 +140,30 @@ fn shed_older_history(history: &[HistoryTurn], ceiling: HistoryBudget) -> Option
     if CarriedHistory::within(history, halved).turns >= carried.turns {
         return None;
     }
+    let messages = project_history(history, halved);
+    // The session leaves headroom after a trim. A backwards cost estimate can
+    // count an older turn that the opening request already dropped.
+    if carried.turns < history.len() {
+        let opened = project_history(history, ceiling);
+        let (Message::System { .. }, retained) = messages.split_first()? else {
+            return None;
+        };
+        if messages.len() >= opened.len() || !opened.ends_with(retained) {
+            return None;
+        }
+    }
+    Some(messages)
+}
+
+fn project_history(history: &[HistoryTurn], budget: HistoryBudget) -> Vec<Message> {
     let mut messages = Vec::new();
     append_history_messages_budgeted_with_steering(
         &mut messages,
         history,
-        halved,
+        budget,
         crate::runtime_execution_memory::restored_steering_message,
     );
-    Some(messages)
+    messages
 }
 
 struct CarriedHistory {
@@ -165,11 +176,12 @@ impl CarriedHistory {
         let mut carried = Self { turns: 0, tokens: 0 };
         for turn in history.iter().rev() {
             let cost = estimate_history_turn_tokens(turn);
-            let fits = budget.max_tokens().is_none_or(|max| carried.tokens + cost <= max);
-            if carried.turns == 0 || fits {
-                carried.turns += 1;
-                carried.tokens += cost;
+            let tokens = carried.tokens.saturating_add(cost);
+            if carried.turns > 0 && budget.max_tokens().is_some_and(|max| tokens > max) {
+                break;
             }
+            carried.turns += 1;
+            carried.tokens = tokens;
         }
         carried
     }

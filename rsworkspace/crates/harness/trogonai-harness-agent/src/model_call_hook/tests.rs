@@ -178,3 +178,45 @@ fn replay_keeps_only_live_status_origins_even_when_an_imported_user_copies_the_s
     history.messages[1] = Message::ContextNote { note: status };
     assert!(history.replay(&projected).is_none());
 }
+
+#[test]
+fn history_window_forgets_superseded_edits_and_restore_points_only_at_a_cut() {
+    let mut ledger = ModelCallLedger::resuming(Some(adopted()));
+    ledger.sent();
+    ledger.accepted(Some(layout()), &[]);
+    assert!(
+        ledger
+            .adopted
+            .as_ref()
+            .and_then(|entry| entry.replay(&layout()))
+            .is_some()
+    );
+    assert!(ledger.restored(&[]).is_some());
+    ledger.history_changed();
+    assert!(ledger.adopted.is_none());
+    assert!(ledger.restored(&[]).is_none());
+    assert_eq!(ledger.sent, 1);
+    ledger.adopted(adopted());
+    assert!(
+        ledger
+            .adopted
+            .as_ref()
+            .and_then(|entry| entry.replay(&layout()))
+            .is_some()
+    );
+}
+
+#[test]
+fn history_window_a_changed_call_cannot_reanchor_an_old_edit_or_restore_point() {
+    let mut ledger = ModelCallLedger::resuming(Some(adopted()));
+    ledger.accepted(Some(layout()), &[]);
+    assert!(ledger.replay(&layout()).is_some());
+    let mut updated = layout().into_messages();
+    let Message::Assistant { tool_calls, .. } = &mut updated[4] else {
+        panic!("anchor")
+    };
+    tool_calls[0].arguments_json = r#"{"record":"edited"}"#.into();
+    assert!(ledger.replay(&GatewayRequestMessages::adopted(updated, 6)).is_none());
+    assert!(ledger.replay(&layout()).is_none());
+    assert!(ledger.restored(&[]).is_none());
+}

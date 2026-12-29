@@ -390,6 +390,15 @@ pub struct AttemptLoopSeams<'a, 'guard, 'trace, 'rows, 'surface, 'acct, 'clock> 
     pub history_recovery: Option<&'a dyn crate::history_recovery::HistoryRecovery>,
 }
 
+impl AttemptLoopSeams<'_, '_, '_, '_, '_, '_, '_> {
+    fn history_changed(&mut self) {
+        self.state.invalidate_request_token_calibration();
+        if let Some(seam) = self.model_call.as_mut() {
+            seam.ledger.history_changed();
+        }
+    }
+}
+
 /// The child deliveries one step's request carries, and whoever acknowledges them.
 pub struct ParentDelivery<'a> {
     /// Whoever writes the acknowledgement down.
@@ -558,8 +567,17 @@ async fn confirm_session_writer(
 /// ended. A provider that failed its own answer ends the turn, and that ending
 /// is reported the same way.
 pub async fn run_attempt_loop(
+    seams: AttemptLoopSeams<'_, '_, '_, '_, '_, '_, '_>,
+    turn: AttemptLoopTurn<'_>,
+) -> Result<AttemptLoopEnd, AttemptLoopError> {
+    let mut overflow = ContextOverflowRetry::keeping(turn.listing_in_history.cloned()).under(turn.config.history);
+    run_attempt_loop_with_overflow(seams, turn, &mut overflow).await
+}
+
+pub(crate) async fn run_attempt_loop_with_overflow(
     mut seams: AttemptLoopSeams<'_, '_, '_, '_, '_, '_, '_>,
     turn: AttemptLoopTurn<'_>,
+    overflow: &mut ContextOverflowRetry,
 ) -> Result<AttemptLoopEnd, AttemptLoopError> {
     if !seams.credential.host_provider_is_consistent() {
         return Err(AttemptLoopError::InvalidHostProviderAuthority);
@@ -575,13 +593,13 @@ pub async fn run_attempt_loop(
     route.authority = Some(seams.credential.authority(turn.job.provider, route.model.clone()));
     let mut credentials = CredentialRefreshPolicy::default();
     let mut reopen_stream = false;
-    let mut overflow = ContextOverflowRetry::keeping(turn.listing_in_history.cloned()).under(turn.config.history);
     let mut size_retry = RequestSizeRetry::default();
     // Which request of this step's one model call goes out next, so a retry
     // reads as the same call asked again rather than as a new one.
     let mut next_attempt = std::num::NonZeroU32::MIN;
     // One hook correction per step, also used by transport retries of that correction.
     let mut recovery = None;
+    let mut correction_spent = false;
 
     loop {
         if std::mem::take(&mut reopen_stream) {
@@ -648,7 +666,7 @@ pub async fn run_attempt_loop(
             },
             seams.tracer,
         );
-        let (messages, mut hooked) = match seams.model_call.as_ref() {
+        let (messages, mut hooked) = match seams.model_call.as_mut() {
             Some(seam) => {
                 let call = seam.ledger.next_call(turn.turn_id, seams.step_id, next_attempt);
                 let Some((messages, hooked)) = seam
@@ -719,7 +737,8 @@ pub async fn run_attempt_loop(
             if plan.decision == CompactionDecision::Compact
                 && overflow.shed_for_budget(&turn.job.history, turn.capabilities)
             {
-                seams.state.invalidate_request_token_calibration();
+                seams.history_changed();
+                recovery = None;
                 size_retry.restart();
                 reopen_stream = true;
                 continue;
@@ -919,7 +938,7 @@ pub async fn run_attempt_loop(
         }
 
         if let Err(failure @ AttemptFailureError::Provider { error, .. }) = &outcome
-            && recovery.is_none()
+            && !correction_spent
             && let Some(hooked) = hooked.as_ref()
             && let Some(seam) = seams.model_call.as_ref()
             && HttpRefusal::of(failure)
@@ -931,6 +950,7 @@ pub async fn run_attempt_loop(
             if let RefusalRecovery::Restore(note) = &correction {
                 seams.suffix.messages_mut().push(refusal_note(note.clone()));
             }
+            correction_spent = true;
             recovery = Some(correction);
             size_retry.restart();
             let update = seams.summary.finish_token_request_without_usage(false);
@@ -953,6 +973,8 @@ pub async fn run_attempt_loop(
                 },
             )
         {
+            seams.history_changed();
+            recovery = None;
             size_retry.restart();
             let update = seams.summary.finish_token_request_without_usage(false);
             seams
@@ -973,23 +995,24 @@ pub async fn run_attempt_loop(
                     cancelled: seams.cancel.is_cancelled(),
                 },
             )
-            && let Some(recovery) = seams.history_recovery
+            && let Some(history_recovery) = seams.history_recovery
             && seams
                 .state
                 .compacted
                 .compact(
-                    recovery,
+                    history_recovery,
                     turn.config.history.keep_recent_tokens(),
                     seams.suffix.messages(),
                     turn.listing_in_history,
-                    ((turn.config.history.includes_active_task() || recovery.summarizes_first_task())
+                    ((turn.config.history.includes_active_task() || history_recovery.summarizes_first_task())
                         && turn.durable_history.is_empty())
                     .then_some(turn.current_user_message),
                 )
                 .await
         {
             overflow.compacted();
-            seams.state.invalidate_request_token_calibration();
+            seams.history_changed();
+            recovery = None;
             size_retry.restart();
             let update = seams.summary.finish_token_request_without_usage(false);
             seams
@@ -1089,6 +1112,7 @@ pub async fn run_attempt_loop(
                         return Err(lost.into());
                     }
                     Err(TranscriptAdoptionError::Unsaved(reason)) => {
+                        seam.ledger.history_changed();
                         trace_log!(*seams.tracer, "agent", "adopted transcript not kept err={reason}");
                         seams
                             .recording
