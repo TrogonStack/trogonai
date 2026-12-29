@@ -1782,6 +1782,15 @@ and resume. It also kills Remy's worker during an unanswered ACP prompt
 and starts a fresh worker after lease expiry. Check for one committed reply
 after recovery.
 
+For the agent-side ACP transport check, replace `--test_arg=handoff_tests`
+with `--test_arg=packaged_handoff_uses_acp_nats_agent`. The packaged
+workers call the shipped `AgentSideNatsConnection` over TLS. The test
+rejects a prompt whose body names a different Session from its subject.
+It also rejects a consistent Session ID outside the handler's assigned
+Session. Neither refusal should invoke the model. The two accepted prompts
+must produce one correlated reply and two acknowledgments. The Session
+handler and model executable are local test participants.
+
 Before the kill, the ACP test participant creates a synthetic tool record
 and requests a sandbox lease from the sandbox broker. The replacement
 derives the operation ID again from the Peer message ID and the action.

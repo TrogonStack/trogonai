@@ -4,7 +4,7 @@ use anyhow::{anyhow, ensure};
 use std::time::Duration;
 use tokio::{process::Command, time::timeout};
 
-pub(super) async fn invoke(command: Command, input: Option<&str>) -> Result<String> {
+pub(in super::super) async fn invoke(command: Command, input: Option<&str>) -> Result<String> {
     let output = run_command(command, input).await?;
     ensure!(output.status.success(), "peer command failed: {}", output.status);
     Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
