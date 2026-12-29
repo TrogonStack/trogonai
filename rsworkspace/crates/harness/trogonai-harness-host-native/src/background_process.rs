@@ -118,6 +118,31 @@ impl BackgroundProcesses for NativeBackgroundProcesses {
     }
 
     fn signal_process(&self, pid: &str, expected: &ProcessInstanceToken) -> Result<(), BackgroundProcessError> {
+        self.signal_tree(pid, expected, DescendantInspection::BestEffort)
+    }
+}
+
+enum DescendantInspection {
+    Required,
+    BestEffort,
+}
+
+impl NativeBackgroundProcesses {
+    /// Signals the process tree only if its descendants can be enumerated.
+    pub fn signal_process_requiring_inspection(
+        &self,
+        pid: &str,
+        expected: &ProcessInstanceToken,
+    ) -> Result<(), BackgroundProcessError> {
+        self.signal_tree(pid, expected, DescendantInspection::Required)
+    }
+
+    fn signal_tree(
+        &self,
+        pid: &str,
+        expected: &ProcessInstanceToken,
+        inspection: DescendantInspection,
+    ) -> Result<(), BackgroundProcessError> {
         match self.match_token(pid, expected) {
             TokenMatch::Matched => {}
             TokenMatch::Missing | TokenMatch::Mismatched => {
@@ -128,33 +153,36 @@ impl BackgroundProcesses for NativeBackgroundProcesses {
             }
         }
         let pid: i32 = pid.parse().map_err(|_| BackgroundProcessError::InvalidPid)?;
-        self.signal_pid_tree(TrackedSignalTarget {
+        let root = TrackedSignalTarget {
             pid,
             token: expected.clone(),
-        })
+        };
+        let descendant_pids = match collect_descendant_pids(pid) {
+            Ok(found) => found,
+            Err(cause) if matches!(inspection, DescendantInspection::Required) => return Err(cause),
+            Err(cause) => {
+                trace_log!(
+                    self.tracer,
+                    TRACE_SCOPE,
+                    "could not inspect background process descendants pid={pid} err={cause}"
+                );
+                Vec::new()
+            }
+        };
+        self.signal_pid_tree(root, &descendant_pids)
     }
-}
 
-impl NativeBackgroundProcesses {
     /// Ends the tree under `root`, gently first and then not.
     ///
     /// The process group goes first, then every descendant `ps` reported, then
     /// the root itself, because a command that started its own children in its
     /// own group is not reached by signalling the root alone. A tree that is
     /// still there after the grace period is killed outright.
-    fn signal_pid_tree(&self, root: TrackedSignalTarget) -> Result<(), BackgroundProcessError> {
-        let descendant_pids = match collect_descendant_pids(root.pid) {
-            Ok(found) => found,
-            Err(cause) => {
-                trace_log!(
-                    self.tracer,
-                    TRACE_SCOPE,
-                    "could not inspect background process descendants pid={} err={cause}",
-                    root.pid
-                );
-                Vec::new()
-            }
-        };
+    fn signal_pid_tree(
+        &self,
+        root: TrackedSignalTarget,
+        descendant_pids: &[i32],
+    ) -> Result<(), BackgroundProcessError> {
         self.require_current_target(&root)?;
         let descendants: Vec<_> = descendant_pids
             .iter()
@@ -179,7 +207,7 @@ impl NativeBackgroundProcesses {
             return Err(first_error.unwrap_or(BackgroundProcessError::ProcessNotFound));
         }
 
-        wait_for_process_tree_exit(root.pid, &descendant_pids, TERMINATION_GRACE, std::thread::sleep);
+        wait_for_process_tree_exit(root.pid, descendant_pids, TERMINATION_GRACE, std::thread::sleep);
         let mut force_killed = false;
         for target in &descendants {
             if !is_pid_running(target.pid) {
@@ -397,7 +425,7 @@ fn capture_linux_token(pid: i32) -> Result<ProcessInstanceToken, BackgroundProce
 ///
 /// `proc_pidinfo` is a C entry point this workspace cannot declare, so the start time comes from `ps` instead and the microseconds are always zero. Two runs of the same process id within the same second would therefore produce the same token; a process id is not reused that fast on a machine that has to wrap the whole pid space to get back to it.
 fn capture_macos_token(pid: i32) -> Result<ProcessInstanceToken, BackgroundProcessError> {
-    let session = run_capture(Command::new("sysctl").args(["-n", "kern.bootsessionuuid"]))
+    let session = run_capture(Command::new("/usr/sbin/sysctl").args(["-n", "kern.bootsessionuuid"]))
         .map_err(|_| BackgroundProcessError::IdentityUnavailable)?;
     let session = normalized_hex(&session).ok_or(BackgroundProcessError::IdentityUnavailable)?;
 
