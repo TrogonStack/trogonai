@@ -3,7 +3,7 @@
 //! Team hosts and consumers open [`LiveTeamHierarchy`] and never receive write
 //! access through this module. The trusted hierarchy owner publishes through
 //! [`ResourceHierarchyProjection`], fed by authenticated Project lifecycle via
-//! [`ProjectLifecyclePublisher`]. See those types for the upstream feed gap.
+//! [`ProjectLifecyclePublisher`] and the restartable [`ProjectLifecycleFeed`].
 
 mod lifecycle;
 mod projection;
@@ -14,7 +14,10 @@ use trogonai_proto::teams::{AgentId, ProjectId, TenantId};
 
 use crate::{TeamHierarchy, authority::Authority, constants::RESOURCE_HIERARCHY};
 
-pub use lifecycle::{ProjectHistoryConfig, ProjectLifecycle, ProjectLifecyclePublisher};
+pub use lifecycle::{
+    ApplyError, CatchUpFailure, CheckpointError, ProjectHistoryConfig, ProjectLifecycle, ProjectLifecycleFeed,
+    ProjectLifecyclePublisher,
+};
 pub use projection::ResourceHierarchyProjection;
 
 /// Reads the hierarchy owner's current placement in the tenant account.

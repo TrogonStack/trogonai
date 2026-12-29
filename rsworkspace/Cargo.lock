@@ -16143,6 +16143,7 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "toml",
  "tower",
  "tracing",
  "trogon-dashboard-auth",
