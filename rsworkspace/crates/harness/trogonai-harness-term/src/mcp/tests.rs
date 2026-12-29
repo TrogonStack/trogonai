@@ -43,7 +43,7 @@ fn catalog() -> HostCatalog {
     HostCatalog::from_entries(&[
         ServerEntry {
             server: docs,
-            tools: Some(vec!["search".to_owned(), "read\x1b[31m".to_owned()]),
+            tools: ToolListing::Names(vec!["search".to_owned(), "read\x1b[31m".to_owned()]),
         },
         ServerEntry {
             server: server(
@@ -52,7 +52,7 @@ fn catalog() -> HostCatalog {
                 client::AuthenticationState::SignedOut,
                 false,
             ),
-            tools: None,
+            tools: ToolListing::NotOffered,
         },
     ])
 }
@@ -111,8 +111,6 @@ fn bare_mcp_summarizes_list_lists_and_host_only_subcommands_are_unsupported() {
         " logout docs",
         " path",
         " reload",
-        " resource list docs",
-        " prompt list docs",
     ] {
         assert_eq!(
             answer(rest, &request),
@@ -124,7 +122,7 @@ fn bare_mcp_summarizes_list_lists_and_host_only_subcommands_are_unsupported() {
         answer(" frobnicate", &request)
             .expect("an unknown subcommand answers")
             .display,
-        Display::Line("usage: /mcp [list]".to_owned())
+        Display::Line("usage: /mcp [list|resource|prompt]".to_owned())
     );
 }
 
@@ -135,4 +133,99 @@ fn only_mcp_and_mcp_with_arguments_are_the_mcp_command() {
     assert_eq!(command_rest("/mcpx"), None);
     assert_eq!(command_rest("/model"), None);
     assert_eq!(command_rest("mcp"), None);
+}
+
+#[test]
+fn a_server_that_will_not_list_its_tools_does_not_hide_the_others() {
+    let mut docs = server(
+        "docs",
+        client::ServerState::Ready,
+        client::AuthenticationState::Ready,
+        true,
+    );
+    docs.capabilities.resources = true;
+    docs.capabilities.prompts = true;
+    let listing = HostCatalog::from_entries(&[
+        ServerEntry {
+            server: server(
+                "vault",
+                client::ServerState::Failed,
+                client::AuthenticationState::Ready,
+                true,
+            ),
+            tools: ToolListing::Failed(broker_error(client::BrokerError::Denied)),
+        },
+        ServerEntry {
+            server: docs,
+            tools: ToolListing::Names(vec!["search".to_owned()]),
+        },
+    ])
+    .listing;
+
+    assert_eq!(
+        listing,
+        "MCP servers (2 servers):\n\
+             \x20 vault state=failed auth=ready\n\
+             \x20   tools=failed: the host denied MCP access\n\
+             \x20 docs state=ready auth=ready\n\
+             \x20   tools=1: search\n\
+             \x20   features=resources,prompts\n"
+    );
+}
+
+/// Answers with what it was asked, except for the prompts it does not have.
+struct Echo;
+
+impl trogonai_harness_mcp::command_provider::ServerFeatures for Echo {
+    fn list_resources(&self, server_name: &str, include_templates: bool) -> Result<String, ProviderError> {
+        Ok(format!("{server_name} templates={include_templates}"))
+    }
+
+    fn read_resource(&self, _server_name: &str, _uri: &str) -> Result<String, ProviderError> {
+        Err(broker_error(client::BrokerError::Denied))
+    }
+
+    fn get_prompt(&self, server_name: &str, prompt_name: &str, arguments_json: &str) -> Result<String, ProviderError> {
+        Ok(format!("{server_name} {prompt_name} {arguments_json}"))
+    }
+}
+
+#[test]
+fn resource_and_prompt_commands_reach_the_features_and_say_when_they_cannot() {
+    let catalog = catalog();
+    let request = Request {
+        features: Some(&Echo),
+        ..Request::new(&catalog)
+    };
+    for (rest, expected) in [
+        (" resource list docs", Display::Block("docs templates=false".to_owned())),
+        (
+            "resource\ttemplates docs",
+            Display::Block("docs templates=true".to_owned()),
+        ),
+        (
+            " resource read docs file:///secret",
+            Display::Line("MCP resource read failed: the host denied MCP access.".to_owned()),
+        ),
+        (
+            " prompt get docs review {\"depth\":2}",
+            Display::Block("docs review {\"depth\":2}".to_owned()),
+        ),
+        (
+            " prompt list docs",
+            Display::Line("MCP prompts are unavailable here.".to_owned()),
+        ),
+        (
+            " resource",
+            Display::Line("usage: /mcp resource [list|templates|read|complete] ...".to_owned()),
+        ),
+        (
+            " prompt",
+            Display::Line("usage: /mcp prompt [list|get|complete] ...".to_owned()),
+        ),
+    ] {
+        let outcome = answer(rest, &request).expect("the command answers");
+        assert_eq!(outcome.display, expected, "{rest:?}");
+        assert!(!outcome.reload, "{rest:?} changes nothing");
+    }
 }

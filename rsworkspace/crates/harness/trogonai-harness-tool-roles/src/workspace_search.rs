@@ -105,7 +105,7 @@ impl Default for WorkspaceSearchLimits {
 /// Why a search was refused or stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum WorkspaceSearchError {
-    /// The query kind, or the pattern, is not one this host serves.
+    /// The query kind, pattern, or required backend is not available.
     #[error("query is not supported")]
     Unsupported,
     /// The cursor was not minted for this workspace, query, and result set.
@@ -137,9 +137,9 @@ pub enum SearchQuery {
     Glob(String),
     /// Lines matching a pattern.
     Grep(GrepPattern),
-    /// Ranked semantic matches. Refused by this host.
+    /// Ranked semantic matches. No semantic backend is granted to this host.
     Semantic(String),
-    /// Candidate listing. Refused by this host.
+    /// Candidate paths, listed without reading file contents.
     Candidates,
 }
 
@@ -285,6 +285,7 @@ enum Prepared {
     /// can match, as natively.
     NoGlobBase,
     Grep(GrepQuery),
+    Candidates,
 }
 
 /// What a search reads file contents through.
@@ -327,11 +328,12 @@ impl WorkspaceFiles {
     pub fn prepare_search(&self, input: SearchInput) -> Result<PreparedSearch, WorkspaceSearchError> {
         let limits = *self.search_limits();
         let pattern_text = match &input.query {
-            SearchQuery::Semantic(_) | SearchQuery::Candidates => {
+            SearchQuery::Semantic(_) => {
                 return Err(WorkspaceSearchError::Unsupported);
             }
             SearchQuery::Glob(pattern) => pattern.as_str(),
             SearchQuery::Grep(pattern) => pattern.text.as_str(),
+            SearchQuery::Candidates => "",
         };
         if pattern_text.len() > limits.pattern_bytes
             || input
@@ -410,9 +412,8 @@ impl WorkspaceFiles {
                     None => query,
                 })
             }
-            SearchQuery::Semantic(_) | SearchQuery::Candidates => {
-                return Err(WorkspaceSearchError::Unsupported);
-            }
+            SearchQuery::Candidates => Prepared::Candidates,
+            SearchQuery::Semantic(_) => return Err(WorkspaceSearchError::Unsupported),
         };
         let grepping = matches!(input.query, SearchQuery::Grep(_));
         let mode = match (&input.query, input.grep.mode) {
@@ -809,6 +810,53 @@ async fn collect(job: Job, budget: &mut SearchContentBudget) -> Result<Collected
             incomplete: false,
             path_count: job.count_only.then_some(0),
         }),
+        Prepared::Candidates if job.target == Target::File => {
+            let matched = job
+                .filter
+                .as_ref()
+                .is_none_or(|filter| filter.matches_path(&relative_prefix));
+            Ok(Collected {
+                hits: if matched {
+                    vec![SearchHit::new(relative_prefix.clone(), None, None)]
+                } else {
+                    Vec::new()
+                },
+                sources: Vec::new(),
+                incomplete: false,
+                path_count: job.count_only.then_some(usize::from(matched)),
+            })
+        }
+        Prepared::Candidates => {
+            let root = WorkspaceRoot::new(absolute).map_err(|_| WorkspaceFileError::Failed)?;
+            let discovered = discovery
+                .files(&root, &options, &job.cancel)
+                .await
+                .map_err(map_discovery)?;
+            let mut incomplete = discovered.incomplete() || discovered.skipped_overlong > 0;
+            let mut hits = Vec::new();
+            for candidate in &discovered.paths {
+                let path = candidate.as_str();
+                if job.filter.as_ref().is_some_and(|filter| !filter.matches_path(path)) {
+                    continue;
+                }
+                if hits.len() >= job.limits.collected_matches {
+                    incomplete = true;
+                    break;
+                }
+                let full = join_relative(&relative_prefix, path);
+                if full.len() > job.limits.path_bytes {
+                    incomplete = true;
+                    continue;
+                }
+                hits.push(SearchHit::new(full, None, None));
+            }
+            Ok(Collected {
+                hits,
+                sources: Vec::new(),
+                incomplete,
+                path_count: None,
+            })
+        }
         Prepared::Glob(pattern) if job.target == Target::File => {
             let matched = pattern.matches_path(glob_output::basename_posix(&relative_prefix))
                 && job
