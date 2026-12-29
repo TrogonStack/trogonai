@@ -15,6 +15,7 @@ pub(in super::super) enum EndBinding {
     Assignment,
     Expiry,
     Stop,
+    Progress,
 }
 
 impl ManagedSession {
@@ -86,6 +87,32 @@ impl ManagedSession {
                 // The Team host must deny access before the owner's next periodic check.
                 assert!(access.resolve(&runtime.caller_id).await.is_err());
             }
+            EndBinding::Progress => {
+                let pause = || {
+                    let (after_first, entered) = tokio::sync::oneshot::channel();
+                    let (resume, before_second) = tokio::sync::oneshot::channel();
+                    routes.set_between_authorized_reads(super::super::super::BetweenAuthorizedReads {
+                        after_first,
+                        before_second,
+                    });
+                    (entered, resume)
+                };
+                let (entered, resume) = pause();
+                tokio::time::timeout(Duration::from_secs(15), entered)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                self.append_during_monitor().await;
+                let (retried, finish) = pause();
+                resume.send(()).unwrap();
+                tokio::time::timeout(Duration::from_secs(5), retried)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                finish.send(()).unwrap();
+                assert_eq!(access.resolve(&runtime.caller_id).await.unwrap(), resolved);
+                approval.send_replace(false);
+            }
             EndBinding::Expiry => {}
             EndBinding::Stop => {
                 let other = team_membership::mismatched_registry(js, plan).await;
@@ -118,5 +145,38 @@ impl ManagedSession {
         if !matches!(end, EndBinding::Assignment) {
             revoke().await.unwrap();
         }
+    }
+
+    async fn append_during_monitor(&self) {
+        use buffa::Message;
+        use trogon_session_store::wire;
+        use uuid::Uuid;
+        let history = &self.history;
+        let mut message = wire::CanonicalMessage {
+            message_id: Uuid::new_v4().to_string(),
+            role: wire::MessageRole::User.into(),
+            content: vec![wire::ContentBlock {
+                kind: Some(wire::content_block::Kind::Text("concurrent".into())),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        message.created_at.get_or_insert_default().seconds = 3;
+        let prompt = wire::RecordUserMessage {
+            session_id: history.key.session_id().into(),
+            turn_id: "supervised-turn".into(),
+            message: message.into(),
+        };
+        history
+            .runtime
+            .record_user_message(
+                &history.caller,
+                &history.key,
+                "attempt",
+                &self.digest,
+                &prompt.encode_to_vec(),
+            )
+            .await
+            .expect("authorized user append");
     }
 }

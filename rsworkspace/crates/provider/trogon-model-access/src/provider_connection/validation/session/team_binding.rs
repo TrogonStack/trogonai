@@ -3,6 +3,8 @@
 //! connector nor the Team host can supply a runtime assignment here.
 
 #[cfg(test)]
+mod monitor_progress_tests;
+#[cfg(test)]
 mod tests;
 
 use std::future::Future;
@@ -17,8 +19,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_peer_nats::{PeerAccount, PeerRequester, PeerRequesterConfig, PeerRpcClient};
 use trogon_session_store::SessionAdmissionLease;
 use trogon_team_nats::{
-    ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher, TrustedTeamSessionRuntime,
-    VerifiedBrokerAccount,
+    PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher,
+    TrustedTeamSessionRuntime, VerifiedBrokerAccount,
 };
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use trogon_team_rpc::{InputRpcClient, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError};
@@ -42,19 +44,55 @@ use super::{
 #[derive(Debug, Clone)]
 pub struct OwnedPeerLaunch {
     broker: VerifiedBrokerAccount,
-    assignment: TrustedTeamSessionRuntime,
     peer: PeerRequesterConfig,
-    expires_at_ms: u64,
+    inventory: WorkerInventory,
     #[cfg(any(test, feature = "trusted-acp-peer"))]
-    review: Option<ReviewAttempt>,
+    review: Option<AttemptIdentity>,
 }
 
-#[cfg(any(test, feature = "trusted-acp-peer"))]
 #[derive(Debug, Clone)]
-struct ReviewAttempt {
+enum WorkerInventory {
+    Issue {
+        assignment: TrustedTeamSessionRuntime,
+        expires_at_ms: u64,
+    },
+    Preissued {
+        pin: AttemptIdentity,
+        issued: PreissuedTeamSessionAssignment,
+    },
+}
+
+impl WorkerInventory {
+    fn runtime(&self) -> &TrustedTeamSessionRuntime {
+        match self {
+            Self::Issue { assignment, .. } => assignment,
+            Self::Preissued { issued, .. } => issued.runtime(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct AttemptIdentity {
     key: SessionKey,
     attempt: String,
     plan_digest: [u8; 32],
+}
+
+/// How the owner provisions the Team Session records for one Ready attempt.
+enum BindingProvision {
+    /// Claim independently issued inventory without launching a worker.
+    Bind,
+    /// Create exclusive inventory, then bind at that revision. Teardown revokes both.
+    Own {
+        assignment: TrustedTeamSessionRuntime,
+        expires_at_ms: u64,
+    },
+    /// Claim pre-issued nonexclusive inventory at an exact revision. Teardown
+    /// revokes only the binding; inventory stays for its independent issuer.
+    Claim {
+        pin: AttemptIdentity,
+        issued: PreissuedTeamSessionAssignment,
+    },
 }
 
 impl OwnedPeerLaunch {
@@ -65,6 +103,22 @@ impl OwnedPeerLaunch {
         peer: PeerRequesterConfig,
         expires_at_ms: u64,
     ) -> Result<Self, TeamBindingError> {
+        Self::with_inventory(
+            broker,
+            peer,
+            WorkerInventory::Issue {
+                assignment,
+                expires_at_ms,
+            },
+        )
+    }
+
+    fn with_inventory(
+        broker: VerifiedBrokerAccount,
+        peer: PeerRequesterConfig,
+        inventory: WorkerInventory,
+    ) -> Result<Self, TeamBindingError> {
+        let assignment = inventory.runtime();
         assignment.validate().map_err(|_| TeamBindingError::Assignment)?;
         let PeerAccount::TenantAccount { tenant } = peer.account() else {
             return Err(TeamBindingError::Assignment);
@@ -74,12 +128,45 @@ impl OwnedPeerLaunch {
         }
         Ok(Self {
             broker,
-            assignment,
             peer,
-            expires_at_ms,
+            inventory,
             #[cfg(any(test, feature = "trusted-acp-peer"))]
             review: None,
         })
+    }
+
+    /// Derive the launch from live nonexclusive inventory for one verified Ready attempt.
+    ///
+    /// Pins the broker account, plan, attempt and inventory revision so a later
+    /// claim cannot slide onto a different assignment. The owner JetStream
+    /// context only reads inventory here; publication happens when ownership starts.
+    pub async fn from_preissued(
+        ready: &super::VerifiedReadyRoute,
+        broker: VerifiedBrokerAccount,
+        js: &async_nats::jetstream::Context,
+        peer: PeerRequesterConfig,
+    ) -> Result<Self, TeamBindingError> {
+        let launch = ready.launch();
+        if broker.as_str() != launch.tenant.as_str() {
+            return Err(TeamBindingError::Assignment);
+        }
+        let attempt =
+            ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)?;
+        let assignments = TeamSessionAssignmentPublisher::open(js)
+            .await
+            .map_err(|_| TeamBindingError::Assignment)?;
+        let issued = assignments
+            .read_nonexclusive(ready.identity(), &broker, &attempt)
+            .await
+            .map_err(|_| TeamBindingError::Assignment)?;
+        Self::with_inventory(
+            broker,
+            peer,
+            WorkerInventory::Preissued {
+                pin: AttemptIdentity::from_ready(ready),
+                issued,
+            },
+        )
     }
 
     /// Derive the enrolled ACP run from this launch's exact Ready mapping.
@@ -94,7 +181,7 @@ impl OwnedPeerLaunch {
         acp_prefix: impl Into<String>,
         max_turns: NonZeroU32,
     ) -> Result<TrustedPeerRun, TrustedPeerRunError> {
-        TrustedPeerRun::new(self.assignment.clone(), acp_prefix, max_turns)
+        TrustedPeerRun::new(self.inventory.runtime().clone(), acp_prefix, max_turns)
     }
 
     /// Derive the review project from verified Ready evidence. Pass the
@@ -113,6 +200,11 @@ impl OwnedPeerLaunch {
         if self.review.is_some() || self.broker.as_str() != launch.tenant.as_str() {
             return Err(TrustedPeerRunError::Assignment);
         }
+        if let WorkerInventory::Preissued { pin, .. } = &self.inventory
+            && !pin.matches_ready(ready)
+        {
+            return Err(TrustedPeerRunError::Assignment);
+        }
         let run = self.trusted_peer_run(acp_prefix, max_turns)?.with_review(
             InputRpcClient::new(restricted_client, self.peer.clone()),
             ProjectId {
@@ -120,12 +212,28 @@ impl OwnedPeerLaunch {
             },
             strategy,
         )?;
-        self.review = Some(ReviewAttempt {
+        self.review = Some(AttemptIdentity::from_ready(ready));
+        Ok((self, run))
+    }
+}
+
+impl AttemptIdentity {
+    fn from_ready(ready: &super::VerifiedReadyRoute) -> Self {
+        let launch = ready.launch();
+        Self {
             key: launch.key.clone(),
             attempt: launch.attempt.clone(),
             plan_digest: *ready.identity().plan_digest(),
-        });
-        Ok((self, run))
+        }
+    }
+
+    fn matches_access(&self, access: &ApprovedPrimaryAccess) -> bool {
+        self.key == access.key && self.attempt == access.attempt && self.plan_digest == access.plan_digest
+    }
+
+    fn matches_ready(&self, ready: &super::VerifiedReadyRoute) -> bool {
+        let launch = ready.launch();
+        self.key == launch.key && self.attempt == launch.attempt && self.plan_digest == *ready.identity().plan_digest()
     }
 }
 
@@ -199,7 +307,7 @@ where
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
         C: SessionFactCodec + 'static,
     {
-        self.start_binding(runtime, access, js, None).await
+        self.start_binding(runtime, access, js, BindingProvision::Bind).await
     }
 
     /// Issue and own both records for one Ready attempt. Only the trusted
@@ -220,8 +328,16 @@ where
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
         C: SessionFactCodec + 'static,
     {
-        self.start_binding(runtime, access, js, Some((assignment, expires_at_ms)))
-            .await
+        self.start_binding(
+            runtime,
+            access,
+            js,
+            BindingProvision::Own {
+                assignment,
+                expires_at_ms,
+            },
+        )
+        .await
     }
 
     /// Own both Team Session records and supervise a Peer worker for one Ready
@@ -253,15 +369,26 @@ where
             return Err(TeamBindingError::Assignment);
         }
         #[cfg(any(test, feature = "trusted-acp-peer"))]
-        if launch.review.as_ref().is_some_and(|pin| {
-            pin.key != access.key || pin.attempt != access.attempt || pin.plan_digest != access.plan_digest
-        }) {
+        if launch.review.as_ref().is_some_and(|pin| !pin.matches_access(access)) {
             return Err(TeamBindingError::Assignment);
         }
         let peer = launch.peer;
-        let binding = self
-            .own_team_session(runtime, access, js, launch.assignment, launch.expires_at_ms)
-            .await?;
+        let provision = match launch.inventory {
+            WorkerInventory::Preissued { pin, issued } => {
+                if !pin.matches_access(access) {
+                    return Err(TeamBindingError::Assignment);
+                }
+                BindingProvision::Claim { pin, issued }
+            }
+            WorkerInventory::Issue {
+                assignment,
+                expires_at_ms,
+            } => BindingProvision::Own {
+                assignment,
+                expires_at_ms,
+            },
+        };
+        let binding = self.start_binding(runtime, access, js, provision).await?;
         Box::pin(binding.supervise(async move {
             let rpc = PeerRpcClient::new(PeerRequester::new(client, peer), ContentType::Protobuf);
             worker(rpc).await
@@ -274,7 +401,7 @@ where
         runtime: Arc<SessionRuntime<S, A, C>>,
         access: &ApprovedPrimaryAccess,
         js: &async_nats::jetstream::Context,
-        issue: Option<(TrustedTeamSessionRuntime, u64)>,
+        provision: BindingProvision,
     ) -> Result<TeamBinding, TeamBindingError>
     where
         S: StreamRead<SessionKey> + 'static,
@@ -301,9 +428,25 @@ where
             .ok_or(TeamBindingError::Assignment)?;
         let lease = trogon_session_plan::CombinedLease::new(launch, approval);
         let deadline = deadline.min(lease.deadline());
-        let issue = issue
-            .map(|(mapping, expiry)| bounded_expiry(expiry, deadline).map(|bounded| (mapping, bounded)))
-            .transpose()?;
+        let provision = match provision {
+            BindingProvision::Bind => BindingProvision::Bind,
+            BindingProvision::Claim { pin, issued } => {
+                if !pin.matches_ready(&route) {
+                    return Err(TeamBindingError::Assignment);
+                }
+                BindingProvision::Claim { pin, issued }
+            }
+            BindingProvision::Own {
+                assignment,
+                expires_at_ms,
+            } => {
+                let expires_at_ms = bounded_expiry(expires_at_ms, deadline)?;
+                BindingProvision::Own {
+                    assignment,
+                    expires_at_ms,
+                }
+            }
+        };
         let reader = access.reader.clone();
         let routes = self.clone();
         let token = CancellationToken::new();
@@ -322,15 +465,18 @@ where
                 .map_err(|_| TeamBindingError::Assignment)?;
             let attempt =
                 ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)?;
-            let owned = match issue {
-                Some((mapping, expires_at_ms)) => {
+            let owned = match &provision {
+                BindingProvision::Own {
+                    assignment,
+                    expires_at_ms,
+                } => {
                     let revision = assignments
-                        .create_exclusive(route.identity(), &broker, &attempt, &mapping, expires_at_ms)
+                        .create_exclusive(route.identity(), &broker, &attempt, assignment, *expires_at_ms)
                         .await
                         .map_err(|_| TeamBindingError::Assignment)?;
-                    Some((mapping, revision))
+                    Some((assignment.clone(), revision))
                 }
-                None => None,
+                BindingProvision::Bind | BindingProvision::Claim { .. } => None,
             };
             // Keep cleanup outside the fallible publication path. A caller
             // collision or a cancelled start still retires our assignment.
@@ -338,15 +484,27 @@ where
                 if token.is_cancelled() || lease.require_live().is_err() || Instant::now() >= deadline {
                     return Err(TeamBindingError::Assignment);
                 }
-                let receipt = match &owned {
-                    Some((_, revision)) => {
+                let receipt = match &provision {
+                    BindingProvision::Own { .. } => {
+                        let Some((_, revision)) = &owned else {
+                            return Err(TeamBindingError::Assignment);
+                        };
                         publisher
                             .publish_assigned_at(route.identity(), &broker, &attempt, &assignments, *revision)
                             .await
                     }
-                    None => {
+                    BindingProvision::Claim { issued, .. } => {
                         publisher
-                            .publish_assigned(route.identity(), &broker, &attempt, &assignments)
+                            .publish_assigned_once(route.identity(), &broker, &attempt, &assignments, issued)
+                            .await
+                    }
+                    BindingProvision::Bind => {
+                        let issued = assignments
+                            .read_nonexclusive(route.identity(), &broker, &attempt)
+                            .await
+                            .map_err(|_| TeamBindingError::Assignment)?;
+                        publisher
+                            .publish_assigned_once(route.identity(), &broker, &attempt, &assignments, &issued)
                             .await
                     }
                 }
@@ -362,9 +520,13 @@ where
                     }
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                        // Re-verify from scratch only when authorized history advanced under the
+                        // same immutable attempt. Other failures stay fail-closed immediately.
                         let checked = tokio::time::timeout(
                             std::time::Duration::from_secs(5),
-                            routes.verify_ready(&runtime, &reader, &launch.key, &launch.attempt, &digest),
+                            confirm_supervised_ready(|| {
+                                routes.verify_ready(&runtime, &reader, &launch.key, &launch.attempt, &digest)
+                            }),
                         )
                         .await
                         .map_err(|_| SessionRouteError::Unavailable)??;
@@ -418,4 +580,22 @@ fn bounded_expiry(requested: u64, deadline: Instant) -> Result<u64, TeamBindingE
     let remaining = deadline.saturating_duration_since(Instant::now());
     let limit = u64::try_from((now + remaining).as_millis()).map_err(|_| TeamBindingError::Assignment)?;
     Ok(requested.min(limit))
+}
+
+/// Keep supervision live across concurrent legitimate history appends.
+///
+/// Only [`SessionRouteError::ConcurrentProgress`] is retried, and only by starting
+/// verification from scratch. Authorization failures, unavailable authority, and
+/// revoked or changed bindings stay fail-closed. The caller supplies the timeout.
+async fn confirm_supervised_ready<R, F, Fut>(mut verify: F) -> Result<R, SessionRouteError>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<R, SessionRouteError>>,
+{
+    loop {
+        match verify().await {
+            Err(SessionRouteError::ConcurrentProgress) => tokio::task::yield_now().await,
+            outcome => return outcome,
+        }
+    }
 }

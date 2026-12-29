@@ -707,3 +707,203 @@ async fn owned_publication_refuses_replacement_before_creating_a_binding() -> Te
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn read_nonexclusive_returns_runtime_revision_and_expiry() -> TestResult {
+    let fixture = open_fixture().await?;
+    let revision = fixture
+        .assignments
+        .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let issued = fixture
+        .assignments
+        .read_nonexclusive(&plan(), &broker()?, &launch()?)
+        .await?;
+    assert_eq!(issued.runtime, runtime());
+    assert_eq!(issued.revision, revision);
+    assert_eq!(issued.expires_at_ms, EXPIRES_AT_MS);
+    Ok(())
+}
+
+#[tokio::test]
+async fn read_nonexclusive_denies_missing_tombstoned_mismatched_expired_and_exclusive() -> TestResult {
+    let fixture = open_fixture().await?;
+    assert_eq!(
+        fixture
+            .assignments
+            .read_nonexclusive(&plan(), &broker()?, &launch()?)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let revision = fixture
+        .assignments
+        .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    fixture
+        .assignments
+        .revoke(&plan(), &broker()?, &launch()?, &runtime(), revision)
+        .await?;
+    assert_eq!(
+        fixture
+            .assignments
+            .read_nonexclusive(&plan(), &broker()?, &launch()?)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    assert_eq!(
+        fixture
+            .assignments
+            .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let fresh = ReadyAttemptPin::new("attempt-2", [0x33; 32])?;
+    fixture
+        .assignments
+        .create(&plan(), &broker()?, &fresh, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let mut other_plan = plan();
+    other_plan.plan_digest = [0x44; 32];
+    assert_eq!(
+        fixture
+            .assignments
+            .read_nonexclusive(&other_plan, &broker()?, &fresh)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let expired_key = assignment_key(
+        "ACCOUNTABCDEFGHIJKLMNOPQRSTUVWXYZ",
+        "acp",
+        "managed-quinn",
+        "attempt-expired",
+    );
+    let expired_launch = ReadyAttemptPin::new("attempt-expired", [0x33; 32])?;
+    let expired = super::SessionAssignmentRecord::from_verified(&plan(), &broker()?, &expired_launch, &runtime(), 1)?;
+    fixture
+        .assignment_bucket
+        .put(expired_key, expired.encode()?.into())
+        .await?;
+    assert_eq!(
+        fixture
+            .assignments
+            .read_nonexclusive(&plan(), &broker()?, &expired_launch)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let exclusive = ReadyAttemptPin::new("attempt-exclusive", [0x55; 32])?;
+    fixture
+        .assignments
+        .create_exclusive(&plan(), &broker()?, &exclusive, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    assert_eq!(
+        fixture
+            .assignments
+            .read_nonexclusive(&plan(), &broker()?, &exclusive)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn publish_assigned_once_claims_exact_nonexclusive_revision_exclusively() -> TestResult {
+    let fixture = open_fixture().await?;
+    let revision = fixture
+        .assignments
+        .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let issued = fixture
+        .assignments
+        .read_nonexclusive(&plan(), &broker()?, &launch()?)
+        .await?;
+    assert_eq!(issued.revision, revision);
+
+    let receipt = fixture
+        .sessions
+        .publish_assigned_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+        .await?;
+    assert_eq!(
+        receipt.expected.assignment.as_ref().ok_or("missing pin")?.revision,
+        revision
+    );
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned(&plan(), &broker()?, &launch()?, &fixture.assignments)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    fixture.sessions.check_assigned(&fixture.assignments, &receipt).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn publish_assigned_once_denies_exclusive_inventory_and_stale_revision() -> TestResult {
+    let fixture = open_fixture().await?;
+    let exclusive_revision = fixture
+        .assignments
+        .create_exclusive(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let mut issued = super::PreissuedTeamSessionAssignment {
+        runtime: runtime(),
+        revision: exclusive_revision,
+        expires_at_ms: EXPIRES_AT_MS,
+    };
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let exclusive = fixture
+        .sessions
+        .publish_assigned_at(
+            &plan(),
+            &broker()?,
+            &launch()?,
+            &fixture.assignments,
+            exclusive_revision,
+        )
+        .await?;
+    fixture.sessions.revoke_assigned(&exclusive).await?;
+    fixture
+        .assignments
+        .revoke(&plan(), &broker()?, &launch()?, &runtime(), exclusive_revision)
+        .await?;
+
+    let rotated = ReadyAttemptPin::new("attempt-2", [0x66; 32])?;
+    let revision = fixture
+        .assignments
+        .create(&plan(), &broker()?, &rotated, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    issued.revision = revision + 1;
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_once(&plan(), &broker()?, &rotated, &fixture.assignments, &issued)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    issued.revision = revision;
+    issued.runtime.caller_id = "different".into();
+    assert_eq!(
+        fixture
+            .sessions
+            .publish_assigned_once(&plan(), &broker()?, &rotated, &fixture.assignments, &issued)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    Ok(())
+}

@@ -5,6 +5,7 @@ mod guest_handoff;
 mod host;
 mod joined;
 mod peer;
+mod preissued;
 
 pub(in super::super) use broker::Broker;
 use host::Host;

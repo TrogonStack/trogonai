@@ -22,6 +22,27 @@ pub use launch::ReadyAttemptPin;
 pub(crate) use record::SessionAssignmentRecord;
 pub(super) use record::is_sha256_hex;
 
+/// Live non-exclusive assignment facts for one Ready attempt.
+///
+/// Carries only the trusted runtime identity plus the inventory revision and
+/// expiry. Raw assignment records stay crate-private.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreissuedTeamSessionAssignment {
+    runtime: TrustedTeamSessionRuntime,
+    pub(super) revision: u64,
+    pub(super) expires_at_ms: u64,
+}
+
+impl PreissuedTeamSessionAssignment {
+    pub fn runtime(&self) -> &TrustedTeamSessionRuntime {
+        &self.runtime
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+}
+
 /// Publishes and revokes Session assignments in the protected inventory.
 ///
 /// Only the trusted Session owner constructs and drives this publisher.
@@ -159,6 +180,29 @@ impl TeamSessionAssignmentPublisher {
             return Err(TeamServiceError::Denied);
         }
         Ok((entry.revision, record))
+    }
+
+    /// Read a live non-exclusive pre-issued assignment for this Ready attempt.
+    ///
+    /// Missing, tombstoned, mismatched, expired, and exclusive inventory deny.
+    /// Only an authenticated Session owner should call this with verified pins.
+    pub async fn read_nonexclusive(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+    ) -> Result<PreissuedTeamSessionAssignment, TeamServiceError> {
+        let (revision, record) = self.resolve(plan, broker, launch).await?;
+        if record.is_exclusive() {
+            return Err(TeamServiceError::Denied);
+        }
+        let runtime = record.runtime();
+        runtime.validate()?;
+        Ok(PreissuedTeamSessionAssignment {
+            runtime,
+            revision,
+            expires_at_ms: record.expires_at_ms,
+        })
     }
 }
 

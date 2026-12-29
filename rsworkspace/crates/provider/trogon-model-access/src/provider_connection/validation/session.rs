@@ -126,6 +126,17 @@ pub struct SessionRoutes<E, L> {
     oauth: Option<oauth::PersonalOAuth>,
     #[cfg(test)]
     turn_transport: std::sync::Mutex<Option<crate::provider_connection::transport::ProviderTransport>>,
+    /// Test-only gate between the two authorized evidence reads in [`Self::verify_leased`].
+    /// Not a production API: the monitor installs nothing here.
+    #[cfg(test)]
+    between_authorized_reads: std::sync::Mutex<Option<BetweenAuthorizedReads>>,
+}
+
+/// Bounded hand-off used by tests to append between the two authorized evidence reads.
+#[cfg(test)]
+struct BetweenAuthorizedReads {
+    pub after_first: tokio::sync::oneshot::Sender<()>,
+    pub before_second: tokio::sync::oneshot::Receiver<()>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -193,6 +204,10 @@ impl VerifiedReadyRoute {
 pub enum SessionRouteError {
     #[error("the requested Session attempt is not currently authorized")]
     Attempt,
+    /// Authorized history advanced under the same immutable Ready attempt.
+    /// Callers that need a stable double-read may retry verification from scratch.
+    #[error("authorized Ready evidence advanced under the same attempt")]
+    ConcurrentProgress,
     #[error("the Ready attestation is missing or does not match the authorized attempt")]
     Attestation,
     #[error("the managed route does not match the current provider connection")]
@@ -251,6 +266,8 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             oauth: None,
             #[cfg(test)]
             turn_transport: std::sync::Mutex::new(None),
+            #[cfg(test)]
+            between_authorized_reads: std::sync::Mutex::new(None),
         }
     }
 
@@ -259,6 +276,26 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
     pub fn with_personal_oauth(mut self, oauth: oauth::PersonalOAuth) -> Self {
         self.oauth = Some(oauth);
         self
+    }
+
+    /// Install a one-shot gate between the two authorized evidence reads.
+    /// Production code never calls this; it exists only for deterministic race tests.
+    #[cfg(test)]
+    fn set_between_authorized_reads(&self, gate: BetweenAuthorizedReads) {
+        *self.between_authorized_reads.lock().unwrap() = Some(gate);
+    }
+
+    #[cfg(test)]
+    async fn await_between_authorized_reads(&self) {
+        let gate = self.between_authorized_reads.lock().unwrap().take();
+        if let Some(BetweenAuthorizedReads {
+            after_first,
+            before_second,
+        }) = gate
+        {
+            let _ = after_first.send(());
+            let _ = before_second.await;
+        }
     }
 
     /// Verify both detached signatures against the independently authorized
@@ -351,15 +388,20 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                     .await?;
                 (binding.target, RouteCredential::Static(binding.pin), None)
             };
+            #[cfg(test)]
+            self.await_between_authorized_reads().await;
             let confirmed = current().await?;
-            if confirmed.position() != observed.position()
-                || confirmed.locator() != observed.locator()
-                || !confirmed.matches_attestation(&attestation)
-                || confirmed.identity().route_digest() != identity.route_digest()
-                || confirmed.identity().selection_digest() != identity.selection_digest()
-                || launch.for_attempt(&self.tenant, key, attempt, &confirmed)? != challenge
-            {
+            let confirmed_challenge = launch.for_attempt(&self.tenant, key, attempt, &confirmed)?;
+            let same_attempt = confirmed.locator() == observed.locator()
+                && confirmed.matches_attestation(&attestation)
+                && confirmed.identity().route_digest() == identity.route_digest()
+                && confirmed.identity().selection_digest() == identity.selection_digest()
+                && confirmed_challenge == challenge;
+            if !same_attempt || confirmed.position() < observed.position() {
                 return Err(SessionRouteError::Attempt);
+            }
+            if confirmed.position() > observed.position() {
+                return Err(SessionRouteError::ConcurrentProgress);
             }
             Ok(VerifiedReadyRoute {
                 target,

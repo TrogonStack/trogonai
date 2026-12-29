@@ -87,6 +87,16 @@ async fn ready_assignment_expires_while_authority_remains_live() {
 }
 
 #[tokio::test]
+async fn ready_supervision_survives_concurrent_authorized_append() {
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::AssignedBinding(managed::EndBinding::Progress),
+    ))
+    .await;
+}
+
+#[tokio::test]
 async fn ready_assignment_stops_at_the_published_revision() {
     Box::pin(run_managed_session(
         None,
@@ -334,6 +344,7 @@ enum Check<'a> {
     ReadyOwner(managed::ReadyOwner),
     ReadyPair(Option<&'a managed::Broker>),
     ReadyPairOwnedPeer(&'a managed::Broker),
+    ReadyPairPreissued(&'a managed::Broker, bool),
     ReadyPairJoinedRpc(&'a managed::Broker, managed::JoinedRpc),
     TeamPublication,
     Lifecycle,
@@ -353,7 +364,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let (model, host) = (row.model(), row.host());
     let server;
     let (js, custody_client, account_id) = match &check {
-        Check::ReadyPair(Some(broker)) | Check::ReadyPairOwnedPeer(broker) | Check::ReadyPairJoinedRpc(broker, _) => (
+        Check::ReadyPair(Some(broker))
+        | Check::ReadyPairOwnedPeer(broker)
+        | Check::ReadyPairPreissued(broker, _)
+        | Check::ReadyPairJoinedRpc(broker, _) => (
             async_nats::jetstream::new(broker.service().await),
             broker.service().await,
             broker.account_id.clone(),
@@ -563,6 +577,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
         }
         Check::ReadyPairOwnedPeer(broker) => {
             Box::pin(session.check_ready_pair_owned_peer(&routes, model, route, broker)).await;
+            revoke.await;
+        }
+        Check::ReadyPairPreissued(broker, revoke_inventory) => {
+            Box::pin(session.check_ready_pair_preissued(&routes, model, route, broker, revoke_inventory)).await;
             revoke.await;
         }
         Check::ReadyPairJoinedRpc(broker, case) => {

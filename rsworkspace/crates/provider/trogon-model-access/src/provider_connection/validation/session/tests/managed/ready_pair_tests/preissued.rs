@@ -1,0 +1,224 @@
+//! Claim independently issued nonexclusive Team inventory for a verified Ready peer.
+
+use std::{num::NonZeroU32, sync::Arc, time::Duration};
+
+use tokio::sync::oneshot;
+use trogon_peer_nats::PeerRpcClientError;
+use trogon_team_nats::{ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher, VerifiedBrokerAccount};
+use trogon_team_rpc::{ReviewPromptStrategy, TrustedPeerRunError};
+use trogon_team_service::TeamServiceError;
+
+use super::super::super::{
+    Check, Endpoint, OwnedPeerLaunch, ResolvedModelRoute, TeamBindingError, run_managed_session,
+};
+use super::super::{
+    ManagedSession, Routes, grants,
+    ready_owner_tests::{assignment_key, bucket, tombstoned},
+    team_membership,
+    team_publication::binding_key,
+};
+use super::{Broker, Host, attach_reviewer, mapping};
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_claims_preissued_inventory_over_tls() {
+    check(false).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_preissued_inventory_revocation_stops_live_worker_over_tls() {
+    check(true).await;
+}
+
+async fn check(revoke_inventory: bool) {
+    let broker = Broker::start().await;
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::ReadyPairPreissued(&broker, revoke_inventory),
+    ))
+    .await;
+}
+
+impl ManagedSession {
+    pub(in super::super::super) async fn check_ready_pair_preissued(
+        &self,
+        routes: &Arc<Routes>,
+        model: &str,
+        route: ResolvedModelRoute,
+        broker: &Broker,
+        revoke_inventory: bool,
+    ) {
+        let js = &self.js;
+        let author = self.verify(routes).await.unwrap();
+        let (mut reviewer, review_routes) = Self::start_named(
+            js,
+            &routes.tenant,
+            &author.identity().project_id().value,
+            route,
+            routes.stores.history.clone(),
+            ("review-session", "review-agent"),
+            None,
+        )
+        .await;
+        let review_routes = Arc::new(review_routes);
+        reviewer.mark_ready(&review_routes).await;
+        let review_ready = reviewer.verify(&review_routes).await.unwrap();
+        let sessions = js.create_key_value(bucket("TEAM_SESSIONS")).await.unwrap();
+        let assignments = js.create_key_value(bucket("TEAM_SESSION_ASSIGNMENTS")).await.unwrap();
+        let (access, _) = team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
+        let (_lead_grant, lead_policy) = grants::approve(self, routes, model);
+        let (_review_grant, review_policy) = grants::approve(&reviewer, &review_routes, model);
+        let remy = mapping("remy");
+        let session_key = binding_key(&remy);
+        let inventory_key = assignment_key(
+            routes.tenant.as_str(),
+            reviewer.history.key.namespace().as_str(),
+            reviewer.history.key.session_id(),
+            &review_ready.launch().attempt,
+        );
+        let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
+        let pin = ReadyAttemptPin::new(&review_ready.launch().attempt, review_ready.launch().start_digest).unwrap();
+        let inventory = TeamSessionAssignmentPublisher::open(js).await.unwrap();
+        let revision = inventory
+            .create(review_ready.identity(), &account, &pin, &remy, u64::MAX)
+            .await
+            .unwrap();
+        assert!(matches!(
+            OwnedPeerLaunch::from_preissued(&review_ready, account.clone(), js, broker.requester("quinn")).await,
+            Err(TeamBindingError::Assignment)
+        ));
+        assert!(assignments.entry(&inventory_key).await.unwrap().is_some_and(|row| {
+            row.operation == async_nats::jetstream::kv::Operation::Put && row.revision == revision
+        }));
+        assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+
+        let lead = routes
+            .own_team_session(
+                self.history.runtime.clone(),
+                &lead_policy,
+                js,
+                mapping("quinn"),
+                u64::MAX,
+            )
+            .await
+            .unwrap();
+        let sender = access.resolve("quinn").await.unwrap();
+        let host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+        let claim = || async {
+            OwnedPeerLaunch::from_preissued(&review_ready, account.clone(), js, broker.requester("remy")).await
+        };
+        // A valid author on the same account cannot supply the reviewer's
+        // review context. This check precedes enrollment and storage writes.
+        assert!(matches!(
+            claim().await.unwrap().into_review_run(
+                "checkout_reviewer",
+                NonZeroU32::MIN,
+                broker.worker_client("remy").await,
+                &author,
+                ReviewPromptStrategy::BeforePrompt,
+            ),
+            Err(TrustedPeerRunError::Assignment)
+        ));
+        let denied = |error| {
+            matches!(
+                error,
+                PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
+                    if fault.status().code == 7
+            )
+        };
+        let first = async {
+            let (enrolled, started) = oneshot::channel();
+            let (release, released) = oneshot::channel();
+            let supervised = review_routes.supervise_owned_peer_worker(
+                reviewer.history.runtime.clone(),
+                &review_policy,
+                js,
+                claim().await.unwrap(),
+                broker.worker_client("remy").await,
+                |rpc| async move {
+                    let (request, prepare) = attach_reviewer(&rpc, "preissued").await.unwrap();
+                    assert!(enrolled.send((rpc, request, prepare)).is_ok());
+                    released.await.unwrap();
+                },
+            );
+            tokio::pin!(supervised);
+            let (rpc, request, prepare) = tokio::select! {
+                result = &mut supervised => panic!("worker stopped before enrollment: {result:?}"),
+                result = started => result.unwrap(),
+            };
+            assert_eq!(access.resolve("remy").await.unwrap().native_session_id, "session-remy");
+            assert!(!rpc.prepare_batch(&prepare).await.unwrap().batch.is_set());
+            assert!(matches!(
+                review_routes
+                    .bind_team_session(reviewer.history.runtime.clone(), &review_policy, js)
+                    .await,
+                Err(TeamBindingError::Assignment)
+            ));
+            let publisher = TeamSessionPublisher::open(js).await.unwrap();
+            assert_eq!(
+                publisher
+                    .publish_assigned(review_ready.identity(), &account, &pin, &inventory)
+                    .await,
+                Err(TeamServiceError::Denied)
+            );
+            let duplicate = review_routes.supervise_owned_peer_worker(
+                reviewer.history.runtime.clone(),
+                &review_policy,
+                js,
+                claim().await.unwrap(),
+                broker.worker_client("remy").await,
+                |_| async { panic!("duplicate claim must never start a second worker") },
+            );
+            assert!(matches!(
+                tokio::time::timeout(Duration::from_secs(10), duplicate).await.unwrap(),
+                Err(TeamBindingError::Assignment)
+            ));
+            assert_eq!(access.resolve("remy").await.unwrap().native_session_id, "session-remy");
+            assert!(!rpc.prepare_batch(&prepare).await.unwrap().batch.is_set());
+            assert!(
+                sessions
+                    .entry(&session_key)
+                    .await
+                    .unwrap()
+                    .is_some_and(|row| row.operation == async_nats::jetstream::kv::Operation::Put)
+            );
+            assert!(!tombstoned(assignments.entry(&inventory_key).await.unwrap()));
+            if revoke_inventory {
+                inventory
+                    .revoke(review_ready.identity(), &account, &pin, &remy, revision)
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    tokio::time::timeout(Duration::from_secs(20), &mut supervised)
+                        .await
+                        .expect("inventory revocation must stop the claimed worker"),
+                    Err(TeamBindingError::Assignment)
+                ));
+                assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
+            } else {
+                release.send(()).unwrap();
+                supervised.await.unwrap();
+                assert_eq!(
+                    inventory
+                        .read_nonexclusive(review_ready.identity(), &account, &pin)
+                        .await
+                        .unwrap()
+                        .revision(),
+                    revision
+                );
+            }
+            assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
+            assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+            assert!(rpc.prepare_batch(&prepare).await.is_err_and(denied));
+            assert!(rpc.enroll(&request).await.is_err_and(denied));
+            host.stop().await.unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(60), lead.supervise(Box::pin(first)))
+            .await
+            .expect("preissued claim scenarios must finish under lead ownership")
+            .unwrap();
+        assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
+    }
+}
