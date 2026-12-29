@@ -101,17 +101,23 @@ function panel({
   onUnauthenticated = vi.fn(),
   onDenied = vi.fn(),
   handoffId = reviewHandoffId,
+  projectId = project,
+  team = teamId,
+  queries = new QueryClient(),
 }: {
   lookup?: ReviewCycleClient;
   onUnauthenticated?: () => void;
   onDenied?: () => void;
   handoffId?: string;
+  projectId?: string;
+  team?: string;
+  queries?: QueryClient;
 } = {}) {
   return (
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queries}>
       <ReviewCyclePanel
-        project={project}
-        teamId={teamId}
+        project={projectId}
+        teamId={team}
         tag="current"
         reviewHandoffId={handoffId}
         client={lookup}
@@ -238,15 +244,16 @@ it('notifies the parent on authentication or permission loss and hides the timel
 });
 
 it('resets the query scope when the review handoff changes', async () => {
+  const queries = new QueryClient();
   const lookup = client({
     getReviewCycle: vi.fn(async ({ reviewHandoffId }) =>
       reviewCycleEntries().map((item, index) => (index === 2 ? { ...item, handoffId: reviewHandoffId } : item)),
     ),
   });
-  const view = render(panel({ lookup, handoffId: 'msg-forward-1' }));
+  const view = render(panel({ lookup, handoffId: 'msg-forward-1', queries }));
   const first = await screen.findByRole('region', { name: 'Review cycle' });
   expect(within(first).getAllByText('msg-forward-1').length).toBeGreaterThan(0);
-  view.rerender(panel({ lookup, handoffId: 'msg-other-review' }));
+  view.rerender(panel({ lookup, handoffId: 'msg-other-review', queries }));
   await waitFor(() =>
     expect(lookup.getReviewCycle).toHaveBeenLastCalledWith(
       expect.objectContaining({ reviewHandoffId: 'msg-other-review' }),
@@ -254,6 +261,50 @@ it('resets the query scope when the review handoff changes', async () => {
   );
   const next = await screen.findByRole('region', { name: 'Review cycle' });
   expect(within(next).getAllByText('msg-other-review').length).toBeGreaterThan(0);
+});
+
+it('hides a six-step payload whose review request does not match the scoped handoff', async () => {
+  const lookup = client({
+    getReviewCycle: vi.fn(async () =>
+      reviewCycleEntries().map((item, index) => (index === 2 ? { ...item, handoffId: 'msg-replaced-review' } : item)),
+    ),
+  });
+  render(panel({ lookup, handoffId: reviewHandoffId }));
+  expect(await screen.findByText('Review cycle details are unavailable.')).toBeVisible();
+  expect(screen.queryByRole('list', { name: 'Review cycle steps' })).toBeNull();
+  expect(screen.queryByText('Original assignment')).toBeNull();
+  expect(screen.queryByText('msg-request-1')).toBeNull();
+  expect(screen.queryByText('msg-replaced-review')).toBeNull();
+  expect(screen.getByText(reviewHandoffId)).toBeVisible();
+});
+
+it('ignores a late review cycle after switching projects and teams', async () => {
+  let release!: (value: HandoffEntry[]) => void;
+  const pending = new Promise<HandoffEntry[]>((resolve) => {
+    release = resolve;
+  });
+  const queries = new QueryClient();
+  const lookup = client({
+    getReviewCycle: vi.fn(async ({ project: projectId }) => {
+      if (projectId === 'project-a') return pending;
+      return reviewCycleEntries();
+    }),
+  });
+  const view = render(panel({ lookup, projectId: 'project-a', team: 'team-a', handoffId: reviewHandoffId, queries }));
+  expect(await screen.findByText('Loading review cycle…')).toBeVisible();
+  view.rerender(panel({ lookup, projectId: 'project-b', team: 'team-b', handoffId: reviewHandoffId, queries }));
+  const steps = await screen.findByRole('list', { name: 'Review cycle steps' });
+  expect(within(steps).getByText('msg-request-1')).toBeVisible();
+  await act(async () => {
+    release(
+      reviewCycleEntries().map((item, index) => (index === 0 ? { ...item, handoffId: 'stale-from-project-a' } : item)),
+    );
+  });
+  expect(screen.queryByText('stale-from-project-a')).toBeNull();
+  expect(within(screen.getByRole('list', { name: 'Review cycle steps' })).getByText('msg-request-1')).toBeVisible();
+  expect(lookup.getReviewCycle).toHaveBeenCalledWith(
+    expect.objectContaining({ project: 'project-b', teamId: 'team-b', reviewHandoffId }),
+  );
 });
 
 it('refreshes on demand without inventing private bodies', async () => {
