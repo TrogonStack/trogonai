@@ -20,10 +20,10 @@ use trogon_peer::{
 use trogon_peer_nats::PeerRpcClient;
 use trogon_team_nats::TrustedTeamSessionRuntime;
 use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, EnrollResponse};
+use trogonai_proto::teams::{ProjectId, TeamId};
 use uuid::Uuid;
 
-use crate::AcpTurn;
-use crate::run_attached;
+use crate::{AcpTurn, InputRpcClient, ReviewPromptStrategy, ReviewScope, prompt_managed_turn, run_attached};
 
 /// Fail-closed outcomes for a trusted enrolled Peer run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -42,6 +42,21 @@ pub enum TrustedPeerRunError {
     Detach,
 }
 
+#[derive(Clone)]
+struct Review {
+    input: InputRpcClient,
+    scope: ReviewScope,
+    strategy: ReviewPromptStrategy,
+}
+
+impl std::fmt::Debug for Review {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Review")
+            .field("strategy", &self.strategy)
+            .finish_non_exhaustive()
+    }
+}
+
 /// One enrolled ACP Peer run under a trusted Ready Session mapping.
 #[derive(Debug, Clone)]
 pub struct TrustedPeerRun {
@@ -50,6 +65,8 @@ pub struct TrustedPeerRun {
     acp_prefix: AcpPrefix,
     session_id: AcpSessionId,
     max_turns: NonZeroU32,
+    team: TeamId,
+    review: Option<Review>,
 }
 
 impl TrustedPeerRun {
@@ -72,6 +89,34 @@ impl TrustedPeerRun {
             acp_prefix,
             session_id,
             max_turns,
+            team: TeamId {
+                value: Some(assignment.team_id),
+            },
+            review: None,
+        })
+    }
+
+    /// Opt in to signed review with the Ready owner's project and restricted
+    /// input client. The Team is fixed by the enrolled Session mapping.
+    pub fn with_review(
+        mut self,
+        input: InputRpcClient,
+        project: ProjectId,
+        strategy: ReviewPromptStrategy,
+    ) -> Result<Self, TrustedPeerRunError> {
+        let scope = self.review_scope(project)?;
+        self.review = Some(Review { input, scope, strategy });
+        Ok(self)
+    }
+
+    fn review_scope(&self, project: ProjectId) -> Result<ReviewScope, TrustedPeerRunError> {
+        let id = project.value.as_str();
+        if id.is_empty() || id.trim() != id || id.len() > 128 || id.chars().any(char::is_control) {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        Ok(ReviewScope {
+            project,
+            team: self.team.clone(),
         })
     }
 }
@@ -98,7 +143,8 @@ pub async fn run_enrolled_attached(
             .await
             .map_err(|_| TrustedPeerRunError::AcpBind)?;
         run_attached(rpc, &attachment, run.max_turns, async |id, prompt| {
-            turn.prompt(id, prompt).await
+            let review = run.review.as_ref().map(|r| (&r.input, &r.scope, r.strategy));
+            prompt_managed_turn(&mut turn, &attachment, id, prompt, review).await
         })
         .await
         .map_err(|_| TrustedPeerRunError::Run)

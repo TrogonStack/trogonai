@@ -32,7 +32,7 @@ async fn packaged_host_signed_remove_denies_paused_member_and_rejects_stale_remo
     let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
     setup
         .roles
-        .put(&issuer.membership_key, ProjectRole::Administrator.as_str().into())
+        .put(&issuer.membership_key(), ProjectRole::Administrator.as_str().into())
         .await?;
     let mut host = RunningHost::start(command, &setup, &issuer).await?;
 

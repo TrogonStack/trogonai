@@ -325,6 +325,20 @@ turn limit. Pass `|rpc| async move { run_enrolled_attached(&rpc, acp, run).await
 as the callback. Give `acp` only the worker's permissions for its assigned
 Session. Never derive the prefix or Session ID from the message body.
 
+To require a [signed review choice](#enable-signed-review-choices), call
+`run.with_review(input, project, ReviewPromptStrategy::BeforePrompt)?`
+before moving the run into the callback. Build `InputRpcClient` with the
+worker's restricted connection and requester configuration. Use the
+verified Ready project's ID. The run takes its Team from the enrollment
+mapping. Only enable this policy on a worker dedicated to direct
+assignments. A reply or a mixed batch cannot open a review request.
+
+With `BeforePrompt`, a decline or expiry returns a fixed reply without
+calling the model. Choose `ReviewPromptStrategy::OnDemand` only when the
+Session should start immediately and may request a focus during the turn.
+Without `with_review`, the worker makes no input requests. A review choice
+never authorizes a tool call.
+
 The worker derives the expected Peer ID from the tenant, caller, installation
 and native Session. It checks both returned IDs, the connector and the
 attachment generation before prompting. After a valid enrollment it tries to detach
@@ -1849,6 +1863,10 @@ worker stops. The joined handoff test replaces the Team host while the
 reviewer is offline. Check that the replacement recovers the paused
 assignment at revision 2 with no reserved turns. The operator waits
 for the enrolled reviewer to attach before releasing the assignment.
+In the signed review test, the replacement also serves input requests.
+Check that it rejects a stale request ID, accepts the administrator's
+security choice and includes that focus before the untrusted Peer text
+in the reviewer's ACP prompt. The ordinary handoff must omit the focus.
 Check the reply against the reviewer's actual output and confirm both
 acknowledgments before retiring the reviewer. The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host

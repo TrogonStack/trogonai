@@ -1,34 +1,53 @@
 //! Opt-in worker client for TeamInputService review choices.
 //!
 //! Opens a fixed single-choice request and polls until a terminal state.
+//! Only owner configuration selects how to collect review input.
 
-use std::time::{SystemTime, UNIX_EPOCH};
+#[cfg(test)]
+mod tests;
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use tokio::time::{Instant, sleep_until};
-use trogon_team_rpc::{InputRpcClient, ReviewFocus};
 use trogonai_proto::peers::v1alpha1::AttachmentRef;
 use trogonai_proto::teams::{GetSessionInputRequest, ProjectId, RequestSessionInputRequest, SessionInput, TeamId};
 
-use super::constants::{REVIEW_POLL, REVIEW_WAIT};
+use crate::{AcpTurn, InputRpcClient, ReviewFocus};
+
+/// Fixed non-model reply when the person declined or the request expired.
+const NO_REVIEW_REPLY: &str = "No review ran because the signed review choice was declined or expired.";
+
+const REVIEW_POLL: Duration = Duration::from_secs(1);
+/// Local bound for waiting on a signed choice. Host `expires_at_ms` can end sooner.
+const REVIEW_WAIT: Duration = Duration::from_secs(35);
+
+/// How a signed review choice is applied to one managed ACP prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReviewPromptStrategy {
+    /// Require a terminal signed choice before the model prompt.
+    BeforePrompt,
+    /// Permit one closed-form elicitation during the prompt.
+    OnDemand,
+}
 
 /// Project and Team scope for worker GetSessionInput reads.
 #[derive(Clone, Debug)]
-pub(super) struct ReviewScope {
+pub struct ReviewScope {
     pub project: ProjectId,
     pub team: TeamId,
 }
 
 /// Terminal outcome of a packaged review choice for one reserved turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReviewDecision {
+enum ReviewDecision {
     Focus(ReviewFocus, u64),
     Skipped,
 }
 
 /// Validated fields from a SessionInput response used for closed binding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct SessionInputView<'a> {
+struct SessionInputView<'a> {
     pub request_id: &'a str,
     pub handoff_id: &'a str,
     pub revision: u64,
@@ -37,12 +56,49 @@ pub(super) struct SessionInputView<'a> {
     pub choice: Option<&'a str>,
 }
 
+/// Prompt one managed turn, optionally collecting a signed review choice first.
+///
+/// Decline and expiry never grant tools or weaken approval. They either return
+/// a fixed reply (before-prompt) or omit focus (on-demand). Failures stay
+/// fail-closed; there is no automatic permissive fallback.
+pub async fn prompt_managed_turn(
+    turn: &mut AcpTurn,
+    attachment: &AttachmentRef,
+    message_id: &str,
+    text: &str,
+    review: Option<(&InputRpcClient, &ReviewScope, ReviewPromptStrategy)>,
+) -> Result<String> {
+    let Some((input, scope, strategy)) = review else {
+        return turn.prompt(message_id, text).await;
+    };
+    match strategy {
+        ReviewPromptStrategy::OnDemand => {
+            turn.prompt_with_elicitation(message_id, text, async {
+                match await_review_choice(input, scope, attachment, message_id).await? {
+                    ReviewDecision::Focus(focus, deadline) if now_ms()? < deadline => Ok(Some(focus)),
+                    _ => Ok(None),
+                }
+            })
+            .await
+        }
+        ReviewPromptStrategy::BeforePrompt => match await_review_choice(input, scope, attachment, message_id).await? {
+            ReviewDecision::Skipped => Ok(NO_REVIEW_REPLY.to_owned()),
+            ReviewDecision::Focus(focus, deadline) => {
+                if now_ms()? >= deadline {
+                    return Ok(NO_REVIEW_REPLY.to_owned());
+                }
+                turn.prompt_with_review(message_id, text, focus).await
+            }
+        },
+    }
+}
+
 /// Open the fixed review choice for this handoff and wait for a terminal answer.
 ///
 /// Decline and expiry return [`ReviewDecision::Skipped`] without prompting.
 /// Denied RPCs, withdrawn requests, stale views, bad IDs, unrecognized status
 /// and local timeout fail closed.
-pub(super) async fn await_review_choice(
+async fn await_review_choice(
     input: &InputRpcClient,
     scope: &ReviewScope,
     attachment: &AttachmentRef,
@@ -160,7 +216,7 @@ fn bind_open<'a>(input: SessionInputView<'a>, handoff_id: &str) -> Result<&'a st
 /// Map a validated SessionInput view to a terminal decision.
 ///
 /// `Ok(None)` means the request is still pending before the exclusive deadline.
-pub(super) fn classify_terminal(
+fn classify_terminal(
     input: SessionInputView<'_>,
     handoff_id: &str,
     request_id: &str,
@@ -201,13 +257,10 @@ pub(super) fn classify_terminal(
     }
 }
 
-pub(super) fn now_ms() -> Result<u64> {
+fn now_ms() -> Result<u64> {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| anyhow!("invalid host clock"))?
         .as_millis();
     u64::try_from(millis).map_err(|_| anyhow!("invalid host clock"))
 }
-
-#[cfg(test)]
-mod tests;

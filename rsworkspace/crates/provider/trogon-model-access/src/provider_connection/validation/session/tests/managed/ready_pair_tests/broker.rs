@@ -84,6 +84,10 @@ fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<
 
 impl Broker {
     pub(crate) async fn start() -> Self {
+        Self::with_review_input(false).await
+    }
+
+    pub(super) async fn with_review_input(enabled: bool) -> Self {
         let service = KeyPair::new_user();
         let owner = KeyPair::new_user();
         let account_id = KeyPair::new_account().public_key();
@@ -128,6 +132,9 @@ impl Broker {
             let mut publish = grants.publish_allow().to_vec();
             let mut subscribe = grants.subscribe_allow().to_vec();
             peer_acp_grants(caller, &mut publish, &mut subscribe);
+            if enabled && caller == "remy" {
+                publish.extend(trogon_team_rpc::input_publish_subjects(&account(), &principal).unwrap());
+            }
             users.push(json!({
                 "nkey": key.public_key(),
                 "permissions": {

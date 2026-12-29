@@ -7,7 +7,7 @@ use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
 use trogon_peer_nats::PeerRpcClientError;
 use trogon_team_nats::VerifiedBrokerAccount;
-use trogon_team_rpc::{TrustedPeerRun, run_enrolled_attached};
+use trogon_team_rpc::{InputRpcClient, ReviewPromptStrategy, TrustedPeerRun, run_enrolled_attached};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::model_access::provider_management::v1alpha1::RunSessionTurnResponse;
 
@@ -35,6 +35,7 @@ pub(in super::super::super) enum JoinedRpc {
     Completion,
     Withdrawn,
     Handoff,
+    SignedReview,
 }
 
 // An empty turn is rejected before provider dispatch. Distinguish the live
@@ -54,7 +55,7 @@ async fn probe(client: &async_nats::Client, tenant: &str, person: &str) -> async
 }
 
 async fn check(case: JoinedRpc) {
-    let broker = Broker::start().await;
+    let broker = Broker::with_review_input(matches!(case, JoinedRpc::SignedReview)).await;
     Box::pin(run_managed_session(
         Some(measured_guest()),
         Endpoint::OpenAi,
@@ -91,6 +92,12 @@ async fn ready_pair_joined_rpc_withdrawal_drops_worker_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_delivers_enrolled_handoff_over_tls() {
     check(JoinedRpc::Handoff).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_applies_signed_review_after_replacement_over_tls() {
+    check(JoinedRpc::SignedReview).await;
 }
 
 impl ManagedSession {
@@ -258,7 +265,7 @@ impl ManagedSession {
                         JoinedRpc::Withdrawn => {
                             review_grant.send_replace(false);
                         }
-                        JoinedRpc::FailedStartup | JoinedRpc::Handoff => unreachable!(),
+                        JoinedRpc::FailedStartup | JoinedRpc::Handoff | JoinedRpc::SignedReview => unreachable!(),
                     }
                     let closed = joined.await;
                     match case {
@@ -268,7 +275,7 @@ impl ManagedSession {
                             closed,
                             Err(SessionPeerError::Peer(TeamBindingError::Assignment))
                         )),
-                        JoinedRpc::FailedStartup | JoinedRpc::Handoff => unreachable!(),
+                        JoinedRpc::FailedStartup | JoinedRpc::Handoff | JoinedRpc::SignedReview => unreachable!(),
                     }
                     assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
                     assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
@@ -291,7 +298,7 @@ impl ManagedSession {
                     .unwrap();
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
             }
-            JoinedRpc::Handoff => {
+            JoinedRpc::Handoff | JoinedRpc::SignedReview => {
                 let lead = routes
                     .own_team_session(
                         self.history.runtime.clone(),
@@ -304,8 +311,21 @@ impl ManagedSession {
                     .unwrap();
                 let sender = access.resolve("quinn").await.unwrap();
                 let team_host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+                let review = matches!(case, JoinedRpc::SignedReview);
                 let acp = worker_client.clone();
                 let run = TrustedPeerRun::new(remy.clone(), "checkout_reviewer", NonZeroU32::MIN).unwrap();
+                let run = if review {
+                    run.with_review(
+                        InputRpcClient::new(worker_client.clone(), broker.requester("remy")),
+                        trogonai_proto::teams::ProjectId {
+                            value: review_ready.identity().project_id().value.clone(),
+                        },
+                        ReviewPromptStrategy::BeforePrompt,
+                    )
+                    .unwrap()
+                } else {
+                    run
+                };
                 let lead_worker = async {
                     // The operator and test agent keep their own connections.
                     // The worker gets only its restricted RPC and ACP clients.
@@ -339,7 +359,12 @@ impl ManagedSession {
                         );
                         assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 3));
                         let (id, task) = super::paused_assignment(broker, &team_host).await.unwrap();
-                        let team_host = team_host.replace(broker.host()).await.unwrap();
+                        let mut replacement = broker.host();
+                        if review {
+                            team_host.grant_review(js, &recipient.agent_id).await.unwrap();
+                            replacement.arg("--session-input");
+                        }
+                        let team_host = team_host.replace(replacement).await.unwrap();
                         let restored = team_host.activity().await.unwrap();
                         assert_eq!(restored.entries.len(), 1);
                         let held = &restored.entries[0];
@@ -347,6 +372,17 @@ impl ManagedSession {
                         assert_eq!(held.revision, Some(2));
                         assert_eq!(held.status.as_deref(), Some("paused"));
                         assert_eq!(held.reserved_turns, Some(0));
+                        // This observer belongs to the test harness. Neither Peer may
+                        // subscribe to the reviewer's inbound ACP requests.
+                        let observer = broker.service().await;
+                        let mut prompts = observer
+                            .subscribe(acp_nats::nats::commands::PromptSubject::new(
+                                &acp_nats::AcpPrefix::new("checkout_reviewer").unwrap(),
+                                &acp_nats::AcpSessionId::new("session-remy").unwrap(),
+                            ))
+                            .await
+                            .unwrap();
+                        observer.flush().await.unwrap();
                         let reply = peer::served_turn(
                             broker.service().await,
                             "checkout_reviewer",
@@ -354,7 +390,13 @@ impl ManagedSession {
                             task,
                             async {
                                 start.send(()).unwrap();
-                                let resume = resume_when_attached(&team_host, &recipient.agent_id, &id);
+                                let resume = async {
+                                    resume_when_attached(&team_host, &recipient.agent_id, &id).await?;
+                                    if review {
+                                        team_host.answer_review(&id).await?;
+                                    }
+                                    Ok::<_, anyhow::Error>(())
+                                };
                                 tokio::try_join!(resume, async {
                                     completion.await??;
                                     Ok::<_, anyhow::Error>(())
@@ -364,6 +406,7 @@ impl ManagedSession {
                         )
                         .await
                         .unwrap();
+                        check_review_prompt(&mut prompts, review).await;
                         super::finish_handoff(broker, &team_host, &sender.agent_id, &recipient.agent_id, id, reply)
                             .await
                             .unwrap();
@@ -406,4 +449,29 @@ async fn resume_when_attached(host: &Host, agent_id: &str, id: &str) -> anyhow::
     })
     .await??;
     host.control(id, "resume", 2).await
+}
+
+async fn check_review_prompt(prompts: &mut async_nats::Subscriber, review: bool) {
+    use agent_client_protocol::v1::schema::{ContentBlock, PromptRequest};
+
+    let frame = tokio::time::timeout(Duration::from_secs(5), prompts.next())
+        .await
+        .unwrap()
+        .expect("missing ACP request");
+    let prompt: PromptRequest =
+        acp_nats::wire::decode_request_params("session/prompt", &frame.headers.unwrap_or_default(), &frame.payload)
+            .unwrap();
+    let Some(ContentBlock::Text(text)) = prompt.prompt.first() else {
+        panic!("missing ACP text");
+    };
+    if review {
+        assert!(
+            text.text
+                .lines()
+                .nth(1)
+                .is_some_and(|line| line.starts_with("Trusted review focus: prioritize security."))
+        );
+    } else {
+        assert!(!text.text.lines().any(|line| line.starts_with("Trusted review focus:")));
+    }
 }
