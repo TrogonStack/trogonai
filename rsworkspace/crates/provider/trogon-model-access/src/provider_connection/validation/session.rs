@@ -223,9 +223,8 @@ impl VerifiedReadyRoute {
 pub enum SessionRouteError {
     #[error("the requested Session attempt is not currently authorized")]
     Attempt,
-    /// Authorized history advanced under the same immutable Ready attempt.
-    /// Callers that need a stable double-read may retry verification from scratch.
-    #[error("authorized Ready evidence advanced under the same attempt")]
+    /// History advanced during verification. Recheck the entire attempt before use.
+    #[error("Session history advanced during Ready verification")]
     ConcurrentProgress,
     #[error("the Ready attestation is missing or does not match the authorized attempt")]
     Attestation,
@@ -357,7 +356,10 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             sessions
                 .authorize_ready_evidence_leased(reader, key, attempt, digest)
                 .await
-                .map_err(|_| SessionRouteError::Unavailable)?
+                .map_err(|error| match error {
+                    trogon_session_store::SessionError::ConcurrentProgress => SessionRouteError::ConcurrentProgress,
+                    _ => SessionRouteError::Unavailable,
+                })?
                 .ok_or(SessionRouteError::Attempt)
         };
         let (observed, source, plan) = Box::pin(current()).await?;

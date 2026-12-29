@@ -561,8 +561,8 @@ where
                     }
                     loop {
                         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                        // Re-verify from scratch only when authorized history advanced under the
-                        // same immutable attempt. Other failures stay fail-closed immediately.
+                        // New facts may retire this attempt. Replay and verify them before
+                        // refreshing the binding. Other failures stop supervision immediately.
                         let checked = tokio::time::timeout(
                             std::time::Duration::from_secs(5),
                             confirm_supervised_ready(|| {

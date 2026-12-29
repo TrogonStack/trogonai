@@ -76,7 +76,7 @@ where
             return Ok(None);
         };
         let (_identity, plan_lease) = self.admit_ready_plan(caller, key, &authorized).await?;
-        if !self.confirm_history_head(key, &authorized, &plan_lease).await? {
+        if self.confirm_history_head(key, &authorized, &plan_lease).await? != Some(authorized.history.position) {
             return Ok(None);
         }
         Ok(Some(SessionInspection::from_history(&authorized.history)))
