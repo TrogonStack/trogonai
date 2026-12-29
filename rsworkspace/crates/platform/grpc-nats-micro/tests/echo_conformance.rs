@@ -6,8 +6,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-use async_nats::HeaderMap;
 use async_nats::service::Service;
+use async_nats::{HeaderMap, RequestErrorKind};
 use buffa::Enumeration as _;
 use buffa_types::google::protobuf::Any;
 use grpc_nats_micro::client::RequestError;
@@ -110,7 +110,7 @@ fn service_binding(options: ServiceOptions) -> ServiceBinding {
     ServiceBinding::from_options(
         ServiceName::from_input(&ServiceNameInput::new(SERVICE_NAME)).expect("valid service name"),
         ServiceVersion::from_input(&ServiceVersionInput::new(SERVICE_VERSION)).expect("valid service version"),
-        Some(SubjectPrefix::from_input(&SubjectPrefixInput::new("trogonai.grpc_nats_micro.v1")).expect("package")),
+        Some(grpc_nats_micro::ProtobufPackage::new("trogonai.grpc_nats_micro.v1").expect("package")),
         Some(SubjectPrefix::from_input(&SubjectPrefixInput::new(SUBJECT_PREFIX)).expect("valid subject prefix")),
         options,
     )
@@ -472,28 +472,32 @@ async fn stopping_the_service_leaves_its_subjects_without_a_responder() {
     service.stop().await.expect("stop EchoService");
 
     let endpoint = binding.endpoint(SAY_METHOD, None).expect("Say subject");
-    let error = wait_for_no_responder(&client, &endpoint).await;
-
-    assert!(
-        matches!(error, RequestError::Transport { .. }),
-        "expected no responder, got {error:?}"
-    );
+    wait_for_no_responder(&client, &endpoint).await;
 }
 
-/// Request `endpoint` until nobody answers, and report the failure that ended
-/// the wait.
-///
-/// `Service::stop` only broadcasts the shutdown, and a stopped endpoint reaches
-/// "no responder" in two steps: its dispatch task stops consuming, then its
-/// unsubscribe reaches the server. Between the two the subject still has a
-/// subscription nobody reads, so a request there times out instead of finding
-/// no responder. Retrying until the subscription is actually gone waits for the
-/// state under test rather than guessing how long those steps take.
-async fn wait_for_no_responder<N>(client: &N, endpoint: &EndpointBinding) -> RequestError<N::RequestError>
-where
-    N: RequestClient,
-    N::RequestError: 'static,
-{
+fn confirms_unsubscription(failure: &RequestError<async_nats::client::RequestError>) -> bool {
+    matches!(
+        failure,
+        RequestError::Transport { error, .. }
+            if error.kind() == RequestErrorKind::NoResponders
+    )
+}
+
+#[test]
+fn only_no_responders_confirms_unsubscription() {
+    let transport = |kind: RequestErrorKind| RequestError::Transport {
+        subject: SAY_METHOD.to_owned(),
+        error: kind.into(),
+    };
+    assert!(!confirms_unsubscription(&transport(RequestErrorKind::TimedOut)));
+    assert!(!confirms_unsubscription(&transport(RequestErrorKind::Other)));
+    assert!(confirms_unsubscription(&transport(RequestErrorKind::NoResponders)));
+}
+
+// A stopped handler can leave an unread subscription until the broker processes
+// the unsubscribe. Either the client deadline or the NATS request may time out
+// during that interval. Only the broker can confirm that the subject is clear.
+async fn wait_for_no_responder(client: &async_nats::Client, endpoint: &EndpointBinding) {
     let deadline = tokio::time::Instant::now() + STOPPED_SERVICE_DEADLINE;
     let request = SayRequest {
         message: Some("hello".to_string()),
@@ -510,7 +514,7 @@ where
         .await;
 
         match outcome {
-            Err(error @ RequestError::Transport { .. }) => return error,
+            Err(error) if confirms_unsubscription(&error) => return,
             settling => assert!(
                 tokio::time::Instant::now() < deadline,
                 "the stopped service still had a subscription after {STOPPED_SERVICE_DEADLINE:?}, \
@@ -571,7 +575,7 @@ async fn round3_cancelling_partial_registration_retires_discovery() {
                 observer.request(subject.clone(), bytes::Bytes::new()),
             )
             .await
-                && error.kind() == async_nats::RequestErrorKind::NoResponders
+                && error.kind() == RequestErrorKind::NoResponders
             {
                 break;
             }
@@ -664,9 +668,6 @@ async fn one_handler_serves_each_announced_route_and_stops_with_the_service() {
     service.stop().await.expect("stop service");
     for (_, subject, rpc) in routes {
         let endpoint = binding.endpoint(rpc, Some(subject)).unwrap();
-        assert!(matches!(
-            wait_for_no_responder(&client, &endpoint).await,
-            RequestError::Transport { .. }
-        ));
+        wait_for_no_responder(&client, &endpoint).await;
     }
 }

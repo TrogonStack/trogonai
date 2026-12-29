@@ -25,7 +25,7 @@ impl From<SubjectTokenViolationError> for SubjectPrefixError {
     }
 }
 
-/// A validated protobuf package or configured NATS subject prefix.
+/// A validated deployment-specific NATS subject prefix.
 ///
 /// Dotted, so a deployment can namespace by domain and binding version
 /// (`echo.v1`). Wildcards and malformed dots are rejected here rather than at

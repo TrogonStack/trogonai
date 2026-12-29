@@ -26,6 +26,7 @@ pub mod discovery_metadata_input;
 pub mod endpoint_subject;
 pub mod method_name;
 pub mod method_name_input;
+pub mod protobuf_package;
 pub mod server;
 pub mod service_error_code;
 pub mod service_error_code_input;
@@ -46,6 +47,7 @@ pub use discovery_metadata_input::DiscoveryMetadataInput;
 pub use endpoint_subject::{EndpointSubject, EndpointSubjectError};
 pub use method_name::{MethodName, MethodNameError};
 pub use method_name_input::MethodNameInput;
+pub use protobuf_package::{ProtobufPackage, ProtobufPackageError};
 pub use server::{
     AdmittedEndpoint, EndpointHandler, NamedAdmittedEndpoint, ServeError, answer, serve, serve_admitted,
     serve_named_admitted,

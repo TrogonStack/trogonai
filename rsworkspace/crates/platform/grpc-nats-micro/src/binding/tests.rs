@@ -4,6 +4,7 @@ use super::{BindingError, SelectionError, ServiceBinding};
 use crate::discovery_metadata::DiscoveryMetadata;
 use crate::method_name::MethodName;
 use crate::method_name_input::MethodNameInput;
+use crate::protobuf_package::ProtobufPackage;
 use crate::service_name::ServiceName;
 use crate::service_name_input::ServiceNameInput;
 use crate::service_version::ServiceVersion;
@@ -67,15 +68,15 @@ fn rejects_a_method_whose_subject_is_not_derivable() {
     assert!(matches!(error, super::BindingError::Derivation(error) if error.method_name.as_str() == "Say"));
 }
 
-fn prefix(value: &str) -> SubjectPrefix {
-    SubjectPrefix::from_input(&SubjectPrefixInput::new(value)).expect("prefix")
+fn package_name(value: &str) -> ProtobufPackage {
+    ProtobufPackage::new(value).expect("package")
 }
 
 fn method(value: &str) -> MethodName {
     MethodName::from_input(&MethodNameInput::new(value)).expect("method")
 }
 
-fn from_options(options: ServiceOptions, package: Option<SubjectPrefix>) -> Result<ServiceBinding, BindingError> {
+fn from_options(options: ServiceOptions, package: Option<ProtobufPackage>) -> Result<ServiceBinding, BindingError> {
     ServiceBinding::from_options(
         ServiceName::from_input(&ServiceNameInput::new("EchoService")).expect("name"),
         ServiceVersion::from_input(&ServiceVersionInput::new("1.0.0")).expect("version"),
@@ -101,7 +102,7 @@ fn equivalent_layouts_collapse_to_one_subject_and_the_prefix_defaults_to_the_pac
         ],
         ..Default::default()
     };
-    let routes = from_options(options, Some(prefix("sample.v1")))
+    let routes = from_options(options, Some(package_name("sample.v1")))
         .unwrap()
         .with_method_options(method("Say"), MethodOptions::default())
         .unwrap();
@@ -172,4 +173,61 @@ fn another_method_cannot_claim_any_existing_subject() {
         routes.with_method_options(method("Say"), explicit(&["legacy.say"])),
         Err(BindingError::DuplicateMethod(_))
     ));
+}
+
+#[test]
+fn package_names_are_dotted_protobuf_identifiers() {
+    assert_eq!(
+        ProtobufPackage::new("acme.Echo_api.v1").unwrap().to_string(),
+        "acme.Echo_api.v1"
+    );
+    for invalid in [
+        "",
+        ".echo",
+        "echo.",
+        "echo..v1",
+        "echo.1v",
+        "echo.*",
+        "echo.api-v1",
+        "echo.a b",
+    ] {
+        assert!(ProtobufPackage::new(invalid).is_err(), "{invalid:?}");
+    }
+}
+
+#[test]
+fn package_routes_apply_the_byte_budget_to_the_complete_subject() {
+    for (layout, suffix) in [
+        (SubjectLayout::PackageMethod, ".Say"),
+        (SubjectLayout::PrefixServiceMethod, ".EchoService.Say"),
+    ] {
+        let options = ServiceOptions {
+            subject_layouts: vec![layout.into()],
+            ..Default::default()
+        };
+        let limit = trogon_nats::MAX_SUBJECT_BYTES - suffix.len();
+        for length in [129, limit] {
+            let package = "a".repeat(length);
+            let routes = from_options(options.clone(), Some(package_name(&package)))
+                .unwrap()
+                .with_method_options(method("Say"), MethodOptions::default())
+                .unwrap();
+            assert_eq!(
+                routes.endpoint("Say", None).unwrap().subject().as_str(),
+                format!("{package}{suffix}")
+            );
+        }
+
+        let routes = from_options(options, Some(package_name(&"a".repeat(limit + 1)))).unwrap();
+        assert!(
+            routes
+                .clone()
+                .with_method_options(method("Say"), MethodOptions::default())
+                .is_err()
+        );
+        let remapped = routes
+            .with_method_options(method("Say"), explicit(&["echo.say"]))
+            .unwrap();
+        assert_eq!(remapped.endpoint("Say", None).unwrap().subject().as_str(), "echo.say");
+    }
 }

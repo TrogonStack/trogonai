@@ -9,6 +9,7 @@ use crate::discovery_metadata::DiscoveryMetadata;
 use crate::discovery_metadata_input::DiscoveryMetadataInput;
 use crate::endpoint_subject::{EndpointSubject, EndpointSubjectError};
 use crate::method_name::MethodName;
+use crate::protobuf_package::ProtobufPackage;
 use crate::service_name::ServiceName;
 use crate::service_version::ServiceVersion;
 use crate::service_version_input::ServiceVersionInput;
@@ -175,7 +176,7 @@ impl MethodBinding {
 #[derive(Clone)]
 pub struct ServiceBinding {
     descriptor: ServiceDescriptor,
-    package: Option<SubjectPrefix>,
+    package: Option<ProtobufPackage>,
     subject_prefix: Option<SubjectPrefix>,
     policy: ServiceOptions,
     methods: Vec<MethodBinding>,
@@ -190,6 +191,9 @@ impl std::fmt::Debug for ServiceBinding {
             .field("version", self.version())
             .field("description", &self.description())
             .field("metadata", self.metadata());
+        if let Some(package) = &self.package {
+            debug.field("package", package);
+        }
         if let Some(prefix) = self.subject_prefix() {
             debug.field("subject_prefix", prefix);
         }
@@ -214,7 +218,7 @@ impl ServiceBinding {
     pub fn from_options(
         name: ServiceName,
         default_version: ServiceVersion,
-        package: Option<SubjectPrefix>,
+        package: Option<ProtobufPackage>,
         subject_prefix: Option<SubjectPrefix>,
         options: ServiceOptions,
     ) -> Result<Self, BindingError> {
@@ -313,8 +317,13 @@ impl ServiceBinding {
                 )
             })
         {
-            let prefix = self.subject_prefix().ok_or(BindingError::MissingPrefix)?;
-            subjects.push(EndpointSubject::new(prefix, self.name(), name)?);
+            subjects.push(match self.subject_prefix() {
+                Some(prefix) => EndpointSubject::new(prefix, self.name(), name)?,
+                None => {
+                    let package = self.package.as_ref().ok_or(BindingError::MissingPrefix)?;
+                    EndpointSubject::literal(format!("{package}.{}.{name}", self.name()))?
+                }
+            });
         }
         if layouts
             .iter()
@@ -346,8 +355,9 @@ impl ServiceBinding {
         self.descriptor.metadata()
     }
 
+    /// The configured deployment prefix. In its absence, the layout uses the package.
     pub fn subject_prefix(&self) -> Option<&SubjectPrefix> {
-        self.subject_prefix.as_ref().or(self.package.as_ref())
+        self.subject_prefix.as_ref()
     }
 
     pub fn methods(&self) -> &[MethodBinding] {
