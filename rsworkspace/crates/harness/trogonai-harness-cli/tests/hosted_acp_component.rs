@@ -7,12 +7,15 @@ use std::process::{Command, Output};
 
 use serde_json::json;
 
+#[path = "support/agent_binary.rs"]
+mod agent_binary;
+
 fn launch(component: &Path, home: &Path, port: u16) -> Output {
     command(component, home, port).output().expect("launch")
 }
 
 fn command(component: &Path, home: &Path, port: u16) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_trogonai-agent"));
+    let mut command = Command::new(agent_binary::path());
     command
         .env_clear()
         .arg("hosted-acp")
