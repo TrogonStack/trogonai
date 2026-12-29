@@ -85,6 +85,7 @@ async fn signed_channel_access_is_rechecked_and_retries_survive_replacement() ->
         .await?;
     let initial = page(&app, &operator).await?;
     assert_eq!((initial.revision, initial.joined), (Some(1), Some(false)));
+    assert_eq!(initial.post_capacity, None);
     let join = JoinChannelRequest {
         project_id: setup::project().into(),
         team_id: setup::team().into(),
@@ -115,6 +116,7 @@ async fn signed_channel_access_is_rechecked_and_retries_survive_replacement() ->
     invoke(&app, &operator, "PostToChannel", &post, StatusCode::CONFLICT).await?;
     let result = page(&app, &operator).await?;
     assert_eq!(result.revision, Some(3));
+    assert_eq!(result.post_capacity, Some(ChannelPostCapacity::Available.into()));
     assert_eq!(result.posts.len(), 1);
     assert!(
         result.posts[0]
@@ -155,6 +157,7 @@ async fn signed_channel_access_is_rechecked_and_retries_survive_replacement() ->
     invoke(&app, &operator, "AdvanceReaderCursor", &advance, StatusCode::OK).await?;
     let result = page(&app, &operator).await?;
     assert_eq!((result.archived, result.cursor), (Some(true), Some(3)));
+    assert_eq!(result.post_capacity, None);
     assert!(result.posts.is_empty());
     let leave = LeaveChannelRequest {
         project_id: setup::project().into(),
@@ -208,7 +211,9 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
     }
     .into();
     assert!(agent.read_channel(&foreign).await.is_err_and(denied));
-    assert_eq!(agent.read_channel(&read()).await?.joined, Some(false));
+    let unjoined = agent.read_channel(&read()).await?;
+    assert_eq!(unjoined.joined, Some(false));
+    assert_eq!(unjoined.post_capacity, None);
     assert_eq!(agent.join_channel(&join(2)).await?.revision, Some(3));
     let person = PostToChannelRequest {
         project_id: setup::project().into(),
@@ -225,6 +230,7 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
     drop(agent);
     let agent = broker.channels("remy").await?;
     let view = agent.read_channel(&read()).await?;
+    assert_eq!(view.post_capacity, Some(ChannelPostCapacity::Available.into()));
     assert_eq!(view.posts.len(), 1);
     assert_eq!(view.posts[0].message_id, receipt.message_id);
     assert_eq!(view.posts[0].mentions, ["agent:remy"]);

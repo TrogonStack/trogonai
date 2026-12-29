@@ -5,9 +5,25 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::{Evolve, StateSnapshot};
 
 use super::ChannelError;
-use super::constants::CHANNEL_HISTORY_LIMIT;
+use super::constants::{CHANNEL_HISTORY_LIMIT, CHANNEL_POST_CAPACITY_LOW_MAX};
 use super::domain::{ChannelPrincipal, ChannelScope, ChannelStreamId, IdempotencyKey, MessageId, SealedPayloadRef};
 use super::events::{ChannelEvent, MessagePosted};
+
+/// Coarse remaining-post band for a created, open channel.
+///
+/// Uses the same reserve as post admission without publishing a member count.
+/// [`ChannelPostCapacity::Low`] means between 1 and [`CHANNEL_POST_CAPACITY_LOW_MAX`]
+/// additional posts would still be admitted with no intervening leave, cursor, join, or
+/// archive command. [`ChannelPostCapacity::Exhausted`] means zero.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChannelPostCapacity {
+    /// More than [`CHANNEL_POST_CAPACITY_LOW_MAX`] additional posts still fit.
+    Available,
+    /// Between 1 and [`CHANNEL_POST_CAPACITY_LOW_MAX`] inclusive additional posts still fit.
+    Low,
+    /// No additional post would be admitted under the current reserve.
+    Exhausted,
+}
 
 /// Prospective append and the exit capacity it must leave free after it lands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,6 +117,30 @@ impl ChannelState {
 
     pub fn posted(&self, id: &MessageId) -> Option<&PostedMeta> {
         self.0.posts.get(id)
+    }
+
+    /// Remaining post headroom as a coarse band for a created, open, valid channel.
+    ///
+    /// Returns [`None`] when the channel is missing, archived, or lacks a revision. Otherwise
+    /// uses the same dynamic leave/catch-up/archive reserve that gates the next post
+    /// admission.
+    pub fn post_capacity(&self) -> Option<ChannelPostCapacity> {
+        if self.0.archived {
+            return None;
+        }
+        self.0.scope.as_ref()?;
+        let current = self.0.revision?;
+        let Some(next) = current.checked_add(1) else {
+            return Some(ChannelPostCapacity::Exhausted);
+        };
+        let reserved_after = self.reserved_after(HistoryAdmission::Post, next);
+        let max_next = CHANNEL_HISTORY_LIMIT.get().saturating_sub(reserved_after);
+        let remaining = max_next.saturating_sub(current);
+        Some(match remaining {
+            0 => ChannelPostCapacity::Exhausted,
+            1..=CHANNEL_POST_CAPACITY_LOW_MAX => ChannelPostCapacity::Low,
+            _ => ChannelPostCapacity::Available,
+        })
     }
 
     /// A post is visible only while the reader holds a current membership that began before it.

@@ -12,8 +12,8 @@ use trogon_peer_nats::{
 use trogon_team::ChannelScope;
 use trogon_team_rpc::{ChannelRpcClient, authenticated_worker};
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, JoinChannelRequest, LeaveChannelRequest, ListChannelsRequest, ListChannelsResponse,
-    PostToChannelRequest, ProjectId, ReadChannelRequest, ReadChannelResponse, TeamId,
+    AdvanceReaderCursorRequest, ChannelPostCapacity, JoinChannelRequest, LeaveChannelRequest, ListChannelsRequest,
+    ListChannelsResponse, PostToChannelRequest, ProjectId, ReadChannelRequest, ReadChannelResponse, TeamId,
 };
 
 /// Participate in a public Team channel as an enrolled Agent without replacing its connector.
@@ -109,7 +109,28 @@ fn read_text(input: impl Read) -> Result<String> {
     Ok(text)
 }
 
-fn page(response: ReadChannelResponse) -> Value {
+fn channel_post_capacity(response: &ReadChannelResponse) -> Result<Option<&'static str>> {
+    let Some(value) = response.post_capacity.as_ref() else {
+        return Ok(None);
+    };
+    let capacity = value.as_known().ok_or_else(|| anyhow!("invalid channel metadata"))?;
+    let label = match capacity {
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE => "available",
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW => "low",
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED => "exhausted",
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_UNSPECIFIED => {
+            return Err(anyhow!("invalid channel metadata"));
+        }
+    };
+    ensure!(
+        response.joined == Some(true) && response.archived == Some(false),
+        "invalid channel metadata"
+    );
+    Ok(Some(label))
+}
+
+fn page(response: ReadChannelResponse) -> Result<Value> {
+    let capacity = channel_post_capacity(&response)?;
     let posts = response
         .posts
         .into_iter()
@@ -124,13 +145,17 @@ fn page(response: ReadChannelResponse) -> Value {
             ]))
         })
         .collect();
-    Value::Object(Map::from_iter([
+    let mut page = Map::from_iter([
         ("revision".into(), response.revision.into()),
         ("joined".into(), response.joined.into()),
         ("archived".into(), response.archived.into()),
         ("cursor".into(), response.cursor.into()),
         ("posts".into(), Value::Array(posts)),
-    ]))
+    ]);
+    if let Some(capacity) = capacity {
+        page.insert("post_capacity".into(), capacity.into());
+    }
+    Ok(Value::Object(page))
 }
 
 fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> Result<Value> {
@@ -208,7 +233,7 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
                     after_revision,
                 })
                 .await?;
-            return Ok(page(response));
+            return page(response);
         }
         Operation::Join { revision } => {
             rpc.join_channel(&JoinChannelRequest {

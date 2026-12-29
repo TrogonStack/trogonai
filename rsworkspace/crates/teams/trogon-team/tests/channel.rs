@@ -4,9 +4,9 @@ use std::num::NonZeroU64;
 
 use trogon_decider::{Decider, TestCase, WritePrecondition};
 use trogon_team::{
-    AdvanceReaderCursor, ArchiveChannel, ChannelError, ChannelEvent, ChannelPrincipal, ChannelScope, ChannelState,
-    ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel, LeaveChannel, MessageId, MessagePosted, PostToChannel,
-    SealedPayloadRef, filter_visible_events,
+    AdvanceReaderCursor, ArchiveChannel, CHANNEL_POST_CAPACITY_LOW_MAX, ChannelError, ChannelEvent,
+    ChannelPostCapacity, ChannelPrincipal, ChannelScope, ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey,
+    JoinChannel, LeaveChannel, MessageId, MessagePosted, PostToChannel, SealedPayloadRef, filter_visible_events,
 };
 
 fn scope() -> ChannelScope {
@@ -643,6 +643,110 @@ fn rejoin_at_exit_reserve_cannot_trap_remaining_reader() {
         .given(with_event(after_sol, left("sol", last_post_rev + 3)).iter().cloned())
         .when(archive_cmd(last_post_rev + 3))
         .then([archived(last_post_rev + 4)]);
+}
+
+fn assert_post_admit_parity(state: &ChannelState, expected_revision: u64, capacity: ChannelPostCapacity) {
+    assert_eq!(state.post_capacity(), Some(capacity));
+    let expected = NonZeroU64::new(expected_revision).unwrap();
+    match capacity {
+        ChannelPostCapacity::Exhausted => {
+            assert_eq!(
+                PostToChannel::admit(state, &stream(), expected),
+                Err(ChannelError::HistoryLimit)
+            );
+        }
+        ChannelPostCapacity::Available | ChannelPostCapacity::Low => {
+            assert!(PostToChannel::admit(state, &stream(), expected).is_ok());
+        }
+    }
+}
+
+#[test]
+fn post_capacity_none_until_created_open_and_bands_match_admission() {
+    assert_eq!(ChannelState::default().post_capacity(), None);
+    assert_eq!(
+        ChannelState::replay(&stream(), &[created()]).unwrap().post_capacity(),
+        Some(ChannelPostCapacity::Available)
+    );
+
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+
+    // limit - revision alone would look like five free slots here; the two-reader exit
+    // reserve exhausts posts instead.
+    let at_reserve = history_until(last_post_rev, &["ada", "sol"]);
+    let exhausted = ChannelState::replay(&stream(), &at_reserve).unwrap();
+    assert_eq!(limit - exhausted.snapshot().revision.unwrap(), TWO_READER_EXIT_RESERVE);
+    assert_post_admit_parity(&exhausted, last_post_rev, ChannelPostCapacity::Exhausted);
+
+    let low_floor = history_until(last_post_rev - 1, &["ada", "sol"]);
+    assert_post_admit_parity(
+        &ChannelState::replay(&stream(), &low_floor).unwrap(),
+        last_post_rev - 1,
+        ChannelPostCapacity::Low,
+    );
+
+    let low_ceiling = history_until(last_post_rev - CHANNEL_POST_CAPACITY_LOW_MAX, &["ada", "sol"]);
+    assert_post_admit_parity(
+        &ChannelState::replay(&stream(), &low_ceiling).unwrap(),
+        last_post_rev - CHANNEL_POST_CAPACITY_LOW_MAX,
+        ChannelPostCapacity::Low,
+    );
+
+    let available = history_until(last_post_rev - CHANNEL_POST_CAPACITY_LOW_MAX - 1, &["ada", "sol"]);
+    assert_post_admit_parity(
+        &ChannelState::replay(&stream(), &available).unwrap(),
+        last_post_rev - CHANNEL_POST_CAPACITY_LOW_MAX - 1,
+        ChannelPostCapacity::Available,
+    );
+}
+
+#[test]
+fn post_capacity_tracks_leave_cursor_and_archive_near_limit() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+    let at_reserve = history_until(last_post_rev, &["ada", "sol"]);
+    let exhausted = ChannelState::replay(&stream(), &at_reserve).unwrap();
+    assert_post_admit_parity(&exhausted, last_post_rev, ChannelPostCapacity::Exhausted);
+
+    // Catch-up alone does not free post slots: a new tip recreates the same catch-ups.
+    let after_ada = with_event(
+        at_reserve.clone(),
+        cursor_advanced("ada", last_post_rev + 1, last_post_rev),
+    );
+    let after_both = with_event(after_ada, cursor_advanced("sol", last_post_rev + 2, last_post_rev));
+    let caught_up = ChannelState::replay(&stream(), &after_both).unwrap();
+    assert_post_admit_parity(&caught_up, last_post_rev + 2, ChannelPostCapacity::Exhausted);
+
+    // One leave shrinks the exit reserve so a single post fits (Low), then Exhausted again.
+    let after_leave = with_event(at_reserve.clone(), left("sol", last_post_rev + 1));
+    let one_reader = ChannelState::replay(&stream(), &after_leave).unwrap();
+    assert_post_admit_parity(&one_reader, last_post_rev + 1, ChannelPostCapacity::Low);
+    let final_post = posted("ada", "freed", last_post_rev + 2);
+    TestCase::<PostToChannel>::new()
+        .given(after_leave.iter().cloned())
+        .when(post_cmd(last_post_rev + 1, "freed"))
+        .then([final_post.clone()]);
+    let after_post = with_event(after_leave, final_post);
+    assert_post_admit_parity(
+        &ChannelState::replay(&stream(), &after_post).unwrap(),
+        last_post_rev + 2,
+        ChannelPostCapacity::Exhausted,
+    );
+
+    // Open-channel archive reports no post capacity; member exit still fits afterward.
+    TestCase::<ArchiveChannel>::new()
+        .given(at_reserve.iter().cloned())
+        .when(archive_cmd(last_post_rev))
+        .then([archived(last_post_rev + 1)]);
+    let archived_open = with_event(at_reserve, archived(last_post_rev + 1));
+    let archived_state = ChannelState::replay(&stream(), &archived_open).unwrap();
+    assert!(archived_state.snapshot().archived);
+    assert_eq!(archived_state.post_capacity(), None);
+    TestCase::<LeaveChannel>::new()
+        .given(archived_open.iter().cloned())
+        .when(leave_cmd(last_post_rev + 1, "ada"))
+        .then([left("ada", last_post_rev + 2)]);
 }
 
 #[test]

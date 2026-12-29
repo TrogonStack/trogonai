@@ -390,6 +390,9 @@ function ChannelView({
     !!snapshot?.joined && markable !== undefined && markable > snapshot.cursor && markable <= snapshot.revision;
   const canContinue = !!snapshot?.joined && displayed !== undefined && displayed < snapshot.revision;
   const continuing = afterRevision !== undefined;
+  const full = snapshot?.postCapacity === 'exhausted';
+  // A retry can retrieve the receipt of the last accepted post.
+  const postsBlocked = full && !pending;
   const busy =
     create.isPending ||
     join.isPending ||
@@ -507,6 +510,17 @@ function ChannelView({
                 </div>
               </dl>
 
+              {snapshot.postCapacity === 'low' ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  This channel has room for at most 16 more posts.
+                </p>
+              ) : null}
+              {snapshot.postCapacity === 'exhausted' ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  This channel is full. Finish reading, mark the latest post as read and continue in another channel.
+                </p>
+              ) : null}
+
               <div className="flex flex-wrap gap-2">
                 {!snapshot.archived && !snapshot.joined && (
                   <Button
@@ -614,7 +628,7 @@ function ChannelView({
                           className="justify-self-start"
                           size="sm"
                           variant="outline"
-                          disabled={busy}
+                          disabled={busy || full}
                           onClick={() => {
                             post.reset();
                             setPending(undefined);
@@ -698,9 +712,9 @@ function ChannelView({
                         : ' · mentions invalid'}
                     </span>
                     <Button
-                      disabled={!composeValid || busy}
+                      disabled={!composeValid || busy || postsBlocked}
                       onClick={() => {
-                        if (!parsedMentions) return;
+                        if (!parsedMentions || postsBlocked) return;
                         const stable = pending ?? {
                           requestId: crypto.randomUUID(),
                           expectedRevision: snapshot.revision,

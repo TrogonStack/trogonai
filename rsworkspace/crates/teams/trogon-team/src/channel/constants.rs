@@ -1,6 +1,12 @@
 /// Maximum durable events for one channel stream. Writes that would exceed it fail.
 /// Ordinary activity dynamically reserves exits, catch-up advances, and an archive slot.
 pub const CHANNEL_HISTORY_LIMIT: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(4095);
+
+/// Inclusive upper bound of [`super::ChannelPostCapacity::Low`].
+///
+/// When this many additional posts (or fewer, but at least one) would still fit under the
+/// same dynamic leave/cursor/archive reserve used for post admission, capacity is `Low`.
+pub const CHANNEL_POST_CAPACITY_LOW_MAX: u64 = 16;
 pub(super) const CREATED: &str = "trogonai.teams.channel.v1.ChannelCreated";
 pub(super) const JOINED: &str = "trogonai.teams.channel.v1.MemberJoined";
 pub(super) const LEFT: &str = "trogonai.teams.channel.v1.MemberLeft";

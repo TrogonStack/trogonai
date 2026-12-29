@@ -1,5 +1,6 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
+use buffa::Message;
 use futures::StreamExt as _;
 use trogon_decider_runtime::{
     AppendStreamRequest, CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind,
@@ -155,7 +156,8 @@ async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<
     let stream = stream()?;
     let last_post_rev = CHANNEL_HISTORY_LIMIT.get() - TWO_READER_EXIT_RESERVE;
     let expected = NonZeroU64::new(last_post_rev).ok_or("history tip must be non-zero")?;
-    let history = history_until(last_post_rev)?;
+    let low_tip = last_post_rev - 1;
+    let history = history_until(low_tip)?;
     let mut precondition = StreamWritePrecondition::NoStream;
     for chunk in history.chunks(256) {
         let result = store
@@ -167,17 +169,54 @@ async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<
             .await?;
         precondition = StreamWritePrecondition::At(result.stream_position);
     }
+    let actor = Actor {
+        principal: CommandPrincipal::new(PrincipalKind::Person, PrincipalId::new("ada")?),
+        member: principal("ada")?,
+    };
+    // Read only beyond the seeded events. The final post uses the real vault.
+    let page = async || -> Result<wire::ReadChannelResponse, Box<dyn std::error::Error + Send + Sync>> {
+        let request = Request::Named {
+            stream: stream.clone(),
+            action: Action::Read(1, Some(low_tip)),
+        };
+        Ok(wire::ReadChannelResponse::decode_from_slice(
+            &channels.execute(&actor, request).await?,
+        )?)
+    };
+    assert_eq!(page().await?.post_capacity, Some(wire::ChannelPostCapacity::Low.into()));
+    assert_eq!(vault_payload_count(&js).await?, 0);
+    let last = NonZeroU64::new(low_tip).ok_or("expected a nonempty channel")?;
+    let final_post = || Request::Named {
+        stream: stream.clone(),
+        action: Action::Post(
+            last,
+            Box::new(wire::PostToChannelRequest {
+                request_id: Some("capacity-final".into()),
+                text: Some("last admitted post".into()),
+                expected_revision: Some(low_tip),
+                ..Default::default()
+            }),
+        ),
+    };
+    let receipt = channels.execute(&actor, final_post()).await?;
+    let exhausted = page().await?;
+    assert_eq!(exhausted.revision, Some(last_post_rev));
+    assert_eq!(
+        exhausted.post_capacity,
+        Some(wire::ChannelPostCapacity::Exhausted.into())
+    );
+    assert_eq!(
+        exhausted.posts.first().and_then(|post| post.text.as_deref()),
+        Some("last admitted post")
+    );
+    assert_eq!(channels.execute(&actor, final_post()).await?, receipt);
     let state = store.history(&stream).await?.0;
     assert_eq!(
         PostToChannel::admit(&state, &stream, expected),
         Err(ChannelError::HistoryLimit)
     );
-    assert_eq!(vault_payload_count(&js).await?, 0);
+    assert_eq!(vault_payload_count(&js).await?, 1);
 
-    let actor = Actor {
-        principal: CommandPrincipal::new(PrincipalKind::Person, PrincipalId::new("ada")?),
-        member: principal("ada")?,
-    };
     let request = Request::Named {
         stream,
         action: Action::Post(
@@ -194,6 +233,6 @@ async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<
         channels.execute(&actor, request).await,
         Err(Error::HistoryLimit)
     ));
-    assert_eq!(vault_payload_count(&js).await?, 0);
+    assert_eq!(vault_payload_count(&js).await?, 1);
     Ok(())
 }

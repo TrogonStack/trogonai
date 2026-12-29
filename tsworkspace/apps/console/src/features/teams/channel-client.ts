@@ -1,3 +1,4 @@
+import { isFieldSet } from '@bufbuild/protobuf';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { teamChannel } from '@trogonai/proto';
 
@@ -22,12 +23,16 @@ export type ChannelPost = {
   mentions: string[];
 };
 
+/** Authoritative remaining post headroom. Absent on older hosts or when not joined open. */
+export type ChannelPostCapacity = 'available' | 'low' | 'exhausted';
+
 export type ChannelSnapshot = {
   revision: bigint;
   joined: boolean;
   archived: boolean;
   cursor: bigint;
   posts: ChannelPost[];
+  postCapacity?: ChannelPostCapacity;
 };
 
 export type ChannelSummary = {
@@ -112,6 +117,22 @@ function receipt(reply: { revision: bigint }, previous: bigint) {
   return { revision: reply.revision };
 }
 
+function postCapacityBand(reply: teamChannel.ReadChannelResponse): ChannelPostCapacity | undefined {
+  if (!isFieldSet(reply, teamChannel.ReadChannelResponseSchema.field.postCapacity)) return undefined;
+  if (!reply.joined || !isFieldSet(reply, teamChannel.ReadChannelResponseSchema.field.archived) || reply.archived)
+    invalid();
+  switch (reply.postCapacity) {
+    case teamChannel.ChannelPostCapacity.AVAILABLE:
+      return 'available';
+    case teamChannel.ChannelPostCapacity.LOW:
+      return 'low';
+    case teamChannel.ChannelPostCapacity.EXHAUSTED:
+      return 'exhausted';
+    default:
+      invalid();
+  }
+}
+
 function snapshot(reply: teamChannel.ReadChannelResponse, afterRevision?: bigint): ChannelSnapshot {
   const { revision, joined, archived, cursor } = reply;
   if (
@@ -122,6 +143,7 @@ function snapshot(reply: teamChannel.ReadChannelResponse, afterRevision?: bigint
     reply.posts.length > 128
   )
     invalid();
+  const postCapacity = postCapacityBand(reply);
   // Continuation is exclusive and post-based so non-post revisions never skip a message.
   let previous = afterRevision !== undefined && afterRevision > cursor ? afterRevision : cursor;
   const seen = new Set<string>();
@@ -142,7 +164,14 @@ function snapshot(reply: teamChannel.ReadChannelResponse, afterRevision?: bigint
     seen.add(messageId);
     return { revision: position, messageId, sender, text, replyTo: replyTo || undefined, mentions };
   });
-  return { revision, joined, archived, cursor, posts };
+  return {
+    revision,
+    joined,
+    archived,
+    cursor,
+    posts,
+    ...(postCapacity !== undefined ? { postCapacity } : {}),
+  };
 }
 
 export function hasControlChar(value: string) {
