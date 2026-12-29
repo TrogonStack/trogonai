@@ -11,6 +11,7 @@ use super::broker_nats::BrokerNatsError;
 use super::capsule::CapsuleServerError;
 use super::constants::INVALIDATION_STREAM;
 use super::custody_startup::NativeCustodyError;
+use super::session_lease_issuer::NativeSessionLeaseIssuerError;
 use super::{ConfigSetting, InvalidationPublisherError, InvalidationStreamMismatchError, ReleaseServerError};
 
 /// Why the secrets service refused to start, or stopped serving before it was
@@ -61,6 +62,10 @@ pub enum SecretsServiceError {
     Capsule(#[source] CapsuleServerError),
     #[error("the protected custody service could not start or stopped serving")]
     NativeCustody(#[source] NativeCustodyError),
+    #[error("the configured Session lease policy must match the installed issuer")]
+    SessionLeasePolicyMismatch,
+    #[error("the Session lease issuer could not start or stopped serving")]
+    SessionLeaseIssuer(#[source] NativeSessionLeaseIssuerError),
     #[error("the authorization-code exchange could not start or stopped serving")]
     NativeCodeExchange(#[from] NativeCodeExchangeError),
     /// A service that can no longer announce revocations stops releasing

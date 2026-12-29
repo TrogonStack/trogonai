@@ -425,3 +425,33 @@ async fn watch_loss_withdraws_grants_until_fresh_from_watch() {
     shutdown.cancel();
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn backend_loss_fences_existing_leases_and_new_calls() {
+    for close in [false, true] {
+        let tenant = tenant();
+        let scope = scope(&tenant, "session-writer", SessionLeaseOperation::Seal);
+        let (owner, ready) = tokio::sync::watch::channel(());
+        let grants = SessionLeaseGrants::new(tenant, NonZeroUsize::MIN, 1).with_backend(ready);
+        grants.install(scope.clone()).unwrap();
+        let lease = grants.retain(&scope, deadline()).unwrap();
+        lease.require_live().unwrap();
+        if close {
+            drop(owner);
+        } else {
+            owner.send_replace(());
+        }
+        tokio::time::timeout(Duration::from_secs(1), lease.withdrawn())
+            .await
+            .unwrap();
+        assert_eq!(lease.require_live(), Err(SessionLeaseNotGranted::Withdrawn));
+        assert!(matches!(
+            grants.retain(&scope, deadline()),
+            Err(SessionLeaseNotGranted::Withdrawn)
+        ));
+        assert!(matches!(
+            grants.install(scope),
+            Err(SessionLeaseAccessError::BackendWithdrawn)
+        ));
+    }
+}

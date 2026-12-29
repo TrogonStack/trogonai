@@ -18,6 +18,7 @@ use super::broker_config::BrokerConfig;
 use super::constants::{AUDIT_COMPONENT, AUDIT_WRITER_PREFIX, DEFAULT_INVALIDATION_STREAM_REPLICAS};
 use super::nats_section_wire::NatsSectionWire;
 use super::service_config_wire::ServiceConfigWire;
+use super::session_lease_startup::SessionLeaseStartup;
 use super::{AdmissionLimit, ConfigSetting, OpenBaoAddress, ServiceArgs, ServiceConfigError};
 
 /// The configuration the secrets service runs with, after every source is
@@ -55,6 +56,9 @@ pub struct ServiceConfig {
     pub audit: WriterIdentity,
     /// The native Credential Broker, disabled unless explicitly enabled.
     pub broker: BrokerConfig,
+    /// Session sealing-lease issuer grants, disabled unless explicitly enabled
+    /// with a non-empty validated inventory.
+    pub session_lease: SessionLeaseStartup,
 }
 
 impl ServiceConfig {
@@ -81,6 +85,7 @@ impl ServiceConfig {
     ) -> Result<Self, ServiceConfigError> {
         let openbao = wire.openbao;
         let broker = BrokerConfig::from_wire(wire.broker, env)?;
+        let session_lease = SessionLeaseStartup::from_wire(wire.session_lease, env)?;
         let release = wire.release;
         let audit = wire.audit;
 
@@ -160,6 +165,7 @@ impl ServiceConfig {
             invalidation_stream_replicas,
             audit: WriterIdentity::new(writer, component, tenant, project),
             broker,
+            session_lease,
         })
     }
 

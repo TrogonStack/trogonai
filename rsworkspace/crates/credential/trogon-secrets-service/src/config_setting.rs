@@ -42,11 +42,14 @@ pub enum ConfigSetting {
     AuditProject,
     AuditInstance,
     BrokerConnectorAuthoritiesFile,
+    SessionLeaseEnabled,
+    SessionLeaseTenant,
+    SessionLeaseCapacity,
 }
 
 impl ConfigSetting {
     /// Every setting, in the order they are declared.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 38] = [
         Self::NatsUrl,
         Self::NatsCreds,
         Self::NatsNkey,
@@ -82,6 +85,9 @@ impl ConfigSetting {
         Self::AuditProject,
         Self::AuditInstance,
         Self::BrokerConnectorAuthoritiesFile,
+        Self::SessionLeaseEnabled,
+        Self::SessionLeaseTenant,
+        Self::SessionLeaseCapacity,
     ];
 
     /// The key of the setting in the configuration file, when the file may
@@ -106,6 +112,9 @@ impl ConfigSetting {
             Self::BrokerRestoreNatsUrl => "broker.restore_nats_url",
             Self::BrokerRestoreNatsCreds => "broker.restore_nats_creds",
             Self::BrokerConnectorAuthoritiesFile => "broker.connector_authorities_file",
+            Self::SessionLeaseEnabled => "session_lease.enabled",
+            Self::SessionLeaseTenant => "session_lease.tenant",
+            Self::SessionLeaseCapacity => "session_lease.capacity",
             Self::OpenBaoAddress => "openbao.address",
             Self::OpenBaoCa => "openbao.ca",
             Self::OpenBaoMount => "openbao.mount",
@@ -146,6 +155,9 @@ impl ConfigSetting {
             Self::BrokerRestoreNatsUrl => "TROGON_SECRETS_BROKER_RESTORE_NATS_URL",
             Self::BrokerRestoreNatsCreds => "TROGON_SECRETS_BROKER_RESTORE_NATS_CREDS",
             Self::BrokerConnectorAuthoritiesFile => "TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE",
+            Self::SessionLeaseEnabled => "TROGON_SECRETS_SESSION_LEASE_ENABLED",
+            Self::SessionLeaseTenant => "TROGON_SECRETS_SESSION_LEASE_TENANT",
+            Self::SessionLeaseCapacity => "TROGON_SECRETS_SESSION_LEASE_CAPACITY",
             Self::OpenBaoAddress => "OPENBAO_ADDR",
             Self::OpenBaoCa => "OPENBAO_CA",
             Self::OpenBaoTlsDisabled => "OPENBAO_TLS_DISABLED",

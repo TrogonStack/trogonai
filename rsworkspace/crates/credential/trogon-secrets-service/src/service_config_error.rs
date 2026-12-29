@@ -8,6 +8,7 @@ use trogon_nats::constants::TLS_DISABLED_VALUES;
 use trogon_secret_store::{OpenBaoMountError, OpenBaoNameError};
 use trogon_service_config::{NatsArgsError, SecretReferenceError};
 
+use super::session_lease_startup::SessionLeaseStartupError;
 use super::{AdmissionLimitError, ConfigSetting, OpenBaoAddressError, TomlSyntax};
 
 /// Why the service configuration was refused. The service does not start on
@@ -92,4 +93,6 @@ pub enum ServiceConfigError {
     AuditInstance(#[source] AuditNameError),
     #[error("the audit component is not a subject token")]
     AuditComponent(#[source] SubjectTokenViolationError),
+    #[error(transparent)]
+    SessionLease(#[from] SessionLeaseStartupError),
 }

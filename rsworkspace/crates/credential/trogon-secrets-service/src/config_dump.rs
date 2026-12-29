@@ -8,6 +8,7 @@ use trogon_std::env::ReadEnv;
 
 use super::service_config::env_value;
 use super::service_config_wire::ServiceConfigWire;
+use super::session_lease_startup::SessionLeaseStartup;
 use super::{
     ConfigSetting, ResolvedSetting, ServiceArgs, ServiceConfig, ServiceConfigError, SettingSource, SettingValue,
 };
@@ -125,6 +126,15 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, us
         ConfigSetting::BrokerRestoreNatsCreds | ConfigSetting::BrokerConnectorAuthoritiesFile => {
             raw.map_or(SettingValue::Unset, path)
         }
+        ConfigSetting::SessionLeaseEnabled => SettingValue::Shown(config.session_lease.is_enabled().to_string()),
+        ConfigSetting::SessionLeaseTenant => match &config.session_lease {
+            SessionLeaseStartup::Enabled(policy) => SettingValue::Shown(policy.tenant().as_str().to_owned()),
+            SessionLeaseStartup::Disabled => SettingValue::Unset,
+        },
+        ConfigSetting::SessionLeaseCapacity => match &config.session_lease {
+            SessionLeaseStartup::Enabled(policy) => SettingValue::Shown(policy.capacity().get().to_string()),
+            SessionLeaseStartup::Disabled => SettingValue::Unset,
+        },
         // The environment may give a NATS secret inline, the way the NATS
         // tools read it, and such a secret is never shown.
         ConfigSetting::NatsNkey
@@ -185,7 +195,14 @@ fn flag(setting: ConfigSetting, args: &ServiceArgs) -> Option<String> {
 /// is not empty. The file holds no TLS switch.
 fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
     let text = |value: &Option<toml::Value>| value.as_ref().and_then(toml::Value::as_str).map(str::to_owned);
-    let (nats, broker, openbao, release, audit) = (&wire.nats, &wire.broker, &wire.openbao, &wire.release, &wire.audit);
+    let (nats, broker, openbao, release, audit, session_lease) = (
+        &wire.nats,
+        &wire.broker,
+        &wire.openbao,
+        &wire.release,
+        &wire.audit,
+        &wire.session_lease,
+    );
     match setting {
         ConfigSetting::NatsUrl => nats.url.clone(),
         ConfigSetting::NatsCreds => nats.creds.clone(),
@@ -205,6 +222,9 @@ fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
         ConfigSetting::BrokerRestoreNatsUrl => broker.restore_nats_url.clone(),
         ConfigSetting::BrokerRestoreNatsCreds => broker.restore_nats_creds.clone(),
         ConfigSetting::BrokerConnectorAuthoritiesFile => broker.connector_authorities_file.clone(),
+        ConfigSetting::SessionLeaseEnabled => session_lease.enabled.map(|enabled| enabled.to_string()),
+        ConfigSetting::SessionLeaseTenant => session_lease.tenant.clone(),
+        ConfigSetting::SessionLeaseCapacity => session_lease.capacity.map(|capacity| capacity.to_string()),
         ConfigSetting::OpenBaoAddress => openbao.address.clone(),
         ConfigSetting::OpenBaoCa => openbao.ca.clone(),
         ConfigSetting::OpenBaoMount => openbao.mount.clone(),
