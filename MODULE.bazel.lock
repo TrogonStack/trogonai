@@ -1175,7 +1175,7 @@
           "FILE:@@//rsworkspace/crates/platform/trogon-jwks-publisher/Cargo.toml 537a37cc332913f665cad41b963a1162dd71fbef5a75e43c8510fc5c67d31e2d",
           "FILE:@@//rsworkspace/crates/policy/trogon-policy-cel/Cargo.toml b4a3ec18a62f1838338c221ca515acce35334ace959e7a0554793a00ad638ed4",
           "FILE:@@//rsworkspace/crates/policy/trogon-session-policy/Cargo.toml 475d37f899f473ba722f047d264d1b18c7b6619cd6cc474949005b2c8f87fd78",
-          "FILE:@@//rsworkspace/crates/provider/trogon-model-access/Cargo.toml 1e1425ce94f277579a4499338cfc1f10007a411b8a72a9d83b80c1d07cd06b1c",
+          "FILE:@@//rsworkspace/crates/provider/trogon-model-access/Cargo.toml f4c0b4a4e34b1bfba4dca70f4dd177466c2724401f4a24543ec5031a2a1d3b79",
           "FILE:@@//rsworkspace/crates/provider/trogon-provider-gateway/Cargo.toml f203bb7ae45a8674d06a191a9ff8b345a0b7c6e867bb340fd60af6449dc9b2f3",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-aca-worker/Cargo.toml 107542a14c4f1b712ae727064f4a1abcdb5f90309a00c295efd828dcabbf8975",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-credential-client/Cargo.toml eff11b70bde20ea3cacc96da77faca29573d809dfb8f4a9904a2fefe36cf618c",

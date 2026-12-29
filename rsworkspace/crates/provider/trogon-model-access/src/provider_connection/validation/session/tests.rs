@@ -324,6 +324,7 @@ enum Check<'a> {
     AssignedBinding(managed::EndBinding),
     ReadyOwner(managed::ReadyOwner),
     ReadyPair(Option<&'a managed::Broker>),
+    ReadyPairOwnedPeer(&'a managed::Broker),
     TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
@@ -341,14 +342,15 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let row = provider_wire::ProviderWire(endpoint);
     let (model, host) = (row.model(), row.host());
     let server;
-    let (js, custody_client) = if let Check::ReadyPair(Some(broker)) = &check {
-        (
+    let (js, custody_client) = match &check {
+        Check::ReadyPair(Some(broker)) | Check::ReadyPairOwnedPeer(broker) => (
             async_nats::jetstream::new(broker.service().await),
             broker.service().await,
-        )
-    } else {
-        server = JetStreamTestServer::start_with_atomic_batches().await;
-        (server.jetstream().await, server.client().await)
+        ),
+        _ => {
+            server = JetStreamTestServer::start_with_atomic_batches().await;
+            (server.jetstream().await, server.client().await)
+        }
     };
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
     let stream = "MANAGED_SESSION_ROUTE";
@@ -542,6 +544,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     match check {
         Check::ReadyPair(broker) => {
             Box::pin(session.check_ready_pair(&routes, model, route, broker)).await;
+            revoke.await;
+        }
+        Check::ReadyPairOwnedPeer(broker) => {
+            Box::pin(session.check_ready_pair_owned_peer(&routes, model, route, broker)).await;
             revoke.await;
         }
         Check::ReadyOwner(case) => {

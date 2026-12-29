@@ -67,6 +67,8 @@ use super::validation::session::{
     ApprovalLease, ApprovedPrimaryAccess, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRoutes, TurnError,
     TurnHost, TurnRequest,
 };
+#[cfg(any(test, feature = "team-sessions"))]
+pub use super::validation::session::{OwnedPeerLaunch, TeamBindingError};
 
 fn parse(request: &Request) -> Option<TurnRequest<'_>> {
     let id = Uuid::parse_str(&request.turn_id).ok()?;
@@ -376,6 +378,32 @@ where
             .await?
             .run_until(shutdown)
             .await
+    }
+
+    /// Supervise a restricted Peer for this approved Ready Session.
+    /// Construct the future before moving the Session worker into [`Self::run`].
+    /// The future owns its handles so both operations can run concurrently.
+    #[cfg(any(test, feature = "team-sessions"))]
+    pub fn supervise_owned_peer<F, Fut, T>(
+        &self,
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        client: async_nats::Client,
+        worker: F,
+    ) -> impl Future<Output = Result<T, TeamBindingError>> + use<S, A, C, E, L, F, Fut, T>
+    where
+        F: FnOnce(trogon_peer_nats::PeerRpcClient) -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let routes = self.routes.clone();
+        let runtime = self.runtime.clone();
+        let access = self.access.clone();
+        let js = js.clone();
+        async move {
+            routes
+                .supervise_owned_peer_worker(runtime, &access, &js, launch, client, worker)
+                .await
+        }
     }
 
     pub(crate) async fn install(

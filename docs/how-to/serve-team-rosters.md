@@ -259,6 +259,20 @@ worker and waits for cleanup. On normal completion it returns the worker's
 result only after both records have been retired. Handle the outer binding
 error separately from any error returned by the worker.
 
+Enable `team-sessions` in the authenticated Session owner. After
+`SessionStorage::attach`, build `OwnedPeerLaunch` with the verified broker
+account for the tenant, its trusted runtime mapping, the worker's
+`PeerRequesterConfig` and the requested expiry. Keep the logical tenant ID
+separate from its broker account key. The caller and logical tenant must
+match the mapping, and the account must match the approved Ready launch.
+
+Call `SessionWorker::supervise_owned_peer` with the owner's JetStream context
+and a separate restricted worker connection using the worker's reply inbox.
+Construct this future before moving the Session worker into
+`SessionWorker::run`. Drive both futures concurrently and coordinate shutdown.
+The Peer callback receives a `PeerRpcClient` only after admission. Keep
+the owner's storage credentials out of the callback.
+
 Keep the worker's work inside the future. Dropping a detached task handle
 does not stop its task. Reconcile any in-flight external effects before
 retrying. Dropping the supervisor requests cleanup without confirming it.

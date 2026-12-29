@@ -6,17 +6,19 @@ mod peer;
 
 pub(in super::super) use broker::Broker;
 use host::Host;
+use std::future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use async_nats::jetstream::kv;
+use tokio::sync::oneshot;
 use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
 use trogon_session_plan::{AgentRevisionHistoryConfig, ManagedReadyPlanIdentity};
-use trogon_team_nats::{TrustedTeamRoleGrant, TrustedTeamSessionRuntime};
+use trogon_team_nats::{TrustedTeamRoleGrant, TrustedTeamSessionRuntime, VerifiedBrokerAccount};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::peers::v1alpha1::{DetachRequest, EnrollRequest, PrepareBatchRequest};
 
-use super::super::{Check, Endpoint, ResolvedModelRoute, TeamBindingError, run_managed_session};
+use super::super::{Check, Endpoint, OwnedPeerLaunch, ResolvedModelRoute, TeamBindingError, run_managed_session};
 use super::{ManagedSession, Routes, grants, team_membership, team_publication::fixture_runtime};
 
 fn mapping(caller: &str) -> TrustedTeamSessionRuntime {
@@ -174,6 +176,143 @@ async fn ready_pair_delivers_an_operator_released_assignment_over_tls() {
         Check::ReadyPair(Some(&broker)),
     ))
     .await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_supervises_owned_peer_worker_over_tls() {
+    let broker = Broker::start().await;
+    Box::pin(run_managed_session(
+        None,
+        Endpoint::OpenAi,
+        Check::ReadyPairOwnedPeer(&broker),
+    ))
+    .await;
+}
+
+impl ManagedSession {
+    pub(in super::super) async fn check_ready_pair_owned_peer(
+        &self,
+        routes: &Arc<Routes>,
+        model: &str,
+        route: ResolvedModelRoute,
+        broker: &Broker,
+    ) {
+        let js = &self.js;
+        let author = self.verify(routes).await.unwrap();
+        let (mut reviewer, review_routes) = Self::start_named(
+            js,
+            &routes.tenant,
+            &author.identity().project_id().value,
+            route,
+            routes.stores.history.clone(),
+            ("review-session", "review-agent"),
+            None,
+        )
+        .await;
+        let review_routes = Arc::new(review_routes);
+        reviewer.mark_ready(&review_routes).await;
+        let review_ready = reviewer.verify(&review_routes).await.unwrap();
+        for name in ["TEAM_SESSIONS", "TEAM_SESSION_ASSIGNMENTS"] {
+            js.create_key_value(kv::Config {
+                bucket: name.into(),
+                history: 5,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        }
+        let (access, _) = team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
+        let (_lead_grant, lead_policy) = grants::approve(self, routes, model);
+        let (review_grant, review_policy) = grants::approve(&reviewer, &review_routes, model);
+        let lead = routes
+            .own_team_session(
+                self.history.runtime.clone(),
+                &lead_policy,
+                js,
+                mapping("quinn"),
+                u64::MAX,
+            )
+            .await
+            .unwrap();
+        let sender = access.resolve("quinn").await.unwrap();
+        let (enrolled, started) = oneshot::channel();
+        let wrong_account = OwnedPeerLaunch::new(
+            VerifiedBrokerAccount::from_verified("another-account").unwrap(),
+            mapping("remy"),
+            broker.requester("remy"),
+            u64::MAX,
+        )
+        .unwrap();
+        let refused = review_routes
+            .supervise_owned_peer_worker(
+                reviewer.history.runtime.clone(),
+                &review_policy,
+                js,
+                wrong_account,
+                broker.worker_client("remy").await,
+                |_| async { panic!("a different broker must never start the worker") },
+            )
+            .await;
+        assert!(matches!(refused, Err(TeamBindingError::Assignment)));
+        assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+        let launch = OwnedPeerLaunch::new(
+            VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap(),
+            mapping("remy"),
+            broker.requester("remy"),
+            u64::MAX,
+        )
+        .unwrap();
+        let host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+        let worker_client = broker.worker_client("remy").await;
+        let supervised = review_routes.supervise_owned_peer_worker(
+            reviewer.history.runtime.clone(),
+            &review_policy,
+            js,
+            launch,
+            worker_client,
+            |rpc| async move {
+                let (request, prepare) = attach_reviewer(&rpc, "owned-peer").await.unwrap();
+                assert!(enrolled.send((rpc, request, prepare)).is_ok());
+                future::pending::<()>().await;
+            },
+        );
+        let lead_worker = async {
+            tokio::pin!(supervised);
+            let (rpc, request, prepare) = tokio::select! {
+                result = &mut supervised => panic!("worker stopped before enrollment: {result:?}"),
+                result = started => result.unwrap(),
+            };
+            assert_eq!(access.resolve("remy").await.unwrap().native_session_id, "session-remy");
+            assert!(!rpc.prepare_batch(&prepare).await.unwrap().batch.is_set());
+            review_grant.send_replace(false);
+            assert!(matches!(supervised.await, Err(TeamBindingError::Assignment)));
+            assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+            let denied = |error| {
+                matches!(
+                    error,
+                    PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(fault))
+                        if fault.status().code == 7
+                )
+            };
+            assert!(rpc.prepare_batch(&prepare).await.is_err_and(denied));
+            assert!(rpc.enroll(&request).await.is_err_and(denied));
+            let mut allowed = broker.peer("quinn");
+            allowed.arg("enroll");
+            assert!(!peer::invoke(allowed, None).await.unwrap().is_empty());
+            let withdrawn = host.activity().await.unwrap();
+            assert!(withdrawn.entries.is_empty());
+            assert_eq!(withdrawn.agents.len(), 1);
+            assert_eq!(withdrawn.agents[0].agent_id.as_deref(), Some(sender.agent_id.as_str()));
+            host.stop().await.unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(40), lead.supervise(Box::pin(lead_worker)))
+            .await
+            .expect("the worker must stop and release its assignment after approval withdrawal")
+            .unwrap();
+        assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+        assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
+    }
 }
 
 async fn handoff(broker: &Broker, host: &Host, author: &str, reviewer: &str) -> anyhow::Result<()> {

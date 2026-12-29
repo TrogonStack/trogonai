@@ -19,7 +19,7 @@ mod protocol;
 mod team_binding;
 mod turns;
 #[cfg(any(test, feature = "team-sessions"))]
-pub use team_binding::{TeamBinding, TeamBindingError};
+pub use team_binding::{OwnedPeerLaunch, TeamBinding, TeamBindingError};
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use authority::{ApprovalLease, ApprovedLaunch, ApprovedPrimaryAccess};
