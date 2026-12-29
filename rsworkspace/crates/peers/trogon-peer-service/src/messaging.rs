@@ -39,6 +39,7 @@ struct SealedAcceptance {
     recipient: PeerId,
     collaboration: CollaborationRef,
     binding: ContentBinding,
+    retry: Option<(u32, trogon_peer::ContentSemanticFingerprint)>,
     reply: Option<MessageId>,
     private_role: Option<PrivateRoleTarget>,
     deadline_ms: Option<u64>,
@@ -123,8 +124,19 @@ where
             key: &key,
             sender: &sender,
         })?;
-        let binding = self.content.seal(&scope, &text).await?;
-        Self::binding_matches_owner_text(owner, &binding, &text)?;
+        let (binding, retry) = if let Some(accepted) = sender.accepted(&key)
+            && let Some(fingerprint) = self.content.retry_fingerprint(&scope, &text)?
+        {
+            // A fresh command evaluation still checks the live attachment,
+            // destination, reply and role. Only its original receipt can win.
+            let binding = ContentBinding::from_content(accepted.tenant().clone(), accepted.content().clone());
+            let size = u32::try_from(text.as_str().len()).map_err(|_| PeerApplicationError::Input)?;
+            (binding, Some((size, fingerprint)))
+        } else {
+            let binding = self.content.seal(&scope, &text).await?;
+            Self::binding_matches_owner_text(owner, &binding, &text)?;
+            (binding, None)
+        };
         self.accept_sealed_send(
             owner,
             SealedAcceptance {
@@ -134,6 +146,7 @@ where
                 recipient,
                 collaboration,
                 binding,
+                retry,
                 reply,
                 private_role,
                 deadline_ms: None,
@@ -193,6 +206,7 @@ where
                 recipient,
                 collaboration,
                 binding,
+                retry: None,
                 reply: None,
                 private_role: Some(private_role),
                 deadline_ms: Some(deadline_ms),
@@ -319,6 +333,10 @@ where
                     acceptance.reply.clone(),
                     accepted_at,
                 );
+                let command = match &acceptance.retry {
+                    Some((size, fingerprint)) => command.with_retry_fingerprint(*size, fingerprint.clone()),
+                    None => command,
+                };
                 Ok(match acceptance.private_role.clone() {
                     Some(role) => command.with_private_role(role),
                     None => command,

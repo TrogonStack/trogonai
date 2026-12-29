@@ -11,6 +11,17 @@ use std::future::Future;
 /// it must preserve referenced candidates and bindings whose acceptance remains uncertain.
 /// A failed send or append error alone does not establish that a candidate is unreferenced.
 pub trait ContentSeal: Send + Sync {
+    /// For an already accepted key, compute the same tenant-bound fingerprint
+    /// as seal without storing another candidate. Backends without a separate
+    /// fingerprint operation use the ordinary seal path.
+    fn retry_fingerprint(
+        &self,
+        _scope: &PeerAccess,
+        _text: &MessageText,
+    ) -> Result<Option<trogon_peer::ContentSemanticFingerprint>, PeerPortError> {
+        Ok(None)
+    }
+
     fn seal(
         &self,
         scope: &PeerAccess,

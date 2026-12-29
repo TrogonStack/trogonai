@@ -16,6 +16,7 @@ pub struct SendMessage {
     pub(crate) reply_to: Option<MessageId>,
     pub(crate) private_role: Option<PrivateRoleTarget>,
     pub(crate) now: DateTime<Utc>,
+    retry_fingerprint: Option<(u32, ContentSemanticFingerprint)>,
 }
 impl SendMessage {
     pub fn owner(&self) -> &TrustedPeerOwner {
@@ -59,10 +60,16 @@ impl SendMessage {
             reply_to,
             private_role: None,
             now,
+            retry_fingerprint: None,
         }
     }
     pub fn with_private_role(mut self, private_role: PrivateRoleTarget) -> Self {
         self.private_role = Some(private_role);
+        self
+    }
+    /// Compare a resubmission with accepted content. A missing key cannot create a new message.
+    pub fn with_retry_fingerprint(mut self, size: u32, fingerprint: ContentSemanticFingerprint) -> Self {
+        self.retry_fingerprint = Some((size, fingerprint));
         self
     }
 }
@@ -83,6 +90,11 @@ impl Decider for SendMessage {
         }
         if command.private_role.is_some() && command.reply_to.is_some() {
             return Err(MessageError::InvalidTransition);
+        }
+        if let Some((size, fingerprint)) = &command.retry_fingerprint
+            && (*size != command.content.size || fingerprint != &command.content.semantic_fingerprint)
+        {
+            return Err(MessageError::Conflict);
         }
         let mut message = trogonai_proto::peers::v1alpha1::MessageMetadata {
             message_id: Some(command.message_id.as_str().to_owned()),
@@ -108,6 +120,9 @@ impl Decider for SendMessage {
                     Err(MessageError::Conflict)
                 };
             }
+        }
+        if command.retry_fingerprint.is_some() {
+            return Err(MessageError::Conflict);
         }
         if enrollment.collaboration_ref.as_deref() != Some(command.collaboration.as_str()) {
             return Err(MessageError::CollaborationMismatch);

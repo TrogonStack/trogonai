@@ -150,6 +150,22 @@ impl PeerVault {
 struct ExistingValue(Vec<u8>);
 
 impl ContentSeal for PeerVault {
+    fn retry_fingerprint(
+        &self,
+        scope: &PeerAccess,
+        text: &MessageText,
+    ) -> Result<Option<trogon_peer::ContentSemanticFingerprint>, PeerPortError> {
+        self.require_vault_tenant(scope.owner().tenant())?;
+        let fingerprint = self
+            .inner
+            .keys
+            .semantic_fingerprint(self.inner.tenant.as_str(), text.as_str().as_bytes())
+            .map_err(PeerVaultError::into_port)?;
+        trogon_peer::ContentSemanticFingerprint::new(fingerprint.to_vec())
+            .map(Some)
+            .map_err(|_| PeerPortError::Integrity)
+    }
+
     async fn seal(&self, scope: &PeerAccess, text: &MessageText) -> Result<ContentBinding, PeerPortError> {
         self.require_vault_tenant(scope.owner().tenant())?;
         let locator = Uuid::now_v7().to_string();

@@ -1,11 +1,16 @@
 use std::num::NonZeroU32;
 
+use trogon_decider_runtime::CommandError;
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_peer::{BatchId, CallerId, PeerId, SealedContentRef, TenantId, TrustedPeerOwner};
+use trogon_peer::{
+    BatchId, CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, MessageError, NativeSessionId, PeerId,
+    SealedContentRef, TenantId, TrustedPeerOwner,
+};
 use trogon_peer_nats::{PeerVault, PeerVaultError};
 use trogon_peer_service::{
-    ContentBinding, ContentOpen, ContentSeal, MessageText, PeerAccess, PeerOperation, PeerPortError,
-    PreparedPresentation, PresentationInsert, PresentationKey, PresentationOrphan, PresentationRead,
+    ContentBinding, ContentOpen, ContentSeal, ManagedPeerPolicy, MessageText, PeerAccess, PeerApplication,
+    PeerApplicationError, PeerOperation, PeerPortError, PreparedPresentation, PresentationInsert, PresentationKey,
+    PresentationOrphan, PresentationRead, test_support::Fixture,
 };
 use trogonai_proto::peers::v1alpha1 as proto;
 
@@ -38,8 +43,20 @@ fn presentation_record(batch_id: &str, text: &str) -> PreparedPresentation {
 }
 
 async fn open_vault(js: async_nats::jetstream::Context) -> Result<PeerVault, PeerVaultError> {
+    open_tenant_vault(js, TENANT).await
+}
+
+async fn open_tenant_vault(js: async_nats::jetstream::Context, tenant: &str) -> Result<PeerVault, PeerVaultError> {
     let max_bytes = NonZeroU32::new(1_048_576).ok_or(PeerVaultError::Crypto)?;
-    PeerVault::open(js, TENANT, MASTER, max_bytes).await
+    PeerVault::open(js, tenant, MASTER, max_bytes).await
+}
+
+async fn vault_last_sequence(
+    js: &async_nats::jetstream::Context,
+    tenant: &str,
+) -> Result<u64, Box<dyn std::error::Error + Send + Sync>> {
+    let bucket = js.get_key_value(&format!("PEER_VAULT_{tenant}")).await?;
+    Ok(bucket.stream.get_info().await?.state.last_sequence)
 }
 
 #[tokio::test]
@@ -228,5 +245,54 @@ async fn a_bucket_with_an_expiry_cannot_receive_claim_checks() -> TestResult {
         Err(PeerPortError::Integrity)
     ));
     assert!(open_vault(js).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_send_retries_preserve_vault_across_reopen() -> TestResult {
+    let broker = JetStreamTestServer::start().await;
+    let js = broker.jetstream().await;
+    let f = Fixture::new().await?;
+    let tenant = f.alice.tenant().as_str();
+    let alice = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let bob = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let policy = ManagedPeerPolicy::new(
+        EnrollmentIdentity::new(
+            f.alice.clone(),
+            InstallationId::new("install")?,
+            NativeSessionId::new("alice")?,
+        ),
+        CollaborationRef::new("shared")?,
+        vec![alice, bob],
+    )?;
+    let application = |vault| {
+        PeerApplication::new(
+            f.store.clone(),
+            policy.clone(),
+            f.clock.clone(),
+            vault,
+            f.cache.clone(),
+            f.ids.clone(),
+            f.catalog.clone(),
+        )
+    };
+    let app = application(open_tenant_vault(js.clone(), tenant).await?);
+    let request = f.send("retry_key", "original text");
+    let accepted = app.send(&f.alice, request.clone()).await?;
+    drop(app);
+    let after_accept = vault_last_sequence(&js, tenant).await?;
+    assert_eq!(after_accept, 1);
+
+    let reopened = application(open_tenant_vault(js.clone(), tenant).await?);
+    assert_eq!(reopened.send(&f.alice, request).await?, accepted);
+    for text in ["modified text", "short"] {
+        assert!(matches!(
+            reopened.send(&f.alice, f.send("retry_key", text)).await,
+            Err(PeerApplicationError::Message(CommandError::Decide(
+                MessageError::Conflict
+            )))
+        ));
+    }
+    assert_eq!(vault_last_sequence(&js, tenant).await?, after_accept);
     Ok(())
 }

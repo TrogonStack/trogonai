@@ -592,6 +592,24 @@ fn acceptance_rejects_a_leap_clock_before_serializing_message_time() {
     assert_eq!(ordinary.outbox[0].message.accepted_at.nanos, 0);
 }
 
+#[test]
+fn retry_fingerprint_checks_content_and_never_creates_a_fresh_acceptance() {
+    let empty = enrolled("sender", 0);
+    let state = run(empty.clone(), &send(0, 1, 3));
+    let retry = |size, byte| {
+        send(0, 2, 3).with_retry_fingerprint(size, ContentSemanticFingerprint::new(vec![byte; 32]).unwrap())
+    };
+    assert_eq!(
+        error(state.clone(), &retry(3, 1)),
+        MessageError::AlreadyAccepted(Box::new(state.outbox[0].clone()))
+    );
+    assert_eq!(error(state.clone(), &retry(3, 2)), MessageError::Conflict);
+    assert_eq!(error(state.clone(), &retry(4, 1)), MessageError::Conflict);
+    assert_eq!(error(empty, &retry(3, 1)), MessageError::Conflict);
+    let changed_role = retry(3, 1).with_private_role(private_role("reviewer", 2, &["tooling"]));
+    assert_eq!(error(state, &changed_role), MessageError::Conflict);
+}
+
 fn private_role(role: &str, budget: u64, capabilities: &[&str]) -> PrivateRoleTarget {
     PrivateRoleTarget::try_from(proto::PrivateRoleTarget {
         role_id: Some(role.into()),
