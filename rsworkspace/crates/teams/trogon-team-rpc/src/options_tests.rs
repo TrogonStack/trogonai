@@ -78,3 +78,23 @@ fn managed_peers_without_work_omits_agent_configuration() -> Result<(), clap::Er
     assert!(options.agent_configuration_minimum_replicas.is_none());
     Ok(())
 }
+
+#[test]
+fn require_role_policy_is_opt_in_and_requires_managed_work() -> Result<(), clap::Error> {
+    assert!(parse(["--managed-peers", "--require-role-policy"]).is_err());
+    let default = parse(
+        ["--managed-peers"]
+            .into_iter()
+            .chain(artifacts())
+            .chain(["--managed-work"]),
+    )?;
+    assert!(!default.require_role_policy);
+    let enabled = parse(
+        ["--managed-peers"]
+            .into_iter()
+            .chain(artifacts())
+            .chain(["--managed-work", "--require-role-policy"]),
+    )?;
+    assert!(enabled.require_role_policy);
+    Ok(())
+}

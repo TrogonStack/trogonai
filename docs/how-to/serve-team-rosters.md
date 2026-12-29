@@ -881,6 +881,38 @@ delivery. A successful ACP prompt records a turn. Neither completes the
 task. Offering work does not wake a pool or start a turn. Protect any
 external effect with its own idempotency key before retrying a task.
 
+### Require independent approval for role claims
+
+Use `--require-role-policy` when an Agent needs a second approval before
+it can use a role assignment. Without the flag the host checks the
+assignment alone against the existing Work requirements.
+
+1. Open `RolePolicyJetStreamStore` in the tenant account with
+   `RolePolicyStoreConfig::new` and the host's `--max-bytes` value.
+   Allow the host to open the protected `TEAM_ROLE_POLICY_<hex tenant>`
+   stream and `TEAM_ROLE_POLICY_SNAPSHOTS_<hex tenant>` bucket. Keep raw
+   writes away from workers, operators and browsers.
+1. In a trusted service, authenticate the policy issuer and call
+   `RolePolicyApi::publish` for the exact tenant, Project, Team, Agent
+   and Agent revision. Set the allowed roles, capabilities, claim
+   capacity and exclusive deadline in Unix milliseconds.
+1. Authenticate a different operator and call `RolePolicyApi::grant`
+   with the returned policy revision. Use the same identity namespace
+   for both people. The trusted service supplies their identities and
+   the decision time. The grant must fit within the issuer's limits.
+1. Start the Team host with `--managed-peers --managed-work
+   --require-role-policy`. Keep all three flags on replacement hosts.
+   Check that a worker can claim only roles and capabilities present
+   in both grants. For example, an assignment of 5 units and an operator
+   grant of 3 let the worker claim at most 3 units, until the earlier
+   deadline.
+
+Missing, expired or unreadable policy blocks Work for that Agent.
+Inspect the underlying assignment separately with **Inspect grant**.
+Use `RolePolicyApi::get` to read the current policy revision before
+reducing or revoking a delegation. Revoke an expired grant before granting
+again. Revoking the ceiling closes that Agent revision's policy permanently.
+
 ### Claim from an enrolled Agent
 
 Use a dedicated connection and reply inbox as for `team-channel`. Add the
