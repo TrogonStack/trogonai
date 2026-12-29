@@ -568,6 +568,49 @@ fn status_requires_a_request_id() {
 }
 
 #[test]
+fn await_reply_requires_from_reply_to_and_acp_prefix() -> Result<()> {
+    let from = "a".repeat(64);
+    let base = [
+        "team-peer",
+        "--tenant",
+        "tenant",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--installation",
+        "install",
+        "--session",
+        "session",
+        "--collaboration",
+        "collab",
+        "await-reply",
+    ];
+    let parse = |rest: &[&str]| Options::try_parse_from(base.iter().chain(rest));
+    let args = ["--from", &from, "--reply-to", "checkout-1", "--acp-prefix", "checkout"];
+    let parsed = parse(&args)?;
+    assert!(matches!(parsed.operation,
+        Operation::AwaitReply { from: reviewer, reply_to, acp_prefix }
+            if reviewer.as_str() == from && reply_to.as_str() == "checkout-1" && acp_prefix == "checkout"));
+    for start in [0, 2, 4] {
+        let mut incomplete = args.to_vec();
+        incomplete.drain(start..start + 2);
+        assert!(parse(&incomplete).is_err());
+    }
+    for (index, invalid) in [(1, "not-a-peer"), (3, "bad id"), (3, "")] {
+        let mut invalid_args = args;
+        invalid_args[index] = invalid;
+        assert!(parse(&invalid_args).is_err());
+    }
+    for flag in ["--max-turns", "--review-project", "--role", "--budget"] {
+        let mut extra = args.to_vec();
+        extra.extend([flag, "1"]);
+        assert!(parse(&extra).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn review_cycle_requires_disclosure_and_pins_the_terms_in_the_first_request() -> Result<()> {
     let worker = "b".repeat(64);
     let args = [

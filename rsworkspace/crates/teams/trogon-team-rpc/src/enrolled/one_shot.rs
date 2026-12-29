@@ -37,7 +37,7 @@ pub async fn run_enrolled_once(
     enroll_and_run(rpc, &run, async |attachment| {
         let mut invoke = Some(invoke);
         let mut shutdown = Ok(());
-        run_attached_once_confirmed(rpc, &attachment, async |id, text| {
+        let prompt = async |id: &str, text: &str| {
             let (frame, expires) = if let Some(review) = &run.review {
                 match await_review_choice(&review.input, &review.scope, &attachment, id).await? {
                     ReviewDecision::Skipped => return Ok(NO_REVIEW_REPLY.to_owned()),
@@ -73,9 +73,10 @@ pub async fn run_enrolled_once(
             let (answer, stopped) = serve(&run, responder.clone(), agent, work).await?;
             shutdown = stopped;
             Ok(answer)
-        })
-        .await
-        .map_err(|_| TrustedPeerRunError::Run)?;
+        };
+        run_attached_once_confirmed(rpc, &attachment, run.expected_reply.as_ref(), prompt)
+            .await
+            .map_err(|_| TrustedPeerRunError::Run)?;
         shutdown
     })
     .await

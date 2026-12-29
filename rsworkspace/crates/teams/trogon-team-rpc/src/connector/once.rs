@@ -8,6 +8,7 @@ mod tests;
 
 use anyhow::{Result, anyhow, ensure};
 use tokio::time::{MissedTickBehavior, interval, timeout};
+use trogon_peer::{MessageId, PeerId};
 use trogon_peer_nats::{PeerRequestError, PeerRpcClient, PeerRpcClientError};
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1 as peer;
@@ -15,13 +16,81 @@ use trogonai_proto::peers::v1alpha1 as peer;
 use super::{HandoffCapacityError, acknowledge, deliver, heartbeat, prepare, report_presence};
 use crate::constants::{POLL, TURN_TIMEOUT};
 
-/// Prepare exactly one singleton, consume at most one turn (including recovery
-/// of an already-committed reply), acknowledge the original, then wait bounded
-/// for the other side to acknowledge that managed reply. Incoming replies have
-/// no outbound response to wait for. Heartbeat stays busy for the whole run.
+/// Sender pin for one managed reply: the original request, the reviewer who must
+/// send it, and the live attachment that must be the exact recipient.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedReply {
+    pub original: MessageId,
+    pub reviewer: PeerId,
+}
+
+impl ExpectedReply {
+    /// Parse the accepted message ID and the Peer ID selected by the sender.
+    pub fn parse(original: &str, reviewer: &str) -> Result<Self, trogon_peer::PeerValueError> {
+        Ok(Self {
+            original: MessageId::new(original)?,
+            reviewer: PeerId::parse(reviewer)?,
+        })
+    }
+
+    /// Accept only a dedicated, unacknowledged presentation of that reply for
+    /// this attachment. Reject a mismatched or mixed batch before any prompt,
+    /// turn reservation, send, or acknowledgment.
+    fn accept_prepared<'a>(
+        &self,
+        attachment: &peer::AttachmentRef,
+        prepared: &'a peer::PrepareBatchResponse,
+    ) -> Result<(&'a peer::PeerBatch, &'a peer::PreparedMessage)> {
+        let batch = prepared
+            .batch
+            .as_option()
+            .ok_or_else(|| anyhow!("missing peer batch"))?;
+        let [message] = prepared.messages.as_slice() else {
+            anyhow::bail!("expected reply requires a dedicated inbox");
+        };
+        let reply = &message.metadata;
+        let reply_id = reply
+            .message_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| anyhow!("missing reply ID"))?;
+        ensure!(
+            batch.message_ids.as_slice() == [reply_id]
+                && batch.batch_id.as_deref().is_some_and(|id| !id.is_empty())
+                && !batch.acknowledged_at.is_set()
+                && reply.reply_to_message_id.as_deref() == Some(self.original.as_str())
+                && reply.sender_peer_id.as_deref() == Some(self.reviewer.as_str())
+                && reply.recipient_peer_id == attachment.peer_id
+                && attachment.peer_id.as_deref().is_some_and(|id| !id.is_empty()),
+            "reply does not match the expected handoff"
+        );
+        Ok((batch, message))
+    }
+}
+
+/// Wait for a single reply to the sender's original request. A different
+/// sender, request or mixed batch fails before reserving or acknowledging
+/// anything. This consumes one turn and never sends a reply of its own.
+pub async fn run_attached_reply(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    original: MessageId,
+    reviewer: PeerId,
+    prompt: impl AsyncFnMut(&str, &str) -> Result<String>,
+) -> Result<()> {
+    ensure!(
+        attachment.peer_id.as_deref().is_some_and(|id| id != reviewer.as_str()),
+        "invalid reviewer"
+    );
+    let expected = ExpectedReply { original, reviewer };
+    run_attached_once_confirmed(rpc, attachment, Some(&expected), prompt).await
+}
+
+/// Process one dedicated presentation and wait for acknowledgment if it generated a reply.
 pub(crate) async fn run_attached_once_confirmed<F>(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
+    expected: Option<&ExpectedReply>,
     mut prompt: F,
 ) -> Result<()>
 where
@@ -40,8 +109,14 @@ where
             let Some(batch) = prepared.batch.as_option() else {
                 continue;
             };
-            let [message] = prepared.messages.as_slice() else {
-                anyhow::bail!("one-shot review requires a dedicated inbox");
+            let (batch, message) = match expected {
+                Some(pin) => pin.accept_prepared(attachment, &prepared)?,
+                None => {
+                    let [message] = prepared.messages.as_slice() else {
+                        anyhow::bail!("one-shot review requires a dedicated inbox");
+                    };
+                    (batch, message)
+                }
             };
             let request_id = message
                 .metadata

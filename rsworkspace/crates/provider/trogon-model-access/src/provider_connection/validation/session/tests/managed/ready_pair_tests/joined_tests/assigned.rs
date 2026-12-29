@@ -6,7 +6,12 @@ use anyhow::{Result, ensure};
 
 use super::super::{Broker, Host, peer};
 
-pub(super) async fn send_for_review(broker: &Broker, host: &Host, reviewer: &str, task: &str) -> Result<String> {
+pub(super) async fn send_for_review(
+    broker: &Broker,
+    host: &Host,
+    reviewer: &str,
+    task: &str,
+) -> Result<(String, String)> {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let activity = host.activity().await?;
@@ -40,5 +45,65 @@ pub(super) async fn send_for_review(broker: &Broker, host: &Host, reviewer: &str
     send.args(["send", "--to", target, "--request-id", "review-installed"]);
     let id = peer::invoke(send, Some(task)).await?;
     ensure!(!id.is_empty(), "missing assignment");
-    Ok(id)
+    Ok((id, target.to_owned()))
+}
+
+/// A bad correlation must leave the reply available to the correct worker.
+pub(super) async fn receive_reply(
+    broker: &Broker,
+    host: &Host,
+    reviewer: &str,
+    original: &str,
+    expected: String,
+) -> Result<()> {
+    let command = |request: &str, from: &str| {
+        let mut worker = broker.peer("quinn");
+        worker.args([
+            "await-reply",
+            "--acp-prefix",
+            "checkout_lead",
+            "--from",
+            from,
+            "--reply-to",
+            request,
+        ]);
+        worker
+    };
+    let wrong = if original.starts_with('a') { "b" } else { "a" }.repeat(64);
+    ensure!(
+        peer::invoke(command(&wrong, reviewer), None).await.is_err(),
+        "accepted a different request"
+    );
+    let other = if reviewer.starts_with('b') { "c" } else { "b" }.repeat(64);
+    ensure!(
+        peer::invoke(command(original, &other), None).await.is_err(),
+        "accepted a different reviewer"
+    );
+    let page = host.activity().await?;
+    let reply = page
+        .entries
+        .iter()
+        .find(|entry| entry.reply_to.as_deref() == Some(original))
+        .ok_or_else(|| anyhow::anyhow!("missing review reply"))?;
+    ensure!(reply.reserved_turns == Some(0) && reply.status.as_deref() != Some("acknowledged"));
+    let worker = command(original, reviewer);
+    peer::served_turn(
+        broker.agent_client("quinn").await,
+        "checkout_lead",
+        "session-quinn",
+        expected,
+        async {
+            ensure!(peer::invoke(worker, None).await?.is_empty(), "unexpected reply output");
+            Ok(())
+        },
+    )
+    .await?;
+    let page = host.activity().await?;
+    ensure!(page.entries.len() == 2, "reply loop or missing delivery");
+    ensure!(
+        page.entries
+            .iter()
+            .all(|entry| entry.status.as_deref() == Some("acknowledged"))
+    );
+    Ok(())
 }

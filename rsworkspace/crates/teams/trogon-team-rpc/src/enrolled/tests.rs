@@ -3,6 +3,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
+use trogon_peer::{MessageId, PeerId};
 use trogon_team_nats::TrustedTeamSessionRuntime;
 use trogonai_proto::peers::v1alpha1::{AttachmentRef, EnrollRequest, EnrollResponse, PeerAttachment};
 
@@ -479,5 +480,39 @@ fn review_uses_enrolled_team_and_requires_a_valid_project() -> Result<(), Truste
     let scope = run.review_scope(project("shop"))?;
     assert_eq!(scope.team.value.as_deref(), Some("payments"));
     assert_eq!(scope.project.value, "shop");
+    Ok(())
+}
+
+#[test]
+fn expected_reply_is_one_shot_only_and_rejects_self() -> Result<(), TrustedPeerRunError> {
+    let original = MessageId::new("mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm")
+        .map_err(|_| TrustedPeerRunError::Assignment)?;
+    let reviewer = PeerId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        .map_err(|_| TrustedPeerRunError::Assignment)?;
+    let pinned = run().with_expected_reply(original.clone(), reviewer.clone())?;
+    assert!(pinned.expected_reply.is_some());
+    assert!(pinned.review.is_none());
+    assert_eq!(pinned.check_one_shot(), Ok(()));
+
+    assert_eq!(
+        run()
+            .with_expected_reply(original.clone(), run().identity.peer_id().clone())
+            .err(),
+        Some(TrustedPeerRunError::Assignment)
+    );
+
+    let multi = TrustedPeerRun::new(
+        mapping(),
+        "checkout_lead",
+        NonZeroU32::new(2).ok_or(TrustedPeerRunError::Assignment)?,
+    )?;
+    assert!(matches!(
+        multi.with_expected_reply(original.clone(), reviewer.clone()),
+        Err(TrustedPeerRunError::Assignment)
+    ));
+    assert!(matches!(
+        pinned.with_expected_reply(original, reviewer),
+        Err(TrustedPeerRunError::Assignment)
+    ));
     Ok(())
 }

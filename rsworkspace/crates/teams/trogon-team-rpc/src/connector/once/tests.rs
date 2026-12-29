@@ -19,6 +19,89 @@ fn attachment() -> peer::AttachmentRef {
     }
 }
 
+fn sender_attachment() -> peer::AttachmentRef {
+    peer::AttachmentRef {
+        peer_id: Some(LEAD.into()),
+        ..Default::default()
+    }
+}
+
+fn matching_reply(reply_to: Option<&str>, message_id: &str, sender: &str, recipient: &str) -> peer::PreparedMessage {
+    peer::PreparedMessage {
+        metadata: peer::MessageMetadata {
+            message_id: Some(message_id.into()),
+            reply_to_message_id: reply_to.map(str::to_owned),
+            sender_peer_id: Some(sender.into()),
+            recipient_peer_id: Some(recipient.into()),
+            ..Default::default()
+        }
+        .into(),
+        text: Some("review result".into()),
+    }
+}
+
+fn prepared_response(messages: Vec<peer::PreparedMessage>) -> peer::PrepareBatchResponse {
+    let message_ids = messages
+        .iter()
+        .filter_map(|message| message.metadata.message_id.clone())
+        .collect::<Vec<_>>();
+    peer::PrepareBatchResponse {
+        batch: peer::PeerBatch {
+            batch_id: Some("batch_1".into()),
+            message_ids,
+            ..Default::default()
+        }
+        .into(),
+        messages,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn expected_reply_accepts_the_pinned_singleton() -> Result<()> {
+    let prepared = prepared_response(vec![matching_reply(Some(REQUEST), REPLY, REVIEWER, LEAD)]);
+    let (batch, message) = ExpectedReply::parse(REQUEST, REVIEWER)?.accept_prepared(&sender_attachment(), &prepared)?;
+    assert_eq!(batch.message_ids, [REPLY]);
+    assert_eq!(message.metadata.message_id.as_deref(), Some(REPLY));
+    assert_eq!(message.metadata.reply_to_message_id.as_deref(), Some(REQUEST));
+    assert_eq!(message.metadata.sender_peer_id.as_deref(), Some(REVIEWER));
+    assert_eq!(message.metadata.recipient_peer_id.as_deref(), Some(LEAD));
+    Ok(())
+}
+
+#[test]
+fn expected_reply_rejects_mismatched_or_mixed_batches_before_side_effects() -> Result<()> {
+    let pin = ExpectedReply::parse(REQUEST, REVIEWER)?;
+    let attachment = sender_attachment();
+    for messages in [
+        vec![matching_reply(Some(REQUEST), "", REVIEWER, LEAD)],
+        vec![matching_reply(Some(OTHER), REPLY, REVIEWER, LEAD)],
+        vec![matching_reply(None, REPLY, REVIEWER, LEAD)],
+        vec![matching_reply(Some(REQUEST), REPLY, LEAD, LEAD)],
+        vec![matching_reply(Some(REQUEST), REPLY, REVIEWER, REVIEWER)],
+        vec![
+            matching_reply(Some(REQUEST), REPLY, REVIEWER, LEAD),
+            matching_reply(Some(REQUEST), OTHER, REVIEWER, LEAD),
+        ],
+    ] {
+        assert!(pin.accept_prepared(&attachment, &prepared_response(messages)).is_err());
+    }
+
+    let mut acknowledged = prepared_response(vec![matching_reply(Some(REQUEST), REPLY, REVIEWER, LEAD)]);
+    acknowledged
+        .batch
+        .get_or_insert_default()
+        .acknowledged_at
+        .get_or_insert_default();
+    assert!(pin.accept_prepared(&attachment, &acknowledged).is_err());
+
+    let mut empty = prepared_response(vec![matching_reply(Some(REQUEST), REPLY, REVIEWER, LEAD)]);
+    empty.messages.clear();
+    empty.batch.get_or_insert_default().message_ids.clear();
+    assert!(pin.accept_prepared(&attachment, &empty).is_err());
+    Ok(())
+}
+
 fn receipt(
     status: peer::MessageStatus,
     reply_id: &str,

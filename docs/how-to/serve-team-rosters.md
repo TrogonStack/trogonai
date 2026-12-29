@@ -664,8 +664,26 @@ first fresh snapshot. Presence alone never authorizes a send.
 
 1. Refresh activity. Find the reply from Remy with **Reply to** pointing
    to Quinn's message ID. Only the participants receive the private text.
-   Run the worker as Quinn with Quinn's own Session and prefix to consume
-   the reply. The worker does not automatically answer a reply.
+   As Quinn, set `ASSIGNMENT_ID` to the accepted message ID that `send`
+   printed. Keep Quinn's Session and ACP prefix. Wait for the response
+   from the same reviewer.
+
+   ```sh
+   team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+     --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+     --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+     await-reply --acp-prefix "$ACP_PREFIX" --from "$REMY_PEER_ID" \
+       --reply-to "$ASSIGNMENT_ID"
+   ```
+
+   Use a dedicated inbox. If a different message or a mixed batch is
+   pending, the command exits without reserving a turn, prompting or
+   acknowledging the batch. Check the assignment ID and the reviewer's
+   Peer ID before retrying. A matching reply starts one turn and sends
+   no further message. If interrupted, check activity before retrying.
+   A reservation records an attempt. It cannot prove that the Session
+   finished its turn. Replaying an unacknowledged reply can run the turn
+   again and consumes another attempt from the same budget.
 1. Remove Remy through the Team API. Try the send again with a fresh
    request ID. The service must refuse the new assignment.
 

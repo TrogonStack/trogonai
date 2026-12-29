@@ -504,7 +504,7 @@ impl ManagedSession {
                 let review = worker().run_preissued_session_review_once(&owner, js, config("remy"), future::pending());
                 let withdrawn = matches!(case, JoinedRpc::AssignedReviewWithdrawn);
                 let operate = async {
-                    let id = assigned::send_for_review(broker, &team_host, reviewer_id, &task)
+                    let (id, reviewer_peer) = assigned::send_for_review(broker, &team_host, reviewer_id, &task)
                         .await
                         .unwrap();
                     let decline = matches!(case, JoinedRpc::AssignedDecline);
@@ -550,7 +550,7 @@ impl ManagedSession {
                         .await
                         .unwrap()
                         .unwrap();
-                    peer::turn(broker.agent_client("quinn").await, broker.peer("quinn"), "quinn", reply)
+                    assigned::receive_reply(broker, &team_host, &reviewer_peer, &id, reply)
                         .await
                         .unwrap();
                 };

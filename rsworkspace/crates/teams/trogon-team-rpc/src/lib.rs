@@ -27,7 +27,9 @@ pub use channel_client::{
     job_publish_subjects, private_role_publish_subjects, work_publish_subjects,
 };
 pub use connection::{authenticated_client, authenticated_worker};
-pub use connector::{ClaimedAssignment, reserve_managed_turn, run_attached, run_claimed};
+pub use connector::{
+    ClaimedAssignment, ExpectedReply, reserve_managed_turn, run_attached, run_attached_reply, run_claimed,
+};
 pub use constants::{
     TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_PERSON_METHODS,
     TEAM_INPUT_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS,
