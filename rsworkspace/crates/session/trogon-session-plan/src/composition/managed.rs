@@ -1,4 +1,7 @@
-use std::{sync::OnceLock, time::Instant};
+use std::{
+    sync::{Arc, OnceLock},
+    time::Instant,
+};
 
 use trogon_session_store::SessionAdmissionLease;
 
@@ -28,8 +31,20 @@ pub trait ManagedPrimaryModelResolver: Send + Sync {
 /// runtime with a separate revocable model-policy [`SessionAdmissionLease`] and
 /// the independently resolved primary model. Construction refuses candidates and
 /// requires an explicit projection from the authenticated original settings.
-#[derive(Clone)]
 pub struct ManagedVerifiedPlanSourceLease<L, I, P> {
+    // Several leases can coexist in a single nested Session future.
+    inner: Arc<ManagedSource<L, I, P>>,
+}
+
+impl<L, I, P> Clone for ManagedVerifiedPlanSourceLease<L, I, P> {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Arc::clone(&self.inner),
+        }
+    }
+}
+
+struct ManagedSource<L, I, P> {
     leases: CombinedLease<VerifiedPlanSourceLease<L, I>, P>,
     original: agent::AgentConfiguration,
     primary: plan::ResolvedModel,
@@ -67,9 +82,11 @@ where
         let primary = resolver.resolve_primary(&original, source.revision(), source.project_id())?;
         leases.require_live()?;
         Ok(Self {
-            leases,
-            original,
-            primary,
+            inner: Arc::new(ManagedSource {
+                leases,
+                original,
+                primary,
+            }),
         })
     }
 }
@@ -83,15 +100,15 @@ where
     type Error = PlanError;
 
     fn require_live(&self) -> Result<(), Self::Error> {
-        self.leases.require_live()
+        self.inner.leases.require_live()
     }
 
     fn deadline(&self) -> Instant {
-        self.leases.deadline()
+        self.inner.leases.deadline()
     }
 
     async fn withdrawn(&self) {
-        self.leases.withdrawn().await;
+        self.inner.leases.withdrawn().await;
     }
 }
 
@@ -102,12 +119,12 @@ where
     P: SessionAdmissionLease,
 {
     fn revision(&self) -> &agent::AgentRevisionRef {
-        self.leases.first.revision()
+        self.inner.leases.first.revision()
     }
 
     fn original_configuration(&self) -> Result<&[u8], PlanError> {
         self.require_live()?;
-        self.leases.first.original_configuration()
+        self.inner.leases.first.original_configuration()
     }
 
     fn candidate(&self) -> Option<&session::CandidateRef> {
@@ -115,11 +132,11 @@ where
     }
 
     fn project_id(&self) -> &str {
-        self.leases.first.project_id()
+        self.inner.leases.first.project_id()
     }
 
     fn interpreter(&self) -> &dyn RuntimePlanInterpreter {
-        self.leases.first.interpreter()
+        self.inner.leases.first.interpreter()
     }
 }
 
@@ -133,9 +150,9 @@ where
         self.require_live()?;
         // The source verified the digest against the original wire bytes.
         // A valid protobuf may re-encode with a different field order.
-        if original != &self.original {
+        if original != &self.inner.original {
             return Err(PlanError::OriginalSourceMismatch);
         }
-        Ok(self.primary.clone())
+        Ok(self.inner.primary.clone())
     }
 }

@@ -538,3 +538,14 @@ async fn managed_plan_admission_refuses_route_substitution_and_policy_loss() {
         Some(PlanError::AuthorityWithdrawn)
     );
 }
+
+#[test]
+fn managed_lease_keeps_retained_configuration_out_of_nested_session_futures() {
+    let fixture = fixture();
+    let lease = managed_lease(&fixture);
+    assert!(std::mem::size_of_val(&lease) <= std::mem::size_of::<usize>());
+    let other = lease.clone();
+    assert!(std::ptr::eq(lease.interpreter(), other.interpreter()));
+    fixture.policy_live.send_replace(false);
+    assert_eq!(other.require_live(), Err(PlanError::AuthorityWithdrawn));
+}
