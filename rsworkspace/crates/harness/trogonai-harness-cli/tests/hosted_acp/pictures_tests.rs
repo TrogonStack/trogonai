@@ -18,7 +18,7 @@ fn messages_call(listener: &TcpListener, tool: &str) -> Value {
         .iter()
         .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().expect("event")))
         .collect();
-    super::responses::exchange(listener, "messages", "text/event-stream", &answer)
+    super::responses_tests::exchange(listener, "messages", "text/event-stream", &answer)
 }
 
 fn result_message(policy: Option<&str>) -> Value {

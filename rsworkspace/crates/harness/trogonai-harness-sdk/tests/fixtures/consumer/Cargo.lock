@@ -2743,7 +2743,6 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "flate2",
- "rustix",
  "ruzstd",
  "serde",
  "serde_json",

@@ -17,7 +17,14 @@ cd "$root"
 health="${RUNNER_TEMP:?}/bazel-cache-health"
 mkdir -p "$health"
 
+# The terminal fixture launches sandbox-exec itself. Darwin refuses nested sandboxes.
+test_options=()
+if [[ "$(uname -s)" == Darwin ]]; then
+  test_options+=("--strategy=TestRunner=local")
+fi
+
 bazel test \
+  "${test_options[@]}" \
   --config=ci \
   -c opt \
   --keep_going \

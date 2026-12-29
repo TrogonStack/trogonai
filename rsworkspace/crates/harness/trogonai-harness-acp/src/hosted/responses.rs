@@ -3,11 +3,11 @@
 use std::collections::HashSet;
 
 use futures_util::{StreamExt, stream};
-use serde_json::{Value, json};
+use serde::Serialize;
+use serde_json::Value;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport, ResponseCompletion};
 
-// Leave room for event framing inside the Responses reducer's 32 MiB event limit.
-const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+use super::constants::MAX_BODY_BYTES;
 
 pub(super) async fn send<T: HttpTransport>(
     inner: &T,
@@ -107,6 +107,47 @@ fn completed_output(output: &[Value]) -> Option<bool> {
     (answered || refused).then_some(refused)
 }
 
+#[derive(Serialize)]
+struct IncompleteDetails {
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename = "function_call")]
+struct FunctionCallStart<'a> {
+    id: &'a str,
+    call_id: &'a str,
+    name: &'a str,
+    arguments: &'static str,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type")]
+enum ResponseEvent<'a> {
+    #[serde(rename = "response.output_item.added")]
+    Added {
+        output_index: usize,
+        item: FunctionCallStart<'a>,
+    },
+    #[serde(rename = "response.output_item.done")]
+    Done { output_index: usize, item: &'a Value },
+    #[serde(rename = "response.completed")]
+    Completed { response: &'a Value },
+    #[serde(rename = "response.failed")]
+    Failed { response: &'a Value },
+    #[serde(rename = "response.incomplete")]
+    Incomplete { response: &'a Value },
+}
+
+impl ResponseEvent<'_> {
+    fn append(&self, events: &mut String) -> Option<()> {
+        events.push_str("data: ");
+        events.push_str(&serde_json::to_string(self).ok()?);
+        events.push_str("\n\n");
+        Some(())
+    }
+}
+
 fn events(mut response: Value, observe: impl FnOnce(&Value)) -> Option<String> {
     identifier(&response["id"])?;
     let mut events = String::new();
@@ -114,30 +155,47 @@ fn events(mut response: Value, observe: impl FnOnce(&Value)) -> Option<String> {
         "completed" if response["error"].is_null() && response["incomplete_details"].is_null() => {
             let output = response["output"].as_array()?;
             if completed_output(output)? {
-                response["status"] = json!("incomplete");
-                response["incomplete_details"] = json!({"reason":"content_filter"});
-                response["output"] = json!([]);
+                response["status"] = Value::from("incomplete");
+                response["incomplete_details"] = serde_json::to_value(IncompleteDetails {
+                    reason: "content_filter",
+                })
+                .ok()?;
             } else {
                 // The reducer needs a call start before final arguments. Emit messages in
                 // provider order so a lead spoken before a tool still precedes that tool.
                 for (index, item) in output.iter().enumerate() {
                     if item["type"] == "function_call" {
-                        let added = json!({"type":"response.output_item.added","output_index":index,
-                            "item":{"type":"function_call","id":item["id"],"call_id":item["call_id"],"name":item["name"],"arguments":""}});
-                        events.push_str(&format!("data: {added}\n\n"));
+                        ResponseEvent::Added {
+                            output_index: index,
+                            item: FunctionCallStart {
+                                id: item["id"].as_str()?,
+                                call_id: item["call_id"].as_str()?,
+                                name: item["name"].as_str()?,
+                                arguments: "",
+                            },
+                        }
+                        .append(&mut events)?;
                     }
-                    let done = json!({"type":"response.output_item.done","output_index":index,"item":item});
-                    events.push_str(&format!("data: {done}\n\n"));
+                    ResponseEvent::Done {
+                        output_index: index,
+                        item,
+                    }
+                    .append(&mut events)?;
                 }
                 observe(&response);
-                response["output"] = json!([]);
             }
         }
-        "failed" | "incomplete" => response["output"] = json!([]),
+        "failed" | "incomplete" => {}
         _ => return None,
     }
-    let terminal = json!({"type":format!("response.{}",response["status"].as_str()?), "response":response});
-    events.push_str(&format!("data: {terminal}\n\n"));
+    response["output"] = Value::Array(Vec::new());
+    let terminal = match response["status"].as_str()? {
+        "completed" => ResponseEvent::Completed { response: &response },
+        "failed" => ResponseEvent::Failed { response: &response },
+        "incomplete" => ResponseEvent::Incomplete { response: &response },
+        _ => return None,
+    };
+    terminal.append(&mut events)?;
     Some(events)
 }
 

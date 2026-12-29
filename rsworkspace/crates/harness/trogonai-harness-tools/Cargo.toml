@@ -30,7 +30,6 @@ serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
-rustix = { workspace = true }
 trogonai-harness-host-native = { workspace = true }
 
 [dev-dependencies]

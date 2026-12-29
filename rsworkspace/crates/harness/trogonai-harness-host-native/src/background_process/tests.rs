@@ -77,6 +77,21 @@ fn a_running_process_is_named_by_the_token_taken_from_it() {
     assert_eq!(processes.match_token(&mine, &token), TokenMatch::Matched);
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn process_identity_works_without_sbin_on_the_search_path() {
+    let output = Command::new(std::env::current_exe().expect("test executable"))
+        .args([
+            "--exact",
+            "background_process::tests::a_running_process_is_named_by_the_token_taken_from_it",
+        ])
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .expect("run the identity check with a minimal search path");
+    let results = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && results.contains("1 passed"), "{results}");
+}
+
 #[test]
 fn text_that_is_not_a_process_id_is_refused_before_anything_is_asked() {
     let processes = NativeBackgroundProcesses::new(Tracer::disabled());
@@ -365,7 +380,6 @@ fn forced_cleanup_does_not_signal_a_process_whose_identity_changed_after_term() 
     let ready = tree.path("ready");
     std::fs::write(&generation, "1").expect("the starting identity is recorded");
     for (name, script) in [
-        ("sysctl", "#!/bin/sh\nprintf '0123456789abcdef0123456789abcdef\\n'\n"),
         (
             "ps",
             "#!/bin/sh\n[ \"$1\" = '-axo' ] && exit 0\nprintf 'Thu Jan 1 00:00:01 1970\\n'\n",

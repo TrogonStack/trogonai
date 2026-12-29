@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used)]
 
+use serde_json::json;
+
 use super::*;
 
 fn image(data: &str) -> Value {

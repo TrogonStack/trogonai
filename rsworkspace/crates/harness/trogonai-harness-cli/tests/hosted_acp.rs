@@ -6,24 +6,25 @@ use std::process::Command;
 use std::time::Instant;
 
 use serde_json::{Value, json};
+use trogon_std::env::{ReadEnv, SystemEnv};
 
 #[path = "support/acp_client.rs"]
 mod acp_client;
 #[path = "support/terminal_acceptance.rs"]
 mod terminal_acceptance_tests;
 
-#[path = "hosted_acp/checkpoints.rs"]
-mod checkpoints;
-#[path = "hosted_acp/continuation.rs"]
-mod continuation;
-#[path = "hosted_acp/history.rs"]
-mod history;
-#[path = "hosted_acp/pictures.rs"]
-mod pictures;
-#[path = "hosted_acp/responses.rs"]
-mod responses;
-#[path = "hosted_acp/tools.rs"]
-mod tools;
+#[path = "hosted_acp/checkpoints_tests.rs"]
+mod checkpoints_tests;
+#[path = "hosted_acp/continuation_tests.rs"]
+mod continuation_tests;
+#[path = "hosted_acp/history_tests.rs"]
+mod history_tests;
+#[path = "hosted_acp/pictures_tests.rs"]
+mod pictures_tests;
+#[path = "hosted_acp/responses_tests.rs"]
+mod responses_tests;
+#[path = "hosted_acp/tools_tests.rs"]
+mod tools_tests;
 
 use acp_client::{AcpClient, FRAME_WAIT, agent_binary};
 use terminal_acceptance_tests::{Provider, Reply};
@@ -33,7 +34,12 @@ const CORRECTION: &str = "No, send it to Tariq";
 
 fn launch(url: &str, home: &Path) -> Command {
     let mut command = Command::new(agent_binary::path());
-    command.env_clear().arg("hosted-acp").current_dir(home)
+    command.env_clear();
+    // Without its profile path, LLVM writes default.profraw into the otherwise empty test home.
+    if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
+        command.env("LLVM_PROFILE_FILE", profile);
+    }
+    command.arg("hosted-acp").current_dir(home)
         .env("HOME", home)
         .env("HTTP_PROXY", "http://127.0.0.1:1")
         .env("TROGONAI_HOSTED_PROVIDER", json!({"localproxy":{

@@ -14,6 +14,17 @@ use crate::outbound::{OutboundKind, OutboundRequests};
 use crate::prompt_seam::PromptHandles;
 use crate::server::SharedWriter;
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AfterModel<'a> {
+    session_id: &'a str,
+    step: u64,
+    call: u64,
+    received_message_ids: Vec<String>,
+    ended_on_text: bool,
+    tool_call_ids: Vec<&'a str>,
+}
+
 pub(super) enum Checkpoint {
     BeforeModel,
     AfterModel,
@@ -211,15 +222,22 @@ impl ModelCallHook for HostedCall {
             };
             turn.requests.continuation.accepted();
             if turn.record.track {
-                let params = serde_json::json!({
-                    "sessionId": self.session_id.as_str(),
-                    "step": report.call.step.get(),
-                    "call": report.call.call.get(),
-                    "receivedMessageIds": received,
-                    "endedOnText": report.reply.tool_calls.is_empty()
-                        && report.reply.content.as_deref().is_some_and(|text| !text.trim().is_empty()),
-                    "toolCallIds": report.reply.tool_calls.iter().map(|call| call.id.as_str()).collect::<Vec<_>>(),
-                });
+                let Ok(params) = serde_json::to_value(AfterModel {
+                    session_id: self.session_id.as_str(),
+                    step: report.call.step.get(),
+                    call: report.call.call.get(),
+                    received_message_ids: received,
+                    ended_on_text: report.reply.tool_calls.is_empty()
+                        && report
+                            .reply
+                            .content
+                            .as_deref()
+                            .is_some_and(|text| !text.trim().is_empty()),
+                    tool_call_ids: report.reply.tool_calls.iter().map(|call| call.id.as_str()).collect(),
+                }) else {
+                    self.cancelled.store(true, Ordering::SeqCst);
+                    return None;
+                };
                 let result = checkpoint(
                     &self.outbound,
                     &self.writer,
