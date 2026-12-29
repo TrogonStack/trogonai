@@ -554,14 +554,18 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   const inputs = useMemo(() => sessionInputClient(tag), [tag]);
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
-  const activity = error || reviewing || expired ? undefined : query.data;
+  // Keep the reader mounted across refreshes. Hide and disable it until
+  // the host reconfirms access and the handoff is still eligible.
+  const catalog = error || expired ? undefined : query.data;
+  const activity = reviewing ? undefined : catalog;
   // A roster refresh can remove a participant before activity is refreshed.
   const members = useMemo(() => memberIds && new Set(memberIds), [memberIds]);
-  const visibleEntries = useMemo(() => {
-    if (!activity) return [];
-    if (!members) return activity.entries;
-    return activity.entries.filter((item) => members.has(item.senderAgentId) && members.has(item.recipientAgentId));
-  }, [activity, members]);
+  const catalogEntries = useMemo(() => {
+    if (!catalog) return [];
+    if (!members) return catalog.entries;
+    return catalog.entries.filter((item) => members.has(item.senderAgentId) && members.has(item.recipientAgentId));
+  }, [catalog, members]);
+  const visibleEntries = activity ? catalogEntries : [];
   const visibleAgents = useMemo(() => {
     if (!activity) return [];
     return members ? activity.agents.filter((agent) => members.has(agent.agentId)) : activity.agents;
@@ -861,18 +865,20 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
         </div>
         {!loading && error !== Code.PermissionDenied && pagingControls}
       </Card>
-      {activity?.canControl &&
-        activity.sessionInputEnabled &&
-        eligibleSessionInputHandoffs(visibleEntries).length > 0 && (
-          <SessionInputPanel
-            key={JSON.stringify([tag, project, teamId, 'session-input'])}
-            tag={tag}
-            project={project}
-            teamId={teamId}
-            entries={visibleEntries}
-            client={inputs}
-            onUnauthenticated={onUnauthenticated}
-          />
+      {catalog?.canControl &&
+        catalog.sessionInputEnabled &&
+        eligibleSessionInputHandoffs(catalogEntries).length > 0 && (
+          <fieldset hidden={reviewing} disabled={reviewing} className="min-w-0">
+            <SessionInputPanel
+              key={JSON.stringify([tag, project, teamId, 'session-input'])}
+              tag={tag}
+              project={project}
+              teamId={teamId}
+              entries={catalogEntries}
+              client={inputs}
+              onUnauthenticated={onUnauthenticated}
+            />
+          </fieldset>
         )}
       {activity?.canControl && memberIds && (
         <DirectRoutesPanel
