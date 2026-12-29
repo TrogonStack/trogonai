@@ -59,6 +59,7 @@ trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
+trogon-std = { workspace = true, features = ["test-support"] }
 axum-server.workspace = true
 bytes.workspace = true
 rcgen.workspace = true
