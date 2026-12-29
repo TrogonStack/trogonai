@@ -37,6 +37,7 @@ function advertisedTerms(agent: AgentPresence, live: LivePresence): { roleId: st
     live.deliveryCapability !== 'private_role_worker' ||
     live.availability !== 'ready' ||
     live.condition ||
+    agent.historyCapacity === 'exhausted' ||
     agent.privateRoleId === undefined ||
     agent.privateMaxBudget === undefined
   ) {
@@ -199,7 +200,7 @@ export function AgentPresenceList({ agents, grants }: { agents: readonly AgentPr
                 >
                   {capacity === 'low'
                     ? 'Peer history is almost full. Finish pending work and move to a fresh Session.'
-                    : 'Peer history is full. Send new assignments to a fresh Session.'}
+                    : 'Peer history is full. New private assignments need a fresh Session.'}
                 </p>
               ) : null}
               {grants && inspectionOpen && (

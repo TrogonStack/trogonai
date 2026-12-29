@@ -120,8 +120,12 @@ pub(in crate::handoff) async fn list_eligible(
     // Private-bound offers are visible only to the exact Session Peer pin.
     // Filter before pagination so pages never expose another Agent's work.
     let eligibility = context.agent_eligibility().ok_or(Error::Denied)?;
+    // Ordinary offers use only the Work stream. Keep those visible even
+    // when this Session cannot process another private request.
+    let private_capacity = member.can_claim_private_request();
     let mut offers = offers
         .into_iter()
+        .filter(|view| private_capacity || view.snapshot.private_recipient.is_none())
         .filter(|view| super::require_private_access(view.snapshot.private_recipient.as_ref(), eligibility).is_ok())
         .collect::<Vec<_>>();
     // A private worker needs the FIFO head before slicing. Other callers
@@ -268,7 +272,7 @@ impl Host {
 
 fn next_request(member: &Member) -> Option<&trogon_peer::IntakenMessage> {
     let history = &member.history;
-    if history.state().awaiting_human() {
+    if !member.can_claim_private_request() || history.state().awaiting_human() {
         return None;
     }
     let now = chrono::Utc::now();

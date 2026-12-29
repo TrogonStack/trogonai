@@ -2204,9 +2204,12 @@ printf '%s' 'Review the payment retry after a timeout' |
 ```
 
 The host checks the direct route, live role grant, capabilities, available
-capacity and the worker’s advertised budget. It skips busy inboxes and
-assignments still in transit. If no worker qualifies, the default command
-fails before accepting a message.
+capacity and the worker’s advertised budget. It skips busy inboxes,
+assignments still in transit and workers with fewer than six Peer events
+left. An ordinary exchange records intake, a busy heartbeat, preparation,
+a turn reservation, a reply and an acknowledgment. Periodic heartbeats
+and retries use additional events. If no worker qualifies, the default command fails before accepting
+a message.
 
 Add `--wait-for-worker-seconds 30` to the role send if the reviewer may
 come online shortly. Choose 1 to 300 seconds. The sender keeps its lease
