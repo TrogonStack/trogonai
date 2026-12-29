@@ -16,7 +16,7 @@ use trogon_secrets_client::{
 
 use super::{MonitoredSessionWriter, MonitoredSessionWriterError};
 
-mod live_lease;
+mod live_lease_tests;
 
 const WAIT: Duration = Duration::from_secs(15);
 
