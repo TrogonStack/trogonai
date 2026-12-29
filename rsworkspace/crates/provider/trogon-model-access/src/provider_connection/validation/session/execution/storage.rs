@@ -33,6 +33,17 @@ pub struct SupervisedSession<S, O, C> {
     codec: Arc<C>,
 }
 
+impl<S, O, C> Clone for SupervisedSession<S, O, C> {
+    fn clone(&self) -> Self {
+        Self {
+            scope: self.scope.clone(),
+            store: self.store.clone(),
+            owners: self.owners.clone(),
+            codec: self.codec.clone(),
+        }
+    }
+}
+
 impl SupervisedSessionScope {
     /// Attach to pre-provisioned Session storage for this exact scope.
     /// A missing or incompatible stream stops startup.
@@ -72,7 +83,7 @@ where
     O: PlanOwners<PlanLease: ManagedPlanSourceLease>,
     C: SessionFactCodec,
 {
-    pub(in super::super) fn turn_reader(
+    pub(in crate::provider_connection) fn turn_reader(
         &self,
         tenant: &TenantAccount,
         key: &SessionKey,

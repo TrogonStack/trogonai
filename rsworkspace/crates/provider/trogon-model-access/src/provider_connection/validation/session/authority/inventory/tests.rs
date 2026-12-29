@@ -925,3 +925,121 @@ async fn exact_retry_recovers_revision_but_replayed_bytes_cannot_undo_revocation
     let reopened = AttemptApprovals::open(&js, account).await.unwrap();
     assert!(matches!(reopened.watch_launch(launch).await, Err(GrantError::Revoked)));
 }
+
+#[tokio::test]
+async fn wait_for_turn_resolves_a_live_grant_without_waiting() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let turn = turn_for(&account, &launch_for(&account));
+    approvals.approve_turn(&turn, FAR_FUTURE_MS).await.unwrap();
+
+    let started = Instant::now();
+    let watched = approvals.wait_for_turn(turn.clone()).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(4));
+    let lease = watched.into_authorized(&account, &turn.pins).unwrap();
+    lease.require_live().unwrap();
+}
+
+#[tokio::test]
+async fn wait_for_turn_accepts_a_just_in_time_exact_grant() {
+    let account = tenant();
+    let (server, reader) = open_approvals(&account).await;
+    let issuer = AttemptApprovals::open(&server.jetstream().await, account.clone())
+        .await
+        .unwrap();
+    let turn = turn_for(&account, &launch_for(&account));
+
+    assert!(matches!(reader.watch_turn(turn.clone()).await, Err(GrantError::Denied)));
+
+    let pending = turn.clone();
+    let wait = tokio::spawn(async move { reader.wait_for_turn(pending).await });
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    issuer.approve_turn(&turn, FAR_FUTURE_MS).await.unwrap();
+    let watched = wait.await.unwrap().unwrap();
+    let lease = watched.into_authorized(&account, &turn.pins).unwrap();
+    lease.require_live().unwrap();
+}
+
+#[tokio::test]
+async fn wait_for_turn_times_out_only_while_the_exact_key_stays_absent() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let turn = turn_for(&account, &launch_for(&account));
+
+    let started = Instant::now();
+    assert!(matches!(
+        approvals.wait_for_turn(turn.clone()).await,
+        Err(GrantError::Denied)
+    ));
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_secs(5));
+    assert!(elapsed < Duration::from_secs(7));
+    assert!(matches!(approvals.watch_turn(turn).await, Err(GrantError::Denied)));
+}
+
+#[tokio::test]
+async fn wait_for_turn_rejects_tombstones_mismatches_expiry_and_stream_loss_without_waiting() {
+    let account = tenant();
+    let (server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+    let turn = turn_for(&account, &launch);
+
+    let revision = approvals.approve_turn(&turn, FAR_FUTURE_MS).await.unwrap();
+    approvals.revoke_turn(&turn, revision).await.unwrap();
+    let started = Instant::now();
+    assert!(matches!(
+        approvals.wait_for_turn(turn.clone()).await,
+        Err(GrantError::Revoked)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    let mut parts = turn_parts(&turn.pins);
+    parts.turn_id = "turn-mismatch".into();
+    let other = TurnAccessPins {
+        tenant: account.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    };
+    approvals.approve_turn(&other, FAR_FUTURE_MS).await.unwrap();
+    let mut wrong = turn_parts(&other.pins);
+    wrong.prompt_text_digest[0] ^= 1;
+    let mismatched = TurnAccessPins {
+        tenant: account.clone(),
+        pins: ManagedTurnPins::new(wrong).unwrap(),
+    };
+    let started = Instant::now();
+    assert!(matches!(
+        approvals.wait_for_turn(mismatched).await,
+        Err(GrantError::Denied)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    let mut parts = turn_parts(&turn.pins);
+    parts.turn_id = "turn-expired-wait".into();
+    let short_lived = TurnAccessPins {
+        tenant: account.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    };
+    approvals.approve_turn(&short_lived, now_ms() + 200).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let started = Instant::now();
+    assert!(matches!(
+        approvals.wait_for_turn(short_lived).await,
+        Err(GrantError::Expired)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(4));
+
+    let mut parts = turn_parts(&turn.pins);
+    parts.turn_id = "turn-stream-loss".into();
+    let lost = TurnAccessPins {
+        tenant: account.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    };
+    let js = server.jetstream().await;
+    js.delete_stream(APPROVAL_STREAM).await.unwrap();
+    let started = Instant::now();
+    assert!(matches!(
+        approvals.wait_for_turn(lost).await,
+        Err(GrantError::Unavailable)
+    ));
+    assert!(started.elapsed() < Duration::from_secs(4));
+}

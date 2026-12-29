@@ -84,6 +84,7 @@ async fn rpc_turn(
         .await
         .unwrap();
     let message = timeout(Duration::from_secs(30), replies.next()).await.unwrap().unwrap();
+    assert_eq!(message.status, None, "expected a response from the installed Session");
     let reply: RunSessionTurnResponse =
         decode_reply(message.headers.as_ref(), &message.payload, ContentType::Protobuf)?;
     assert!(crate::provider_connection::session_rpc::matches(&query, &reply));
@@ -236,6 +237,16 @@ pub(super) async fn check(
             let _ = shutdown.await;
         })));
         let denied = |result| matches!(result,Err(ReplyError::Service(fault)) if fault.status().code==7);
+        // Direct RPCs must not wait for a future Team approval, even when
+        // a different turn has a grant for exactly the same prompt.
+        let missing = TurnRequest {
+            id: Uuid::new_v4(),
+            ..request
+        };
+        let unapproved = timeout(Duration::from_secs(4), rpc_turn(&relay, &actor, missing, request.text))
+            .await
+            .expect("direct RPC waited for enrollment");
+        assert!(denied(unapproved));
         assert!(denied(rpc_turn(&relay, &actor, request, "changed").await));
         assert_eq!(count().await, before);
         assert_eq!(custody.audit.releases().len(), releases);

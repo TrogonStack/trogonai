@@ -31,6 +31,7 @@ pub use authority::{
     approval_stream_config, approval_subjects,
 };
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
+pub(in crate::provider_connection) use execute::TurnInventory;
 pub use execute::{ManagedTurnCall, TurnError, TurnHost, TurnReply, TurnRequest};
 pub use execution::{
     IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisedSession, SupervisedSessionScope,
