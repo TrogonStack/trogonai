@@ -178,9 +178,9 @@ fn generation_does_not_reuse_numbers_or_accept_a_backwards_clock() {
 #[tokio::test]
 async fn retries_only_explicit_conflicts_with_a_fixed_budget() {
     let mut calls = 0;
-    let conflict = retry_on_conflict(async || {
+    let conflict = retry_on_conflict(|| {
         calls += 1;
-        Err::<(), _>(StoreError::Write(NativeKvCasError::Conflict))
+        std::future::ready(Err::<(), _>(StoreError::Write(NativeKvCasError::Conflict)))
     })
     .await;
     assert!(matches!(
@@ -190,9 +190,11 @@ async fn retries_only_explicit_conflicts_with_a_fixed_budget() {
     assert_eq!(calls, MAX_CAS_ATTEMPTS);
 
     calls = 0;
-    let uncertain = retry_on_conflict(async || {
+    let uncertain = retry_on_conflict(|| {
         calls += 1;
-        Err::<(), _>(StoreError::Write(NativeKvCasError::InvalidAcknowledgement))
+        std::future::ready(Err::<(), _>(StoreError::Write(
+            NativeKvCasError::InvalidAcknowledgement,
+        )))
     })
     .await;
     assert!(matches!(

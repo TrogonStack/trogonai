@@ -15867,6 +15867,8 @@ dependencies = [
  "trogon-credential-domain",
  "trogon-identity-types",
  "trogon-nats",
+ "trogon-proto-preflight",
+ "trogon-sealing",
  "trogon-secret-store",
  "trogon-secrets-service",
  "trogon-semconv",

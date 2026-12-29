@@ -1,3 +1,6 @@
+#[cfg(feature = "connector-authority")]
+mod transport;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 use std::num::NonZeroU32;

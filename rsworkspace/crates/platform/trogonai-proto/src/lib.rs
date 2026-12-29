@@ -125,6 +125,10 @@ pub use crate::r#gen::trogonai::platform;
 #[cfg(feature = "sealing")]
 pub use crate::r#gen::trogonai::platform::sealing;
 
+/// Descriptor set shared by Session lease issuers and holders for wire preflight.
+#[cfg(feature = "sealing")]
+pub const SESSION_LEASE_DESCRIPTOR: &[u8] = include_bytes!("session-lease-descriptor.json");
+
 #[cfg(feature = "key-custody")]
 pub use crate::r#gen::trogonai::platform::key_custody;
 
