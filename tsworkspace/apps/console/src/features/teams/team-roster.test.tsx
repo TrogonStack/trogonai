@@ -607,3 +607,143 @@ it('closes a removal review after a rejoin even when the member list is identica
   expect(screen.getByText(/previous draft was discarded/)).toBeVisible();
   expect(upstream.mock.calls.every(([url]) => url === route)).toBe(true);
 });
+
+it('keeps the member graph within the signed activity, saved routes and joined channel page', async () => {
+  const read = channelRoute.replace('ListChannels', 'ReadChannel');
+  let denyChannel = false;
+  let denyRoutes = false;
+  let removed = false;
+  const proto = (body: Uint8Array) =>
+    new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+  const denied = () => Response.json({ code: 'permission_denied' }, { status: 403 });
+  const request = vi.fn<typeof fetch>(async (path) => {
+    if (path === route)
+      return reply({ members: removed ? ['lead'] : ['lead', 'reviewer'], revision: removed ? 4n : 3n });
+    if (path === activityRoute) {
+      const schema = teamCollaboration.GetActivityResponseSchema;
+      const entry = {
+        senderAgentId: 'lead',
+        recipientAgentId: 'reviewer',
+        status: 'accepted',
+        revision: 1n,
+        timestampMs: 100n,
+      };
+      return proto(
+        toBinary(
+          schema,
+          create(schema, {
+            canControl: true,
+            agents: [
+              {
+                agentId: 'reviewer',
+                agentRevision: 1n,
+                availability: 'ready',
+                expiresAtMs: BigInt(Date.now() + 60000),
+                deliveryCapability: 'on_user_prompt',
+              },
+            ],
+            entries: [
+              { ...entry, handoffId: 'sent' },
+              { ...entry, handoffId: 'answer', senderAgentId: 'reviewer', recipientAgentId: 'lead', replyTo: 'sent' },
+              { ...entry, handoffId: 'old', recipientAgentId: 'former' },
+            ],
+          }),
+        ),
+      );
+    }
+    if (path === directRoutesRoute) {
+      if (denyRoutes) return denied();
+      const schema = teamCollaboration.GetDirectRoutesResponseSchema;
+      return proto(
+        toBinary(schema, create(schema, { revision: 1n, mode: 'supervisor', supervisorAgentId: { value: 'lead' } })),
+      );
+    }
+    if (path === channelRoute) return proto(new Uint8Array());
+    if (path === read) {
+      if (denyChannel) return denied();
+      const schema = teamChannel.ReadChannelResponseSchema;
+      return proto(
+        toBinary(
+          schema,
+          create(schema, {
+            revision: 2n,
+            joined: true,
+            cursor: 1n,
+            posts: [
+              {
+                revision: 2n,
+                messageId: 'm1',
+                sender: 'person:pat',
+                text: 'Channel body',
+                mentions: ['agent:reviewer'],
+              },
+            ],
+          }),
+        ),
+      );
+    }
+    if (path === historyRoute) {
+      const schema = teamCollaboration.GetHandoffHistoryResponseSchema;
+      return proto(toBinary(schema, create(schema, { decisions: [] })));
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', request);
+  const view = render(page('signed'));
+  submit();
+  fireEvent.click(await screen.findByText('Member graph'));
+  const graph = () => within(screen.getByRole('region', { name: 'Member flow' }));
+  const focus = (value: string) => fireEvent.change(graph().getByLabelText('Focus member'), { target: { value } });
+  focus('reviewer');
+  expect(await graph().findByText('Ready')).toBeVisible();
+  expect(graph().queryByText('former')).toBeNull();
+  expect(await graph().findByText(/Via/)).toHaveTextContent('Via lead only');
+  fireEvent.click(screen.getByRole('radio', { name: /Mesh/ }));
+  expect(graph().getByText(/Via/)).toHaveTextContent('Via lead only');
+  expect(request.mock.calls.some(([path]) => path === read)).toBe(false);
+  change('Channel ID', 'design');
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  const channel = await graph().findByRole('button', { name: /Open channel design, 0 posts, 1 mention/ });
+  expect(graph().queryByText(/Channel body|person:pat/)).toBeNull();
+  fireEvent.click(channel);
+  expect(screen.getByRole('list', { name: 'Channel posts' })).toHaveFocus();
+  focus('lead');
+  expect(graph().queryByRole('button', { name: /Open channel/ })).toBeNull();
+  focus('reviewer');
+  expect(graph().getByRole('button', { name: /Open channel/ })).toBeVisible();
+  for (const direction of ['incoming', 'outgoing']) {
+    fireEvent.click(graph().getByRole('button', { name: new RegExp('Inspect latest ' + direction) }));
+    await waitFor(() =>
+      expect(request.mock.calls.filter(([path]) => path === historyRoute)).toHaveLength(
+        direction === 'incoming' ? 1 : 2,
+      ),
+    );
+  }
+  expect(
+    request.mock.calls
+      .filter(([path]) => path === historyRoute)
+      .map(
+        ([, init]) => fromBinary(teamCollaboration.GetHandoffHistoryRequestSchema, init?.body as Uint8Array).handoffId,
+      ),
+  ).toEqual(['sent', 'answer']);
+  denyRoutes = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh routes' }));
+  await screen.findByText(/do not have access to direct message routing/);
+  expect(graph().queryByText(/Saved routes ·/)).toBeNull();
+  expect(graph().getByRole('button', { name: /Open channel/ })).toBeVisible();
+  denyChannel = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  await waitFor(() => expect(graph().queryByRole('button', { name: /Open channel/ })).toBeNull());
+  removed = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+  await screen.findByText('Revision 4');
+  expect(screen.queryByRole('region', { name: 'Member flow' })).toBeNull();
+  fireEvent.click(await screen.findByText('Member graph'));
+  expect(graph().queryByText('reviewer')).toBeNull();
+  expect(graph().queryByRole('button', { name: /Inspect latest/ })).toBeNull();
+  view.rerender(page('other'));
+  expect(screen.queryByRole('region', { name: 'Member flow' })).toBeNull();
+  expect(request.mock.calls.every(([, init]) => new Headers(init?.headers).get('trogonai-session') === 'signed')).toBe(
+    true,
+  );
+});

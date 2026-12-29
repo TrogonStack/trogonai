@@ -1,5 +1,6 @@
 import type { HandoffEntry } from './activity-client';
 import type { DirectRoutes } from './direct-routes-client';
+import { observedPaths, type Observed } from './member-flow';
 
 export type MemberRoute = {
   agentId: string;
@@ -8,32 +9,11 @@ export type MemberRoute = {
   outgoing?: Observed;
 };
 
-type Observed = { count: number; latest: HandoffEntry };
-
-function uniqueMembers(memberIds: readonly string[]): Set<string> {
-  const members = new Set<string>();
-  for (const id of memberIds) {
-    if (id.trim().length > 0) members.add(id);
-  }
-  return members;
-}
-
 function pairPermitted(routes: DirectRoutes, members: ReadonlySet<string>, focus: string, other: string): boolean {
   if (routes.mode === 'mesh') return true;
   const supervisor = routes.supervisorAgentId;
   if (!supervisor || !members.has(supervisor)) return false;
   return focus === supervisor || other === supervisor;
-}
-
-function record(map: Map<string, Observed>, agentId: string, entry: HandoffEntry) {
-  const current = map.get(agentId);
-  if (!current) {
-    map.set(agentId, { count: 1, latest: entry });
-    return;
-  }
-  current.count += 1;
-  // Keep the earlier page order when timestamps match.
-  if (entry.timestampMs > current.latest.timestampMs) current.latest = entry;
 }
 
 function interactionMs(route: MemberRoute): bigint | undefined {
@@ -55,22 +35,8 @@ export function memberRoutes(
   entries: readonly HandoffEntry[],
   focus: string,
 ): MemberRoute[] {
-  if (!focus.trim()) return [];
-  const members = uniqueMembers(memberIds);
+  const { members, incoming, outgoing } = observedPaths(entries, memberIds, focus);
   if (!members.has(focus)) return [];
-
-  const incoming = new Map<string, Observed>();
-  const outgoing = new Map<string, Observed>();
-  for (const entry of entries) {
-    if (entry.senderAgentId === focus) {
-      const other = entry.recipientAgentId;
-      if (other !== focus && members.has(other)) record(outgoing, other, entry);
-    } else if (entry.recipientAgentId === focus) {
-      const other = entry.senderAgentId;
-      if (other !== focus && members.has(other)) record(incoming, other, entry);
-    }
-  }
-
   const result: MemberRoute[] = [];
   for (const agentId of members) {
     if (agentId === focus) continue;

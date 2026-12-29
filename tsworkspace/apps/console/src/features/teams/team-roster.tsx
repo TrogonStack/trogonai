@@ -14,6 +14,7 @@ import { useExternalSession, usePublicAuthConfig } from '@/lib/auth-config';
 
 import { TeamChannelPanel } from './channel-panel';
 import { HandoffActivityPanel } from './handoff-activity';
+import { MemberFlowProvider } from './member-flow-detail';
 import { Members } from './members';
 import { MembershipPanel } from './membership-panel';
 import { rosterClient } from './roster-client';
@@ -156,7 +157,7 @@ function Lookup({ tag }: { tag: string }) {
                 </p>
               )}
               {query.data && (
-                <>
+                <MemberFlowProvider>
                   <HandoffActivityPanel
                     key={query.data.revision.toString()}
                     memberIds={query.data.members}
@@ -171,7 +172,7 @@ function Lookup({ tag }: { tag: string }) {
                     tag={tag}
                     onUnauthenticated={() => setSignedOut(true)}
                   />
-                </>
+                </MemberFlowProvider>
               )}
             </>
           ))}

@@ -26,6 +26,7 @@ import {
   type DirectRoutesClient,
   type DirectRoutesMode,
 } from './direct-routes-client';
+import { MemberFlowDetail } from './member-flow-detail';
 import { MemberRouteInspector } from './member-route-inspector';
 
 function routesKey(tag: string, project: string, teamId: string) {
@@ -284,6 +285,26 @@ function DirectRoutesView({
               )}
               {!query.isFetching && !save.isPending && (
                 <>
+                  <MemberFlowDetail>
+                    {(focus) =>
+                      members.includes(focus) && (
+                        <p className="text-xs wrap-anywhere">
+                          Saved routes ·{' '}
+                          {current.mode === 'mesh' ? (
+                            'Mesh'
+                          ) : !members.includes(current.supervisorAgentId) ? (
+                            'Supervisor unavailable'
+                          ) : current.supervisorAgentId === focus ? (
+                            'Supervisor for this team'
+                          ) : (
+                            <>
+                              Via <bdi className="font-mono">{current.supervisorAgentId}</bdi> only
+                            </>
+                          )}
+                        </p>
+                      )
+                    }
+                  </MemberFlowDetail>
                   <DirectRouteTopology
                     mode={current.mode}
                     supervisorAgentId={current.supervisorAgentId}
