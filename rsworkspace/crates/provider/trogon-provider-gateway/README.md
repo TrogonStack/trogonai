@@ -2371,6 +2371,17 @@ outstanding leases even if the owner immediately restores access. Dropping
 a sender denies new grants and terminates existing ones. These adapters
 require a host that authenticates those records and publishes changes.
 
+For JetStream-backed approvals, use the
+[independent Session approval procedure](../../../../docs/how-to/serve-team-rosters.md#publish-independent-session-approvals).
+`AttemptApprovals` stores one digest and absolute expiry for each owner
+and attempt. The launch digest covers the execution subject, original start
+digest, artifact measurements and both public keys. The primary digest covers
+the reader, audience, plan, model and encoded driver reference. Both include
+the tenant, Session key and attempt. A new reader needs the original trusted
+inventory. The records cannot reconstruct it. The broker authenticates the
+issuer through separate subject grants. A principal that can write either
+subject is trusted to issue that kind of approval.
+
 Configure `SessionRoutes` with a trusted `ReadyEvidenceReader` and a separate
 `ReadyLaunchAuthority`. The launch authority must authenticate the execution
 subject, pin the supervisor public key and expected host, supervisor, native

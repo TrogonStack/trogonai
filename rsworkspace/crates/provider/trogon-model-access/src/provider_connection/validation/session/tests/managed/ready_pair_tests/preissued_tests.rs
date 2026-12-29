@@ -17,26 +17,46 @@ use super::super::{
     team_membership,
     team_publication::binding_key,
 };
-use super::{Broker, Host, attach_reviewer, mapping};
+use super::{Broker, Host, approvals, attach_reviewer, mapping};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in super::super::super) enum Stop {
+    Normal,
+    Inventory,
+    Launch,
+    Primary,
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_preissued_launch_withdrawal_over_tls() {
+    check(Stop::Launch).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_preissued_primary_withdrawal_over_tls() {
+    check(Stop::Primary).await;
+}
 
 #[tokio::test]
 #[ignore = "Bazel supplies the packaged Team host and Peer executables"]
 async fn ready_pair_claims_preissued_inventory_over_tls() {
-    check(false).await;
+    check(Stop::Normal).await;
 }
 
 #[tokio::test]
 #[ignore = "Bazel supplies the packaged Team host and Peer executables"]
 async fn ready_pair_preissued_inventory_revocation_stops_live_worker_over_tls() {
-    check(true).await;
+    check(Stop::Inventory).await;
 }
 
-async fn check(revoke_inventory: bool) {
+async fn check(stop: Stop) {
     let broker = Broker::start().await;
     Box::pin(run_managed_session(
         None,
         Endpoint::OpenAi,
-        Check::ReadyPairPreissued(&broker, revoke_inventory),
+        Check::ReadyPairPreissued(&broker, stop),
     ))
     .await;
 }
@@ -48,11 +68,11 @@ impl ManagedSession {
         model: &str,
         route: ResolvedModelRoute,
         broker: &Broker,
-        revoke_inventory: bool,
+        stop: Stop,
     ) {
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
-        let (mut reviewer, review_routes) = Self::start_named(
+        let (mut reviewer, mut review_routes) = Self::start_named(
             js,
             &routes.tenant,
             &author.identity().project_id().value,
@@ -62,6 +82,10 @@ impl ManagedSession {
             None,
         )
         .await;
+        approvals::provision(js, &routes.tenant).await;
+        let issued = approvals::Issued::new(broker, &reviewer, &review_routes, model).await;
+        let (launch, review_policy) = issued.read(broker).await;
+        review_routes.launches = launch;
         let review_routes = Arc::new(review_routes);
         reviewer.mark_ready(&review_routes).await;
         let review_ready = reviewer.verify(&review_routes).await.unwrap();
@@ -69,7 +93,7 @@ impl ManagedSession {
         let assignments = js.create_key_value(bucket("TEAM_SESSION_ASSIGNMENTS")).await.unwrap();
         let (access, _) = team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
         let (_lead_grant, lead_policy) = grants::approve(self, routes, model);
-        let (review_grant, review_policy) = grants::approve(&reviewer, &review_routes, model);
+
         let remy = mapping("remy");
         let session_key = binding_key(&remy);
         let inventory_key = assignment_key(
@@ -185,24 +209,31 @@ impl ManagedSession {
                     .is_some_and(|row| row.operation == async_nats::jetstream::kv::Operation::Put)
             );
             assert!(!tombstoned(assignments.entry(&inventory_key).await.unwrap()));
-            if revoke_inventory {
-                assert!(*review_grant.borrow());
+            if stop != Stop::Normal {
+                assert!(*review_policy.live.borrow());
                 assert!(!release.is_closed());
-                inventory
-                    .revoke(review_ready.identity(), &account, &pin, &remy, revision)
-                    .await
-                    .unwrap();
+                match stop {
+                    Stop::Launch => issued.revoke_launch(broker).await,
+                    Stop::Primary => issued.revoke_primary(broker).await,
+                    Stop::Inventory => inventory
+                        .revoke(review_ready.identity(), &account, &pin, &remy, revision)
+                        .await
+                        .unwrap(),
+                    Stop::Normal => unreachable!(),
+                }
                 assert!(matches!(
                     tokio::time::timeout(Duration::from_secs(20), &mut supervised)
                         .await
-                        .expect("inventory revocation must stop the claimed worker"),
+                        .expect("authority revocation must stop the claimed worker"),
                     Err(TeamBindingError::Assignment)
                 ));
-                // Only the supervised worker owns the receiver. The model
-                // approval stays live throughout the issuer's withdrawal.
                 assert!(release.is_closed());
-                assert!(*review_grant.borrow());
-                assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
+                assert_eq!(*review_policy.live.borrow(), stop != Stop::Primary);
+                assert_eq!(*review_routes.launches.live.borrow(), stop != Stop::Launch);
+                assert_eq!(
+                    tombstoned(assignments.entry(&inventory_key).await.unwrap()),
+                    stop == Stop::Inventory
+                );
             } else {
                 release.send(()).unwrap();
                 supervised.await.unwrap();

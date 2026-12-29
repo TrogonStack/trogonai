@@ -5,6 +5,7 @@ use trogon_sealing::{
 };
 use trogon_team_rpc::{DirectAssignment, DirectRecovery};
 
+use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
     session_rpc::{PreissuedSenderRecovery, SenderReconnect},
@@ -165,6 +166,7 @@ impl ManagedSession {
         let journal = SenderRecoveryJournal::open(js, routes.tenant.clone(), recovery_keys.clone())
             .await
             .unwrap();
+        approvals::provision(js, &routes.tenant).await;
         let lead_sealing = turn::completions_authority(&routes.tenant);
         let prepare = async |session: &ManagedSession,
                              routes: &Arc<Routes>,
@@ -172,13 +174,14 @@ impl ManagedSession {
                              prefix: &str,
                              authority: turn::CompletionsAuthority| {
             let ready = session.verify(routes).await.unwrap();
-            let (grant, policy) = grants::approve(session, routes, model);
+            let issued = approvals::Issued::new(broker, session, routes, model).await;
+            let (launch, policy) = issued.read(broker).await;
             let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
             let host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
             let attach = async |access| {
                 turn::storage(session)
                     .attach_approved_worker(
-                        routes.launches.clone(),
+                        launch.clone(),
                         access,
                         session.history.admission.clone(),
                         session.history.codec.clone(),
@@ -188,7 +191,7 @@ impl ManagedSession {
                     .await
             };
             let mut shared = policy.clone();
-            shared.live = routes.launches.live.clone();
+            shared.live = launch.live.clone();
             assert!(matches!(attach(shared).await, Err(SettingsError::Policy)));
             let worker = attach(policy).await.unwrap();
             let upstream = Upstream::install(&worker.routes, row).await.unwrap();
@@ -211,11 +214,11 @@ impl ManagedSession {
                 revision,
                 turn_id: uuid::Uuid::new_v4(),
             };
-            (grant, worker, config, upstream, pinned)
+            (issued, worker, config, upstream, pinned)
         };
-        let (_sender_grant, sender, lead_config, lead_provider, lead_pin) =
+        let (sender_approvals, sender, lead_config, lead_provider, lead_pin) =
             prepare(self, routes, "quinn", "checkout_lead", lead_sealing.clone()).await;
-        let (_review_grant, reviewer, review_config, review_provider, review_pin) = prepare(
+        let (_review_approvals, reviewer, review_config, review_provider, review_pin) = prepare(
             reviewer,
             review_routes,
             "remy",
@@ -365,12 +368,18 @@ impl ManagedSession {
                     let assignment_revision = inventory[0].4.unwrap();
                     let access = sender.access.clone();
                     let inventory_revision = launch.preissued_revision().unwrap();
-                    let attach_replacement = async |authority| {
-                        let (grant, policy) = grants::approve(self, routes, model);
+                    let attach_replacement = async |authority, change_approval: bool| {
+                        let (launch, mut policy) = sender_approvals.read(broker).await;
+                        // Only the fault injection case substitutes a controllable publisher.
+                        let grant = change_approval.then(|| {
+                            let (owner, signal) = tokio::sync::watch::channel(true);
+                            policy.live = signal;
+                            owner
+                        });
                         let host = turn::turn_host_with(self, routes, &policy, custody, authority).await;
                         let worker = turn::storage(self)
                             .attach_approved_worker(
-                                routes.launches.clone(),
+                                launch,
                                 policy,
                                 self.history.admission.clone(),
                                 self.history.codec.clone(),
@@ -383,7 +392,7 @@ impl ManagedSession {
                     };
                     let recover =
                         async |turn_id, assignment_revision, request, authority: turn::CompletionsAuthority| {
-                            let (_grant, worker) = attach_replacement(authority).await;
+                            let (_grant, worker) = attach_replacement(authority, false).await;
                             let recovery = PreissuedSenderRecovery {
                                 broker: account.clone(),
                                 peer: broker.requester("quinn"),
@@ -396,14 +405,14 @@ impl ManagedSession {
                             worker.recover_preissued_session_reply_once(js, recovery, request).await
                         };
                     let reconnect = async |reviewer, authority, change_approval: bool| {
-                        let (grant, worker) = attach_replacement(authority).await;
+                        let (grant, worker) = attach_replacement(authority, change_approval).await;
                         let journal = if change_approval {
                             SenderRecoveryJournal::open(
                                 js,
                                 routes.tenant.clone(),
                                 Arc::new(ChangeDuringOpen {
                                     keys: recovery_keys.clone(),
-                                    approval: grant.clone(),
+                                    approval: grant.clone().unwrap(),
                                 }),
                             )
                             .await

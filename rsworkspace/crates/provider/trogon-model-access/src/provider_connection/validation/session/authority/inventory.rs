@@ -1,0 +1,196 @@
+//! Separate execution and model owners publish approval digests under disjoint
+//! broker grants. The reader supplies independently authenticated inventory.
+//! No Ready object, Team binding or caller can supply these pins.
+
+mod constants;
+mod history;
+mod pins;
+#[cfg(test)]
+mod tests;
+
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use async_nats::jetstream::Context;
+use sha2::{Digest as _, Sha256};
+use tokio::sync::watch;
+use tokio::time::{sleep, sleep_until, timeout};
+
+use super::{ApprovedLaunch, ApprovedPrimaryAccess, GrantError, ReadyLaunch, SessionKey, TenantAccount};
+#[cfg(test)]
+use super::{ModelDriverRef, NatsToken, SubjectPrincipal};
+pub use constants::APPROVAL_STREAM;
+use constants::{APPROVAL_FILTER_SUFFIX, READ_TIMEOUT, REFRESH_INTERVAL};
+use history::History;
+pub use pins::PrimaryAccessPins;
+
+/// Configure one literal filter per broker account in the protected stream.
+pub fn approval_subjects(tenant: &TenantAccount) -> String {
+    format!("{tenant}{APPROVAL_FILTER_SUFFIX}")
+}
+
+/// Open a separate handle under each owner's credentials. Only the execution
+/// owner may publish launch rows, and only the model owner may publish primary
+/// rows. The Session host needs read access only.
+pub struct AttemptApprovals {
+    tenant: TenantAccount,
+    history: History,
+}
+
+struct Approval {
+    subject: String,
+    digest: [u8; 32],
+}
+
+fn deadline(expires_at_ms: u64) -> Result<Instant, GrantError> {
+    let start = Instant::now();
+    let expires = UNIX_EPOCH
+        .checked_add(std::time::Duration::from_millis(expires_at_ms))
+        .ok_or(GrantError::Denied)?;
+    let left = expires
+        .duration_since(SystemTime::now())
+        .map_err(|_| GrantError::Expired)?;
+    start.checked_add(left).ok_or(GrantError::Denied)
+}
+
+impl AttemptApprovals {
+    /// Bind to an existing protected history. Never provision during admission.
+    pub async fn open(js: &Context, tenant: TenantAccount) -> Result<Self, GrantError> {
+        let history = History::open(js, &tenant).await?;
+        Ok(Self { tenant, history })
+    }
+
+    fn subject(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        attempt: &str,
+        role: &str,
+    ) -> Result<String, GrantError> {
+        if tenant != &self.tenant || attempt.is_empty() {
+            return Err(GrantError::Denied);
+        }
+        let mut hash = Sha256::new();
+        hash.update(key.subject().as_bytes());
+        hash.update([0]);
+        hash.update(attempt.as_bytes());
+        Ok(format!(
+            "{tenant}.model-access.approvals.{role}.{}",
+            hex::encode(hash.finalize())
+        ))
+    }
+
+    fn launch(&self, pins: &ReadyLaunch) -> Result<Approval, GrantError> {
+        Ok(Approval {
+            subject: self.subject(&pins.tenant, &pins.key, &pins.attempt, "launch")?,
+            digest: pins::launch_digest(pins)?,
+        })
+    }
+
+    fn primary(&self, pins: &PrimaryAccessPins) -> Result<Approval, GrantError> {
+        Ok(Approval {
+            subject: self.subject(&pins.tenant, &pins.key, &pins.attempt, "primary")?,
+            digest: pins::primary_digest(pins)?,
+        })
+    }
+
+    /// Execution owner only. Supply an absolute Unix millisecond expiry.
+    pub async fn approve_launch(&self, pins: &ReadyLaunch, expires_at_ms: u64) -> Result<u64, GrantError> {
+        self.approve(self.launch(pins)?, expires_at_ms).await
+    }
+
+    /// Model owner only. Supply an absolute Unix millisecond expiry.
+    pub async fn approve_primary(&self, pins: &PrimaryAccessPins, expires_at_ms: u64) -> Result<u64, GrantError> {
+        self.approve(self.primary(pins)?, expires_at_ms).await
+    }
+
+    async fn approve(&self, approval: Approval, expires_at_ms: u64) -> Result<u64, GrantError> {
+        deadline(expires_at_ms)?;
+        let result = self
+            .history
+            .grant(&approval.subject, &approval.digest, expires_at_ms)
+            .await;
+        if matches!(result, Err(GrantError::Replay | GrantError::ClaimUnconfirmed)) {
+            // A lost acknowledgment must not leave the issuer unable to revoke.
+            // Never extend a grant or accept another generation on retry.
+            let (revision, expiry) = self.history.current(&approval.subject, &approval.digest).await?;
+            if expiry == expires_at_ms {
+                return Ok(revision);
+            }
+            return Err(GrantError::Replay);
+        }
+        result
+    }
+
+    /// Withdraw only the matching launch. Reapproval needs a new attempt.
+    pub async fn revoke_launch(&self, pins: &ReadyLaunch, revision: u64) -> Result<(), GrantError> {
+        self.revoke(self.launch(pins)?, revision).await
+    }
+
+    /// Withdraw only the matching model authorization.
+    pub async fn revoke_primary(&self, pins: &PrimaryAccessPins, revision: u64) -> Result<(), GrantError> {
+        self.revoke(self.primary(pins)?, revision).await
+    }
+
+    async fn revoke(&self, approval: Approval, revision: u64) -> Result<(), GrantError> {
+        let (current, _) = self.history.current(&approval.subject, &approval.digest).await?;
+        if current != revision {
+            return Err(GrantError::Denied);
+        }
+        self.history.revoke(&approval.subject, revision).await
+    }
+
+    /// Resolve the execution owner's exact measurements and monitor withdrawal.
+    pub async fn watch_launch(&self, launch: ReadyLaunch) -> Result<ApprovedLaunch, GrantError> {
+        let (live, deadline) = self.watch(self.launch(&launch)?).await?;
+        Ok(ApprovedLaunch { launch, live, deadline })
+    }
+
+    /// Resolve the exact reader, driver and plan independently of the launch.
+    pub async fn watch_primary(&self, pins: PrimaryAccessPins) -> Result<ApprovedPrimaryAccess, GrantError> {
+        let (live, deadline) = self.watch(self.primary(&pins)?).await?;
+        Ok(ApprovedPrimaryAccess {
+            tenant: pins.tenant,
+            key: pins.key,
+            attempt: pins.attempt,
+            reader: pins.reader,
+            audience: pins.audience,
+            plan_digest: pins.plan_digest,
+            model: pins.model,
+            driver: pins.driver,
+            live,
+            deadline,
+        })
+    }
+
+    async fn watch(&self, approval: Approval) -> Result<(watch::Receiver<bool>, Instant), GrantError> {
+        let history = self.history.clone();
+        let read = history.current(&approval.subject, &approval.digest);
+        let expected = timeout(READ_TIMEOUT, read)
+            .await
+            .map_err(|_| GrantError::Unavailable)??;
+        let end = deadline(expected.1)?;
+        let (owner, live) = watch::channel(true);
+        // The sender belongs exclusively to this observation. It can only
+        // transition to false. Closing the last receiver releases the task.
+        tokio::spawn(async move {
+            let refresh = async {
+                loop {
+                    sleep(REFRESH_INTERVAL).await;
+                    let read = history.current(&approval.subject, &approval.digest);
+                    if !matches!(timeout(READ_TIMEOUT, read).await, Ok(Ok(row)) if row == expected)
+                        || deadline(expected.1).is_err()
+                    {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                () = owner.closed() => return,
+                () = sleep_until(end.into()) => {},
+                () = refresh => {},
+            }
+            owner.send_replace(false);
+        });
+        Ok((live, end))
+    }
+}

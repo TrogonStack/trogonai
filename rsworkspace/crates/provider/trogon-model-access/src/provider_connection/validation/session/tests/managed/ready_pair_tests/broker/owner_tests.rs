@@ -168,6 +168,95 @@ async fn worker_acp_grants_confine_prompts_and_deny_response_forgery_over_tls() 
 }
 
 #[tokio::test]
+async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals() {
+    let broker = Broker::start().await;
+    for separate in [
+        &broker.service,
+        &broker.owner,
+        &broker.relay,
+        &broker.host,
+        broker.worker_key("quinn"),
+    ] {
+        assert_ne!(broker.launch_issuer.public_key(), separate.public_key());
+        assert_ne!(broker.primary_issuer.public_key(), separate.public_key());
+        assert_ne!(broker.approval_reader.public_key(), separate.public_key());
+    }
+    assert_ne!(broker.launch_issuer.public_key(), broker.primary_issuer.public_key());
+    assert_ne!(broker.launch_issuer.public_key(), broker.approval_reader.public_key());
+    assert_ne!(broker.primary_issuer.public_key(), broker.approval_reader.public_key());
+
+    let tenant = &broker.account_id;
+    let other = KeyPair::new_account().public_key();
+    let launch = format!("{tenant}.model-access.approvals.launch.attempt-a");
+    let primary = format!("{tenant}.model-access.approvals.primary.attempt-a");
+    let foreign_launch = format!("{other}.model-access.approvals.launch.attempt-a");
+    let foreign_primary = format!("{other}.model-access.approvals.primary.attempt-a");
+    let recovery = format!("{tenant}.model_access.v1.sender_recovery.session.attempt");
+    let approval_info = "$JS.API.STREAM.INFO.PROVIDER_ATTEMPT_APPROVALS";
+    let approval_get = "$JS.API.STREAM.MSG.GET.PROVIDER_ATTEMPT_APPROVALS";
+    let recovery_get = "$JS.API.STREAM.MSG.GET.PROVIDER_SENDER_RECOVERIES";
+
+    let (issuer, mut errors) = client_with_errors(&broker, &broker.launch_issuer).await;
+    issuer.publish(launch.clone(), vec![1].into()).await.unwrap();
+    allowed(&issuer, &mut errors).await;
+    issuer.publish(approval_info.to_owned(), vec![1].into()).await.unwrap();
+    issuer.publish(approval_get.to_owned(), vec![1].into()).await.unwrap();
+    allowed(&issuer, &mut errors).await;
+    denied_publish(&issuer, &mut errors, &primary).await;
+    denied_publish(&issuer, &mut errors, &foreign_launch).await;
+    denied_publish(&issuer, &mut errors, &recovery).await;
+    denied_subscription(&issuer, &mut errors, &launch).await;
+    drop(issuer);
+
+    let (issuer, mut errors) = client_with_errors(&broker, &broker.primary_issuer).await;
+    issuer.publish(primary.clone(), vec![1].into()).await.unwrap();
+    allowed(&issuer, &mut errors).await;
+    issuer.publish(approval_info.to_owned(), vec![1].into()).await.unwrap();
+    issuer.publish(approval_get.to_owned(), vec![1].into()).await.unwrap();
+    allowed(&issuer, &mut errors).await;
+    denied_publish(&issuer, &mut errors, &launch).await;
+    denied_publish(&issuer, &mut errors, &foreign_primary).await;
+    denied_publish(&issuer, &mut errors, &recovery).await;
+    denied_subscription(&issuer, &mut errors, &primary).await;
+    drop(issuer);
+
+    let (reader, mut errors) = client_with_errors(&broker, &broker.approval_reader).await;
+    reader.publish(approval_info.to_owned(), vec![1].into()).await.unwrap();
+    reader.publish(approval_get.to_owned(), vec![1].into()).await.unwrap();
+    allowed(&reader, &mut errors).await;
+    denied_publish(&reader, &mut errors, &launch).await;
+    denied_publish(&reader, &mut errors, &primary).await;
+    denied_publish(&reader, &mut errors, &recovery).await;
+    denied_subscription(&reader, &mut errors, &launch).await;
+    denied_subscription(&reader, &mut errors, &format!("_INBOX.{tenant}.approvals.launch.probe")).await;
+    drop(reader);
+
+    let (host, mut errors) = client_with_errors(&broker, &broker.host).await;
+    denied_publish(&host, &mut errors, &launch).await;
+    denied_publish(&host, &mut errors, &primary).await;
+    denied_publish(&host, &mut errors, &recovery).await;
+    denied_publish(&host, &mut errors, approval_info).await;
+    denied_publish(&host, &mut errors, approval_get).await;
+    denied_publish(&host, &mut errors, recovery_get).await;
+    for stream in [super::APPROVAL_STREAM, "PROVIDER_SENDER_RECOVERIES"] {
+        for operation in [
+            format!("STREAM.DELETE.{stream}"),
+            format!("STREAM.UPDATE.{stream}"),
+            format!("DIRECT.GET.{stream}.probe"),
+            format!("CONSUMER.CREATE.{stream}.probe"),
+            format!("CONSUMER.MSG.NEXT.{stream}.probe"),
+        ] {
+            denied_publish(&host, &mut errors, &format!("$JS.API.{operation}")).await;
+        }
+    }
+    let inbox = format!("_INBOX.{tenant}.approvals.reader.probe");
+    denied_publish(&host, &mut errors, &inbox).await;
+    denied_subscription(&host, &mut errors, &inbox).await;
+    denied_subscription(&host, &mut errors, &launch).await;
+    denied_subscription(&host, &mut errors, &recovery).await;
+}
+
+#[tokio::test]
 async fn guest_relay_cannot_impersonate_the_owner_or_another_person() {
     let broker = Broker::start().await;
     let tenant = &broker.account_id;

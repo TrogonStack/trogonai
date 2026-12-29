@@ -6,7 +6,7 @@ mod personal_tests;
 mod ready_owner_tests;
 pub(super) use ready_owner_tests::ReadyOwner;
 mod ready_pair_tests;
-pub(super) use ready_pair_tests::{Broker, JoinedRpc};
+pub(super) use ready_pair_tests::{Broker, JoinedRpc, Stop};
 mod team_membership;
 mod team_publication;
 
