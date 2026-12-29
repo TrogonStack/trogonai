@@ -26,6 +26,7 @@ mod review_cycle_tests;
 mod review_panel_tests;
 mod revocation_tests;
 mod role_admin_tests;
+mod role_delegation_tests;
 mod role_readiness_tests;
 mod role_send_tests;
 mod role_wait_tests;

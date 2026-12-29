@@ -69,6 +69,16 @@ pub(super) fn router(
                 routes = routes.route(&format!("{}{method}", constants::ROLE), post(handle));
             }
         }
+        if peers.as_ref().is_some_and(|host| host.manages_delegations()) {
+            for method in [
+                "GetDelegation",
+                "GrantDelegation",
+                "ReduceDelegation",
+                "RevokeDelegation",
+            ] {
+                routes = routes.route(&format!("{}{method}", constants::DELEGATION), post(handle));
+            }
+        }
         for method in constants::CHANNEL_METHODS {
             routes = routes.route(&format!("{}{method}", constants::CHANNEL), post(handle));
         }
@@ -168,6 +178,15 @@ impl Gateway {
         if let Some(method) = path.strip_prefix(constants::ROLE) {
             return peers
                 .person_role(&self.service, caller, method, body)
+                .await
+                .map_err(|error| match error {
+                    TeamServiceError::AgentUnavailable => TeamServiceError::Denied,
+                    other => other,
+                });
+        }
+        if let Some(method) = path.strip_prefix(constants::DELEGATION) {
+            return peers
+                .person_delegation(&self.service, caller, method, body)
                 .await
                 .map_err(|error| match error {
                     TeamServiceError::AgentUnavailable => TeamServiceError::Denied,

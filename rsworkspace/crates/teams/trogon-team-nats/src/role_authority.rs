@@ -5,6 +5,7 @@
 //! pinned Agent revision. Only the trusted policy owner can add authority.
 //! Administrators can reduce or revoke grants through a revision check.
 
+mod delegation;
 mod grant;
 mod management;
 mod offer;
@@ -30,6 +31,10 @@ use crate::{
     constants::{TEAM_ROLE_ASSIGNMENTS, VALUE_LIMIT},
 };
 
+pub use delegation::{
+    DelegationBoundView, DelegationMutation, DelegationView, GrantOperatorDelegation, RevokeOperatorDelegation,
+    TeamDelegationApi,
+};
 pub use grant::TrustedTeamRoleGrant;
 pub use management::{ReduceRoleGrant, RevokeRoleGrant, RoleGrantView, TeamRoleGrantApi};
 pub use plan::VerifiedTeamRolePlan;
@@ -79,11 +84,12 @@ impl TeamRolePublisher {
 
     async fn active_configuration(
         &self,
-        record: &RoleAssignmentRecord,
+        agent_id: &str,
+        agent_revision: u64,
     ) -> Result<agent::AgentConfigurationRef, TeamServiceError> {
         let revision = self
             .revisions
-            .resolve(&record.agent_id, record.agent_revision)
+            .resolve(agent_id, agent_revision)
             .await
             .map_err(revision_read_error)?;
         revision.require_active().map_err(revision_read_error)?;
@@ -95,7 +101,9 @@ impl TeamRolePublisher {
         plan: &impl VerifiedTeamRolePlan,
         desired: &RoleAssignmentRecord,
     ) -> Result<(), TeamServiceError> {
-        let configuration = self.active_configuration(desired).await?;
+        let configuration = self
+            .active_configuration(&desired.agent_id, desired.agent_revision)
+            .await?;
         if let Some(expected) = plan.ready_configuration_digest() {
             let digest = configuration
                 .configuration_digest
@@ -105,19 +113,19 @@ impl TeamRolePublisher {
                 return Err(TeamServiceError::Denied);
             }
         }
-        self.require_offer(&configuration, desired).await
+        self.require_offer(&configuration, &desired.capabilities).await
     }
 
     async fn require_offer(
         &self,
         configuration: &agent::AgentConfigurationRef,
-        record: &RoleAssignmentRecord,
+        capabilities: &[String],
     ) -> Result<(), TeamServiceError> {
-        if record.capabilities.is_empty() {
+        if capabilities.is_empty() {
             return Ok(());
         }
         let artifact = self.artifacts.lookup(configuration).await.map_err(offer::read_error)?;
-        offer::require_skills(&artifact.configuration_bytes, &record.capabilities)
+        offer::require_skills(&artifact.configuration_bytes, capabilities)
     }
 
     /// Create or confirm the Agent's grant. Plan identity fields come only from `plan`.
@@ -287,13 +295,47 @@ impl ManagedRoleAccess {
         Ok(())
     }
 
+    /// True after [`Self::require_role_policy`] opened the independent store.
+    pub fn role_policy_enabled(&self) -> bool {
+        self.role_policy.is_some()
+    }
+
+    /// Recheck membership, placement and pinned skills before mutating a policy grant.
+    ///
+    /// A stored raw assignment that fails standing or skill checks must not be
+    /// unlocked by an operator grant. Missing raw assignments are allowed: the
+    /// grant alone never authorizes Work.
+    async fn prepare_operator_grant(
+        &self,
+        team_id: &str,
+        agent_id: &str,
+        agent_revision: u64,
+        capabilities: &[String],
+    ) -> Result<(), TeamServiceError> {
+        if team_id.is_empty() || agent_id.is_empty() || agent_revision == 0 {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        let configuration = self.check_agent(team_id, agent_id, agent_revision).await?;
+        self.grants.require_offer(&configuration, capabilities).await?;
+        match self.stored_grant(team_id, agent_id).await {
+            Ok((_, raw)) if raw.agent_revision != agent_revision => Err(TeamServiceError::Conflict),
+            Ok((_, raw)) => {
+                // Stale overbroad raw grants stay unusable until TeamRoleService
+                // repairs them; refuse to unlock them through policy alone.
+                self.grants.require_offer(&configuration, &raw.capabilities).await
+            }
+            Err(TeamServiceError::NotFound) => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Recheck the trusted grant, placement, pinned revision and membership.
     pub async fn resolve(&self, team_id: &str, agent_id: &str, now: u64) -> Result<RoleAssignment, TeamServiceError> {
         let (entry, record) = self.load(team_id, agent_id, now).await?;
         let configuration = self.recheck_standing(&record).await?;
         // Administrators can still inspect and narrow an obsolete grant.
         // Work admission must reject the entire overbroad grant.
-        self.grants.require_offer(&configuration, &record).await?;
+        self.grants.require_offer(&configuration, &record.capabilities).await?;
         let effective = self.effective_assignment(record, now).await?;
         // Fence the original assignment after all remote authority reads, including policy replay.
         let key = assignment_key(&self.tenant.value, &self.project.value, team_id, agent_id);
@@ -405,11 +447,21 @@ impl ManagedRoleAccess {
         &self,
         record: &RoleAssignmentRecord,
     ) -> Result<agent::AgentConfigurationRef, TeamServiceError> {
+        self.check_agent(&record.team_id, &record.agent_id, record.agent_revision)
+            .await
+    }
+
+    async fn check_agent(
+        &self,
+        team_id: &str,
+        agent_id: &str,
+        agent_revision: u64,
+    ) -> Result<agent::AgentConfigurationRef, TeamServiceError> {
         if !self.hierarchy.project_is_live(&self.tenant, &self.project).await? {
             return Err(TeamServiceError::Denied);
         }
         let agent = AgentId {
-            value: record.agent_id.clone(),
+            value: agent_id.to_owned(),
         };
         if !self
             .hierarchy
@@ -422,16 +474,16 @@ impl ManagedRoleAccess {
             tenant_id: self.tenant.clone().into(),
             project_id: self.project.clone().into(),
             team_id: TeamId {
-                value: Some(record.team_id.clone()),
+                value: Some(team_id.to_owned()),
             }
             .into(),
         })
         .map_err(|_| TeamServiceError::InvalidInput)?;
         let team = replay_team(&self.store, &stream).await?;
-        if !team.member_ids.iter().any(|member| member.value == record.agent_id) {
+        if !team.member_ids.iter().any(|member| member.value == agent_id) {
             return Err(TeamServiceError::Denied);
         }
-        self.grants.active_configuration(record).await
+        self.grants.active_configuration(agent_id, agent_revision).await
     }
 }
 

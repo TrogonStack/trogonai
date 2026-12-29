@@ -1,4 +1,5 @@
 mod automatic;
+mod delegation;
 mod recipient;
 mod scheduler;
 #[cfg(test)]
@@ -156,6 +157,13 @@ impl Host {
 
     pub(crate) fn manages_roles(&self) -> bool {
         self.coordination.as_ref().is_some_and(|owner| owner.manages_roles)
+    }
+
+    /// Role administration plus an independent role-policy store.
+    pub(crate) fn manages_delegations(&self) -> bool {
+        self.coordination
+            .as_ref()
+            .is_some_and(|owner| owner.manages_roles && owner.roles.role_policy_enabled())
     }
 
     pub(crate) fn work_enabled(&self) -> bool {

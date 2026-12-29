@@ -21,9 +21,13 @@ use trogon_session_plan::{
     wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
 };
 use trogon_team::{
-    Budget, CallerId, CapabilityId, ClaimWork, ClaimWorkParams, RoleId, TaskId, UnixMillis, WorkScope, WorkStreamId,
+    AgentId as PolicyAgentId, Budget, CallerId, CapabilityId, ClaimWork, ClaimWorkParams, PolicyIssuerId,
+    PublishRoleCeiling, PublishRoleCeilingParams, RoleId, RolePolicyScope, RolePolicyStreamId, TaskId, UnixMillis,
+    WorkScope, WorkStreamId,
 };
-use trogon_team_nats::{WorkApi, WorkJetStreamStore, WorkStoreConfig};
+use trogon_team_nats::{
+    RolePolicyApi, RolePolicyJetStreamStore, RolePolicyStoreConfig, WorkApi, WorkJetStreamStore, WorkStoreConfig,
+};
 use trogon_team_service::TeamCaller;
 use trogonai_proto::teams::{
     AddMemberRequest, AgentId, CreateTeamRequest, GetActivityResponse, ProjectId, RemoveMemberRequest, TeamId,
@@ -436,6 +440,15 @@ impl Setup {
         self.work_host_options(manage_roles, false).await
     }
 
+    /// Role administration with an independent role-policy ceiling store.
+    pub async fn role_policy_host(&self, manage_roles: bool) -> Result<Arc<Host>> {
+        let host = Arc::into_inner(self.configured_work_host(manage_roles).await?)
+            .ok_or_else(|| anyhow::anyhow!("work host still shared"))?
+            .with_role_policy(self.js.clone(), self.capacity)
+            .await?;
+        Ok(Arc::new(host))
+    }
+
     pub async fn work_host_options(&self, manage_roles: bool, automatic_offers: bool) -> Result<Arc<Host>> {
         bucket(&self.js, "TEAM_ROLE_ASSIGNMENTS").await?;
         let host = Host::open(
@@ -462,6 +475,48 @@ impl Setup {
         } else {
             host
         }))
+    }
+
+    /// Publish an independent ceiling. Use the signed principal ID to test separation of duties.
+    pub async fn publish_role_ceiling(
+        &self,
+        agent: &str,
+        agent_revision: u64,
+        roles: &[&str],
+        capabilities: &[&str],
+        claim_capacity: u64,
+        issuer: &str,
+    ) -> Result<u64> {
+        let config = RolePolicyStoreConfig::new(tenant(), self.capacity)?;
+        let api = RolePolicyApi::new(RolePolicyJetStreamStore::open(self.js.clone(), &config).await?);
+        let stream = RolePolicyStreamId::try_from(RolePolicyScope::new(
+            tenant().value,
+            project().value,
+            "checkout",
+            PolicyAgentId::new(agent)?,
+            agent_revision,
+        )?)?;
+        let now = u64::try_from(chrono::Utc::now().timestamp_millis())?;
+        let expires_at = now + 300_000;
+        let view = api
+            .publish(PublishRoleCeiling::new(PublishRoleCeilingParams {
+                stream,
+                issuer: PolicyIssuerId::new(issuer)?,
+                roles: roles
+                    .iter()
+                    .map(|role| Ok(RoleId::new(*role)?))
+                    .collect::<Result<_>>()?,
+                capabilities: capabilities
+                    .iter()
+                    .map(|capability| Ok(CapabilityId::new(*capability)?))
+                    .collect::<Result<_>>()?,
+                claim_capacity: Budget::new(claim_capacity),
+                now: UnixMillis::new(now),
+                expires_at: UnixMillis::new(expires_at),
+            }))
+            .await?;
+        view.revision()
+            .ok_or_else(|| anyhow::anyhow!("missing ceiling revision"))
     }
 
     pub async fn grant(&self, agent: &str) -> Result<()> {
