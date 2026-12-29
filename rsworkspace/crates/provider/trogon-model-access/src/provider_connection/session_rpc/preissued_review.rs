@@ -18,7 +18,9 @@ use trogon_session_store::{
     UserMessageAuthority,
 };
 use trogon_team_nats::VerifiedBrokerAccount;
-use trogon_team_rpc::{DirectAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once};
+use trogon_team_rpc::{
+    DirectAssignment, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once,
+};
 use uuid::Uuid;
 
 use super::super::validation::session::{ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, TeamBindingError};
@@ -46,7 +48,7 @@ impl From<TeamBindingError> for PreissuedSessionReviewError {
 
 /// Restricted connections and assignment pins supplied by the Session owner.
 /// The responder must have its own identity. The Peer client also carries
-/// ACP client grants for this Session. Only the reviewer needs input grants.
+/// ACP client grants for this Session. Only signed review needs input grants.
 pub struct PreissuedSessionReview {
     pub broker: VerifiedBrokerAccount,
     pub peer: PeerRequesterConfig,
@@ -55,6 +57,21 @@ pub struct PreissuedSessionReview {
     pub acp_prefix: String,
     pub revision: StreamPosition,
     pub turn_id: Uuid,
+}
+
+/// The launch owner fixes the expected sender and input policy before enrollment.
+/// Never select this mode from Peer text or from the result of an input request.
+pub enum PreissuedAssignment {
+    /// Accept an original from this sender without requesting human input.
+    Autonomous(ExpectedAssignment),
+    /// Require a signed choice before invoking the guest.
+    SignedReview(ExpectedAssignment),
+}
+
+enum TurnRole {
+    Review(Option<ExpectedAssignment>),
+    Autonomous(ExpectedAssignment),
+    Sender(DirectAssignment),
 }
 
 fn require_turn(turn_id: Uuid) -> Result<(), PreissuedSessionReviewError> {
@@ -89,7 +106,26 @@ where
         review: PreissuedSessionReview,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        self.run_preissued_turn(nats, js, review, None, shutdown).await
+        self.run_preissued_turn(nats, js, review, TurnRole::Review(None), shutdown)
+            .await
+    }
+
+    /// Consume one original from the assigned sender. Both modes require the
+    /// independently approved Ready launch and model. A failed signed review
+    /// ends the attempt without starting an autonomous turn.
+    pub async fn run_preissued_session_assignment_once(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        review: PreissuedSessionReview,
+        assignment: PreissuedAssignment,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        let role = match assignment {
+            PreissuedAssignment::Autonomous(sender) => TurnRole::Autonomous(sender),
+            PreissuedAssignment::SignedReview(sender) => TurnRole::Review(Some(sender)),
+        };
+        self.run_preissued_turn(nats, js, review, role, shutdown).await
     }
 
     /// Claim the sender's assignment and send on the enrolled attachment.
@@ -102,7 +138,7 @@ where
         assignment: DirectAssignment,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        self.run_preissued_turn(nats, js, sender, Some(assignment), shutdown)
+        self.run_preissued_turn(nats, js, sender, TurnRole::Sender(assignment), shutdown)
             .await
     }
 
@@ -111,7 +147,7 @@ where
         nats: &NatsConfig,
         js: &async_nats::jetstream::Context,
         review: PreissuedSessionReview,
-        assignment: Option<DirectAssignment>,
+        role: TurnRole,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
         let PreissuedSessionReview {
@@ -141,17 +177,29 @@ where
                     &self.runtime, &access.reader, &access.key, &access.attempt, &digest,
                 ).await.map_err(TeamBindingError::from)?;
                 let launch = OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?;
-                let assigned = if let Some(assignment) = assignment {
-                    let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-                    (launch, run.with_direct_assignment(assignment)?)
-                } else {
-                    launch.into_review_run(
-                        acp_prefix,
-                        NonZeroU32::MIN,
-                        client.clone(),
-                        &ready,
-                        ReviewPromptStrategy::BeforePrompt,
-                    )?
+                let assigned = match role {
+                    TurnRole::Sender(assignment) => {
+                        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
+                        (launch, run.with_direct_assignment(assignment)?)
+                    }
+                    TurnRole::Autonomous(sender) => {
+                        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
+                        (launch, run.with_expected_assignment(sender)?)
+                    }
+                    TurnRole::Review(sender) => {
+                        let (launch, run) = launch.into_review_run(
+                            acp_prefix,
+                            NonZeroU32::MIN,
+                            client.clone(),
+                            &ready,
+                            ReviewPromptStrategy::BeforePrompt,
+                        )?;
+                        let run = match sender {
+                            Some(sender) => run.with_expected_assignment(sender)?,
+                            None => run,
+                        };
+                        (launch, run)
+                    }
                 };
                 Ok::<_, PreissuedSessionReviewError>((lease, assigned))
             } => assignment?,

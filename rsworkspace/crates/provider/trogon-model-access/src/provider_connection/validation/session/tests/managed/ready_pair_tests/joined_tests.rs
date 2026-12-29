@@ -45,6 +45,7 @@ pub(in super::super::super) enum JoinedRpc {
     GuestReview,
     AssignedReview,
     AssignedBoth,
+    AssignedBothAutonomous,
     AssignedReviewWithdrawn,
     AssignedDecline,
     OwnedGuestReview,
@@ -244,9 +245,16 @@ impl ManagedSession {
         let person = reviewer.history.caller.to_string();
         let endpoint = || probe(&client, routes.tenant.as_str(), &person);
         match case {
-            JoinedRpc::AssignedBoth => {
-                self.roundtrip(routes, &reviewer, &review_routes, broker, custody, model)
-                    .await;
+            JoinedRpc::AssignedBoth | JoinedRpc::AssignedBothAutonomous => {
+                self.roundtrip(
+                    routes,
+                    (&reviewer, &review_routes),
+                    broker,
+                    custody,
+                    model,
+                    matches!(case, JoinedRpc::AssignedBoth),
+                )
+                .await;
                 for caller in ["quinn", "remy"] {
                     assert!(tombstoned(
                         sessions.entry(&binding_key(&mapping(caller))).await.unwrap()

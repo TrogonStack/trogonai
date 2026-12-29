@@ -1,8 +1,9 @@
 //! One independently approved and installed guest on each side of the handoff.
 
-use trogon_team_rpc::DirectAssignment;
+use trogon_team_rpc::{DirectAssignment, ExpectedAssignment};
 
 use super::*;
+use crate::provider_connection::session_rpc::PreissuedAssignment;
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
@@ -10,26 +11,34 @@ async fn ready_pair_joined_rpc_two_preissued_guests_over_tls() {
     check(JoinedRpc::AssignedBoth).await;
 }
 
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_autonomous_over_tls() {
+    check(JoinedRpc::AssignedBothAutonomous).await;
+}
+
 impl ManagedSession {
     pub(super) async fn roundtrip(
         &self,
         routes: &Arc<Routes>,
-        reviewer: &ManagedSession,
-        review_routes: &Arc<Routes>,
+        (reviewer, review_routes): (&ManagedSession, &Arc<Routes>),
         broker: &Broker,
         custody: &SessionCustody,
         model: &str,
+        signed: bool,
     ) {
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
         let review = reviewer.verify(review_routes).await.unwrap();
         let reviewer_id = &review.identity().agent_revision().agent_id;
         let project = &author.identity().project_id().value;
-        let host = Host::start(broker.host(), js, project).await.unwrap();
-        host.grant_review(js, reviewer_id).await.unwrap();
-        let mut replacement = broker.host();
-        replacement.arg("--session-input");
-        let host = host.replace(replacement).await.unwrap();
+        let mut host = Host::start(broker.host(), js, project).await.unwrap();
+        if signed {
+            host.grant_review(js, reviewer_id).await.unwrap();
+            let mut replacement = broker.host();
+            replacement.arg("--session-input");
+            host = host.replace(replacement).await.unwrap();
+        }
 
         let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
         let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
@@ -98,10 +107,19 @@ impl ManagedSession {
         let mut review_prompts = observe_prompts(&observer).await;
         let owner = broker.owner_config();
         let task = peer::assignment_text().await.unwrap();
-        let assignment = DirectAssignment::for_session(&inventory[1].2, "review-installed", task.clone()).unwrap();
+        let assignment = DirectAssignment::for_session(&inventory[1].2, "review-installed", task.clone())
+            .unwrap()
+            .when_enrolled();
+        let expected = ExpectedAssignment::for_session(&inventory[0].2).unwrap();
+        let mode = if signed {
+            PreissuedAssignment::SignedReview(expected)
+        } else {
+            PreissuedAssignment::Autonomous(expected)
+        };
         let operate = async {
-            // The signed operator observes the accepted handoff through Team
-            // activity. Neither worker supplies an ID to the operator.
+            // The operator observes the accepted handoff through Team activity.
+            // Neither worker supplies an ID to the operator. Wait for the live
+            // row before asserting correlation so retirement cannot race the check.
             let id = tokio::time::timeout(Duration::from_secs(40), async {
                 loop {
                     let page = host.activity().await.unwrap();
@@ -113,8 +131,10 @@ impl ManagedSession {
             })
             .await
             .unwrap();
-            host.answer_review(&id, "security").await.unwrap();
-            let prompt = check_review_prompt(&mut review_prompts, true).await;
+            if signed {
+                host.answer_review(&id, "security").await.unwrap();
+            }
+            let prompt = check_review_prompt(&mut review_prompts, signed).await;
             ensure_assigned_prompt(&prompt, &task).unwrap();
             let reply = review_provider
                 .answer(review_turn, &review_pin, custody, &prompt)
@@ -140,9 +160,9 @@ impl ManagedSession {
                 .unwrap();
         };
         let run = async {
-            let review = reviewer.run_preissued_session_review_once(&owner, js, review_config, future::pending());
+            let review =
+                reviewer.run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending());
             let lead = async {
-                assigned::wait_for_reviewer(&host, reviewer_id).await.unwrap();
                 let lead =
                     sender.run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending());
                 assert_eq!(lead.await.unwrap(), Some(()));

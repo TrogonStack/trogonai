@@ -24,6 +24,57 @@ pub struct ExpectedReply {
     pub reviewer: PeerId,
 }
 
+/// Receiver pin for one original assignment from a trusted sender in a shared
+/// collaboration. Tenant and team are checked when the enrolled run opts in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpectedAssignment {
+    pub(crate) sender: PeerId,
+    pub(crate) collaboration: String,
+    pub(crate) tenant: String,
+    pub(crate) team: String,
+}
+
+/// How one enrolled singleton consumes its presentation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum OnceMode<'a> {
+    /// A dedicated original from any authorized sender.
+    Unpinned,
+    CliReply(&'a ExpectedReply),
+    OwnedReply(&'a ExpectedReply),
+    /// Consume only an original assignment from this trusted sender.
+    ExpectedAssignment {
+        pin: &'a ExpectedAssignment,
+    },
+}
+
+fn singleton<'a>(
+    attachment: &peer::AttachmentRef,
+    prepared: &'a peer::PrepareBatchResponse,
+) -> Result<(&'a peer::PeerBatch, &'a peer::PreparedMessage)> {
+    let batch = prepared
+        .batch
+        .as_option()
+        .ok_or_else(|| anyhow!("missing peer batch"))?;
+    let [message] = prepared.messages.as_slice() else {
+        anyhow::bail!("one-shot handoff requires a dedicated inbox");
+    };
+    let id = message
+        .metadata
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("missing message ID"))?;
+    MessageId::new(id)?;
+    ensure!(
+        batch.message_ids.as_slice() == [id]
+            && batch.batch_id.as_deref().is_some_and(|id| !id.is_empty())
+            && !batch.acknowledged_at.is_set()
+            && message.metadata.recipient_peer_id == attachment.peer_id
+            && attachment.peer_id.as_deref().is_some_and(|id| !id.is_empty()),
+        "invalid handoff presentation"
+    );
+    Ok((batch, message))
+}
+
 impl ExpectedReply {
     /// Parse the accepted message ID and the Peer ID selected by the sender.
     pub fn parse(original: &str, reviewer: &str) -> Result<Self, trogon_peer::PeerValueError> {
@@ -41,30 +92,55 @@ impl ExpectedReply {
         attachment: &peer::AttachmentRef,
         prepared: &'a peer::PrepareBatchResponse,
     ) -> Result<(&'a peer::PeerBatch, &'a peer::PreparedMessage)> {
-        let batch = prepared
-            .batch
-            .as_option()
-            .ok_or_else(|| anyhow!("missing peer batch"))?;
-        let [message] = prepared.messages.as_slice() else {
-            anyhow::bail!("expected reply requires a dedicated inbox");
-        };
-        let reply = &message.metadata;
-        let reply_id = reply
-            .message_id
-            .as_deref()
-            .filter(|id| !id.is_empty())
-            .ok_or_else(|| anyhow!("missing reply ID"))?;
+        let (batch, message) = singleton(attachment, prepared)?;
         ensure!(
-            batch.message_ids.as_slice() == [reply_id]
-                && batch.batch_id.as_deref().is_some_and(|id| !id.is_empty())
-                && !batch.acknowledged_at.is_set()
-                && reply.reply_to_message_id.as_deref() == Some(self.original.as_str())
-                && reply.sender_peer_id.as_deref() == Some(self.reviewer.as_str())
-                && reply.recipient_peer_id == attachment.peer_id
-                && attachment.peer_id.as_deref().is_some_and(|id| !id.is_empty()),
+            message.metadata.reply_to_message_id.as_deref() == Some(self.original.as_str())
+                && message.metadata.sender_peer_id.as_deref() == Some(self.reviewer.as_str()),
             "reply does not match the expected handoff"
         );
         Ok((batch, message))
+    }
+}
+
+impl ExpectedAssignment {
+    /// Accept only a dedicated, unacknowledged original from the pinned sender
+    /// for this attachment and collaboration. Reject a mismatched or mixed
+    /// batch before any prompt, turn reservation, send, or acknowledgment.
+    fn accept_prepared<'a>(
+        &self,
+        attachment: &peer::AttachmentRef,
+        prepared: &'a peer::PrepareBatchResponse,
+    ) -> Result<(&'a peer::PeerBatch, &'a peer::PreparedMessage)> {
+        let (batch, message) = singleton(attachment, prepared)?;
+        let original = &message.metadata;
+        ensure!(
+            original.reply_to_message_id.is_none()
+                && original.sender_peer_id.as_deref() == Some(self.sender.as_str())
+                && original.collaboration_ref.as_deref() == Some(self.collaboration.as_str()),
+            "assignment does not match the expected handoff"
+        );
+        Ok((batch, message))
+    }
+}
+
+impl OnceMode<'_> {
+    fn accept_prepared<'a>(
+        &self,
+        attachment: &peer::AttachmentRef,
+        prepared: &'a peer::PrepareBatchResponse,
+    ) -> Result<(&'a peer::PeerBatch, &'a peer::PreparedMessage)> {
+        match self {
+            Self::Unpinned => {
+                let (batch, message) = singleton(attachment, prepared)?;
+                ensure!(
+                    message.metadata.reply_to_message_id.is_none(),
+                    "review requires an original"
+                );
+                Ok((batch, message))
+            }
+            Self::CliReply(pin) | Self::OwnedReply(pin) => pin.accept_prepared(attachment, prepared),
+            Self::ExpectedAssignment { pin } => pin.accept_prepared(attachment, prepared),
+        }
     }
 }
 
@@ -83,15 +159,14 @@ pub async fn run_attached_reply(
         "invalid reviewer"
     );
     let expected = ExpectedReply { original, reviewer };
-    run_attached_once_confirmed(rpc, attachment, Some(&expected), false, prompt).await
+    run_attached_once_confirmed(rpc, attachment, OnceMode::CliReply(&expected), prompt).await
 }
 
 /// Process one dedicated presentation and wait for acknowledgment if it generated a reply.
 pub(crate) async fn run_attached_once_confirmed<F>(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
-    expected: Option<&ExpectedReply>,
-    owned_sender: bool,
+    mode: OnceMode<'_>,
     mut prompt: F,
 ) -> Result<()>
 where
@@ -107,18 +182,10 @@ where
             let Some(prepared) = prepare(rpc, attachment, None).await? else {
                 continue;
             };
-            let Some(batch) = prepared.batch.as_option() else {
+            if !prepared.batch.is_set() {
                 continue;
             };
-            let (batch, message) = match expected {
-                Some(pin) => pin.accept_prepared(attachment, &prepared)?,
-                None => {
-                    let [message] = prepared.messages.as_slice() else {
-                        anyhow::bail!("one-shot review requires a dedicated inbox");
-                    };
-                    (batch, message)
-                }
-            };
+            let (batch, message) = mode.accept_prepared(attachment, &prepared)?;
             let request_id = message
                 .metadata
                 .message_id
@@ -133,7 +200,7 @@ where
                 .to_owned();
             // The reviewer may leave immediately after reading the ACK.
             // Establish presence before spending this Session's only turn.
-            if owned_sender && let Some(pin) = expected {
+            if let OnceMode::OwnedReply(pin) = mode {
                 observe_reviewer(rpc, attachment, &pin.reviewer, Visibility::Present).await?;
             }
             let mut remaining = 1;
@@ -244,8 +311,22 @@ fn managed_reply_acknowledged(
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Visibility {
+    Autonomous,
     Present,
     Absent,
+}
+
+pub(crate) async fn await_receiver(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    reviewer: &PeerId,
+) -> Result<()> {
+    let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
+    report_presence(rpc, attachment, capability, true, None).await?;
+    tokio::select! {
+        result = heartbeat(rpc, attachment, capability, || true, None) => result,
+        result = observe_reviewer(rpc, attachment, reviewer, Visibility::Autonomous) => result,
+    }
 }
 
 // The reviewer needs both live bindings to read the receipt. A roster change
@@ -289,30 +370,37 @@ async fn wait_for_reviewer(
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         ticks.tick().await;
-        let present = reviewer_on_roster(reviewer, &mut roster).await?;
-        if present != (visibility == Visibility::Present) {
-            continue;
+        let observed = reviewer_on_roster(reviewer, &mut roster).await?;
+        let matched = match visibility {
+            Visibility::Autonomous => observed.is_some_and(|row| {
+                row.delivery_capability.and_then(|value| value.as_known())
+                    == Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE)
+            }),
+            Visibility::Present => observed.is_some(),
+            Visibility::Absent => observed.is_none(),
+        };
+        if matched {
+            return Ok(());
         }
-        return Ok(());
     }
 }
 
 async fn reviewer_on_roster(
     reviewer: &PeerId,
     mut roster: impl AsyncFnMut(Option<String>) -> Result<peer::RosterResponse>,
-) -> Result<bool> {
+) -> Result<Option<peer::PeerPresence>> {
     let mut token = None;
     for _ in 0..=ROSTER_PAGE_BOUND {
         let page = roster(token.clone()).await?;
-        if page
+        if let Some(row) = page
             .peers
-            .iter()
-            .any(|peer| peer.peer_id.as_deref() == Some(reviewer.as_str()))
+            .into_iter()
+            .find(|row| row.peer_id.as_deref() == Some(reviewer.as_str()))
         {
-            return Ok(true);
+            return Ok(Some(row));
         }
         let Some(next) = page.next_page_token.filter(|s| !s.is_empty()) else {
-            return Ok(false);
+            return Ok(None);
         };
         let next = PeerId::parse(next)?;
         ensure!(

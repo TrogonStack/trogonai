@@ -23,6 +23,7 @@ pub struct DirectAssignment {
     team: String,
     collaboration: String,
     key: IdempotencyKey,
+    wait_for_enrollment: bool,
     text: String,
 }
 
@@ -50,8 +51,18 @@ impl DirectAssignment {
             team: target.team_id.clone(),
             collaboration: target.collaboration_ref.clone(),
             key,
+            wait_for_enrollment: false,
             text: require_assignment_text(text)?,
         })
+    }
+
+    /// Start the sender concurrently with a fresh receiver. Poll only the
+    /// exact enrolled Peer until it advertises autonomous delivery. The send
+    /// still requires current service authorization.
+    #[must_use]
+    pub fn when_enrolled(mut self) -> Self {
+        self.wait_for_enrollment = true;
+        self
     }
 
     pub(super) fn require_scope(&self, run: &TrustedPeerRun) -> Result<(), TrustedPeerRunError> {
@@ -88,6 +99,11 @@ impl Sender {
             Self::Accepted(pin) => return Ok(pin.clone()),
             Self::Direct(request) => request,
         };
+        if request.wait_for_enrollment {
+            crate::connector::await_receiver(rpc, attachment, &request.reviewer)
+                .await
+                .map_err(|_| TrustedPeerRunError::Run)?;
+        }
         let wire = SendRequest {
             attachment_ref: attachment.clone().into(),
             recipient_peer_id: Some(request.reviewer.as_str().to_owned()),
