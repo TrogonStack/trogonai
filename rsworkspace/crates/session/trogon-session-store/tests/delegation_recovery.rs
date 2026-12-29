@@ -86,6 +86,7 @@ struct FixtureAdmission {
     child_checks: AtomicUsize,
     deny_child: AtomicBool,
     expired_source: AtomicBool,
+    deny_ready_plan: AtomicBool,
     block_child: AtomicBool,
     child_entered: Notify,
     deny_start: AtomicBool,
@@ -95,6 +96,7 @@ struct FixtureAdmission {
     start_entered: Notify,
     ready_entered: Notify,
     withdrawn: watch::Sender<bool>,
+    plan_withdrawn: watch::Sender<bool>,
 }
 
 impl Default for FixtureAdmission {
@@ -103,6 +105,7 @@ impl Default for FixtureAdmission {
             child_checks: AtomicUsize::new(0),
             deny_child: AtomicBool::new(false),
             expired_source: AtomicBool::new(false),
+            deny_ready_plan: AtomicBool::new(false),
             block_child: AtomicBool::new(false),
             child_entered: Notify::new(),
             deny_start: AtomicBool::new(false),
@@ -112,6 +115,7 @@ impl Default for FixtureAdmission {
             start_entered: Notify::new(),
             ready_entered: Notify::new(),
             withdrawn: watch::channel(false).0,
+            plan_withdrawn: watch::channel(false).0,
         }
     }
 }
@@ -127,13 +131,21 @@ struct FixtureLease {
 
 impl FixtureLease {
     fn new(authority: &FixtureAdmission, expired: bool) -> Self {
+        Self::from_receiver(authority.withdrawn.subscribe(), expired)
+    }
+
+    fn plan(authority: &FixtureAdmission) -> Self {
+        Self::from_receiver(authority.plan_withdrawn.subscribe(), false)
+    }
+
+    fn from_receiver(withdrawn: watch::Receiver<bool>, expired: bool) -> Self {
         Self {
             deadline: if expired {
                 Instant::now() - Duration::from_secs(1)
             } else {
                 Instant::now() + Duration::from_secs(30)
             },
-            withdrawn: authority.withdrawn.subscribe(),
+            withdrawn,
         }
     }
 }

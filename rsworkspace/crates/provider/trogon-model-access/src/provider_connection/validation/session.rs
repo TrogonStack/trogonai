@@ -51,7 +51,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use trogon_decider_runtime::StreamRead;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
-use trogon_session_plan::{ManagedReadyPlanIdentity, wire::plan::ResolvedModelRoute};
+use trogon_session_plan::{CombinedLease, ManagedReadyPlanIdentity, wire::plan::ResolvedModelRoute};
 use trogon_session_store::{ReadyPlanAuthority, SessionFactCodec, SessionKey, SessionRuntime, wire};
 use trogonai_proto::session_contracts::trogonai::model_access::provider_connections::v1alpha1::ProviderProtocol;
 
@@ -68,6 +68,10 @@ use super::{
     ProviderValidationReceipts, Sha256Digest, TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel,
     responses_route, state_v1, v1alpha1,
 };
+
+// Retain both authorities that authorized the first Ready read. A later
+// successful read must never replace a withdrawn source or plan lease.
+pub(crate) type ReadyLease<L, S> = CombinedLease<L, CombinedLease<S, S>>;
 
 pub(crate) struct NativeRequest {
     pub protocol: oauth::PersonalProtocol,
@@ -333,7 +337,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         key: &SessionKey,
         attempt: &str,
         digest: &wire::Digest,
-    ) -> Result<(VerifiedReadyRoute, L::Lease, std::time::Instant), SessionRouteError>
+    ) -> Result<(VerifiedReadyRoute, ReadyLease<L::Lease, A::Lease>, std::time::Instant), SessionRouteError>
     where
         S: StreamRead<SessionKey>,
         A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity>,
@@ -344,12 +348,13 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         }
         let current = || async {
             sessions
-                .authorize_ready_evidence(reader, key, attempt, digest)
+                .authorize_ready_evidence_leased(reader, key, attempt, digest)
                 .await
                 .map_err(|_| SessionRouteError::Unavailable)?
                 .ok_or(SessionRouteError::Attempt)
         };
-        let observed = current().await?;
+        let (observed, source, plan) = Box::pin(current()).await?;
+        let admission = CombinedLease::new(source, plan);
         let identity = observed.identity();
         if identity.session_key() != key
             || digest.algorithm != "sha256"
@@ -372,6 +377,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
                 .await
                 .map_err(|_| SessionRouteError::Unavailable)??
                 .ok_or(SessionRouteError::Attestation)?;
+        let lease = CombinedLease::new(lease, admission);
         let deadline = trogon_session_store::SessionAdmissionLease::deadline(&lease);
         let route = attestation::while_live(&lease, async {
             let challenge = launch.for_attempt(&self.tenant, key, attempt, &observed)?;
@@ -398,7 +404,7 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
             };
             #[cfg(test)]
             self.await_between_authorized_reads().await;
-            let confirmed = current().await?;
+            let (confirmed, _source, _plan) = Box::pin(current()).await?;
             let confirmed_challenge = launch.for_attempt(&self.tenant, key, attempt, &confirmed)?;
             let same_attempt = confirmed.locator() == observed.locator()
                 && confirmed.matches_attestation(&attestation)

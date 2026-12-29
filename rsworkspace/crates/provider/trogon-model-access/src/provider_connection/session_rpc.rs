@@ -80,8 +80,8 @@ use uuid::Uuid;
 pub use super::settings_rpc::Caller;
 use super::settings_rpc::{self, Operation, SettingsError, fault, unavailable};
 use super::validation::session::{
-    ApprovalLease, ApprovedPrimaryAccess, ReadyEvidenceReader, ReadyLaunchAuthority, SessionRoutes, TurnError,
-    TurnHost, TurnRequest,
+    ApprovalLease, ApprovedPrimaryAccess, ReadyEvidenceReader, ReadyLaunchAuthority, ReadyLease, SessionRoutes,
+    TurnError, TurnHost, TurnRequest,
 };
 #[cfg(any(test, feature = "team-sessions"))]
 pub use super::validation::session::{OwnedPeerLaunch, TeamBindingError};
@@ -256,7 +256,8 @@ fn failure(error: TurnError) -> ServiceFault {
     }
 }
 
-impl<S, A, C, E, L> Operation for Arc<Turns<SessionWorker<S, A, C, E, L>, CombinedLease<L::Lease, ApprovalLease>>>
+impl<S, A, C, E, L> Operation
+    for Arc<Turns<SessionWorker<S, A, C, E, L>, CombinedLease<ReadyLease<L::Lease, A::Lease>, ApprovalLease>>>
 where
     E: ReadyEvidenceReader + 'static,
     L: ReadyLaunchAuthority + 'static,
@@ -602,7 +603,7 @@ where
         workers: Vec<Self>,
         client: &async_nats::Client,
         endpoint: Option<MessagesEndpoint>,
-    ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
+    ) -> Result<Installed<CombinedLease<ReadyLease<L::Lease, A::Lease>, ApprovalLease>>, SettingsError> {
         Ok(
             Self::install_with_stop(workers, client, endpoint, CancellationToken::new(), Dispatch::Shared)
                 .await?
@@ -618,8 +619,8 @@ where
         dispatch: Dispatch,
     ) -> Result<
         (
-            Installed<CombinedLease<L::Lease, ApprovalLease>>,
-            Arc<Turns<Self, CombinedLease<L::Lease, ApprovalLease>>>,
+            Installed<CombinedLease<ReadyLease<L::Lease, A::Lease>, ApprovalLease>>,
+            Arc<Turns<Self, CombinedLease<ReadyLease<L::Lease, A::Lease>, ApprovalLease>>>,
         ),
         SettingsError,
     > {

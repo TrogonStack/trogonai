@@ -143,7 +143,7 @@ where
     ) -> Result<
         (
             (String, String),
-            trogon_session_plan::CombinedLease<L::Lease, ApprovalLease>,
+            trogon_session_plan::CombinedLease<super::ReadyLease<L::Lease, A::Lease>, ApprovalLease>,
         ),
         TurnError,
     >

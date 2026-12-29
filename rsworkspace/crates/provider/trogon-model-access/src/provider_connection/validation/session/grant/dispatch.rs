@@ -72,6 +72,7 @@ where
     E: ReadyEvidenceReader,
     L: ReadyLaunchAuthority,
     L::Lease: 'static,
+    A::Lease: 'static,
     P: SessionAdmissionLease + 'static,
 {
     /// Admit the same bytes that the relay will sign and send. The grant
@@ -111,7 +112,7 @@ where
         invocation: &PrimaryInvocation<'_>,
         proof: &PrimaryProof,
         client: ReleaseClient<async_nats::Client, SystemClock>,
-    ) -> Result<PrimaryStream<L::Lease, P>, DispatchError> {
+    ) -> Result<PrimaryStream<super::super::ReadyLease<L::Lease, A::Lease>, P>, DispatchError> {
         #[cfg(not(test))]
         let (uri, _) = self.ticket.target.direct_endpoint()?;
         self.dispatch_using(invocation, proof, client, async {
@@ -135,7 +136,7 @@ where
         proof: &PrimaryProof,
         client: ReleaseClient<async_nats::Client, SystemClock>,
         preflight: impl Future<Output = Result<ProviderTransport, ProviderTransportError>>,
-    ) -> Result<PrimaryStream<L::Lease, P>, DispatchError> {
+    ) -> Result<PrimaryStream<super::super::ReadyLease<L::Lease, A::Lease>, P>, DispatchError> {
         let (uri, accept) = self.ticket.target.direct_endpoint()?;
         let RouteCredential::Static(pin) = &self.route.credential else {
             return Err(GrantError::Denied.into());

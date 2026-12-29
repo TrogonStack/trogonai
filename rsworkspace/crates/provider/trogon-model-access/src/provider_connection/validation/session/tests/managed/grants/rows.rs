@@ -202,6 +202,16 @@ impl Scenario<'_> {
             ));
         }
 
+        // Even an immediate model-policy renewal requires a new grant.
+        let retired = self.issue(policy).await;
+        let id = retired.primary_invocation_id("revoked").unwrap();
+        self.session.model_policy.send_replace(false);
+        self.session.model_policy.send_replace(true);
+        assert!(matches!(
+            self.sign_and_admit(&retired, policy, id, &body).await,
+            Err(GrantError::Revoked)
+        ));
+
         let revoked = self.issue(policy).await;
         let sibling = self.issue(policy).await;
         let id = sibling.primary_invocation_id("revoked").unwrap();

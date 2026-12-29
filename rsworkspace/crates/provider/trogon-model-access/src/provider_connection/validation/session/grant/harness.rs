@@ -63,6 +63,7 @@ pub struct PrimaryBackend<G> {
 
 impl<S, A, C, E, L, P> PrimaryGrant<S, A, C, E, L, P>
 where
+    A: SessionAdmission,
     L: ReadyLaunchAuthority,
     P: SessionAdmissionLease,
 {
@@ -99,7 +100,7 @@ where
     }
 }
 
-impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>> {
+impl<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<PrimaryGrant<S, A, C, E, L, P>> {
     #[cfg(test)]
     pub(in crate::provider_connection::validation::session) fn set_completion_gate(
         &mut self,
@@ -118,7 +119,7 @@ impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<PrimaryGrant<S, A, C
     }
 }
 
-impl<S, A, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
+impl<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
     fn operation_digest(&self, domain: &[u8], prompt: &[u8; 32], writer: &SubjectPrincipal, turn: &str) -> [u8; 32] {
         let grant = self;
         // A replacement grant has a new ticket ID. Bind the stable evidence
