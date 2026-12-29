@@ -8,12 +8,13 @@
 #[cfg(test)]
 mod tests;
 
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroU64};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
 use trogon_nats::NatsConfig;
-use trogon_peer_nats::PeerRequesterConfig;
+use trogon_peer_nats::{PeerRequesterConfig, PeerRpcClient};
 use trogon_session_plan::{ManagedPlanSourceLease, ManagedReadyPlanIdentity, PlanOwners};
 use trogon_session_store::{
     AssistantOutcomeAuthority, AssistantStartAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey,
@@ -21,15 +22,16 @@ use trogon_session_store::{
 };
 use trogon_team_nats::{TrustedTeamSessionRuntime, VerifiedBrokerAccount};
 use trogon_team_rpc::{
-    DirectAssignment, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once,
-    run_enrolled_sender_once,
+    DirectAssignment, DirectRecovery, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError,
+    run_enrolled_once, run_enrolled_sender_once,
 };
 use uuid::Uuid;
 
 use super::super::validation::session::{
-    ApprovedLaunch, ManagedTurnCall, OwnedPeerLaunch, ReadyEvidenceReader, SenderRecoveryJournal, TeamBindingError,
+    ApprovedLaunch, ApprovedPrimaryAccess, ManagedTurnCall, OwnedPeerLaunch, ReadyEvidenceReader,
+    SenderRecoveryJournal, TeamBindingError, VerifiedReadyRoute,
 };
-use super::{Caller, ManagedSessionWorker, SessionPeerError, SessionWorker, TurnRequest};
+use super::{Caller, ManagedSessionWorker, OwnedSessionTurn, SessionPeerError, SessionWorker, TurnRequest};
 
 /// Fail-closed outcomes for one supervised preissued Session review.
 ///
@@ -108,6 +110,29 @@ enum LaunchInventory {
     Owned(OwnedSessionAssignment),
 }
 
+/// Shared launch, run and optional sender retention after Ready verification.
+struct PreparedInstalledPeer<'a> {
+    launch: OwnedPeerLaunch,
+    turn: InstalledTurn<'a>,
+    confirm_reply: bool,
+}
+
+struct InstalledTurn<'a> {
+    run: TrustedPeerRun,
+    retention: Option<SenderRetention<'a>>,
+    client: async_nats::Client,
+    responder: async_nats::Client,
+    revision: StreamPosition,
+    turn_id: Uuid,
+}
+
+struct SenderRetention<'a> {
+    journal: &'a SenderRecoveryJournal,
+    access: Arc<ApprovedPrimaryAccess>,
+    inventory: NonZeroU64,
+    request: DirectRecovery,
+}
+
 fn require_turn(turn_id: Uuid) -> Result<(), PreissuedSessionReviewError> {
     if turn_id.is_nil() {
         return Err(PreissuedSessionReviewError::Turn);
@@ -124,6 +149,156 @@ fn require_live_expiry(expires_at_ms: u64) -> Result<(), PreissuedSessionReviewE
         return Err(TeamBindingError::Assignment.into());
     }
     Ok(())
+}
+
+async fn claim_launch(
+    inventory: LaunchInventory,
+    ready: &VerifiedReadyRoute,
+    broker: VerifiedBrokerAccount,
+    js: &async_nats::jetstream::Context,
+    peer: PeerRequesterConfig,
+) -> Result<OwnedPeerLaunch, PreissuedSessionReviewError> {
+    match inventory {
+        LaunchInventory::Preissued => Ok(OwnedPeerLaunch::from_preissued(ready, broker, js, peer).await?),
+        LaunchInventory::Owned(OwnedSessionAssignment { runtime, expires_at_ms }) => {
+            // Match the preissued claim: refuse a broker that does
+            // not pin this verified Ready route before ownership.
+            if broker.as_str() != ready.launch().tenant.as_str() {
+                return Err(TeamBindingError::Assignment.into());
+            }
+            require_live_expiry(expires_at_ms)?;
+            Ok(OwnedPeerLaunch::new(broker, runtime, peer, expires_at_ms)?)
+        }
+    }
+}
+
+fn sender_retention<'a>(
+    role: &TurnRole<'a>,
+    access: Arc<ApprovedPrimaryAccess>,
+    launch: &OwnedPeerLaunch,
+) -> Result<Option<SenderRetention<'a>>, PreissuedSessionReviewError> {
+    match role {
+        TurnRole::Sender(assignment, Some(journal)) => Ok(Some(SenderRetention {
+            journal,
+            access,
+            inventory: launch.preissued_revision()?,
+            request: assignment.recovery(),
+        })),
+        _ => Ok(None),
+    }
+}
+
+fn assign_enrolled_run(
+    role: TurnRole<'_>,
+    launch: OwnedPeerLaunch,
+    acp_prefix: String,
+    client: async_nats::Client,
+    ready: &VerifiedReadyRoute,
+) -> Result<(OwnedPeerLaunch, TrustedPeerRun), PreissuedSessionReviewError> {
+    match role {
+        TurnRole::Sender(assignment, _) => {
+            let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
+            Ok((launch, run.with_direct_assignment(assignment)?))
+        }
+        TurnRole::Autonomous(sender) => {
+            let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
+            Ok((launch, run.with_expected_assignment(sender)?))
+        }
+        TurnRole::Review(sender) => {
+            let (launch, run) = launch.into_review_run(
+                acp_prefix,
+                NonZeroU32::MIN,
+                client,
+                ready,
+                ReviewPromptStrategy::BeforePrompt,
+            )?;
+            let run = match sender {
+                Some(sender) => run.with_expected_assignment(sender)?,
+                None => run,
+            };
+            Ok((launch, run))
+        }
+    }
+}
+
+async fn prepare_installed_peer<'a>(
+    inventory: LaunchInventory,
+    role: TurnRole<'a>,
+    ready: &VerifiedReadyRoute,
+    access: Arc<ApprovedPrimaryAccess>,
+    js: &async_nats::jetstream::Context,
+    review: PreissuedSessionReview,
+) -> Result<PreparedInstalledPeer<'a>, PreissuedSessionReviewError> {
+    let PreissuedSessionReview {
+        broker,
+        peer,
+        client,
+        responder,
+        acp_prefix,
+        revision,
+        turn_id,
+    } = review;
+    let confirm_reply = matches!(&role, TurnRole::Sender(..));
+    let launch = claim_launch(inventory, ready, broker, js, peer).await?;
+    let retention = sender_retention(&role, access, &launch)?;
+    let (launch, run) = assign_enrolled_run(role, launch, acp_prefix, client.clone(), ready)?;
+    Ok(PreparedInstalledPeer {
+        launch,
+        turn: InstalledTurn {
+            run,
+            retention,
+            client,
+            responder,
+            revision,
+            turn_id,
+        },
+        confirm_reply,
+    })
+}
+
+async fn enroll_installed_turn<L, C>(
+    lease: &L,
+    installed: InstalledTurn<'_>,
+    rpc: &PeerRpcClient,
+    turn: OwnedSessionTurn,
+    confirm: Option<C>,
+) -> Result<(), TrustedPeerRunError>
+where
+    L: SessionAdmissionLease,
+    C: AsyncFnOnce(String) -> Result<(), TrustedPeerRunError>,
+{
+    let InstalledTurn {
+        run,
+        retention,
+        client,
+        responder,
+        revision,
+        turn_id,
+    } = installed;
+    lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
+    if let Some(SenderRetention {
+        journal,
+        access,
+        inventory,
+        request,
+    }) = retention
+    {
+        journal
+            .remember(&access, inventory, revision, turn_id, &request)
+            .await?;
+        lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
+    }
+    let invoke = async move |prompt: String| {
+        let answer = turn
+            .run(revision, turn_id, prompt)
+            .await
+            .map_err(|_| std::io::Error::other("Session turn failed"))?;
+        Ok(answer.text)
+    };
+    match confirm {
+        Some(confirm) => run_enrolled_sender_once(rpc, client, responder, run, invoke, confirm).await,
+        None => run_enrolled_once(rpc, client, responder, run, invoke).await,
+    }
 }
 
 impl<S, A, C, E> SessionWorker<S, A, C, E, ApprovedLaunch>
@@ -269,20 +444,12 @@ where
         role: TurnRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        let PreissuedSessionReview {
-            broker,
-            peer,
-            client,
-            responder,
-            acp_prefix,
-            revision,
-            turn_id,
-        } = review;
+        let PreissuedSessionReview { revision, turn_id, .. } = review;
         require_turn(turn_id)?;
         tokio::pin!(shutdown);
         // All operations before installation are reads. Resolve the route
         // from this worker’s approval so callers cannot swap Ready attempts.
-        let (lease, (launch, run), confirm, retention) = tokio::select! {
+        let (lease, prepared, confirm) = tokio::select! {
             biased;
             () = &mut shutdown => return Ok(None),
             assignment = async {
@@ -295,86 +462,34 @@ where
                 let ready = self.routes.verify_ready(
                     &self.runtime, &access.reader, &access.key, &access.attempt, &digest,
                 ).await.map_err(TeamBindingError::from)?;
-                let launch = match inventory {
-                    LaunchInventory::Preissued => {
-                        OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?
-                    }
-                    LaunchInventory::Owned(OwnedSessionAssignment {
-                        runtime,
-                        expires_at_ms,
-                    }) => {
-                        // Match the preissued claim: refuse a broker that does
-                        // not pin this verified Ready route before ownership.
-                        if broker.as_str() != ready.launch().tenant.as_str() {
-                            return Err(TeamBindingError::Assignment.into());
-                        }
-                        require_live_expiry(expires_at_ms)?;
-                        OwnedPeerLaunch::new(broker, runtime, peer, expires_at_ms)?
-                    }
-                };
-                let retention = match &role {
-                    TurnRole::Sender(assignment, Some(journal)) => Some((
-                        *journal, access.clone(), launch.preissued_revision()?, assignment.recovery(),
-                    )),
-                    _ => None,
-                };
-                let confirm = matches!(&role, TurnRole::Sender(..)).then(|| {
+                let prepared = prepare_installed_peer(
+                    inventory,
+                    role,
+                    &ready,
+                    access.clone(),
+                    js,
+                    review,
+                )
+                .await?;
+                let confirm = prepared.confirm_reply.then(|| {
                     self.reply_confirmation(ready.identity(), revision, turn_id)
                 });
-                let assigned = match role {
-                    TurnRole::Sender(assignment, _) => {
-                        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-                        (launch, run.with_direct_assignment(assignment)?)
-                    }
-                    TurnRole::Autonomous(sender) => {
-                        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-                        (launch, run.with_expected_assignment(sender)?)
-                    }
-                    TurnRole::Review(sender) => {
-                        let (launch, run) = launch.into_review_run(
-                            acp_prefix,
-                            NonZeroU32::MIN,
-                            client.clone(),
-                            &ready,
-                            ReviewPromptStrategy::BeforePrompt,
-                        )?;
-                        let run = match sender {
-                            Some(sender) => run.with_expected_assignment(sender)?,
-                            None => run,
-                        };
-                        (launch, run)
-                    }
-                };
-                Ok::<_, PreissuedSessionReviewError>((lease, assigned, confirm, retention))
+                Ok::<_, PreissuedSessionReviewError>((lease, prepared, confirm))
             } => assignment?,
         };
         lease.require_live().map_err(|_| TeamBindingError::Assignment)?;
+        let PreparedInstalledPeer {
+            launch,
+            turn: installed,
+            ..
+        } = prepared;
         let outcome = self
             .run_with_owned_session_turn(
                 nats,
                 js,
                 launch,
-                client.clone(),
-                |rpc, turn| async move {
-                    lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                    if let Some((journal, access, inventory, request)) = retention {
-                        journal
-                            .remember(&access, inventory, revision, turn_id, &request)
-                            .await?;
-                        lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                    }
-                    let invoke = async move |prompt: String| {
-                        let answer = turn
-                            .run(revision, turn_id, prompt)
-                            .await
-                            .map_err(|_| std::io::Error::other("Session turn failed"))?;
-                        Ok(answer.text)
-                    };
-                    match confirm {
-                        Some(confirm) => run_enrolled_sender_once(&rpc, client, responder, run, invoke, confirm).await,
-                        None => run_enrolled_once(&rpc, client, responder, run, invoke).await,
-                    }
-                },
+                installed.client.clone(),
+                |rpc, turn| async move { enroll_installed_turn(&lease, installed, &rpc, turn, confirm).await },
                 shutdown,
             )
             .await?;
@@ -529,20 +644,12 @@ where
         role: TurnRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        let PreissuedSessionReview {
-            broker,
-            peer,
-            client,
-            responder,
-            acp_prefix,
-            revision,
-            turn_id,
-        } = review;
+        let PreissuedSessionReview { revision, turn_id, .. } = review;
         require_turn(turn_id)?;
         tokio::pin!(shutdown);
         // All operations before installation are reads. Resolve the route
         // from this worker’s approval so callers cannot swap Ready attempts.
-        let (lease, (launch, run), confirm, retention) = tokio::select! {
+        let (lease, prepared, confirm) = tokio::select! {
             biased;
             () = &mut shutdown => return Ok(None),
             assignment = async {
@@ -559,84 +666,34 @@ where
                 let ready = self.routes.verify_ready(
                     &reads, &access.reader, &access.key, &access.attempt, &digest,
                 ).await.map_err(TeamBindingError::from)?;
-                let launch = match inventory {
-                    LaunchInventory::Preissued => {
-                        OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?
-                    }
-                    LaunchInventory::Owned(OwnedSessionAssignment {
-                        runtime,
-                        expires_at_ms,
-                    }) => {
-                        if broker.as_str() != ready.launch().tenant.as_str() {
-                            return Err(TeamBindingError::Assignment.into());
-                        }
-                        require_live_expiry(expires_at_ms)?;
-                        OwnedPeerLaunch::new(broker, runtime, peer, expires_at_ms)?
-                    }
-                };
-                let retention = match &role {
-                    TurnRole::Sender(assignment, Some(journal)) => Some((
-                        *journal, access.clone(), launch.preissued_revision()?, assignment.recovery(),
-                    )),
-                    _ => None,
-                };
-                let confirm = matches!(&role, TurnRole::Sender(..)).then(|| {
+                let prepared = prepare_installed_peer(
+                    inventory,
+                    role,
+                    &ready,
+                    access.clone(),
+                    js,
+                    review,
+                )
+                .await?;
+                let confirm = prepared.confirm_reply.then(|| {
                     self.reply_confirmation(ready.identity(), revision, turn_id)
                 });
-                let assigned = match role {
-                    TurnRole::Sender(assignment, _) => {
-                        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-                        (launch, run.with_direct_assignment(assignment)?)
-                    }
-                    TurnRole::Autonomous(sender) => {
-                        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-                        (launch, run.with_expected_assignment(sender)?)
-                    }
-                    TurnRole::Review(sender) => {
-                        let (launch, run) = launch.into_review_run(
-                            acp_prefix,
-                            NonZeroU32::MIN,
-                            client.clone(),
-                            &ready,
-                            ReviewPromptStrategy::BeforePrompt,
-                        )?;
-                        let run = match sender {
-                            Some(sender) => run.with_expected_assignment(sender)?,
-                            None => run,
-                        };
-                        (launch, run)
-                    }
-                };
-                Ok::<_, PreissuedSessionReviewError>((lease, assigned, confirm, retention))
+                Ok::<_, PreissuedSessionReviewError>((lease, prepared, confirm))
             } => assignment?,
         };
         lease.require_live().map_err(|_| TeamBindingError::Assignment)?;
+        let PreparedInstalledPeer {
+            launch,
+            turn: installed,
+            ..
+        } = prepared;
         let outcome = self
             .run_with_owned_session_turn(
                 nats,
                 js,
                 launch,
-                client.clone(),
-                |rpc, turn| async move {
-                    lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                    if let Some((journal, access, inventory, request)) = retention {
-                        journal
-                            .remember(&access, inventory, revision, turn_id, &request)
-                            .await?;
-                        lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                    }
-                    let invoke = async move |prompt: String| {
-                        let answer = turn
-                            .run(revision, turn_id, prompt)
-                            .await
-                            .map_err(|_| std::io::Error::other("Session turn failed"))?;
-                        Ok(answer.text)
-                    };
-                    match confirm {
-                        Some(confirm) => run_enrolled_sender_once(&rpc, client, responder, run, invoke, confirm).await,
-                        None => run_enrolled_once(&rpc, client, responder, run, invoke).await,
-                    }
-                },
+                installed.client.clone(),
+                |rpc, turn| async move { enroll_installed_turn(&lease, installed, &rpc, turn, confirm).await },
                 shutdown,
             )
             .await?;
@@ -644,7 +701,7 @@ where
     }
 
     // Confirm through watched turn inventory. Never mints approvals.
-    pub(super) fn reply_confirmation(
+    pub(in crate::provider_connection) fn reply_confirmation(
         &self,
         identity: &ManagedReadyPlanIdentity,
         revision: StreamPosition,
