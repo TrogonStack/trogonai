@@ -56,6 +56,8 @@ fn role_grants_match_production_builders() {
         (SessionApprovalOutput::Launch, ApprovalRole::Launch),
         (SessionApprovalOutput::Primary, ApprovalRole::Primary),
         (SessionApprovalOutput::Reader, ApprovalRole::ReadOnly),
+        (SessionApprovalOutput::Scheduler, ApprovalRole::Scheduler),
+        (SessionApprovalOutput::ExitObserver, ApprovalRole::ExitObserver),
     ] {
         let grants = ApprovalPermissions::for_role(&tenant, role).unwrap();
         let printed = json(&tenant, output);

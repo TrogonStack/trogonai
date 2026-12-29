@@ -166,7 +166,6 @@ impl ManagedSession {
         let journal = SenderRecoveryJournal::open(js, routes.tenant.clone(), recovery_keys.clone())
             .await
             .unwrap();
-        approvals::provision(js, &routes.tenant).await;
         let lead_sealing = turn::completions_authority(&routes.tenant);
         let prepare = async |session: &ManagedSession,
                              routes: &Arc<Routes>,

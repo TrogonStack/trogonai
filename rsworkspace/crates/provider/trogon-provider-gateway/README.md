@@ -2376,10 +2376,12 @@ For JetStream-backed approvals, use the
 `AttemptApprovals` stores one digest and absolute expiry for each owner
 and attempt. The launch digest covers the execution subject, original start
 digest, artifact measurements and both public keys. The primary digest covers
-the reader, audience, plan, model and encoded driver reference. Both include
+the reader, audience, plan, model and encoded driver reference. The scheduler
+and exit observer each approve the execution service principal and exact
+command bytes under separate subjects. All four digests include
 the tenant, Session key and attempt. A new reader needs the original trusted
 inventory. The records cannot reconstruct it. The broker authenticates the
-issuer through separate subject grants. A principal that can write either
+issuer through separate subject grants. A principal that can write a role's
 subject is trusted to issue that kind of approval.
 
 Configure `SessionRoutes` with a trusted `ReadyEvidenceReader` and a separate
@@ -2411,7 +2413,14 @@ identity with the reader permissions plus publication on
 `$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the Model Access
 reader.
 
-In the execution service, bind the scheduler's original
+For JetStream decisions, use `session-approval-config --output scheduler`
+and `--output exit-observer` with the public tenant account. Obtain the
+start approval through `watch_start` and pass it to
+`SupervisedAttempt::from_approval`. After termination, pass the independent
+`watch_end` approval to `end_approved`. Keep the attempt handle in the
+execution service throughout its lifetime.
+
+For in-process decisions, bind the scheduler's original
 `StartExecutionAttempt` bytes and its withdrawal signal and deadline with
 `IssuedExecutionCommand::bind`. Use one signal per decision. A change or
 closed channel invalidates that decision permanently. Build `IssuedLaunch`

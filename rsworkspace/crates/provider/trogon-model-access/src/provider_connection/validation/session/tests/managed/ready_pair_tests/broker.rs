@@ -31,6 +31,10 @@ pub(crate) struct Broker {
     launch_issuer: KeyPair,
     /// Independent primary-role approval issuer. Distinct from launch and reader.
     primary_issuer: KeyPair,
+    /// Independent scheduler-role approval issuer. Distinct from launch, primary, exit, and reader.
+    scheduler_issuer: KeyPair,
+    /// Independent exit-observer approval issuer. Distinct from launch, primary, scheduler, and reader.
+    exit_observer_issuer: KeyPair,
     /// Read-only approval history identity. Cannot grant either role.
     approval_reader: KeyPair,
     agents: Vec<(String, KeyPair)>,
@@ -135,10 +139,14 @@ impl Broker {
         let relay = KeyPair::new_user();
         let launch_issuer = KeyPair::new_user();
         let primary_issuer = KeyPair::new_user();
+        let scheduler_issuer = KeyPair::new_user();
+        let exit_observer_issuer = KeyPair::new_user();
         let approval_reader = KeyPair::new_user();
         let tenant = TenantAccount::parse(&account_id).expect("fixture broker tenant");
         let launch_grants = approval_grants(&tenant, ApprovalRole::Launch);
         let primary_grants = approval_grants(&tenant, ApprovalRole::Primary);
+        let scheduler_grants = approval_grants(&tenant, ApprovalRole::Scheduler);
+        let exit_observer_grants = approval_grants(&tenant, ApprovalRole::ExitObserver);
         let reader_grants = approval_grants(&tenant, ApprovalRole::ReadOnly);
         let agents: Vec<_> = ["quinn", "remy"]
             .into_iter()
@@ -187,6 +195,8 @@ impl Broker {
             }),
             approval_user(&launch_issuer, &launch_grants),
             approval_user(&primary_issuer, &primary_grants),
+            approval_user(&scheduler_issuer, &scheduler_grants),
+            approval_user(&exit_observer_issuer, &exit_observer_grants),
             approval_user(&approval_reader, &reader_grants),
         ];
 
@@ -240,6 +250,8 @@ impl Broker {
             relay,
             launch_issuer,
             primary_issuer,
+            scheduler_issuer,
+            exit_observer_issuer,
             approval_reader,
             agents,
             responders,
@@ -274,8 +286,24 @@ impl Broker {
         async_nats::jetstream::new(self.connect(&self.primary_issuer, Some(inbox)).await)
     }
 
+    /// Least-privilege JetStream client that may grant scheduler-role attempt approvals.
+    pub(in super::super::super) async fn scheduler(&self) -> async_nats::jetstream::Context {
+        let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::Scheduler)
+            .inbox_prefix()
+            .to_owned();
+        async_nats::jetstream::new(self.connect(&self.scheduler_issuer, Some(inbox)).await)
+    }
+
+    /// Least-privilege JetStream client that may grant exit-observer attempt approvals.
+    pub(in super::super::super) async fn exit_observer(&self) -> async_nats::jetstream::Context {
+        let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::ExitObserver)
+            .inbox_prefix()
+            .to_owned();
+        async_nats::jetstream::new(self.connect(&self.exit_observer_issuer, Some(inbox)).await)
+    }
+
     /// Least-privilege JetStream client that may inspect attempt-approval history only.
-    pub(super) async fn approval_reader(&self) -> async_nats::jetstream::Context {
+    pub(in super::super::super) async fn approval_reader(&self) -> async_nats::jetstream::Context {
         let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::ReadOnly)
             .inbox_prefix()
             .to_owned();

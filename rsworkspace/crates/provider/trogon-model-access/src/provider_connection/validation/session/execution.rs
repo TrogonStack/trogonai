@@ -13,7 +13,10 @@ use trogon_identity_types::SubjectPrincipal;
 use trogon_session_plan::{ManagedPlanAdmission, ManagedPlanSourceLease, PlanError, PlanOwners, RegisteredPlanDecoder};
 use trogon_session_store::{SessionAdmissionLease, SessionError, SessionFactCodec, SessionKey, SessionRuntime};
 
-use super::{ApprovalLease, ApprovedLaunch, ReadyLaunch, SupervisorReady, TenantAccount, wire};
+use super::{
+    ApprovalLease, ApprovedEndCommand, ApprovedLaunch, ApprovedStartCommand, ReadyLaunch, SupervisorReady,
+    TenantAccount, wire,
+};
 use policy::{AttemptPolicy, Phase};
 
 /// Exact command bytes and one retained decision from an authenticated
@@ -41,6 +44,11 @@ pub struct IssuedLaunch {
     pub start: IssuedExecutionCommand,
 }
 
+enum ExitAuthority {
+    InProcess,
+    Broker,
+}
+
 struct Registration {
     launch: ReadyLaunch,
     lease: ApprovalLease,
@@ -54,6 +62,7 @@ pub struct SupervisedAttempt<S, O, C> {
     owners: Arc<O>,
     codec: Arc<C>,
     launch: IssuedLaunch,
+    exit_authority: ExitAuthority,
     started: OnceLock<[u8; 32]>,
     ready: OnceLock<Registration>,
 }
@@ -65,14 +74,65 @@ where
     C: SessionFactCodec,
 {
     pub fn new(store: Arc<S>, owners: Arc<O>, codec: Arc<C>, launch: IssuedLaunch) -> Self {
+        Self::with_authority(store, owners, codec, launch, ExitAuthority::InProcess)
+    }
+
+    fn with_authority(
+        store: Arc<S>,
+        owners: Arc<O>,
+        codec: Arc<C>,
+        launch: IssuedLaunch,
+        exit_authority: ExitAuthority,
+    ) -> Self {
         Self {
             store,
             owners,
             codec,
             launch,
+            exit_authority,
             started: OnceLock::new(),
             ready: OnceLock::new(),
         }
+    }
+
+    /// Use the scheduler's original coordinates and withdrawal signal together.
+    /// The service must open the store, codec and plan owner for this tenant.
+    pub fn from_approval(
+        store: Arc<S>,
+        owners: Arc<O>,
+        codec: Arc<C>,
+        tenant: &TenantAccount,
+        approval: ApprovedStartCommand,
+    ) -> Result<Self, PlanError> {
+        let pins = approval.pins;
+        if &pins.tenant != tenant {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        let start = IssuedExecutionCommand::bind(pins.original, approval.live, approval.deadline)?;
+        Ok(Self::with_authority(
+            store,
+            owners,
+            codec,
+            IssuedLaunch {
+                tenant: pins.tenant,
+                key: pins.key,
+                caller: pins.caller,
+                start,
+            },
+            ExitAuthority::Broker,
+        ))
+    }
+
+    /// Retire only the execution approved by the exit observer. The runtime
+    /// checks the command's attempt ID against the same authenticated start.
+    pub async fn end_approved(&self, approval: &ApprovedEndCommand) -> Result<StreamPosition, SessionError> {
+        let pins = &approval.pins;
+        if pins.tenant != self.launch.tenant || pins.key != self.launch.key || pins.caller != self.launch.caller {
+            return Err(SessionError::SourceChanged);
+        }
+        let exit = IssuedExecutionCommand::bind(pins.original.clone(), approval.live.clone(), approval.deadline)
+            .map_err(|error| SessionError::Admission(Box::new(error)))?;
+        self.retire(&exit).await
     }
 
     fn runtime<'a>(
@@ -153,9 +213,16 @@ where
             .await
     }
 
-    /// The exit observer retains separate authority so it may retire the
-    /// original attempt after launch approval expires or is withdrawn.
+    /// Only for launches issued in process. Broker-scheduled attempts always
+    /// require the exit observer's independent approval through end_approved.
     pub async fn end(&self, exit: &IssuedExecutionCommand) -> Result<StreamPosition, SessionError> {
+        if matches!(self.exit_authority, ExitAuthority::Broker) {
+            return Err(SessionError::SourceChanged);
+        }
+        self.retire(exit).await
+    }
+
+    async fn retire(&self, exit: &IssuedExecutionCommand) -> Result<StreamPosition, SessionError> {
         let digest = self.started.get().ok_or(SessionError::SourceChanged)?;
         self.runtime(Phase::End(exit, digest))?
             .end_execution_attempt(&self.launch.caller, &self.launch.key, &exit.original)

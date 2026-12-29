@@ -1,9 +1,18 @@
-use std::{convert::Infallible, num::NonZeroU32, sync::Arc};
+use std::{
+    convert::Infallible,
+    num::NonZeroU32,
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
-use super::super::{ApprovedLaunch, IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisorReady};
+use super::super::{
+    ApprovedLaunch, AttemptApprovals, EndCommandPins, IssuedExecutionCommand, IssuedLaunch, StartCommandPins,
+    SupervisedAttempt, SupervisorReady,
+};
+use super::managed::Broker;
 use async_nats::jetstream;
 use buffa::{Message, MessageName};
-use std::time::Instant;
+
 use tokio::sync::watch;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{
@@ -37,6 +46,26 @@ pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys,
 pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
 const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
+enum Schedule {
+    Local {
+        _owner: watch::Sender<bool>,
+    },
+    Broker {
+        pins: StartCommandPins,
+        revision: u64,
+        live: watch::Receiver<bool>,
+    },
+}
+
+fn expiry() -> u64 {
+    (SystemTime::now() + super::AUTHORITY_LIFETIME)
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+        .try_into()
+        .unwrap()
+}
+
 pub(super) struct History {
     pub(super) runtime: Arc<SessionRuntime<Store, ManagedPlanAdmission<Owners>, Codec>>,
     pub(super) key: SessionKey,
@@ -45,7 +74,7 @@ pub(super) struct History {
     pub(super) codec: Arc<Codec>,
     pub(super) admission: Arc<ManagedPlanAdmission<Owners>>,
     pub(super) execution: SupervisedAttempt<Store, Owners, Codec>,
-    launch_authority: watch::Sender<bool>,
+    schedule: Schedule,
     head: StreamPosition,
     plan_digest: wire::Digest,
 }
@@ -56,6 +85,7 @@ impl History {
         tenant: &TenantAccount,
         owners: Arc<Owners>,
         command: &wire::CreateSession,
+        broker: Option<&Broker>,
     ) -> Self {
         let namespace = NatsToken::new("workspace").unwrap();
         let key = SessionKey::new(namespace.clone(), &command.session_id).unwrap();
@@ -111,19 +141,45 @@ impl History {
             ..Default::default()
         };
         start.started_at.get_or_insert_default().seconds = 1;
-        let (launch_authority, live) = watch::channel(true);
-        let launch = IssuedLaunch {
-            tenant: tenant.clone(),
-            key: key.clone(),
-            caller: plan::launch_owner(),
-            start: IssuedExecutionCommand::bind(
-                start.encode_to_vec(),
-                live,
-                Instant::now() + super::AUTHORITY_LIFETIME,
+        let (execution, schedule) = if let Some(broker) = broker {
+            let scheduler = AttemptApprovals::open(&broker.scheduler().await, tenant.clone())
+                .await
+                .unwrap();
+            let reader = AttemptApprovals::open(&broker.approval_reader().await, tenant.clone())
+                .await
+                .unwrap();
+            let pins = StartCommandPins {
+                tenant: tenant.clone(),
+                key: key.clone(),
+                attempt: plan::ATTEMPT_ID.into(),
+                caller: plan::launch_owner(),
+                original: start.encode_to_vec(),
+            };
+            assert!(reader.watch_start(pins.clone()).await.is_err());
+            let revision = scheduler.approve_start(&pins, expiry()).await.unwrap();
+            let approval = reader.watch_start(pins.clone()).await.unwrap();
+            let live = approval.live.clone();
+            let execution =
+                SupervisedAttempt::from_approval(store.clone(), owners, codec.clone(), tenant, approval).unwrap();
+            (execution, Schedule::Broker { pins, revision, live })
+        } else {
+            let (owner, live) = watch::channel(true);
+            let launch = IssuedLaunch {
+                tenant: tenant.clone(),
+                key: key.clone(),
+                caller: plan::launch_owner(),
+                start: IssuedExecutionCommand::bind(
+                    start.encode_to_vec(),
+                    live,
+                    Instant::now() + super::AUTHORITY_LIFETIME,
+                )
+                .unwrap(),
+            };
+            (
+                SupervisedAttempt::new(store.clone(), owners, codec.clone(), launch),
+                Schedule::Local { _owner: owner },
             )
-            .unwrap(),
         };
-        let execution = SupervisedAttempt::new(store.clone(), owners, codec.clone(), launch);
         Self {
             runtime: Arc::new(runtime),
             key,
@@ -132,7 +188,7 @@ impl History {
             codec,
             admission,
             execution,
-            launch_authority,
+            schedule,
             head,
             plan_digest: command.execution_plan.plan_digest.as_option().unwrap().clone(),
         }
@@ -189,7 +245,7 @@ impl History {
         self.head = self.execution.mark_ready(&original).await.unwrap();
     }
 
-    pub(super) async fn terminate_attempt(&self) {
+    pub(super) async fn terminate_attempt(&self, broker: &Broker) {
         let mut command = wire::EndExecutionAttempt {
             session_id: self.key.session_id().into(),
             execution_attempt_id: plan::ATTEMPT_ID.into(),
@@ -197,19 +253,58 @@ impl History {
             ..Default::default()
         };
         command.ended_at.get_or_insert_default().seconds = 4;
-        // A withdrawn start grant cannot be revived by a fast reapproval.
-        self.launch_authority.send(false).unwrap();
-        self.launch_authority.send(true).unwrap();
+        let Schedule::Broker { pins, revision, live } = &self.schedule else {
+            panic!("retirement requires an authenticated scheduler");
+        };
+        let tenant = &pins.tenant;
+        let scheduler = AttemptApprovals::open(&broker.scheduler().await, tenant.clone())
+            .await
+            .unwrap();
+        let observer = AttemptApprovals::open(&broker.exit_observer().await, tenant.clone())
+            .await
+            .unwrap();
+        let reader = AttemptApprovals::open(&broker.approval_reader().await, tenant.clone())
+            .await
+            .unwrap();
+        scheduler.revoke_start(pins, *revision).await.unwrap();
+        let mut live = live.clone();
+        tokio::time::timeout(Duration::from_secs(5), live.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!*live.borrow());
         assert!(matches!(self.execution.start().await, Err(SessionError::Admission(_))));
-        let (_exit_owner, live) = watch::channel(true);
-        let exit = IssuedExecutionCommand::bind(
-            command.encode_to_vec(),
-            live,
-            Instant::now() + super::AUTHORITY_LIFETIME,
-        )
-        .unwrap();
-        self.execution.end(&exit).await.unwrap();
-        self.execution.end(&exit).await.unwrap();
+        assert!(scheduler.approve_start(pins, expiry()).await.is_err());
+
+        let end = EndCommandPins {
+            tenant: tenant.clone(),
+            key: self.key.clone(),
+            attempt: plan::ATTEMPT_ID.into(),
+            caller: plan::launch_owner(),
+            original: command.encode_to_vec(),
+        };
+        let (_owner, live) = watch::channel(true);
+        let local =
+            IssuedExecutionCommand::bind(end.original.clone(), live, Instant::now() + super::AUTHORITY_LIFETIME)
+                .unwrap();
+        assert!(matches!(
+            self.execution.end(&local).await,
+            Err(SessionError::SourceChanged)
+        ));
+        assert!(reader.watch_end(end.clone()).await.is_err());
+        let revision = observer.approve_end(&end, expiry()).await.unwrap();
+        let mut exit = reader.watch_end(end.clone()).await.unwrap();
+        self.execution.end_approved(&exit).await.unwrap();
+        self.execution.end_approved(&exit).await.unwrap();
+        observer.revoke_end(&end, revision).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), exit.live.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(
+            self.execution.end_approved(&exit).await,
+            Err(SessionError::Admission(_))
+        ));
     }
 
     async fn write(

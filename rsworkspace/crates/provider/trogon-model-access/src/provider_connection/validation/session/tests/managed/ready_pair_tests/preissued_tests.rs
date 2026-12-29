@@ -85,11 +85,10 @@ impl ManagedSession {
             &author.identity().project_id().value,
             route,
             routes.stores.history.clone(),
-            ("review-session", "review-agent"),
+            ("review-session", "review-agent", Some(broker)),
             None,
         )
         .await;
-        approvals::provision(js, &routes.tenant).await;
         let issued = approvals::Issued::new(broker, &reviewer, &review_routes, model).await;
         let (launch, review_policy) = issued.read(broker).await;
         review_routes.launches = launch;
@@ -220,7 +219,7 @@ impl ManagedSession {
                 assert!(*review_policy.live.borrow());
                 assert!(!release.is_closed());
                 match stop {
-                    Stop::Retired => reviewer.history.terminate_attempt().await,
+                    Stop::Retired => reviewer.history.terminate_attempt(broker).await,
                     Stop::Launch => issued.revoke_launch(broker).await,
                     Stop::Primary => issued.revoke_primary(broker).await,
                     Stop::Inventory => inventory

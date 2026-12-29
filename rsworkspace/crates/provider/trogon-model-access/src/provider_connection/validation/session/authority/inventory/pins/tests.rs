@@ -1,3 +1,5 @@
+use super::super::tests::{end_bytes as end_command, start_bytes as start_command};
+use buffa::Message as _;
 use ed25519_dalek::{SigningKey, VerifyingKey};
 use nkeys::KeyPair;
 use rand_core::OsRng;
@@ -5,9 +7,12 @@ use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::wire::agent;
-use trogon_session_store::SessionKey;
+use trogon_session_store::{SessionKey, wire};
 
-use super::{GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, TenantAccount, launch_digest, primary_digest};
+use super::{
+    EndCommandPins, GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, StartCommandPins, TenantAccount,
+    end_command_digest, launch_digest, primary_digest, start_command_digest,
+};
 
 fn tenant() -> TenantAccount {
     TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap()
@@ -153,4 +158,156 @@ fn launch_and_primary_domains_stay_separated() {
     let launch = launch();
     let access = primary();
     assert_ne!(launch_digest(&launch).unwrap(), primary_digest(&access).unwrap());
+}
+
+fn caller() -> SubjectPrincipal {
+    SubjectPrincipal::from_tokens("person", "scheduler").unwrap()
+}
+
+fn start_pins() -> StartCommandPins {
+    let account = tenant();
+    let session = key();
+    StartCommandPins {
+        tenant: account,
+        attempt: "attempt".into(),
+        original: start_command(session.session_id(), "attempt"),
+        key: session,
+        caller: caller(),
+    }
+}
+
+fn end_pins() -> EndCommandPins {
+    let account = tenant();
+    let session = key();
+    EndCommandPins {
+        tenant: account,
+        attempt: "attempt".into(),
+        original: end_command(session.session_id(), "attempt"),
+        key: session,
+        caller: caller(),
+    }
+}
+
+#[test]
+fn start_command_digest_binds_identity_and_rejects_substitutions() {
+    let original = start_pins();
+    let baseline = start_command_digest(&original).unwrap();
+    for change in 0..6 {
+        let mut pins = original.clone();
+        match change {
+            0 => pins.tenant = tenant(),
+            1 => {
+                pins.key = SessionKey::new(NatsToken::new("other").unwrap(), "session").unwrap();
+                pins.original = start_command(pins.key.session_id(), &pins.attempt);
+            }
+            2 => {
+                pins.key = SessionKey::new(pins.key.namespace().clone(), "other").unwrap();
+                pins.original = start_command(pins.key.session_id(), &pins.attempt);
+            }
+            3 => {
+                pins.attempt = "replacement".into();
+                pins.original = start_command(pins.key.session_id(), &pins.attempt);
+            }
+            4 => {
+                pins.caller = SubjectPrincipal::from_tokens("person", "other").unwrap();
+            }
+            _ => {
+                let mut command = wire::StartExecutionAttempt::decode_from_slice(&pins.original).unwrap();
+                command.attempt_number += 1;
+                pins.original = command.encode_to_vec();
+            }
+        }
+        assert_ne!(start_command_digest(&pins).unwrap(), baseline, "change {change}");
+    }
+
+    let mut pins = start_pins();
+    pins.attempt.clear();
+    assert!(matches!(start_command_digest(&pins), Err(GrantError::Denied)));
+    pins = start_pins();
+    pins.original.clear();
+    assert!(matches!(start_command_digest(&pins), Err(GrantError::Denied)));
+    pins = start_pins();
+    pins.original = start_command("other-session", &pins.attempt);
+    assert!(matches!(start_command_digest(&pins), Err(GrantError::Denied)));
+    pins = start_pins();
+    pins.original = start_command(pins.key.session_id(), "other-attempt");
+    assert!(matches!(start_command_digest(&pins), Err(GrantError::Denied)));
+    pins = start_pins();
+    pins.original = b"not-a-protobuf".to_vec();
+    assert!(matches!(start_command_digest(&pins), Err(GrantError::Denied)));
+}
+
+#[test]
+fn end_command_digest_binds_identity_and_rejects_substitutions() {
+    let original = end_pins();
+    let baseline = end_command_digest(&original).unwrap();
+    for change in 0..6 {
+        let mut pins = original.clone();
+        match change {
+            0 => pins.tenant = tenant(),
+            1 => {
+                pins.key = SessionKey::new(NatsToken::new("other").unwrap(), "session").unwrap();
+                pins.original = end_command(pins.key.session_id(), &pins.attempt);
+            }
+            2 => {
+                pins.key = SessionKey::new(pins.key.namespace().clone(), "other").unwrap();
+                pins.original = end_command(pins.key.session_id(), &pins.attempt);
+            }
+            3 => {
+                pins.attempt = "replacement".into();
+                pins.original = end_command(pins.key.session_id(), &pins.attempt);
+            }
+            4 => {
+                pins.caller = SubjectPrincipal::from_tokens("person", "other").unwrap();
+            }
+            _ => {
+                let mut command = wire::EndExecutionAttempt::decode_from_slice(&pins.original).unwrap();
+                command.detail = Some("changed".into());
+                pins.original = command.encode_to_vec();
+            }
+        }
+        assert_ne!(end_command_digest(&pins).unwrap(), baseline, "change {change}");
+    }
+
+    let mut pins = end_pins();
+    pins.attempt.clear();
+    assert!(matches!(end_command_digest(&pins), Err(GrantError::Denied)));
+    pins = end_pins();
+    pins.original = end_command(pins.key.session_id(), "other-attempt");
+    assert!(matches!(end_command_digest(&pins), Err(GrantError::Denied)));
+}
+
+#[test]
+fn start_and_end_command_domains_stay_separated() {
+    let start = start_pins();
+    let end = end_pins();
+    assert_ne!(start_command_digest(&start).unwrap(), end_command_digest(&end).unwrap());
+}
+
+#[test]
+fn command_approvals_reject_wrong_phase_and_incomplete_commands() {
+    let mut start = start_pins();
+    let mut end = end_pins();
+    std::mem::swap(&mut start.original, &mut end.original);
+    assert!(matches!(start_command_digest(&start), Err(GrantError::Denied)));
+    assert!(matches!(end_command_digest(&end), Err(GrantError::Denied)));
+
+    let mut start = start_pins();
+    let mut command = wire::StartExecutionAttempt::decode_from_slice(&start.original).unwrap();
+    command.authenticated_remote_subject = None;
+    start.original = command.encode_to_vec();
+    assert!(matches!(start_command_digest(&start), Err(GrantError::Denied)));
+
+    let mut end = end_pins();
+    let mut command = wire::EndExecutionAttempt::decode_from_slice(&end.original).unwrap();
+    command.outcome = wire::AttemptOutcome::ATTEMPT_OUTCOME_UNSPECIFIED.into();
+    end.original = command.encode_to_vec();
+    assert!(matches!(end_command_digest(&end), Err(GrantError::Denied)));
+}
+
+#[test]
+fn command_approvals_reject_duplicate_fields_before_decoding() {
+    let mut start = start_pins();
+    start.original.extend_from_within(..);
+    assert!(matches!(start_command_digest(&start), Err(GrantError::Denied)));
 }

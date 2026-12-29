@@ -158,9 +158,10 @@ checks the signed person's Project administrator role on each write.
 
 ## Publish independent Session approvals
 
-Use this procedure when the launch and model owners keep their
-approvals in JetStream. The deployment must authenticate the execution
-inventory, reader and model release independently of the Ready object.
+Use this procedure to keep Session approvals in JetStream. Authenticate
+the scheduler, execution owner, model owner and exit observer separately.
+Resolve the execution inventory, reader and model release independently
+of the Ready object.
 
 1. Set `TENANT_ACCOUNT` to the tenant's public NATS account key. Export
    the stream configuration and each role's grants as separate JSON documents.
@@ -168,8 +169,10 @@ inventory, reader and model release independently of the Ready object.
 
    ```sh
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output stream
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output scheduler
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output launch
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output primary
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output exit-observer
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output reader
    ```
 
@@ -185,20 +188,28 @@ inventory, reader and model release independently of the Ready object.
    output on separate identities. Set each client's `custom_inbox_prefix` to
    the value in its own document. These grants come from
    `ApprovalPermissions::for_role`. They allow stream info, message get
-   and replies in the role's inbox. Restrict publication to
-   `<account>.model-access.approvals.launch.*` for the execution owner
-   and `<account>.model-access.approvals.primary.*` for the model owner.
-   Give the reader neither publication grant. Keep all three identities
+   and replies in the role's inbox. Each publisher may write only to
+   `<account>.model-access.approvals.<role>.*`. Use the literal role from
+   its output. Give the reader no publication grant. Keep all five identities
    separate from the Team host and Peer workers. Deny those workloads
    access to the approval subjects, reply inboxes, stream administration,
    direct reads and consumer APIs.
-1. Open `AttemptApprovals` under each identity. The execution owner calls
+1. Open `AttemptApprovals` under each identity. Have the scheduler call
+   `approve_start` with `StartCommandPins` for the tenant, Session key,
+   attempt ID, execution service principal and original `StartExecutionAttempt`
+   bytes. Retain those bytes. Re-encoding the command can change its digest.
+   The execution service calls `watch_start` through the reader and passes
+   the approval to `SupervisedAttempt::from_approval`. Call `start` and bind
+   the returned Started digest to the measured launch.
+1. The execution owner calls
    `approve_launch` with its measured `ReadyLaunch`. The model owner calls
    `approve_primary` with its own `PrimaryAccessPins`. Choose short absolute
    expiries in Unix milliseconds. Keep each returned revision. An exact
    retry recovers the same revision without extending its deadline.
-1. In the Session host, call `watch_launch` and `watch_primary` with
-   independently resolved pins. Pass both results to
+1. In the execution service, pass the result of `watch_launch` and the
+   original supervisor to `register_ready`. Confirm the signed publication
+   before calling `mark_ready`. In the Session host, call `watch_launch`
+   and `watch_primary` with independently resolved pins. Pass both results to
    `SessionStorage::attach_approved_worker`. A missing record or a digest
    mismatch stops admission. Neither watch creates a grant.
 1. To stop an attempt, the corresponding owner calls `revoke_launch` or
@@ -207,6 +218,12 @@ inventory, reader and model release independently of the Ready object.
    two-second timeout. Withdrawal therefore takes time to propagate.
    Expiry, a failed read or a replaced stream invalidates the watch.
    Never reuse a withdrawn attempt or recreate a missing stream to resume it.
+1. Once the exit observer confirms termination, call `approve_end` with
+   `EndCommandPins` for the same execution service principal and the original
+   `EndExecutionAttempt` bytes. Pass the reader's `watch_end` result to
+   `end_approved`. Retirement can proceed after `revoke_start`. Revoking a
+   start prevents new start and Ready writes. It does not retire the attempt
+   or withdraw the launch and model grants from a running worker.
 
 ## Enable private assignments
 

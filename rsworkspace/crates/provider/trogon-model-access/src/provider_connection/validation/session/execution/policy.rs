@@ -56,6 +56,8 @@ impl<O: PlanOwners> PlanOwners for AttemptPolicy<'_, O> {
         key: &SessionKey,
     ) -> Result<Self::SourceLease, PlanError> {
         let grant = match self.phase {
+            // A scheduler withdrawal must fence a pending Ready append too.
+            // authorize_attempt_ready separately retains the launch lease.
             Phase::Start | Phase::Ready(_) => &self.launch.start,
             Phase::End(exit, _) => exit,
         };

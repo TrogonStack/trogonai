@@ -27,6 +27,7 @@ type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 pub(super) struct ManagedSession {
     expected_turn: plan::ExpectedTurn,
     launch_owner: watch::Sender<bool>,
+    launch_revision: Option<u64>,
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
     pub(super) history: History,
@@ -48,7 +49,7 @@ impl ManagedSession {
         provider: ProviderConnectionHistory,
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
-        Self::start_named(js, tenant, project, route, provider, ("session", "agent"), guest).await
+        Self::start_named(js, tenant, project, route, provider, ("session", "agent", None), guest).await
     }
 
     pub(super) async fn start_named(
@@ -57,14 +58,14 @@ impl ManagedSession {
         project: &str,
         route: ResolvedModelRoute,
         provider: ProviderConnectionHistory,
-        (session_id, agent_id): (&str, &str),
+        (session_id, agent_id, broker): (&str, &str, Option<&Broker>),
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
         let expected_turn = plan::ExpectedTurn::default();
         let (owners, command, plan, original_configuration) =
             plan::managed_named(project, route, session_id, agent_id, expected_turn.clone());
-        let mut history = History::create(js, tenant, owners, &command).await;
+        let mut history = History::create(js, tenant, owners, &command, broker).await;
         let start_digest = history.start().await;
         let namespace = history.key.namespace().clone();
         if js.get_object_store("READY").await.is_err() {
@@ -154,6 +155,20 @@ impl ManagedSession {
             history.execution.register_ready(approval, Arc::new(mismatched)),
             Err(trogon_session_plan::PlanError::OriginalSourceMismatch)
         ));
+        let (approval, launch_revision) = match broker {
+            Some(broker) => {
+                let (approved, revision) = broker.approve_attempt_launch(launch).await;
+                (approved, Some(revision))
+            }
+            None => (
+                ApprovedLaunch {
+                    launch,
+                    live,
+                    deadline: Instant::now() + AUTHORITY_LIFETIME,
+                },
+                None,
+            ),
+        };
         let routes = SessionRoutes::new(
             tenant.clone(),
             namespace,
@@ -164,15 +179,12 @@ impl ManagedSession {
                 invocations: PrimaryInvocationLedger::open(js).await.unwrap(),
             },
             reader,
-            ApprovedLaunch {
-                launch,
-                live,
-                deadline: Instant::now() + AUTHORITY_LIFETIME,
-            },
+            approval,
         );
         (
             Self {
                 launch_owner,
+                launch_revision,
                 relay_key,
                 guest,
                 js: js.clone(),
@@ -262,7 +274,14 @@ impl ManagedSession {
             routes.launches.launch = expected.clone();
         }
         self.launch_owner.send_replace(false);
-        assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Attestation)));
+        if self.launch_revision.is_some() {
+            // The local publisher has no authority over a broker-issued launch.
+            // The withdrawal case revokes the real record under its issuer.
+            assert!(!self.launch_owner.subscribe().same_channel(&routes.launches.live));
+            self.verify(routes).await.unwrap();
+        } else {
+            assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Attestation)));
+        }
         self.launch_owner.send_replace(true);
     }
 

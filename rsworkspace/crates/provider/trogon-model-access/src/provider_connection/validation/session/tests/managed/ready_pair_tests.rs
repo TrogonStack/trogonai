@@ -57,7 +57,7 @@ impl ManagedSession {
             &author.identity().project_id().value,
             route,
             routes.stores.history.clone(),
-            ("review-session", "review-agent"),
+            ("review-session", "review-agent", None),
             None,
         )
         .await;
@@ -212,7 +212,7 @@ impl ManagedSession {
             &author.identity().project_id().value,
             route,
             routes.stores.history.clone(),
-            ("review-session", "review-agent"),
+            ("review-session", "review-agent", None),
             None,
         )
         .await;
