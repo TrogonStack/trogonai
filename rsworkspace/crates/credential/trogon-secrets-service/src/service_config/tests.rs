@@ -639,6 +639,47 @@ fn the_environment_alone_configures_the_service_with_its_defaults() {
     assert_eq!(config.audit.component().as_str(), "secrets_service");
     assert_eq!(config.audit.tenant().as_str(), "acme");
     assert_eq!(config.audit.project().as_str(), "platform");
+    assert_eq!(config.session_lease, crate::SessionLeaseStartup::Disabled);
+}
+
+#[test]
+fn session_lease_opt_in_is_usable_from_service_config_and_fails_closed_when_unserved() {
+    let account = nkeys::KeyPair::new_account().public_key();
+    let served = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 2
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "open"
+"#
+    );
+    let config = ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&served)).unwrap();
+    let policy = config.session_lease.policy().expect("enabled policy");
+    assert_eq!(policy.tenant().as_str(), account);
+    assert_eq!(policy.scopes().len(), 2);
+
+    let unserved = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+"#
+    );
+    assert!(matches!(
+        ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&unserved)),
+        Err(ServiceConfigError::SessionLease(
+            crate::SessionLeaseStartupError::EnabledWithoutGrants
+        ))
+    ));
 }
 
 #[test]

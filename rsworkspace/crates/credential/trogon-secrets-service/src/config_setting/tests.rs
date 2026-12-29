@@ -38,6 +38,18 @@ fn a_setting_reads_as_its_file_key_and_the_variable_that_overrides_it() {
             ConfigSetting::BrokerConnectorAuthoritiesFile,
             "broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE)",
         ),
+        (
+            ConfigSetting::SessionLeaseEnabled,
+            "session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED)",
+        ),
+        (
+            ConfigSetting::SessionLeaseTenant,
+            "session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT)",
+        ),
+        (
+            ConfigSetting::SessionLeaseCapacity,
+            "session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY)",
+        ),
         (ConfigSetting::OpenBaoAddress, "openbao.address (OPENBAO_ADDR)"),
         (ConfigSetting::OpenBaoCa, "openbao.ca (OPENBAO_CA)"),
         (ConfigSetting::OpenBaoMount, "openbao.mount (OPENBAO_MOUNT)"),
@@ -139,6 +151,9 @@ fn every_setting_is_listed_once_in_the_order_it_is_declared() {
         ConfigSetting::AuditProject => 32,
         ConfigSetting::AuditInstance => 33,
         ConfigSetting::BrokerConnectorAuthoritiesFile => 34,
+        ConfigSetting::SessionLeaseEnabled => 35,
+        ConfigSetting::SessionLeaseTenant => 36,
+        ConfigSetting::SessionLeaseCapacity => 37,
     };
 
     for (position, setting) in ConfigSetting::ALL.into_iter().enumerate() {

@@ -56,6 +56,9 @@ audit.tenant (TROGON_SECRETS_AUDIT_TENANT) = acme (from environment)
 audit.project (TROGON_SECRETS_AUDIT_PROJECT) = platform (from environment)
 audit.instance (TROGON_SECRETS_AUDIT_INSTANCE) = secrets-0 (from environment)
 broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE) = <unset> (from default)
+session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED) = false (from default)
+session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT) = <unset> (from default)
+session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY) = <unset> (from default)
 ";
 
 /// A configuration file that sets every setting a file may set.
@@ -140,6 +143,9 @@ audit.tenant (TROGON_SECRETS_AUDIT_TENANT) = acme (from file)
 audit.project (TROGON_SECRETS_AUDIT_PROJECT) = platform (from file)
 audit.instance (TROGON_SECRETS_AUDIT_INSTANCE) = secrets-0 (from file)
 broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_FILE) = <unset> (from default)
+session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED) = false (from default)
+session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT) = <unset> (from default)
+session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY) = <unset> (from default)
 ";
 
 /// A value for the environment variable of every setting the file may set,
@@ -905,4 +911,13 @@ fn invalidation_stream_replicas_startup_refuses_are_refused_by_the_dump_too() {
         ),
         "{refused:?}"
     );
+}
+
+#[test]
+fn disabled_session_issuer_never_echoes_unvalidated_fields() {
+    let env = complete_env();
+    env.set(ConfigSetting::SessionLeaseTenant.env(), SECRET);
+    env.set(ConfigSetting::SessionLeaseCapacity.env(), SECRET);
+    let output = dumped(&args(&[]), &env, &files(None)).to_string();
+    assert!(!output.contains(SECRET));
 }

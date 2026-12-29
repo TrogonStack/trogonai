@@ -50,6 +50,37 @@ needs registry access. It publishes replies to authorized workload inboxes.
 Each replica needs the same boot identity and an independently reconciled
 view of the tenant's keys and permissions.
 
+## Issuer policy
+
+Session issuance is disabled by default. Set `session_lease.enabled` to
+`true`, supply the tenant's public account NKey in `session_lease.tenant`
+and set a positive `session_lease.capacity`. List each permitted operation
+separately. A writer that also reads history needs two slots.
+
+```toml
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "open"
+```
+
+The service rejects duplicate entries, wildcards and an empty or oversized
+grant list. Use `SecretsService::run_with_session_lease_issuer` with a
+`NativeSessionLeaseIssuer` built from that exact policy, a private issuer
+xkey and the tenant's custody backend. Pass separate authenticated clients
+for the lease queue and invalidation monitor. Ordinary release entry points
+refuse an enabled policy. Configuration alone cannot start an issuer.
+
+The issuer waits for monitor catch-up and backend reconciliation. It opens
+the current generation and checks the registry and invalidation watermark
+again before installing grants and joining the queue. The backend retains
+the sender of its readiness channel for the serving lifetime. A change or
+closure stops serving and withdraws outstanding leases at the issuer.
+Restart with fresh reconciliation after authority loss.
+
 ## Invalidation and recovery
 
 Provision the `SEALING_KEY_INVALIDATIONS` KV bucket in PLATFORM with file

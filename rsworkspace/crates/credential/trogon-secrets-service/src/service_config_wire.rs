@@ -8,6 +8,7 @@ use super::broker_section_wire::BrokerSectionWire;
 use super::nats_section_wire::NatsSectionWire;
 use super::openbao_section_wire::OpenBaoSectionWire;
 use super::release_section_wire::ReleaseSectionWire;
+use super::session_lease_section_wire::SessionLeaseSectionWire;
 use super::{ServiceConfigError, TomlSyntax};
 
 /// The configuration file as written. Every section may be left out, and a
@@ -21,6 +22,7 @@ pub(crate) struct ServiceConfigWire {
     pub(crate) openbao: OpenBaoSectionWire,
     pub(crate) release: ReleaseSectionWire,
     pub(crate) audit: AuditSectionWire,
+    pub(crate) session_lease: SessionLeaseSectionWire,
 }
 
 impl ServiceConfigWire {

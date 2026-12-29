@@ -1,8 +1,16 @@
 use std::time::Duration;
 
+use nkeys::KeyPair;
 use tokio_util::sync::CancellationToken;
+use trogon_std::env::InMemoryEnv;
 
-use super::until_either_stops;
+use super::{ensure_session_lease_entry_point, until_either_stops};
+use crate::fixtures::service_settings::complete_env;
+use crate::session_lease_section_wire::{SessionLeaseGrantWire, SessionLeaseSectionWire};
+use crate::session_lease_startup::SessionLeaseStartup;
+use crate::{SecretsServiceError, ServiceArgs, ServiceConfig};
+use clap::Parser;
+use trogon_std::fs::MemFs;
 
 const STOPPED_WITHIN: Duration = Duration::from_secs(5);
 
@@ -57,4 +65,49 @@ async fn shutdown_stops_the_release_endpoint_and_the_publisher() {
         .expect("a part kept running after shutdown");
 
     assert_eq!(stopped, (Ok(()), Ok(())));
+}
+
+#[test]
+fn ordinary_entry_points_refuse_an_enabled_session_issuer() {
+    let env = complete_env();
+    let config = ServiceConfig::resolve(
+        &ServiceArgs::parse_from(["trogon-secrets-service"]),
+        &env,
+        &MemFs::new(),
+    )
+    .expect("base config");
+    let account = KeyPair::new_account().public_key();
+    let policy = |operation: &str| {
+        SessionLeaseStartup::from_wire(
+            SessionLeaseSectionWire {
+                enabled: Some(true),
+                tenant: Some(account.clone()),
+                capacity: Some(1),
+                grants: vec![SessionLeaseGrantWire {
+                    service: "session-writer".to_owned(),
+                    operation: operation.to_owned(),
+                }],
+            },
+            &InMemoryEnv::new(),
+        )
+        .expect("enabled session lease")
+    };
+    let session_lease = policy("seal");
+    assert!(matches!(
+        ensure_session_lease_entry_point(&config, session_lease.clone()),
+        Err(SecretsServiceError::SessionLeasePolicyMismatch)
+    ));
+    let config = ServiceConfig {
+        session_lease: session_lease.clone(),
+        ..config
+    };
+    assert!(matches!(
+        ensure_session_lease_entry_point(&config, SessionLeaseStartup::Disabled),
+        Err(SecretsServiceError::SessionLeasePolicyMismatch)
+    ));
+    assert!(matches!(
+        ensure_session_lease_entry_point(&config, policy("open")),
+        Err(SecretsServiceError::SessionLeasePolicyMismatch)
+    ));
+    ensure_session_lease_entry_point(&config, session_lease).expect("dedicated entry point may serve");
 }

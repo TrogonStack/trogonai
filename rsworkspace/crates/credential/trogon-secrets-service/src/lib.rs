@@ -203,7 +203,10 @@ mod service_config_error;
 mod service_config_wire;
 pub mod session_generation_custody;
 pub mod session_lease_access;
+pub mod session_lease_issuer;
+mod session_lease_section_wire;
 pub mod session_lease_server;
+pub mod session_lease_startup;
 mod session_lease_wire;
 mod setting_source;
 mod setting_value;
@@ -288,6 +291,10 @@ pub use service_args::ServiceArgs;
 pub use service_command::ServiceCommand;
 pub use service_config::ServiceConfig;
 pub use service_config_error::ServiceConfigError;
+pub use session_lease_issuer::{
+    NativeSessionLeaseIssuer, NativeSessionLeaseIssuerError, SessionLeaseBackendReconciliation,
+};
+pub use session_lease_startup::{SessionLeaseStartup, SessionLeaseStartupError, SessionLeaseStartupPolicy};
 pub use setting_source::SettingSource;
 pub use setting_value::SettingValue;
 pub use static_release_policies::StaticReleasePolicies;

@@ -24,6 +24,7 @@ pub struct SessionLeaseGrants {
     tenant: TenantAccount,
     capacity: NonZeroUsize,
     authority: GrantAuthority,
+    backend: Option<watch::Receiver<()>>,
     inner: Mutex<GrantsState>,
 }
 
@@ -70,6 +71,7 @@ pub struct LiveSessionLease {
     deadline: Instant,
     revision: u64,
     authority: GrantAuthority,
+    backend: Option<watch::Receiver<()>>,
 }
 
 impl LiveSessionLease {
@@ -94,10 +96,27 @@ impl LiveSessionLease {
             Ok(true) => return Err(SessionLeaseNotGranted::InvalidationRevision),
             Ok(false) => {}
         }
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|live| !matches!(live.has_changed(), Ok(false)))
+        {
+            return Err(SessionLeaseNotGranted::Withdrawn);
+        }
         self.verify_watch_live()
     }
 
     pub async fn withdrawn(&self) {
+        let Some(mut backend) = self.backend.clone() else {
+            return self.grant_withdrawn().await;
+        };
+        tokio::select! {
+            _ = backend.changed() => {}
+            () = self.grant_withdrawn() => {}
+        }
+    }
+
+    async fn grant_withdrawn(&self) {
         let mut generation = self.generation.clone();
         match &self.authority {
             #[cfg(test)]
@@ -162,6 +181,7 @@ impl SessionLeaseGrants {
             tenant,
             capacity,
             authority: GrantAuthority::Fixed,
+            backend: None,
             inner: Mutex::new(GrantsState {
                 slots: HashMap::new(),
                 revision: initial_revision,
@@ -190,6 +210,7 @@ impl SessionLeaseGrants {
                 receiver,
                 health_generation: ready.health_generation(),
             },
+            backend: None,
             inner: Mutex::new(GrantsState {
                 slots: HashMap::new(),
                 #[cfg(test)]
@@ -214,7 +235,21 @@ impl SessionLeaseGrants {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Pin the original backend observation. A change or closure permanently
+    /// withdraws these grants, including calls already inside custody.
+    pub(crate) fn with_backend(mut self, backend: watch::Receiver<()>) -> Self {
+        self.backend = Some(backend);
+        self
+    }
+
     fn require_authority(&self) -> Result<AuthoritySnapshot, SessionLeaseAccessError> {
+        if self
+            .backend
+            .as_ref()
+            .is_some_and(|live| !matches!(live.has_changed(), Ok(false)))
+        {
+            return Err(SessionLeaseAccessError::BackendWithdrawn);
+        }
         match &self.authority {
             #[cfg(test)]
             GrantAuthority::Fixed => {
@@ -305,6 +340,7 @@ impl SessionLeaseGrants {
             deadline,
             revision: authority.revision,
             authority: authority.live,
+            backend: self.backend.clone(),
         })
     }
 
@@ -353,6 +389,8 @@ fn watch_invalidates(receiver: &SessionInvalidationReceiver, health_generation: 
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SessionLeaseAccessError {
+    #[error("Session backend readiness was withdrawn")]
+    BackendWithdrawn,
     #[error("the Session grant belongs to another tenant")]
     Tenant,
     #[error("session lease grant capacity is exhausted")]

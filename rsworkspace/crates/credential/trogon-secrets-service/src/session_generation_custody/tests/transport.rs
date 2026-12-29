@@ -1,3 +1,5 @@
+mod native_issuer;
+
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::time::Duration;

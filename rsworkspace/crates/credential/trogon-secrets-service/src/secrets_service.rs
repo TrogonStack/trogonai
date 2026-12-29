@@ -42,11 +42,17 @@ use super::constants::{
 };
 use super::custody_startup::NativeCustody;
 use super::login_retry::LoginRetry;
+use super::session_lease_issuer::NativeSessionLeaseIssuer;
+use super::session_lease_issuer::SessionLeaseBackendReconciliation;
 use super::stage_custody::{StageAuthority, StageMaterial};
 use super::{
     AdmissionLimit, CredentialRelease, InvalidationPublisher, InvalidationStream, JetStreamCredentialStates,
     ReleaseServer, ReleaseSources, SecretsServiceError, ServiceConfig, WriterReleaseAudit, XkeySealer,
 };
+use crate::broker_token_envelope::{
+    CurrentTokenSetKey, KeyCustodyTokenSetKeySeries, TenantKeyTierSource, TokenSetKeyHistory,
+};
+use trogon_key_management::{KeyAdmissionView, UnwrapDek, WrapDek};
 
 /// The secrets service as the binary runs it: the release core wired to the
 /// credential stream, OpenBao, and the audit stream, behind the release
@@ -108,6 +114,39 @@ impl SecretsService {
             stopping.cancelled().await;
             Ok(())
         })
+        .await
+    }
+
+    /// Serves the dedicated Session lease issuer beside releases.
+    ///
+    /// `issuer_client` must be a separately authenticated broker connection for
+    /// this issuer. Ordinary entry points refuse when `session_lease` is enabled
+    /// so an opted-in inventory cannot start without this path.
+    pub async fn run_with_session_lease_issuer<C, H, T, V, M, R>(
+        self,
+        issuer: NativeSessionLeaseIssuer<KeyCustodyTokenSetKeySeries<C, H, T, V>, M, R>,
+        issuer_client: async_nats::Client,
+        monitor_client: async_nats::Client,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        C: CurrentTokenSetKey + 'static,
+        H: TokenSetKeyHistory + 'static,
+        T: TenantKeyTierSource + 'static,
+        V: KeyAdmissionView + 'static,
+        M: WrapDek + UnwrapDek<Error = <M as WrapDek>::Error> + Send + Sync + 'static,
+        R: SessionLeaseBackendReconciliation + 'static,
+    {
+        self.run_services_for_policy(
+            shutdown,
+            crate::SessionLeaseStartup::Enabled(issuer.policy().clone()),
+            move |_, limit, stopping| async move {
+                issuer
+                    .serve(issuer_client, monitor_client, limit, stopping)
+                    .await
+                    .map_err(SecretsServiceError::SessionLeaseIssuer)
+            },
+        )
         .await
     }
 
@@ -560,7 +599,21 @@ impl SecretsService {
     where
         F: Future<Output = Result<(), SecretsServiceError>>,
     {
+        self.run_services_for_policy(shutdown, crate::SessionLeaseStartup::Disabled, run_native)
+            .await
+    }
+
+    async fn run_services_for_policy<F>(
+        self,
+        shutdown: CancellationToken,
+        session_lease_served: crate::SessionLeaseStartup,
+        run_native: impl FnOnce(async_nats::Client, AdmissionLimit, CancellationToken) -> F,
+    ) -> Result<(), SecretsServiceError>
+    where
+        F: Future<Output = Result<(), SecretsServiceError>>,
+    {
         let Self { config, sources } = self;
+        ensure_session_lease_entry_point(&config, session_lease_served)?;
         let client = trogon_nats::connect(&config.nats, NATS_CONNECT_TIMEOUT)
             .await
             .map_err(SecretsServiceError::Connect)?;
@@ -815,6 +868,16 @@ where
             published
         },
     )
+}
+
+fn ensure_session_lease_entry_point(
+    config: &ServiceConfig,
+    session_lease_served: crate::SessionLeaseStartup,
+) -> Result<(), SecretsServiceError> {
+    if config.session_lease != session_lease_served {
+        return Err(SecretsServiceError::SessionLeasePolicyMismatch);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
