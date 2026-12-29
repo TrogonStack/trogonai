@@ -28,5 +28,5 @@ pub use endpoint::TransportReplyPublisher;
 pub use runtime::BrokerRuntime;
 pub use startup::{BrokerStartupError, NativeBroker, NativeBrokerPorts, prepare};
 #[cfg(feature = "connector-authority")]
-pub use startup::{NativeStoredOAuthInputs, NativeStoredOAuthStartupInputs};
+pub use startup::{NativeStoredOAuthInputs, NativeStoredOAuthStartupInputs, SessionSeriesOperatorError};
 pub use store::{BrokerStoreConfig, BrokerStores, RestoreFence};

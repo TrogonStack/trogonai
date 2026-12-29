@@ -12,15 +12,14 @@ use std::num::NonZeroUsize;
 use std::path::PathBuf;
 
 use clap::Subcommand;
-use serde::Deserialize;
 use trogon_key_custody::{
     EnsureSealingStreamError, ensure_sealing_streams, sealing_data_keys_stream_name,
     sealing_key_invalidations_stream_name,
 };
-use trogon_nats::{Location, NatsAuth, NatsConfig, NatsTls};
-use trogon_std::env::{ReadEnv, SystemEnv};
+use trogon_std::env::SystemEnv;
 
 use crate::constants::NATS_CONNECT_TIMEOUT;
+use crate::operator_nats::{OperatorNatsError, load_operator_nats};
 
 /// Operator maintenance for the protected sealing KV streams.
 #[derive(Clone, Debug, Eq, PartialEq, Subcommand)]
@@ -62,60 +61,6 @@ impl SealingStreamsCommand {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct OperatorNatsWire {
-    url: String,
-    creds: String,
-    ca: Option<String>,
-}
-
-fn load_operator_nats(
-    path: &std::path::Path,
-    env: &impl ReadEnv,
-) -> Result<NatsConfig, SealingStreamsProvisioningError> {
-    let input = std::fs::read_to_string(path).map_err(SealingStreamsProvisioningError::Read)?;
-    let wire: OperatorNatsWire = toml::from_str(&input).map_err(|_| SealingStreamsProvisioningError::Parse)?;
-    operator_nats(&wire.url, &wire.creds, wire.ca.as_deref(), env)
-}
-
-/// Builds operator NATS config from the command's own file only.
-///
-/// Refuses empty servers, credentials that are not a credentials-file path,
-/// TLS disabled by ambient `NATS_TLS_DISABLED`, and any unauthenticated
-/// connection. Does not read release-service NATS settings from the
-/// environment or a service config file.
-fn operator_nats<E: ReadEnv>(
-    url: &str,
-    creds: &str,
-    ca: Option<&str>,
-    env: &E,
-) -> Result<NatsConfig, SealingStreamsProvisioningError> {
-    if url.split(',').any(|server| server.trim().is_empty()) {
-        return Err(SealingStreamsProvisioningError::MissingNatsServer);
-    }
-    let servers: Vec<_> = url.split(',').map(str::trim).map(str::to_owned).collect();
-    if servers
-        .iter()
-        .any(|server| server.contains(['@', '?', '#']) || !server.starts_with("tls://"))
-        || env.var("NATS_TLS_DISABLED").is_ok_and(|value| !value.is_empty())
-    {
-        return Err(SealingStreamsProvisioningError::Authority);
-    }
-    let file = |value: &str| match Location::parse(value) {
-        Some(Location::Path(path)) if path.is_absolute() => Ok(Location::Path(path)),
-        _ => Err(SealingStreamsProvisioningError::Authority),
-    };
-    Ok(NatsConfig {
-        servers,
-        auth: NatsAuth::Credentials(file(creds)?),
-        tls: Ok(NatsTls::Enabled {
-            ca: ca.map(file).transpose()?,
-            client_cert: None,
-        }),
-    })
-}
-
 #[derive(Debug, thiserror::Error)]
 pub enum SealingStreamsProvisioningError {
     #[error("could not read the operator NATS file")]
@@ -132,6 +77,17 @@ pub enum SealingStreamsProvisioningError {
     Connect,
     #[error(transparent)]
     Ensure(#[from] EnsureSealingStreamError),
+}
+
+impl From<OperatorNatsError> for SealingStreamsProvisioningError {
+    fn from(error: OperatorNatsError) -> Self {
+        match error {
+            OperatorNatsError::Read(error) => Self::Read(error),
+            OperatorNatsError::Parse => Self::Parse,
+            OperatorNatsError::MissingNatsServer => Self::MissingNatsServer,
+            OperatorNatsError::Authority => Self::Authority,
+        }
+    }
 }
 
 #[cfg(test)]

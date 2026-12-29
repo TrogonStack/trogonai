@@ -159,6 +159,11 @@ impl ReadySessionHistory {
         self.profile.stream_name()
     }
 
+    /// Replica floor the configured Session history reader authenticates.
+    pub(in crate::broker::startup) fn minimum_replicas(&self) -> usize {
+        self.profile.minimum_replicas()
+    }
+
     pub(in crate::broker::startup) async fn open(
         &self,
     ) -> Result<impl StreamRead<SessionKey> + 'static, ConnectorAuthoritiesError> {

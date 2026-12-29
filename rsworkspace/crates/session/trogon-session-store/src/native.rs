@@ -50,6 +50,10 @@ impl SessionStreamProfile {
         &self.stream_name
     }
 
+    pub fn minimum_replicas(&self) -> usize {
+        self.minimum_replicas
+    }
+
     /// Attaches a reader to existing protected storage and checks its live profile on every read.
     pub async fn open_read_only(
         &self,

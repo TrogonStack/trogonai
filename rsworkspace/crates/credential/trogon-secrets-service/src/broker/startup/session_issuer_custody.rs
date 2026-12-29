@@ -66,7 +66,17 @@ impl NativeConnectorStartup {
         fs: Arc<dyn ReadFile + Send + Sync>,
         publisher: SessionInvalidationPublisher,
     ) -> Result<ConfiguredSessionGenerationCustody, BrokerStartupError> {
-        require_authorized_policy_tenant(&self.tenants, policy.tenant())?;
+        self.open_generation_custody_for_tenant(policy.tenant(), fs, publisher)
+            .await
+    }
+
+    pub(super) async fn open_generation_custody_for_tenant(
+        &self,
+        account: &TenantAccount,
+        fs: Arc<dyn ReadFile + Send + Sync>,
+        publisher: SessionInvalidationPublisher,
+    ) -> Result<ConfiguredSessionGenerationCustody, BrokerStartupError> {
+        require_authorized_policy_tenant(&self.tenants, account)?;
         let (transport, tokens, timeout) = self.configured_data_plane(fs)?;
         if tokens.scope() != OpenBaoTokenScope::DataPlane {
             return Err(BrokerStartupError::KeyCustodyTokenScope);
@@ -74,7 +84,7 @@ impl NativeConnectorStartup {
         let custody = self.open_key_custody().await?;
         let keys = CustodyTokenSetKeySeries::from_custody(custody.default_keys(), custody.admission());
         let kms = custody.key_management(transport, tokens, timeout);
-        let (tenant, series) = trusted_session_series(policy)?;
+        let (tenant, series) = trusted_session_series(account)?;
         SessionGenerationCustody::new(keys, kms, tenant, series, publisher)
             .map_err(BrokerStartupError::SessionGenerationCustody)
     }
@@ -85,7 +95,7 @@ impl NativeConnectorStartup {
 /// [`TenantOwners::holding`] is the tenant-mapping API: [`OwnerHolding::UnknownTenant`]
 /// means the account is absent. [`OwnerHolding::NotHeld`] still counts as present.
 /// There is no permissive empty-map fallback.
-fn require_authorized_policy_tenant(
+pub(super) fn require_authorized_policy_tenant(
     owners: &StaticTenantOwners,
     tenant: &TenantAccount,
 ) -> Result<(), BrokerStartupError> {
@@ -95,10 +105,10 @@ fn require_authorized_policy_tenant(
     }
 }
 
-fn trusted_session_series(policy: &SessionLeaseStartupPolicy) -> Result<(TenantId, SeriesId), BrokerStartupError> {
-    let tenant = TenantId::new(policy.tenant().as_str())
+pub(super) fn trusted_session_series(account: &TenantAccount) -> Result<(TenantId, SeriesId), BrokerStartupError> {
+    let tenant = TenantId::new(account.as_str())
         .map_err(|_| BrokerStartupError::SessionGenerationCustody(SessionGenerationCustodyError::Series))?;
-    let series = format!("{}.{}", policy.tenant().as_str(), SESSION_EVENTS_STORE)
+    let series = format!("{}.{}", account.as_str(), SESSION_EVENTS_STORE)
         .parse::<SeriesId>()
         .map_err(|_| BrokerStartupError::SessionGenerationCustody(SessionGenerationCustodyError::Series))?;
     Ok((tenant, series))
