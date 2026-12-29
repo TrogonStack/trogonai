@@ -105,6 +105,25 @@ impl ReadySessionHistoryWire {
 }
 
 impl ReadySessionHistory {
+    pub(in crate::broker::startup) async fn retained_generations(
+        &self,
+        series: &trogon_sealing::SeriesId,
+    ) -> Result<trogon_session_store::OldestRetainedSessionGenerationReader, ConnectorAuthoritiesError> {
+        if series.tenant().as_str() != self.tenant.as_str()
+            || self.stream_name() != crate::session_lease_access::SESSION_EVENTS_STORE
+        {
+            return Err(InvalidReadySessionHistory);
+        }
+        let js = trogon_nats::connect(&self.nats, NATS_CONNECT_TIMEOUT)
+            .await
+            .map(jetstream::new)
+            .map_err(ConnectorAuthoritiesError::ReadySessionConnect)?;
+        Ok(
+            trogon_session_store::OldestRetainedSessionGenerationReader::open(js, &self.profile, series.clone())
+                .await?,
+        )
+    }
+
     pub(in crate::broker::startup) async fn open_agent_revisions(
         &self,
     ) -> Result<AgentRevisionReader, ConnectorAuthoritiesError> {

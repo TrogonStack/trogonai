@@ -7,22 +7,38 @@
 //! admission opens stored wraps without consulting the current default, and a
 //! seal lease reserves units once in [`SessionGenerationRegistry`] before
 //! reusing those wraps through [`KeyManagementSealing::lease_for_confirmed_seal`].
+//!
+//! ADR 0083 Decision 7: a mandatory `KeyUseDenied` publishes one versioned
+//! invalidation for the trusted series before the refusal returns. A publish
+//! failure fails closed and is never reported as a successful denial.
 
 #[cfg(test)]
 mod tests;
 
+use std::error::Error;
+use std::sync::Arc;
+
 use trogon_key_custody::session_generation::{
     SessionGenerationCustody as SessionGenerationCustodyPort, SessionGenerationError, SessionGenerationRegistry,
 };
-use trogon_key_management::{KeyAdmissionView, KeyRef, TenantId as CustodyTenantId, UnwrapDek, WrapDek};
+use trogon_key_management::{
+    KeyAdmissionView, KeyOperationError, KeyRef, TenantId as CustodyTenantId, UnwrapDek, WrapDek,
+};
 use trogon_sealing::{
     DataKeyRef, KeyManagementSealing, KeyManagementSealingError, LeaseForOpen, OpenLease, SealLease, SealingKeySet,
     SealingKeySource, SealingUnits, SeriesId, ShareWraps, StoreName,
 };
 
 use crate::broker_token_envelope::{
-    CurrentTokenSetKey, KeyCustodyTokenSetKeySeries, TenantKeyTierSource, TokenSetKeyHistory, TokenSetKeySelectionError,
+    CurrentTokenSetKey, KeyCheckError, KeyCustodyTokenSetKeySeries, TenantKeyTierSource, TokenSetKeyHistory,
+    TokenSetKeySelectionError,
 };
+use crate::session_invalidation_publisher::{
+    SessionInvalidationPublishError, SessionInvalidationPublisher, SessionInvalidationSink,
+};
+
+#[cfg(test)]
+use crate::session_invalidation_publisher::NoSessionInvalidation;
 
 const SESSION_EVENTS: &str = "SESSION_EVENTS";
 
@@ -43,6 +59,12 @@ pub enum SessionGenerationCustodyError {
     Prepare(#[source] Box<dyn std::error::Error + Send + Sync>),
     #[error("the Session generation wraps could not be opened")]
     Open(#[source] Box<dyn std::error::Error + Send + Sync>),
+    #[error("the Session sealing-key invalidation could not be published")]
+    Invalidation(#[source] SessionInvalidationPublishError),
+    /// Admission refused with KeyUseDenied. Converted to [`Self::Denied`] or
+    /// [`Self::Invalidation`] after the publisher runs.
+    #[error("a mandatory Session sealing key refused use")]
+    MandatoryKeyUseDenied,
 }
 
 /// Trusted-series key source for the Key Management sealing adapter.
@@ -51,7 +73,7 @@ pub enum SessionGenerationCustodyError {
 /// debit belong to [`SessionGenerationRegistry`], never to the KMS adapter's
 /// seal path. Stored opens authorize the envelope's exact ordered keys.
 #[derive(Clone, Debug)]
-struct TrustedSessionKeys<K> {
+pub(crate) struct TrustedSessionKeys<K> {
     keys: K,
     tenant: CustodyTenantId,
     series: SeriesId,
@@ -96,7 +118,7 @@ where
             .map_err(|_| SessionGenerationCustodyError::Invalid)?;
         let keys = self
             .keys
-            .authorize_stored_keys(&self.tenant, &stored)
+            .check_stored_keys(&self.tenant, &stored)
             .await
             .map_err(map_selection)?;
         if keys.len() != stored.len()
@@ -118,9 +140,22 @@ where
 /// [`KeyCustodyTokenSetKeySeries::authorize_current_keys`]; verification and
 /// confirmed-seal reuse open through the existing KMS lease path after
 /// independent historical [`KeyCustodyTokenSetKeySeries::authorize_stored_keys`].
-#[derive(Clone, Debug)]
+/// Production construction requires a [`SessionInvalidationPublisher`] so mandatory
+/// [`KeyUseDenied`](trogon_key_management::KeyOperationError::KeyUseDenied)
+/// outcomes publish before the refusal returns.
+#[derive(Clone)]
 pub struct SessionGenerationCustody<K, M> {
     sealing: KeyManagementSealing<TrustedSessionKeys<K>, M>,
+    invalidations: SessionInvalidationSink,
+}
+
+impl<K: std::fmt::Debug, M: std::fmt::Debug> std::fmt::Debug for SessionGenerationCustody<K, M> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SessionGenerationCustody")
+            .field("sealing", &self.sealing)
+            .field("invalidations", &"SessionInvalidationSink")
+            .finish()
+    }
 }
 
 impl<C, H, T, V, M> SessionGenerationCustody<KeyCustodyTokenSetKeySeries<C, H, T, V>, M>
@@ -131,12 +166,36 @@ where
     V: KeyAdmissionView + 'static,
     M: WrapDek + UnwrapDek<Error = <M as WrapDek>::Error> + Send + Sync + 'static,
 {
-    /// Binds custody to one trusted tenant and `SESSION_EVENTS` series.
+    /// Binds custody to one trusted tenant and `SESSION_EVENTS` series with a
+    /// production Session invalidation publisher for mandatory denials.
     pub fn new(
         keys: KeyCustodyTokenSetKeySeries<C, H, T, V>,
         kms: M,
         tenant: CustodyTenantId,
         series: SeriesId,
+        invalidations: SessionInvalidationPublisher,
+    ) -> Result<Self, SessionGenerationCustodyError> {
+        Self::with_invalidations(keys, kms, tenant, series, Arc::new(invalidations))
+    }
+
+    /// Test fixture constructor that skips invalidation publication.
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        keys: KeyCustodyTokenSetKeySeries<C, H, T, V>,
+        kms: M,
+        tenant: CustodyTenantId,
+        series: SeriesId,
+    ) -> Result<Self, SessionGenerationCustodyError> {
+        Self::with_invalidations(keys, kms, tenant, series, Arc::new(NoSessionInvalidation))
+    }
+
+    /// Binds custody with a Session invalidation publisher for mandatory denials.
+    fn with_invalidations(
+        keys: KeyCustodyTokenSetKeySeries<C, H, T, V>,
+        kms: M,
+        tenant: CustodyTenantId,
+        series: SeriesId,
+        invalidations: SessionInvalidationSink,
     ) -> Result<Self, SessionGenerationCustodyError> {
         if !matches!(series.store(), StoreName::Stream(stream) if stream.as_str() == SESSION_EVENTS) {
             return Err(SessionGenerationCustodyError::Series);
@@ -149,6 +208,7 @@ where
         }
         Ok(Self {
             sealing: KeyManagementSealing::new(TrustedSessionKeys { keys, tenant, series }, kms),
+            invalidations,
         })
     }
 
@@ -172,7 +232,7 @@ where
         let source = self.sealing.source();
         let keys = source
             .keys
-            .authorize_current_keys(&source.tenant)
+            .check_current_keys(&source.tenant)
             .await
             .map_err(map_selection)?;
         Ok(keys
@@ -192,12 +252,11 @@ where
             .reserve(self.series(), units, self)
             .await
             .map_err(SessionGenerationCustodyError::Registry)?;
-        let lease = self
-            .sealing
-            .lease_for_confirmed_seal(reservation)
-            .await
-            .map_err(map_sealing_open)?;
-        if !self.matches_current_keys(&lease.wraps).await? {
+        let lease = match self.sealing.lease_for_confirmed_seal(reservation).await {
+            Ok(lease) => lease,
+            Err(error) => return Err(self.propagate_sealing_open_error(error).await),
+        };
+        if !self.matches_current_keys_propagating(&lease.wraps).await? {
             return Err(SessionGenerationCustodyError::Denied);
         }
         Ok(lease)
@@ -224,14 +283,79 @@ where
         self.open_stored(key_ref, wraps).await
     }
 
-    async fn open_stored(
+    pub(crate) async fn open_stored(
         &self,
         key_ref: &DataKeyRef,
         wraps: &ShareWraps,
     ) -> Result<OpenLease, SessionGenerationCustodyError> {
-        LeaseForOpen::lease_for_open(&self.sealing, key_ref, wraps)
-            .await
-            .map_err(map_sealing_open)
+        match LeaseForOpen::lease_for_open(&self.sealing, key_ref, wraps).await {
+            Ok(lease) => Ok(lease),
+            Err(error) => Err(self.propagate_sealing_open_error(error).await),
+        }
+    }
+
+    async fn matches_current_keys_propagating(
+        &self,
+        wraps: &ShareWraps,
+    ) -> Result<bool, SessionGenerationCustodyError> {
+        match self.matches_current_keys(wraps).await {
+            Err(SessionGenerationCustodyError::MandatoryKeyUseDenied) => Err(self.propagate_key_use_denied().await),
+            other => other,
+        }
+    }
+
+    async fn authorize_current_keys_propagating(&self) -> Result<Vec<KeyRef>, SessionGenerationCustodyError> {
+        let source = self.sealing.source();
+        match source.keys.check_current_keys(&source.tenant).await {
+            Ok(keys) => Ok(keys),
+            Err(KeyCheckError::KeyUseDenied) => Err(self.propagate_key_use_denied().await),
+            Err(error) => Err(map_selection(error)),
+        }
+    }
+
+    async fn propagate_key_use_denied(&self) -> SessionGenerationCustodyError {
+        match self.invalidations.publish_key_use_denied(self.series()).await {
+            Ok(_) => SessionGenerationCustodyError::Denied,
+            Err(error) => SessionGenerationCustodyError::Invalidation(error),
+        }
+    }
+
+    async fn propagate_sealing_prepare(
+        &self,
+        error: KeyManagementSealingError<SessionGenerationCustodyError, <M as WrapDek>::Error>,
+    ) -> SessionGenerationCustodyError
+    where
+        <M as WrapDek>::Error: Error + Send + Sync + 'static,
+    {
+        match error {
+            KeyManagementSealingError::Selection(SessionGenerationCustodyError::MandatoryKeyUseDenied) => {
+                self.propagate_key_use_denied().await
+            }
+            KeyManagementSealingError::Wrapping(error) if is_key_use_denied(&error) => {
+                self.propagate_key_use_denied().await
+            }
+            KeyManagementSealingError::Selection(error) => error,
+            other => SessionGenerationCustodyError::Prepare(Box::new(other)),
+        }
+    }
+
+    async fn propagate_sealing_open_error(
+        &self,
+        error: KeyManagementSealingError<SessionGenerationCustodyError, <M as WrapDek>::Error>,
+    ) -> SessionGenerationCustodyError
+    where
+        <M as WrapDek>::Error: Error + Send + Sync + 'static,
+    {
+        match error {
+            KeyManagementSealingError::Selection(SessionGenerationCustodyError::MandatoryKeyUseDenied) => {
+                self.propagate_key_use_denied().await
+            }
+            KeyManagementSealingError::Unwrapping(error) if is_key_use_denied(&error) => {
+                self.propagate_key_use_denied().await
+            }
+            KeyManagementSealingError::Selection(error) => error,
+            other => SessionGenerationCustodyError::Open(Box::new(other)),
+        }
     }
 }
 
@@ -243,28 +367,25 @@ where
     T: TenantKeyTierSource + 'static,
     V: KeyAdmissionView + 'static,
     M: WrapDek + UnwrapDek<Error = <M as WrapDek>::Error> + Send + Sync + 'static,
+    <M as WrapDek>::Error: Error + Send + Sync + 'static,
 {
     type Error = SessionGenerationCustodyError;
 
     async fn prepare(&self, key_ref: &DataKeyRef) -> Result<ShareWraps, Self::Error> {
         let source = self.sealing.source();
         source.ensure_key_ref(key_ref)?;
-        let wrapping_keys = source
-            .keys
-            .authorize_current_keys(&source.tenant)
-            .await
-            .map_err(map_selection)?;
+        let wrapping_keys = self.authorize_current_keys_propagating().await?;
         let selection = SealingKeySet::new(key_ref.series_id().clone(), key_ref.generation(), wrapping_keys)
             .map_err(|_| SessionGenerationCustodyError::Invalid)?;
-        self.sealing
-            .prepare_share_wraps(&selection)
-            .await
-            .map_err(map_sealing_prepare)
+        match self.sealing.prepare_share_wraps(&selection).await {
+            Ok(wraps) => Ok(wraps),
+            Err(error) => Err(self.propagate_sealing_prepare(error).await),
+        }
     }
 
     async fn verify(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> Result<(), Self::Error> {
         self.sealing.source().ensure_key_ref(key_ref)?;
-        if !self.matches_current_keys(wraps).await? {
+        if !self.matches_current_keys_propagating(wraps).await? {
             return Err(SessionGenerationCustodyError::Denied);
         }
         self.open_stored(key_ref, wraps).await.map(|_| ())
@@ -272,40 +393,33 @@ where
 
     async fn verify_for_reuse(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> Result<bool, Self::Error> {
         self.open_stored(key_ref, wraps).await?;
-        self.matches_current_keys(wraps).await
+        self.matches_current_keys_propagating(wraps).await
     }
 }
 
-fn map_selection(error: TokenSetKeySelectionError) -> SessionGenerationCustodyError {
-    match error {
-        TokenSetKeySelectionError::Denied => SessionGenerationCustodyError::Denied,
-        TokenSetKeySelectionError::Unavailable => SessionGenerationCustodyError::Unavailable,
-        TokenSetKeySelectionError::UnknownGeneration | TokenSetKeySelectionError::Invalid => {
-            SessionGenerationCustodyError::Invalid
+fn map_selection(error: KeyCheckError) -> SessionGenerationCustodyError {
+    if let KeyCheckError::Selection(reason) = error {
+        return match reason {
+            TokenSetKeySelectionError::Denied => SessionGenerationCustodyError::Denied,
+            TokenSetKeySelectionError::Unavailable => SessionGenerationCustodyError::Unavailable,
+            TokenSetKeySelectionError::UnknownGeneration | TokenSetKeySelectionError::Invalid => {
+                SessionGenerationCustodyError::Invalid
+            }
+        };
+    }
+    SessionGenerationCustodyError::MandatoryKeyUseDenied
+}
+
+fn is_key_use_denied<E: Error + 'static>(error: &E) -> bool {
+    let mut current: Option<&(dyn Error + 'static)> = Some(error);
+    while let Some(error) = current {
+        if error
+            .downcast_ref::<KeyOperationError>()
+            .is_some_and(|operation| matches!(operation, KeyOperationError::KeyUseDenied(_)))
+        {
+            return true;
         }
+        current = error.source();
     }
-}
-
-fn map_sealing_prepare<K>(
-    error: KeyManagementSealingError<SessionGenerationCustodyError, K>,
-) -> SessionGenerationCustodyError
-where
-    K: std::error::Error + Send + Sync + 'static,
-{
-    match error {
-        KeyManagementSealingError::Selection(error) => error,
-        other => SessionGenerationCustodyError::Prepare(Box::new(other)),
-    }
-}
-
-fn map_sealing_open<K>(
-    error: KeyManagementSealingError<SessionGenerationCustodyError, K>,
-) -> SessionGenerationCustodyError
-where
-    K: std::error::Error + Send + Sync + 'static,
-{
-    match error {
-        KeyManagementSealingError::Selection(error) => error,
-        other => SessionGenerationCustodyError::Open(Box::new(other)),
-    }
+    false
 }

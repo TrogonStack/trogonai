@@ -59,6 +59,10 @@ pub struct ServiceConfig {
     /// Session sealing-lease issuer grants, disabled unless explicitly enabled
     /// with a non-empty validated inventory.
     pub session_lease: SessionLeaseStartup,
+    /// Path to the Session lease boot material file when the issuer is enabled.
+    /// Absent while the issuer is disabled, and optional for programmatic
+    /// constructors; the binary entry point may still require it when serving.
+    pub session_lease_boot_file: Option<PathBuf>,
 }
 
 impl ServiceConfig {
@@ -85,7 +89,16 @@ impl ServiceConfig {
     ) -> Result<Self, ServiceConfigError> {
         let openbao = wire.openbao;
         let broker = BrokerConfig::from_wire(wire.broker, env)?;
+        let session_lease_boot_file_wire = wire.session_lease.boot_file.clone();
         let session_lease = SessionLeaseStartup::from_wire(wire.session_lease, env)?;
+        // Keep the boot path off the grants-only startup policy. While the
+        // issuer is disabled the path is ignored so a stray setting cannot
+        // bind material the service will not serve.
+        let session_lease_boot_file = if session_lease.is_enabled() {
+            layered(env, ConfigSetting::SessionLeaseBootFile, session_lease_boot_file_wire)?.map(PathBuf::from)
+        } else {
+            None
+        };
         let release = wire.release;
         let audit = wire.audit;
 
@@ -166,6 +179,7 @@ impl ServiceConfig {
             audit: WriterIdentity::new(writer, component, tenant, project),
             broker,
             session_lease,
+            session_lease_boot_file,
         })
     }
 

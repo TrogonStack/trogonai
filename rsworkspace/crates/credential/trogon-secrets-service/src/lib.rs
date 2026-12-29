@@ -194,6 +194,7 @@ mod seal_error;
 mod sealed_release;
 mod sealed_value;
 mod sealer;
+mod sealing_streams;
 mod secrets_service;
 mod secrets_service_error;
 mod service_args;
@@ -202,7 +203,10 @@ mod service_config;
 mod service_config_error;
 mod service_config_wire;
 pub mod session_generation_custody;
+pub mod session_invalidation_publisher;
 pub mod session_lease_access;
+pub mod session_lease_boot;
+mod session_lease_boot_wire;
 pub mod session_lease_issuer;
 mod session_lease_section_wire;
 pub mod session_lease_server;
@@ -291,9 +295,13 @@ pub use service_args::ServiceArgs;
 pub use service_command::ServiceCommand;
 pub use service_config::ServiceConfig;
 pub use service_config_error::ServiceConfigError;
+pub use session_invalidation_publisher::{SessionInvalidationPublishError, SessionInvalidationPublisher};
+pub use session_lease_boot::{SessionLeaseBootConfig, SessionLeaseBootError};
 pub use session_lease_issuer::{
     NativeSessionLeaseIssuer, NativeSessionLeaseIssuerError, SessionLeaseBackendReconciliation,
 };
+#[cfg(feature = "connector-authority")]
+pub use session_lease_issuer::{SessionLeaseBackend, SessionLeaseBackendError};
 pub use session_lease_startup::{SessionLeaseStartup, SessionLeaseStartupError, SessionLeaseStartupPolicy};
 pub use setting_source::SettingSource;
 pub use setting_value::SettingValue;

@@ -167,6 +167,8 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
                 "publish": [
                     "$JS.API.STREAM.INFO.KV_SEALING_DATA_KEYS",
                     "$JS.API.STREAM.MSG.GET.KV_SEALING_DATA_KEYS",
+                    "$JS.API.STREAM.INFO.KV_SEALING_KEY_INVALIDATIONS",
+                    invalidation_key,
                     series_kv,
                     format!("{writer_inbox}.>"),
                     format!("{reader_inbox}.>")
@@ -226,8 +228,24 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
     let registry = SessionGenerationRegistry::bind(async_nats::jetstream::new(service_client.clone()))
         .await
         .expect("bind registry");
-    let fixture = fixture();
-    install_platform(&fixture);
+    let mut fixture = fixture();
+    let platform = install_platform(&fixture);
+    let publisher = crate::SessionInvalidationPublisher::bind(async_nats::jetstream::new(service_client.clone()))
+        .await
+        .expect("issuer binds the protected invalidation store");
+    fixture.custody = SessionGenerationCustody::new(
+        KeyCustodyTokenSetKeySeries::new(
+            fixture.current.clone(),
+            fixture.history.clone(),
+            fixture.tiers.clone(),
+            fixture.admission.clone(),
+        ),
+        fixture.kms.clone(),
+        super::tenant(),
+        series(),
+        publisher,
+    )
+    .unwrap();
     fixture.custody.initialize(&registry).await.expect("initialize series");
 
     let config = cluster.config(&monitor).unwrap();
@@ -429,6 +447,28 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         .await
         .expect("reader open grant survives writer seal withdrawal");
     assert_eq!(still_open.key_ref(), after_seal.key_ref());
+
+    // A mandatory custody denial must reach both monitors even if the
+    // invalidation wins the race against delivery of the refusal.
+    let pending = grants
+        .retain(
+            &grant_scope(&tenant, "reader", GrantOperation::Open),
+            std::time::Instant::now() + WAIT,
+        )
+        .unwrap();
+    fixture.admission.pause(&platform);
+    assert!(
+        LeaseForOpen::lease_for_open(&reader_client, after_seal.key_ref(), after_seal.wraps())
+            .await
+            .is_err()
+    );
+    caught_up(&mut issuing, revision + 1).await;
+    caught_up(&mut holding, revision + 1).await;
+    assert!(pending.require_live().is_err());
+    assert_eq!(
+        registry.current(fixture.custody.series()).await.unwrap().reserved(),
+        units(1)
+    );
 
     stop_issuer.cancel();
     issuer_task.await.unwrap().unwrap();

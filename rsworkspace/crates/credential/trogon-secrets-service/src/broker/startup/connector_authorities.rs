@@ -978,6 +978,8 @@ pub enum ConnectorAuthoritiesError {
     ReadySessionConnect(#[source] ConnectError),
     #[error("the existing Session storage does not match the configured protected profile")]
     ReadySessionStorage(#[from] trogon_session_store::SessionNativeError),
+    #[error("could not bind the configured Session history for sealing reconciliation")]
+    RetainedSessionHistory(#[from] trogon_session_store::OldestRetainedSessionGenerationError),
     #[error("the Session owners must use the configured namespace")]
     ReadySessionOwners(#[from] trogon_session_plan::PlanOwnerConfigError),
     #[error("the Ready Session runtime requires configured protected Agent configuration artifacts")]

@@ -236,7 +236,7 @@ fn fixture() -> Fixture {
     let admission = FixtureAdmission::default();
     let keys = KeyCustodyTokenSetKeySeries::new(current.clone(), history.clone(), tiers.clone(), admission.clone());
     let kms = SharedKms(Arc::new(InMemoryKeyManagement::default()));
-    let custody = SessionGenerationCustody::new(keys, kms.clone(), tenant(), series()).expect("custody");
+    let custody = SessionGenerationCustody::new_for_test(keys, kms.clone(), tenant(), series()).expect("custody");
     Fixture {
         custody,
         current,
@@ -306,12 +306,12 @@ fn construction_requires_trusted_session_events_series() {
     );
     let wrong_stream = format!("{ACCOUNT}.OTHER_EVENTS").parse().expect("series");
     assert!(matches!(
-        SessionGenerationCustody::new(keys.clone(), fixture.kms.clone(), tenant(), wrong_stream),
+        SessionGenerationCustody::new_for_test(keys.clone(), fixture.kms.clone(), tenant(), wrong_stream),
         Err(SessionGenerationCustodyError::Series)
     ));
     let malformed = "A".repeat(55) + "B";
     assert!(matches!(
-        SessionGenerationCustody::new(
+        SessionGenerationCustody::new_for_test(
             keys.clone(),
             fixture.kms.clone(),
             TenantId::new(&malformed).unwrap(),
@@ -321,7 +321,7 @@ fn construction_requires_trusted_session_events_series() {
     ));
     let other_tenant = TenantId::new(nkeys::KeyPair::new_account().public_key()).expect("tenant");
     assert!(matches!(
-        SessionGenerationCustody::new(keys, fixture.kms, other_tenant, series()),
+        SessionGenerationCustody::new_for_test(keys, fixture.kms, other_tenant, series()),
         Err(SessionGenerationCustodyError::Series)
     ));
 }
@@ -554,4 +554,139 @@ async fn lease_for_seal_debits_the_registry_once_per_lease() {
     let unchanged = registry.current(&series()).await.unwrap();
     assert_eq!(unchanged.key_ref(), rotated.key_ref());
     assert_eq!(unchanged.reserved(), units(1));
+}
+
+#[derive(Clone, Default)]
+struct RecordingInvalidation {
+    published: Arc<AtomicUsize>,
+    fail: Arc<Mutex<bool>>,
+}
+
+#[async_trait::async_trait]
+impl crate::session_invalidation_publisher::SessionInvalidationPublish for RecordingInvalidation {
+    async fn publish_key_use_denied(
+        &self,
+        published_series: &SeriesId,
+    ) -> Result<u64, crate::session_invalidation_publisher::SessionInvalidationPublishError> {
+        assert_eq!(published_series, &series());
+        if *self.fail.lock().expect("fail lock") {
+            return Err(crate::session_invalidation_publisher::SessionInvalidationPublishError::Encode);
+        }
+        Ok(self.published.fetch_add(1, Ordering::SeqCst) as u64 + 1)
+    }
+}
+
+#[tokio::test]
+async fn mandatory_key_use_denied_publishes_before_returning_denied() {
+    let fixture = fixture();
+    let platform = install_platform(&fixture);
+    fixture.admission.pause(&platform);
+    let keys = KeyCustodyTokenSetKeySeries::new(
+        fixture.current.clone(),
+        fixture.history.clone(),
+        fixture.tiers.clone(),
+        fixture.admission.clone(),
+    );
+    let publisher = RecordingInvalidation::default();
+    let custody = SessionGenerationCustody::with_invalidations(
+        keys,
+        fixture.kms.clone(),
+        tenant(),
+        series(),
+        Arc::new(publisher.clone()),
+    )
+    .expect("custody");
+
+    assert!(matches!(
+        SessionGenerationCustodyPort::prepare(&custody, &key_ref(1)).await,
+        Err(SessionGenerationCustodyError::Denied)
+    ));
+    assert_eq!(publisher.published.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn publish_failure_fails_closed_instead_of_silent_denial() {
+    let fixture = fixture();
+    let platform = install_platform(&fixture);
+    fixture.admission.pause(&platform);
+    let keys = KeyCustodyTokenSetKeySeries::new(
+        fixture.current.clone(),
+        fixture.history.clone(),
+        fixture.tiers.clone(),
+        fixture.admission.clone(),
+    );
+    let publisher = RecordingInvalidation {
+        fail: Arc::new(Mutex::new(true)),
+        ..RecordingInvalidation::default()
+    };
+    let custody = SessionGenerationCustody::with_invalidations(
+        keys,
+        fixture.kms,
+        tenant(),
+        series(),
+        Arc::new(publisher.clone()),
+    )
+    .expect("custody");
+
+    assert!(matches!(
+        SessionGenerationCustodyPort::prepare(&custody, &key_ref(1)).await,
+        Err(SessionGenerationCustodyError::Invalidation(_))
+    ));
+    assert_eq!(publisher.published.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn wrap_mismatch_denial_does_not_publish_invalidation() {
+    let fixture = fixture();
+    install_customer_managed(&fixture);
+    let wraps = SessionGenerationCustodyPort::prepare(&fixture.custody, &key_ref(1))
+        .await
+        .expect("prepare");
+    let keys = KeyCustodyTokenSetKeySeries::new(
+        fixture.current.clone(),
+        fixture.history.clone(),
+        fixture.tiers.clone(),
+        fixture.admission.clone(),
+    );
+    let publisher = RecordingInvalidation::default();
+    let custody = SessionGenerationCustody::with_invalidations(
+        keys,
+        fixture.kms,
+        tenant(),
+        series(),
+        Arc::new(publisher.clone()),
+    )
+    .expect("custody");
+    let reordered = ShareWraps::new(vec![
+        ShareWrap::new(
+            wraps.as_slice()[1].kek_ref().clone(),
+            wraps.as_slice()[1].wrapping_algorithm(),
+            wraps.as_slice()[1].wrapped_dek().clone(),
+        ),
+        ShareWrap::new(
+            wraps.as_slice()[0].kek_ref().clone(),
+            wraps.as_slice()[0].wrapping_algorithm(),
+            wraps.as_slice()[0].wrapped_dek().clone(),
+        ),
+    ])
+    .expect("reordered wraps");
+
+    assert!(matches!(
+        SessionGenerationCustodyPort::verify(&custody, &key_ref(1), &reordered).await,
+        Err(SessionGenerationCustodyError::Denied | SessionGenerationCustodyError::Invalid)
+    ));
+    // Opening an older generation goes straight to the stored keys.
+    // Its caller-supplied wrap order cannot revoke unrelated live leases.
+    assert!(matches!(
+        custody.open_stored(&key_ref(1), &reordered).await,
+        Err(SessionGenerationCustodyError::Denied | SessionGenerationCustodyError::Invalid)
+    ));
+    assert_eq!(publisher.published.load(Ordering::SeqCst), 0);
+
+    fixture.admission.pause(&key(wraps.as_slice()[0].kek_ref().as_str()));
+    assert!(matches!(
+        custody.open_stored(&key_ref(1), &wraps).await,
+        Err(SessionGenerationCustodyError::Denied)
+    ));
+    assert_eq!(publisher.published.load(Ordering::SeqCst), 1);
 }

@@ -67,6 +67,35 @@ async fn shutdown_stops_the_release_endpoint_and_the_publisher() {
     assert_eq!(stopped, (Ok(()), Ok(())));
 }
 
+#[tokio::test]
+async fn a_broker_that_stops_on_its_own_stops_the_session_lease_issuer() {
+    let shutdown = CancellationToken::new();
+
+    let stopped = tokio::time::timeout(
+        STOPPED_WITHIN,
+        until_either_stops(&shutdown, |_| async { Err::<(), _>("fake-broker-stopped") }, runs_until),
+    )
+    .await
+    .expect("the session lease issuer kept serving after the broker stopped");
+
+    assert_eq!(stopped, (Err("fake-broker-stopped"), Ok(())));
+    assert!(!shutdown.is_cancelled(), "a sibling stopping is not a shutdown");
+}
+
+#[tokio::test]
+async fn a_session_lease_issuer_that_stops_on_its_own_stops_the_broker() {
+    let shutdown = CancellationToken::new();
+
+    let stopped = tokio::time::timeout(
+        STOPPED_WITHIN,
+        until_either_stops(&shutdown, runs_until, |_| async { Err::<(), _>("fake-issuer-stopped") }),
+    )
+    .await
+    .expect("the broker kept serving after the session lease issuer stopped");
+
+    assert_eq!(stopped, (Ok(()), Err("fake-issuer-stopped")));
+}
+
 #[test]
 fn ordinary_entry_points_refuse_an_enabled_session_issuer() {
     let env = complete_env();
@@ -83,6 +112,7 @@ fn ordinary_entry_points_refuse_an_enabled_session_issuer() {
                 enabled: Some(true),
                 tenant: Some(account.clone()),
                 capacity: Some(1),
+                boot_file: None,
                 grants: vec![SessionLeaseGrantWire {
                     service: "session-writer".to_owned(),
                     operation: operation.to_owned(),
@@ -109,5 +139,6 @@ fn ordinary_entry_points_refuse_an_enabled_session_issuer() {
         ensure_session_lease_entry_point(&config, policy("open")),
         Err(SecretsServiceError::SessionLeasePolicyMismatch)
     ));
-    ensure_session_lease_entry_point(&config, session_lease).expect("dedicated entry point may serve");
+    ensure_session_lease_entry_point(&config, session_lease)
+        .expect("combined broker and issuer entry point may serve the exact policy");
 }

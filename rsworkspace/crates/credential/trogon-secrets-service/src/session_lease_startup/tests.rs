@@ -26,6 +26,7 @@ fn enabled_wire(tenant: &str, capacity: usize, grants: Vec<SessionLeaseGrantWire
         enabled: Some(true),
         tenant: Some(tenant.to_owned()),
         capacity: Some(capacity),
+        boot_file: None,
         grants,
     }
 }
@@ -44,6 +45,7 @@ fn explicit_disabled_config_serves_nothing() {
         enabled: Some(false),
         tenant: Some(tenant()),
         capacity: Some(2),
+        boot_file: Some("/run/secrets/session-lease-boot".to_owned()),
         grants: vec![grant("writer", "seal")],
     };
     assert_eq!(
@@ -95,6 +97,7 @@ fn enabled_requires_tenant_and_capacity() {
         enabled: Some(true),
         tenant: None,
         capacity: Some(1),
+        boot_file: None,
         grants: vec![grant("writer", "seal")],
     };
     assert!(matches!(
@@ -108,6 +111,7 @@ fn enabled_requires_tenant_and_capacity() {
         enabled: Some(true),
         tenant: Some(account),
         capacity: None,
+        boot_file: None,
         grants: vec![grant("writer", "seal")],
     };
     assert!(matches!(
@@ -181,6 +185,7 @@ fn environment_can_opt_in_and_bind_the_tenant_without_a_coordination_file() {
         enabled: Some(false),
         tenant: Some("ignored".to_owned()),
         capacity: Some(1),
+        boot_file: Some("/run/secrets/ignored-boot".to_owned()),
         grants: vec![grant("writer", "seal"), grant("reader", "open")],
     };
     let SessionLeaseStartup::Enabled(policy) = SessionLeaseStartup::from_wire(wire, &env).unwrap() else {

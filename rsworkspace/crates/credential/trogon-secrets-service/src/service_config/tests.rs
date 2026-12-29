@@ -651,6 +651,7 @@ fn session_lease_opt_in_is_usable_from_service_config_and_fails_closed_when_unse
 enabled = true
 tenant = "{account}"
 capacity = 2
+boot_file = "/run/secrets/session-lease-boot"
 
 [[session_lease.grants]]
 service = "session-writer"
@@ -665,6 +666,26 @@ operation = "open"
     let policy = config.session_lease.policy().expect("enabled policy");
     assert_eq!(policy.tenant().as_str(), account);
     assert_eq!(policy.scopes().len(), 2);
+    assert_eq!(
+        config.session_lease_boot_file.as_deref(),
+        Some(Path::new("/run/secrets/session-lease-boot"))
+    );
+
+    let without_boot = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+"#
+    );
+    let config = ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&without_boot)).unwrap();
+    assert!(config.session_lease.is_enabled());
+    assert_eq!(config.session_lease_boot_file, None);
 
     let unserved = format!(
         r#"{COMPLETE_FILE}
@@ -680,6 +701,56 @@ capacity = 1
             crate::SessionLeaseStartupError::EnabledWithoutGrants
         ))
     ));
+}
+
+#[test]
+fn session_lease_boot_file_is_layered_when_enabled_and_ignored_when_disabled() {
+    let account = nkeys::KeyPair::new_account().public_key();
+    let contents = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+boot_file = "/run/secrets/session-lease-boot-file"
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+"#
+    );
+    let from_file = ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&contents)).unwrap();
+    assert_eq!(
+        from_file.session_lease_boot_file.as_deref(),
+        Some(Path::new("/run/secrets/session-lease-boot-file"))
+    );
+
+    let env = InMemoryEnv::new();
+    env.set(
+        ConfigSetting::SessionLeaseBootFile.env(),
+        "/run/secrets/session-lease-boot-env",
+    );
+    let from_env = ServiceConfig::resolve(&with_config_file(), &env, &file(&contents)).unwrap();
+    assert_eq!(
+        from_env.session_lease_boot_file.as_deref(),
+        Some(Path::new("/run/secrets/session-lease-boot-env"))
+    );
+
+    let disabled = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = false
+boot_file = "/run/secrets/session-lease-boot-ignored"
+"#
+    );
+    let env = InMemoryEnv::new();
+    env.set(
+        ConfigSetting::SessionLeaseBootFile.env(),
+        "/run/secrets/session-lease-boot-still-ignored",
+    );
+    let config = ServiceConfig::resolve(&with_config_file(), &env, &file(&disabled)).unwrap();
+    assert_eq!(config.session_lease, crate::SessionLeaseStartup::Disabled);
+    assert_eq!(config.session_lease_boot_file, None);
 }
 
 #[test]

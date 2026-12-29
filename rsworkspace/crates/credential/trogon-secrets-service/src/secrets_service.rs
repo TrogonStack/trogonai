@@ -180,6 +180,61 @@ impl SecretsService {
         .await
     }
 
+    /// Serves the native broker and dedicated Session lease issuer beside releases.
+    ///
+    /// `issuer_client` must be a separately authenticated broker connection for
+    /// this issuer. Ordinary entry points refuse when `session_lease` is enabled
+    /// so an opted-in inventory cannot start without this path or
+    /// [`Self::run_with_session_lease_issuer`]. Broker and issuer share one
+    /// shutdown boundary: either stopping cancels the other and the service
+    /// returns after draining releases.
+    pub async fn run_with_native_broker_and_session_lease_issuer<C, H, T, V, M, R>(
+        self,
+        broker: NativeBroker,
+        issuer: NativeSessionLeaseIssuer<KeyCustodyTokenSetKeySeries<C, H, T, V>, M, R>,
+        issuer_client: async_nats::Client,
+        monitor_client: async_nats::Client,
+        shutdown: CancellationToken,
+    ) -> Result<(), SecretsServiceError>
+    where
+        C: CurrentTokenSetKey + 'static,
+        H: TokenSetKeyHistory + 'static,
+        T: TenantKeyTierSource + 'static,
+        V: KeyAdmissionView + 'static,
+        M: WrapDek + UnwrapDek<Error = <M as WrapDek>::Error> + Send + Sync + 'static,
+        R: SessionLeaseBackendReconciliation + 'static,
+    {
+        self.run_services_for_policy(
+            shutdown,
+            crate::SessionLeaseStartup::Enabled(issuer.policy().clone()),
+            move |client, limit, stopping| async move {
+                let (broker, issuer) = until_either_stops(
+                    &stopping,
+                    |stop| {
+                        Box::pin(async move {
+                            broker
+                                .serve(client, limit, stop)
+                                .await
+                                .map_err(SecretsServiceError::Broker)
+                        })
+                    },
+                    |stop| {
+                        Box::pin(async move {
+                            issuer
+                                .serve(issuer_client, monitor_client, limit, stop)
+                                .await
+                                .map_err(SecretsServiceError::SessionLeaseIssuer)
+                        })
+                    },
+                )
+                .await;
+                broker?;
+                issuer
+            },
+        )
+        .await
+    }
+
     /// Assembles live authorities from the same protected histories the native broker serves.
     pub async fn run_with_native_broker_ports<A, C, M, K, F>(
         self,
@@ -879,6 +934,8 @@ fn ensure_session_lease_entry_point(
     }
     Ok(())
 }
+
+mod configured;
 
 #[cfg(test)]
 mod tests;
