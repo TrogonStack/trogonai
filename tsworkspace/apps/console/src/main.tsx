@@ -1,6 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import ReactDOM from 'react-dom/client';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import { ConsoleSession } from './components/console-session';
 import { DashboardCapabilities, readConsoleCapabilities } from './components/dashboard-capabilities';
@@ -43,9 +43,7 @@ function NatsAdministrationPage() {
 
 function TrustedProxyCapabilities({ children }: { children: ReactNode }) {
   const [state, setState] = useState<
-    | { kind: 'loading' }
-    | { kind: 'ready'; features: ReadonlySet<DashboardFeature> }
-    | { kind: 'error' }
+    { kind: 'loading' } | { kind: 'ready'; features: ReadonlySet<DashboardFeature> } | { kind: 'error' }
   >({ kind: 'loading' });
 
   useEffect(() => {
@@ -62,7 +60,8 @@ function TrustedProxyCapabilities({ children }: { children: ReactNode }) {
   }, []);
 
   if (state.kind === 'loading') return <p role="status">Checking your Console capabilities…</p>;
-  if (state.kind === 'error') return <p role="alert">Could not verify your Console capabilities. Reload to try again.</p>;
+  if (state.kind === 'error')
+    return <p role="alert">Could not verify your Console capabilities. Reload to try again.</p>;
   return <DashboardCapabilities.Provider value={state.features}>{children}</DashboardCapabilities.Provider>;
 }
 
@@ -87,8 +86,13 @@ function App() {
     if (signIn === 'trusted-proxy') {
       const modules = marker('trogonai-modules');
       const content =
-        page === 'provider-settings' ? <ProviderSettings expectedSession="external" /> :
-        page === 'nats-administration' ? <NatsAdministrationPage /> : <Console />;
+        page === 'provider-settings' ? (
+          <ProviderSettings expectedSession="external" />
+        ) : page === 'nats-administration' ? (
+          <NatsAdministrationPage />
+        ) : (
+          <Console />
+        );
       if (page === 'nats-administration') return <TrustedProxyCapabilities>{content}</TrustedProxyCapabilities>;
       if (!modules) return content;
       const features = parseDashboardFeatures({ kind: 'DashboardFeatures', spec: { enabled: modules.split(',') } });
@@ -98,7 +102,13 @@ function App() {
     if (signIn === 'required') {
       return (
         <ConsoleSession hosted>
-          {page === 'provider-settings' ? <ProviderSettings expectedSession="gateway" /> : page === 'nats-administration' ? <NatsAdministrationPage /> : <Console />}
+          {page === 'provider-settings' ? (
+            <ProviderSettings expectedSession="gateway" />
+          ) : page === 'nats-administration' ? (
+            <NatsAdministrationPage />
+          ) : (
+            <Console />
+          )}
         </ConsoleSession>
       );
     }

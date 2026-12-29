@@ -52,9 +52,7 @@ export function natsResourceEvidence(state: NatsAdministrationResourceState): st
     case 'observed':
       return state.observedAt ? `Observed ${instant(state.observedAt)}` : 'Observation time not reported';
     case 'validated':
-      return state.validatedAt
-        ? `Validated ${instant(state.validatedAt)}`
-        : 'Validation time not reported';
+      return state.validatedAt ? `Validated ${instant(state.validatedAt)}` : 'Validation time not reported';
     case 'stale':
       return state.staleSince ? `Stale since ${instant(state.staleSince)}` : 'Stale since unknown';
     case 'unavailable':

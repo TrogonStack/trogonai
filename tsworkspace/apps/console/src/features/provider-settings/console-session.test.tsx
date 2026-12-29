@@ -369,10 +369,7 @@ it('does not extend the session while waiting for capabilities', async () => {
 });
 
 function openHosted(session: Response, available = capabilities('board')) {
-  const request = vi
-    .fn<typeof fetch>()
-    .mockReturnValueOnce(Promise.resolve(session))
-    .mockResolvedValueOnce(available);
+  const request = vi.fn<typeof fetch>().mockReturnValueOnce(Promise.resolve(session)).mockResolvedValueOnce(available);
   vi.stubGlobal('fetch', request);
   render(
     <ConsoleSession hosted>

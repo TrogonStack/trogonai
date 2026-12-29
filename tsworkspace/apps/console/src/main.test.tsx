@@ -2,8 +2,8 @@ import { act, fireEvent, screen, within } from '@testing-library/react';
 import ReactDOM from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { capabilities } from '@/test/dashboard-capabilities';
 import { populateNatsAdministrationInventory } from '@/features/nats-administration/fake';
+import { capabilities } from '@/test/dashboard-capabilities';
 
 const { loadBackend, createFakeBackend, loadOptional, natsClient } = vi.hoisted(() => ({
   loadBackend: vi.fn(),
@@ -448,9 +448,7 @@ it('provides capabilities for NATS Administration in trusted proxy mode', async 
 
 it('mounts the production NATS Administration client in the local Console branch', async () => {
   natsClient.loadInventory.mockResolvedValue(populateNatsAdministrationInventory());
-  compose()
-    .mockResolvedValueOnce(signedIn())
-    .mockResolvedValueOnce(capabilities('nats-administration'));
+  compose().mockResolvedValueOnce(signedIn()).mockResolvedValueOnce(capabilities('nats-administration'));
 
   await openConsole('/nats-administration?environmentId=production', async () => {
     expect(await screen.findByRole('heading', { name: 'NATS Administration' })).toBeVisible();

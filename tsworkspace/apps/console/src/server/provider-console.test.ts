@@ -207,8 +207,7 @@ it('sends only the NATS Administration RPC to the Console-owned backend', async 
     }),
   );
   const call = client(consolePort, origin);
-  const natsPath =
-    '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
+  const natsPath = '/trogonai.nats.administration.v1alpha1.NatsAdministrationService/GetEnvironmentInventory';
   const providerPath =
     '/trogonai.model_access.provider_management.v1alpha1.ProviderConnectionStatusService/GetConnectionStatus';
   expect((await call('POST', natsPath, { origin }, 'request')).text).toBe('console nats backend');
@@ -221,7 +220,9 @@ it('sends only the NATS Administration RPC to the Console-owned backend', async 
 
 it('serves NATS Administration only when the relay feature is configured', async () => {
   const relay = vi.fn<RequestListener>((req, res) =>
-    req.url === '/auth/session' ? res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end() : res.writeHead(500).end(),
+    req.url === '/auth/session'
+      ? res.writeHead(204, { 'x-trogonai-session-seconds': '123' }).end()
+      : res.writeHead(500).end(),
   );
   const nats = vi.fn<RequestListener>((_, res) => res.writeHead(503).end());
   const relayPort = await listen(relay);
