@@ -83,6 +83,28 @@ have committed. For example, a removal at revision 3 followed by a new
 addition at revision 4 grants a new membership. Do not automatically
 retry the old removal with revision 4.
 
+### Package the Team host image
+
+Use the Docker recipe below
+when the hosted Console runs the host as a sidecar. The image is non-root
+UID 65532, includes public CA trust, and ships no tenant credentials,
+NATS settings or vault keys. Supply those at deploy time with the same
+loopback listener and flags as above.
+
+```sh
+image=trogon-team-rpc:local
+mise exec -- docker build -f devops/docker/images/trogon-team-rpc/Dockerfile \
+  --target runtime -t "$image" .
+mise exec -- bash devops/docker/images/trogon-team-rpc/ci/check "$image"
+```
+
+The check confirms the non-root user, CA bundle, `--help`, and that the
+binary refuses to start without the required options. It uses no network
+and no credentials. For a running host, execute
+`trogon-team-rpc check --listen 127.0.0.1:8187` inside the pod. This
+checks that the local HTTP server responds within two seconds. It does
+not read Team data or test the broker connection.
+
 ## Enable the roster
 
 Add `teams` to the enabled modules in the hosted Console's dashboard

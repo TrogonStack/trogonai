@@ -8,7 +8,7 @@ use axum::{
     extract::{DefaultBodyLimit, MatchedPath, State},
     http::{HeaderMap, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use buffa::Message;
 use trogon_dashboard_auth::proxy::TrustedProxy;
@@ -33,6 +33,10 @@ struct Gateway {
     origin: String,
     tenant: TenantId,
     peers: Option<Arc<Host>>,
+}
+
+pub(super) fn status_routes() -> Router {
+    Router::new().route(crate::check::LIVENESS_PATH, get(|| async { StatusCode::OK }))
 }
 
 pub(super) fn router(
@@ -88,15 +92,18 @@ pub(super) fn router(
             }
         }
     }
-    routes
-        .layer(DefaultBodyLimit::max(64 * 1024))
-        .with_state(Arc::new(Gateway {
-            service,
-            proxy,
-            origin,
-            tenant,
-            peers,
-        }))
+    // Status stays outside Team auth and storage so probes never see privileged data.
+    status_routes().merge(
+        routes
+            .layer(DefaultBodyLimit::max(64 * 1024))
+            .with_state(Arc::new(Gateway {
+                service,
+                proxy,
+                origin,
+                tenant,
+                peers,
+            })),
+    )
 }
 
 fn exact(headers: &HeaderMap, name: &str, value: &str) -> bool {

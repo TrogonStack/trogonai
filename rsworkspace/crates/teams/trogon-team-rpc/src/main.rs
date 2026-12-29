@@ -1,3 +1,4 @@
+mod check;
 mod console;
 mod handoff;
 
@@ -22,6 +23,8 @@ use trogonai_proto::teams::{ProjectId, TenantId};
 type Membership = TeamService<TeamJetStreamStore, ProjectTeamPolicy<LiveTeamHierarchy>, ProjectAgentDirectory>;
 
 /// Serve Team RPCs and optional managed Peer delivery for a single Project.
+///
+/// To probe an existing host, use trogon-team-rpc check --listen 127.0.0.1:8187.
 #[derive(Parser)]
 struct Options {
     #[arg(long)]
@@ -107,6 +110,9 @@ async fn open(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("check")) {
+        return check::run(check::Options::parse_from(std::env::args_os().skip(1))).await;
+    }
     let options = Options::parse();
     trogon_std::tls::install_default_crypto_provider();
     ensure!(options.listen.ip().is_loopback(), "Console listener requires loopback");

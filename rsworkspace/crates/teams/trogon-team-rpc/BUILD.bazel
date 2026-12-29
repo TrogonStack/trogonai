@@ -23,6 +23,7 @@ workspace_crate(
     ],
     unit_test_tags = ["requires-network"],
     integration_tests = {
+        "check_cli": {"tags": ["requires-network"]},
         "exchange": {"tags": ["requires-network"]},
     },
 )

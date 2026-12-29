@@ -1,6 +1,10 @@
 {{- $mode := include "trogonai-console.authMode" . -}}
 {{- $direct := eq $mode "direct-oidc" -}}
+{{- $teamHost := .Values.teamHost.enabled -}}
 {{- $securityContext := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
+{{- if $teamHost -}}
+{{- include "trogonai-console.teamHost" . }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -78,6 +82,10 @@ spec:
             {{- if not $direct }}
             - name: TROGONAI_CONSOLE_PROXY_CA_FILE
               value: /var/run/console/proxy-ca/ca.crt
+            {{- end }}
+            {{- if $teamHost }}
+            - name: TROGONAI_TEAMS_UPSTREAM_URL
+              value: {{ include "trogonai-console.teamsUpstreamUrl" . | quote }}
             {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -178,6 +186,150 @@ spec:
               subPath: relay
           resources:
             {{- toYaml .Values.relay.resources | nindent 12 }}
+        {{ if $teamHost -}}
+        {{- $team := .Values.teamHost -}}
+        {{- $teamNats := include "trogonai-console.teamHostNatsIdentity" . -}}
+        - name: team-host
+          image: {{ include "trogonai-console.teamHostImage" . | quote }}
+          imagePullPolicy: {{ $team.imagePullPolicy }}
+          command:
+            - /usr/local/bin/trogon-team-rpc
+          args:
+            - --tenant
+            - {{ $team.tenant | quote }}
+            - --project
+            - {{ $team.project | quote }}
+            - --agent-stream
+            - {{ $team.agentStream | quote }}
+            - --agent-prefix
+            - {{ $team.agentPrefix | quote }}
+            - --agent-minimum-replicas
+            - {{ $team.agentMinimumReplicas | quote }}
+            - --max-bytes
+            - {{ printf "%d" (int $team.maxBytes) | quote }}
+            - --listen
+            - {{ printf "127.0.0.1:%d" (int $team.listenPort) | quote }}
+            - --issuer
+            - {{ $team.issuer | replace "$" "$$" | quote }}
+            - --audience
+            - {{ $team.audience | replace "$" "$$" | quote }}
+            - --origin
+            - {{ include "trogonai-console.publicUrl" . | quote }}
+            {{- if $team.managedPeers.enabled }}
+            - --managed-peers
+            - --require-session-assignments
+            {{- if $team.managedPeers.requireTurnRetryApproval }}
+            - --require-turn-retry-approval
+            {{- end }}
+            {{- if $team.managedPeers.sessionInput }}
+            - --session-input
+            {{- end }}
+            {{- end }}
+            {{- if $team.managedWork.enabled }}
+            - --managed-work
+            - --agent-configuration-stream
+            - {{ $team.managedWork.agentConfigurationStream | quote }}
+            - --agent-configuration-prefix
+            - {{ $team.managedWork.agentConfigurationPrefix | quote }}
+            - --agent-configuration-minimum-replicas
+            - {{ $team.managedWork.agentConfigurationMinimumReplicas | quote }}
+            {{- if $team.managedWork.requireRolePolicy }}
+            - --require-role-policy
+            {{- end }}
+            {{- if $team.managedWork.teamWorkLimits }}
+            - --team-work-limits
+            {{- end }}
+            {{- if $team.managedWork.teamDirectLimits }}
+            - --team-direct-limits
+            {{- end }}
+            {{- if $team.managedWork.teamHandoffLimits }}
+            - --team-handoff-limits
+            {{- end }}
+            {{- if $team.managedWork.manageRoleGrants }}
+            - --manage-role-grants
+            {{- end }}
+            {{- if $team.managedWork.automaticPrivateOffers }}
+            - --automatic-private-offers
+            {{- end }}
+            {{- end }}
+          securityContext:
+            {{- toYaml $securityContext | nindent 12 }}
+          startupProbe:
+            exec:
+              command:
+                - /usr/local/bin/trogon-team-rpc
+                - check
+                - --listen
+                - {{ printf "127.0.0.1:%d" (int $team.listenPort) | quote }}
+            timeoutSeconds: 5
+            periodSeconds: 5
+            failureThreshold: 60
+          livenessProbe:
+            exec:
+              command:
+                - /usr/local/bin/trogon-team-rpc
+                - check
+                - --listen
+                - {{ printf "127.0.0.1:%d" (int $team.listenPort) | quote }}
+            timeoutSeconds: 5
+            periodSeconds: 30
+            failureThreshold: 3
+          env:
+            - name: NATS_URL
+              value: {{ $team.nats.url | quote }}
+            - name: RUST_LOG
+              value: {{ $team.logFilter | quote }}
+            {{- if eq $teamNats "credentials" }}
+            - name: NATS_CREDS
+              value: /var/run/team-host/nats/credentials.creds
+            {{- if $team.nats.caSecret.name }}
+            - name: NATS_CA
+              value: {{ printf "%s/ca.crt" (trimSuffix "/" $team.nats.caSecret.mountPath) | quote }}
+            {{- end }}
+            {{- else }}
+            {{- $tls := trimSuffix "/" $team.nats.tls.mountPath }}
+            - name: NATS_CERT
+              value: {{ printf "%s/tls.crt" $tls | quote }}
+            - name: NATS_KEY
+              value: {{ printf "%s/tls.key" $tls | quote }}
+            - name: NATS_CA
+              value: {{ printf "%s/ca.crt" $tls | quote }}
+            {{- end }}
+            {{- if $team.managedPeers.enabled }}
+            - name: TROGONAI_PEER_VAULT_KEY_HEX
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $team.managedPeers.vaultKeySecret.name | quote }}
+                  key: {{ $team.managedPeers.vaultKeySecret.key | quote }}
+            {{- end }}
+            {{- if $team.oidcCASecret.name }}
+            - name: TROGONAI_TEAM_OIDC_CA_PEM
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $team.oidcCASecret.name | quote }}
+                  key: {{ required "teamHost.oidcCASecret.key is required when teamHost.oidcCASecret.name is set" $team.oidcCASecret.key | quote }}
+            {{- end }}
+          volumeMounts:
+            {{- if eq $teamNats "credentials" }}
+            - name: team-nats-credentials
+              mountPath: /var/run/team-host/nats
+              readOnly: true
+            {{- if $team.nats.caSecret.name }}
+            - name: team-nats-ca
+              mountPath: {{ $team.nats.caSecret.mountPath | quote }}
+              readOnly: true
+            {{- end }}
+            {{- else }}
+            - name: team-nats-tls
+              mountPath: {{ $team.nats.tls.mountPath | quote }}
+              readOnly: true
+            {{- end }}
+            - name: temporary
+              mountPath: /tmp
+              subPath: team-host
+          resources:
+            {{- toYaml $team.resources | nindent 12 }}
+        {{- end }}
       volumes:
         - name: dashboard
           configMap:
@@ -222,6 +374,32 @@ spec:
           secret:
             secretName: {{ .Values.relay.providerOAuth.existingSecret | quote }}
             defaultMode: 288
+        {{- end }}
+        {{- if $teamHost }}
+        {{- $team := .Values.teamHost -}}
+        {{- if eq (include "trogonai-console.teamHostNatsIdentity" .) "credentials" }}
+        - name: team-nats-credentials
+          secret:
+            secretName: {{ $team.nats.credentialsSecret.name | quote }}
+            defaultMode: 288
+            items:
+              - key: {{ required "teamHost.nats.credentialsSecret.key is required" $team.nats.credentialsSecret.key | quote }}
+                path: credentials.creds
+        {{- if $team.nats.caSecret.name }}
+        - name: team-nats-ca
+          secret:
+            secretName: {{ $team.nats.caSecret.name | quote }}
+            defaultMode: 288
+            items:
+              - key: {{ required "teamHost.nats.caSecret.key is required" $team.nats.caSecret.key | quote }}
+                path: ca.crt
+        {{- end }}
+        {{- else }}
+        - name: team-nats-tls
+          secret:
+            secretName: {{ $team.nats.tls.existingSecret | quote }}
+            defaultMode: 288
+        {{- end }}
         {{- end }}
         - name: temporary
           emptyDir:

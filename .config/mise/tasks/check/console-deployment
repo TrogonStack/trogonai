@@ -12,10 +12,11 @@ assert_manifest() {
   yq eval --exit-status "$1" "$2" >/dev/null
 }
 
-# The chart owns only the two Console processes and one HTTPS Service.
+# The chart owns the Console processes, an optional Team host sidecar, and one HTTPS Service.
 check_console() {
   local manifest="$1"
-  shift
+  local containers="${2:-console,relay}"
+  shift 2
   helm lint --strict "${chart}" "$@"
   helm template ci "${chart}" "$@" > "${manifest}"
   kubeconform -strict -summary "${manifest}"
@@ -30,18 +31,18 @@ check_console() {
     .spec.template.metadata.labels["app.kubernetes.io/name"] == "trogonai-console" and
     .spec.replicas == 1 and .spec.strategy.type == "Recreate")
   ' "${manifest}"
-  assert_manifest '
+  CONTAINERS="${containers}" assert_manifest '
     select(.kind == "Deployment") | .spec.template.spec | (
     .automountServiceAccountToken == false and
     .securityContext.runAsNonRoot == true and .securityContext.runAsUser == 65532 and
     .securityContext.fsGroup == 65532 and .securityContext.seccompProfile.type == "RuntimeDefault" and
-    ([.containers[].name] | join(",")) == "console,relay" and
+    ([.containers[].name] | join(",")) == strenv(CONTAINERS) and
     .containers[0].image == .containers[1].image and
     (.containers[0].image | test("^ghcr[.]io/trogonstack/images/trogonai/trogonai-console:[0-9a-f]{40}@sha256:[0-9a-f]{64}$")) and
     ([.containers[] | select(
       .securityContext.allowPrivilegeEscalation == false and
       .securityContext.readOnlyRootFilesystem == true and
-      (.securityContext.capabilities.drop | join(",")) == "ALL")] | length) == 2 and
+      (.securityContext.capabilities.drop | join(",")) == "ALL")] | length) == (.containers | length) and
     ([.containers[].ports[]?.name] | join(",")) == "https" and
     .containers[0].ports[0].containerPort == 8443)
   ' "${manifest}"
@@ -53,13 +54,14 @@ check_console() {
   assert_manifest 'select(.kind == "ServiceAccount") | .automountServiceAccountToken == false' "${manifest}"
 }
 
-check_console "${work}/default.yaml" -f "${values}"
+check_console "${work}/default.yaml" console,relay -f "${values}"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec.containers[0] | (
   (.command | join(" ")) == "node src/server/start-provider-console.ts" and
   (.startupProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
   (.livenessProbe.exec.command | join(" ")) == "node src/server/healthcheck.ts console" and
   .envFrom[0].configMapRef.name == "ci-trogonai-console" and
+  ([.env[] | select(.name == "TROGONAI_TEAMS_UPSTREAM_URL")] | length) == 0 and
   (.volumeMounts[] | select(.name == "dashboard") |
     (.mountPath == "/app/dashboard.toml" and .subPath == "dashboard.toml" and .readOnly == true)) and
   (.volumeMounts[] | select(.name == "console-tls") | (.mountPath == "/var/run/console/tls" and .readOnly == true)))
@@ -133,7 +135,7 @@ assert_dashboard "${work}/without-board.yaml" provider-settings
 # The published example needs only the Console image. Its relay owns sign-in.
 yq eval '{"serviceImage": .serviceImage}' "${values}" > "${work}/image.yaml"
 direct=(-f "${chart}/values.example.yaml" -f "${work}/image.yaml")
-check_console "${work}/direct.yaml" "${direct[@]}"
+check_console "${work}/direct.yaml" console,relay "${direct[@]}"
 assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
   ([.volumes[] | select(.name == "proxy-ca")] | length) == 0 and
@@ -141,6 +143,66 @@ assert_manifest '
   (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "direct-oidc") and
   (.containers[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com --auth-mode direct-oidc --client-id=console --tenant TENANT_ACCOUNT --port 8316")
 ' "${work}/direct.yaml"
+
+# Opt-in Team host: one loopback sidecar, teams feature, separate Secrets, no Service port.
+commit="$(yq eval '.serviceImage.tag' "${values}")"
+digest="$(yq eval '.serviceImage.digest' "${values}")"
+cat > "${work}/team-host.yaml" <<VALUES
+teamHost:
+  enabled: true
+  image:
+    repository: ghcr.io/trogonstack/images/trogonai/trogon-team-rpc
+    tag: "${commit}"
+    digest: "${digest}"
+  tenant: team-tenant
+  project: shop
+  issuer: https://id.example.invalid
+  audience: console-render
+  agentStream: AGENTS
+  agentPrefix: tenant.agents
+  nats:
+    url: tls://nats.example.invalid:4222
+    credentialsSecret:
+      name: existing-team-host-nats
+      key: service.creds
+  managedPeers:
+    enabled: true
+    vaultKeySecret:
+      name: existing-team-host-vault
+      key: vault-key-hex
+  managedWork:
+    enabled: true
+    agentConfigurationStream: AGENT_CONFIGS
+    agentConfigurationPrefix: tenant.configurations
+    agentConfigurationMinimumReplicas: 1
+    requireRolePolicy: true
+VALUES
+check_console "${work}/team-host-rendered.yaml" console,relay,team-host -f "${values}" -f "${work}/team-host.yaml"
+assert_dashboard "${work}/team-host-rendered.yaml" provider-settings,board,teams
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+  (.containers[0].env[] | select(.name == "TROGONAI_TEAMS_UPSTREAM_URL") | .value == "http://127.0.0.1:8187") and
+  ([.containers[1].env[] | select(.name == "TROGONAI_TEAMS_UPSTREAM_URL")] | length) == 0 and
+  (.containers[2] | (
+    .name == "team-host" and
+    (.image | test("^ghcr[.]io/trogonstack/images/trogonai/trogon-team-rpc:[0-9a-f]{40}@sha256:[0-9a-f]{64}$")) and
+    .command[0] == "/usr/local/bin/trogon-team-rpc" and
+    (.args | join(" ")) == "--tenant team-tenant --project shop --agent-stream AGENTS --agent-prefix tenant.agents --agent-minimum-replicas 1 --max-bytes 67108864 --listen 127.0.0.1:8187 --issuer https://id.example.invalid --audience console-render --origin https://console.example.invalid --managed-peers --require-session-assignments --managed-work --agent-configuration-stream AGENT_CONFIGS --agent-configuration-prefix tenant.configurations --agent-configuration-minimum-replicas 1 --require-role-policy" and
+    has("ports") == false and
+    (.startupProbe.exec.command | join(" ")) == "/usr/local/bin/trogon-team-rpc check --listen 127.0.0.1:8187" and
+    (.livenessProbe.exec.command | join(" ")) == "/usr/local/bin/trogon-team-rpc check --listen 127.0.0.1:8187" and
+    (.env[] | select(.name == "NATS_URL") | .value == "tls://nats.example.invalid:4222") and
+    (.env[] | select(.name == "NATS_CREDS") | .value == "/var/run/team-host/nats/credentials.creds") and
+    (.env[] | select(.name == "TROGONAI_PEER_VAULT_KEY_HEX") | .valueFrom.secretKeyRef.name == "existing-team-host-vault") and
+    ([.env[] | select(.name == "TROGONAI_TEAM_OIDC_CA_PEM")] | length) == 0
+  )) and
+  (.volumes[] | select(.name == "team-nats-credentials") |
+    (.secret.secretName == "existing-team-host-nats" and .secret.items[0].key == "service.creds")) and
+  ([.volumes[] | select(.name == "nats-credentials") | .secret.secretName] | join(",")) == "existing-console-nats")
+' "${work}/team-host-rendered.yaml"
+assert_manifest '
+  select(.kind == "Service") | (.spec.ports | length) == 1 and .spec.ports[0].name == "https"
+' "${work}/team-host-rendered.yaml"
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
   --set-string relay.oidc.clientId=https://apps.example.com/console@v2 \
   --set-string 'relay.oidc.requiredClaim=https://claims.example.com/groups=Console Operators' \
@@ -303,8 +365,26 @@ reject_values --set 'extraEnv[0].name=TROGONAI_CONSOLE_AUTH_MODE' --set-string '
 reject_values --set-string console.clientSecret=inline-value
 reject_values --set replicaCount=2
 reject_values --set serviceAccount.create=false
+reject_values --set 'extraEnv[0].name=TROGONAI_TEAMS_UPSTREAM_URL' --set-string 'extraEnv[0].value=http://127.0.0.1:8187'
+reject_values --set teamHost.enabled=true
+reject_values -f "${work}/team-host.yaml" --set-string teamHost.image.tag=latest
+reject_values -f "${work}/team-host.yaml" --set-string teamHost.nats.credentialsSecret.name=existing-console-nats
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.enabled=false
+reject_values -f "${work}/team-host.yaml" --set-string teamHost.managedPeers.vaultKeySecret.name=
+reject_values -f "${work}/team-host.yaml" --set-string teamHost.managedWork.agentConfigurationStream=
+reject_values -f "${work}/team-host.yaml" --set teamHost.listenPort=8443
+reject_values -f "${work}/team-host.yaml" --set teamHost.listenPort=8316
+reject_values -f "${work}/team-host.yaml" --set-string teamHost.nats.url=nats://nats.example.invalid:4222
+reject_values -f "${work}/team-host.yaml" \
+  --set-string teamHost.nats.credentialsSecret.name= \
+  --set-string teamHost.nats.tls.existingSecret=
+reject_values -f "${work}/team-host.yaml" \
+  --set-string teamHost.nats.credentialsSecret.name=existing-team-host-nats \
+  --set-string teamHost.nats.tls.existingSecret=existing-team-host-nats-tls
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.requireRolePolicy=true --set teamHost.managedWork.enabled=false
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.teamDirectLimits=true --set teamHost.managedWork.teamWorkLimits=false
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.sessionInput=true --set teamHost.managedPeers.enabled=false
 
-commit="$(yq eval '.serviceImage.tag' "${values}")"
 preview_tag="pr-1234-${commit}"
 preview_version="0.0.0-${preview_tag}"
 helm package "${chart}" --version "${preview_version}" --destination "${work}" >/dev/null
