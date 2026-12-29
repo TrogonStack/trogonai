@@ -166,6 +166,7 @@ function SessionToolPermissionReader({
     [tag, projectId, teamId, handoffId, operationId],
   );
   const [reviewing, setReviewing] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const [loadGeneration, setLoadGeneration] = useState(0);
   const scope = useMemo(
     () => ({ projectId, teamId, handoffId, operationId }),
@@ -174,10 +175,13 @@ function SessionToolPermissionReader({
 
   const decide = useTeamMutation({
     // Pin the decision to the exact request displayed when the operator clicked.
-    mutationFn: (input: Parameters<SessionToolPermissionClient['decideSessionToolPermission']>[0]) =>
-      client.decideSessionToolPermission(input),
+    mutationFn: (input: Parameters<SessionToolPermissionClient['decideSessionToolPermission']>[0]) => {
+      setSubmitted(true);
+      return client.decideSessionToolPermission(input);
+    },
     onMutate: () => queries.cancelQueries({ queryKey: key }),
     onSuccess: () => {
+      setSubmitted(false);
       // Never keep a mutation result as the only view of the request; read again.
       decide.reset();
       setReviewing(true);
@@ -241,6 +245,7 @@ function SessionToolPermissionReader({
 
   const refresh = () => {
     if (busy) return;
+    setSubmitted(false);
     decide.reset();
     setReviewing(true);
     setLoadGeneration((generation) => generation + 1);
@@ -277,7 +282,9 @@ function SessionToolPermissionReader({
         </p>
       ) : alertCode ? (
         <p role="alert" className="text-danger-ink text-sm">
-          {sessionToolPermissionFailure(alertCode)}
+          {submitted && decideCode && decideCode !== Code.Aborted && decideCode !== Code.FailedPrecondition
+            ? 'The host may have recorded your decision. Refresh the request to check its status before deciding again.'
+            : sessionToolPermissionFailure(alertCode)}
         </p>
       ) : expiredLiveRequest ? (
         <p role="status" className="text-danger-ink text-sm">

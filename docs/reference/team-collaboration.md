@@ -281,6 +281,13 @@ execution lease before dispatch. If the consume reply is lost, the
 executor must reconcile the outcome. A consumed record alone cannot
 establish whether the tool ran.
 
+The reviewer’s grant can expire or be revoked before the request expires.
+The host checks authority again after recording a decision or consuming
+an approval. If access changes during the write, the caller can receive
+an error even though the event is durable. Refresh the request before
+deciding again. A connector that receives an error must stop. A consumed
+approval stays spent even when the connector never starts the tool.
+
 ## Outage and restore
 
 Replace one Team host against the same JetStream account and vault key.

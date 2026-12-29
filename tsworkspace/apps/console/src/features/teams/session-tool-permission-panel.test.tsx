@@ -293,6 +293,23 @@ it('does not leak a loaded request across project or team changes', async () => 
   expect(screen.getByText('req-b')).toBeVisible();
 });
 
+it('requires a fresh read when a decision reply is lost after the host accepted it', async () => {
+  const client = mockClient({
+    getSessionToolPermission: vi
+      .fn()
+      .mockResolvedValueOnce(permission({ revision: 1n }))
+      .mockResolvedValueOnce(permission({ revision: 2n, state: 'approved', decision: 'approve_once' })),
+    decideSessionToolPermission: vi.fn().mockRejectedValue(new ConnectError('lost reply', Code.Unavailable)),
+  });
+  await loadRequest(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Approve once' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The host may have recorded your decision');
+  expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh request' }));
+  expect(await screen.findByText(/Approved once\. Host consumption is still required/)).toBeVisible();
+  expect(client.decideSessionToolPermission).toHaveBeenCalledTimes(1);
+});
+
 it('answers the replacement request id after a stale pending request conflicts', async () => {
   const client = mockClient({
     getSessionToolPermission: vi
