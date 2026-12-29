@@ -4,6 +4,7 @@ package trogonai.connections.authorization_attempts.v1alpha1;
 
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
+import "trogon/process/v1alpha1/lifecycle.proto";
 import "trogonai/connections/authorization_attempts/v1alpha1/callback.proto";
 import "trogonai/connections/authorization_attempts/v1alpha1/exchange.proto";
 import "trogonai/connections/authorization_attempts/v1alpha1/failure.proto";
@@ -24,6 +25,126 @@ import "trogonai/secrets/v1alpha1/secret_ref.proto";
 // occurrence time come from the event envelope. No event carries the code, the
 // verifier, the signed state, the authorize URL, a token or provider error text.
 message AuthorizationAttemptEvent {
+  option (trogon.process.v1alpha1.lifecycle) = {
+    budget: {seconds: 1800}
+    genesis_event: "begun"
+    initial_state: "AwaitingConsent"
+    states: {name: "AwaitingConsent"}
+    states: {name: "CallbackClaimed"}
+    states: {name: "Exchanging"}
+    states: {name: "OutcomeUnknown"}
+    states: {
+      name: "Completed"
+      terminal: true
+    }
+    states: {
+      name: "Failed"
+      terminal: true
+    }
+    states: {
+      name: "Cancelled"
+      terminal: true
+    }
+    states: {
+      name: "Expired"
+      terminal: true
+    }
+    transitions: {
+      from: "AwaitingConsent"
+      event: "callback_claimed"
+      to: "CallbackClaimed"
+    }
+    transitions: {
+      from: "AwaitingConsent"
+      event: "failed"
+      to: "Failed"
+    }
+    transitions: {
+      from: "AwaitingConsent"
+      event: "cancelled"
+      to: "Cancelled"
+    }
+    transitions: {
+      from: "AwaitingConsent"
+      event: "expired"
+      to: "Expired"
+    }
+    transitions: {
+      from: "CallbackClaimed"
+      event: "exchange_started"
+      to: "Exchanging"
+    }
+    transitions: {
+      from: "CallbackClaimed"
+      event: "failed"
+      to: "Failed"
+    }
+    transitions: {
+      from: "CallbackClaimed"
+      event: "cancelled"
+      to: "Cancelled"
+    }
+    transitions: {
+      from: "CallbackClaimed"
+      event: "expired"
+      to: "Expired"
+    }
+    transitions: {
+      from: "Exchanging"
+      event: "granted_authority_captured"
+      to: "Exchanging"
+    }
+    transitions: {
+      from: "Exchanging"
+      event: "completed"
+      to: "Completed"
+    }
+    transitions: {
+      from: "Exchanging"
+      event: "failed"
+      to: "Failed"
+    }
+    transitions: {
+      from: "Exchanging"
+      event: "exchange_unknown_recorded"
+      to: "OutcomeUnknown"
+    }
+    transitions: {
+      from: "OutcomeUnknown"
+      event: "granted_authority_captured"
+      to: "OutcomeUnknown"
+    }
+    transitions: {
+      from: "OutcomeUnknown"
+      event: "completed"
+      to: "Completed"
+    }
+    transitions: {
+      from: "OutcomeUnknown"
+      event: "failed"
+      to: "Failed"
+    }
+    timers: {
+      name: "consent_window"
+      within: {seconds: 600}
+      covers: "AwaitingConsent"
+      covers: "CallbackClaimed"
+      on_deadline: "trogonai.connections.authorization_attempts.v1alpha1.ExpireAuthorization"
+    }
+    timers: {
+      name: "exchange_response"
+      within: {seconds: 30}
+      covers: "Exchanging"
+      on_deadline: "trogonai.connections.authorization_attempts.v1alpha1.RecordExchangeUnknown"
+    }
+    timers: {
+      name: "reconciliation"
+      within: {seconds: 900}
+      covers: "OutcomeUnknown"
+      on_deadline: "trogonai.connections.authorization_attempts.v1alpha1.FailAuthorization"
+    }
+  };
+
   oneof event {
     option (buf.validate.oneof).required = true;
 

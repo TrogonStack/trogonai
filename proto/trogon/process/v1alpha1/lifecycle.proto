@@ -1,0 +1,47 @@
+edition = "2024";
+
+package trogon.process.v1alpha1;
+
+import "google/protobuf/descriptor.proto";
+import "google/protobuf/duration.proto";
+
+// A declarative lifecycle for an event-sourced process manager. The checker
+// treats this as a schema contract. It does not replace runtime guards,
+// durable timers, or idempotent command delivery.
+extend google.protobuf.MessageOptions {
+  Lifecycle lifecycle = 50100;
+}
+
+message Lifecycle {
+  // Logical waiting budget. Scheduler delivery and persistence allowances are
+  // separate runtime assumptions of the checker.
+  google.protobuf.Duration budget = 1;
+  // Field name in the event envelope's lifecycle oneof that starts the stream.
+  string genesis_event = 2;
+  string initial_state = 3;
+  repeated State states = 4;
+  repeated Transition transitions = 5;
+  repeated Timer timers = 6;
+}
+
+message State {
+  string name = 1;
+  bool terminal = 2;
+}
+
+message Transition {
+  string from = 1;
+  // Field name in the event envelope's lifecycle oneof.
+  string event = 2;
+  string to = 3;
+}
+
+message Timer {
+  string name = 1;
+  google.protobuf.Duration within = 2;
+  // States in one contiguous waiting horizon. A transition within this set
+  // must not restart the timer.
+  repeated string covers = 3;
+  // Fully-qualified command message name scheduled at the deadline.
+  string on_deadline = 4;
+}
