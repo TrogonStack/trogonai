@@ -90,6 +90,21 @@ process that is shutting down can flush and close its NATS connection without
 leaving commands to wait out the consumer's `ack_wait`. `acp-host` uses it on
 SIGTERM.
 
+## Restrict a text-only handoff responder
+
+Use `AgentPermissions::for_assigned_session` with preprovisioned streams.
+Install both allow lists on a separate broker identity and set the client's
+custom inbox prefix to the returned partition. Give each responder a unique
+inbox and its own ACP prefix. Use lowercase ASCII letters, digits, underscores
+and hyphens. Reserve the corresponding uppercase stream name across the whole
+account, including any dotted aliases used by other clients.
+
+The durable consumer reads all commands under that prefix. Check the decoded
+Session ID in the handler before inference. Replies, cancellation and updates
+are scoped to the assigned Session. This profile excludes file, terminal,
+permission and elicitation requests, Peer and Team RPC, KV writes and stream
+provisioning. A review chosen before prompting needs no ACP elicitation.
+
 ## Relaying `initialize`
 
 `initialize` reaches the agent through `AgentHandler::initialize_raw`, with the

@@ -1,5 +1,8 @@
 use std::time::Duration;
 
+/// NATS subject length limit used when building agent connection grants.
+pub const MAX_SUBJECT_BYTES: usize = 256;
+
 pub const DEFAULT_OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 pub const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
 

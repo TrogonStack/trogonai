@@ -346,6 +346,7 @@ dependencies = [
  "bytes",
  "futures",
  "jsonrpc-nats",
+ "nkeys",
  "opentelemetry",
  "serde",
  "serde_json",
