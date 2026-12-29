@@ -447,13 +447,35 @@ turn host and measured guest for that Session. The owner checks the
 guest digest and the live approvals before returning the worker. A
 single watch channel cannot supply both approvals.
 
-Start the reviewer as described above. Use the reviewer's authenticated
-runtime mapping to build
+For a directed handoff, pin the receiver to the sender's authenticated
+runtime mapping before starting either worker. The launch owner chooses
+the input policy. For a signed review, use the following call.
+
+```rust,no_run
+let expected = ExpectedAssignment::for_session(&sender_runtime)?;
+let policy = PreissuedAssignment::SignedReview(expected);
+let outcome = reviewer
+    .run_preissued_session_assignment_once(&session_nats, &owner_js, review, policy, shutdown)
+    .await?;
+```
+
+When the owner allows the reviewer to work without human input, choose
+`PreissuedAssignment::Autonomous(expected)` at launch and omit the
+reviewer's Session input grants. Both modes require live execution and
+model approvals. Never switch modes after a missing grant, a decline or
+an input timeout. A different sender, a reply or a mixed batch stops the
+receiver before it reserves a turn, requests input or acknowledges work.
+
+Use the reviewer's authenticated runtime mapping to build
 `DirectAssignment::for_session(&target, request_key, text)`. Only the
 launch owner needs that mapping. Use a stable request key outside the
 reserved `managed-reply-` namespace and up to 2,048 bytes of nonblank
-text. Activity can tell you when the reviewer is ready. Never use a
-display name to choose the destination.
+text. To start both workers together, call `assignment.when_enrolled()`
+and pass the returned assignment to the sender. It waits up to 120
+seconds for the exact reviewer to advertise autonomous delivery on the
+Peer roster. Neither worker needs access to the Console. For an existing
+request, check its receipt first. Never use a display name to choose
+the destination.
 
 Pass the assignment, the sender's `PreissuedSessionReview` and a shutdown
 signal to `SessionWorker::run_preissued_session_reply_once`. The sender

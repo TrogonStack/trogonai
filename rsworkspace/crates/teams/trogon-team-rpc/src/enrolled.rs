@@ -5,6 +5,7 @@
 //! ID come only from [`TrustedTeamSessionRuntime`]. Peer assignment text is
 //! never consulted for identity.
 
+mod assignment;
 mod direct;
 mod one_shot;
 #[cfg(test)]
@@ -29,7 +30,7 @@ use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollReques
 use trogonai_proto::teams::{ProjectId, TeamId};
 use uuid::Uuid;
 
-use crate::connector::ExpectedReply;
+use crate::connector::{ExpectedAssignment, ExpectedReply, OnceMode, run_attached_once_confirmed};
 use crate::{AcpTurn, InputRpcClient, ReviewPromptStrategy, ReviewScope, prompt_managed_turn, run_attached};
 
 /// Fail-closed outcomes for a trusted enrolled Peer run.
@@ -83,6 +84,8 @@ pub struct TrustedPeerRun {
     /// Opt-in sender pin for [`run_enrolled_once`] only: consume the managed
     /// reply to this original from the named reviewer.
     sender: Option<Sender>,
+    /// Opt-in receiver pin: consume only an original from the trusted sender.
+    assignment: Option<ExpectedAssignment>,
 }
 
 impl TrustedPeerRun {
@@ -110,18 +113,20 @@ impl TrustedPeerRun {
             },
             review: None,
             sender: None,
+            assignment: None,
         })
     }
 
     /// Opt in to signed review with the Ready owner's project and restricted
     /// input client. The Team is fixed by the enrolled Session mapping.
+    /// Compatible with an [`ExpectedAssignment`] pin only for [`ReviewPromptStrategy::BeforePrompt`].
     pub fn with_review(
         mut self,
         input: InputRpcClient,
         project: ProjectId,
         strategy: ReviewPromptStrategy,
     ) -> Result<Self, TrustedPeerRunError> {
-        if self.sender.is_some() {
+        if self.sender.is_some() || (self.assignment.is_some() && strategy != ReviewPromptStrategy::BeforePrompt) {
             return Err(TrustedPeerRunError::Assignment);
         }
         let scope = self.review_scope(project)?;
@@ -142,9 +147,30 @@ impl TrustedPeerRun {
         self.with_sender(Sender::Direct(assignment))
     }
 
+    /// Opt in to a one-turn receiver pinned to an original from the trusted
+    /// sender. Compatible with [`ReviewPromptStrategy::BeforePrompt`] and with
+    /// autonomous [`run_enrolled_attached`]; exclusive with a direct sender pin.
+    pub fn with_expected_assignment(mut self, expected: ExpectedAssignment) -> Result<Self, TrustedPeerRunError> {
+        expected.require_scope(&self)?;
+        if self.sender.is_some()
+            || self.assignment.is_some()
+            || self.max_turns != NonZeroU32::MIN
+            || &expected.sender == self.identity.peer_id()
+            || self
+                .review
+                .as_ref()
+                .is_some_and(|r| r.strategy != ReviewPromptStrategy::BeforePrompt)
+        {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        self.assignment = Some(expected);
+        Ok(self)
+    }
+
     fn with_sender(mut self, sender: Sender) -> Result<Self, TrustedPeerRunError> {
         if self.review.is_some()
             || self.sender.is_some()
+            || self.assignment.is_some()
             || self.max_turns != NonZeroU32::MIN
             || sender.reviewer() == self.identity.peer_id()
         {
@@ -201,16 +227,27 @@ pub async fn run_enrolled_attached(
     if run.sender.is_some() {
         return Err(TrustedPeerRunError::Assignment);
     }
+    if run.assignment.is_some() {
+        run.check_one_shot()?;
+    }
     enroll_and_run(rpc, &run, async |attachment| {
         let mut turn = AcpTurn::connect(acp, run.acp_prefix.as_str(), run.session_id.as_str())
             .await
             .map_err(|_| TrustedPeerRunError::AcpBind)?;
-        run_attached(rpc, &attachment, run.max_turns, async |id, prompt| {
+        let prompt = async |id: &str, text: &str| {
             let review = run.review.as_ref().map(|r| (&r.input, &r.scope, r.strategy));
-            prompt_managed_turn(&mut turn, &attachment, id, prompt, review).await
-        })
-        .await
-        .map_err(|_| TrustedPeerRunError::Run)
+            prompt_managed_turn(&mut turn, &attachment, id, text, review).await
+        };
+        match &run.assignment {
+            Some(expected) => {
+                run_attached_once_confirmed(rpc, &attachment, OnceMode::ExpectedAssignment { pin: expected }, prompt)
+                    .await
+                    .map_err(|_| TrustedPeerRunError::Run)
+            }
+            None => run_attached(rpc, &attachment, run.max_turns, prompt)
+                .await
+                .map_err(|_| TrustedPeerRunError::Run),
+        }
     })
     .await
 }

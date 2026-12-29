@@ -6,8 +6,8 @@ mod claimed;
 mod once;
 pub use acknowledgment::acknowledge;
 pub use claimed::{ClaimedAssignment, run_claimed};
-pub use once::{ExpectedReply, run_attached_reply};
-pub(crate) use once::{hold_sender_binding, run_attached_once_confirmed};
+pub use once::{ExpectedAssignment, ExpectedReply, run_attached_reply};
+pub(crate) use once::{OnceMode, await_receiver, hold_sender_binding, run_attached_once_confirmed};
 
 use std::{
     num::{NonZeroU32, NonZeroU64},

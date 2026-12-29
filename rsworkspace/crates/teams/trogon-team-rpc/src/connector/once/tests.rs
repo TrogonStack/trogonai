@@ -103,6 +103,90 @@ fn expected_reply_rejects_mismatched_or_mixed_batches_before_side_effects() -> R
     Ok(())
 }
 
+fn matching_assignment(
+    message_id: &str,
+    sender: &str,
+    recipient: &str,
+    collaboration: Option<&str>,
+) -> peer::PreparedMessage {
+    peer::PreparedMessage {
+        metadata: peer::MessageMetadata {
+            message_id: Some(message_id.into()),
+            reply_to_message_id: None,
+            sender_peer_id: Some(sender.into()),
+            recipient_peer_id: Some(recipient.into()),
+            collaboration_ref: collaboration.map(str::to_owned),
+            ..Default::default()
+        }
+        .into(),
+        text: Some("assignment".into()),
+    }
+}
+
+fn expected_assignment() -> Result<ExpectedAssignment> {
+    Ok(ExpectedAssignment {
+        sender: PeerId::parse(LEAD)?,
+        collaboration: "checkout".into(),
+        tenant: "demo".into(),
+        team: "checkout".into(),
+    })
+}
+
+#[test]
+fn expected_assignment_accepts_the_pinned_original_singleton() -> Result<()> {
+    let prepared = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, Some("checkout"))]);
+    let (batch, message) = expected_assignment()?.accept_prepared(&attachment(), &prepared)?;
+    assert_eq!(batch.message_ids, [REQUEST]);
+    assert_eq!(message.metadata.message_id.as_deref(), Some(REQUEST));
+    assert!(message.metadata.reply_to_message_id.is_none());
+    assert_eq!(message.metadata.sender_peer_id.as_deref(), Some(LEAD));
+    assert_eq!(message.metadata.recipient_peer_id.as_deref(), Some(REVIEWER));
+    assert_eq!(message.metadata.collaboration_ref.as_deref(), Some("checkout"));
+    Ok(())
+}
+
+#[test]
+fn expected_assignment_rejects_mismatched_or_mixed_batches_before_side_effects() -> Result<()> {
+    let pin = expected_assignment()?;
+    let attachment = attachment();
+    for messages in [
+        vec![matching_assignment("", LEAD, REVIEWER, Some("checkout"))],
+        vec![matching_assignment(REQUEST, REVIEWER, REVIEWER, Some("checkout"))],
+        vec![matching_assignment(REQUEST, LEAD, LEAD, Some("checkout"))],
+        vec![matching_assignment(REQUEST, LEAD, REVIEWER, Some("other"))],
+        vec![matching_assignment(REQUEST, LEAD, REVIEWER, None)],
+        vec![matching_reply(Some(REQUEST), REPLY, LEAD, REVIEWER)],
+        vec![
+            matching_assignment(REQUEST, LEAD, REVIEWER, Some("checkout")),
+            matching_assignment(OTHER, LEAD, REVIEWER, Some("checkout")),
+        ],
+    ] {
+        assert!(pin.accept_prepared(&attachment, &prepared_response(messages)).is_err());
+    }
+
+    let mut reply_to = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, Some("checkout"))]);
+    reply_to.messages[0]
+        .metadata
+        .get_or_insert_default()
+        .reply_to_message_id = Some(OTHER.into());
+    assert!(OnceMode::Unpinned.accept_prepared(&attachment, &reply_to).is_err());
+    assert!(pin.accept_prepared(&attachment, &reply_to).is_err());
+
+    let mut acknowledged = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, Some("checkout"))]);
+    acknowledged
+        .batch
+        .get_or_insert_default()
+        .acknowledged_at
+        .get_or_insert_default();
+    assert!(pin.accept_prepared(&attachment, &acknowledged).is_err());
+
+    let mut empty = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, Some("checkout"))]);
+    empty.messages.clear();
+    empty.batch.get_or_insert_default().message_ids.clear();
+    assert!(pin.accept_prepared(&attachment, &empty).is_err());
+    Ok(())
+}
+
 fn receipt(
     status: peer::MessageStatus,
     reply_id: &str,
@@ -271,6 +355,24 @@ fn page(next: Option<&str>) -> peer::RosterResponse {
         next_page_token: next.map(str::to_owned),
         ..Default::default()
     }
+}
+
+#[tokio::test]
+async fn startup_requires_autonomous_delivery_from_the_pinned_receiver() -> Result<()> {
+    let reviewer = PeerId::parse(REVIEWER)?;
+    let mut ready = present();
+    ready.peers[0].delivery_capability =
+        Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into());
+    let mut other = ready.clone();
+    other.peers[0].peer_id = Some(LEAD.into());
+    other.peers[0].display_name = Some(REVIEWER.into());
+    let mut pages = vec![ready, other, present()];
+    wait_for_reviewer(&reviewer, Visibility::Autonomous, async |_| {
+        pages.pop().ok_or_else(|| anyhow!("extra roster read"))
+    })
+    .await?;
+    assert!(pages.is_empty());
+    Ok(())
 }
 
 #[tokio::test]

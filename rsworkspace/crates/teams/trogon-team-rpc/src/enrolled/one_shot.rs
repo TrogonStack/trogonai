@@ -13,7 +13,7 @@ use super::{TrustedPeerRun, TrustedPeerRunError, enroll_and_run};
 use crate::{
     AcpTurn,
     acp_turn::{frame_prompt, frame_prompt_with_review},
-    connector::{hold_sender_binding, run_attached_once_confirmed},
+    connector::{OnceMode, hold_sender_binding, run_attached_once_confirmed},
     constants::NO_REVIEW_REPLY,
     managed_prompt::ManagedPromptAgent,
     review_input::{ReviewDecision, await_review_choice, now_ms},
@@ -35,9 +35,15 @@ pub async fn run_enrolled_once(
 ) -> Result<(), TrustedPeerRunError> {
     run.check_one_shot()?;
     enroll_and_run(rpc, &run, async |attachment| {
-        let expected = match &run.sender {
+        let reply_pin = match &run.sender {
             Some(sender) => Some(sender.pin(rpc, &attachment).await?),
             None => None,
+        };
+        let mode = match (&reply_pin, &run.assignment) {
+            (Some(pin), None) => OnceMode::OwnedReply(pin),
+            (None, Some(pin)) => OnceMode::ExpectedAssignment { pin },
+            (None, None) => OnceMode::Unpinned,
+            (Some(_), Some(_)) => return Err(TrustedPeerRunError::Assignment),
         };
         let mut invoke = Some(invoke);
         let mut shutdown = Ok(());
@@ -78,10 +84,10 @@ pub async fn run_enrolled_once(
             shutdown = stopped;
             Ok(answer)
         };
-        run_attached_once_confirmed(rpc, &attachment, expected.as_ref(), true, prompt)
+        run_attached_once_confirmed(rpc, &attachment, mode, prompt)
             .await
             .map_err(|_| TrustedPeerRunError::Run)?;
-        if let Some(expected) = &expected {
+        if let Some(expected) = &reply_pin {
             hold_sender_binding(rpc, &attachment, &expected.reviewer)
                 .await
                 .map_err(|_| TrustedPeerRunError::ReviewerShutdown)?;
