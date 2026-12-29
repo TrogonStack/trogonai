@@ -20,20 +20,17 @@ use constants::MAX_DECISION_BYTES;
 use pins::Decision;
 
 #[derive(clap::Args, Debug)]
-pub(crate) struct Args {
+pub(crate) struct Connection {
     /// Public tenant account key. Must match the decision and the protected stream.
     #[arg(long)]
     tenant: String,
-    /// The independently authenticated publisher's role.
-    #[arg(long, value_enum)]
-    role: Publisher,
     /// One explicit tls://host:port without credentials.
     #[arg(long)]
     nats_url: String,
-    /// Absolute path to a NATS credentials file for this publisher.
+    /// Absolute path to a NATS credentials file for this identity.
     #[arg(long, required_unless_present = "client_cert", conflicts_with_all = ["client_cert", "client_key"])]
     creds: Option<PathBuf>,
-    /// Absolute path to the publisher's mTLS certificate.
+    /// Absolute path to the client's mTLS certificate.
     #[arg(long, requires = "client_key")]
     client_cert: Option<PathBuf>,
     /// Absolute path to the matching private key.
@@ -42,6 +39,15 @@ pub(crate) struct Args {
     /// Absolute path to the broker CA if it is not in the default trust store.
     #[arg(long)]
     ca: Option<PathBuf>,
+}
+
+#[derive(clap::Args, Debug)]
+pub(crate) struct Args {
+    #[command(flatten)]
+    connection: Connection,
+    /// The independently authenticated publisher's role.
+    #[arg(long, value_enum)]
+    role: Publisher,
     #[command(subcommand)]
     action: Action,
 }
@@ -89,9 +95,13 @@ enum Action {
 pub(crate) enum SessionApprovalError {
     #[error("expected one matching Session decision on stdin (at most 256 KiB)")]
     InvalidInput,
+    #[error("expected matching launch and primary records for one Session attempt (at most 256 KiB)")]
+    InvalidWorker,
+    #[error("could not write the worker approval check result")]
+    CheckOutput,
     #[error("invalid tenant account")]
     InvalidTenant,
-    #[error("provide an explicit TLS endpoint and a dedicated publisher identity")]
+    #[error("provide an explicit TLS endpoint and a dedicated approval identity")]
     InvalidIdentity,
     #[error("could not connect to the approval broker")]
     Connection,
@@ -136,22 +146,39 @@ fn read_decision(
     tenant: &TenantAccount,
     role: ApprovalRole,
 ) -> Result<Decision, SessionApprovalError> {
-    let mut bytes = Vec::new();
-    let size = input
-        .take(MAX_DECISION_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .map_err(|_| SessionApprovalError::InvalidInput)?;
-    if size as u64 > MAX_DECISION_BYTES {
-        return Err(SessionApprovalError::InvalidInput);
-    }
+    let bytes = read_record(input).map_err(|_| SessionApprovalError::InvalidInput)?;
     pins::parse(&bytes, tenant, role)
 }
 
+fn read_record(input: impl Read) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let size = input.take(MAX_DECISION_BYTES + 1).read_to_end(&mut bytes)?;
+    if size as u64 > MAX_DECISION_BYTES {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(bytes)
+}
+
+/// A point-in-time check. Only a running owner can retain the two watches
+/// and verify the authenticated Ready record before dispatch.
+pub(crate) async fn check_worker(connection: Connection) -> Result<(), SessionApprovalError> {
+    let tenant = TenantAccount::parse(&connection.tenant).map_err(|_| SessionApprovalError::InvalidTenant)?;
+    let bytes = read_record(io::stdin().lock()).map_err(|_| SessionApprovalError::InvalidWorker)?;
+    let (launch, primary) = pins::parse_worker(&bytes, &tenant).map_err(|_| SessionApprovalError::InvalidWorker)?;
+    let reader = transport::open_reader(&connection, &tenant).await?;
+    let _watches = reader.watch_worker(launch, primary).await?;
+    let mut output = io::stdout().lock();
+    output
+        .write_all(b"{\"approvals\":\"live\"}\n")
+        .and_then(|()| output.flush())
+        .map_err(|_| SessionApprovalError::CheckOutput)
+}
+
 pub(crate) async fn run(args: Args) -> Result<(), SessionApprovalError> {
-    let tenant = TenantAccount::parse(&args.tenant).map_err(|_| SessionApprovalError::InvalidTenant)?;
+    let tenant = TenantAccount::parse(&args.connection.tenant).map_err(|_| SessionApprovalError::InvalidTenant)?;
     let role = ApprovalRole::from(args.role);
     let decision = read_decision(io::stdin().lock(), &tenant, role)?;
-    let approvals = transport::open(&args, &tenant, role).await?;
+    let approvals = transport::open_publisher(&args.connection, &tenant, role).await?;
     let revision = apply(&approvals, &decision, args.action).await?;
     let action = match args.action {
         Action::Approve { .. } => "approved",

@@ -2,6 +2,7 @@
 
 use trogon_model_access::provider_connection::validation::session::PrimaryAccessPins;
 use trogon_model_access::provider_connection::validation::session::ReadyLaunch;
+use trogon_session_store::SessionKey;
 
 use super::super::pins::Decision;
 use super::constants::FAR_FUTURE_MS;
@@ -127,4 +128,103 @@ async fn launch_and_primary_keep_separate_live_signals() {
         primary_revision
     );
     wait_withdrawn(watched_primary.live.clone()).await;
+}
+
+#[tokio::test]
+async fn watch_worker_requires_both_grants_and_rejects_live_pin_splices() {
+    let fixture = Fixture::start().await;
+    let launch_issuer = fixture.launch_approvals().await;
+    let primary_issuer = fixture.primary_approvals().await;
+    let reader = fixture.reader_approvals().await;
+    let launch_decision = fixture.parse_launch();
+    let primary_decision = fixture.parse_primary();
+    let launch = launch_pins(&launch_decision);
+    let primary = primary_pins(&primary_decision);
+
+    assert_watch_denied(reader.watch_worker(launch.clone(), primary.clone()).await);
+
+    approve(&launch_issuer, &launch_decision, FAR_FUTURE_MS).await;
+    assert_watch_denied(reader.watch_worker(launch.clone(), primary.clone()).await);
+
+    approve(&primary_issuer, &primary_decision, FAR_FUTURE_MS).await;
+    let (paired_launch, paired_primary) = reader.watch_worker(launch.clone(), primary.clone()).await.unwrap();
+    assert!(!paired_launch.live.same_channel(&paired_primary.live));
+    assert!(*paired_launch.live.borrow());
+    assert!(*paired_primary.live.borrow());
+
+    let mut other_launch = launch.clone();
+    other_launch.attempt = "attempt-2".into();
+    let mut other_primary = primary.clone();
+    other_primary.attempt = "attempt-2".into();
+    launch_issuer
+        .approve_launch(&other_launch, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    primary_issuer
+        .approve_primary(&other_primary, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    let (live_other_launch, live_other_primary) = reader
+        .watch_worker(other_launch.clone(), other_primary.clone())
+        .await
+        .unwrap();
+    assert!(*live_other_launch.live.borrow());
+    assert!(*live_other_primary.live.borrow());
+    assert_watch_denied(reader.watch_worker(launch.clone(), other_primary).await);
+    assert_watch_denied(reader.watch_worker(other_launch, primary.clone()).await);
+
+    let mut session_launch = launch.clone();
+    session_launch.key = SessionKey::new(session_launch.key.namespace().clone(), "other-session").unwrap();
+    let mut session_primary = primary.clone();
+    session_primary.key = session_launch.key.clone();
+    launch_issuer
+        .approve_launch(&session_launch, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    primary_issuer
+        .approve_primary(&session_primary, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    let (live_session_launch, live_session_primary) = reader
+        .watch_worker(session_launch.clone(), session_primary.clone())
+        .await
+        .unwrap();
+    assert!(*live_session_launch.live.borrow());
+    assert!(*live_session_primary.live.borrow());
+    assert_watch_denied(reader.watch_worker(launch, session_primary).await);
+    assert_watch_denied(reader.watch_worker(session_launch, primary).await);
+}
+
+#[tokio::test]
+async fn watch_worker_withdrawal_keeps_independent_liveness_and_blocks_reopen() {
+    let fixture = Fixture::start().await;
+    let launch_issuer = fixture.launch_approvals().await;
+    let primary_issuer = fixture.primary_approvals().await;
+    let reader = fixture.reader_approvals().await;
+    let launch_decision = fixture.parse_launch();
+    let primary_decision = fixture.parse_primary();
+    let launch = launch_pins(&launch_decision);
+    let primary = primary_pins(&primary_decision);
+    let launch_revision = approve(&launch_issuer, &launch_decision, FAR_FUTURE_MS).await;
+    let primary_revision = approve(&primary_issuer, &primary_decision, FAR_FUTURE_MS).await;
+    let (watched_launch, watched_primary) = reader.watch_worker(launch.clone(), primary.clone()).await.unwrap();
+    assert!(!watched_launch.live.same_channel(&watched_primary.live));
+    assert!(*watched_launch.live.borrow());
+    assert!(*watched_primary.live.borrow());
+
+    assert_eq!(
+        revoke(&launch_issuer, &launch_decision, launch_revision).await,
+        launch_revision
+    );
+    wait_withdrawn(watched_launch.live.clone()).await;
+    assert!(*watched_primary.live.borrow());
+    assert!(!watched_primary.live.has_changed().unwrap_or(true));
+    assert_watch_closed(reader.watch_worker(launch.clone(), primary.clone()).await);
+
+    assert_eq!(
+        revoke(&primary_issuer, &primary_decision, primary_revision).await,
+        primary_revision
+    );
+    wait_withdrawn(watched_primary.live.clone()).await;
+    assert_watch_closed(reader.watch_worker(launch, primary).await);
 }

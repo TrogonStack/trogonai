@@ -10,8 +10,8 @@ use trogon_nats::jetstream::ClaimBucket;
 use trogon_session_plan::ManagedReadyPlanIdentity;
 use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-use trogon_session_store::{ReadyPlanAuthority, SessionAdmissionLease};
-use trogon_session_store::{SessionFactCodec, SessionKey, SessionRuntime, SessionStreamProfile};
+use trogon_session_store::ReadyPlanAuthority;
+use trogon_session_store::{SessionAdmissionLease, SessionFactCodec, SessionKey, SessionRuntime, SessionStreamProfile};
 
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use super::SessionWorker;
@@ -21,9 +21,11 @@ use crate::provider_connection::history::ProviderConnectionHistory;
 use crate::provider_connection::session_writer::{ManagedSessionFactCodec, ManagedSessionWriter};
 use crate::provider_connection::settings_rpc::SettingsError;
 use crate::provider_connection::validation::ProviderValidationReceipts;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use crate::provider_connection::validation::session::ApprovedPrimaryAccess;
 use crate::provider_connection::validation::session::{
-    ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, JetStreamReadyEvidenceReader, PrimaryInvocationLedger,
-    SessionProviderStores, SessionRoutes, SupervisedSessionScope, TurnHost,
+    ApprovedLaunch, AttemptApprovals, JetStreamReadyEvidenceReader, PrimaryAccessPins, PrimaryInvocationLedger,
+    ReadyLaunch, SessionProviderStores, SessionRoutes, SupervisedSessionScope, TurnHost,
 };
 use trogon_secrets_client::SessionInvalidationWatermark;
 
@@ -42,8 +44,9 @@ pub struct SessionStorage {
 /// Deployment-owned capabilities for one approved managed Session.
 pub struct ManagedAssignment<O> {
     pub scope: SupervisedSessionScope,
-    pub launch: ApprovedLaunch,
-    pub access: ApprovedPrimaryAccess,
+    /// Independent inventory pins. The worker reads both grants itself.
+    pub launch: ReadyLaunch,
+    pub access: PrimaryAccessPins,
     pub approvals: AttemptApprovals,
     pub owners: Arc<O>,
     pub host: TurnHost,
@@ -158,23 +161,23 @@ impl SessionStorage {
             host,
             guest,
         } = assignment;
-        if scope.tenant != access.tenant
-            || scope.key != access.key
-            || launch.launch.tenant != access.tenant
-            || launch.launch.key != access.key
-            || launch.launch.attempt != access.attempt
-        {
+        if scope.tenant != access.tenant || scope.key != access.key {
             return Err(SettingsError::Policy);
         }
+        let (launch, access) = approvals
+            .watch_worker(launch, access)
+            .await
+            .map_err(|_| SettingsError::Policy)?;
         let runtime = writer
             .open(scope, &self.profile, self.sessions.clone(), &self.snapshots, owners)
             .await
             .map_err(|_| SettingsError::History)?;
         let routes = Arc::new(self.provider_routes(launch).await?);
-        routes
+        let (_, lease) = routes
             .authorize_managed_worker(&runtime, &access, &host, guest.component.digest().as_bytes())
             .await
             .map_err(|_| SettingsError::Policy)?;
+        lease.require_live().map_err(|_| SettingsError::Policy)?;
         Ok(ManagedSessionWorker {
             routes,
             runtime,

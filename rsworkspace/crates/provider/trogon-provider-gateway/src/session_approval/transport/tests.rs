@@ -11,7 +11,7 @@ use trogon_nats::{DottedNatsToken, NatsAuth, NatsTls};
 use trogon_secrets_client::TenantAccount;
 
 use super::super::SessionApprovalError;
-use super::{Identity, absolute_file, broker_server, publisher_identity, refuse_tls_disabled_value, require_publisher};
+use super::{Identity, absolute_file, broker_server, refuse_tls_disabled_value, require_publisher, role_identity};
 
 const CREDS: &str = "/run/secrets/launch.creds";
 const CA: &str = "/etc/trogon/nats-ca.pem";
@@ -99,9 +99,9 @@ fn publishers_exclude_the_read_only_role() {
 }
 
 #[test]
-fn publisher_identity_builds_forced_tls_creds_and_exact_inbox() {
+fn role_identity_builds_forced_tls_creds_and_exact_inbox() {
     let tenant = tenant();
-    let Ok((config, inbox)) = publisher_identity(
+    let Ok((config, inbox)) = role_identity(
         URL,
         Identity::Credentials(Path::new(CREDS)),
         Some(Path::new(CA)),
@@ -125,20 +125,19 @@ fn publisher_identity_builds_forced_tls_creds_and_exact_inbox() {
 }
 
 #[test]
-fn publisher_identity_rejects_reader_and_relative_paths() {
+fn role_identity_separates_reader_inbox_and_rejects_relative_paths() {
     let tenant = tenant();
+    let (_, inbox) = role_identity(
+        URL,
+        Identity::Credentials(Path::new(CREDS)),
+        None,
+        &tenant,
+        ApprovalRole::ReadOnly,
+    )
+    .unwrap();
+    assert_eq!(inbox.as_str(), format!("_INBOX.{}.approvals.reader", tenant.as_str()));
     assert!(matches!(
-        publisher_identity(
-            URL,
-            Identity::Credentials(Path::new(CREDS)),
-            None,
-            &tenant,
-            ApprovalRole::ReadOnly
-        ),
-        Err(SessionApprovalError::InvalidIdentity)
-    ));
-    assert!(matches!(
-        publisher_identity(
+        role_identity(
             URL,
             Identity::Credentials(Path::new("launch.creds")),
             None,
@@ -148,7 +147,7 @@ fn publisher_identity_rejects_reader_and_relative_paths() {
         Err(SessionApprovalError::InvalidIdentity)
     ));
     assert!(matches!(
-        publisher_identity(
+        role_identity(
             URL,
             Identity::Credentials(Path::new(CREDS)),
             Some(Path::new("ca.pem")),
@@ -158,7 +157,7 @@ fn publisher_identity_rejects_reader_and_relative_paths() {
         Err(SessionApprovalError::InvalidIdentity)
     ));
     assert!(matches!(
-        publisher_identity(
+        role_identity(
             "nats://nats.internal:4222",
             Identity::Credentials(Path::new(CREDS)),
             None,

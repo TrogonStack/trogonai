@@ -299,8 +299,8 @@ of the Ready object.
    retry recovers the same revision without extending its deadline.
 1. In the execution service, pass the result of `watch_launch` and the
    original supervisor to `register_ready`. Confirm the signed publication
-   before calling `mark_ready`. In the Session host, call `watch_launch`
-   and `watch_primary` with independently resolved pins. Pass both results to
+   before calling `mark_ready`. In the Session host, call `watch_worker`
+   with independently resolved launch and primary pins. Pass both results to
    `SessionStorage::attach_approved_worker`. A missing record or a digest
    mismatch stops admission. Neither watch creates a grant.
 1. To stop an attempt, the corresponding owner calls `revoke_launch` or
@@ -397,6 +397,29 @@ fields and string leaves, with no extra or repeated fields.
   share one decision per attempt.
 - Derive the turn fields as described below. Supply only the prompt digest.
 
+### Check worker approvals before launch
+
+Use the reader's dedicated TLS identity to check whether both owners
+approved the same tenant, Session and attempt. Resolve the inputs from
+trusted inventory independently of the proposed worker. Supply one JSON
+object on standard input with `tenant`, `namespace`, `session_id`, `launch`
+and `primary`. Use the two decision bodies from the table directly as
+`launch` and `primary`. Omit the `decision` wrapper. The same 256 KiB limit
+and TLS options apply.
+
+```sh
+trogon-provider-gateway session-worker-check \
+  --tenant "$TENANT_ACCOUNT" --nats-url "$APPROVAL_TLS_URL" \
+  --ca "$BROKER_CA_PATH" --creds "$READER_CREDS_PATH"
+```
+
+The command prints `{"approvals":"live"}` if the reader observes both
+approvals. It writes nothing to the stream. A missing, mismatched,
+expired or withdrawn decision fails the check. The result is a snapshot.
+It grants no authority to start a worker. The running owner must keep
+both watches from `AttemptApprovals::watch_worker` and verify Ready,
+source access and the plan before dispatch.
+
 ### Approve one managed turn
 
 1. Grant Session source access separately to the person who submits the
@@ -428,8 +451,10 @@ fields and string leaves, with no extra or repeated fields.
    sender recovery journals on their own sealing authorities.
 1. Supply the supervisor's service identity in `SupervisedSessionScope`.
    The signed-in reader is a person. The outcome writer is a service.
-   Build `ManagedAssignment` with the launch, primary access, read-only
-   approval connection, plan owners, host and measured guest.
+   Build `ManagedAssignment` with independently resolved `ReadyLaunch` and
+   `PrimaryAccessPins`, a read-only approval connection, plan owners, host
+   and measured guest. The worker opens both watches on that connection
+   before opening the Session and checks the lease again after admission.
 1. Call `SessionStorage::attach_managed_worker`, then
    `ManagedSessionWorker::run` with the RPC owner's broker configuration.
    For multiple connections belonging to one person, use `run_many`.

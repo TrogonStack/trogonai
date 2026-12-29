@@ -79,6 +79,32 @@ pub(super) fn parse(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Worker {
+    tenant: String,
+    namespace: String,
+    session_id: String,
+    launch: LaunchBody,
+    primary: PrimaryBody,
+}
+
+pub(super) fn parse_worker(
+    input: &[u8],
+    tenant: &TenantAccount,
+) -> Result<(ReadyLaunch, PrimaryAccessPins), super::SessionApprovalError> {
+    reject_duplicates(input)?;
+    let worker: Worker = serde_json::from_slice(input).map_err(|_| invalid())?;
+    if worker.tenant != tenant.as_str() || worker.launch.attempt != worker.primary.attempt {
+        return Err(invalid());
+    }
+    let key = session_key(&worker.namespace, &worker.session_id)?;
+    Ok((
+        launch(tenant, key.clone(), worker.launch)?,
+        primary(tenant, key, worker.primary)?,
+    ))
+}
+
 fn invalid() -> super::SessionApprovalError {
     super::SessionApprovalError::InvalidInput
 }
