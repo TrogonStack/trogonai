@@ -28,6 +28,9 @@ pub enum TeamError {
     /// A revision is absent, skipped, repeated or exhausted.
     #[error("invalid team revision")]
     InvalidRevision,
+    /// Further additions would consume history reserved for removals.
+    #[error("team membership additions exhausted")]
+    HistoryLimit,
     /// The event has no recognized case.
     #[error("missing team event")]
     MissingEvent,

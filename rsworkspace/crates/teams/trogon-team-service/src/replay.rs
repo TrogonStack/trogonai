@@ -1,8 +1,8 @@
 use trogon_decider_runtime::{Evolve, ReadFrom, ReadStreamRequest, read_stream_for_execution};
-use trogon_team::{TeamState, TeamStreamId};
+use trogon_team::{TeamError, TeamState, TeamStreamId};
 use trogonai_proto::teams::{Team, TeamEvent};
 
-use crate::constants::HISTORY_LIMIT;
+use crate::constants::REMOVE_REPLAY_LIMIT;
 use crate::{ScopedTeamStore, TeamServiceError as Error};
 
 /// Replay protected membership events for one Team stream.
@@ -14,7 +14,7 @@ pub async fn replay_team<S: ScopedTeamStore>(store: &S, stream: &TeamStreamId) -
         return Err(Error::Denied);
     }
     // A command can append one more event after replaying the maximum allowed history.
-    let max = HISTORY_LIMIT.get() + 1;
+    let max = REMOVE_REPLAY_LIMIT.get() + 1;
     let read = read_stream_for_execution(
         store,
         ReadStreamRequest {
@@ -40,7 +40,10 @@ pub async fn replay_team<S: ScopedTeamStore>(store: &S, stream: &TeamStreamId) -
             .map_err(|_| Error::InvalidHistory)?
             .into_decoded()
             .ok_or(Error::InvalidHistory)?;
-        state = state.evolve(&decoded).map_err(|_| Error::InvalidHistory)?;
+        state = state.evolve(&decoded).map_err(|error| match error {
+            TeamError::HistoryLimit => Error::HistoryLimit,
+            _ => Error::InvalidHistory,
+        })?;
     }
     if previous != read.current_position {
         return Err(Error::InvalidHistory);

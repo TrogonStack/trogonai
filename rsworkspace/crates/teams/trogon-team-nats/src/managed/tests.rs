@@ -418,3 +418,5 @@ async fn archived_agent_loses_access_even_when_pinned_revision_still_exists() ->
     assert!(fixture.access.resolve("kit").await.is_ok());
     Ok(())
 }
+
+mod placement_feed;

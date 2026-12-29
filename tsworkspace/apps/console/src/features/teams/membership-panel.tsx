@@ -20,6 +20,10 @@ import { Members } from './members';
 import { membershipClient, type MembershipClient } from './membership-client';
 import type { Roster } from './roster-client';
 
+// Match TeamState::LAST_ADDITION_REVISION. Every edit consumes one revision.
+const LAST_ADDITION_REVISION = 16_385n;
+const ADD_CAPACITY_LOW_MAX = 32n;
+
 type Pending =
   | { kind: 'create' }
   | { kind: 'add'; agentId: string; expectedRevision: bigint }
@@ -45,6 +49,8 @@ function failure(code: Code) {
       return 'That team already exists. Refresh the roster before trying again.';
     case Code.InvalidArgument:
       return 'Check the Agent ID and try again.';
+    case Code.ResourceExhausted:
+      return 'The service has no capacity for this change. Check the current roster and storage limits.';
     case Code.FailedPrecondition:
     case Code.Aborted:
       return 'Team membership changed. Review the current roster before trying again.';
@@ -189,6 +195,7 @@ function MembershipView({ tag, project, teamId, roster, onChanged, onUnauthentic
           code === Code.Unavailable ||
           code === Code.DeadlineExceeded ||
           code === Code.Unknown ||
+          code === Code.ResourceExhausted ||
           code === Code.DataLoss
         ) {
           void refresh();
@@ -199,8 +206,16 @@ function MembershipView({ tag, project, teamId, roster, onChanged, onUnauthentic
 
   if (expired) return null;
 
+  const addSlots = roster && LAST_ADDITION_REVISION - roster.revision;
+  const additionsExhausted = addSlots !== undefined && addSlots <= 0n;
+  const additionsLow = addSlots !== undefined && addSlots >= 1n && addSlots <= ADD_CAPACITY_LOW_MAX;
   const canReviewAdd =
-    !!roster && opaqueAgentId(agentDraft) && !roster.members.includes(agentDraft) && !busy && !denied;
+    !!roster &&
+    !additionsExhausted &&
+    opaqueAgentId(agentDraft) &&
+    !roster.members.includes(agentDraft) &&
+    !busy &&
+    !denied;
 
   return (
     <>
@@ -276,6 +291,19 @@ function MembershipView({ tag, project, teamId, roster, onChanged, onUnauthentic
                 </div>
               ) : (
                 <>
+                  {additionsLow ? (
+                    <p role="status" className="text-muted-foreground text-sm">
+                      {addSlots === 1n
+                        ? 'You can add at most 1 more member.'
+                        : `You can add at most ${addSlots} more members.`}{' '}
+                      Each roster change counts toward this limit.
+                    </p>
+                  ) : null}
+                  {additionsExhausted ? (
+                    <p role="status" className="text-muted-foreground text-sm">
+                      This team can only remove members. Removing someone does not reopen enrollment.
+                    </p>
+                  ) : null}
                   <div className="flex flex-wrap items-end gap-3">
                     <Label className="grid min-w-56 flex-1 gap-2">
                       Agent ID to add
@@ -283,6 +311,7 @@ function MembershipView({ tag, project, teamId, roster, onChanged, onUnauthentic
                         value={agentDraft}
                         spellCheck={false}
                         autoComplete="off"
+                        disabled={additionsExhausted || busy}
                         aria-invalid={
                           !!agentDraft && (!opaqueAgentId(agentDraft) || roster.members.includes(agentDraft))
                         }

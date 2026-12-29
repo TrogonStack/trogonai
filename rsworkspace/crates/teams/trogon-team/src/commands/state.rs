@@ -27,6 +27,9 @@ impl AsRef<TeamStateSnapshot> for TeamState {
 }
 
 impl TeamState {
+    /// Creation plus at most 16,384 additions. Later revisions can only remove members.
+    pub const LAST_ADDITION_REVISION: u64 = 16_385;
+
     /// Verifies the external stream binding even for a history containing only creation.
     pub fn replay(stream: &TeamStreamId, events: &[TeamEvent]) -> Result<Self, TeamError> {
         let state = events.iter().try_fold(Self::default(), Self::evolve)?;
@@ -81,6 +84,14 @@ impl TeamState {
     pub(super) fn add_index(&self, id: &AgentId) -> Result<usize, TeamError> {
         if id.value.is_empty() {
             return Err(TeamError::InvalidMember);
+        }
+        // Both the Decider and replay must reject additions in the removal reserve.
+        if self
+            .0
+            .revision
+            .is_some_and(|revision| revision >= Self::LAST_ADDITION_REVISION)
+        {
+            return Err(TeamError::HistoryLimit);
         }
         match self.0.member_ids.binary_search_by(|m| m.value.cmp(&id.value)) {
             Ok(_) => Err(TeamError::AlreadyMember),

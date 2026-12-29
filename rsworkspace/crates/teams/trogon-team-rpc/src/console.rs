@@ -142,7 +142,9 @@ fn refused(reason: TeamServiceError) -> Response {
             error(StatusCode::CONFLICT, "already_exists")
         }
         TeamServiceError::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
-        TeamServiceError::HistoryLimit => error(StatusCode::TOO_MANY_REQUESTS, "resource_exhausted"),
+        TeamServiceError::HistoryLimit | TeamServiceError::Membership(TeamError::HistoryLimit) => {
+            error(StatusCode::TOO_MANY_REQUESTS, "resource_exhausted")
+        }
         TeamServiceError::InvalidHistory
         | TeamServiceError::Membership(TeamError::MissingEvent | TeamError::InvalidSnapshot | TeamError::WrongStream) => {
             error(StatusCode::INTERNAL_SERVER_ERROR, "internal")

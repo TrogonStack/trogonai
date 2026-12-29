@@ -19,7 +19,7 @@ token instead.
 
 | Concern | Stream | Snapshot bucket | Replay ceiling | Owns |
 | --- | --- | --- | --- | --- |
-| Membership | `TEAM_<hex-tenant>` | `TEAM_SNAPSHOTS_<hex-tenant>` | Replay 16,384 events. Last accepted edit may reach revision 16,385 | Empty Team creation and ordered Agent member add or remove. Logical Team revision is distinct from store position. |
+| Membership | `TEAM_<hex-tenant>` | `TEAM_SNAPSHOTS_<hex-tenant>` | Additions through revision 16,385. Removals through revision 32,769 | Empty Team creation and ordered Agent member add or remove. Logical Team revision is distinct from store position. |
 | Managed peer | `PEER_<tenant>` | `PEER_SNAPSHOTS_<tenant>` | 4,096 events per Peer | Enrollment, attachment lease, heartbeats, durable inbox, batch preparation, acknowledgments and receipts. Heartbeats consume history. |
 | Shared channel | `TEAM_CHANNEL_<hex-tenant>` | `TEAM_CHANNEL_SNAPSHOTS_<hex-tenant>` | 4,096 events per channel | Create, archive, join, leave, posts and per-reader cursors. Payload bytes stay in the channel vault. |
 | Work claim | `TEAM_WORK_<hex-tenant>` | `TEAM_WORK_SNAPSHOTS_<hex-tenant>` | 16,384 events per task | Offer, claim, renew, complete and cancel. Fencing token and claim deadline live here. |
@@ -288,7 +288,7 @@ protect tools with their own idempotency.
 
 | Limit | Value |
 | --- | --- |
-| Membership history | Replay up to 16,384 events. Last accepted edit may reach revision 16,385. Further edits fail, including removals |
+| Membership history | Creation consumes revision 1. Up to 16,384 edits can add or remove members. After that, only removals are valid. Readers replay up to 32,769 events and reject a later addition or excess history. |
 | Work and job history | 16,384 events. Further writes fail, including cancellation |
 | Peer, channel, route and handoff-control history | 4,096 events |
 | Session review input history | 2 events per request. Further writes fail |

@@ -179,9 +179,11 @@ async fn full_history_refuses_the_next_edit_and_preserves_every_accepted_event()
     Ok(())
 }
 
-fn change(stream: &TeamStreamId, revision: u64) -> TestResult<Event> {
+fn change(stream: &TeamStreamId, revision: u64, addition: Option<&str>) -> TestResult<Event> {
     let scope = MessageField::some(stream.scope().clone());
-    let agent_id = MessageField::some(AgentId { value: "sol".into() });
+    let agent_id = MessageField::some(AgentId {
+        value: addition.unwrap_or("sol").into(),
+    });
     let event = TeamEvent {
         event: match revision {
             1 => TeamCreated {
@@ -189,7 +191,7 @@ fn change(stream: &TeamStreamId, revision: u64) -> TestResult<Event> {
                 revision: Some(1),
             }
             .into(),
-            n if n.is_multiple_of(2) => MemberAdded {
+            n if n.is_multiple_of(2) || addition.is_some() => MemberAdded {
                 scope,
                 revision: Some(n),
                 agent_id,
@@ -211,6 +213,28 @@ fn change(stream: &TeamStreamId, revision: u64) -> TestResult<Event> {
     })
 }
 
+async fn append_batches(
+    store: &TeamJetStreamStore,
+    stream: &TeamStreamId,
+    through: u64,
+    mut event_for: impl FnMut(u64) -> TestResult<Event>,
+) -> TestResult {
+    let mut precondition = StreamWritePrecondition::NoStream;
+    for start in (1..=through).step_by(256) {
+        let end = (start + 255).min(through);
+        let events = (start..=end).map(&mut event_for).collect::<TestResult<Vec<_>>>()?;
+        let result = store
+            .append_stream(AppendStreamRequest {
+                stream_id: stream,
+                stream_write_precondition: precondition,
+                events,
+            })
+            .await?;
+        precondition = StreamWritePrecondition::At(result.stream_position);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn last_removal_at_the_replay_limit_is_readable_after_restart() -> TestResult {
     let broker = JetStreamTestServer::start_with_atomic_batches().await;
@@ -228,20 +252,7 @@ async fn last_removal_at_the_replay_limit_is_readable_after_restart() -> TestRes
     })?;
     // Seed a valid alternating history in batches so only the boundary commands replay the full stream.
     let limit = 16_384;
-    let mut precondition = StreamWritePrecondition::NoStream;
-    for start in (1..=limit).step_by(256) {
-        let events = (start..start + 256)
-            .map(|revision| change(&stream, revision))
-            .collect::<TestResult<Vec<_>>>()?;
-        let result = store
-            .append_stream(AppendStreamRequest {
-                stream_id: &stream,
-                stream_write_precondition: precondition,
-                events,
-            })
-            .await?;
-        precondition = StreamWritePrecondition::At(result.stream_position);
-    }
+    append_batches(&store, &stream, limit, |revision| change(&stream, revision, None)).await?;
     let service = TeamService::new(store, Policy, Registry::default());
     let removed = service.remove_member(&admin, remove("sol", limit)).await?.team;
     assert_eq!(removed.revision, Some(limit + 1));
@@ -262,11 +273,97 @@ async fn last_removal_at_the_replay_limit_is_readable_after_restart() -> TestRes
         .append_stream(AppendStreamRequest {
             stream_id: &stream,
             stream_write_precondition: StreamWritePrecondition::StreamExists,
-            events: vec![change(&stream, limit + 2)?],
+            events: vec![change(&stream, limit + 2, None)?],
         })
         .await?;
     assert_eq!(reopened.get_team(&admin, get()).await, Err(Error::HistoryLimit));
     let outsider = caller("tenant", "intruder")?;
     assert_eq!(reopened.get_team(&outsider, get()).await, Err(Error::Denied));
+    Ok(())
+}
+
+#[tokio::test]
+async fn remaining_members_at_the_replay_limit_revoke_across_service_replacements() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let admin = caller("tenant", "admin")?;
+    let config = TeamStoreConfig::new(
+        admin.tenant().clone(),
+        NonZeroU32::new(32 * 1024 * 1024).ok_or("budget")?,
+    )?;
+    let store = TeamJetStreamStore::open(broker.jetstream().await, &config).await?;
+    let query = get();
+    let stream = TeamStreamId::try_from(TeamScope {
+        tenant_id: MessageField::some(admin.tenant().clone()),
+        project_id: query.project_id,
+        team_id: query.team_id,
+    })?;
+    // Alternating history leaves Sol enrolled at 16,382. Add three more members.
+    let populated = 16_385;
+    append_batches(&store, &stream, populated, |revision| {
+        let agent = match revision {
+            16_383 => Some("kit"),
+            16_384 => Some("remy"),
+            16_385 => Some("ada"),
+            _ => None,
+        };
+        change(&stream, revision, agent)
+    })
+    .await?;
+
+    let members = [
+        AgentId { value: "ada".into() },
+        AgentId { value: "kit".into() },
+        AgentId { value: "remy".into() },
+        AgentId { value: "sol".into() },
+    ];
+    let service = TeamService::new(store, Policy, Registry::default());
+    let roster = service.get_team(&admin, get()).await?.team;
+    assert_eq!(roster.revision, Some(populated));
+    assert_eq!(roster.member_ids, members);
+    assert_eq!(
+        service.add_member(&admin, add("new", populated)).await,
+        Err(Error::HistoryLimit)
+    );
+    assert_eq!(service.get_team(&admin, get()).await?.team, roster);
+    let mut current = service;
+
+    let mut revision = populated;
+    let mut remaining = members.to_vec();
+    for agent in ["ada", "kit", "remy", "sol"] {
+        let edit = remove(agent, revision);
+        let removed = current.remove_member(&admin, edit.clone()).await?.team;
+        revision += 1;
+        remaining.retain(|member| member.value != agent);
+        assert_eq!(removed.revision, Some(revision));
+        assert_eq!(removed.member_ids, remaining);
+        drop(current);
+
+        let replacement = TeamService::new(
+            TeamJetStreamStore::open(broker.jetstream().await, &config).await?,
+            Policy,
+            Registry::default(),
+        );
+        assert_eq!(replacement.get_team(&admin, get()).await?.team, removed);
+        assert_eq!(
+            replacement.add_member(&admin, add("new", revision)).await,
+            Err(Error::HistoryLimit)
+        );
+        assert_eq!(
+            replacement.remove_member(&admin, edit).await,
+            Err(Error::Membership(TeamError::StaleRevision))
+        );
+        assert_eq!(
+            replacement.get_team(&caller("tenant", "intruder")?, get()).await,
+            Err(Error::Denied)
+        );
+        assert_eq!(
+            replacement
+                .remove_member(&caller("other", "admin")?, remove(agent, revision))
+                .await,
+            Err(Error::Denied)
+        );
+        current = replacement;
+    }
+    assert!(remaining.is_empty());
     Ok(())
 }

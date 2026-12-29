@@ -19,7 +19,9 @@ pub(crate) fn fault(error: TeamServiceError) -> ServiceFault {
             (Code::ABORTED, "team revision changed")
         }
         TeamServiceError::Unavailable => (Code::UNAVAILABLE, "team service unavailable"),
-        TeamServiceError::HistoryLimit => (Code::RESOURCE_EXHAUSTED, "team history limit reached"),
+        TeamServiceError::HistoryLimit | TeamServiceError::Membership(TeamError::HistoryLimit) => {
+            (Code::RESOURCE_EXHAUSTED, "team history limit reached")
+        }
         TeamServiceError::Membership(TeamError::AlreadyCreated | TeamError::AlreadyMember) => {
             (Code::ALREADY_EXISTS, "team or membership already exists")
         }

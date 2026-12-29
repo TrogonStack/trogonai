@@ -149,12 +149,16 @@ listener on loopback. For a supervisor that allocates a dynamic port,
 pass `--listen 127.0.0.1:0`. The host writes the bound address to standard
 output after registering its services.
 
-Monitor both the tenant's storage usage and each Team's revision. A full
-event stream rejects new writes and retains the recorded roster. Each
-edit can replay up to 16,384 events, so the last accepted edit can reach
-revision 16,385. You can still read that revision. Further edits fail,
-including removals. A longer history returns an error on read. Never
-truncate history to make room for new edits.
+Monitor both the tenant's storage usage and each Team's revision. At
+revision 16,385, the Team stops accepting new members. Administrators
+can still remove every remaining member. Removing a member does not
+reopen enrollment. Each removal uses the current roster revision.
+
+Upgrade every Team reader before removing members beyond revision
+16,385. Older readers reject longer histories. Budget enough storage
+for removals across all Teams in the tenant. The replay limit allows up
+to 32,769 events per Team, but a full tenant stream rejects writes even
+when a Team has room for more events. Never truncate membership history.
 
 If a write times out, read the roster before retrying. The write may
 have committed. For example, a removal at revision 3 followed by a new
