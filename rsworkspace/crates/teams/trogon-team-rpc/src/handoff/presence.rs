@@ -7,6 +7,14 @@ use trogonai_proto::{
 
 use super::directory::Member;
 
+fn history_capacity(events: u64) -> &'static str {
+    match trogon_peer_service::MAX_HISTORY_EVENTS.saturating_sub(events) {
+        0 => "exhausted",
+        1..=128 => "low",
+        _ => "available",
+    }
+}
+
 // One observation per verified binding. Several Sessions may pin different
 // revisions of one Agent. Never combine their availability or wake capability.
 pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresence, Error> {
@@ -20,6 +28,8 @@ pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresen
         expires_at_ms: Some(0),
         private_role_id: None,
         private_max_budget: None,
+        // Reattaching renews a lease but never resets the Peer stream.
+        history_capacity: Some(history_capacity(member.history.event_count()).into()),
     };
     if state.attachment.status.and_then(|value| value.as_known()) != Some(AttachmentStatus::ATTACHMENT_STATUS_ATTACHED)
     {
@@ -67,4 +77,19 @@ pub(super) fn observe(member: &Member, now_ms: i64) -> Result<ManagedAgentPresen
         .into(),
     );
     Ok(observation)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::history_capacity;
+    use trogon_peer_service::MAX_HISTORY_EVENTS;
+
+    #[test]
+    fn history_warning_reserves_no_capacity_and_counts_only_remaining_events() {
+        assert_eq!(history_capacity(0), "available");
+        assert_eq!(history_capacity(MAX_HISTORY_EVENTS - 129), "available");
+        assert_eq!(history_capacity(MAX_HISTORY_EVENTS - 128), "low");
+        assert_eq!(history_capacity(MAX_HISTORY_EVENTS - 1), "low");
+        assert_eq!(history_capacity(MAX_HISTORY_EVENTS), "exhausted");
+    }
 }

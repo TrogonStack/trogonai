@@ -39,6 +39,23 @@ fn enrolled_history(session: &str) -> PeerHistory {
 }
 
 #[test]
+fn event_count_includes_attachment_and_heartbeat_even_without_inbox_changes() {
+    assert_eq!(PeerHistory::initial().event_count(), 0);
+    let enrolled = enrolled_history("sender");
+    assert_eq!(enrolled.event_count(), 2);
+    let beat = Heartbeat::new(
+        identity("sender").owner().clone(),
+        reference("sender", 1),
+        PeerObservation::new(proto::PeerAvailability::PEER_AVAILABILITY_READY, None, None, None).unwrap(),
+        time(1),
+    );
+    let active = execute(enrolled.clone(), &beat);
+    assert_eq!(active.event_count(), 3);
+    assert_eq!(execute(active, &send(0, 2, 7)).event_count(), 4);
+    assert_eq!(enrolled.event_count(), 2);
+}
+
+#[test]
 fn default_replay_preserves_initial_intake_ordinal_across_snapshot_conversion() {
     let history = enrolled_history("replay");
     assert_eq!(history.state().next_intake_ordinal, Some(1));

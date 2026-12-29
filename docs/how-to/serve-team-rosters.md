@@ -1161,6 +1161,13 @@ first fresh snapshot. Presence alone never authorizes a send.
    without exposing a Session ID. An expired or detached connector shows
    **Offline**. Presence never authorizes a claim or changes membership.
 
+   **Peer history** runs low when 1 to 128 events remain. Stop sending
+   new assignments to that Peer. Finish pending replies and acknowledgments
+   while there is room, then provision a fresh Session. At zero, the Peer
+   has no room for another event. Reconnecting or restarting the host
+   does not restore capacity. Never truncate the history. Check delivery
+   and Work status before reassigning an unfinished task.
+
    When a Session reports a wait, use **Waiting for input** or
    **Waiting for approval** under **Waiting for a person** to filter
    the list. Counts refer to Sessions, so one Agent can appear twice.

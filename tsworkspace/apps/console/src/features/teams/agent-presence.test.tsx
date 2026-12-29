@@ -586,3 +586,28 @@ it('resets the wait filter and grant selection on disconnect but keeps grant ins
   fireEvent.click(within(list()).getByRole('button', { name: 'Inspect grant' }));
   expect(screen.getByRole('region', { name: 'Role grant details' })).toBeVisible();
 });
+
+it('keeps separate history warnings after lease expiry without changing grant inspection', async () => {
+  vi.useFakeTimers();
+  mount(
+    <AgentPresenceList
+      agents={[
+        presence({ historyCapacity: 'low', expiresAtMs: BigInt(Date.now() + 2000) }),
+        presence({ historyCapacity: 'exhausted', availability: 'offline', expiresAtMs: 0n, deliveryCapability: '' }),
+        presence({ historyCapacity: 'available' }),
+        presence(),
+      ]}
+      grants={grants()}
+    />,
+  );
+  const list = within(screen.getByRole('list', { name: 'Agent presence' }));
+  const rows = list.getAllByRole('listitem');
+  expect(rows).toHaveLength(4);
+  expect(list.getAllByRole('status')).toHaveLength(2);
+  expect(within(rows[0]!).getByText('Ready')).toBeVisible();
+  expect(within(rows[1]!).getByRole('status')).toHaveTextContent('Peer history is full');
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(within(rows[0]!).getByText('Offline')).toBeVisible();
+  expect(within(rows[0]!).getByRole('status')).toHaveTextContent('Finish pending work');
+  expect(list.getAllByRole('button', { name: 'Inspect grant' })).toHaveLength(4);
+});

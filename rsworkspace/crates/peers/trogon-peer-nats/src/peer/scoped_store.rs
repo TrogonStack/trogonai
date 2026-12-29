@@ -5,10 +5,9 @@ use trogon_decider_runtime::{
     StreamAppend, StreamRead,
 };
 use trogon_peer::{PeerHistory, PeerId, TenantId};
-use trogon_peer_service::ScopedPeerStore;
+use trogon_peer_service::{MAX_HISTORY_EVENTS, ScopedPeerStore};
 use trogonai_proto::peers::v1alpha1::PeerEvent;
 
-use super::constants::MAX_HISTORY_EVENTS;
 use super::peer_enrolled_error::PeerEnrolledError;
 use super::peer_history_error::PeerHistoryError;
 use super::peer_subject_resolver::PeerSubjectResolver;

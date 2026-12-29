@@ -1,4 +1,3 @@
-mod constants;
 mod open_store;
 mod peer_enrolled_error;
 mod peer_history_error;
