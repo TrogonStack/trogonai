@@ -772,7 +772,7 @@ fn a_delete_of_a_missing_path_is_refused_before_any_component_runs() {
 
     // The core resolves an existing-path target before any executor runs, so
     // the answer is the one the native tool gets, and no component is asked.
-    assert_eq!(change.told(), "Path not found: never.txt");
+    assert_eq!(change.told(), "Tool error: Path not found: never.txt");
     assert!(
         served(&change.profile, "change").is_none(),
         "no component served a call whose target does not exist"

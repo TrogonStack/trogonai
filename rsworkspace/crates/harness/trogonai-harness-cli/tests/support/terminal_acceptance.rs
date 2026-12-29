@@ -5,7 +5,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -825,26 +825,9 @@ impl Provider {
                                 break;
                             }
                         }
-                        match stream.read(&mut byte) {
-                            Ok(0) => {
-                                disconnected.store(true, Ordering::SeqCst);
-                                break;
-                            }
-                            Err(error)
-                                if matches!(
-                                    error.kind(),
-                                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
-                                ) =>
-                            {
-                                disconnected.store(true, Ordering::SeqCst);
-                                break;
-                            }
-                            Err(error)
-                                if matches!(
-                                    error.kind(),
-                                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                                ) => {}
-                            other => panic!("unexpected pending stream input: {other:?}"),
+                        if pending_stream_disconnected(stream.read(&mut byte)) {
+                            disconnected.store(true, Ordering::SeqCst);
+                            break;
                         }
                     }
                 } else if matches!(
@@ -953,6 +936,24 @@ impl Drop for Provider {
             result.expect("the fixture must not panic");
         }
     }
+}
+
+fn pending_stream_disconnected(read: std::io::Result<usize>) -> bool {
+    match read {
+        Ok(0) => true,
+        Err(error) if matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted) => true,
+        Err(error) if error.kind() == ErrorKind::Interrupted => false,
+        Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => false,
+        other => panic!("unexpected pending stream input: {other:?}"),
+    }
+}
+
+#[test]
+fn an_interrupted_read_keeps_the_pending_stream_open_until_eof() {
+    assert!(!pending_stream_disconnected(
+        Err(std::io::ErrorKind::Interrupted.into())
+    ));
+    assert!(pending_stream_disconnected(Ok(0)));
 }
 
 fn read_request(stream: &mut TcpStream) -> Option<Value> {
