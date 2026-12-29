@@ -26,7 +26,7 @@ use trogonai_harness_agent::tool_admission::PermissionRequestFailed;
 use trogonai_harness_agent::tool_batch::OutputPreparation;
 use trogonai_harness_agent::tool_contracts::{LivePermissionRevalidation, ToolExecutionRequest, ToolExecutionResult};
 use trogonai_harness_agent::tool_preparation::{CallClassifier, CallbackTerminal, ClassifierError, PreparationConfig};
-use trogonai_harness_agent::tool_presentation::{LifecycleDeliveryFailedError, ToolLifecycleSink};
+use trogonai_harness_agent::tool_presentation::ToolLifecycleSink;
 use trogonai_harness_agent::turn_execution::{TurnRun, TurnRunSeams, run_prompt};
 use trogonai_harness_contracts::{
     ApprovalPolicy, DenialReason, FileMutationTool, MutationInput, PermissionMode, Scope, Tool, ToolContext, ToolError,
@@ -43,24 +43,28 @@ use trogonai_harness_tooling::{
     AutomaticReview, CallJudgement, CommandHost, HookRuntimeView, HostSandboxDefault, OutputLimit, Registry,
 };
 use trogonai_harness_types::{
-    Disposition, FinishedPrompt, HistoryTurn, HttpStatus, Message, ModelId, ProviderAuthorization, ProviderUsage,
-    ToolCall, ToolCallId, ToolLifecycleEvent, ToolName, TurnId, TurnPresentationOutcome,
+    Disposition, FinishedPrompt, HistoryTurn, Message, ModelId, ProviderAuthorization, ProviderUsage, ToolCall,
+    ToolCallId, ToolLifecycleEvent, ToolName, TurnId, TurnPresentationOutcome,
 };
 use trogonai_harness_workspace::{AccessScope, PathResolver, WorkspaceRoot};
 
 use crate::conversation::PreparedTurn;
 use crate::host_provider::HostStreamProvider;
+use crate::rendering::feedback::change_diff;
 use crate::{AppRuntimeComposition, Runtime, WasiHttpTransport, WasiTimer, wit_tool};
 
 pub(crate) struct ActiveAgent {
     pub future: LocalBoxFuture<'static, Result<(), String>>,
     pub cancel: CancelToken,
+    pub mailbox: Arc<feedback::Mailbox>,
 }
 
 impl ActiveAgent {
     pub fn start(runtime: Rc<Runtime>, prepared: PreparedTurn) -> Self {
         let cancel = CancelToken::new();
         let running_cancel = cancel.clone();
+        let mailbox = Arc::new(feedback::Mailbox::default());
+        let reporting = Arc::clone(&mailbox);
         let future = async move {
             let PreparedTurn {
                 request,
@@ -165,6 +169,12 @@ impl ActiveAgent {
                 session_id: session_id.clone(),
                 turn_id: job.turn_id,
                 rules: rules.clone(),
+                feedback: feedback::TurnFeedback::new(
+                    &runtime.rendering,
+                    runtime.clock.as_ref(),
+                    running_cancel.clone(),
+                    reporting,
+                ),
             };
             // The terminal reads no project files itself; the host's tools do. Calls still name
             // paths under the workspace, and the permission ladder has to be able to say so.
@@ -275,8 +285,8 @@ impl ActiveAgent {
                     context_limits: &Default::default(),
                 },
                 executor: &turn,
-                validator: None,
-                availability: None,
+                validator: Some(&turn),
+                availability: Some(&turn),
                 run: GroupRunContext {
                     root_user_intent: "",
                     session_grants: &grants,
@@ -285,10 +295,10 @@ impl ActiveAgent {
                 },
                 surfaces: SerialCallSurfaces {
                     text: &turn,
-                    diffs: None,
-                    commands: None,
-                    interactive: None,
-                    feedback: &turn,
+                    diffs: Some(&turn.feedback),
+                    commands: Some(&turn.feedback),
+                    interactive: Some(&turn.feedback),
+                    feedback: &turn.feedback,
                     committed: &turn,
                     deferred: None,
                     language: None,
@@ -305,7 +315,7 @@ impl ActiveAgent {
                 cancel: &running_cancel,
                 observation: None,
                 telemetry: None,
-                network: None,
+                network: Some(turn.feedback.mailbox()),
             };
             let fetch = crate::host_provider::model_capabilities(&job.route.model);
             let cancelled = running_cancel.cancelled();
@@ -335,11 +345,7 @@ impl ActiveAgent {
             };
             let view = HookRuntimeView::empty();
             let scope = Scope::interactive(&runtime.workspace_root);
-            let describer = trogonai_harness_core::app_agent_runtime::AppAgentRuntime::new(
-                &turn.registry,
-                &runtime.workspace_root,
-                None,
-            );
+            let describer = presentation::Describer::new(&turn.registry, &runtime.workspace_root);
             let seams = TurnRunSeams {
                 capabilities: &catalog,
                 surface: &turn,
@@ -361,20 +367,20 @@ impl ActiveAgent {
                 timer: &WasiTimer,
                 text: &turn,
                 notices: &turn,
-                errors: &turn,
-                statuses: &turn,
-                rows: &turn,
+                errors: &turn.feedback,
+                statuses: &turn.feedback,
+                rows: &turn.feedback,
                 describer: &describer,
                 registry: &turn.registry,
                 diff_markers: &DiffMarkerStyles::default(),
-                progress: None,
+                progress: Some(turn.feedback.mailbox()),
                 semantic: None,
                 usage: Some(&turn),
                 session_spent: None,
                 parent_budget: None,
                 rejected: None,
                 failed: None,
-                full_detail: None,
+                full_detail: Some(&turn.feedback),
                 inner_usage: None,
                 activity: None,
                 preparation: OutputPreparation {
@@ -410,6 +416,7 @@ impl ActiveAgent {
             )
             .await;
             runtime.interaction.clear();
+            turn.feedback.drain();
             if !turn.finished.get() {
                 if let Some(history) = turn.pending_history.borrow_mut().take() {
                     runtime.commit_terminal_turn(history, *turn.usage.borrow())?;
@@ -431,7 +438,11 @@ impl ActiveAgent {
             result.map_err(|error| error.to_string())
         }
         .boxed_local();
-        Self { future, cancel }
+        Self {
+            future,
+            cancel,
+            mailbox,
+        }
     }
 }
 
@@ -455,6 +466,7 @@ struct AgentTurn<'a> {
     /// The rules this turn's calls are decided under, which an MCP call the
     /// shared dispatch runs is admitted against too.
     rules: trogonai_harness_permissions::PermissionRuleSet,
+    feedback: feedback::TurnFeedback<'a>,
 }
 
 struct Catalog {
@@ -498,15 +510,9 @@ impl TextEmitter for AgentTurn<'_> {
                     return;
                 }
                 self.presented_bytes.set(bytes);
-                self.runtime
-                    .rendering
-                    .borrow_mut()
-                    .transcript
-                    .stream_assistant_chunk(text.as_bytes());
+                self.feedback.assistant(&text);
             }
-            TextEmission::Operational(text) => {
-                let _ = self.runtime.write_transcript_block(&text);
-            }
+            TextEmission::Operational(text) => self.feedback.operational(&text),
             TextEmission::AssistantStarted | TextEmission::AssistantSource(_) => {}
         }
     }
@@ -514,42 +520,21 @@ impl TextEmitter for AgentTurn<'_> {
 #[async_trait(?Send)]
 impl NoticeSink for AgentTurn<'_> {
     async fn push_system(&self, text: &str) {
-        let _ = self.runtime.write_transcript_block(text);
+        self.feedback.push_system(text).await;
     }
-}
-#[async_trait(?Send)]
-impl HttpFailureSink for AgentTurn<'_> {
-    async fn push_http_error(
-        &self,
-        status: HttpStatus,
-        _detail: &str,
-        _credential: Option<trogonai_harness_types::CredentialSource>,
-    ) {
-        let _ = self
+    async fn push_context(&self, text: &str) {
+        if self.cancel.is_cancelled() {
+            return;
+        }
+        let claimed = self
             .runtime
-            .write_transcript_block(&format!("request failed: HTTP {}", status.code()));
-    }
-}
-#[async_trait(?Send)]
-impl RouteRecoverySink for AgentTurn<'_> {
-    async fn show(&self, _status: trogonai_harness_types::RouteRecoveryStatus) {}
-    async fn clear(&self) {}
-}
-impl ToolLifecycleSink for AgentTurn<'_> {
-    fn push(&self, event: ToolLifecycleEvent) -> Result<(), LifecycleDeliveryFailedError> {
-        self.runtime
-            .rendering
+            .session_state
             .borrow_mut()
-            .transcript
-            .apply_tool_lifecycle(event)
-            .map(|_| ())
-            .map_err(|_| LifecycleDeliveryFailedError)
-    }
-}
-#[async_trait(?Send)]
-impl PermissionFeedbackPublisher for AgentTurn<'_> {
-    async fn push_user_feedback(&self, text: &str) {
-        let _ = self.runtime.write_transcript_block(text);
+            .session
+            .claim_context_notice(text);
+        if claimed {
+            self.feedback.push_context(text).await;
+        }
     }
 }
 #[async_trait(?Send)]
@@ -576,11 +561,12 @@ impl TurnClosing for AgentTurn<'_> {
         outcome: TurnPresentationOutcome,
         _disposition: Option<Disposition>,
     ) -> Result<(), TurnClosingError> {
-        self.push(ToolLifecycleEvent::TurnFinished(trogonai_harness_types::TurnFinished {
-            turn,
-            outcome,
-        }))
-        .map_err(|error| TurnClosingError::new(error.to_string()))
+        self.feedback
+            .push(ToolLifecycleEvent::TurnFinished(trogonai_harness_types::TurnFinished {
+                turn,
+                outcome,
+            }))
+            .map_err(|error| TurnClosingError::new(error.to_string()))
     }
     async fn propagate_history_turn(&self, turn: HistoryTurn) -> Result<(), TurnClosingError> {
         *self.pending_history.borrow_mut() = Some(turn);
@@ -881,7 +867,13 @@ impl ToolExecutor for AgentTurn<'_> {
                 ));
             };
             return match retained.0.commit(approver, &self.cancel).await {
-                Ok(outcome) => Ok(crate::finish_tool_outcome(&request, outcome)),
+                Ok(outcome) => {
+                    let mut execution = crate::finish_tool_outcome(&request, outcome);
+                    if execution.status == trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success {
+                        execution.diff_entry = change_diff(retained.0.preview());
+                    }
+                    Ok(execution)
+                }
                 Err(ToolError::Cancelled) => Err(ToolRunError::Cancelled),
                 // The host refused the approval or the commit.
                 Err(error @ ToolError::Denied(_)) => Ok(ToolExecutionResult::denied(error.to_string())),
@@ -921,11 +913,33 @@ impl ToolExecutor for AgentTurn<'_> {
         if self.runs_through_mcp(&request.call).await {
             return self.execute_mcp(request).await;
         }
+        let command = request.lifecycle_id.clone().filter(|_| {
+            self.registry
+                .get(&request.call.name)
+                .is_some_and(|tool| crate::workspace_command::runs_a_command(tool.as_ref()))
+        });
+        if let Some(id) = &request.lifecycle_id
+            && let Some(definition) = self
+                .runtime
+                .host_definitions
+                .iter()
+                .find(|definition| definition.name == request.call.name.as_str() && !definition.provider_executed)
+            && let Some(started) = presentation::started_line(&self.registry, definition, &request.call)
+        {
+            self.feedback.started(id, started);
+        }
         let call = self.runtime.execute_tool_call(request);
         let cancelled = self.cancel.cancelled();
         futures_util::pin_mut!(call, cancelled);
         match futures_util::future::select(call, cancelled).await {
-            futures_util::future::Either::Left((result, _)) => result,
+            futures_util::future::Either::Left((result, _)) => {
+                if let (Some(id), Ok(execution)) = (command, &result)
+                    && presentation::produced_command_output(execution)
+                {
+                    self.feedback.ran_command(id);
+                }
+                result
+            }
             futures_util::future::Either::Right(_) => Err(ToolRunError::Cancelled),
         }
     }
@@ -947,6 +961,12 @@ impl Tool for HostToolDescriptor {
     }
     fn approval_policy(&self) -> ApprovalPolicy {
         self.policy
+    }
+    fn presentation(&self) -> trogonai_harness_contracts::CallPresentation {
+        presentation::HostPresentation::of(self.spec.permission_target, self.mutation).presentation()
+    }
+    fn presentation_for(&self, arguments: &serde_json::Value) -> trogonai_harness_contracts::CallPresentation {
+        presentation::HostPresentation::of(self.spec.permission_target, self.mutation).presentation_for(arguments)
     }
     fn is_available(&self, _host: &Host) -> bool {
         self.available
@@ -1000,6 +1020,12 @@ impl Tool for TurnHostTool {
     }
     fn approval_policy(&self) -> ApprovalPolicy {
         self.inner.approval_policy()
+    }
+    fn presentation(&self) -> trogonai_harness_contracts::CallPresentation {
+        self.inner.presentation()
+    }
+    fn presentation_for(&self, arguments: &serde_json::Value) -> trogonai_harness_contracts::CallPresentation {
+        self.inner.presentation_for(arguments)
     }
     fn is_available(&self, host: &Host) -> bool {
         self.inner.is_available(host)
@@ -1111,22 +1137,7 @@ fn registry(
                     wit_tool::ApprovalPolicy::AutoDenyOnAsk => ApprovalPolicy::AutoDenyOnAsk,
                 },
                 available: definition.available,
-                mutation: definition.file_mutation.map(|mutation| match mutation {
-                    wit_tool::FileMutation::Write => {
-                        trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Write
-                    }
-                    wit_tool::FileMutation::Edit => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit,
-                    wit_tool::FileMutation::CreateDirectory => {
-                        trogonai_harness_tooling::host_tool_runtime::HostFileMutation::CreateDirectory
-                    }
-                    wit_tool::FileMutation::Remove => {
-                        trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Remove
-                    }
-                    wit_tool::FileMutation::Rename => {
-                        trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Rename
-                    }
-                    wit_tool::FileMutation::Copy => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Copy,
-                }),
+                mutation: definition.file_mutation.map(host_mutation),
             },
         });
         registry.register(tool).map_err(|error| error.to_string())?;
@@ -1137,6 +1148,19 @@ fn registry(
         ))
         .map_err(|error| error.to_string())?;
     Ok(registry)
+}
+
+fn host_mutation(mutation: wit_tool::FileMutation) -> trogonai_harness_tooling::host_tool_runtime::HostFileMutation {
+    match mutation {
+        wit_tool::FileMutation::Write => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Write,
+        wit_tool::FileMutation::Edit => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Edit,
+        wit_tool::FileMutation::CreateDirectory => {
+            trogonai_harness_tooling::host_tool_runtime::HostFileMutation::CreateDirectory
+        }
+        wit_tool::FileMutation::Remove => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Remove,
+        wit_tool::FileMutation::Rename => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Rename,
+        wit_tool::FileMutation::Copy => trogonai_harness_tooling::host_tool_runtime::HostFileMutation::Copy,
+    }
 }
 
 /// What the permission ladder reads about a name the registry does not hold:
@@ -1312,6 +1336,10 @@ impl FileMutationTool for HostToolDescriptor {
         }
     }
 }
+
+mod admission;
+pub(crate) mod feedback;
+mod presentation;
 
 #[cfg(test)]
 mod tests;
