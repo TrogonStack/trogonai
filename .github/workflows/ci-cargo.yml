@@ -190,6 +190,12 @@ jobs:
           # instead of skipping them.
           TROGONAI_REQUIRE_TEST_SHELLS: '1'
 
+      - name: Run hosted ACP v1 and v2 natively and in the built guest
+        if: matrix.shard == 'rest'
+        run: mise run --skip-tools github:workflows:ci-cargo:hosted-acp-tests
+        env:
+          RUST_MIN_STACK: '67108864'
+
   # One Board task end to end through a sealed agent
   # (docs/get-started/board/autonomous-demo.md), on the components built above.
   demo:

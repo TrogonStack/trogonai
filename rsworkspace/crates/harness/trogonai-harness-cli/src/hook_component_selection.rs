@@ -17,6 +17,7 @@
 //! variable, when set, always wins.
 
 mod constants;
+pub mod hosted;
 
 use std::path::Path;
 use std::sync::Arc;

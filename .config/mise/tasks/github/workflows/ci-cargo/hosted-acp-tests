@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+#MISE description="Run the hosted ACP protocol and history suites through both launch paths"
+set -euo pipefail
+
+root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+source "$root/.config/mise/lib/test-umask.sh"
+cd "$root/rsworkspace"
+
+component="$PWD/target/components/trogonai-hosted-acp.wasm"
+if [[ ! -s "$component" ]]; then
+  echo "Missing hosted ACP guest at $component" >&2
+  exit 1
+fi
+
+unset TROGONAI_HOSTED_COMPONENT
+common=(test --locked -p trogonai-harness-cli --all-features
+  --test hosted_acp --test hosted_acp_v2 --test hosted_acp_prefix --test hosted_acp_parallel)
+# Each suite includes the same terminal fixture tests. They never start a hosted turn.
+scenarios=(--skip terminal_acceptance_tests::)
+cargo "${common[@]}" --test hosted_acp_component --test hosted_acp_hooks -- --include-ignored "${scenarios[@]}"
+TROGONAI_HOSTED_COMPONENT="$component" cargo "${common[@]}" -- --test-threads=1 "${scenarios[@]}"
