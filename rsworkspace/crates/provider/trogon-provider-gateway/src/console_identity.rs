@@ -12,6 +12,7 @@ use a2a_auth_callout::jwt::ExternalSubject;
 use axum::http::{HeaderMap, HeaderValue};
 use oidc::Oidc;
 pub use oidc::{OidcError, direct_oidc_config};
+use serde_json::Value;
 pub use sessions::Credential;
 use sessions::Sessions;
 use trogon_dashboard_auth::PublicDashboardAuthentication;
@@ -49,8 +50,6 @@ impl std::str::FromStr for RequiredClaim {
 
 impl RequiredClaim {
     fn matches(&self, claims: &IdTokenClaims) -> bool {
-        use serde_json::Value;
-
         match claims.extra.get(&self.name) {
             Some(Value::String(value)) => value == &self.value,
             Some(Value::Array(values)) => {
@@ -70,8 +69,6 @@ pub struct SignInRequirements {
 
 impl SignInRequirements {
     fn allows(&self, claims: &IdTokenClaims) -> bool {
-        use serde_json::Value;
-
         self.required_claim.as_ref().is_none_or(|claim| claim.matches(claims))
             && (!self.require_verified_email
                 || (claims.extra.get("email_verified") == Some(&Value::Bool(true))
