@@ -51,7 +51,7 @@ fn approved_post(
 #[tokio::test]
 async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()> {
     let broker = Broker::tool_reviewer().await?;
-    let Some(_) = broker.channel_process("remy")? else {
+    let Some(packaged) = broker.channel_process("remy")? else {
         // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
         return Ok(());
     };
@@ -109,10 +109,36 @@ async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()
         argument_bytes.clone(),
     )
     .await?;
-    let (_record, operation_revision) = ToolOperationInventory::open(&setup.js)
+    let (record, operation_revision) = ToolOperationInventory::open(&setup.js)
         .await?
         .resolve(&handoff.operation_id)
         .await?;
+
+    // A registration owner can reproduce the exact record without either worker identity.
+    let mut offline = Command::new(packaged.as_std().get_program());
+    offline.env_clear().kill_on_drop(true).args([
+        "--tenant",
+        "demo",
+        "--project",
+        "shop",
+        "--team",
+        "checkout",
+        "--channel",
+        CHANNEL_ID,
+        "post-digests",
+        "--revision",
+        "3",
+        "--request-id",
+        FIXTURE_REQUEST_ID,
+    ]);
+    let digests = run_command(offline, Some(FIXTURE_TEXT)).await?;
+    ensure!(digests.status.success(), "offline registration failed");
+    assert!(digests.stderr.is_empty());
+    let report: serde_json::Value = serde_json::from_slice(&digests.stdout)?;
+    assert_eq!(report.as_object().unwrap().len(), 3);
+    assert_eq!(report["operation_name"], record.operation_name);
+    assert_eq!(report["operation_digest"], record.operation_digest);
+    assert_eq!(report["arguments_digest"], record.arguments_digest);
 
     // A stale revision or changed stdin must fail before the permission request.
     let exercise = async {

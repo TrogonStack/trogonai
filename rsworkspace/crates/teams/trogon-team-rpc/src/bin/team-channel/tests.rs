@@ -162,7 +162,15 @@ fn post_digests_reuse_post_flags_without_broker_identity() -> Result<()> {
         "reviews",
     ];
     let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
-    let digests = parse(&["post-digests", "--request-id", "r", "--revision", "2", "--mention", "agent:quinn"])?;
+    let digests = parse(&[
+        "post-digests",
+        "--request-id",
+        "r",
+        "--revision",
+        "2",
+        "--mention",
+        "agent:quinn",
+    ])?;
     require_channel_unless_list(&digests)?;
     assert!(matches!(digests.operation, Operation::PostDigests(_)));
     assert!(require_broker(&digests).is_err());
@@ -184,9 +192,7 @@ fn post_digests_reuse_post_flags_without_broker_identity() -> Result<()> {
         ),
     )?;
     assert!(require_channel_unless_list(&with_caller).is_err());
-    let networked = Options::try_parse_from(
-        base.iter().chain(["read"].iter()),
-    )?;
+    let networked = Options::try_parse_from(base.iter().chain(["read"].iter()))?;
     assert!(require_broker(&networked).is_err());
     Ok(())
 }

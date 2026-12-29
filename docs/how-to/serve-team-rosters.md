@@ -1609,6 +1609,22 @@ name without a newline. The argument digest covers the protobuf encoding
 of the complete `PostToChannelRequest`, including the exact standard input
 text, channel revision, request ID, mentions in order and optional reply ID.
 
+Before registering the operation, pipe the proposed message into
+`team-channel post-digests`. This works offline without credentials.
+Omit `--caller` and `--connection`.
+
+```sh
+team-channel --tenant "$TENANT" --project "$PROJECT" --team "$TEAM" \
+  --channel "$CHANNEL" post-digests --revision "$CHANNEL_REVISION" \
+  --request-id "$REQUEST_ID"
+```
+
+Copy `operation_name`, `operation_digest` and `arguments_digest` from
+the JSON into the owner's registration. The owner must verify the message
+and supply the remaining authorization fields independently. Use the same
+`--mention` and `--reply-to` options for both commands. Even a final
+newline changes the argument digest.
+
 Use the same worker connection for the tool permission RPCs and
 `PostToChannel`. The worker needs its own publish subjects for both and its
 restricted reply inbox. Keep those credentials away from the guest. An

@@ -5,10 +5,7 @@ use trogonai_proto::teams::{PostToChannelRequest, ProjectId, TeamId};
 
 fn request(text: &str) -> PostToChannelRequest {
     PostToChannelRequest {
-        project_id: ProjectId {
-            value: "shop".into(),
-        }
-        .into(),
+        project_id: ProjectId { value: "shop".into() }.into(),
         team_id: TeamId {
             value: Some("checkout".into()),
         }
@@ -26,10 +23,7 @@ fn request(text: &str) -> PostToChannelRequest {
 fn digests_name_only_the_operation_and_argument_hashes() {
     let digests = report(&request("hello"));
     assert_eq!(digests["operation_name"], POST_TO_CHANNEL);
-    assert_eq!(
-        digests["operation_digest"],
-        digest_hex(POST_TO_CHANNEL.as_bytes())
-    );
+    assert_eq!(digests["operation_digest"], digest_hex(POST_TO_CHANNEL.as_bytes()));
     assert_eq!(
         digests["arguments_digest"],
         digest_hex(&request("hello").encode_to_vec())

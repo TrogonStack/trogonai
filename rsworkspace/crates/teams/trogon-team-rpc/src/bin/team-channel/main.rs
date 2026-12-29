@@ -80,10 +80,7 @@ fn require_broker(options: &Options) -> Result<(String, String)> {
         "post-digests never opens a broker connection"
     );
     Ok((
-        options
-            .caller
-            .clone()
-            .ok_or_else(|| anyhow!("--caller is required"))?,
+        options.caller.clone().ok_or_else(|| anyhow!("--caller is required"))?,
         options
             .connection
             .clone()
@@ -198,6 +195,7 @@ struct PostArgs {
 
 impl PostArgs {
     fn request(self, project: String, team: String, channel_id: Option<String>) -> Result<PostToChannelRequest> {
+        trogon_team::IdempotencyKey::new(&self.request_id)?;
         Ok(PostToChannelRequest {
             project_id: ProjectId { value: project }.into(),
             team_id: TeamId { value: Some(team) }.into(),
