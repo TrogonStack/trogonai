@@ -22,6 +22,8 @@ use zeroize::Zeroizing;
 
 use self::issuer::Issuer;
 
+mod review;
+
 const ORIGIN: &str = "https://console.example";
 const AUDIENCE: &str = "console";
 const TENANT: &str = "demo";
@@ -49,7 +51,7 @@ impl Host {
         let issuer = Issuer::start(project).await?;
         js.get_key_value(PROJECT_MEMBERSHIP_BUCKET)
             .await?
-            .put(&issuer.membership_key, ProjectRole::Administrator.as_str().into())
+            .put(&issuer.membership_key(), ProjectRole::Administrator.as_str().into())
             .await?;
 
         let mut key = Zeroizing::new([0u8; 32]);
@@ -180,6 +182,12 @@ impl Host {
     }
 
     async fn post(&self, path: &str, body: impl Message, expected: StatusCode) -> Result<Vec<u8>> {
+        let response = self.request(path, body).await?;
+        ensure!(response.status() == expected, "host returned {}", response.status());
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    async fn request(&self, path: &str, body: impl Message) -> Result<reqwest::Response> {
         let response = self
             .http
             .post(format!("http://{}{path}", self.endpoint))
@@ -190,8 +198,7 @@ impl Host {
             .body(body.encode_to_vec())
             .send()
             .await?;
-        ensure!(response.status() == expected, "host returned {}", response.status());
-        if expected == StatusCode::OK {
+        if response.status() == StatusCode::OK {
             ensure!(
                 response
                     .headers()
@@ -201,6 +208,6 @@ impl Host {
                 "missing no-store cache control"
             );
         }
-        Ok(response.bytes().await?.to_vec())
+        Ok(response)
     }
 }

@@ -106,7 +106,7 @@ async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_proc
     let setup = Setup::new(jetstream::new(broker.service().await?)).await?;
     setup
         .roles
-        .put(&issuer.membership_key, ProjectRole::Administrator.as_str().into())
+        .put(&issuer.membership_key(), ProjectRole::Administrator.as_str().into())
         .await?;
     let mut host = RunningHost::start(command, &setup, &issuer).await?;
     assert!(host.activity(&issuer).await?.entries.is_empty());
@@ -173,7 +173,7 @@ async fn packaged_host_rediscovers_issuer_and_resumes_offline_handoff_after_proc
 
     setup
         .roles
-        .put(&issuer.membership_key, ProjectRole::Member.as_str().into())
+        .put(&issuer.membership_key(), ProjectRole::Member.as_str().into())
         .await?;
     replacement
         .post(&issuer, ACTIVITY, query(), StatusCode::FORBIDDEN)

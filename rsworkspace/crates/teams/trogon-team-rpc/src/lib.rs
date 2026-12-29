@@ -14,6 +14,7 @@ mod connector;
 mod constants;
 mod enrolled;
 mod fault;
+mod review_input;
 mod server;
 mod work_pool;
 
@@ -30,5 +31,6 @@ pub use constants::{
     TEAM_WORK_SERVICE_NAME,
 };
 pub use enrolled::{TrustedPeerRun, TrustedPeerRunError, run_enrolled_attached};
+pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
 pub use server::{TeamRpcServeError, serve_team_rpc};
 pub use work_pool::{ClaimNextError, PrivateRole, claim_next_for_role, wait_for_private_role, wait_for_role};

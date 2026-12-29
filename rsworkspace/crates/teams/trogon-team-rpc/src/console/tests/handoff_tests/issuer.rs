@@ -23,11 +23,16 @@ pub(super) struct Issuer {
     pub endpoint: String,
     pub ca: String,
     pub headers: HeaderMap,
-    pub membership_key: String,
+    project: String,
+    pub person_id: String,
     server: JoinHandle<()>,
 }
 
 impl Issuer {
+    pub(super) fn membership_key(&self) -> String {
+        membership_key_for(&self.project, &self.person_id)
+    }
+
     /// Serves discovery and JWKS on a dynamic loopback port, then signs one
     /// ephemeral viewer bearer that verifies under the fixture CA.
     pub(super) async fn start(project: &str) -> Result<Self> {
@@ -75,12 +80,11 @@ impl Issuer {
                 .credential()
                 .claims()
                 .subject_principal()?;
-            let membership_key = membership_key_for(project, actor.principal_id().as_str());
-            Ok::<_, anyhow::Error>((headers, membership_key))
+            Ok::<_, anyhow::Error>((headers, actor.principal_id().as_str().to_owned()))
         }
         .await;
 
-        let (headers, membership_key) = match built {
+        let (headers, person_id) = match built {
             Ok(values) => values,
             Err(error) => {
                 server.abort();
@@ -92,7 +96,8 @@ impl Issuer {
             endpoint,
             ca: ca_pem,
             headers,
-            membership_key,
+            project: project.to_owned(),
+            person_id,
             server,
         })
     }

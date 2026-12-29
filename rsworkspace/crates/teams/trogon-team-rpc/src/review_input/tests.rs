@@ -1,5 +1,4 @@
 use super::*;
-use crate::constants::NO_REVIEW_REPLY;
 
 fn view<'a>(
     request_id: &'a str,

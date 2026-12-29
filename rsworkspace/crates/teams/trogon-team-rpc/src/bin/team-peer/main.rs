@@ -1,7 +1,6 @@
 mod constants;
 mod cycle;
 mod discover;
-mod review_input;
 mod status;
 mod watch;
 
@@ -20,8 +19,8 @@ use trogon_peer_nats::{
     PeerRpcClientError, PeerTenant,
 };
 use trogon_team_rpc::{
-    AcpTurn, ClaimedAssignment, PrivateRole, WorkRpcClient, authenticated_worker, run_attached, run_claimed,
-    wait_for_private_role,
+    AcpTurn, ClaimedAssignment, InputRpcClient, PrivateRole, ReviewPromptStrategy, ReviewScope, WorkRpcClient,
+    authenticated_worker, prompt_managed_turn, run_attached, run_claimed, wait_for_private_role,
 };
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1::{
@@ -406,61 +405,31 @@ async fn execute(
             let mut turn = AcpTurn::connect(client.clone(), &acp_prefix, session).await?;
             let review = match (review_project, review_team) {
                 (None, None) => None,
-                (Some(project), Some(team)) => Some(review_input::ReviewScope {
-                    project: ProjectId {
-                        value: opaque("review-project", project)?,
+                (Some(project), Some(team)) => Some((
+                    InputRpcClient::new(client, config),
+                    ReviewScope {
+                        project: ProjectId {
+                            value: opaque("review-project", project)?,
+                        },
+                        team: TeamId {
+                            value: Some(opaque("review-team", team)?),
+                        },
                     },
-                    team: TeamId {
-                        value: Some(opaque("review-team", team)?),
+                    if review_on_demand {
+                        ReviewPromptStrategy::OnDemand
+                    } else {
+                        ReviewPromptStrategy::BeforePrompt
                     },
-                }),
+                )),
                 _ => return Err(anyhow!("review project and team must be paired")),
             };
-            match review {
-                None => {
-                    run_attached(rpc, reference, max_turns, async |id, prompt| {
-                        turn.prompt(id, prompt).await
-                    })
-                    .await?;
-                }
-                Some(scope) if review_on_demand => {
-                    let input = trogon_team_rpc::InputRpcClient::new(client, config);
-                    run_attached(rpc, reference, max_turns, async |id, prompt| {
-                        turn.prompt_with_elicitation(id, prompt, async {
-                            match review_input::await_review_choice(&input, &scope, reference, id).await? {
-                                review_input::ReviewDecision::Focus(focus, deadline)
-                                    if review_input::now_ms()? < deadline =>
-                                {
-                                    Ok(Some(focus))
-                                }
-                                _ => Ok(None),
-                            }
-                        })
-                        .await
-                    })
-                    .await?;
-                }
-                Some(scope) => {
-                    let input = trogon_team_rpc::InputRpcClient::new(client, config);
-                    run_attached(
-                        rpc,
-                        reference,
-                        max_turns,
-                        async |id, prompt| match review_input::await_review_choice(&input, &scope, reference, id)
-                            .await?
-                        {
-                            review_input::ReviewDecision::Skipped => Ok(constants::NO_REVIEW_REPLY.to_owned()),
-                            review_input::ReviewDecision::Focus(focus, deadline) => {
-                                if review_input::now_ms()? >= deadline {
-                                    return Ok(constants::NO_REVIEW_REPLY.to_owned());
-                                }
-                                turn.prompt_with_review(id, prompt, focus).await
-                            }
-                        },
-                    )
-                    .await?;
-                }
-            }
+            run_attached(rpc, reference, max_turns, async |id, prompt| {
+                let review = review
+                    .as_ref()
+                    .map(|(input, scope, strategy)| (input, scope, *strategy));
+                prompt_managed_turn(&mut turn, reference, id, prompt, review).await
+            })
+            .await?;
         }
         Operation::RunClaimed {
             acp_prefix,

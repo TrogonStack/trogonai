@@ -452,3 +452,22 @@ async fn detach_error_is_not_reported_as_success() {
         ["enroll", "detach"]
     );
 }
+
+#[test]
+fn review_uses_enrolled_team_and_requires_a_valid_project() -> Result<(), TrustedPeerRunError> {
+    let mut runtime = mapping();
+    runtime.team_id = "payments".into();
+    let run = TrustedPeerRun::new(runtime, "checkout_lead", NonZeroU32::MIN)?;
+    assert!(run.review.is_none());
+    let project = |value: &str| trogonai_proto::teams::ProjectId { value: value.into() };
+    for invalid in ["", " shop", "shop ", "sh\nop", &"x".repeat(129)] {
+        assert_eq!(
+            run.review_scope(project(invalid)).err(),
+            Some(TrustedPeerRunError::Assignment)
+        );
+    }
+    let scope = run.review_scope(project("shop"))?;
+    assert_eq!(scope.team.value.as_deref(), Some("payments"));
+    assert_eq!(scope.project.value, "shop");
+    Ok(())
+}
