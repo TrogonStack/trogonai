@@ -210,6 +210,16 @@ pub struct ChannelRpcClient {
 }
 
 impl ChannelRpcClient {
+    pub(crate) fn tool_permission_binding(&self) -> (&PeerRequesterConfig, ToolPermissionRpcClient) {
+        let tools = ToolPermissionRpcClient {
+            inner: BoundRpcClient {
+                service: TEAM_TOOL_PERMISSION_SERVICE_NAME,
+                ..self.inner.clone()
+            },
+        };
+        (self.inner.requester.config(), tools)
+    }
+
     pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
         Self {
             inner: BoundRpcClient::new(client, config, TEAM_CHANNEL_SERVICE_NAME),

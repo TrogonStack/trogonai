@@ -6,6 +6,7 @@
 //! authorizes execution. Conflict and lost replies fail closed without retry.
 //! There is no raw ACP access and no permissive adapter.
 
+mod approved_post;
 mod owner;
 mod view;
 

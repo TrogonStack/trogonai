@@ -24,6 +24,9 @@ pub(super) struct Broker {
     server: TlsTestServer,
     service: KeyPair,
     agents: Vec<(String, KeyPair)>,
+    /// Read-only inventory identity for packaged `approved-post`. Absent unless
+    /// [`Self::tool_reviewer`] built this broker.
+    tool_reader: Option<KeyPair>,
 }
 
 fn account() -> Result<PeerAccount> {
@@ -102,6 +105,7 @@ impl Broker {
             server,
             service,
             agents: vec![("quinn".into(), lead), ("remy".into(), reviewer)],
+            tool_reader: None,
         };
         let client = broker
             .options(&responder)
@@ -168,6 +172,25 @@ impl Broker {
                 "publish":publish, "subscribe":subscribe
             }}));
         }
+        // Packaged approved-post opens TEAM_TOOL_OPERATIONS on a dedicated identity.
+        // Read-only JetStream subjects only; never service `>` and never `$KV...` writes.
+        let tool_reader = if tool_worker.is_some() {
+            let reader = KeyPair::new_user();
+            users.push(json!({
+                "nkey": reader.public_key(),
+                "permissions": {
+                    "publish": [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.KV_TEAM_TOOL_OPERATIONS",
+                        "$JS.API.STREAM.MSG.GET.KV_TEAM_TOOL_OPERATIONS",
+                    ],
+                    "subscribe": ["_INBOX.team_tool_reader.>"]
+                }
+            }));
+            Some(reader)
+        } else {
+            None
+        };
         let configuration = format!(
             "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {}}}",
             serde_json::to_string(&users)?
@@ -177,6 +200,7 @@ impl Broker {
             server,
             service,
             agents,
+            tool_reader,
         })
     }
     async fn options(&self, key: &KeyPair) -> Result<async_nats::ConnectOptions> {
@@ -315,7 +339,18 @@ impl Broker {
     }
 
     pub fn channel_process(&self, name: &str) -> Result<Option<tokio::process::Command>> {
-        self.team_process(name, "TROGONAI_TEAM_TEST_CHANNEL")
+        let Some(mut command) = self.team_process(name, "TROGONAI_TEAM_TEST_CHANNEL")? else {
+            return Ok(None);
+        };
+        if let Some(reader) = &self.tool_reader {
+            // Same ephemeral TLS broker, dedicated read-only nkey. Seeds stay in
+            // process env only; never printed or written to disk.
+            command
+                .env("TEAM_OPERATIONS_NATS_URL", format!("nats://{}", self.server.address()))
+                .env("TEAM_OPERATIONS_NATS_CA", self.server.ca())
+                .env("TEAM_OPERATIONS_NATS_NKEY", reader.seed()?);
+        }
+        Ok(Some(command))
     }
 
     pub async fn service(&self) -> Result<async_nats::Client> {
