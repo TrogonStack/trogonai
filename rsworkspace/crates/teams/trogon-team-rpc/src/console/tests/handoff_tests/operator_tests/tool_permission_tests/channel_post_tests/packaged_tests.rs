@@ -20,9 +20,15 @@ fn receipt(output: &Output) -> Result<ChannelRevision> {
     Ok(serde_json::from_slice(&output.stdout)?)
 }
 
-fn approved_post(broker: &Broker, operation_id: &str, operation_revision: u64) -> Result<Command> {
+fn approved_post(
+    broker: &Broker,
+    operation_id: &str,
+    operation_revision: u64,
+    caller: &str,
+    account: &str,
+) -> Result<Command> {
     let mut command = broker
-        .channel_process("remy")?
+        .channel_process(caller)?
         .ok_or_else(|| anyhow!("missing packaged team-channel"))?;
     command.args([
         "--channel",
@@ -33,7 +39,7 @@ fn approved_post(broker: &Broker, operation_id: &str, operation_revision: u64) -
         "--operation-revision",
         &operation_revision.to_string(),
         "--broker-account",
-        "demo-broker",
+        account,
         "--revision",
         "3",
         "--request-id",
@@ -100,7 +106,7 @@ async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()
         TOOL_CALL,
         OPERATION_NAME,
         OPERATION_BYTES.to_vec(),
-        argument_bytes,
+        argument_bytes.clone(),
     )
     .await?;
     let (_record, operation_revision) = ToolOperationInventory::open(&setup.js)
@@ -110,11 +116,22 @@ async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()
 
     // A stale revision or changed stdin must fail before the permission request.
     let exercise = async {
-        for (revision, text) in [
-            (operation_revision + 1, FIXTURE_TEXT),
-            (operation_revision, "changed fixture text before request"),
+        for (revision, text, caller, account) in [
+            (operation_revision + 1, FIXTURE_TEXT, "remy", "demo-broker"),
+            (operation_revision, FIXTURE_TEXT, "quinn", "demo-broker"),
+            (operation_revision, FIXTURE_TEXT, "remy", "other-broker"),
+            (
+                operation_revision,
+                "changed fixture text before request",
+                "remy",
+                "demo-broker",
+            ),
         ] {
-            let refused = run_command(approved_post(&broker, &handoff.operation_id, revision)?, Some(text)).await?;
+            let refused = run_command(
+                approved_post(&broker, &handoff.operation_id, revision, caller, account)?,
+                Some(text),
+            )
+            .await?;
             assert!(
                 !refused.status.success(),
                 "mismatched post must be refused before the permission request"
@@ -142,15 +159,60 @@ async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()
                 "mismatched post must not post"
             );
         }
+        // The signed decision is specific to the call, even for identical bytes.
+        let (denied, _) = provision_owner(
+            &setup,
+            &turn,
+            "denied-channel-post",
+            OPERATION_NAME,
+            OPERATION_BYTES.to_vec(),
+            argument_bytes,
+        )
+        .await?;
+        assert_ne!(denied.operation_id, handoff.operation_id);
+        let (_, denied_revision) = ToolOperationInventory::open(&setup.js)
+            .await?
+            .resolve(&denied.operation_id)
+            .await?;
+        let refusal = run_command(
+            approved_post(&broker, &denied.operation_id, denied_revision, "remy", "demo-broker")?,
+            Some(FIXTURE_TEXT),
+        );
+        let review = review_post(&host, &denied, &quinn_channels, &grants, &operator, &app, "deny");
+        let (refused, _) = tokio::try_join!(refusal, review)?;
+        assert!(!refused.status.success());
+        let denied_view = RequestSessionToolPermissionResponse::decode_from_slice(
+            &host
+                .worker_tool_permission(&denied.owner, "RequestSessionToolPermission", &request(&denied))
+                .await?,
+        )?
+        .permission;
+        assert_eq!(denied_view.state.as_deref(), Some("denied"));
+        assert!(quinn_channels.read_channel(&read_channel()).await?.posts.is_empty());
+
         let waiting = async {
             let output = run_command(
-                approved_post(&broker, &handoff.operation_id, operation_revision)?,
+                approved_post(
+                    &broker,
+                    &handoff.operation_id,
+                    operation_revision,
+                    "remy",
+                    "demo-broker",
+                )?,
                 Some(FIXTURE_TEXT),
             )
             .await?;
             receipt(&output)
         };
-        let review = review_post(&host, &handoff, &quinn_channels, &grants, &operator, &app);
+        let review = review_post(
+            &host,
+            &handoff,
+            &quinn_channels,
+            &grants,
+            &operator,
+            &app,
+            "approve_once",
+        );
         let (posted, _) = tokio::try_join!(waiting, review)?;
 
         assert_eq!(posted.revision, Some(4));
@@ -164,7 +226,13 @@ async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()
 
         // Retry cannot post again; Quinn still sees one message.
         let retry = run_command(
-            approved_post(&broker, &handoff.operation_id, operation_revision)?,
+            approved_post(
+                &broker,
+                &handoff.operation_id,
+                operation_revision,
+                "remy",
+                "demo-broker",
+            )?,
             Some(FIXTURE_TEXT),
         )
         .await?;
@@ -174,7 +242,7 @@ async fn packaged_approved_post_uses_restricted_operations_reader() -> Result<()
         Ok::<(), anyhow::Error>(())
     };
     tokio::select! {
-        result = tokio::time::timeout(Duration::from_secs(30), exercise) => result??,
+        result = tokio::time::timeout(Duration::from_secs(45), exercise) => result??,
         lost = maintain_attachment(&broker, &handoff) => lost?,
     }
     tool_server.stop().await.map_err(|_| anyhow!("stop tool permissions"))?;
