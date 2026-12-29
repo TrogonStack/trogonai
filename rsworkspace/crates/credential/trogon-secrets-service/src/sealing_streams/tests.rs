@@ -167,11 +167,7 @@ fn operator_does_not_inherit_trust_roots_or_credentials() {
             client_cert: None
         })
     ));
-    for endpoint in [
-        "tls://user@localhost:4222",
-        "tls://host:4222?token",
-        "nats://host:4222",
-    ] {
+    for endpoint in ["tls://user@localhost:4222", "tls://host:4222?token", "nats://host:4222"] {
         assert!(operator_nats(endpoint, path, None, &env).is_err());
     }
     assert!(operator_nats("tls://operator.internal:4222", "relative.creds", None, &env).is_err());
