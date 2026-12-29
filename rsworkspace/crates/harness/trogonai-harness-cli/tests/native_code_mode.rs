@@ -239,7 +239,7 @@ fn a_call_the_rules_do_not_allow_is_refused_to_the_program(engine: &OsStr) {
     let told = result(&provider.request(1), "script");
     assert_eq!(
         told,
-        "\"refused by permission\"\n\n[run_script made 1 call: mcp_bulk_large refused]"
+        "Tool error: \"refused by permission\"\n\n[run_script made 1 call: mcp_bulk_large refused]"
     );
 }
 
@@ -433,7 +433,7 @@ fn a_wrong_tool_name_tells_the_program_the_ones_there_are(engine: &OsStr) {
 
     let told = result(&provider.request(1), "script");
     assert!(
-        told.starts_with("\"tools.read does not exist; tools has read_file.\""),
+        told.starts_with("Tool error: \"tools.read does not exist; tools has read_file.\""),
         "only the tools this run offers are named: {told}"
     );
 }

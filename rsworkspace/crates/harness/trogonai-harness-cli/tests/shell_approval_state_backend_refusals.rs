@@ -163,9 +163,12 @@ fn persistent_shell_approval_docker_saved_ask_refuses_tty_before_effect() {
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     assert_eq!(provider.request_count(), 2);
     let result = model_tool_result(&provider.request(1), "docker-tty-refusal");
-    assert!(!trogonai_harness_contracts::is_permission_denied(&result), "{result}");
+    let refusal = result
+        .strip_prefix("Tool error: ")
+        .expect("Chat Completions must mark a refused Docker TTY call as failed");
+    assert!(!trogonai_harness_contracts::is_permission_denied(refusal), "{refusal}");
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&result).expect("actual shell refusal JSON"),
+        serde_json::from_str::<serde_json::Value>(refusal).expect("actual shell refusal JSON"),
         serde_json::json!({"error":{"tool":"shell","code":"unavailable","retryable":false}})
     );
     assert_no_effect(&marker, &output, "TROGONAI_DOCKER_TTY_EXECUTED");

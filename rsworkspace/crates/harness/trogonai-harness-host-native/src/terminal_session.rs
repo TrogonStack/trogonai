@@ -717,10 +717,13 @@ fn read_output(
             Err(errno) if errno == Errno::AGAIN || errno == Errno::WOULDBLOCK => {
                 drain = match drain {
                     OutputDrain::CommandRunning(slave) => {
-                        let exited = child
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .has_exited();
+                        // Darwin can wait for the master to drain before a child exits.
+                        // Close holds this mutex while reaping, so the reader must keep draining.
+                        let exited = match child.try_lock() {
+                            Ok(child) => child.has_exited(),
+                            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner().has_exited(),
+                            Err(std::sync::TryLockError::WouldBlock) => Ok(false),
+                        };
                         match exited {
                             Ok(true) => OutputDrain::CommandExited(slave),
                             Ok(false) => {
@@ -792,6 +795,9 @@ fn native_signal(signal: TerminalSignal) -> Signal {
 
 #[cfg(test)]
 mod detached_child_public_close_tests;
+
+#[cfg(test)]
+mod drain_tests;
 
 #[cfg(test)]
 pub(crate) mod confirmation_snapshot_test;
