@@ -37,6 +37,8 @@ mod key_data_plane;
 #[cfg(feature = "connector-authority")]
 mod ready_sessions;
 #[cfg(feature = "connector-authority")]
+mod session_issuer_custody;
+#[cfg(feature = "connector-authority")]
 mod session_sealing;
 #[cfg(feature = "connector-authority")]
 mod stage_exchange;
@@ -50,6 +52,8 @@ pub use connector_authorities::{
 pub use exchange::{NativeConnectorExchange, NativeConnectorExchangeInputs, NativeConnectorExchangeRoute};
 #[cfg(feature = "connector-authority")]
 pub use key_data_plane::{ConfiguredKeyDataPlaneTokens, ConfiguredKeyDataPlaneTransport};
+#[cfg(feature = "connector-authority")]
+pub use session_issuer_custody::ConfiguredSessionGenerationCustody;
 #[cfg(feature = "connector-authority")]
 pub use session_sealing::{
     ConfiguredSessionFactCodec, ConfiguredSessionOpenKeys, CustodySessionOpenKeys, SessionOpenKeyError,
@@ -419,6 +423,12 @@ pub enum BrokerStartupError {
     #[cfg(feature = "connector-authority")]
     #[error("the configured Session history cannot bind an authenticated fact codec")]
     SessionSealing(#[source] trogon_session_store::SessionSealingConfigError),
+    #[cfg(feature = "connector-authority")]
+    #[error("could not bind Session generation custody for the configured Session lease policy")]
+    SessionGenerationCustody(#[source] crate::session_generation_custody::SessionGenerationCustodyError),
+    #[cfg(feature = "connector-authority")]
+    #[error("the Session lease policy tenant is not present in the authorized tenant owners")]
+    UnauthorizedSessionLeaseTenant,
     #[cfg(feature = "connector-authority")]
     #[error("could not load the Key Custody workload JWT")]
     KeyCustodyWorkloadJwt(#[from] trogon_key_custody::data_plane::FileJwtAssertionError),

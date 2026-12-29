@@ -413,3 +413,71 @@ fn the_sealing_key_seed_is_read_from_the_variable_its_reference_names() {
 
     assert_eq!(sources.sealer.public_key(), service.public_key());
 }
+
+#[tokio::test]
+async fn session_lease_binary_requires_broker_and_distinct_boot_material_before_connecting() {
+    use crate::{SecretsService, SecretsServiceError, SessionLeaseStartup};
+    use tokio_util::sync::CancellationToken;
+    let env = InMemoryEnv::new();
+    let fs = files(&seed());
+    let mut config = seed_in_file();
+    let sources = ReleaseSources::load(&config, &env, &fs).unwrap();
+    let account = KeyPair::new_account().public_key();
+    let policy = format!(
+        r#"
+        enabled = true
+        tenant = "{account}"
+        capacity = 1
+        [[grants]]
+        service = "session-writer"
+        operation = "seal"
+    "#
+    );
+    config.session_lease = SessionLeaseStartup::from_wire(toml::from_str(&policy).unwrap(), &env).unwrap();
+    let run = async |config: ServiceConfig| {
+        SecretsService::new(config, sources.clone())
+            .run_configured(&env, fs.clone(), CancellationToken::new())
+            .await
+    };
+    assert!(matches!(
+        run(config.clone()).await,
+        Err(SecretsServiceError::SessionLeaseBrokerRequired)
+    ));
+    config.broker.enabled = true;
+    #[cfg(not(feature = "connector-authority"))]
+    assert!(matches!(
+        run(config).await,
+        Err(SecretsServiceError::SessionLeaseBrokerRequired)
+    ));
+    #[cfg(feature = "connector-authority")]
+    {
+        assert!(matches!(
+            run(config.clone()).await,
+            Err(SecretsServiceError::SessionLeaseBootRequired)
+        ));
+        let path = "/etc/trogon/session-boot.toml";
+        config.session_lease_boot_file = Some(path.into());
+        assert!(matches!(
+            run(config.clone()).await,
+            Err(SecretsServiceError::SessionLeaseBoot(_))
+        ));
+        fs.insert(
+            path,
+            format!(
+                r#"
+            xkey_seed = "file://{SEED_FILE}"
+            [issuer_nats]
+            url = "tls://broker.test:4222"
+            creds = "file:///etc/trogon/issuer.creds"
+            [monitor_nats]
+            url = "tls://broker.test:4222"
+            creds = "file:///etc/trogon/monitor.creds"
+        "#
+            ),
+        );
+        assert!(matches!(
+            run(config).await,
+            Err(SecretsServiceError::SessionLeaseSharedKey)
+        ));
+    }
+}

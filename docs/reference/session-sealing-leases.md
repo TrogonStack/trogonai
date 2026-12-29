@@ -68,18 +68,66 @@ operation = "open"
 ```
 
 The service rejects duplicate entries, wildcards and an empty or oversized
-grant list. Use `SecretsService::run_with_session_lease_issuer` with a
-`NativeSessionLeaseIssuer` built from that exact policy, a private issuer
-xkey and the tenant's custody backend. Pass separate authenticated clients
-for the lease queue and invalidation monitor. Ordinary release entry points
-refuse an enabled policy. Configuration alone cannot start an issuer.
+grant list. The binary requires the native broker with Connector authority,
+the tenant's Key Custody data plane and an initialized registry. Set
+`session_lease.boot_file` to the path of a separate TOML document.
+`TROGON_SECRETS_SESSION_LEASE_BOOT_FILE` overrides that path.
+Keep the issuer's private xkey distinct from the release xkey.
+Give workloads only the issuer's public key.
 
-The issuer waits for monitor catch-up and backend reconciliation. It opens
-the current generation and checks the registry and invalidation watermark
-again before installing grants and joining the queue. The backend retains
-the sender of its readiness channel for the serving lifetime. A change or
-closure stops serving and withdraws outstanding leases at the issuer.
-Restart with fresh reconciliation after authority loss.
+For a broker that maps TLS certificates to NATS identities, use a dedicated
+certificate and key for each connection. The following document names
+mounted files.
+
+```toml
+xkey_seed = "file:///run/secrets/session-issuer.xkey"
+
+[issuer_nats]
+url = "tls://nats.internal:4222"
+tls_ca = "/etc/trogon/nats-ca.pem"
+tls_cert = "/etc/trogon/session-issuer.pem"
+tls_key = "/run/secrets/session-issuer.key"
+
+[monitor_nats]
+url = "tls://nats.internal:4222"
+tls_ca = "/etc/trogon/nats-ca.pem"
+tls_cert = "/etc/trogon/session-monitor.pem"
+tls_key = "/run/secrets/session-monitor.key"
+```
+
+Permit replies on `_INBOX.issuer.>` for the issuer and `_INBOX.monitor.>`
+for the monitor. The two roles use separate connections. Neither inherits
+shared `NATS_*` settings. Restrict the issuer to the lease queue, authorized
+workload reply subjects, registry access and the invalidation permissions
+below. Grant the monitor read access only as described under invalidation
+and recovery. A missing issuer dependency stops startup of the combined
+service. Leaving issuance disabled keeps the ordinary release path.
+
+The issuer waits for monitor catch-up and backend reconciliation. The
+broker's configured Session history reader must name the same tenant and
+`SESSION_EVENTS` stream. Give that reader stream info and leader message
+reads. It inspects sealed envelopes without opening message text. A delayed
+append can carry an older generation, so the reader selects the lowest
+generation for the tenant across the retained history.
+
+Key Custody must open both the current and oldest retained wraps. The
+issuer checks the registry and invalidation watermark again before joining
+the queue. It repeats the backend check every 30 seconds. Missing history,
+a changed stream, more than 65,536 retained records, or a check that exceeds
+five seconds prevents issuance. Restart with fresh reconciliation after
+authority loss.
+
+The issuer also needs stream info for `KV_SEALING_KEY_INVALIDATIONS` and
+permission to publish to the single subject
+`$KV.SEALING_KEY_INVALIDATIONS.<tenant>.SESSION_EVENTS`. Keep this write
+permission off the monitor, writer and reader identities. Bind
+`SessionInvalidationPublisher` before constructing generation custody.
+
+When a mandatory key refuses use, custody publishes `KeyUseDenied` for
+the series and waits for acknowledgment. A failed publish makes custody
+unavailable. Malformed envelopes and mismatched wrap order do not revoke
+the tenant's other leases. A watch can stop an outstanding request before
+the refusal reaches its caller. A missing reply never authorizes a retry.
 
 ## Invalidation and recovery
 
@@ -118,6 +166,18 @@ bindings stay invalid. Reconcile the issuer and build fresh bindings after
 catch-up. A replaced stream requires a new watch.
 
 ## Generation accounting
+
+An operator can provision both protected streams before service startup.
+Use a separate TOML file with a `url` beginning with `tls://`, an absolute
+`creds` file path and an optional absolute `ca` path.
+
+```sh
+trogon-secrets-service sealing-streams provision \
+  --operator-nats-file /etc/trogon/sealing-operator.toml --replicas 3
+```
+
+The command creates missing streams and validates existing ones. It leaves
+incompatible streams unchanged. It does not initialize any tenant keys.
 
 Provisioning initializes the series in the protected `SEALING_DATA_KEYS`
 JetStream bucket with at least three replicas. Each `SessionGenerationRecord`

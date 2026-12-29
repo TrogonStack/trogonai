@@ -50,6 +50,10 @@ fn a_setting_reads_as_its_file_key_and_the_variable_that_overrides_it() {
             ConfigSetting::SessionLeaseCapacity,
             "session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY)",
         ),
+        (
+            ConfigSetting::SessionLeaseBootFile,
+            "session_lease.boot_file (TROGON_SECRETS_SESSION_LEASE_BOOT_FILE)",
+        ),
         (ConfigSetting::OpenBaoAddress, "openbao.address (OPENBAO_ADDR)"),
         (ConfigSetting::OpenBaoCa, "openbao.ca (OPENBAO_CA)"),
         (ConfigSetting::OpenBaoMount, "openbao.mount (OPENBAO_MOUNT)"),
@@ -154,6 +158,7 @@ fn every_setting_is_listed_once_in_the_order_it_is_declared() {
         ConfigSetting::SessionLeaseEnabled => 35,
         ConfigSetting::SessionLeaseTenant => 36,
         ConfigSetting::SessionLeaseCapacity => 37,
+        ConfigSetting::SessionLeaseBootFile => 38,
     };
 
     for (position, setting) in ConfigSetting::ALL.into_iter().enumerate() {

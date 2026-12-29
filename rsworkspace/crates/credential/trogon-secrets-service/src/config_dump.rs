@@ -135,6 +135,10 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, us
             SessionLeaseStartup::Enabled(policy) => SettingValue::Shown(policy.capacity().get().to_string()),
             SessionLeaseStartup::Disabled => SettingValue::Unset,
         },
+        ConfigSetting::SessionLeaseBootFile => match (&config.session_lease, &config.session_lease_boot_file) {
+            (SessionLeaseStartup::Enabled(_), Some(boot_file)) => path(boot_file.display().to_string()),
+            (SessionLeaseStartup::Enabled(_), None) | (SessionLeaseStartup::Disabled, _) => SettingValue::Unset,
+        },
         // The environment may give a NATS secret inline, the way the NATS
         // tools read it, and such a secret is never shown.
         ConfigSetting::NatsNkey
@@ -225,6 +229,7 @@ fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
         ConfigSetting::SessionLeaseEnabled => session_lease.enabled.map(|enabled| enabled.to_string()),
         ConfigSetting::SessionLeaseTenant => session_lease.tenant.clone(),
         ConfigSetting::SessionLeaseCapacity => session_lease.capacity.map(|capacity| capacity.to_string()),
+        ConfigSetting::SessionLeaseBootFile => session_lease.boot_file.clone(),
         ConfigSetting::OpenBaoAddress => openbao.address.clone(),
         ConfigSetting::OpenBaoCa => openbao.ca.clone(),
         ConfigSetting::OpenBaoMount => openbao.mount.clone(),

@@ -40,6 +40,7 @@ fn startup_policy(tenant: &TenantAccount) -> SessionLeaseStartupPolicy {
         enabled: Some(true),
         tenant: Some(tenant.as_str().to_owned()),
         capacity: Some(2),
+        boot_file: None,
         grants: vec![
             SessionLeaseGrantWire {
                 service: "writer".to_owned(),

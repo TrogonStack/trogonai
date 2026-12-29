@@ -28,6 +28,7 @@ mod tests;
 pub use key_series::{
     TOKEN_SET_STORE, TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource, TokenSetSeries,
 };
+pub(crate) use key_series_source::KeyCheckError;
 pub use key_series_source::{
     CurrentKeyError, CurrentTokenSetKey, CustodyTokenSetKeySeries, DefaultKeyHistory, HistoricalKey, KeyCustodyTier,
     KeyCustodyTokenSetKeySeries, TenantKeyTier, TenantKeyTierError, TenantKeyTierSource, TokenSetKeyHistory,

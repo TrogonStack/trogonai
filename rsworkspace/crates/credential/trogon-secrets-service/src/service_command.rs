@@ -2,6 +2,7 @@ use clap::Subcommand;
 
 use super::ConfigCommand;
 use crate::broker::executor_authority::provisioning::ExecutorRegistrationCommand;
+use crate::sealing_streams::SealingStreamsCommand;
 
 /// What the secrets service does other than serve releases, which it does
 /// when no command is given.
@@ -21,5 +22,10 @@ pub enum ServiceCommand {
     ExecutorRegistration {
         #[command(subcommand)]
         command: ExecutorRegistrationCommand,
+    },
+    /// Provisions the protected sealing JetStream streams with an operator NATS identity.
+    SealingStreams {
+        #[command(subcommand)]
+        command: SealingStreamsCommand,
     },
 }

@@ -31,6 +31,28 @@ use crate::broker_material::TokenSetSealBinding;
 use super::key_series::{TokenSetKeySelectionError, TokenSetKeySeries, TokenSetKeySeriesSource};
 use super::ksm::SEALING_PURPOSE;
 
+/// Session leases must distinguish a mandatory key refusal from a malformed
+/// envelope. Token-set callers retain the coarser selection error.
+pub(crate) enum KeyCheckError {
+    Selection(TokenSetKeySelectionError),
+    KeyUseDenied,
+}
+
+impl From<TokenSetKeySelectionError> for KeyCheckError {
+    fn from(error: TokenSetKeySelectionError) -> Self {
+        Self::Selection(error)
+    }
+}
+
+impl From<KeyCheckError> for TokenSetKeySelectionError {
+    fn from(error: KeyCheckError) -> Self {
+        match error {
+            KeyCheckError::Selection(error) => error,
+            KeyCheckError::KeyUseDenied => Self::Denied,
+        }
+    }
+}
+
 /// One accepted default key in a tenant's sealing key history.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HistoricalKey {
@@ -386,6 +408,14 @@ where
         tenant: &TenantId,
         stored_keys: &[KeyRef],
     ) -> Result<Vec<KeyRef>, TokenSetKeySelectionError> {
+        self.check_stored_keys(tenant, stored_keys).await.map_err(Into::into)
+    }
+
+    pub(crate) async fn check_stored_keys(
+        &self,
+        tenant: &TenantId,
+        stored_keys: &[KeyRef],
+    ) -> Result<Vec<KeyRef>, KeyCheckError> {
         let (platform, customer) = self.stored_tiers(stored_keys).await?;
         let keys: Vec<KeyRef> = std::iter::once(platform).chain(customer).collect();
         self.recheck_keys(keys.iter(), tenant, KeyUsage::Unwrap).await?;
@@ -400,7 +430,15 @@ where
     /// purpose. Returns only the ordered key refs; it does not expose the
     /// token-set history ordinal as a Session generation.
     pub async fn authorize_current_keys(&self, tenant: &TenantId) -> Result<Vec<KeyRef>, TokenSetKeySelectionError> {
-        let (_generation, platform, customer) = self.resolve_current_keys(tenant).await?;
+        self.check_current_keys(tenant).await.map_err(Into::into)
+    }
+
+    pub(crate) async fn check_current_keys(&self, tenant: &TenantId) -> Result<Vec<KeyRef>, KeyCheckError> {
+        let (_generation, platform, customer) =
+            self.resolve_current_keys(tenant).await.map_err(|error| match error {
+                TokenSetKeySelectionError::Denied => KeyCheckError::KeyUseDenied,
+                other => KeyCheckError::Selection(other),
+            })?;
         let keys: Vec<KeyRef> = std::iter::once(platform).chain(customer).collect();
         self.recheck_keys(keys.iter(), tenant, KeyUsage::Wrap).await?;
         Ok(keys)
@@ -490,7 +528,9 @@ where
         tenant: &TenantId,
         usage: KeyUsage,
     ) -> Result<(), TokenSetKeySelectionError> {
-        self.recheck_keys(series.wrapping_keys(), tenant, usage).await
+        self.recheck_keys(series.wrapping_keys(), tenant, usage)
+            .await
+            .map_err(Into::into)
     }
 
     async fn recheck_keys<'a>(
@@ -498,12 +538,12 @@ where
         keys: impl Iterator<Item = &'a KeyRef>,
         tenant: &TenantId,
         usage: KeyUsage,
-    ) -> Result<(), TokenSetKeySelectionError> {
+    ) -> Result<(), KeyCheckError> {
         let purpose = sealing_purpose()?;
         for key in keys {
             let binding = self.admission.binding(key).await.map_err(map_admission)?;
             if binding.key_ref() != key {
-                return Err(TokenSetKeySelectionError::Denied);
+                return Err(TokenSetKeySelectionError::Denied.into());
             }
             binding.authorize(tenant, &purpose, usage).map_err(map_admission)?;
         }
@@ -577,11 +617,12 @@ fn map_tier_open(error: TenantKeyTierError) -> TokenSetKeySelectionError {
     }
 }
 
-fn map_admission(error: KeyOperationError) -> TokenSetKeySelectionError {
+fn map_admission(error: KeyOperationError) -> KeyCheckError {
     match error {
-        KeyOperationError::KeyUseDenied(_)
-        | KeyOperationError::BindingMismatch
-        | KeyOperationError::UnsupportedCapability => TokenSetKeySelectionError::Denied,
-        _ => TokenSetKeySelectionError::Unavailable,
+        KeyOperationError::KeyUseDenied(_) => KeyCheckError::KeyUseDenied,
+        KeyOperationError::BindingMismatch | KeyOperationError::UnsupportedCapability => {
+            TokenSetKeySelectionError::Denied.into()
+        }
+        _ => TokenSetKeySelectionError::Unavailable.into(),
     }
 }

@@ -49,6 +49,10 @@ pub enum SessionLeaseServerError {
 
 /// A ready subscription for one tenant. The deployment must restrict each
 /// publisher to its own subject and its own reply inbox.
+///
+/// Production callers must supply custody built with
+/// [`SessionGenerationCustody::new`](crate::session_generation_custody::SessionGenerationCustody::new),
+/// which always requires a real [`crate::SessionInvalidationPublisher`].
 pub struct SessionLeaseServer<K, M> {
     client: Client,
     subscription: Subscriber,
@@ -225,7 +229,7 @@ fn grant_lifetime() -> Result<Duration, Refusal> {
 fn refusal(error: CustodyError) -> Refusal {
     match error {
         CustodyError::Series => Refusal::NotGranted,
-        CustodyError::Denied => Refusal::KeyUseDenied,
+        CustodyError::Denied | CustodyError::MandatoryKeyUseDenied => Refusal::KeyUseDenied,
         CustodyError::Invalid => Refusal::IntegrityFailure,
         CustodyError::Registry(
             RegistryError::Missing
@@ -237,8 +241,10 @@ fn refusal(error: CustodyError) -> Refusal {
         CustodyError::Registry(RegistryError::Custody(inner)) => inner
             .downcast::<CustodyError>()
             .map_or(Refusal::ProviderUnavailable, |error| refusal(*error)),
-        CustodyError::Registry(_) | CustodyError::Unavailable | CustodyError::Prepare(_) | CustodyError::Open(_) => {
-            Refusal::ProviderUnavailable
-        }
+        CustodyError::Registry(_)
+        | CustodyError::Unavailable
+        | CustodyError::Prepare(_)
+        | CustodyError::Open(_)
+        | CustodyError::Invalidation(_) => Refusal::ProviderUnavailable,
     }
 }

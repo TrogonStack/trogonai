@@ -59,6 +59,7 @@ broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_F
 session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED) = false (from default)
 session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT) = <unset> (from default)
 session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY) = <unset> (from default)
+session_lease.boot_file (TROGON_SECRETS_SESSION_LEASE_BOOT_FILE) = <unset> (from default)
 ";
 
 /// A configuration file that sets every setting a file may set.
@@ -146,6 +147,7 @@ broker.connector_authorities_file (TROGON_SECRETS_BROKER_CONNECTOR_AUTHORITIES_F
 session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED) = false (from default)
 session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT) = <unset> (from default)
 session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY) = <unset> (from default)
+session_lease.boot_file (TROGON_SECRETS_SESSION_LEASE_BOOT_FILE) = <unset> (from default)
 ";
 
 /// A value for the environment variable of every setting the file may set,
@@ -918,6 +920,48 @@ fn disabled_session_issuer_never_echoes_unvalidated_fields() {
     let env = complete_env();
     env.set(ConfigSetting::SessionLeaseTenant.env(), SECRET);
     env.set(ConfigSetting::SessionLeaseCapacity.env(), SECRET);
+    env.set(ConfigSetting::SessionLeaseBootFile.env(), SECRET);
     let output = dumped(&args(&[]), &env, &files(None)).to_string();
     assert!(!output.contains(SECRET));
+    assert!(
+        output
+            .contains("session_lease.boot_file (TROGON_SECRETS_SESSION_LEASE_BOOT_FILE) = <unset> (from environment)")
+    );
+}
+
+#[test]
+fn enabled_session_lease_boot_file_shows_the_path_without_reading_it() {
+    let account = nkeys::KeyPair::new_account().public_key();
+    let boot_path = "/run/secrets/session-lease-boot";
+    let contents = format!(
+        r#"{FULL_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+boot_file = "{boot_path}"
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+"#
+    );
+    let fs = files(Some(&contents));
+    // A readable secret at the path must never appear in the dump.
+    fs.insert(boot_path, SECRET);
+    let dump = dumped(&args(&["--config", CONFIG_PATH]), &InMemoryEnv::new(), &fs);
+    let resolved = resolved_setting(&dump, ConfigSetting::SessionLeaseBootFile);
+    assert_eq!(resolved.value, shown(boot_path));
+    assert_eq!(resolved.source, SettingSource::File);
+    assert!(!dump.to_string().contains(SECRET));
+
+    let env = InMemoryEnv::new();
+    env.set(
+        ConfigSetting::SessionLeaseBootFile.env(),
+        "/run/secrets/session-lease-boot-env",
+    );
+    let dump = dumped(&args(&["--config", CONFIG_PATH]), &env, &fs);
+    let resolved = resolved_setting(&dump, ConfigSetting::SessionLeaseBootFile);
+    assert_eq!(resolved.value, shown("/run/secrets/session-lease-boot-env"));
+    assert_eq!(resolved.source, SettingSource::Environment);
 }

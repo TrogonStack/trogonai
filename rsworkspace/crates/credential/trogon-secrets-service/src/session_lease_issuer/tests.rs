@@ -1,5 +1,7 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+mod permissions;
+
 use std::convert::Infallible;
 
 use nkeys::{KeyPair, XKey};
@@ -92,7 +94,7 @@ fn custody_for(
     InMemoryKeyManagement,
 > {
     let keys = KeyCustodyTokenSetKeySeries::new(NoCurrent, NoHistory, NoTiers, NoAdmission);
-    SessionGenerationCustody::new(
+    SessionGenerationCustody::new_for_test(
         keys,
         InMemoryKeyManagement::default(),
         TenantId::new(tenant.as_str()).expect("tenant id"),
@@ -106,6 +108,7 @@ fn policy_for(tenant: &TenantAccount) -> SessionLeaseStartupPolicy {
         enabled: Some(true),
         tenant: Some(tenant.as_str().to_owned()),
         capacity: Some(1),
+        boot_file: None,
         grants: vec![SessionLeaseGrantWire {
             service: "session-writer".to_owned(),
             operation: "seal".to_owned(),

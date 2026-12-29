@@ -34,8 +34,13 @@ use crate::session_lease_access::{SessionLeaseAccessError, SessionLeaseGrants};
 use crate::session_lease_server::{SessionLeaseServer, SessionLeaseServerError};
 use crate::session_lease_startup::SessionLeaseStartupPolicy;
 
+#[cfg(feature = "connector-authority")]
+mod backend;
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "connector-authority")]
+pub use backend::{SessionLeaseBackend, SessionLeaseBackendError};
 
 /// Owner-supplied check that the series' current registry entry still unwraps
 /// against authoritative backends.

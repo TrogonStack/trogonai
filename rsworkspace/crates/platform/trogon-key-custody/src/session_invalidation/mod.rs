@@ -9,6 +9,7 @@
 mod constants;
 mod holder;
 mod profile;
+mod publisher;
 mod state;
 mod watch;
 
@@ -16,7 +17,10 @@ mod watch;
 mod tests;
 
 pub use constants::SEALING_KEY_INVALIDATIONS_BUCKET;
+pub(crate) use constants::{HISTORY, MAX_AGE};
 pub use holder::SessionHolderWatermark;
+pub(crate) use profile::is_protected;
+pub use publisher::{ProtectedInvalidationError, ProtectedInvalidationPublisher};
 pub use state::{
     SessionInvalidationDenied, SessionInvalidationHealth, SessionInvalidationReady, SessionInvalidationUnhealthy,
     SessionInvalidationWatchState,

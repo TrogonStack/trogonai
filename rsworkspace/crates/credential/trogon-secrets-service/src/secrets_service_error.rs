@@ -52,8 +52,7 @@ pub enum SecretsServiceError {
     Serve(#[source] ReleaseServerError<SubscribeError>),
     #[error("the credential broker stopped serving")]
     Broker(#[source] BrokerNatsError),
-    #[cfg(feature = "connector-authority")]
-    #[error("the native stored-OAuth Broker could not be configured")]
+    #[error("the native broker could not be configured")]
     BrokerStartup(#[from] crate::broker::BrokerStartupError),
     #[cfg(feature = "connector-authority")]
     #[error("the native OAuth refresh recovery worker could not start or stopped serving")]
@@ -62,6 +61,20 @@ pub enum SecretsServiceError {
     Capsule(#[source] CapsuleServerError),
     #[error("the protected custody service could not start or stopped serving")]
     NativeCustody(#[source] NativeCustodyError),
+    #[error("Session lease issuance requires the native broker with connector authority")]
+    SessionLeaseBrokerRequired,
+    #[error("Session lease issuance requires a dedicated boot file")]
+    SessionLeaseBootRequired,
+    #[error("the Session issuer and release service must use distinct xkeys")]
+    SessionLeaseSharedKey,
+    #[error("the Session issuer boot settings are invalid")]
+    SessionLeaseBoot(#[from] crate::SessionLeaseBootError),
+    #[error("the Session lease issuer could not connect to NATS")]
+    SessionLeaseConnect,
+    #[error("the Session invalidation monitor could not connect to NATS")]
+    SessionMonitorConnect,
+    #[error("the Session issuer could not bind protected invalidations")]
+    SessionInvalidation(#[from] crate::SessionInvalidationPublishError),
     #[error("the configured Session lease policy must match the installed issuer")]
     SessionLeasePolicyMismatch,
     #[error("the Session lease issuer could not start or stopped serving")]
