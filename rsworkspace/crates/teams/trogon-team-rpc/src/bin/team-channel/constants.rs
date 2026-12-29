@@ -4,6 +4,7 @@ use std::time::Duration;
 
 pub(super) const DIRECTORY_LIMIT: usize = 4096;
 pub(super) const PAGE_SIZE: u32 = 128;
+pub(super) const POST_TO_CHANNEL: &str = "post_to_channel";
 
 pub(super) const URL: &str = "TEAM_OPERATIONS_NATS_URL";
 pub(super) const CREDS: &str = "TEAM_OPERATIONS_NATS_CREDS";
