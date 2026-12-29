@@ -3,6 +3,15 @@
   "title": "Console deployment values",
   "type": "object",
   "additionalProperties": false,
+  "definitions": {
+    "claimRule": {
+      "type": "string",
+      "pattern": "^[^=]+=.+$",
+      "not": {
+        "pattern": "[\\x00-\\x1f\\x7f-\\x9f]"
+      }
+    }
+  },
   "properties": {
     "nameOverride": {
       "type": "string",
@@ -70,10 +79,7 @@
       "properties": {
         "publicUrl": {
           "type": "string",
-          "pattern": "^$|^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$",
-          "not": {
-            "pattern": ":443$"
-          }
+          "pattern": "^$|^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?$"
         },
         "listenPort": {
           "type": "integer",
@@ -177,14 +183,39 @@
               "type": "string",
               "pattern": "^$|^https://[^/@?#\\s]+(/[^?#\\s]*)?$"
             },
+            "clientId": {
+              "type": "string",
+              "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
+            },
             "proxyAudience": {
               "type": "string",
-              "pattern": "^[^\\s,]*$"
+              "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
+            },
+            "requiredClaims": {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/claimRule"
+              }
+            },
+            "requiredClaim": {
+              "oneOf": [
+                {
+                  "const": ""
+                },
+                {
+                  "$ref": "#/definitions/claimRule"
+                }
+              ]
+            },
+            "requireVerifiedEmail": {
+              "type": "boolean"
             }
           },
           "required": [
             "issuer",
-            "proxyAudience"
+            "clientId",
+            "proxyAudience",
+            "requireVerifiedEmail"
           ]
         },
         "nats": {
@@ -288,6 +319,167 @@
         "logFilter",
         "resources"
       ]
+    },
+    "natsTLS": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "mountPath": {
+          "type": "string",
+          "pattern": "^/[^\\s]*[^/\\s]$"
+        }
+      },
+      "required": [
+        "existingSecret",
+        "mountPath"
+      ]
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "extraEnv": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "$comment": "The chart selects the same authentication mode for the Console and relay.",
+        "not": {
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "name": {
+              "enum": [
+                "TROGONAI_CONSOLE_AUTH_MODE",
+                "VITE_PROVIDER_CONSOLE_ORIGIN",
+                "TROGONAI_CONSOLE_LISTEN_PORT",
+                "TROGONAI_PROVIDER_RELAY_PORT",
+                "TROGONAI_CONSOLE_PROXY_CA_FILE"
+              ]
+            }
+          }
+        }
+      }
+    },
+    "extraEnvFrom": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "extraVolumes": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "extraVolumeMounts": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "service": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "port": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "port"
+      ]
+    },
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 3600
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        }
+      },
+      "required": [
+        "create",
+        "name"
+      ]
+    },
+    "ingress": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "className": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "host": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "tlsSecretName": {
+          "type": "string",
+          "maxLength": 253,
+          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "enabled",
+        "className",
+        "host",
+        "tlsSecretName",
+        "annotations"
+      ]
+    },
+    "nodeSelector": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "tolerations": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "affinity": {
+      "type": "object"
     },
     "natsAdministration": {
       "type": "object",
@@ -417,275 +609,11 @@
         "resources"
       ]
     },
-    "natsTLS": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "existingSecret": {
-          "type": "string",
-          "maxLength": 253,
-          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-        },
-        "mountPath": {
-          "type": "string",
-          "pattern": "^/[^\\s]*[^/\\s]$"
-        }
-      },
-      "required": [
-        "existingSecret",
-        "mountPath"
-      ]
-    },
-    "authProxy": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "image": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "repository": {
-              "type": "string",
-              "pattern": "^$|^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
-            },
-            "tag": {
-              "type": "string",
-              "pattern": "^$|^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$"
-            },
-            "digest": {
-              "type": "string",
-              "pattern": "^$|^sha256:[0-9a-f]{64}$"
-            }
-          },
-          "required": [
-            "repository",
-            "tag",
-            "digest"
-          ]
-        },
-        "command": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "args": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "env": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "envFrom": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "volumeMounts": {
-          "type": "array",
-          "items": {
-            "type": "object"
-          }
-        },
-        "containerPort": {
-          "type": "integer",
-          "minimum": 1024,
-          "maximum": 65535
-        },
-        "healthPath": {
-          "type": "string",
-          "pattern": "^/[^\\s]*$"
-        },
-        "resources": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "requests": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number"
-                ]
-              }
-            },
-            "limits": {
-              "type": "object",
-              "additionalProperties": {
-                "type": [
-                  "string",
-                  "number"
-                ]
-              }
-            }
-          },
-          "required": [
-            "requests",
-            "limits"
-          ]
-        }
-      },
-      "required": [
-        "image",
-        "command",
-        "args",
-        "env",
-        "envFrom",
-        "volumeMounts",
-        "containerPort",
-        "healthPath",
-        "resources"
-      ]
-    },
-    "podAnnotations": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      }
-    },
-    "podLabels": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      }
-    },
-    "extraEnv": {
-      "type": "array",
-      "items": {
-        "type": "object",
-        "$comment": "A deployed Console always trusts the proxy in its pod, so extra variables cannot change how it authenticates.",
-        "not": {
-          "required": [
-            "name"
-          ],
-          "properties": {
-            "name": {
-              "enum": [
-                "TROGONAI_CONSOLE_AUTH_MODE"
-              ]
-            }
-          }
-        }
-      }
-    },
-    "extraEnvFrom": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "extraVolumes": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "extraVolumeMounts": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
     "extraContainers": {
       "type": "array",
       "items": {
         "type": "object"
       }
-    },
-    "service": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "port": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 65535
-        }
-      },
-      "required": [
-        "port"
-      ]
-    },
-    "terminationGracePeriodSeconds": {
-      "type": "integer",
-      "minimum": 10,
-      "maximum": 3600
-    },
-    "serviceAccount": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "create": {
-          "type": "boolean"
-        },
-        "name": {
-          "type": "string",
-          "maxLength": 253,
-          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-        }
-      },
-      "required": [
-        "create",
-        "name"
-      ]
-    },
-    "ingress": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "className": {
-          "type": "string",
-          "maxLength": 253,
-          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-        },
-        "host": {
-          "type": "string",
-          "maxLength": 253,
-          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-        },
-        "tlsSecretName": {
-          "type": "string",
-          "maxLength": 253,
-          "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
-        },
-        "annotations": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          }
-        }
-      },
-      "required": [
-        "enabled",
-        "className",
-        "host",
-        "tlsSecretName",
-        "annotations"
-      ]
-    },
-    "nodeSelector": {
-      "type": "object",
-      "additionalProperties": {
-        "type": "string"
-      }
-    },
-    "tolerations": {
-      "type": "array",
-      "items": {
-        "type": "object"
-      }
-    },
-    "affinity": {
-      "type": "object"
     }
   },
   "allOf": [
@@ -766,12 +694,6 @@
             "properties": {
               "className": {
                 "minLength": 1
-              },
-              "host": {
-                "minLength": 1
-              },
-              "tlsSecretName": {
-                "minLength": 1
               }
             }
           }
@@ -787,22 +709,21 @@
     "imagePullSecrets",
     "console",
     "relay",
-    "natsAdministration",
     "natsTLS",
-    "authProxy",
     "podAnnotations",
     "podLabels",
     "extraEnv",
     "extraEnvFrom",
     "extraVolumes",
     "extraVolumeMounts",
-    "extraContainers",
     "service",
     "terminationGracePeriodSeconds",
     "serviceAccount",
     "ingress",
     "nodeSelector",
     "tolerations",
-    "affinity"
+    "affinity",
+    "natsAdministration",
+    "extraContainers"
   ]
 }

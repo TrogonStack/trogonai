@@ -45,31 +45,45 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- printf "%s:%s@%s" $repository $tag $digest -}}
 {{- end -}}
 
-{{- define "trogonai-console.authProxyImage" -}}
-{{- $image := .Values.authProxy.image -}}
-{{- $repository := required "authProxy.image.repository is required: the Console trusts only an authenticating proxy in its pod" $image.repository -}}
-{{- $tag := required "authProxy.image.tag is required" $image.tag -}}
-{{- $digest := required "authProxy.image.digest is required: pin the proxy image digest" $image.digest -}}
-{{- if not (regexMatch "^sha256:[0-9a-f]{64}$" $digest) -}}
-{{- fail "authProxy.image.digest must be sha256: followed by 64 lowercase hex digits" -}}
+{{- define "trogonai-console.authMode" -}}
+{{- $oidc := .Values.relay.oidc -}}
+{{- if eq (empty $oidc.clientId) (empty $oidc.proxyAudience) -}}
+{{- fail "set exactly one of relay.oidc.clientId for direct login or relay.oidc.proxyAudience for a proxy" -}}
 {{- end -}}
-{{- printf "%s:%s@%s" $repository $tag $digest -}}
+{{- if $oidc.clientId -}}
+{{- if or .Values.console.tls.proxyCASecret .Values.console.board.terminalUpstreamUrl -}}
+{{- fail "console.tls.proxyCASecret and console.board.terminalUpstreamUrl require a trusted proxy" -}}
+{{- end -}}
+direct-oidc
+{{- else -}}
+{{- if or $oidc.requiredClaims $oidc.requiredClaim $oidc.requireVerifiedEmail -}}
+{{- fail "claim and verified email checks require direct sign-in with relay.oidc.clientId" -}}
+{{- end -}}
+{{- if .Values.ingress.enabled -}}
+{{- fail "route public traffic to the external proxy and disable the Console ingress" -}}
+{{- end -}}
+trusted-proxy
+{{- end -}}
+{{- end -}}
+
+{{- define "trogonai-console.claimArg" -}}
+{{- range $part := splitn "=" 2 . -}}
+{{- if ne $part (trim $part) -}}
+{{- fail "claim rules must use NAME=VALUE without surrounding whitespace" -}}
+{{- end -}}
+{{- end -}}
+{{- printf "--require-claim=%s" . | replace "$" "$$" | quote -}}
 {{- end -}}
 
 {{- /* The public origin both processes and the ingress agree on. */ -}}
 {{- define "trogonai-console.publicUrl" -}}
 {{- $url := required "console.publicUrl is required" .Values.console.publicUrl -}}
-{{- if not (regexMatch "^https://[a-z0-9]([-a-z0-9.]*[a-z0-9])?(:[0-9]{1,5})?$" $url) -}}
-{{- fail "console.publicUrl must be an https origin such as https://console.example.com, with no path or trailing slash" -}}
+{{- if or (hasSuffix ".localhost" (urlParse $url).hostname) (not (regexMatch "^https://([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?[.])+[a-z]([-a-z0-9]{0,61}[a-z0-9])?(:[0-9]{1,5})?$" $url)) -}}
+{{- fail "console.publicUrl must be a public HTTPS origin such as https://console.example.com, with no path or trailing slash" -}}
 {{- end -}}
-{{- $port := regexFind ":[0-9]+$" $url | trimPrefix ":" -}}
-{{- if and $port (or (eq $port "443") (ne (printf "%d" (int $port)) $port) (lt (int $port) 1) (gt (int $port) 65535)) -}}
-{{- fail "console.publicUrl must use a canonical non-default HTTPS port" -}}
-{{- end -}}
-{{- if .Values.ingress.enabled -}}
-{{- $host := regexReplaceAll "^https://([^:]+)(:[0-9]+)?$" $url "${1}" -}}
-{{- if ne $host .Values.ingress.host -}}
-{{- fail "ingress.host must be the host of console.publicUrl" -}}
+{{- with regexFind ":[0-9]+$" $url | trimPrefix ":" -}}
+{{- if or (hasPrefix "0" .) (eq . "443") (gt (int .) 65535) -}}
+{{- fail "console.publicUrl must omit the default HTTPS port or use a valid non-default port" -}}
 {{- end -}}
 {{- end -}}
 {{- $url -}}
@@ -84,16 +98,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
 {{- define "trogonai-console.ports" -}}
-{{- $console := int .Values.console.listenPort -}}
-{{- $relay := int .Values.relay.port -}}
-{{- $proxy := int .Values.authProxy.containerPort -}}
-{{- $nats := int .Values.natsAdministration.port -}}
-{{- if or (eq $console $relay) (eq $console $proxy) (eq $relay $proxy) -}}
-{{- fail "console.listenPort, relay.port and authProxy.containerPort must differ" -}}
+{{- if eq (int .Values.console.listenPort) (int .Values.relay.port) -}}
+{{- fail "console.listenPort and relay.port must differ" -}}
 {{- end -}}
 {{- if .Values.natsAdministration.enabled -}}
-{{- if or (eq $nats $console) (eq $nats $relay) (eq $nats $proxy) -}}
-{{- fail "natsAdministration.port must differ from console.listenPort, relay.port and authProxy.containerPort" -}}
+{{- if or (eq (int .Values.natsAdministration.port) (int .Values.console.listenPort)) (eq (int .Values.natsAdministration.port) (int .Values.relay.port)) -}}
+{{- fail "natsAdministration.port must differ from console.listenPort and relay.port" -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

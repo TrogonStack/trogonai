@@ -12,5 +12,5 @@ spec:
     - name: https
       appProtocol: https
       port: {{ .Values.service.port }}
-      targetPort: http
+      targetPort: https
       protocol: TCP
