@@ -1,7 +1,10 @@
 use std::{convert::Infallible, num::NonZeroU32, sync::Arc};
 
+use super::super::{ApprovedLaunch, IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisorReady};
 use async_nats::jetstream;
 use buffa::{Message, MessageName};
+use std::time::Instant;
+use tokio::sync::watch;
 use trogon_decider_nats::JetStreamStore;
 use trogon_decider_runtime::{
     AppendStreamRequest, CommandId, Event, Headers, StreamAppend, StreamPosition, StreamWritePrecondition,
@@ -15,7 +18,7 @@ use trogon_nats::NatsToken;
 use trogon_sealing::{
     DataKeyRef, Generation, SealingKeySet, SealingKeySource, SealingUnits, SeriesId, ShareWraps, StreamName,
 };
-use trogon_session_plan::ManagedPlanAdmission;
+use trogon_session_plan::{ManagedPlanAdmission, RegisteredPlanDecoder};
 use trogon_session_store::{
     KeyManagementSealing, SealedSessionFactCodec, SessionDataKeyRef, SessionError, SessionFactCodec,
     SessionFactContext, SessionKey, SessionKeyWrap, SessionRuntime, SessionSealingKeySet, SessionSealingKeySource,
@@ -41,6 +44,8 @@ pub(super) struct History {
     store: Arc<Store>,
     pub(super) codec: Arc<Codec>,
     pub(super) admission: Arc<ManagedPlanAdmission<Owners>>,
+    pub(super) execution: SupervisedAttempt<Store, Owners, Codec>,
+    launch_authority: watch::Sender<bool>,
     head: StreamPosition,
     plan_digest: wire::Digest,
 }
@@ -49,7 +54,7 @@ impl History {
     pub(super) async fn create(
         js: &jetstream::Context,
         tenant: &TenantAccount,
-        admission: ManagedPlanAdmission<Owners>,
+        owners: Arc<Owners>,
         command: &wire::CreateSession,
     ) -> Self {
         let namespace = NatsToken::new("workspace").unwrap();
@@ -88,12 +93,37 @@ impl History {
         let resolver = SessionSubjectResolver::new(SessionStreamProfile::new(name, namespace, 1).unwrap());
         let store = Arc::new(JetStreamStore::builder(js.clone(), stream, snapshots).with_subject_resolver(resolver));
         let codec = Arc::new(sealed_codec(tenant, name));
-        let admission = Arc::new(admission);
+        let admission = Arc::new(
+            ManagedPlanAdmission::new(RegisteredPlanDecoder::managed_primary_contract(), owners.clone()).unwrap(),
+        );
         let runtime = SessionRuntime::new(store.clone(), admission.clone(), codec.clone());
         let head = runtime
             .create_session(&caller, &key, CommandId::new(Uuid::new_v4()), &command.encode_to_vec())
             .await
             .unwrap();
+        let mut start = wire::StartExecutionAttempt {
+            session_id: key.session_id().into(),
+            execution_attempt_id: plan::ATTEMPT_ID.into(),
+            session_execution_plan_digest: command.execution_plan.plan_digest.clone(),
+            attempt_number: 1,
+            authenticated_remote_subject: Some(plan::REMOTE_SUBJECT.into()),
+            host_artifact_ref: host_artifact_ref().into(),
+            ..Default::default()
+        };
+        start.started_at.get_or_insert_default().seconds = 1;
+        let (launch_authority, live) = watch::channel(true);
+        let launch = IssuedLaunch {
+            tenant: tenant.clone(),
+            key: key.clone(),
+            caller: plan::launch_owner(),
+            start: IssuedExecutionCommand::bind(
+                start.encode_to_vec(),
+                live,
+                Instant::now() + super::AUTHORITY_LIFETIME,
+            )
+            .unwrap(),
+        };
+        let execution = SupervisedAttempt::new(store.clone(), owners, codec.clone(), launch);
         Self {
             runtime: Arc::new(runtime),
             key,
@@ -101,6 +131,8 @@ impl History {
             store,
             codec,
             admission,
+            execution,
+            launch_authority,
             head,
             plan_digest: command.execution_plan.plan_digest.as_option().unwrap().clone(),
         }
@@ -113,26 +145,17 @@ impl History {
     /// Starts the fixture attempt through the authorized Session command path.
     /// Returns the digest of the exact STARTED plaintext sealed by the runtime.
     pub(super) async fn start(&mut self) -> [u8; 32] {
-        let mut command = wire::StartExecutionAttempt {
-            session_id: self.key.session_id().into(),
-            execution_attempt_id: plan::ATTEMPT_ID.into(),
-            session_execution_plan_digest: self.plan_digest.clone().into(),
-            attempt_number: 1,
-            authenticated_remote_subject: Some(plan::REMOTE_SUBJECT.into()),
-            host_artifact_ref: host_artifact_ref().into(),
-            ..Default::default()
-        };
-        command.started_at.get_or_insert_default().seconds = 1;
-        let (head, digest) = self
-            .runtime
-            .start_execution_attempt(&plan::launch_owner(), &self.key, &command.encode_to_vec())
-            .await
-            .unwrap();
+        let (head, digest) = self.execution.start().await.unwrap();
         self.head = head;
         digest
     }
 
-    pub(super) async fn ready(&mut self, claim: wire::ClaimCheck) {
+    pub(super) async fn ready(
+        &mut self,
+        claim: wire::ClaimCheck,
+        launch: ApprovedLaunch,
+        supervisor: Arc<SupervisorReady>,
+    ) {
         let mut command = wire::MarkExecutionAttemptReady {
             session_id: self.key.session_id().into(),
             execution_attempt_id: plan::ATTEMPT_ID.into(),
@@ -140,11 +163,30 @@ impl History {
             ready_attestation_ref: claim.into(),
         };
         command.ready_at.get_or_insert_default().seconds = 2;
-        self.head = self
-            .runtime
-            .mark_execution_attempt_ready(&plan::launch_owner(), &self.key, &command.encode_to_vec())
-            .await
+        let original = command.encode_to_vec();
+        assert!(matches!(
+            self.execution.mark_ready(&original).await,
+            Err(SessionError::SourceChanged)
+        ));
+        let mut wrong_tenant = launch.clone();
+        wrong_tenant.launch.tenant = TenantAccount::parse(&nkeys::KeyPair::new_account().public_key()).unwrap();
+        assert!(self.execution.register_ready(wrong_tenant, supervisor.clone()).is_err());
+        self.execution
+            .register_ready(launch.clone(), supervisor.clone())
             .unwrap();
+        assert!(self.execution.register_ready(launch, supervisor).is_err());
+        command
+            .ready_attestation_ref
+            .get_or_insert_default()
+            .storage_ref
+            .get_or_insert_default()
+            .value
+            .push('x');
+        assert!(matches!(
+            self.execution.mark_ready(&command.encode_to_vec()).await,
+            Err(SessionError::Admission(_))
+        ));
+        self.head = self.execution.mark_ready(&original).await.unwrap();
     }
 
     pub(super) async fn terminate_attempt(&self) {
@@ -155,17 +197,19 @@ impl History {
             ..Default::default()
         };
         command.ended_at.get_or_insert_default().seconds = 4;
-        let bytes = command.encode_to_vec();
-        assert!(matches!(
-            self.runtime
-                .end_execution_attempt(&self.caller, &self.key, &bytes)
-                .await,
-            Err(SessionError::Admission(_))
-        ));
-        self.runtime
-            .end_execution_attempt(&plan::launch_owner(), &self.key, &bytes)
-            .await
-            .unwrap();
+        // A withdrawn start grant cannot be revived by a fast reapproval.
+        self.launch_authority.send(false).unwrap();
+        self.launch_authority.send(true).unwrap();
+        assert!(matches!(self.execution.start().await, Err(SessionError::Admission(_))));
+        let (_exit_owner, live) = watch::channel(true);
+        let exit = IssuedExecutionCommand::bind(
+            command.encode_to_vec(),
+            live,
+            Instant::now() + super::AUTHORITY_LIFETIME,
+        )
+        .unwrap();
+        self.execution.end(&exit).await.unwrap();
+        self.execution.end(&exit).await.unwrap();
     }
 
     async fn write(

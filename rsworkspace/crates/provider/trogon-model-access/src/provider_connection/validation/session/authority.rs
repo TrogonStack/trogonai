@@ -23,12 +23,17 @@ use super::{
 
 /// One revision of a deployment approval. Changing or dropping the publisher
 /// permanently invalidates outstanding leases, including on rapid reapproval.
+#[derive(Clone)]
 pub struct ApprovalLease {
     live: watch::Receiver<bool>,
     deadline: Instant,
 }
 
 impl ApprovalLease {
+    pub(super) fn retain(live: watch::Receiver<bool>, deadline: Instant) -> Self {
+        Self { live, deadline }
+    }
+
     pub(crate) fn acquire(signal: &watch::Receiver<bool>, deadline: Instant) -> Self {
         let mut live = signal.clone();
         live.mark_unchanged();

@@ -26,7 +26,6 @@ type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 
 pub(super) struct ManagedSession {
     expected_turn: plan::ExpectedTurn,
-    published: plan::PublishedClaim,
     launch_owner: watch::Sender<bool>,
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
@@ -63,16 +62,9 @@ impl ManagedSession {
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
         let expected_turn = plan::ExpectedTurn::default();
-        let published = plan::PublishedClaim::default();
-        let (admission, command, plan, original_configuration) = plan::managed_named(
-            project,
-            route,
-            session_id,
-            agent_id,
-            expected_turn.clone(),
-            published.clone(),
-        );
-        let mut history = History::create(js, tenant, admission, &command).await;
+        let (owners, command, plan, original_configuration) =
+            plan::managed_named(project, route, session_id, agent_id, expected_turn.clone());
+        let mut history = History::create(js, tenant, owners, &command).await;
         let start_digest = history.start().await;
         let namespace = history.key.namespace().clone();
         if js.get_object_store("READY").await.is_err() {
@@ -144,6 +136,24 @@ impl ManagedSession {
             .unwrap();
         let signature = signer.sign(&supervisor.supervisor_message());
         let (launch_owner, live) = watch::channel(true);
+        // Even a matching supervisor cannot register another attempt using
+        // this start digest. A rejected registration must leave the slot free.
+        let mismatched_key = AttemptConfirmationKey::generate().unwrap();
+        let mut other = launch.clone();
+        other.attempt.push_str("-other");
+        other.confirmation_key = mismatched_key.public_key();
+        let mismatched = mismatched_key
+            .prepare(other.clone(), configuration(), writer().await.unwrap())
+            .unwrap();
+        let approval = ApprovedLaunch {
+            launch: other,
+            live: live.clone(),
+            deadline: Instant::now() + AUTHORITY_LIFETIME,
+        };
+        assert!(matches!(
+            history.execution.register_ready(approval, Arc::new(mismatched)),
+            Err(trogon_session_plan::PlanError::OriginalSourceMismatch)
+        ));
         let routes = SessionRoutes::new(
             tenant.clone(),
             namespace,
@@ -171,7 +181,6 @@ impl ManagedSession {
                 digest,
                 original_configuration,
                 expected_turn,
-                published,
                 supervisor: Arc::new(supervisor),
                 signature,
             },
@@ -195,8 +204,9 @@ impl ManagedSession {
             self.supervisor.publish(invalid).await,
             Err(SessionRouteError::Attestation)
         ));
-        assert_eq!(self.published.get_or_init(|| claim.clone()), &claim);
-        self.history.ready(claim).await;
+        self.history
+            .ready(claim, routes.launches.clone(), self.supervisor.clone())
+            .await;
     }
 
     pub(super) async fn verify(&self, routes: &Routes) -> Result<VerifiedReadyRoute, SessionRouteError> {

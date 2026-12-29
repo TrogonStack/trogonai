@@ -81,6 +81,10 @@ pub struct SupervisorReady {
 }
 
 impl SupervisorReady {
+    pub(in super::super) fn matches_launch(&self, expected: &ReadyLaunch) -> bool {
+        expected == &self.launch
+    }
+
     pub(in super::super) async fn confirms(&self, route: &VerifiedReadyRoute) -> bool {
         self.challenge.digest == route.ready_digest && self.confirmed.lock().await.is_some()
     }
@@ -134,6 +138,33 @@ impl SupervisorReady {
             .map_err(|_| SessionRouteError::Unavailable)?;
         *confirmed = Some(claim.clone());
         Ok(claim)
+    }
+
+    /// Check an independent execution owner's pins and claim against this
+    /// supervisor's confirmed publication. Reconstructs the Ready challenge
+    /// from those pins, requires an exact matching confirmed locator, and
+    /// re-reads the stored object on every call. Never signs or mints a claim.
+    pub async fn verify_publication(
+        &self,
+        expected: &ReadyLaunch,
+        measured: ReadyConfiguration<'_>,
+        claim: &wire::ClaimCheck,
+    ) -> Result<(), SessionRouteError> {
+        if !self.matches_launch(expected) {
+            return Err(SessionRouteError::Attestation);
+        }
+        let challenge = expected.challenge(measured)?;
+        if challenge != self.challenge {
+            return Err(SessionRouteError::Attestation);
+        }
+        let confirmed = tokio::time::timeout(ATTESTATION_TIMEOUT, self.confirmed.lock())
+            .await
+            .map_err(|_| SessionRouteError::Unavailable)?;
+        if confirmed.as_ref() != Some(claim) {
+            return Err(SessionRouteError::Attestation);
+        }
+        drop(confirmed);
+        self.publisher.confirm(&self.launch, claim).await
     }
 }
 

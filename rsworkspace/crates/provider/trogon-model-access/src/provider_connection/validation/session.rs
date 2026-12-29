@@ -5,6 +5,7 @@ mod attestation;
 mod authority;
 mod constants;
 mod execute;
+mod execution;
 mod grant;
 mod invocation;
 mod invocations;
@@ -28,6 +29,7 @@ pub use authority::{
 };
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
+pub use execution::{IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt};
 #[cfg(test)]
 pub(crate) use grant::CompletionGate;
 pub use grant::{
