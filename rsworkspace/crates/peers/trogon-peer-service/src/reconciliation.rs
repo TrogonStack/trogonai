@@ -27,7 +27,9 @@ where
     C: PeerClock,
     Content: ContentOpen,
 {
-    /// Processes only the named sender obligations. The count is attempted obligations, not delivery or completion receipts.
+    /// Attempts only the named sender obligations. The count includes deferred deliveries.
+    /// A full history leaves that obligation pending while independent deliveries proceed.
+    /// Returns the first capacity error after the batch. Other errors stop processing immediately.
     pub async fn reconcile(
         &self,
         owner: &TrustedPeerOwner,
@@ -54,6 +56,7 @@ where
             let scope = self.authorize(owner, &recipient, PeerOperation::ReadPeer)?;
             obligations.push((id, evidence, recipient, scope));
         }
+        let mut capacity_error = None;
         for (id, evidence, recipient, scope) in obligations {
             let target = self.load(owner, &recipient).await?;
             if target.collaboration() != history.collaboration() {
@@ -97,6 +100,10 @@ where
                         Ok(_)
                         | Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyDisposed(_)))) => {
                         }
+                        Err(error @ PeerApplicationError::Message(CommandError::ReplayLimitExceeded(_))) => {
+                            capacity_error.get_or_insert(error);
+                            continue;
+                        }
                         Err(error) => return Err(error),
                     }
                 } else {
@@ -109,6 +116,10 @@ where
                             MessageError::AlreadyIntaken(_) | MessageError::AlreadyDisposed(_),
                         ))) => {}
                         Err(PeerApplicationError::Message(CommandError::Decide(MessageError::DeferIntake))) => continue,
+                        Err(error @ PeerApplicationError::Message(CommandError::ReplayLimitExceeded(_))) => {
+                            capacity_error.get_or_insert(error);
+                            continue;
+                        }
                         Err(error) => return Err(error),
                     }
                 }
@@ -126,9 +137,15 @@ where
                 {
                     Ok(_)
                     | Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadySettled(_)))) => {}
+                    Err(error @ PeerApplicationError::Message(CommandError::ReplayLimitExceeded(_))) => {
+                        capacity_error.get_or_insert(error);
+                    }
                     Err(error) => return Err(error),
                 }
             }
+        }
+        if let Some(error) = capacity_error {
+            return Err(error);
         }
         Ok(messages.len())
     }
