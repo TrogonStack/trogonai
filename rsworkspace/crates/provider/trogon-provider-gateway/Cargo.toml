@@ -22,10 +22,15 @@ path = "src/bin/trogonai-llm-gateway.rs"
 [lints]
 workspace = true
 
+[features]
+# Opt-in composition for preissued Team/ACP handoffs under a live Session watch.
+trusted-acp-peer = ["trogon-model-access/trusted-acp-peer", "dep:trogon-team-rpc"]
+
 [dependencies]
 async-trait = { workspace = true }
 trogon_oidc = { git = "https://github.com/TrogonStack/rusty-monorepo", rev = "1f2dd742431e2a556db4fe5940b30d63f6cd02a6" }
 trogon-model-access = { path = "../trogon-model-access" }
+trogon-team-rpc = { path = "../../teams/trogon-team-rpc", optional = true }
 a2a-auth-callout = { workspace = true }
 async-nats = { workspace = true }
 aws-lc-rs = { workspace = true }

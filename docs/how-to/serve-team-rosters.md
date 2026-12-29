@@ -475,9 +475,32 @@ source access and the plan before dispatch.
 
 ### Approve both sides of a managed handoff
 
-Build with `trusted-acp-peer`. Attach two managed workers as above, each
-with its own Ready Session, preissued assignment and fresh turn ID.
-Keep the turn issuer separate from the workers.
+Enable `trusted-acp-peer` in the gateway library. Run
+`MonitoredSessionWriter::run_preissued_handoff` for each side with a
+`MonitoredHandoff` from the gateway's `monitored_session_writer` module.
+Supply the monitor and writer identities described above, a restricted
+Team store connection, Session storage and the worker's managed assignment.
+Each side needs its own Ready Session, preissued assignment and fresh turn
+ID. Keep the turn issuer separate from the workers.
+
+Choose the role before reading any message. Give both active roles a
+Session RPC configuration and a `PreissuedSessionReview` with separate
+Peer and ACP responder connections.
+
+- Use `HandoffRole::Recipient` with the expected sender and either
+  `SignedReview` or `Autonomous`.
+- Use `HandoffRole::Sender` with the direct assignment and a
+  `SenderRecoveryJournal` backed by its own sealing authority.
+- After losing a sender, use `HandoffRole::RecoverSender` with the same
+  journal and a fresh `SenderReconnect`. Recovery requires the original
+  live claim and matching sealed completion. It cannot resend the message
+  or run the model.
+
+Only `Ok(Some(()))` confirms completion. On cancellation (`Ok(None)`),
+monitor failure or other errors, reconcile the outcome before retrying.
+
+If you manage the writer watch directly, keep the following calls inside
+the monitored callback.
 
 1. On the receiving worker, call
    `ManagedSessionWorker::run_preissued_session_assignment_once` with the

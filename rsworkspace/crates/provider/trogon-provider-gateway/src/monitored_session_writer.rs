@@ -26,6 +26,11 @@ use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
 
 use crate::operator;
 
+#[cfg(feature = "trusted-acp-peer")]
+mod preissued;
+#[cfg(feature = "trusted-acp-peer")]
+pub use preissued::{HandoffRole, MonitoredHandoff};
+
 #[cfg(test)]
 mod tests;
 
@@ -38,6 +43,9 @@ pub enum MonitoredSessionWriterError {
     Attach,
     #[error("managed Session RPC worker could not serve")]
     Serve,
+    #[cfg(feature = "trusted-acp-peer")]
+    #[error("managed Session handoff failed")]
+    Handoff(#[source] trogon_model_access::provider_connection::session_rpc::PreissuedSessionReviewError),
     #[error("Session writer monitor could not connect")]
     MonitorConnection,
     #[error("Session invalidation monitor did not catch up before the startup deadline")]
@@ -108,6 +116,23 @@ impl MonitoredSessionWriter {
         F: FnOnce(ManagedSessionWriter<SessionHolderWatermark>) -> Fut,
         Fut: Future<Output = Result<(), MonitoredSessionWriterError>>,
     {
+        Self::run_until_shutdown(monitor_nats, writer_nats, config, shutdown, with_writer)
+            .await
+            .map(|_| ())
+    }
+
+    // Keep cancellation distinct from a delivered result for one-shot callers.
+    async fn run_until_shutdown<F, Fut, T>(
+        monitor_nats: &NatsConfig,
+        writer_nats: &NatsConfig,
+        config: SessionLeaseClientConfig,
+        shutdown: CancellationToken,
+        with_writer: F,
+    ) -> Result<Option<T>, MonitoredSessionWriterError>
+    where
+        F: FnOnce(ManagedSessionWriter<SessionHolderWatermark>) -> Fut,
+        Fut: Future<Output = Result<T, MonitoredSessionWriterError>>,
+    {
         require_authenticated_monitor(monitor_nats)?;
         let series = series_from_config(&config)?;
         let prefix =
@@ -115,7 +140,7 @@ impl MonitoredSessionWriter {
 
         let monitor_client = tokio::select! {
             biased;
-            () = shutdown.cancelled() => return Ok(()),
+            () = shutdown.cancelled() => return Ok(None),
             result = connect_once_with_inbox_prefix(monitor_nats, monitor_nats.auth.clone(), NATS_TIMEOUT, &prefix) => {
                 result.map_err(|_| MonitoredSessionWriterError::MonitorConnection)?
             }
@@ -123,7 +148,7 @@ impl MonitoredSessionWriter {
 
         let watch = tokio::select! {
             biased;
-            () = shutdown.cancelled() => return Ok(()),
+            () = shutdown.cancelled() => return Ok(None),
             result = SessionInvalidationWatch::bind(jetstream::new(monitor_client), series) => {
                 result.map_err(MonitoredSessionWriterError::InvalidationWatch)?
             }
@@ -144,7 +169,7 @@ impl MonitoredSessionWriter {
                 if receiver.authority_changed(pinned.health_generation()) {
                     return Err(MonitoredSessionWriterError::AuthorityLost);
                 }
-                with_writer(writer).await
+                with_writer(writer).await.map(Some)
             };
             tokio::select! {
                 biased;
@@ -163,7 +188,7 @@ impl MonitoredSessionWriter {
         // any startup failure also drops every outstanding subscription.
         tokio::select! {
             biased;
-            () = shutdown.cancelled() => Ok(()),
+            () = shutdown.cancelled() => Ok(None),
             result = watch.run(shutdown.child_token()) => {
                 result.map_err(MonitoredSessionWriterError::InvalidationWatch)?;
                 Err(MonitoredSessionWriterError::AuthorityLost)

@@ -180,14 +180,12 @@ async fn monitored_writer_starts_and_replays_an_approved_attempt_through_live_le
             .watch_start(pins.clone())
             .await
             .expect("authenticated start watch");
-        let mut result = None;
-        let run = MonitoredSessionWriter::run(
+        let run = MonitoredSessionWriter::run_until_shutdown(
             &live.monitor,
             &live.writer,
             live.config.clone(),
             CancellationToken::new(),
             |writer| {
-                let output = &mut result;
                 let scope = scope.clone();
                 let profile = &profile;
                 let storage_js = storage_js.clone();
@@ -198,16 +196,15 @@ async fn monitored_writer_starts_and_replays_an_approved_attempt_through_live_le
                         .await
                         .expect("open Session through monitored writer");
                     let attempt = session.bind_attempt(approved).expect("bind approved start");
-                    *output = Some(attempt.start().await.expect("authenticated attempt start"));
-                    Ok(())
+                    Ok(attempt.start().await.expect("authenticated attempt start"))
                 }
             },
         );
-        tokio::time::timeout(WAIT, Box::pin(run))
+        let started = tokio::time::timeout(WAIT, Box::pin(run))
             .await
             .expect("start deadline")
-            .expect("writer");
-        let started = result.expect("writer ran");
+            .expect("writer")
+            .expect("writer completed");
         assert_ne!(started.1, [0; 32]);
         assert_eq!(
             *recorded.get_or_insert(started),
@@ -222,5 +219,36 @@ async fn monitored_writer_starts_and_replays_an_approved_attempt_through_live_le
     }
     scheduler.revoke_start(&pins, revision).await.expect("revoke start");
     assert!(reader.watch_start(pins).await.is_err());
+    live.stop().await;
+}
+
+#[tokio::test]
+async fn cancelling_after_the_writer_connects_drops_the_pending_callback() {
+    let live = live_cluster().await;
+    let shutdown = CancellationToken::new();
+    let dropped = CancellationToken::new();
+    let (connected, ready) = tokio::sync::oneshot::channel();
+    let run = MonitoredSessionWriter::run_until_shutdown(
+        &live.monitor,
+        &live.writer,
+        live.config.clone(),
+        shutdown.clone(),
+        |writer| async {
+            let _writer = writer;
+            let _guard = dropped.clone().drop_guard();
+            connected.send(()).expect("waiting for connection");
+            std::future::pending::<Result<(), _>>().await
+        },
+    );
+    let cancel = async {
+        ready.await.expect("writer connected");
+        assert!(!dropped.is_cancelled());
+        shutdown.cancel();
+    };
+    let (outcome, ()) = tokio::time::timeout(WAIT, async { tokio::join!(run, cancel) })
+        .await
+        .expect("bounded cancellation");
+    assert!(outcome.expect("orderly shutdown").is_none());
+    assert!(dropped.is_cancelled());
     live.stop().await;
 }
