@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import {
+  CHANNEL_LIST_LIMIT,
   CHANNEL_READ_LIMIT,
   channelClient,
   hasControlChar,
@@ -106,6 +107,7 @@ function ChannelView({
   const queries = useQueryClient();
   const transport = useMemo(() => client ?? channelClient(tag), [client, tag]);
   const [draftId, setDraftId] = useState('');
+  const [successorDraft, setSuccessorDraft] = useState('');
   const [channelId, setChannelId] = useState('');
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -128,7 +130,19 @@ function ChannelView({
     setPending(undefined);
   };
 
+  const successor = useMutation({
+    mutationFn: async (input: { id: string; revision: bigint }) => {
+      await transport.createChannel({ project, teamId, channelId: input.id });
+      return input;
+    },
+    retry: false,
+    onSuccess: () => void queries.invalidateQueries({ queryKey: listKey }),
+  });
+
   const clearPrivateState = () => {
+    // Detach the observer so a late create receipt cannot authorize another selection.
+    successor.reset();
+    setSuccessorDraft('');
     clearCompose();
     setAfterRevision(undefined);
   };
@@ -318,6 +332,7 @@ function ChannelView({
   });
 
   const archive = useMutation({
+    retry: false,
     mutationFn: (expectedRevision: bigint) =>
       transport.archiveChannel({ project, teamId, channelId, expectedRevision }),
     onError: (err) => {
@@ -402,6 +417,23 @@ function ChannelView({
     markRead.isPending ||
     query.isFetching ||
     reviewing;
+
+  const nextId = successorDraft.trim();
+  const occupied = channels?.some((row) => row.channelId === nextId);
+  const rotation = successor.data;
+  const successorArchived = rotation && channels?.some((row) => row.channelId === rotation.id && row.archived);
+  const canCreateSuccessor =
+    !!channels &&
+    channels.length < CHANNEL_LIST_LIMIT &&
+    !busy &&
+    !successor.isPending &&
+    !list.isFetching &&
+    !occupied &&
+    !!nextId &&
+    nextId !== channelId &&
+    !hasControlChar(nextId) &&
+    textByteLength(nextId) <= 128 &&
+    !successor.isError;
 
   const commandError =
     create.error || join.error || leave.error || archive.error || post.error || markRead.error || queryFailure;
@@ -521,6 +553,109 @@ function ChannelView({
                 </p>
               ) : null}
 
+              {rotation && snapshot.archived ? (
+                <p role="status" className="text-sm wrap-anywhere">
+                  Archived <bdi>{channelId}</bdi>. Readers can finish here and join <bdi>{rotation.id}</bdi> separately.
+                </p>
+              ) : !snapshot.archived && (full || snapshot.postCapacity === 'low' || rotation || successor.isPending) ? (
+                <section className="grid gap-2 rounded-md border p-3 text-sm" aria-label="Channel rotation">
+                  {rotation ? (
+                    <>
+                      <p role="status" className="wrap-anywhere">
+                        Created <bdi>{rotation.id}</bdi>. Archiving <bdi>{channelId}</bdi> keeps its history available
+                        to current readers.
+                      </p>
+                      {successorArchived ? (
+                        <p role="alert">The new channel was archived. Keep this channel open and choose another ID.</p>
+                      ) : rotation.revision !== snapshot.revision ? (
+                        <p role="status">
+                          Channel changed to revision {snapshot.revision.toString()}. Review the latest posts before
+                          archiving.
+                        </p>
+                      ) : null}
+                      {archive.error ? (
+                        <p role="alert">
+                          Refresh to check whether the archive succeeded. The new channel already exists.
+                        </p>
+                      ) : null}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          size="sm"
+                          variant="destructive"
+                          disabled={
+                            busy ||
+                            !channels ||
+                            list.isFetching ||
+                            successorArchived ||
+                            rotation.revision !== snapshot.revision ||
+                            archive.isError ||
+                            archive.isSuccess
+                          }
+                          onClick={() => archive.mutate(rotation.revision)}
+                        >
+                          Archive source at rev {rotation.revision.toString()}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busy}
+                          onClick={() => {
+                            successor.reset();
+                            setSuccessorDraft('');
+                          }}
+                        >
+                          Keep both open
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <label className="grid gap-2">
+                        Successor channel ID
+                        <Input
+                          value={successorDraft}
+                          spellCheck={false}
+                          autoComplete="off"
+                          disabled={busy || successor.isPending}
+                          onChange={(event) => {
+                            setSuccessorDraft(event.target.value);
+                            if (successor.isError) successor.reset();
+                          }}
+                        />
+                      </label>
+                      {!channels ? (
+                        <p role="status">Refresh the channel list before creating a successor.</p>
+                      ) : channels.length >= CHANNEL_LIST_LIMIT ? (
+                        <p role="status">The channel directory is full.</p>
+                      ) : occupied ||
+                        (successor.error && ConnectError.from(successor.error).code === Code.AlreadyExists) ? (
+                        <p role="status">That channel already exists. Choose a new ID.</p>
+                      ) : successor.error ? (
+                        <p role="alert">Creation could not be confirmed. Check the channel list before trying again.</p>
+                      ) : (
+                        <p>Members join the new channel separately. You can archive this one after creation.</p>
+                      )}
+                      <Button
+                        size="sm"
+                        className="justify-self-start"
+                        disabled={!canCreateSuccessor}
+                        onClick={() => {
+                          archive.reset();
+                          successor.mutate(
+                            { id: nextId, revision: snapshot.revision },
+                            {
+                              onError: (error) => onAuthFailure(ConnectError.from(error).code),
+                            },
+                          );
+                        }}
+                      >
+                        {successor.isPending ? 'Creating successor…' : 'Create successor'}
+                      </Button>
+                    </>
+                  )}
+                </section>
+              ) : null}
+
               <div className="flex flex-wrap gap-2">
                 {!snapshot.archived && !snapshot.joined && (
                   <Button
@@ -547,7 +682,7 @@ function ChannelView({
                     Leave
                   </Button>
                 )}
-                {!snapshot.archived && (
+                {!snapshot.archived && !rotation && !successor.isPending && (
                   <Button
                     size="sm"
                     variant="destructive"

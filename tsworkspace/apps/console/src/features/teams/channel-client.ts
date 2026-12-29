@@ -12,7 +12,7 @@ export const CHANNEL_READ_LIMIT = 32;
 
 const CHANNEL_PAGE_SIZE = 128;
 const CHANNEL_PAGE_LIMIT = 32;
-const CHANNEL_LIST_LIMIT = 4096;
+export const CHANNEL_LIST_LIMIT = 4096;
 
 export type ChannelPost = {
   revision: bigint;

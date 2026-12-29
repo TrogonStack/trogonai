@@ -1,5 +1,5 @@
 use buffa::EnumValue;
-use trogonai_proto::teams::{ChannelPost, ChannelPostCapacity};
+use trogonai_proto::teams::{ChannelPost, ChannelPostCapacity, ChannelSummary};
 
 use super::*;
 
@@ -21,6 +21,15 @@ fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
     }
 }
 
+fn summary(id: &str, revision: u64, archived: bool) -> ChannelSummary {
+    ChannelSummary {
+        channel_id: Some(id.into()),
+        revision: Some(revision),
+        joined: Some(false),
+        archived: Some(archived),
+    }
+}
+
 #[test]
 fn channel_posts_preserve_bytes_and_reject_unbounded_input() -> Result<()> {
     assert_eq!(read_text("é\n".as_bytes())?, "é\n");
@@ -32,7 +41,7 @@ fn channel_posts_preserve_bytes_and_reject_unbounded_input() -> Result<()> {
 }
 
 #[test]
-fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sender_flags() {
+fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sender_flags() -> Result<()> {
     let base = [
         "team-channel",
         "--tenant",
@@ -52,6 +61,7 @@ fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sende
     assert!(parse(&["read"]).is_ok());
     assert!(parse(&["read", "--limit", "129"]).is_err());
     assert!(parse(&["archive"]).is_err());
+    assert!(parse(&["create"]).is_err());
     assert!(parse(&["join", "--revision", "0"]).is_err());
     assert!(parse(&["post", "--request-id", "r", "--revision", "2", "--sender", "quinn"]).is_err());
     assert!(
@@ -66,6 +76,15 @@ fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sende
         ])
         .is_ok()
     );
+    assert!(parse(&["rotate-preflight"]).is_err());
+    assert!(parse(&["rotate-preflight", "--successor", "reviews-2"]).is_err());
+    assert!(parse(&["rotate-preflight", "--revision", "2"]).is_err());
+    let same_name = parse(&["rotate-preflight", "--successor", "reviews", "--revision", "2"])?;
+    assert!(require_channel_unless_list(&same_name).is_err());
+    let preflight = parse(&["rotate-preflight", "--successor", "reviews-2", "--revision", "2"])?;
+    require_channel_unless_list(&preflight)?;
+    assert!(matches!(preflight.operation, Operation::RotatePreflight { .. }));
+    Ok(())
 }
 
 #[test]
@@ -171,5 +190,40 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
         })
         .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn rotation_reports_headroom_without_treating_an_existing_name_as_a_receipt() -> Result<()> {
+    let revision = NonZeroU64::MIN;
+    let source = summary("reviews", 1, false);
+    let ready = rotate_preflight_report(&source, "reviews-2", revision, false, 1)?;
+    assert_eq!(ready["ready"], true);
+    assert_eq!(ready["history_slots_remaining"], CHANNEL_HISTORY_LIMIT.get() - 1);
+    assert_eq!(ready["blockers"], Value::Array(vec![]));
+    let existing = rotate_preflight_report(&source, "reviews-2", revision, true, 2)?;
+    assert_eq!(existing["ready"], false);
+    assert_eq!(existing["blockers"], Value::from(vec!["successor_exists"]));
+    assert!(rotate_preflight_report(&source, "reviews", revision, false, 1).is_err());
+    Ok(())
+}
+
+#[test]
+fn rotation_blocks_stale_closed_or_exhausted_directories() -> Result<()> {
+    let full = summary("reviews", CHANNEL_HISTORY_LIMIT.get(), true);
+    let report = rotate_preflight_report(&full, "next", NonZeroU64::MIN, false, DIRECTORY_LIMIT)?;
+    assert_eq!(report["ready"], false);
+    assert_eq!(report["history_slots_remaining"], 0);
+    assert_eq!(
+        report["blockers"],
+        Value::from(vec![
+            "stale_revision",
+            "source_archived",
+            "history_exhausted",
+            "directory_full"
+        ])
+    );
+    let invalid = summary("reviews", 0, false);
+    assert!(rotate_preflight_report(&invalid, "next", NonZeroU64::MIN, false, 1).is_err());
     Ok(())
 }
