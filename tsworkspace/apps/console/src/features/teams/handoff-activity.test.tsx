@@ -1255,7 +1255,9 @@ it('shows tool permission for controllers separately from delivery review and re
     .fn<typeof fetch>()
     .mockResolvedValueOnce(activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: true }))
     .mockResolvedValueOnce(activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: false }))
-    .mockResolvedValueOnce(activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: true, sessionInputEnabled: true }));
+    .mockResolvedValueOnce(
+      activityReply({ entries, canControl: true, sessionToolPermissionsEnabled: true, sessionInputEnabled: true }),
+    );
   vi.stubGlobal('fetch', request);
   render(page());
   expect(await screen.findByText('Tool permission')).toBeVisible();
