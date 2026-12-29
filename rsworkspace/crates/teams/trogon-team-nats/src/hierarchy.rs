@@ -1,8 +1,21 @@
+//! Live hierarchy reads for Team admission, plus the owner-side projection adapter.
+//!
+//! Team hosts and consumers open [`LiveTeamHierarchy`] and never receive write
+//! access through this module. The trusted hierarchy owner publishes through
+//! [`ResourceHierarchyProjection`], fed by authenticated Project lifecycle via
+//! [`ProjectLifecyclePublisher`]. See those types for the upstream feed gap.
+
+mod lifecycle;
+mod projection;
+
 use async_nats::jetstream;
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::teams::{AgentId, ProjectId, TenantId};
 
 use crate::{TeamHierarchy, authority::Authority, constants::RESOURCE_HIERARCHY};
+
+pub use lifecycle::{ProjectHistoryConfig, ProjectLifecycle, ProjectLifecyclePublisher};
+pub use projection::ResourceHierarchyProjection;
 
 /// Reads the hierarchy owner's current placement in the tenant account.
 /// The owner writes `live` to `projects.<hex tenant>.<hex project>` and the raw
@@ -35,11 +48,7 @@ impl TeamHierarchy for LiveTeamHierarchy {
         if tenant != &self.tenant || project != &self.project {
             return Ok(false);
         }
-        let key = format!(
-            "projects.{}.{}",
-            hex::encode(&tenant.value),
-            hex::encode(&project.value)
-        );
+        let key = project_key(tenant, project);
         Ok(self
             .authority
             .read(&key)
@@ -56,12 +65,56 @@ impl TeamHierarchy for LiveTeamHierarchy {
         if tenant != &self.tenant || project != &self.project || agent.value.is_empty() {
             return Ok(false);
         }
-        let key = format!("agents.{}.{}", hex::encode(&tenant.value), hex::encode(&agent.value));
+        let key = agent_key(tenant, agent);
         Ok(self
             .authority
             .read(&key)
             .await?
             .is_some_and(|entry| entry.value.as_ref() == project.value.as_bytes()))
+    }
+}
+
+fn project_key(tenant: &TenantId, project: &ProjectId) -> String {
+    format!(
+        "projects.{}.{}",
+        hex::encode(&tenant.value),
+        hex::encode(&project.value)
+    )
+}
+
+fn agent_key(tenant: &TenantId, agent: &AgentId) -> String {
+    format!("agents.{}.{}", hex::encode(&tenant.value), hex::encode(&agent.value))
+}
+
+/// Exact ids only. Empty, control, and NATS wildcard tokens are refused.
+fn exact_id(value: &str) -> bool {
+    value.len() <= 128
+        && !value.is_empty()
+        && value.trim() == value
+        && !value.contains(['*', '>'])
+        && !value.chars().any(char::is_control)
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct ObservationGate {
+    entered: tokio::sync::Notify,
+    resume: tokio::sync::Notify,
+}
+
+#[cfg(test)]
+impl ObservationGate {
+    async fn pause(&self) {
+        self.entered.notify_one();
+        self.resume.notified().await;
+    }
+
+    async fn wait_until_entered(&self) {
+        self.entered.notified().await;
+    }
+
+    fn release(&self) {
+        self.resume.notify_one();
     }
 }
 

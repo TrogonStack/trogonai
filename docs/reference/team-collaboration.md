@@ -65,7 +65,7 @@ history before acknowledgment. Each journal uses its own sealing keys.
 | `TEAM_ROLE_POLICY_<hex tenant>` | Trusted issuer via `RolePolicyApi` and a separate operator via the API or [signed Console](../how-to/serve-team-rosters.md#manage-an-operator-delegation-in-the-console) | With [`--require-role-policy`](../how-to/serve-team-rosters.md#require-independent-approval-for-role-claims), each Work resolution requires a live operator grant for the same Project, Team, Agent and revision. Only shared roles and capabilities apply, with the smaller capacity and earlier deadline. |
 | `TEAM_WORK_LIMITS` | Trusted policy owner via `WorkLimits::publish` | Optional limits on active units, concurrent claims, cumulative units and private role delegation for one Project and Team. |
 | `TEAM_INPUT_GRANTS` | Trusted publisher outside the Team host | Exact Person grant for `review_focus` on one Project, Team and Agent. Exclusive `expires_at` in Unix milliseconds. Rechecked on every signed read or answer. Never substitutes for Project membership or a managed Session. |
-| `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
+| `RESOURCE_HIERARCHY` | Hierarchy owner via `ProjectLifecyclePublisher` and `ResourceHierarchyProjection` | Live Project and Agent placement. The Team host only reads it. |
 | `PROJECT_MEMBERSHIPS` | Project membership service | Person principal roles for Console and NATS admission. |
 | Agent revision registry | Agent platform | Lifecycle and revision identity for admission. A newer activation does not rewrite Session pins. |
 
@@ -94,6 +94,26 @@ visible for revocation. The last two of 16,384 policy events per Agent
 revision remain available for grant revocation and ceiling closure.
 The tenant stream has a separate byte limit. Monitor free space because
 a full stream rejects new decisions, including revocations.
+
+### Project lifecycle and Agent placement
+
+The hierarchy owner opens the tenant's protected Project stream and
+snapshot bucket with `ProjectHistoryConfig`. It calls
+`ProjectLifecyclePublisher::apply` on creation, archival and unarchival.
+The publisher reads the current hierarchy revision before replaying the
+Project history and checks both revisions around the update. An archived
+Project gets a delete marker even if the owner first sees it after archival.
+Keep this marker so a delayed create cannot restore access.
+
+Project history and the hierarchy bucket commit independently. A conflict
+requires the owner to replay the Project again. Team readers see the
+previous placement until the hierarchy update commits. A replaced stream
+requires the owner to verify the restored history and reopen it.
+
+The hierarchy owner supplies current placement to
+`ResourceHierarchyProjection::place_agent`. Moves and removals require
+the exact Agent revision. The parent in the Project creation event only
+records where the Project started. It cannot authorize a move.
 
 ## Rebuildable views and transport
 

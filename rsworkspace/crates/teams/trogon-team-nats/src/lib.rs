@@ -35,7 +35,9 @@ pub use channel_vault::{ChannelVault, ChannelVaultError};
 pub use config::TeamStoreConfig;
 pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryPage, ControlState, HandoffControls};
 pub use error::TeamStoreError;
-pub use hierarchy::LiveTeamHierarchy;
+pub use hierarchy::{
+    LiveTeamHierarchy, ProjectHistoryConfig, ProjectLifecycle, ProjectLifecyclePublisher, ResourceHierarchyProjection,
+};
 pub use input::SessionInputs;
 pub use input_grant::{
     SessionInputGrantPublisher, SessionInputGrantReceipt, SessionInputGrants, TrustedSessionInputGrant,

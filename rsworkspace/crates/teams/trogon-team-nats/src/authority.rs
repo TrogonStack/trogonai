@@ -51,7 +51,12 @@ impl Authority {
         Ok(())
     }
 
-    pub(crate) async fn read(&self, key: &str) -> Result<Option<kv::Entry>, TeamServiceError> {
+    /// Leader stream head for the open handle, or Unavailable if the stream was replaced.
+    pub(crate) async fn stream_head(&self) -> Result<u64, TeamServiceError> {
+        Ok(self.inspect().await?.state.last_sequence)
+    }
+
+    async fn inspect(&self) -> Result<stream::Info, TeamServiceError> {
         let current = self
             .0
             .bucket()
@@ -65,11 +70,17 @@ impl Authority {
             return Err(TeamServiceError::Unavailable);
         }
         self.validate(&current.config)?;
-        let entry = self
-            .0
-            .read_entry(key)
-            .await
-            .map_err(|_| TeamServiceError::Unavailable)?;
+        Ok(current)
+    }
+
+    pub(crate) async fn read(&self, key: &str) -> Result<Option<kv::Entry>, TeamServiceError> {
+        let entry = self.read_revision(key).await?;
         Ok(entry.filter(|entry| entry.operation == kv::Operation::Put))
+    }
+
+    /// Leader entry including retained delete markers. Put-only callers use [`Self::read`].
+    pub(crate) async fn read_revision(&self, key: &str) -> Result<Option<kv::Entry>, TeamServiceError> {
+        self.inspect().await?;
+        self.0.read_entry(key).await.map_err(|_| TeamServiceError::Unavailable)
     }
 }
