@@ -336,6 +336,21 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
     ));
     grant(&grants, &operator).await?;
 
+    let detach = peer::DetachRequest {
+        attachment_ref: reference.clone(),
+    };
+    let stranger = TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("quinn")?);
+    assert!(
+        PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &stranger, detach.clone())
+            .await
+            .is_err(),
+        "wrong owner must not detach"
+    );
+    assert!(matches!(
+        history.read(&stream).await?.phase(),
+        InputPhase::Pending { .. }
+    ));
+
     let stale = peer::DetachRequest {
         attachment_ref: peer::AttachmentRef {
             generation: Some(generation + 1),
@@ -357,9 +372,6 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
         InputPhase::Pending { .. }
     ));
 
-    let detach = peer::DetachRequest {
-        attachment_ref: reference.clone(),
-    };
     PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, detach.clone())
         .await
         .map_err(|_| anyhow::anyhow!("exact detach failed"))?;
@@ -407,5 +419,96 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
         reopened.read(&stream).await?.phase(),
         InputPhase::Withdrawn { .. }
     ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn authenticated_detach_ignores_reserved_reply_ineligible_for_signed_input() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    inventory(&setup).await?;
+    let host = setup.input_host().await?;
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let accepted = quinn
+        .send(&assignment(&lead, &reviewer, "session-input-detach-reply-1"))
+        .await?;
+    let handoff_id = accepted
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("handoff"))?;
+    host.reconcile(0).await?;
+    let review = peer::PrepareBatchRequest {
+        attachment_ref: reviewer.attachment.attachment_ref.clone(),
+        ..Default::default()
+    };
+    let prepared_review = remy.prepare_batch(&review).await?;
+    assert_eq!(prepared_review.batch.message_ids, [handoff_id]);
+    remy.prepare_batch(&peer::PrepareBatchRequest {
+        reserve_turn_for: Some(handoff_id.into()),
+        ..review
+    })
+    .await?;
+    let mut reply = assignment(&reviewer, &lead, &format!("managed-reply-{handoff_id}"));
+    reply.reply_to_message_id = Some(handoff_id.to_owned());
+    reply.text = Some("Correlated reply is not a signed review".into());
+    let answered = remy.send(&reply).await?;
+    let reply_id = answered
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("reply"))?;
+    host.reconcile(1).await?;
+
+    let prepared = quinn
+        .prepare_batch(&peer::PrepareBatchRequest {
+            attachment_ref: lead.attachment.attachment_ref.clone(),
+            ..Default::default()
+        })
+        .await?;
+    assert_eq!(prepared.batch.message_ids, [reply_id]);
+    quinn
+        .prepare_batch(&peer::PrepareBatchRequest {
+            attachment_ref: lead.attachment.attachment_ref.clone(),
+            reserve_turn_for: Some(reply_id.into()),
+            ..Default::default()
+        })
+        .await?;
+
+    let owner = TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("quinn")?);
+    let reference = &lead.attachment.attachment_ref;
+    assert!(matches!(
+        host.worker_input(
+            &owner,
+            "RequestSessionInput",
+            &RequestSessionInputRequest {
+                handoff_id: Some(reply_id.into()),
+                peer_id: reference.peer_id.clone(),
+                connector_id: reference.connector_id.clone(),
+                generation: reference.generation,
+            }
+            .encode_to_vec()
+        )
+        .await,
+        Err(TeamServiceError::Denied)
+    ));
+
+    let detach = peer::DetachRequest {
+        attachment_ref: reference.clone(),
+    };
+    PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, detach.clone())
+        .await
+        .map_err(|_| anyhow::anyhow!("detach with reserved reply failed"))?;
+    PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, detach)
+        .await
+        .map_err(|_| anyhow::anyhow!("idempotent detach with reserved reply failed"))?;
+
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     Ok(())
 }
