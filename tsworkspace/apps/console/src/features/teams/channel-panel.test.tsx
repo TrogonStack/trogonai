@@ -180,6 +180,206 @@ it('guides readers when post capacity is exhausted and blocks only new posts', a
   expect(client.postToChannel).not.toHaveBeenCalled();
 });
 
+it('offers explicit rotation only for low or exhausted open channels', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'low' })),
+  });
+  await openChannel(client);
+  expect(screen.getByRole('region', { name: 'Channel rotation' })).toBeVisible();
+  expect(screen.getByLabelText('Successor channel ID')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Create successor' })).toBeDisabled();
+});
+
+it('hides rotation when capacity is omitted', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot()),
+  });
+  await openChannel(client);
+  expect(screen.queryByRole('region', { name: 'Channel rotation' })).toBeNull();
+});
+
+it('hides rotation when the channel is archived', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'exhausted', archived: true })),
+  });
+  await openChannel(client);
+  expect(screen.queryByRole('region', { name: 'Channel rotation' })).toBeNull();
+});
+
+it('creates a distinct successor without selecting it, joining, or clearing drafts', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'exhausted' })),
+    listChannels: vi.fn(async () => [summary()]),
+    createChannel: vi.fn(async () => ({ revision: 1n })),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Keep drafting' } });
+  fireEvent.change(screen.getByLabelText('Mentions'), { target: { value: 'agent:remy' } });
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  await waitFor(() =>
+    expect(client.createChannel).toHaveBeenCalledWith(
+      expect.objectContaining({ project: projectId, teamId, channelId: 'releases-2' }),
+    ),
+  );
+  expect(vi.mocked(client.createChannel).mock.calls[0][0]).not.toHaveProperty('expectedRevision');
+  expect(screen.getByLabelText('Channel ID')).toHaveValue(channelId);
+  expect(screen.getByLabelText('Message')).toHaveValue('Keep drafting');
+  expect(screen.getByLabelText('Mentions')).toHaveValue('agent:remy');
+  expect(screen.getByRole('button', { name: 'Archive source at rev 9007199254740993' })).toBeVisible();
+  expect(client.joinChannel).not.toHaveBeenCalled();
+  expect(client.leaveChannel).not.toHaveBeenCalled();
+  expect(client.archiveChannel).not.toHaveBeenCalled();
+  expect(client.postToChannel).not.toHaveBeenCalled();
+});
+
+it('archives only the captured source revision after a separate confirmation', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ revision: 11n, postCapacity: 'low' }))
+      .mockResolvedValue(snapshot({ revision: 12n, archived: true, postCapacity: undefined })),
+    listChannels: vi.fn(async () => [summary({ revision: 11n })]),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Archive source at rev 11' }));
+  await waitFor(() =>
+    expect(client.archiveChannel).toHaveBeenCalledWith(expect.objectContaining({ channelId, expectedRevision: 11n })),
+  );
+  expect(client.createChannel).toHaveBeenCalledTimes(1);
+  expect(client.joinChannel).not.toHaveBeenCalled();
+  expect(client.postToChannel).not.toHaveBeenCalled();
+  expect(await screen.findByText(/Readers can finish here/)).toBeVisible();
+});
+
+it('refuses to create when the successor already exists and never auto-archives', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'exhausted' })),
+    listChannels: vi.fn(async () => [summary(), summary({ channelId: 'releases-2', revision: 4n })]),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Still here' } });
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  expect(screen.getByRole('button', { name: 'Create successor' })).toBeDisabled();
+  expect(screen.queryByRole('button', { name: /Archive source at rev/ })).toBeNull();
+  expect(client.createChannel).not.toHaveBeenCalled();
+  expect(client.archiveChannel).not.toHaveBeenCalled();
+  expect(screen.getByLabelText('Message')).toHaveValue('Still here');
+  expect(screen.getByText(/already exists/i)).toBeVisible();
+});
+
+it('surfaces AlreadyExists without adopting the channel or replaying mutations', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'low' })),
+    listChannels: vi.fn(async () => [summary()]),
+    createChannel: vi.fn(async () => {
+      throw new ConnectError('exists', Code.AlreadyExists);
+    }),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft stays' } });
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  expect(await screen.findByText(/already exists/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Archive source at rev/ })).toBeNull();
+  expect(screen.getByLabelText('Message')).toHaveValue('Draft stays');
+  expect(screen.getByLabelText('Channel ID')).toHaveValue(channelId);
+  expect(client.archiveChannel).not.toHaveBeenCalled();
+  expect(client.joinChannel).not.toHaveBeenCalled();
+});
+
+it('drops a stale successor create after the operator leaves the source', async () => {
+  let release!: (value: { revision: bigint }) => void;
+  const pending = new Promise<{ revision: bigint }>((resolve) => {
+    release = resolve;
+  });
+  const client = mockClient({
+    listChannels: vi.fn(async () => [summary({ channelId: 'releases' }), summary({ channelId: 'ops' })]),
+    readChannel: vi.fn(async (input) => {
+      if (input.channelId === 'ops') {
+        return snapshot({
+          posts: [{ revision: 8n, messageId: 'msg-ops', sender: 'agent:remy', text: 'In ops', mentions: [] }],
+        });
+      }
+      return snapshot({
+        postCapacity: 'exhausted',
+        posts: [{ revision: 5n, messageId: 'msg-1', sender: 'agent:quinn', text: 'In releases', mentions: [] }],
+      });
+    }),
+    createChannel: vi.fn(async () => pending),
+  });
+  render(page({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: 'releases' }));
+  expect(await screen.findByText('In releases')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  fireEvent.click(screen.getByRole('button', { name: 'ops' }));
+  expect(await screen.findByText('In ops')).toBeVisible();
+  await act(async () => {
+    release({ revision: 1n });
+  });
+  expect(screen.queryByRole('button', { name: /Archive source at rev/ })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Channel rotation' })).toBeNull();
+  expect(screen.getByLabelText('Channel ID')).toHaveValue('ops');
+});
+
+it('keeps the captured archive revision when the live tip moves', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ revision: 11n, postCapacity: 'exhausted' }))
+      .mockResolvedValue(snapshot({ revision: 15n, postCapacity: 'exhausted' })),
+    listChannels: vi.fn(async () => [summary({ revision: 11n })]),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  expect(await screen.findByRole('button', { name: 'Archive source at rev 11' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  expect(await screen.findByText(/Channel changed to revision 15/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Archive source at rev 11' })).toBeDisabled();
+  expect(client.archiveChannel).not.toHaveBeenCalled();
+  expect(client.createChannel).toHaveBeenCalledTimes(1);
+});
+
+it('blocks rotation if the newly created channel has since been archived', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'low' })),
+    listChannels: vi
+      .fn()
+      .mockResolvedValueOnce([summary()])
+      .mockResolvedValue([summary(), summary({ channelId: 'releases-2', archived: true })]),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  expect(await screen.findByText(/new channel was archived/)).toBeVisible();
+  expect(screen.getByRole('button', { name: /Archive source at rev/ })).toBeDisabled();
+  expect(client.archiveChannel).not.toHaveBeenCalled();
+});
+
+it('keeps an uncertain create separate from confirmation even after discovery finds the ID', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'low' })),
+    listChannels: vi
+      .fn()
+      .mockResolvedValueOnce([summary()])
+      .mockResolvedValue([summary(), summary({ channelId: 'releases-2' })]),
+    createChannel: vi.fn().mockRejectedValue(new ConnectError('lost reply', Code.Unavailable)),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Successor channel ID'), { target: { value: 'releases-2' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create successor' }));
+  expect(await screen.findByText(/Creation could not be confirmed/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  expect(await screen.findByText(/already exists/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Archive source at rev/ })).toBeNull();
+  expect(client.archiveChannel).not.toHaveBeenCalled();
+  expect(client.createChannel).toHaveBeenCalledTimes(1);
+});
+
 it('keeps an exact keyed uncertain retry sendable after exhaustion', async () => {
   const client = mockClient({
     postToChannel: vi

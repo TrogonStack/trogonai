@@ -483,6 +483,26 @@ async fn channel_pages_cross_the_legacy_limit_and_recheck_both_callers() -> Resu
         assert_eq!(page.channels.len(), 1);
         assert_eq!(page.channels[0].channel_id, "room-127");
     }
+    // The proposed name is occupied on the second page. Even an unjoined
+    // caller can check directory metadata without reading channel contents.
+    if let Some(mut cli) = broker.channel_process("remy")? {
+        cli.args([
+            "--channel",
+            "room-000",
+            "rotate-preflight",
+            "--successor",
+            "room-128",
+            "--revision",
+            "1",
+        ]);
+        let output = run_command(cli, None).await?;
+        assert!(output.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        assert_eq!(report["ready"], false);
+        assert_eq!(report["blockers"], serde_json::Value::from(vec!["successor_exists"]));
+        assert_eq!(report["history_slots_remaining"], 4095);
+        assert_eq!(agent.list_channels(&next).await?, last);
+    }
     setup.roles.delete(&operator.key).await?;
     invoke(&app, &operator, "ListChannels", &next, StatusCode::FORBIDDEN).await?;
     setup.remove_remy().await?;
@@ -681,5 +701,309 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
     )?;
     assert_eq!(before_rejoin.posts.len(), 1);
     assert_eq!(before_rejoin.posts[0].text.as_deref(), Some("after-rejoin"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn archived_readers_drain_old_history_and_opt_into_successor_across_host_replacement_over_tls() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Administrator.as_str().into())
+        .await?;
+    let app = operator.router(&setup, &host);
+
+    const OLD: &str = "briefing";
+    const NEXT: &str = "briefing-next";
+    let scope = |channel_id: &str| CreateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(channel_id.into()),
+    };
+    let join = |channel_id: &str, revision| JoinChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(channel_id.into()),
+        expected_revision: Some(revision),
+    };
+    let read = |channel_id: &str, after_revision| ReadChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(channel_id.into()),
+        limit: Some(8),
+        after_revision,
+    };
+    let advance = |channel_id: &str, expected_revision, cursor| AdvanceReaderCursorRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(channel_id.into()),
+        expected_revision: Some(expected_revision),
+        cursor: Some(cursor),
+    };
+
+    invoke(&app, &operator, "CreateChannel", &scope(OLD), StatusCode::OK).await?;
+    invoke(&app, &operator, "JoinChannel", &join(OLD, 1), StatusCode::OK).await?;
+    broker.rpc("remy").await?.enroll(&enrollment("remy", "one")).await?;
+    broker.rpc("quinn").await?.enroll(&enrollment("quinn", "one")).await?;
+    let remy = broker.channels("remy").await?;
+    let quinn = broker.channels("quinn").await?;
+    assert_eq!(remy.join_channel(&join(OLD, 2)).await?.revision, Some(3));
+    assert_eq!(quinn.join_channel(&join(OLD, 3)).await?.revision, Some(4));
+
+    let mut posts = Vec::with_capacity(3);
+    for (expected, request_id, text) in [(4, "alpha", "first"), (5, "beta", "second"), (6, "gamma", "third")] {
+        let accepted = invoke(
+            &app,
+            &operator,
+            "PostToChannel",
+            &PostToChannelRequest {
+                project_id: setup::project().into(),
+                team_id: setup::team().into(),
+                channel_id: Some(OLD.into()),
+                expected_revision: Some(expected),
+                request_id: Some(request_id.into()),
+                text: Some(text.into()),
+                ..Default::default()
+            },
+            StatusCode::OK,
+        )
+        .await?;
+        posts.push(PostToChannelResponse::decode_from_slice(&accepted)?);
+    }
+    let [first, second, third] = posts.as_slice() else {
+        anyhow::bail!("expected three durable posts");
+    };
+    let first_revision = first.revision.ok_or_else(|| anyhow::anyhow!("first revision"))?;
+    let second_revision = second.revision.ok_or_else(|| anyhow::anyhow!("second revision"))?;
+    let third_revision = third.revision.ok_or_else(|| anyhow::anyhow!("third revision"))?;
+    assert_eq!((first_revision, second_revision, third_revision), (5, 6, 7));
+
+    // Different durable positions before the operator rotates the passive channel.
+    assert_eq!(
+        remy.advance_reader_cursor(&advance(OLD, 7, first_revision))
+            .await?
+            .revision,
+        Some(8)
+    );
+    let remy_before = remy.read_channel(&read(OLD, None)).await?;
+    assert_eq!(remy_before.cursor, Some(first_revision));
+    assert_eq!(
+        remy_before
+            .posts
+            .iter()
+            .map(|post| post.text.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("second"), Some("third")]
+    );
+    let quinn_before = quinn.read_channel(&read(OLD, None)).await?;
+    assert_eq!(quinn_before.cursor, Some(4));
+    assert_eq!(
+        quinn_before
+            .posts
+            .iter()
+            .map(|post| post.text.as_deref())
+            .collect::<Vec<_>>(),
+        [Some("first"), Some("second"), Some("third")]
+    );
+
+    invoke(
+        &app,
+        &operator,
+        "ArchiveChannel",
+        &ArchiveChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: Some(OLD.into()),
+            expected_revision: Some(8),
+        },
+        StatusCode::OK,
+    )
+    .await?;
+    invoke(&app, &operator, "CreateChannel", &scope(NEXT), StatusCode::OK).await?;
+
+    channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
+    drop(app);
+    drop(host);
+
+    let host = setup.host().await?;
+    let peers = host.register(&service).await?;
+    let channels = host.register_channels(&service).await?;
+    setup.js.query_account().await?;
+    let app = operator.router(&setup, &host);
+    let remy = broker.channels("remy").await?;
+    let quinn = broker.channels("quinn").await?;
+
+    let remy_after = remy.read_channel(&read(OLD, None)).await?;
+    assert_eq!((remy_after.archived, remy_after.joined), (Some(true), Some(true)));
+    assert_eq!(remy_after.cursor, Some(first_revision));
+    assert_eq!(remy_after.post_capacity, None);
+    assert_eq!(
+        remy_after
+            .posts
+            .iter()
+            .map(|post| (post.revision, post.text.as_deref(), post.message_id.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (Some(second_revision), Some("second"), second.message_id.as_deref()),
+            (Some(third_revision), Some("third"), third.message_id.as_deref()),
+        ]
+    );
+    let quinn_after = quinn.read_channel(&read(OLD, None)).await?;
+    assert_eq!((quinn_after.archived, quinn_after.joined), (Some(true), Some(true)));
+    assert_eq!(quinn_after.cursor, Some(4));
+    assert_eq!(
+        quinn_after
+            .posts
+            .iter()
+            .map(|post| (post.revision, post.text.as_deref(), post.message_id.as_deref()))
+            .collect::<Vec<_>>(),
+        [
+            (Some(first_revision), Some("first"), first.message_id.as_deref()),
+            (Some(second_revision), Some("second"), second.message_id.as_deref()),
+            (Some(third_revision), Some("third"), third.message_id.as_deref()),
+        ]
+    );
+
+    let archived_revision = remy_after
+        .revision
+        .ok_or_else(|| anyhow::anyhow!("archived channel revision"))?;
+    assert_eq!(
+        remy.advance_reader_cursor(&advance(OLD, archived_revision, third_revision))
+            .await?
+            .revision,
+        Some(archived_revision + 1)
+    );
+    let remy_caught_up = remy.read_channel(&read(OLD, None)).await?;
+    assert_eq!(remy_caught_up.cursor, Some(third_revision));
+    assert!(remy_caught_up.posts.is_empty());
+    assert_eq!(
+        quinn
+            .advance_reader_cursor(&advance(OLD, archived_revision + 1, third_revision))
+            .await?
+            .revision,
+        Some(archived_revision + 2)
+    );
+    let quinn_caught_up = quinn.read_channel(&read(OLD, None)).await?;
+    assert_eq!(quinn_caught_up.cursor, Some(third_revision));
+    assert!(quinn_caught_up.posts.is_empty());
+
+    let remy_directory = remy.list_channels(&list()).await?;
+    let quinn_directory = quinn.list_channels(&list()).await?;
+    assert_eq!(
+        remy_directory
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.archived))
+            .collect::<Vec<_>>(),
+        [
+            (Some(OLD), Some(true), Some(true)),
+            (Some(NEXT), Some(false), Some(false)),
+        ]
+    );
+    assert_eq!(remy_directory.channels, quinn_directory.channels);
+
+    // Opt into the successor independently; the archived membership is not inherited.
+    assert_eq!(remy.join_channel(&join(NEXT, 1)).await?.revision, Some(2));
+    assert_eq!(
+        remy.list_channels(&list())
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined))
+            .collect::<Vec<_>>(),
+        [(Some(OLD), Some(true)), (Some(NEXT), Some(true))]
+    );
+    assert_eq!(
+        quinn
+            .list_channels(&list())
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined))
+            .collect::<Vec<_>>(),
+        [(Some(OLD), Some(true)), (Some(NEXT), Some(false))]
+    );
+    let unjoined = quinn.read_channel(&read(NEXT, None)).await?;
+    assert_eq!((unjoined.joined, unjoined.archived), (Some(false), Some(false)));
+    assert_eq!(unjoined.post_capacity, None);
+    assert!(unjoined.posts.is_empty());
+
+    assert_eq!(quinn.join_channel(&join(NEXT, 2)).await?.revision, Some(3));
+    invoke(&app, &operator, "JoinChannel", &join(NEXT, 3), StatusCode::OK).await?;
+    let successor_post = PostToChannelResponse::decode_from_slice(
+        &invoke(
+            &app,
+            &operator,
+            "PostToChannel",
+            &PostToChannelRequest {
+                project_id: setup::project().into(),
+                team_id: setup::team().into(),
+                channel_id: Some(NEXT.into()),
+                expected_revision: Some(4),
+                request_id: Some("successor-note".into()),
+                text: Some("carry forward".into()),
+                ..Default::default()
+            },
+            StatusCode::OK,
+        )
+        .await?,
+    )?;
+    let remy_successor = remy.read_channel(&read(NEXT, None)).await?;
+    assert_eq!(remy_successor.joined, Some(true));
+    assert_eq!(remy_successor.posts.len(), 1);
+    assert_eq!(remy_successor.posts[0].text.as_deref(), Some("carry forward"));
+    assert_eq!(remy_successor.posts[0].message_id, successor_post.message_id);
+    let quinn_successor = quinn.read_channel(&read(NEXT, None)).await?;
+    assert_eq!(quinn_successor.joined, Some(true));
+    assert_eq!(quinn_successor.posts.len(), 1);
+    assert_eq!(quinn_successor.posts[0].text.as_deref(), Some("carry forward"));
+
+    setup.roles.delete(&operator.key).await?;
+    invoke(
+        &app,
+        &operator,
+        "CreateChannel",
+        &scope("briefing-stale"),
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    invoke(
+        &app,
+        &operator,
+        "ArchiveChannel",
+        &ArchiveChannelRequest {
+            project_id: setup::project().into(),
+            team_id: setup::team().into(),
+            channel_id: Some(NEXT.into()),
+            expected_revision: Some(5),
+        },
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    invoke(&app, &operator, "ReadChannel", &read(OLD, None), StatusCode::FORBIDDEN).await?;
+    setup
+        .roles
+        .put(&operator.key, ProjectRole::Member.as_str().into())
+        .await?;
+    invoke(&app, &operator, "ReadChannel", &read(OLD, None), StatusCode::OK).await?;
+
+    setup.remove_remy().await?;
+    assert!(remy.read_channel(&read(OLD, None)).await.is_err_and(denied));
+    assert!(remy.read_channel(&read(NEXT, None)).await.is_err_and(denied));
+    assert_eq!(
+        quinn.read_channel(&read(NEXT, None)).await?.posts[0].text.as_deref(),
+        Some("carry forward")
+    );
+
+    channels.stop().await.map_err(|_| anyhow::anyhow!("stop channels"))?;
+    peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())
 }

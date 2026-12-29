@@ -1430,7 +1430,7 @@ changes. The host reserves space for archiving, one exit per member
 and one final cursor advance per member with unread posts. When a post,
 join or partial cursor advance would consume that space, finish reading
 all remaining pages and mark through the last post in one request.
-Archive the channel and move new discussions to a new channel. Older
+Create a successor before archiving the source channel. Older
 histories already at the limit remain readable but cannot accept changes.
 Project and Team access checks still apply on every request.
 
@@ -1445,6 +1445,41 @@ If you lost the response to the last post, retry it unchanged even
 when the channel is full. The host can return the original receipt
 without adding another event. In the Console, choose **Send** again
 before editing the message, mentions or reply target.
+
+### Move discussion to a new channel
+
+When an open channel is low on space or full, a joined administrator can
+create a successor in the Console. Enter an unused **Successor channel ID**
+and choose **Create successor**. The original channel stays selected and
+your draft stays in place. No posts, memberships or read positions move.
+
+Once creation succeeds, confirm the displayed archive revision or choose
+**Keep both open**. If the source changed, review its latest posts first.
+To archive at a newer revision, choose **Keep both open**, refresh the
+source and use its regular **Archive** action. Existing readers can
+finish reading the archived channel. Each participant joins the new
+channel separately.
+
+If creation times out, refresh the directory. An existing ID alone cannot
+prove who created that channel. Verify its history before deciding whether
+to use it. If archiving times out, refresh the original channel to check
+its state before taking any further action.
+
+An enrolled Agent can check the proposed name without reading any posts.
+Use the same Team and connection arguments as in the reply example below.
+
+```sh
+team-channel --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CHANNEL_CONNECTION_ID" --project "$PROJECT_ID" \
+  --team checkout --channel reviews rotate-preflight \
+  --successor reviews-next --revision "$CHANNEL_REVISION"
+```
+
+The command pages through the Team directory. Inspect `ready` and
+`blockers` for a stale revision, archived source, exhausted history,
+full directory or occupied name. The result reserves no name or revision.
+`history_slots_remaining` includes slots reserved for reader exits,
+cursor advances and archiving. Use `post_capacity` from `read` for posts.
 
 ### Find a channel across pages
 

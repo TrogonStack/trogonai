@@ -9,11 +9,12 @@ use std::num::NonZeroU64;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
 };
-use trogon_team::ChannelScope;
+use trogon_team::{CHANNEL_HISTORY_LIMIT, ChannelScope};
 use trogon_team_rpc::{ChannelRpcClient, authenticated_worker};
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, ChannelPostCapacity, JoinChannelRequest, LeaveChannelRequest, ListChannelsRequest,
-    ListChannelsResponse, PostToChannelRequest, ProjectId, ReadChannelRequest, ReadChannelResponse, TeamId,
+    AdvanceReaderCursorRequest, ChannelPostCapacity, ChannelSummary, JoinChannelRequest, LeaveChannelRequest,
+    ListChannelsRequest, ListChannelsResponse, PostToChannelRequest, ProjectId, ReadChannelRequest,
+    ReadChannelResponse, TeamId,
 };
 
 /// Participate in a public Team channel as an enrolled Agent without replacing its connector.
@@ -46,6 +47,12 @@ fn require_channel_unless_list(options: &Options) -> Result<()> {
         }
         (Operation::List { .. }, Some(_)) => Err(anyhow!("list uses the whole team, omit --channel")),
         (_, None) => Err(anyhow!("--channel is required")),
+        (Operation::RotatePreflight { successor, .. }, Some(channel)) => {
+            ChannelScope::new(&options.tenant, &options.project, &options.team, channel)?;
+            ChannelScope::new(&options.tenant, &options.project, &options.team, successor)?;
+            ensure!(channel != successor, "successor must differ from --channel");
+            Ok(())
+        }
         (_, Some(channel)) => {
             ChannelScope::new(&options.tenant, &options.project, &options.team, channel)?;
             Ok(())
@@ -96,6 +103,18 @@ enum Operation {
         reply_to: Option<String>,
         #[arg(long)]
         mention: Vec<String>,
+    },
+    /// Read-only same-team rotation checks. Never creates, archives, joins, leaves or posts.
+    ///
+    /// Check directory metadata only. A Console administrator must still create the
+    /// successor and archive the source at the approved revision.
+    RotatePreflight {
+        /// Explicit successor channel ID on the same Project and Team. Must not already exist.
+        #[arg(long)]
+        successor: String,
+        /// Exact source revision from `read`. Refuse when the live tip differs.
+        #[arg(long)]
+        revision: NonZeroU64,
     },
 }
 
@@ -158,7 +177,11 @@ fn page(response: ReadChannelResponse) -> Result<Value> {
     Ok(Value::Object(page))
 }
 
-fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> Result<Value> {
+fn validate_channel_page(
+    response: ListChannelsResponse,
+    size: u32,
+    after: Option<&str>,
+) -> Result<(Vec<ChannelSummary>, Option<String>)> {
     let limit = usize::try_from(size)?;
     ensure!(response.channels.len() <= limit, "oversized channel page");
     let mut previous = after;
@@ -179,8 +202,12 @@ fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> 
             "invalid channel continuation"
         );
     }
-    let channels = response
-        .channels
+    Ok((response.channels, response.next_after_channel_id))
+}
+
+fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> Result<Value> {
+    let (channels, next) = validate_channel_page(response, size, after)?;
+    let channels = channels
         .into_iter()
         .map(|channel| {
             Value::Object(Map::from_iter([
@@ -192,10 +219,88 @@ fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> 
         })
         .collect();
     let mut page = Map::from_iter([("channels".into(), Value::Array(channels))]);
-    if let Some(next) = response.next_after_channel_id {
+    if let Some(next) = next {
         page.insert("next_after_channel_id".into(), next.into());
     }
     Ok(Value::Object(page))
+}
+
+// Inspect directory metadata only. A name in the directory cannot prove that a
+// previous create was ours, even when its revision is still one.
+fn rotate_preflight_report(
+    source: &ChannelSummary,
+    successor_id: &str,
+    expected: NonZeroU64,
+    successor_present: bool,
+    discovered: usize,
+) -> Result<Value> {
+    let id = source
+        .channel_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("missing source ID"))?;
+    ensure!(id != successor_id, "successor must differ from --channel");
+    let revision = source.revision.ok_or_else(|| anyhow!("missing source revision"))?;
+    let archived = source.archived.ok_or_else(|| anyhow!("missing archive status"))?;
+    let limit = CHANNEL_HISTORY_LIMIT.get();
+    ensure!((1..=limit).contains(&revision), "invalid source revision");
+    let mut blockers = Vec::new();
+    if revision != expected.get() {
+        blockers.push("stale_revision");
+    }
+    if archived {
+        blockers.push("source_archived");
+    }
+    if revision == limit {
+        blockers.push("history_exhausted");
+    }
+    if successor_present {
+        blockers.push("successor_exists");
+    }
+    if discovered >= DIRECTORY_LIMIT {
+        blockers.push("directory_full");
+    }
+    Ok(Value::Object(Map::from_iter([
+        ("source".into(), id.into()),
+        ("successor".into(), successor_id.into()),
+        ("revision".into(), revision.into()),
+        ("expected_revision".into(), expected.get().into()),
+        ("history_slots_remaining".into(), (limit - revision).into()),
+        ("ready".into(), blockers.is_empty().into()),
+        ("blockers".into(), blockers.into()),
+    ])))
+}
+
+const DIRECTORY_LIMIT: usize = 4096;
+const PAGE_SIZE: u32 = 128;
+
+async fn rotation_preflight(
+    rpc: &ChannelRpcClient,
+    mut request: ListChannelsRequest,
+    source_id: &str,
+    successor: &str,
+    expected: NonZeroU64,
+) -> Result<Value> {
+    let mut source = None;
+    let mut successor_present = false;
+    let mut discovered = 0;
+    loop {
+        let response = rpc.list_channels(&request).await?;
+        let (channels, next) = validate_channel_page(response, PAGE_SIZE, request.after_channel_id.as_deref())?;
+        discovered += channels.len();
+        for channel in channels {
+            if channel.channel_id.as_deref() == Some(source_id) {
+                source = Some(channel);
+            } else if channel.channel_id.as_deref() == Some(successor) {
+                successor_present = true;
+            }
+        }
+        if next.is_none() {
+            let source = source.ok_or_else(|| anyhow!("source channel absent from directory"))?;
+            return rotate_preflight_report(&source, successor, expected, successor_present, discovered);
+        }
+        ensure!(discovered < DIRECTORY_LIMIT, "incomplete channel discovery");
+        request.after_channel_id = next;
+    }
 }
 
 async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
@@ -289,6 +394,22 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
                 ("revision".into(), response.revision.into()),
                 ("message_id".into(), response.message_id.into()),
             ])));
+        }
+        Operation::RotatePreflight { successor, revision } => {
+            let source_id = channel_id.as_deref().ok_or_else(|| anyhow!("--channel is required"))?;
+            return rotation_preflight(
+                rpc,
+                ListChannelsRequest {
+                    project_id,
+                    team_id,
+                    page_size: Some(PAGE_SIZE),
+                    after_channel_id: None,
+                },
+                source_id,
+                &successor,
+                revision,
+            )
+            .await;
         }
     };
     Ok(Value::Object(Map::from_iter([("revision".into(), revision.into())])))
