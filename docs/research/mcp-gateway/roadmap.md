@@ -52,15 +52,17 @@ an executor to acquire credentials.
 
 Drive the following sequence through the client endpoint. Count provider
 `tools/call` requests independently from discovery and control traffic.
-Preserve the observed policy revision with each decision.
+Preserve the observed policy revision with each decision. Run the sequence
+from a clean fixture for each [marker placement](./runtime-guardrails.md#acceptance-cases)
+so the cumulative counts apply to each run.
 
 | Action | Expected evidence | Cumulative tool calls |
 | --- | --- | ---: |
 | List and invoke the approved lookup | One approved schema, one safe result and a correlated [audit record](./invocation-audit.md) | 1 |
 | List and call by name as the second principal | No matching metadata and a refusal | 1 |
-| Select again as the first caller, withdraw the permit and wait for the reader to observe it | Record the propagation delay separately | 1 |
+| Select again as the first caller, withdraw every applicable agent and ancestor permit and wait for the reader to observe the revocation | Record the propagation delay separately | 1 |
 | Invoke the saved selection and list again | Refusal before dispatch and no matching schema | 1 |
-| Restore authorization through fresh admission and return a result that fails the [release checks](./runtime-guardrails.md) | A recorded provider response and no released provider content | 2 |
+| Restore authorization through fresh admission and return a valid result with a synthetic private marker in the selected representation | Recorded response, zero provider bytes released and zero marker occurrences outside the isolated fixture | 2 |
 | Reconnect and recover that invocation | Authorized status only, without another send | 2 |
 
 Run the [failover cases](./failover-cases.md) with independent processes
