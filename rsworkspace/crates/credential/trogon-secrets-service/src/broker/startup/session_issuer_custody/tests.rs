@@ -322,7 +322,7 @@ async fn configured_custody_requires_a_data_plane_token_scope() {
 fn trusted_session_series_matches_policy_tenant() {
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).expect("tenant");
     let policy = policy_for(&tenant);
-    let (custody_tenant, series) = super::trusted_session_series(&policy).expect("series");
+    let (custody_tenant, series) = super::trusted_session_series(policy.tenant()).expect("series");
     assert_eq!(custody_tenant.as_str(), tenant.as_str());
     assert_eq!(series.tenant().as_str(), tenant.as_str());
     assert!(matches!(

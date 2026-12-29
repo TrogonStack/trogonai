@@ -179,7 +179,47 @@ trogon-secrets-service sealing-streams provision \
 The command creates missing streams and validates existing ones. It leaves
 incompatible streams unchanged. It does not initialize any tenant keys.
 
-Provisioning initializes the series in the protected `SEALING_DATA_KEYS`
+### First Session generation
+
+Only an operator can initialize generation 1. Run this command once for
+a new series, before enabling writers. Set `TENANT_ACCOUNT` to the account
+public key in the authorized tenant owners map.
+
+```sh
+trogon-secrets-service --config /etc/trogon/secrets-service.toml \
+  session-series initialize \
+  --operator-nats-file /etc/trogon/sealing-operator.toml \
+  --tenant "$TENANT_ACCOUNT" \
+  --session-namespace sessions \
+  --minimum-replicas 3 \
+  --confirm-first-creation "${TENANT_ACCOUNT}.SESSION_EVENTS"
+```
+
+The operator file supplies authenticated TLS credentials for
+`SEALING_DATA_KEYS` and `SEALING_KEY_INVALIDATIONS`. The command uses the
+same file validation as `sealing-streams provision`. It reads retained
+events with the configured Session history reader identity. Its
+`ready_session_history` tenant, namespace and minimum replica count must
+match the arguments. The namespace never establishes tenant identity.
+
+Enable the broker and configure Key Custody NATS, the OpenBao data-plane
+workload JWT and an independently managed restore fence. Provision the
+protected streams, Key Custody view and fence before initialization.
+Ordinary startup and lease issuance never create a series.
+
+Initialization refuses an existing generation, a registry tombstone,
+retained facts for the series, incomplete or malformed history, or a
+changed stream incarnation. The operator must confirm that this is a
+new series even if no history remains. This command cannot recover
+a restored series.
+
+The command checks the restore epoch before creation and verifies the
+history, unspent first generation and epoch afterward. If verification fails
+or the write acknowledgment is lost, generation 1 may already exist. Keep writers
+stopped and inspect the registry, retained history and restore fence.
+Do not retry automatically.
+
+The registry uses the protected `SEALING_DATA_KEYS`
 JetStream bucket with at least three replicas. Each `SessionGenerationRecord`
 tracks the current generation, creation time, last reservation time and
 units spent. The platform wrap comes first. Customer-managed tenants require

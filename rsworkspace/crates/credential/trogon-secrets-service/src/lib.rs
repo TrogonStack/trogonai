@@ -153,6 +153,7 @@ mod openbao_address_error;
 #[path = "../tests/support/openbao.rs"]
 mod openbao_fixture;
 mod openbao_section_wire;
+mod operator_nats;
 mod owner_holding;
 mod owner_tenants;
 pub mod provider_app_client_authentication;
@@ -212,6 +213,8 @@ mod session_lease_section_wire;
 pub mod session_lease_server;
 pub mod session_lease_startup;
 mod session_lease_wire;
+#[cfg(feature = "connector-authority")]
+mod session_series;
 mod setting_source;
 mod setting_value;
 pub mod stage_custody;

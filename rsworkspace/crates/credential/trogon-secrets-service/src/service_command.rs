@@ -3,6 +3,8 @@ use clap::Subcommand;
 use super::ConfigCommand;
 use crate::broker::executor_authority::provisioning::ExecutorRegistrationCommand;
 use crate::sealing_streams::SealingStreamsCommand;
+#[cfg(feature = "connector-authority")]
+use crate::session_series::SessionSeriesCommand;
 
 /// What the secrets service does other than serve releases, which it does
 /// when no command is given.
@@ -27,5 +29,11 @@ pub enum ServiceCommand {
     SealingStreams {
         #[command(subcommand)]
         command: SealingStreamsCommand,
+    },
+    /// Initializes the first Session sealing generation with an operator NATS identity.
+    #[cfg(feature = "connector-authority")]
+    SessionSeries {
+        #[command(subcommand)]
+        command: SessionSeriesCommand,
     },
 }

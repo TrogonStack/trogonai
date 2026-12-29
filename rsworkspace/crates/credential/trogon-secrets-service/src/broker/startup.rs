@@ -41,6 +41,8 @@ mod session_issuer_custody;
 #[cfg(feature = "connector-authority")]
 mod session_sealing;
 #[cfg(feature = "connector-authority")]
+mod session_series_init;
+#[cfg(feature = "connector-authority")]
 mod stage_exchange;
 #[cfg(feature = "connector-authority")]
 pub use connector_authorities::{
@@ -58,6 +60,8 @@ pub use session_issuer_custody::ConfiguredSessionGenerationCustody;
 pub use session_sealing::{
     ConfiguredSessionFactCodec, ConfiguredSessionOpenKeys, CustodySessionOpenKeys, SessionOpenKeyError,
 };
+#[cfg(feature = "connector-authority")]
+pub use session_series_init::{SessionSeriesOperatorError, UnsafeSessionSeriesRestore};
 
 use super::admission::{NativeAdmission, UnavailableFacts};
 use super::custody_runtime::CustodyRuntime;
