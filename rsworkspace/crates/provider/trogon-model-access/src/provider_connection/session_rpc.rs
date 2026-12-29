@@ -9,6 +9,10 @@ pub use storage::SessionStorage;
 mod owned;
 #[cfg(any(test, feature = "team-sessions"))]
 pub use owned::{OwnedSessionReply, OwnedSessionTurn};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+mod preissued_review;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use preissued_review::{PreissuedSessionReview, PreissuedSessionReviewError};
 
 /// A host callback after native model admission. Only the selected model is
 /// passed to the observer, never the request, credentials or caller identity.

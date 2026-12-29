@@ -100,30 +100,46 @@ pub(super) enum Endpoint {
     Owned(session_rpc::OwnedSessionTurn),
 }
 
-/// Install the local TLS upstream before either path can execute the guest.
-pub(super) async fn serve_turn(
-    endpoint: Endpoint,
-    routes: &Routes,
+pub(super) struct Upstream {
+    listener: tokio::net::TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
     row: ProviderWire,
-    pinned: PinnedSessionTurn,
-    custody: &SessionCustody,
-    prompt: String,
-) -> Result<String> {
-    let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
-    *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
-        row.uri(),
-        listener.local_addr()?,
-        ServerName::try_from(row.host())?,
-        connector,
-        Duration::from_secs(60),
-    ));
-    let turn = Uuid::new_v4();
-    let upstream = async {
+}
+
+impl Upstream {
+    pub(super) async fn install(routes: &Routes, row: ProviderWire) -> Result<Self> {
+        let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
+        *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
+            row.uri(),
+            listener.local_addr()?,
+            ServerName::try_from(row.host())?,
+            connector,
+            Duration::from_secs(60),
+        ));
+        Ok(Self {
+            listener,
+            acceptor,
+            row,
+        })
+    }
+
+    pub(super) async fn answer(
+        self,
+        turn: Uuid,
+        pinned: &PinnedSessionTurn,
+        custody: &SessionCustody,
+        prompt: &str,
+    ) -> Result<String> {
+        let Self {
+            listener,
+            acceptor,
+            row,
+        } = self;
         let (socket, _) = listener.accept().await?;
         let mut tls = acceptor.accept(socket).await?;
-        let (headers, body) = read_request(&mut tls, row.body(&prompt).len()).await;
-        row.assert_request(&headers, &body, &prompt, custody);
-        let text = peer::review_model(&prompt).await?;
+        let (headers, body) = read_request(&mut tls, row.body(prompt).len()).await;
+        row.assert_request(&headers, &body, prompt, custody);
+        let text = peer::review_model(prompt).await?;
         ensure!(!text.trim().is_empty(), "empty model output");
         // The Session journal scopes the caller's RPC UUID to the owner
         // and Session. Pin that identity separately from the wire reply.
@@ -139,7 +155,21 @@ pub(super) async fn serve_turn(
         tls.write_all(&row.reply_with_text(&text, "", 1)).await?;
         tls.shutdown().await?;
         Ok::<_, anyhow::Error>(text)
-    };
+    }
+}
+
+/// Install the local TLS upstream before either path can execute the guest.
+pub(super) async fn serve_turn(
+    endpoint: Endpoint,
+    routes: &Routes,
+    row: ProviderWire,
+    pinned: PinnedSessionTurn,
+    custody: &SessionCustody,
+    prompt: String,
+) -> Result<String> {
+    let provider = Upstream::install(routes, row).await?;
+    let turn = Uuid::new_v4();
+    let upstream = provider.answer(turn, &pinned, custody, &prompt);
     let dispatch = async {
         match endpoint {
             Endpoint::Rpc(client) => {

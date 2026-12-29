@@ -373,22 +373,32 @@ never authorizes a tool call.
 
 ### Run one review on the installed Session
 
-When the launch owner also hosts the measured guest, set the turn limit to
-`NonZeroU32::MIN` and use `BeforePrompt`. Call
-`SessionWorker::run_with_owned_session_turn` with the launch from
-`into_review_run`. The callback receives the restricted Peer client and one
-`OwnedSessionTurn` bound to the installed Session. Use the connection revision
-from the authenticated owner and a fresh turn ID for this invocation.
+When the launch owner hosts the measured guest, use
+`SessionWorker::run_preissued_session_review_once` with the
+`trusted-acp-peer` feature. Start from a worker with independent execution
+and model approvals. The worker verifies its own Ready route, reads the
+assignment from the issuer and claims that revision. It enrolls one Peer
+with `BeforePrompt` and a limit of one turn.
 
 ```rust,no_run
-|rpc, turn| async move {
-    run_enrolled_once(&rpc, acp_client, acp_responder, run, async move |prompt| {
-        let answer = turn.run(revision, turn_id, prompt).await
-            .map_err(|_| anyhow::anyhow!("Session turn failed"))?;
-        Ok(answer.text)
-    }).await
-}
+let review = PreissuedSessionReview {
+    broker: verified_account,
+    peer: requester,
+    client: restricted_peer_client,
+    responder: acp_responder,
+    acp_prefix,
+    revision: connection_revision,
+    turn_id,
+};
+let outcome = worker
+    .run_preissued_session_review_once(&session_nats, &owner_js, review, shutdown)
+    .await?;
 ```
+
+Use the connection revision from the authenticated owner and a fresh,
+nonzero turn ID. The restricted Peer connection needs both review input
+and ACP client grants. Keep the owner credentials separate. The worker
+releases its binding on completion and leaves the assignment for its issuer.
 
 Preprovision the streams for a dedicated ACP prefix. Use lowercase ASCII
 letters, digits, underscores and hyphens. Never share a prefix between
@@ -411,8 +421,12 @@ matches the guest's sealed answer. A declined review returns the fixed
 reply without starting the responder. After committing a reply and
 acknowledging the original, the worker keeps its attachment for up to
 120 seconds while the sender processes the reply. Only an application
-acknowledgment for that exact reply confirms delivery. If the wait fails,
-check the existing receipt before retrying.
+acknowledgment for that exact reply confirms delivery. A temporary status
+lookup failure retries only the read within the same deadline. If the
+wait fails, check the existing receipt before retrying. A
+`ResponderShutdown` error means the sender acknowledged the reply but
+the worker could not confirm ACP cleanup. Inspect the responder before
+starting another one. Do not repeat the model turn.
 
 Await the worker inside its supervisor. Stopping the owner cancels any
 in-flight invocation. It cannot undo a provider call that already ran.

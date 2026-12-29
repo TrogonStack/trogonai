@@ -1,5 +1,7 @@
 //! Exercise the signed Session endpoint and restricted Peer as one lifetime.
 
+mod assigned;
+
 use std::{future, num::NonZeroU32, sync::Arc, time::Duration};
 
 use futures_util::StreamExt;
@@ -38,6 +40,7 @@ pub(in super::super::super) enum JoinedRpc {
     Handoff,
     SignedReview,
     GuestReview,
+    AssignedReview,
     OwnedGuestReview,
     OwnedDecline,
     DeclineReview,
@@ -64,6 +67,7 @@ async fn check(case: JoinedRpc) {
         case,
         JoinedRpc::SignedReview
             | JoinedRpc::GuestReview
+            | JoinedRpc::AssignedReview
             | JoinedRpc::OwnedGuestReview
             | JoinedRpc::OwnedDecline
             | JoinedRpc::DeclineReview
@@ -141,6 +145,12 @@ async fn ready_pair_joined_rpc_owned_decline_does_not_invoke_session_over_tls() 
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_broker_stall_drops_worker_before_cleanup_over_tls() {
     check(JoinedRpc::BrokerStall).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_discovers_assigned_reviewer_over_tls() {
+    check(JoinedRpc::AssignedReview).await;
 }
 
 impl ManagedSession {
@@ -390,6 +400,133 @@ impl ManagedSession {
                 }
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
             }
+            JoinedRpc::AssignedReview => {
+                use super::guest_handoff::{PinnedSessionTurn, Upstream};
+                let lead = routes
+                    .own_team_session(
+                        self.history.runtime.clone(),
+                        &lead_policy,
+                        js,
+                        mapping("quinn"),
+                        u64::MAX,
+                    )
+                    .await
+                    .unwrap();
+                let sender = access.resolve("quinn").await.unwrap();
+                let team_host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
+                let reviewer_id = &review_ready.identity().agent_revision().agent_id;
+                team_host.grant_review(js, reviewer_id).await.unwrap();
+                let mut replacement = broker.host();
+                replacement.arg("--session-input");
+                let team_host = team_host.replace(replacement).await.unwrap();
+
+                let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
+                let attempt = review_ready.launch();
+                let pin = ReadyAttemptPin::new(&attempt.attempt, attempt.start_digest).unwrap();
+                let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
+                let inventory_revision = issuer
+                    .create(review_ready.identity(), &account, &pin, &remy, u64::MAX)
+                    .await
+                    .unwrap();
+                let revision = turn::revision(&review_routes, &review_ready).await;
+                let turn_id = uuid::Uuid::new_v4();
+                let pinned = PinnedSessionTurn {
+                    expected: reviewer.expected_turn.clone(),
+                    key: reviewer.history.key.clone(),
+                    tenant: routes.tenant.to_string(),
+                    person: person.clone(),
+                    project: review_ready.identity().project_id().value.clone(),
+                    connection: review_ready.identity().primary().route.connection_id.value.clone(),
+                    revision: revision.as_u64(),
+                };
+                let row = super::super::provider_wire::ProviderWire::for_driver(&review_policy.driver);
+                let provider = Upstream::install(&attached, row).await.unwrap();
+                let observer = broker.service().await;
+                let mut prompts = observe_prompts(&observer).await;
+                let task = peer::assignment_text().await.unwrap();
+                let responder = broker.agent_client("remy").await;
+                use crate::provider_connection::session_rpc::{PreissuedSessionReview, PreissuedSessionReviewError};
+                let config = |caller: &str| PreissuedSessionReview {
+                    broker: account.clone(),
+                    peer: broker.requester(caller),
+                    client: worker_client.clone(),
+                    responder: responder.clone(),
+                    acp_prefix: "checkout_reviewer".into(),
+                    revision,
+                    turn_id,
+                };
+                // A single publisher must not attest both execution and model access.
+                let mut shared = worker();
+                Arc::make_mut(&mut shared.access).live = review_routes.launches.live.clone();
+                assert!(matches!(
+                    shared
+                        .run_preissued_session_review_once(&owner, js, config("remy"), future::pending())
+                        .await,
+                    Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                        TeamBindingError::Ready(_)
+                    )))
+                ));
+                // A different caller on the same account cannot spend this
+                // assignment. Neither refusal nor shutdown may publish a binding.
+                assert!(matches!(
+                    worker()
+                        .run_preissued_session_review_once(&owner, js, config("quinn"), future::pending())
+                        .await,
+                    Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                        TeamBindingError::Assignment
+                    )))
+                ));
+                assert_eq!(
+                    worker()
+                        .run_preissued_session_review_once(&owner, js, config("remy"), future::ready(()))
+                        .await
+                        .unwrap(),
+                    None
+                );
+                assert!(sessions.entry(&session_key).await.unwrap().is_none());
+                assert_eq!(endpoint().await.status, Some(async_nats::StatusCode::NO_RESPONDERS));
+                let review = worker().run_preissued_session_review_once(&owner, js, config("remy"), future::pending());
+                let operate = async {
+                    let id = assigned::send_for_review(broker, &team_host, reviewer_id, &task)
+                        .await
+                        .unwrap();
+                    let prompt = check_review_prompt(&mut prompts, true).await;
+                    ensure_assigned_prompt(&prompt, &task).unwrap();
+                    let reply = provider.answer(turn_id, &pinned, custody, &prompt).await.unwrap();
+                    tokio::time::timeout(Duration::from_secs(60), observe_unread_reply(&team_host, &id))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    peer::turn(broker.agent_client("quinn").await, broker.peer("quinn"), "quinn", reply)
+                        .await
+                        .unwrap();
+                };
+                let both = async {
+                    let check_review = async { assert_eq!(review.await.unwrap(), Some(())) };
+                    tokio::join!(Box::pin(check_review), Box::pin(operate));
+                };
+                tokio::time::timeout(Duration::from_secs(300), lead.supervise(Box::pin(both)))
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
+                assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+                assert_eq!(
+                    issuer
+                        .read_nonexclusive(review_ready.identity(), &account, &pin)
+                        .await
+                        .unwrap()
+                        .revision(),
+                    inventory_revision
+                );
+                issuer
+                    .revoke(review_ready.identity(), &account, &pin, &remy, inventory_revision)
+                    .await
+                    .unwrap();
+                assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
+                assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
+                team_host.stop().await.unwrap();
+            }
             JoinedRpc::Handoff
             | JoinedRpc::SignedReview
             | JoinedRpc::GuestReview
@@ -543,14 +680,7 @@ impl ManagedSession {
                         // This observer belongs to the test harness. Neither Peer may
                         // subscribe to the reviewer's inbound ACP requests.
                         let observer = broker.service().await;
-                        let mut prompts = observer
-                            .subscribe(acp_nats::nats::commands::PromptSubject::new(
-                                &acp_nats::AcpPrefix::new("checkout_reviewer").unwrap(),
-                                &acp_nats::AcpSessionId::new("session-remy").unwrap(),
-                            ))
-                            .await
-                            .unwrap();
-                        observer.flush().await.unwrap();
+                        let mut prompts = observe_prompts(&observer).await;
                         let expected = task.clone();
                         let resume = async {
                             start.send(expected).unwrap();
@@ -674,22 +804,7 @@ async fn wait_for_unread_reply(
     id: &str,
     completion: &mut oneshot::Receiver<Result<(), TrustedPeerRunError>>,
 ) -> anyhow::Result<()> {
-    let observe = async {
-        loop {
-            let activity = host.activity().await?;
-            let original = activity.entries.iter().any(|entry| {
-                entry.handoff_id.as_deref() == Some(id) && entry.status.as_deref() == Some("acknowledged")
-            });
-            let reply = activity
-                .entries
-                .iter()
-                .any(|entry| entry.reply_to.as_deref() == Some(id) && entry.status.as_deref() != Some("acknowledged"));
-            if original && reply {
-                return Ok::<_, anyhow::Error>(());
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    };
+    let observe = observe_unread_reply(host, id);
     tokio::select! {
         biased;
         outcome = &mut *completion => panic!("worker stopped before reply acknowledgment: {outcome:?}"),
@@ -721,10 +836,40 @@ async fn resume_when_attached(host: &Host, agent_id: &str, id: &str) -> anyhow::
     host.control(id, "resume", 2).await
 }
 
-async fn check_review_prompt(prompts: &mut async_nats::Subscriber, review: bool) {
+async fn observe_unread_reply(host: &Host, id: &str) -> anyhow::Result<()> {
+    loop {
+        let activity = host.activity().await?;
+        let original = activity
+            .entries
+            .iter()
+            .any(|entry| entry.handoff_id.as_deref() == Some(id) && entry.status.as_deref() == Some("acknowledged"));
+        let reply = activity
+            .entries
+            .iter()
+            .any(|entry| entry.reply_to.as_deref() == Some(id) && entry.status.as_deref() != Some("acknowledged"));
+        if original && reply {
+            return Ok::<_, anyhow::Error>(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+async fn observe_prompts(observer: &async_nats::Client) -> async_nats::Subscriber {
+    let prompts = observer
+        .subscribe(acp_nats::nats::commands::PromptSubject::new(
+            &acp_nats::AcpPrefix::new("checkout_reviewer").unwrap(),
+            &acp_nats::AcpSessionId::new("session-remy").unwrap(),
+        ))
+        .await
+        .unwrap();
+    observer.flush().await.unwrap();
+    prompts
+}
+
+async fn check_review_prompt(prompts: &mut async_nats::Subscriber, review: bool) -> String {
     use agent_client_protocol::v1::schema::{ContentBlock, PromptRequest};
 
-    let frame = tokio::time::timeout(Duration::from_secs(5), prompts.next())
+    let frame = tokio::time::timeout(Duration::from_secs(20), prompts.next())
         .await
         .unwrap()
         .expect("missing ACP request");
@@ -744,6 +889,7 @@ async fn check_review_prompt(prompts: &mut async_nats::Subscriber, review: bool)
     } else {
         assert!(!text.text.lines().any(|line| line.starts_with("Trusted review focus:")));
     }
+    text.text.clone()
 }
 
 fn ensure_assigned_prompt(prompt: &str, expected: &str) -> anyhow::Result<()> {
