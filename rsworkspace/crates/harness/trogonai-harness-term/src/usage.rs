@@ -16,8 +16,7 @@ use trogonai_harness_usage::report::{ModelRow, Scope, parse_model_rows};
 use trogonai_harness_usage::view::Views;
 
 use crate::Runtime;
-
-const MAX_MODEL_NAME_BYTES: usize = 256;
+use crate::constants::MAX_MODEL_NAME_BYTES;
 
 pub(crate) struct Usage {
     pub(crate) menu: State,

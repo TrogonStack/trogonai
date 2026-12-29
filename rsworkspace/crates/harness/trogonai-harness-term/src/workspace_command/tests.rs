@@ -101,3 +101,49 @@ fn a_workspace_command_the_host_cannot_speak_for_is_shown_alone() {
     assert!(request.repository_git_programs().is_empty());
     assert!(!request.repository_git_programs_incomplete());
 }
+
+#[test]
+fn command_lines_preserve_split_scalars_and_keep_streams_separate() {
+    let mut lines = Lines::default();
+    assert!(lines.take(Stream::Stdout, b"\xe2\x82").is_none());
+    assert_eq!(lines.take(Stream::Stderr, b"error\n").as_deref(), Some("error\n"));
+    assert_eq!(lines.take(Stream::Stdout, b"\xac\n").as_deref(), Some("€\n"));
+}
+
+#[test]
+fn command_lines_redact_split_assignments_before_display() {
+    let mut lines = Lines::default();
+    assert!(lines.take(Stream::Stdout, b"passw").is_none());
+    let shown = lines.take(Stream::Stdout, b"ord=fixture\n").unwrap();
+    assert!(shown.contains("[redacted]"));
+    assert!(!shown.contains("fixture"));
+}
+
+#[test]
+fn finishing_a_command_flushes_unterminated_output_once_and_leaves_empty_streams_alone() {
+    let mut lines = Lines::default();
+    assert_eq!(lines.take(Stream::Stdout, b"first\nnext ").as_deref(), Some("first\n"));
+    assert!(lines.take(Stream::Stdout, b"line").is_none());
+    assert_eq!(lines.finish(Stream::Stdout).as_deref(), Some("next line\n"));
+    assert!(lines.finish(Stream::Stdout).is_none());
+    assert!(lines.finish(Stream::Stderr).is_none());
+}
+
+#[test]
+fn a_deadline_flushes_both_redacted_streams_and_preserves_the_original_error() {
+    let mut lines = Lines::default();
+    assert!(lines.take(Stream::Stdout, b"progress").is_none());
+    assert!(lines.take(Stream::Stderr, b"passw").is_none());
+    assert!(lines.take(Stream::Stderr, b"ord=fixture").is_none());
+    let mut output = Vec::new();
+    let result = lines.complete(Err(HostToolError::Deadline), |stream, text| {
+        output.push((stream, text.to_owned()));
+        Err(HostToolError::Failed)
+    });
+    assert!(matches!(result, Err(HostToolError::Deadline)));
+    assert_eq!(output.len(), 2);
+    assert_eq!(output[0], (Stream::Stdout, "progress\n".to_owned()));
+    assert_eq!(output[1].0, Stream::Stderr);
+    assert!(output[1].1.contains("[redacted]"));
+    assert!(!output[1].1.contains("fixture"));
+}

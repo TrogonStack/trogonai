@@ -45,7 +45,9 @@ imports.
 
 `hosted-acp` runs one ACP turn over standard input and output. Its
 `hosted-model` import accepts headers and a request body. The host owns the
-destination, credential and approval for each POST. See the
+destination, credential and approval for each POST. The `hosted-hooks`
+import offers the lifecycle events of the isolated hook the launcher
+selected. Without a hook the guest receives an empty event list. See the
 [hosted launcher](../../docs/reference/harness/hosted-wasm.md).
 
 First-party packages live under `wit/deps/trogonstack-trogonai-*-0.1.0/` so they

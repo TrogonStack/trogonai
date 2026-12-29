@@ -5,7 +5,9 @@
 //! checker and approver, the hook and the OTLP exporter) is built from
 //! [`component_engine_config`], so code precompiled once for that
 //! configuration (`trogonai_harness_tool_roles::precompile_component`) loads
-//! on any of them. Wasmtime checks its version, the engine's settings, the
+//! on any of them. The hosted ACP engine replaces epoch interruption with
+//! fuel metering and needs code precompiled with that same change.
+//! Wasmtime checks its version, the engine's settings, the
 //! target and the CPU features before it accepts precompiled code, and refuses
 //! a mismatch with an error; the component is then compiled from its `.wasm`.
 //!
@@ -17,7 +19,7 @@
 use wasmtime::component::Component;
 use wasmtime::{Config, Engine, Precompiled};
 
-/// The settings every component engine in the harness shares:
+/// The default settings for component engines in the harness:
 /// component-model async, and epoch interruption so a deadline stops a guest
 /// that never yields.
 #[must_use]
@@ -53,7 +55,7 @@ impl<'a> EmbeddedComponent<'a> {
     ///
     /// # Safety
     ///
-    /// `precompiled` must be what `precompile_component` made from this
+    /// `precompiled` must be what Wasmtime's `Engine::precompile_component` made from this
     /// component's `.wasm`, and come from a source as trusted as the program's
     /// own code, such as bytes compiled into the binary by the build that
     /// made them. Wasmtime runs precompiled code as it is: other bytes can

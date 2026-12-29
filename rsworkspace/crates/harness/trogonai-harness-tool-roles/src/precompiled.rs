@@ -18,10 +18,10 @@
 use std::path::Path;
 
 use trogonai_harness_host_native::EmbeddedComponent;
-use wasmtime::Engine;
 use wasmtime::component::Component;
+use wasmtime::{Config, Engine};
 
-use crate::{check_component_imports, engine_config, load_component_bytes};
+use crate::{check_component_imports, engine_config, load_component_bytes, metered_engine_config};
 
 /// Compiles the component `wasm` for `target`, a Rust target triple such as
 /// `x86_64-unknown-linux-gnu`, as [`crate::engine`] would compile it there.
@@ -34,17 +34,33 @@ use crate::{check_component_imports, engine_config, load_component_bytes};
 ///
 /// Returns why the target is unknown or the component does not compile.
 pub fn precompile_component(wasm: &[u8], target: Option<&str>) -> anyhow::Result<Vec<u8>> {
-    let mut config = engine_config();
+    precompile(engine_config(), wasm, target)
+}
+
+/// Compiles a guest for [`crate::metered_engine`] with fuel accounting.
+/// The target follows the same rules as [`precompile_component`].
+///
+/// # Errors
+///
+/// Returns why the target is unknown or the component does not compile.
+pub fn precompile_metered_component(wasm: &[u8], target: Option<&str>) -> anyhow::Result<Vec<u8>> {
+    precompile(metered_engine_config(), wasm, target)
+}
+
+fn precompile(mut config: Config, wasm: &[u8], target: Option<&str>) -> anyhow::Result<Vec<u8>> {
     if let Some(target) = target {
         config.target(target)?;
     }
     Ok(Engine::new(&config)?.precompile_component(wasm)?)
 }
 
-/// Loads `component` on `engine`, refusing a forbidden import as
-/// [`load_component_bytes`] does: from its precompiled code when it has some
-/// Wasmtime accepts, otherwise by compiling its `.wasm`.
-pub(crate) fn load_embedded_component(engine: &Engine, component: &EmbeddedComponent<'_>) -> anyhow::Result<Component> {
+/// Loads the embedded code when compatible with `engine` and compiles the
+/// original WebAssembly otherwise. Both paths enforce the same import policy.
+///
+/// # Errors
+///
+/// Returns an error if the component cannot load or imports a forbidden interface.
+pub fn load_embedded_component(engine: &Engine, component: &EmbeddedComponent<'_>) -> anyhow::Result<Component> {
     match component.load_precompiled(engine) {
         Some(loaded) => check_component_imports(engine, loaded, Path::new(component.name())),
         None => load_component_bytes(engine, component.name(), component.wasm()),

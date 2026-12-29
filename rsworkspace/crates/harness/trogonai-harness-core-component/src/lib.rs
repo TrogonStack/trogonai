@@ -12,4 +12,6 @@ pub use trogonai_harness_guest_runtime::*;
 #[allow(unsafe_code)]
 mod bindings;
 #[cfg(feature = "hosted")]
+mod constants;
+#[cfg(feature = "hosted")]
 mod hosted;

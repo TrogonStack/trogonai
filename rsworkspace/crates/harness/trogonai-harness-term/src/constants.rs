@@ -5,6 +5,8 @@ pub(crate) const BELL: &[u8] = b"\x07";
 
 pub(crate) const MAX_STORED_HISTORY_TURNS: usize = 100_000;
 
+pub(crate) const MAX_MODEL_NAME_BYTES: usize = 256;
+
 pub(crate) const MAX_SESSION_BYTES: usize = 16 * 1024 * 1024;
 
 pub(crate) const MAX_SESSION_IMAGE_BYTES: usize = 8 * 1024 * 1024;

@@ -187,6 +187,8 @@ require_world_import "$printed" durable-bound-embed trogonstack:trogonai-provide
 for world in core terminal embed durable-embed skills-embed; do
   forbid_world_import "$printed" "$world" trogonstack:trogonai-provider/host-provider-binding@0.1.0
 done
+require_world_import "$printed" terminal language-sessions
+require_world_import "$printed" terminal guest-journal
 require_world_import "$printed" skills-embed host-skills
 for world in core terminal embed durable-embed durable-bound-embed hosted-acp; do
   forbid_world_import "$printed" "$world" host-skills
@@ -200,6 +202,7 @@ for authority_world in core terminal embed skills-embed; do
 done
 # The hosted turn reaches its model through the pinned route alone.
 require_world_import "$printed" hosted-acp hosted-model
+require_world_import "$printed" hosted-acp hosted-hooks
 for ambient in wasi:http/client@0.3.0 wasi:cli/environment@0.3.0 host-tools host-mutations workspace \
   config-store session-store trogonstack:trogonai-provider/host-provider@0.1.0; do
   forbid_world_import "$printed" hosted-acp "$ambient"
