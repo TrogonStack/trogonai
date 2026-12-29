@@ -120,6 +120,11 @@ genrule(
 
 # Every other package reads the module configuration through these labels.
 exports_files(
+    ["trogonai/domain/v1alpha1/options.proto"],
+    visibility = ["//proto/trogonai/scheduler/schedules/v1:__pkg__"],
+)
+
+exports_files(
     [
         "buf.lock",
         "buf.yaml",
@@ -158,6 +163,37 @@ exports_files(
         "lint",
     ]
 ]
+
+_SCHEDULER_DOMAIN = "rsworkspace/crates/scheduler/trogon-scheduler-domain"
+
+sh_test(
+    name = "scheduler_domain_generated_test",
+    srcs = ["buf_test.sh"],
+    args = [
+        "$(rootpath //.config/bazel:buf)",
+        "$(rootpath :buf_cache)",
+        "scheduler-domain",
+        _SCHEDULER_DOMAIN + "/src",
+        "$(rootpath //rsworkspace/cli/protoc-gen-trogon-domain)",
+        "$(rootpath @mise_rust//:bin/rustfmt)",
+        "$(rootpath //rsworkspace:rustfmt.toml)",
+        "--",
+        "$(rootpaths //.config/buf:buf.domain.gen.yaml)",
+        "$(rootpaths :buf.lock)",
+        "$(rootpaths :buf.yaml)",
+        "$(rootpaths :sources)",
+    ],
+    data = _WORKSPACE + [
+        ":buf_cache",
+        "//.config/bazel:buf",
+        "//.config/buf:buf.domain.gen.yaml",
+        "//%s:generated" % _SCHEDULER_DOMAIN,
+        "//rsworkspace:rustfmt.toml",
+        "//rsworkspace/cli/protoc-gen-trogon-domain",
+        "@mise_rust//:bin/rustfmt",
+        "@mise_rust//:rustc_lib",
+    ],
+)
 
 _TROGONAI_PROTO = "rsworkspace/crates/platform/trogonai-proto"
 

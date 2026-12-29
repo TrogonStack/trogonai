@@ -1,11 +1,8 @@
 //! Decoding persisted `v1::ScheduleEvent` records into the input reconciled by
 //! this component.
 //!
-//! The command write-side only owns the domain -> proto direction. The
-//! processor needs the reverse: it consumes persisted proto payloads and must
-//! rebuild the validated domain value objects before reconciling. These
-//! conversions are the foundation reused by both the live event stream
-//! (slice 4) and the rebuildable KV checkpoint cache (slice 2).
+//! Recorded payloads retain the schedule ID formats supported by replay.
+//! New commands use the stricter admission parser.
 
 use std::time::Duration;
 
@@ -21,8 +18,8 @@ use crate::commands::domain::{
     EveryDurationError, EveryStartsAt, EveryStartsAtError, MessageContent, RRuleDateTime, RRuleDateTimeError,
     RRuleExpression, RRuleExpressionError, SamplingSource, SamplingSubjectError, Schedule, ScheduleEventStatus,
     ScheduleHeaders, ScheduleHeadersError, ScheduleId, ScheduleIdError, ScheduleMessage, ScheduleOccurrenceSequence,
-    ScheduleOccurrenceSequenceError, ScheduleTimezone, TimeZoneError, TtlDuration, TtlDurationError, TzdbVersion,
-    TzdbVersionError,
+    ScheduleOccurrenceSequenceError, SchedulePaused, ScheduleRemoved, ScheduleResumed, ScheduleTimezone, TimeZoneError,
+    TtlDuration, TtlDurationError, TzdbVersion, TzdbVersionError,
 };
 
 use super::reconcile::{ScheduleChange, ScheduleDefinition};
@@ -42,7 +39,7 @@ pub enum ScheduleEventDecodeError {
     /// The persisted schedule id is no longer a valid [`ScheduleId`].
     #[error("schedule id is invalid: {source}")]
     ScheduleId {
-        #[source]
+        #[from]
         source: ScheduleIdError,
     },
     /// The stream envelope id does not match the payload schedule id.
@@ -231,13 +228,13 @@ pub fn decode_schedule_change(event: &v1::ScheduleEvent) -> Result<ScheduleChang
             })
         }
         ScheduleEventCase::SchedulePaused(paused) => Ok(ScheduleChange::Paused {
-            schedule_id: schedule_id_from(&paused.schedule_id)?,
+            schedule_id: SchedulePaused::try_from(paused.as_ref())?.id,
         }),
         ScheduleEventCase::ScheduleResumed(resumed) => Ok(ScheduleChange::Resumed {
-            schedule_id: schedule_id_from(&resumed.schedule_id)?,
+            schedule_id: ScheduleResumed::try_from(resumed.as_ref())?.id,
         }),
         ScheduleEventCase::ScheduleRemoved(removed) => Ok(ScheduleChange::Removed {
-            schedule_id: schedule_id_from(&removed.schedule_id)?,
+            schedule_id: ScheduleRemoved::try_from(removed.as_ref())?.id,
         }),
         ScheduleEventCase::ScheduleOccurrenceRecorded(recorded) => {
             let schedule_id = schedule_id_from(&recorded.schedule_id)?;
@@ -318,7 +315,7 @@ fn definition_from_created(created: &v1::ScheduleCreated) -> Result<ScheduleDefi
 }
 
 pub(crate) fn schedule_id_from(raw: &str) -> Result<ScheduleId, ScheduleEventDecodeError> {
-    ScheduleId::from_recorded(raw).map_err(|source| ScheduleEventDecodeError::ScheduleId { source })
+    ScheduleId::from_recorded(raw).map_err(Into::into)
 }
 
 pub(crate) fn status_from_proto(status: Option<&v1::ScheduleStatus>) -> ScheduleEventStatus {

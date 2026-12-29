@@ -5,6 +5,7 @@ package trogonai.scheduler.schedules.v1;
 import "google/protobuf/duration.proto";
 import "google/protobuf/timestamp.proto";
 import "google/type/datetime.proto";
+import option "trogonai/domain/v1alpha1/options.proto";
 
 // Schedule chooses exactly one scheduling strategy for a schedule definition.
 message Schedule {
@@ -17,7 +18,7 @@ message Schedule {
 
   // Maximum lateness before a recorded occurrence is marked expired. A zero
   // duration allows no delay. Omission keeps the five-minute planning grace.
-  google.protobuf.Duration catchup_window = 5;
+  google.protobuf.Duration catchup_window = 5 [(trogonai.domain.v1alpha1.field).placement = PLACEMENT_PARENT];
 
   message At {
     // Single desired fire instant.

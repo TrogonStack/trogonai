@@ -9,6 +9,7 @@
     )
 )]
 #[cfg(any(
+    feature = "domain-codegen",
     feature = "gateway",
     feature = "board",
     feature = "board-issues",
@@ -30,6 +31,11 @@
     feature = "evaluation"
 ))]
 mod r#gen;
+
+#[cfg(feature = "domain-codegen")]
+pub mod domain_codegen {
+    pub use crate::r#gen::{buf::validate, trogonai::domain::v1alpha1 as options};
+}
 
 #[cfg(any(
     feature = "gateway",

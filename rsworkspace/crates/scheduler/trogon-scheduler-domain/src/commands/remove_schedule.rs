@@ -1,12 +1,7 @@
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
-use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
-use super::domain::ScheduleId;
-
-#[derive(Debug, Clone)]
-pub struct RemoveSchedule {
-    pub id: ScheduleId,
-}
+use super::domain::{Lifecycle, ScheduleId, ScheduleRemoved};
+use super::{RemoveSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RemoveScheduleError {
@@ -20,16 +15,12 @@ pub enum RemoveScheduleError {
     UnknownStateValue { value: i32 },
 }
 
-impl RemoveSchedule {
-    pub fn new(id: ScheduleId) -> Self {
-        Self { id }
-    }
-}
+super::state::impl_lifecycle_error!(RemoveScheduleError);
 
 impl Decider for RemoveSchedule {
     type StreamId = ScheduleId;
     type State = super::state::ScheduleState;
-    type Event = v1::ScheduleEvent;
+    type Event = ScheduleEvent;
     type DecideError = RemoveScheduleError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
     const SNAPSHOT_CADENCE: SnapshotCadence = crate::constants::COMMAND_SNAPSHOT_CADENCE;
@@ -39,30 +30,14 @@ impl Decider for RemoveSchedule {
     }
 
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let Some(value) = state.state.as_ref() else {
-            return Err(RemoveScheduleError::MissingStateValue);
-        };
-        let Some(current_state) = value.as_known() else {
-            return Err(RemoveScheduleError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
-                Err(RemoveScheduleError::ScheduleNotFound { id: command.id.clone() })
+        match state.lifecycle()? {
+            Lifecycle::Missing => Err(RemoveScheduleError::ScheduleNotFound { id: command.id.clone() }),
+            Lifecycle::PresentEnabled | Lifecycle::PresentDisabled => {
+                Ok(Decision::event(ScheduleEvent::from(ScheduleRemoved {
+                    id: command.id.clone(),
+                })))
             }
-            state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED | state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED => {
-                Ok(Decision::event(v1::ScheduleEvent {
-                    event: Some(
-                        v1::ScheduleRemoved {
-                            schedule_id: command.id.to_string(),
-                        }
-                        .into(),
-                    ),
-                }))
-            }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(RemoveScheduleError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => Err(RemoveScheduleError::UnknownStateValue { value: 0 }),
+            Lifecycle::Deleted => Err(RemoveScheduleError::ScheduleDeleted { id: command.id.clone() }),
         }
     }
 }

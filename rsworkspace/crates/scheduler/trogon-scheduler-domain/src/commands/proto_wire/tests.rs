@@ -473,3 +473,10 @@ fn create_without_an_every_start_stays_unanchored() {
     let command = CreateSchedule::try_from(minimal_create_proto("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")).unwrap();
     assert!(matches!(command.schedule, Schedule::Every { starts_at: None, .. }));
 }
+
+#[test]
+fn converts_paused_status_to_proto() {
+    let status = v1::ScheduleStatus::from(ScheduleEventStatus::Paused);
+
+    assert!(matches!(status.kind.unwrap(), v1::schedule_status::Kind::Paused(_)));
+}
