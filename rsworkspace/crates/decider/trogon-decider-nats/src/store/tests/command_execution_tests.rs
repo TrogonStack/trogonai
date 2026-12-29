@@ -746,6 +746,12 @@ impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
     }
 }
 
+impl trogon_decider_runtime::DeciderState<CreatedEvent> for CreateState {
+    fn is_terminal(&self) -> bool {
+        matches!(self, Self::Created)
+    }
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 struct AppendState(u32);
 
@@ -754,5 +760,11 @@ impl trogon_decider_runtime::Evolve<AppendedEvent> for AppendState {
 
     fn evolve(self, _event: &AppendedEvent) -> Result<Self, Self::Error> {
         Ok(Self(self.0 + 1))
+    }
+}
+
+impl trogon_decider_runtime::DeciderState<AppendedEvent> for AppendState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }

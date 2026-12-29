@@ -5,7 +5,7 @@ use std::ops::Deref;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -507,6 +507,12 @@ impl Evolve<RelationshipEvent> for IssueGraph {
         let mut next = IssueGraph::from(index);
         next.0.transfers = receipts;
         Ok(next)
+    }
+}
+
+impl DeciderState<RelationshipEvent> for IssueGraph {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

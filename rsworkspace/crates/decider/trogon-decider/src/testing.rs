@@ -11,7 +11,7 @@
 //! # Command emits events
 //!
 //! ```
-//! use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+//! use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 //! use trogon_decider::testing::TestCase;
 //!
 //! #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,6 +47,10 @@
 //!     }
 //! }
 //!
+//! impl DeciderState<AccountEvent> for AccountState {
+//!     fn is_terminal(&self) -> bool { false }
+//! }
+//!
 //! impl Decider for OpenAccount {
 //!     type StreamId = str;
 //!     type State = AccountState;
@@ -76,7 +80,7 @@
 //! # Command rejects
 //!
 //! ```
-//! # use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+//! # use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 //! # use trogon_decider::testing::TestCase;
 //! #
 //! # #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +111,9 @@
 //! #     fn evolve(self, event: &AccountEvent) -> Result<Self, Self::Error> {
 //! #         match event { AccountEvent::Opened => Ok(Self::Open) }
 //! #     }
+//! # }
+//! # impl DeciderState<AccountEvent> for AccountState {
+//! #     fn is_terminal(&self) -> bool { false }
 //! # }
 //! # impl Decider for OpenAccount {
 //! #     type StreamId = str;
@@ -294,7 +301,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+    /// # use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
     /// # use trogon_decider::testing::TestCase;
     /// #
     /// # #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,6 +332,9 @@ where
     /// #     fn evolve(self, event: &AccountEvent) -> Result<Self, Self::Error> {
     /// #         match event { AccountEvent::Opened => Ok(Self::Open) }
     /// #     }
+    /// # }
+    /// # impl DeciderState<AccountEvent> for AccountState {
+    /// #     fn is_terminal(&self) -> bool { false }
     /// # }
     /// # impl Decider for OpenAccount {
     /// #     type StreamId = str;

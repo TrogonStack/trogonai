@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use buffa::{Inline, Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode,
+    AppendFailure, CommandError, CommandExecution, CommandId, Decider, DeciderState, Decision, EventData, EventDecode,
     EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest,
     StreamAppend, StreamPosition, StreamRead, WritePrecondition,
 };
@@ -120,6 +120,12 @@ impl EventDecode for EgressPermissionEvent {
         }
         .map(EventDecodeOutcome::Decoded)
         .map_err(EventPayloadError::Decode)
+    }
+}
+
+impl DeciderState<EgressPermissionEvent> for EgressPermissionState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskGraphStateSnapshot,
     v1::{__buffa::oneof::task_graph_event::Event, TaskGraphEvent, TaskNeedsProposed, TaskRegistered},
@@ -153,6 +153,12 @@ impl Evolve<TaskGraphEvent> for TaskGraph {
             }
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<TaskGraphEvent> for TaskGraph {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

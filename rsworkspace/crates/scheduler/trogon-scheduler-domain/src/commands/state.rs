@@ -1,6 +1,6 @@
 use buffa::{EnumValue, MessageField};
 use std::ops::Deref;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::scheduler::schedules::{ScheduleEventCase, ScheduleStatusKind, state_v1, v1};
 
 #[repr(transparent)]
@@ -25,6 +25,12 @@ impl Evolve<v1::ScheduleEvent> for ScheduleState {
 
     fn evolve(self, event: &v1::ScheduleEvent) -> Result<Self, Self::Error> {
         evolve(self.0, event).map(Self)
+    }
+}
+
+impl DeciderState<v1::ScheduleEvent> for ScheduleState {
+    fn is_terminal(&self) -> bool {
+        self.state == Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_DELETED))
     }
 }
 

@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::EnumValue;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::{CredentialBindingId, ProviderConnectionId, ProviderValidationId};
@@ -15,6 +15,14 @@ impl Default for ProviderConnectionState {
     fn default() -> Self {
         Self(state_v1::State {
             state: Some(state_v1::state::State::Missing(Box::default())),
+        })
+    }
+}
+
+impl DeciderState<v1alpha1::ProviderConnectionEvent> for ProviderConnectionState {
+    fn is_terminal(&self) -> bool {
+        present_connection(&self.0).is_ok_and(|connection| {
+            connection.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Revoked)
         })
     }
 }

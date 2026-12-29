@@ -58,6 +58,12 @@ impl Evolve<BatchEvent> for BatchState {
     }
 }
 
+impl trogon_decider::DeciderState<BatchEvent> for BatchState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 impl Decider for AppendBatch {
     type StreamId = str;
     type State = BatchState;

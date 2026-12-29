@@ -27,14 +27,20 @@ pub trait Decider: Sized {
 
     fn stream_id(&self) -> &Self::StreamId;
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn is_terminal(state: &Self::State) -> bool {
+        state.is_terminal()
+    }
 }
 ```
 
-`DeciderState<Event>` is implemented automatically for state types that provide the no-history
-value through `Default` and event replay through `Evolve<Event>`.
-For snapshots it also implements `StateSnapshot` to name its protobuf `Payload` type.
+Each state implements `Default` for the no-history value, `Evolve<Event>` for event replay,
+and `DeciderState<Event>` to define when the state is terminal.
+For snapshots the state also implements `StateSnapshot` to name its protobuf `Payload` type.
 The standard `From<Payload>` and `AsRef<Payload>` implementations restore the state and borrow
 the payload for encoding. Native stores keep using the protobuf payload type.
+
+The Rust query [`is_terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal)
+delegates to that same state. The WIT session does not expose the query.
 
 `decide` returns a `Decision<Self>`, which is either a flat batch of events
 (`Decision::Events`) or an `Act` plan: a chain of steps, each re-evaluating `decide` against the

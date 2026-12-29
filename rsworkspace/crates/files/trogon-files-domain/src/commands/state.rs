@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::{MessageField, ProtoBox};
 use chrono::{DateTime, Utc};
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
 use trogonai_proto::files::types_v1alpha1 as types;
@@ -173,6 +173,12 @@ pub(crate) fn attempt_status(attempt: &state::Attempt) -> Result<AttemptStatus<'
             .map_err(|_| StateInvariantError::UnreadableDeadline { attempt: number }),
         (Some(_), None) => Err(StateInvariantError::StartedWithoutDeadline { attempt: number }),
         (None, Some(_)) => Err(StateInvariantError::DeadlineWithoutStart { attempt: number }),
+    }
+}
+
+impl DeciderState<v1alpha1::FileImportEvent> for FileImportState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

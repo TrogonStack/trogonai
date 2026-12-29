@@ -80,6 +80,12 @@ impl Evolve<PausedEvent> for DeclaredState {
     }
 }
 
+impl trogon_decider::DeciderState<PausedEvent> for DeclaredState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 impl StateSnapshot for DeclaredState {
     type Payload = v1::SchedulePaused;
 }

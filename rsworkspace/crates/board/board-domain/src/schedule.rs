@@ -8,7 +8,7 @@ use std::{
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::EventIdentity;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -231,6 +231,15 @@ impl Evolve<ScheduleEvent> for ScheduleState {
             _ => return Err(ScheduleError::Inactive),
         };
         Ok(self)
+    }
+}
+
+impl DeciderState<ScheduleEvent> for ScheduleState {
+    fn is_terminal(&self) -> bool {
+        matches!(
+            self.0.as_ref().map(|view| &view.status),
+            Some(ScheduleStatus::Finished | ScheduleStatus::Canceled | ScheduleStatus::AccessRevoked)
+        )
     }
 }
 

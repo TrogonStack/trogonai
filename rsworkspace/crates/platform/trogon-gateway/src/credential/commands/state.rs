@@ -5,7 +5,7 @@ use trogon_credential_domain::{
     CredentialId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialStatus,
     CredentialVersion,
 };
-use trogon_decider_runtime::{Evolve, StateSnapshot};
+use trogon_decider_runtime::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::gateway::credentials::{state_v1, v1};
 
 #[repr(transparent)]
@@ -17,6 +17,12 @@ impl Default for CredentialState {
         Self(state_v1::CredentialStateSnapshot {
             state: Some(state_v1::CredentialMissingState {}.into()),
         })
+    }
+}
+
+impl DeciderState<v1::CredentialEvent> for CredentialState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

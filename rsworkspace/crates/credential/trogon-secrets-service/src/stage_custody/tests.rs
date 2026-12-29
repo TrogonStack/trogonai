@@ -5,8 +5,8 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::KeyPair;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, DeciderState as _, ReadFrom, ReadStreamRequest,
+    ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
@@ -677,6 +677,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .expect("stage snapshot");
     let staged = snapshot.present().expect("present");
     assert_eq!(staged.lifecycle, StagedLifecycle::Retired);
+    assert!(!snapshot.state.is_terminal());
     assert!(
         staged
             .cleanup_debt
@@ -694,6 +695,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .load_by_secret_ref(&staged_ref())
         .await
         .expect("stage snapshot");
+    assert!(snapshot.state.is_terminal());
     let staged = snapshot.present().expect("promoted stage");
     assert_eq!(staged.lifecycle, StagedLifecycle::Destroyed);
     assert!(staged.cleanup_debt.is_empty());

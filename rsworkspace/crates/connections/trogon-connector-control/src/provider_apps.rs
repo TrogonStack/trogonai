@@ -6,7 +6,7 @@
 //! credential material.
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -244,6 +244,13 @@ fn replace_role_credential(
             _ => false,
         },
         _ => false,
+    }
+}
+
+impl DeciderState<ProviderAppEvent> for ProviderAppState {
+    fn is_terminal(&self) -> bool {
+        // Cleanup steps can still be recorded after revocation.
+        false
     }
 }
 

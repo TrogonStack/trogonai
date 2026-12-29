@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{VaultUseGrantEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use crate::domain::{AgentId, GrantId, ItemId, ProjectId, UseKind, VaultId};
@@ -90,6 +90,13 @@ pub enum EvolveError {
     NotLive,
     #[error("vault use grant event names another grant")]
     ForeignGrant,
+}
+
+impl DeciderState<v1alpha1::VaultUseGrantEvent> for GrantState {
+    fn is_terminal(&self) -> bool {
+        // A revoked grant can be issued again on the same stream.
+        false
+    }
 }
 
 impl Evolve<v1alpha1::VaultUseGrantEvent> for GrantState {

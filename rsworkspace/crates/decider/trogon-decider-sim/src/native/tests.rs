@@ -100,6 +100,12 @@ impl trogon_decider::Evolve<CounterEvent> for CounterState {
     }
 }
 
+impl trogon_decider::DeciderState<CounterEvent> for CounterState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 impl Decider for Increment {
     type StreamId = str;
     type State = CounterState;

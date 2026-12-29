@@ -6,7 +6,7 @@
 //! evidence. A replayed event never grants dispatch or provider I/O rights.
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogonai_proto::secrets::broker::custody::state::v1alpha1::CustodyOperation;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationClaimed, CustodyOperationReceipt, CustodyOperationRef,
@@ -61,6 +61,19 @@ pub enum CustodyOperationEvolveError {
     MissingEvent,
     #[error("the event is missing a required field")]
     MissingField,
+}
+
+impl DeciderState<CustodyOperationEvent> for CustodyOperationState {
+    fn is_terminal(&self) -> bool {
+        use custody_operation_receipt::Settlement;
+
+        matches!(
+            self.present()
+                .and_then(|operation| operation.receipt.as_option())
+                .and_then(|receipt| receipt.settlement.as_ref()),
+            Some(Settlement::Succeeded(_) | Settlement::Failed(_))
+        )
+    }
 }
 
 impl Evolve<CustodyOperationEvent> for CustodyOperationState {

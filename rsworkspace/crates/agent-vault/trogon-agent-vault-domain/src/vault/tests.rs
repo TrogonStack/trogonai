@@ -1,4 +1,4 @@
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::{DeciderState as _, Evolve, TestCase};
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::*;
@@ -313,6 +313,7 @@ fn evolve_tracks_open_admitted_items_and_close() {
     assert_eq!(state.admitted_count(), 0);
     let state = replay([opened(), closed()]).unwrap();
     assert!(!state.is_open());
+    assert!(!state.is_terminal());
 }
 
 fn released_after_admit() -> Vec<v1alpha1::AgentVaultEvent> {

@@ -9,7 +9,8 @@ use board_domain::reservation::{ClaimAction, ReservationError};
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity};
 use trogonai_proto::board::threads::v1::{
@@ -225,6 +226,12 @@ impl Evolve<AdmissionEvent> for AdmissionState {
             }
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<AdmissionEvent> for AdmissionState {
+    fn is_terminal(&self) -> bool {
+        self.complete
     }
 }
 

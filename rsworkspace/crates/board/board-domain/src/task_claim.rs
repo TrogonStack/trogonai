@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Events, Evolve, WritePrecondition};
 use trogonai_proto::board::tasks::v1::{
     __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
 };
@@ -61,6 +61,12 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
             }
             _ => Err(ClaimError::InvalidTransition),
         }
+    }
+}
+
+impl DeciderState<TaskClaimEvent> for TaskClaimState {
+    fn is_terminal(&self) -> bool {
+        matches!(self, Self::Won { .. })
     }
 }
 

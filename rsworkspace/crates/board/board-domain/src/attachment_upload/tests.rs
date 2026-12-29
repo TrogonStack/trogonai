@@ -108,5 +108,6 @@ fn every_stage_survives_a_snapshot() {
         let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
+        assert_eq!(decoded.is_terminal(), applied == history.len());
     }
 }

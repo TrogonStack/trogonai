@@ -24,6 +24,9 @@ pub trait Decider: Sized {
 
     fn stream_id(&self) -> &Self::StreamId;
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn is_terminal(state: &Self::State) -> bool {
+        state.is_terminal()
+    }
 }
 
 pub trait Evolve<Event>: Sized {
@@ -31,13 +34,13 @@ pub trait Evolve<Event>: Sized {
     fn evolve(self, event: &Event) -> Result<Self, Self::Error>;
 }
 
-pub trait DeciderState<Event>: Default + Evolve<Event> {}
-
-impl<T, Event> DeciderState<Event> for T where T: Default + Evolve<Event> {}
+pub trait DeciderState<Event>: Default + Evolve<Event> {
+    fn is_terminal(&self) -> bool;
+}
 ```
 
-`DeciderState<Event>` names the shared state contract. Its blanket implementation means state
-types only implement `Default` and `Evolve<Event>`.
+Every state used by a command must implement `DeciderState<Event>` explicitly.
+Projections that only replay events can implement `Evolve<Event>` alone.
 
 The state's `Default` seeds state with no events applied. Its `Evolve<Event>` folds one stored event into
 state and is the only place state changes. `decide` evaluates a command against the current
@@ -48,11 +51,29 @@ WASM boundary, the bridge surfaces it with the constant `"rejected"` code on the
 A generated protobuf message's `Default` may differ from the state before any events are
 applied. For example, `CredentialStateSnapshot::default()` has `state: None`, while credential
 replay starts with `CredentialMissingState`. A local `#[repr(transparent)]` wrapper can supply
-that semantic `Default` and implement `Evolve` in the domain crate, as permitted by
+that semantic `Default` and implement `Evolve` and `DeciderState` in the domain crate, as permitted by
 [ADR#0045](../adr/0045-event-sourced-service-module-layout.md). It contains only the generated
 message. `StateSnapshot::Payload` names that message for snapshot storage, with `From` and
 `AsRef` providing the consuming and borrowed conversions. Loading an existing snapshot
 preserves its fields; only replay without a snapshot starts from `Default`.
+
+### When state is terminal
+
+`Decider::is_terminal(&state)` returns `true` when no future command can change this
+instance. Define the rule once on `DeciderState::is_terminal` so commands sharing the
+same state and event types agree. For an open-ended lifetime, return `false`
+explicitly. Omitting the method is a compile error.
+
+For example, a paused schedule can resume. Even a completed schedule can still be
+removed. Only `ScheduleRemoved` leaves the schedule permanently deleted.
+
+Once a host knows an instance has reached the end of its lifetime, it can release
+the cached state. That keeps memory use tied to active instances instead of every
+instance ever created. The query leaves replay and command handling unchanged.
+Archiving or deleting events remains a separate retention decision under
+[ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md).
+
+### Write preconditions
 
 `WRITE_PRECONDITION` (`crates/decider/trogon-decider/src/write_precondition.rs`) is the
 concurrency guard applied when the decided events are appended. It is a total enum with no
@@ -123,7 +144,7 @@ Each `.execute` call returns a new typestate `ActChain<C, S>` (`S: Steps<C>`, bu
 `Decision` can hold either form as one uniform type. `evaluate_decision`
 (`crates/decider/trogon-decider/src/decision.rs`, `#[doc(hidden)]`) is the shared entry point both the
 native runtime and the WASM guest bridge call: `C::decide` then, for an `Act`, runs each step
-in turn, folding that step's events via `C::evolve` before handing the resulting state to the
+in turn, folding that step's events via `Evolve::evolve` before handing the resulting state to the
 next step. This is why `Decision::Act` behaves identically on both paths: neither path
 reimplements the stepping logic.
 

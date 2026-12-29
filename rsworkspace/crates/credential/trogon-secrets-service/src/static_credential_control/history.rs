@@ -2,7 +2,7 @@ use std::future::Future;
 use std::str::FromStr;
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     CommandExecution, CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
@@ -216,6 +216,13 @@ fn command_id(key: &StaticReservationKey) -> Result<CommandId, StaticCredentialH
 #[derive(Clone, Default)]
 struct EmptyStaticStream {
     any: bool,
+}
+
+impl DeciderState<CredentialHistoryEvent> for EmptyStaticStream {
+    fn is_terminal(&self) -> bool {
+        // This creation check cannot establish when the credential's shared history ends.
+        false
+    }
 }
 
 impl Evolve<CredentialHistoryEvent> for EmptyStaticStream {

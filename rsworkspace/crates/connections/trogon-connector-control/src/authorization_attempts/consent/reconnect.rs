@@ -1,9 +1,8 @@
-use attempts_v1::AuthorizationAttemptPhase as Phase;
-
 use std::collections::BTreeSet;
 
 use buffa_types::google::protobuf::Timestamp;
 use connections_v1::{ConnectionLifecycle, authentication::Method};
+use trogon_decider::DeciderState as _;
 
 use super::*;
 
@@ -497,7 +496,7 @@ where
                     .and_then(|target| target.connection_id.as_option())
                     != Some(&target.connection)
                     || existing.resource_parent.as_option() != Some(&target.parent)
-                    || !terminal(state.phase())
+                    || !state.is_terminal()
                 {
                     return Err(ConsentError::AttemptInProgress);
                 }
@@ -774,7 +773,7 @@ where
                 .load_attempt(&target.parent, &previous_attempt.value)
                 .await
                 .map_err(unavailable)?;
-            if !terminal(state.phase()) {
+            if !state.is_terminal() {
                 return Err(ConsentError::AttemptInProgress);
             }
         }
@@ -904,7 +903,7 @@ where
                 .and_then(|target| target.connection_id.as_option())
                 != Some(&target.connection)
                 || existing.resource_parent.as_option() != Some(&target.parent)
-                || !terminal(state.phase())
+                || !state.is_terminal()
             {
                 return Err(ConsentError::AttemptInProgress);
             }
@@ -1065,13 +1064,6 @@ enum ReconnectResume {
     Replay(Vec<u8>),
     Recovered(u64),
     Execute(Box<MutationPermit>, Box<BeginAuthorization>),
-}
-
-fn terminal(phase: Option<attempts_v1::AuthorizationAttemptPhase>) -> bool {
-    matches!(
-        phase,
-        Some(Phase::Cancelled | Phase::Completed | Phase::Expired | Phase::Failed)
-    )
 }
 
 fn require_context(context: &ConsentContext) -> Result<(), ConsentError> {

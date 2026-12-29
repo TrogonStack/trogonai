@@ -1,6 +1,6 @@
 use std::num::NonZeroU64;
 
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::teams::{AgentId, Event, TeamEvent, TeamScope, TeamStateSnapshot};
 
 use super::{TeamError, TeamStreamId};
@@ -96,6 +96,12 @@ impl TeamState {
             .member_ids
             .binary_search_by(|m| m.value.cmp(&id.value))
             .map_err(|_| TeamError::NotMember)
+    }
+}
+
+impl DeciderState<TeamEvent> for TeamState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

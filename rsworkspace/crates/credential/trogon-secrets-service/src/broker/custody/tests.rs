@@ -53,7 +53,9 @@ fn folds_claim_links_reservation_and_success() {
             operation(),
             custody_operation_event::Event::OutcomeUnknown(Box::default()),
         ))
-        .expect("unknown")
+        .expect("unknown");
+    assert!(!state.is_terminal());
+    let state = state
         .evolve(&CustodyOperationEvent::from_parts(
             operation(),
             custody_operation_event::Event::Succeeded(Box::new(AcquiredAccessMetadata {
@@ -62,6 +64,7 @@ fn folds_claim_links_reservation_and_success() {
             })),
         ))
         .expect("succeeded");
+    assert!(state.is_terminal());
     let receipt = state.receipt().expect("receipt");
     assert!(matches!(
         receipt.settlement,
@@ -99,6 +102,7 @@ fn rejects_events_after_terminal_settlement() {
         .expect("claimed")
         .evolve(&failed)
         .expect("failed");
+    assert!(state.is_terminal());
     assert_eq!(
         state.evolve(&CustodyOperationEvent::from_parts(
             operation(),

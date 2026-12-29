@@ -5,7 +5,7 @@
 
 use crate::board::Principal;
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::inbox::{InboxEventCase, v1};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -400,6 +400,12 @@ impl Evolve<v1::InboxEvent> for InboxState {
             }
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<v1::InboxEvent> for InboxState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

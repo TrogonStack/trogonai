@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use buffa::MessageField;
-use trogon_decider::Evolve;
+use trogon_decider::{DeciderState, Evolve};
 
 use crate::event_codec::KeyBackendEvent;
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
@@ -100,6 +100,13 @@ pub enum EvolveError {
     UnknownCapability(i32),
     #[error("binding must require at least one capability")]
     MissingCapabilities,
+}
+
+impl DeciderState<KeyBackendEvent> for KeyCustodyState {
+    fn is_terminal(&self) -> bool {
+        self.registration()
+            .is_some_and(|registration| registration.lifecycle == pb::KeyBackendLifecycle::Retired)
+    }
 }
 
 impl Evolve<KeyBackendEvent> for KeyCustodyState {

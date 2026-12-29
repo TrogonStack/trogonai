@@ -15,7 +15,7 @@
 //!
 //! - The [`Decider`] trait, which ties together a command, its [`State`](Decider::State),
 //!   [`Event`](Decider::Event), and the rules for producing new events.
-//! - The [`Evolve`] trait, which lets each decider's state replay prior events.
+//! - [`DeciderState`], which defines the state's lifetime, and [`Evolve`], which replays events.
 //! - [`Decision`], the outcome of `decide`: either a batch of events directly, or a
 //!   multi-step plan ([`Decision::act`]) whose later steps observe the state that would
 //!   result from earlier steps.
@@ -26,7 +26,7 @@
 //! # Example
 //!
 //! ```
-//! use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+//! use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 //!
 //! struct PlaceOrder {
 //!     order_id: String,
@@ -70,6 +70,12 @@
 //!     }
 //! }
 //!
+//! impl DeciderState<OrderEvent> for OrderState {
+//!     fn is_terminal(&self) -> bool {
+//!         matches!(self, Self::Placed { .. })
+//!     }
+//! }
+//!
 //! impl Decider for PlaceOrder {
 //!     type StreamId = str;
 //!     type State = OrderState;
@@ -96,6 +102,7 @@
 //!     customer_id: "alice".into(),
 //! };
 //! let state = OrderState::default();
+//! assert!(!PlaceOrder::is_terminal(&state));
 //! let decision = PlaceOrder::decide(&state, &command);
 //! assert!(decision.is_ok());
 //! ```
@@ -140,8 +147,8 @@ pub type EvolveError<C> = <<C as Decider>::State as Evolve<<C as Decider>::Event
 
 /// Decision-making for a typed command.
 ///
-/// [`DeciderState`] combines the state's no-history value through [`Default`] and event replay
-/// through [`Evolve`]. The command only decides which new events to produce.
+/// [`DeciderState`] defines the initial state, event replay, and terminal states.
+/// The command decides which new events to produce.
 pub trait Decider: Sized {
     /// Stream identifier type. Usually `str` so commands return a borrowed slice.
     type StreamId: ?Sized;
@@ -174,6 +181,14 @@ pub trait Decider: Sized {
 
     /// Decides which events the command produces against the current state.
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+
+    /// Reports whether the state has reached the end of its lifetime.
+    ///
+    /// Delegates to [`DeciderState::is_terminal`] so commands sharing state agree.
+    /// This query never rejects commands, stops replay, or authorizes deleting history.
+    fn is_terminal(state: &Self::State) -> bool {
+        state.is_terminal()
+    }
 }
 
 #[cfg(test)]

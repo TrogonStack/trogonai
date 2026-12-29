@@ -34,7 +34,7 @@ pub use grant_types::{
 };
 pub use grant_writes::{GrantChange, GrantRemoval};
 pub use snapshot_codec::BoardSnapshotDecodeError;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 
 pub fn valid_prefixed_ulid(value: &str, prefix: &str) -> bool {
     let Some(id) = value.strip_prefix(prefix) else {
@@ -1028,6 +1028,12 @@ impl Evolve<BoardEvent> for Board {
     fn evolve(mut self, event: &BoardEvent) -> Result<Self, Self::Error> {
         self.apply(event)?;
         Ok(self)
+    }
+}
+
+impl DeciderState<BoardEvent> for Board {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

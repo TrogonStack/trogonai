@@ -3,7 +3,7 @@ use super::{ContentPhase, TransferContentState};
 use crate::{Family, Store};
 use anyhow::Result;
 use std::collections::BTreeSet;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::issues::v1;
 
@@ -63,6 +63,12 @@ impl Evolve<LifecycleEvent> for Lifecycle {
             }
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<LifecycleEvent> for Lifecycle {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

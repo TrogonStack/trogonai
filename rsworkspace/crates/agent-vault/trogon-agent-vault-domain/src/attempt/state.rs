@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{
     VaultUseAttemptEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
@@ -174,6 +174,12 @@ pub enum EvolveError {
     ChargeMismatch,
     #[error("vault use attempt outcome does not match the attempt's use kind")]
     WrongUseKind,
+}
+
+impl DeciderState<v1alpha1::VaultUseAttemptEvent> for AttemptState {
+    fn is_terminal(&self) -> bool {
+        matches!(self.status(), Some(AttemptStatus::Succeeded | AttemptStatus::Failed))
+    }
 }
 
 impl Evolve<v1alpha1::VaultUseAttemptEvent> for AttemptState {

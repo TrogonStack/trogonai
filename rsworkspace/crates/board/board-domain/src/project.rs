@@ -5,7 +5,8 @@ use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -575,6 +576,12 @@ impl Evolve<ProjectEvent> for ProjectState {
         }
         self.projects.insert(project.id.clone(), project.clone());
         Ok(self)
+    }
+}
+
+impl DeciderState<ProjectEvent> for ProjectState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

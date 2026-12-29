@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskReactorStateSnapshot,
     v1::{__buffa::oneof::task_reactor_event::Event, TaskReactorEvent},
@@ -68,6 +68,12 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
         }
         self.0.initialized = Some(true);
         Ok(self)
+    }
+}
+
+impl DeciderState<TaskReactorEvent> for TaskReactor {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

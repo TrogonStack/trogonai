@@ -5,7 +5,7 @@
 
 use buffa::{Message as _, MessageName as _};
 use sha2::{Digest as _, Sha256};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -229,6 +229,13 @@ pub(crate) fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<
         return Err(ConnectorReleaseDecideError::DefinitionMismatch);
     }
     validate_definition(supplied)
+}
+
+impl DeciderState<ReleaseEvent> for ReleaseState {
+    fn is_terminal(&self) -> bool {
+        self.present()
+            .is_some_and(|release| release.standing.as_known() == Some(v1::ConnectorReleaseStanding::Blocked))
+    }
 }
 
 impl Evolve<ReleaseEvent> for ReleaseState {

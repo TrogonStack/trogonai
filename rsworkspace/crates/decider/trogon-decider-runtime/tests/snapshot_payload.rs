@@ -84,6 +84,12 @@ impl Evolve<Added> for CounterState {
     }
 }
 
+impl trogon_decider_runtime::DeciderState<Added> for CounterState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Added {
     amount: u64,

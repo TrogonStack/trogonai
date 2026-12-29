@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{AgentVaultEventCase, state_v1alpha1 as state, v1alpha1};
 
 use crate::domain::{ItemId, ItemKind, PrincipalId, ProjectId, VariableName, VaultId};
@@ -132,6 +132,13 @@ pub enum EvolveError {
     DuplicateItem,
     #[error("item is not admitted")]
     UnknownItem,
+}
+
+impl DeciderState<v1alpha1::AgentVaultEvent> for VaultState {
+    fn is_terminal(&self) -> bool {
+        // A closed vault can reopen on the same stream.
+        false
+    }
 }
 
 impl Evolve<v1alpha1::AgentVaultEvent> for VaultState {

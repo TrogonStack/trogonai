@@ -6,7 +6,7 @@ use v1::AuthorizationFailureReason as Reason;
 use std::collections::BTreeSet;
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -578,6 +578,22 @@ fn failure(
     }
 }
 
+fn is_terminal_phase(phase: v1::AuthorizationAttemptPhase) -> bool {
+    matches!(
+        phase,
+        v1::AuthorizationAttemptPhase::Completed
+            | v1::AuthorizationAttemptPhase::Failed
+            | v1::AuthorizationAttemptPhase::Expired
+            | v1::AuthorizationAttemptPhase::Cancelled
+    )
+}
+
+impl DeciderState<AuthorizationAttemptEvent> for AuthorizationAttemptState {
+    fn is_terminal(&self) -> bool {
+        self.phase().is_some_and(is_terminal_phase)
+    }
+}
+
 impl Evolve<AuthorizationAttemptEvent> for AuthorizationAttemptState {
     type Error = AuthorizationAttemptEvolveError;
 
@@ -885,13 +901,7 @@ fn validate_failure_transition(
         .phase
         .as_known()
         .ok_or_else(|| invalid("attempt phase is invalid"))?;
-    if matches!(
-        phase,
-        v1::AuthorizationAttemptPhase::Completed
-            | v1::AuthorizationAttemptPhase::Failed
-            | v1::AuthorizationAttemptPhase::Expired
-            | v1::AuthorizationAttemptPhase::Cancelled
-    ) {
+    if is_terminal_phase(phase) {
         return Err(AuthorizationAttemptEvolveError::LifecycleConflict);
     }
     let reason = failure

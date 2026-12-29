@@ -10,7 +10,9 @@ mod constants;
 pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};
+use trogon_decider::{
+    DeciderState, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve,
+};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -301,6 +303,15 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
         return Err(ConnectionGrantEvolveError::MissingField("admitting_permit_ref"));
     }
     Ok(())
+}
+
+impl DeciderState<ConnectionGrantEvent> for ConnectionGrantState {
+    fn is_terminal(&self) -> bool {
+        matches!(
+            self.present().and_then(|grant| grant.lifecycle.as_known()),
+            Some(v1::ConnectionGrantLifecycle::Revoked | v1::ConnectionGrantLifecycle::Expired)
+        )
+    }
 }
 
 impl Evolve<ConnectionGrantEvent> for ConnectionGrantState {

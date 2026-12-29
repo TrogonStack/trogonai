@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::agent_vault::{
     VaultItemEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
@@ -317,6 +317,12 @@ pub enum EvolveError {
     ClaimOutOfOrder,
     #[error("payment card replacement event does not follow the replacement in progress")]
     ReplacementOutOfOrder,
+}
+
+impl DeciderState<v1alpha1::VaultItemEvent> for ItemState {
+    fn is_terminal(&self) -> bool {
+        self.lifecycle() == Some(ItemLifecycle::Destroyed)
+    }
 }
 
 impl Evolve<v1alpha1::VaultItemEvent> for ItemState {

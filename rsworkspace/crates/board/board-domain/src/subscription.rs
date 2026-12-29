@@ -3,7 +3,7 @@
 //! The stream's expected version serializes racing subscribe and unsubscribe requests, so the
 //! notification floor is always the position recorded by the latest subscription.
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -59,6 +59,12 @@ impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
             }
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<v1::SubscriptionEvent> for SubscriptionState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

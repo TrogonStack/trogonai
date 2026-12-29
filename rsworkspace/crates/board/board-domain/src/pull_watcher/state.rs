@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
 use trogonai_proto::board::pull_watchers::{PullWatcherEventCase, v1};
 
@@ -232,6 +232,12 @@ impl Evolve<v1::PullWatcherEvent> for PullWatcherState {
             None => return Err(PullWatcherEvolveError::Invalid("pull watcher event")),
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<v1::PullWatcherEvent> for PullWatcherState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

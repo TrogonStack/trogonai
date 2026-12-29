@@ -1,4 +1,4 @@
-use trogon_decider::{Evolve, TestCase};
+use trogon_decider::{DeciderState as _, Evolve, TestCase};
 use trogonai_proto::agent_vault::{VaultItemEventCase, v1alpha1};
 
 use super::*;
@@ -665,6 +665,7 @@ fn destruction_clears_the_references() {
                 .chain([disabled(&id), destruction_scheduled(&id), destroyed(&id)]),
         );
     assert_eq!(state.lifecycle(), Some(ItemLifecycle::Destroyed));
+    assert!(state.is_terminal());
     assert!(!state.secret_stored());
     assert!(state.secret_ref.is_none());
 }

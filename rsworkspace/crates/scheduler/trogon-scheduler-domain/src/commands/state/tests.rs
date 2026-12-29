@@ -1,7 +1,9 @@
 use buffa::MessageField;
+use trogon_decider::Decider;
 use trogonai_proto::scheduler::schedules::v1;
 
 use super::*;
+use crate::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
 
 fn state(value: state_v1::StateValue) -> state_v1::State {
     state_v1::State {
@@ -189,18 +191,46 @@ fn evolve_lifecycle_events_track_enabled_and_disabled_status() {
     );
 }
 
-#[test]
-fn evolve_removed_and_deleted_state_are_terminal() {
-    let removed = v1::ScheduleEvent {
+fn removed() -> v1::ScheduleEvent {
+    v1::ScheduleEvent {
         event: Some(
             v1::ScheduleRemoved {
                 schedule_id: "sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45".to_string(),
             }
             .into(),
         ),
-    };
+    }
+}
+
+#[test]
+fn schedule_deciders_only_report_terminal_after_removal() {
+    let mut schedule = ScheduleState::default();
+    assert!(!CreateSchedule::is_terminal(&schedule));
+    for event in [
+        created(v1::ScheduleStatus {
+            kind: Some(v1::schedule_status::Scheduled {}.into()),
+        }),
+        paused(),
+        resumed(),
+        occurrence_recorded(),
+        completed(),
+    ] {
+        schedule = schedule.evolve(&event).unwrap();
+        assert!(!RemoveSchedule::is_terminal(&schedule), "{event:?}");
+    }
+
+    let after_removal = schedule.evolve(&removed()).unwrap();
+    assert!(after_removal.is_terminal());
+    assert!(CreateSchedule::is_terminal(&after_removal));
+    assert!(PauseSchedule::is_terminal(&after_removal));
+    assert!(ResumeSchedule::is_terminal(&after_removal));
+    assert!(RemoveSchedule::is_terminal(&after_removal));
+}
+
+#[test]
+fn evolve_removed_and_deleted_state_are_terminal() {
     let deleted = state_v1::StateValue::STATE_VALUE_DELETED;
-    let after_removal = evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed).unwrap();
+    let after_removal = evolve(state(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED), &removed()).unwrap();
     assert_eq!(after_removal.state.unwrap().as_known(), Some(deleted));
 
     for event in [
@@ -210,7 +240,7 @@ fn evolve_removed_and_deleted_state_are_terminal() {
         created(v1::ScheduleStatus {
             kind: Some(v1::schedule_status::Paused {}.into()),
         }),
-        removed,
+        removed(),
         paused(),
         resumed(),
         occurrence_recorded(),

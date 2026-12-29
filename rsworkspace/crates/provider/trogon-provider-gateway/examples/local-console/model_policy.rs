@@ -12,9 +12,9 @@ use trogon_decider_nats::{
     ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
-    EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition,
-    StreamRead, WritePrecondition,
+    CommandExecution, CommandId, Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome,
+    EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit,
+    StreamPosition, StreamRead, WritePrecondition,
 };
 use trogon_policy_eval::{
     Action, AgentId, Chain, Effective, EnforcementMode, Evaluator, InMemoryPolicyView, ModelCeiling, ModelId, Phase,
@@ -126,6 +126,12 @@ enum InvalidError {
     Policy,
     #[error("model ceiling change does not match current state")]
     Transition,
+}
+
+impl DeciderState<Event> for State {
+    fn is_terminal(&self) -> bool {
+        false
+    }
 }
 
 impl Evolve<Event> for State {

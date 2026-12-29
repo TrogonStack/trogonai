@@ -75,6 +75,12 @@ impl Evolve<FixtureEvent> for FixtureState {
     }
 }
 
+impl trogon_decider::DeciderState<FixtureEvent> for FixtureState {
+    fn is_terminal(&self) -> bool {
+        matches!(self, Self::Funded { .. })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 enum FixtureDecideError {
     #[error("account is already open")]

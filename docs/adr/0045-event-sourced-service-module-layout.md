@@ -58,8 +58,8 @@ A stream module contains:
   generated state directly or the transparent wrapper described below. Neither
   introduces a parallel domain schema. The write-side submodules nest inside
   `commands/`:
-  - `commands/state`: the state's no-history `Default`, its `Evolve<Event>`
-    implementation, and the decide-time and evolve-time validators, operating
+  - `commands/state`: the state's no-history `Default`, its `Evolve<Event>` replay
+    and `DeciderState<Event>` lifetime rules, and the decide-time and evolve-time validators, operating
     on the proto state payload. Shared replay helpers used by the read side
     also belong here.
   - `commands/snapshot`: the snapshot policy only, for example the snapshot
@@ -124,8 +124,10 @@ ownership rules permit the replay implementation.
 A consuming crate may instead define a local, single-field
 `#[repr(transparent)]` state wrapper in `commands/state`, such as
 `CredentialState(state_v1::CredentialStateSnapshot)`, to own the domain's
-`Default` and `Evolve<Event>` implementations, which automatically satisfy
-`DeciderState<Event>`. `Default` means the state before
+`Default`, `Evolve<Event>`, and `DeciderState<Event>` implementations.
+`DeciderState::is_terminal` declares when no future command can change the
+instance. An open-ended lifetime requires an explicit `false`.
+`Default` means the state before
 any events. A generated protobuf default can be an empty message with
 `state: None` or an unspecified enum value, while the aggregate starts in an
 explicit `Missing` state. Its derived `Default` cannot be replaced by another
@@ -176,8 +178,8 @@ under that processor.
 
 - One command decider per file.
 - The decider's `Event` and persisted state payload are generated proto types.
-  `State` may use the transparent wrapper described above to own `Default` and
-  `Evolve<Event>`. Do not add parallel domain enums or hand-written schema
+  `State` may use the transparent wrapper described above to own `Default`,
+  `Evolve<Event>`, and `DeciderState<Event>`. Do not add parallel domain enums or hand-written schema
   conversion ([ADR#0009](./0009-protocol-buffers-wire-contracts.md)).
 - The event and snapshot codec implementations live in `trogonai-proto` on the
   proto types, behind a registered per-domain feature that pulls in

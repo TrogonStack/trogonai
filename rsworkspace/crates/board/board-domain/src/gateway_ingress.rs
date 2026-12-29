@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Events, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -443,6 +443,12 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
     }
 }
 
+impl DeciderState<GatewayBindingEvent> for GatewayBindingState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 /// Binds one provider location to a Board.
 #[derive(Clone, Debug)]
 pub struct BindGatewayLocation {
@@ -805,6 +811,12 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
             }
             None => Err(GatewayIngressError::InvalidEvent),
         }
+    }
+}
+
+impl DeciderState<GatewayIngressEvent> for GatewayIngressState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

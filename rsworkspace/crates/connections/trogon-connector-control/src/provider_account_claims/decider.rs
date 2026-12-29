@@ -1,6 +1,6 @@
 use base64::Engine as _;
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -277,6 +277,13 @@ fn validate_provisioning(
         return Err(invalid("project owner must equal the custody parent"));
     }
     Ok(connection)
+}
+
+impl DeciderState<ProviderAccountClaimEvent> for ProviderAccountClaimState {
+    fn is_terminal(&self) -> bool {
+        // A released account can be held again.
+        false
+    }
 }
 
 impl Evolve<ProviderAccountClaimEvent> for ProviderAccountClaimState {

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use trogon_decider::Evolve;
+use trogon_decider::{DeciderState, Evolve};
 use trogonai_proto::evaluation::bindings::v1alpha1::EvaluationBindingEvent;
 use trogonai_proto::evaluation::bindings::{EvaluationBindingEventCase, v1alpha1::EvaluationBinding};
 
@@ -21,6 +21,12 @@ pub enum BindingStatus {
 pub struct EvaluationBindingState {
     pub status: BindingStatus,
     pub recorded_results: BTreeSet<String>,
+}
+
+impl DeciderState<EvaluationBindingEvent> for EvaluationBindingState {
+    fn is_terminal(&self) -> bool {
+        self.status == BindingStatus::Unbound
+    }
 }
 
 impl Evolve<EvaluationBindingEvent> for EvaluationBindingState {

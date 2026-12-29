@@ -88,3 +88,9 @@ export_decider!(
 );
 
 fn main() {}
+
+impl trogon_decider::DeciderState<WrongEvent> for ScheduleState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}

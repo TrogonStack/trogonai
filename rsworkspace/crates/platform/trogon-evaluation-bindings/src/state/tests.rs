@@ -14,6 +14,7 @@ fn fold(events: &[EvaluationBindingEvent]) -> Result<EvaluationBindingState, Eva
 
 #[test]
 fn starts_missing_with_no_results() {
+    assert!(!EvaluationBindingState::default().is_terminal());
     assert_eq!(EvaluationBindingState::default().status, BindingStatus::Missing);
     assert!(EvaluationBindingState::default().recorded_results.is_empty());
 }
@@ -23,10 +24,12 @@ fn folds_bound_recorded_and_unbound() {
     let recorded = recorded_from(&record_proto("result-1", vec![]));
 
     let bound_state = fold(&[bound(), recorded.clone()]).unwrap();
+    assert!(!bound_state.is_terminal());
     assert_eq!(bound_state.status, BindingStatus::Bound(binding()));
     assert!(bound_state.recorded_results.contains("result-1"));
 
     let unbound_state = fold(&[bound(), recorded, unbound()]).unwrap();
+    assert!(unbound_state.is_terminal());
     assert_eq!(unbound_state.status, BindingStatus::Unbound);
 }
 

@@ -11,7 +11,7 @@ use media::MediaChange;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 
 pub use trogonai_proto::board::artifacts::state_v1;
 pub use trogonai_proto::board::artifacts::v1;
@@ -506,6 +506,12 @@ impl Evolve<ArtifactEvent> for Artifacts {
             self.record_applied(event.actor.clone(), receipt, number, revision);
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<ArtifactEvent> for Artifacts {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

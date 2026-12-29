@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -131,6 +131,12 @@ impl Evolve<v1::ViewCatalogEvent> for ViewCatalogState {
             }
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<v1::ViewCatalogEvent> for ViewCatalogState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

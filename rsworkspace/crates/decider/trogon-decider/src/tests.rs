@@ -26,6 +26,12 @@ impl Evolve<&'static str> for TestState {
     }
 }
 
+impl DeciderState<&'static str> for TestState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 impl Decider for TestCommand {
     type StreamId = str;
     type State = TestState;
@@ -57,6 +63,12 @@ impl Evolve<&'static str> for PublishState {
     }
 }
 
+impl DeciderState<&'static str> for PublishState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 struct PublishCommand;
 
 impl Decider for PublishCommand {
@@ -77,6 +89,16 @@ impl Decider for PublishCommand {
         }
         Ok(Decision::event("published"))
     }
+}
+
+#[test]
+fn a_rejected_command_does_not_imply_a_terminal_state() {
+    let state = PublishState::default();
+    assert!(!PublishCommand::is_terminal(&state));
+    assert_eq!(
+        evaluate_decision(state, &PublishCommand),
+        Err(DecisionError::Decide(TestError::Decide))
+    );
 }
 
 #[test]

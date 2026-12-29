@@ -31,6 +31,7 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
     let pinned = apply(&idle, first.clone()).unwrap();
     assert_eq!(apply(&pinned, first.clone()), Err(ClaimError::AlreadyApplied));
     let idle = apply(&pinned, miss).unwrap();
+    assert!(!idle.is_terminal());
     assert_eq!(apply(&idle, first.clone()), Err(ClaimError::InvalidTransition));
     let second = ClaimPinned { attempt: 2, ..first };
     let pinned = apply(&idle, second.clone()).unwrap();
@@ -48,7 +49,9 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
         ),
         Err(ClaimError::InvalidTransition)
     );
+    assert!(!pinned.is_terminal());
     let won = apply(&pinned, win.clone()).unwrap();
+    assert!(won.is_terminal());
     assert_eq!(apply(&won, win), Err(ClaimError::AlreadyApplied));
     assert_eq!(
         apply(

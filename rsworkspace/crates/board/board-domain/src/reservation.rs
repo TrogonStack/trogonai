@@ -11,7 +11,7 @@
 //! that must not give back a key another write for the same owner still relies on releases with the
 //! fingerprint it reserved with, and that other write shares the key first with [`ShareReservation`].
 
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
 
 mod provisional;
@@ -151,6 +151,12 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
             }
             None => Err(ReservationError::Invalid),
         }
+    }
+}
+
+impl DeciderState<v1::ReservationEvent> for ReservationState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

@@ -5,7 +5,7 @@
 //! stream; replay never acquires material or grants publication rights.
 
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::secrets::broker::state::v1alpha1::{
     SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
@@ -148,6 +148,19 @@ pub enum AcquisitionEvolveError {
     MissingField,
     #[error("the accepted event does not match its acquisition reference")]
     AcceptanceScopeMismatch,
+}
+
+impl DeciderState<AcquisitionEvent> for AcquisitionState {
+    fn is_terminal(&self) -> bool {
+        match self.present().and_then(|acquisition| acquisition.phase.as_ref()) {
+            Some(Phase::Failed(_)) => true,
+            Some(Phase::Succeeded(success)) => matches!(
+                success.reply,
+                Some(Reply::ReplyPublished(_) | Reply::ReplyWithheld(_) | Reply::ReplyOutcomeUnknown(_))
+            ),
+            _ => false,
+        }
+    }
 }
 
 impl Evolve<AcquisitionEvent> for AcquisitionState {

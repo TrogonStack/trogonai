@@ -14,8 +14,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::{Message as _, MessageField};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve,
-    WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError,
+    EventType, Evolve, WritePrecondition,
 };
 use trogon_decider_nats::{
     EnsureStreamError, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
@@ -160,6 +160,12 @@ pub enum DefaultKeyEvolveError {
     MissingField(&'static str),
     #[error("event tenant and purpose do not match the default-key stream")]
     IdentityMismatch,
+}
+
+impl DeciderState<DefaultKeyEvent> for DefaultKeyState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
 }
 
 impl Evolve<DefaultKeyEvent> for DefaultKeyState {

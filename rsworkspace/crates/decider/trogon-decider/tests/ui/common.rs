@@ -61,3 +61,9 @@ impl trogon_decider::Evolve<TestEvent> for TestState {
         }
     }
 }
+
+impl trogon_decider::DeciderState<TestEvent> for TestState {
+    fn is_terminal(&self) -> bool {
+        matches!(self, Self::Present)
+    }
+}

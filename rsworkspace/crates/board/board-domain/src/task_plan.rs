@@ -8,7 +8,7 @@
 //! thread ids back, and any other fingerprint is refused.
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
@@ -75,6 +75,12 @@ impl Evolve<TaskPlanEvent> for TaskPlanState {
                 Ok(self)
             }
         }
+    }
+}
+
+impl DeciderState<TaskPlanEvent> for TaskPlanState {
+    fn is_terminal(&self) -> bool {
+        self.recorded().is_some()
     }
 }
 

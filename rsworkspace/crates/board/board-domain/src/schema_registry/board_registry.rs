@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::schemas::{BoardSchemaEventCase, v1};
 
 use super::{
@@ -36,6 +36,12 @@ impl Evolve<v1::BoardSchemaEvent> for BoardSchemaRegistry {
             None => return Err(SchemaEvolveError::Invalid("board schema event")),
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<v1::BoardSchemaEvent> for BoardSchemaRegistry {
+    fn is_terminal(&self) -> bool {
+        self.schemas.len() >= MAX_BOARD_SCHEMAS
     }
 }
 

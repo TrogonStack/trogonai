@@ -2,9 +2,12 @@
 
 The `trogon-*` prefix (per [ADR#0002](../../../../docs/adr/0002-rust-crate-boundaries.md)) marks
 first-party platform crates whose public contract does not depend on this repository's own
-product assumptions; this crate is the pure decision-logic domain: the `Decider` trait
-(`stream_id`, `decide`), the `DeciderState<Event>` contract automatically satisfied by state-owned
-`Default` and `Evolve<Event>` implementations, the `Decision` enum
+product assumptions. This crate defines the pure `Decider` trait (`stream_id`, `decide`,
+[`is_terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal)).
+Each command's state implements `Default` for initialization, `Evolve<Event>` for replay,
+and `DeciderState<Event>` for the required `is_terminal` predicate.
+
+The crate also provides the `Decision` enum
 (`Decision::Events` and the `Decision::act()` multi-step builder), `WritePrecondition`, and the
 `EventEncode`/`EventType`/`EventDecode` codec traits events must implement to be replayed and
 persisted. It knows nothing about storage, transport, or WASM; those live in

@@ -6,7 +6,8 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    WritePrecondition,
 };
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
 use trogon_decider_runtime::{
@@ -139,6 +140,12 @@ impl Evolve<Record> for Prefix {
             self.entries.push(record.digest()?);
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<Record> for Prefix {
+    fn is_terminal(&self) -> bool {
+        self.deleted
     }
 }
 

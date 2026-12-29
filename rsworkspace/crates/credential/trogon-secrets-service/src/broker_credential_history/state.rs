@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use buffa::MessageField;
-use trogon_decider::Evolve;
+use trogon_decider::{DeciderState, Evolve};
 use trogonai_proto::connections::types::v1alpha1::{
     CleanupObligationKind, ConnectionHealthReason, CredentialOperationId, CredentialResourceParent, GrantedAuthority,
     ProjectResourceParent, ProviderAppRef, credential_resource_parent, provider_app_parent,
@@ -205,6 +205,13 @@ fn authority_is_subset(candidate: &GrantedAuthority, current: &GrantedAuthority)
             .resource_refs
             .iter()
             .all(|resource| current_resources.contains(resource.value.as_str()))
+}
+
+impl DeciderState<CredentialHistoryEvent> for CredentialHistoryState {
+    fn is_terminal(&self) -> bool {
+        // Provider revocation can still settle after the material is destroyed.
+        false
+    }
 }
 
 impl Evolve<CredentialHistoryEvent> for CredentialHistoryState {

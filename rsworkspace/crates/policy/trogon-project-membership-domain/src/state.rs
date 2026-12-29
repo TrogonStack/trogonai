@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::MessageField;
-use trogon_decider::{Evolve, StateSnapshot};
+use trogon_decider::{DeciderState, Evolve, StateSnapshot};
 use trogonai_proto::project_memberships::{ProjectMembershipEventCase, state_v1alpha1 as state, v1alpha1};
 
 use crate::ids::{PrincipalId, ProjectId};
@@ -100,6 +100,12 @@ pub enum EvolveError {
     UnknownRole,
     #[error("principal holds no role to revoke")]
     NotAMember,
+}
+
+impl DeciderState<v1alpha1::ProjectMembershipEvent> for ProjectMembershipStateView {
+    fn is_terminal(&self) -> bool {
+        false
+    }
 }
 
 impl Evolve<v1alpha1::ProjectMembershipEvent> for ProjectMembershipStateView {

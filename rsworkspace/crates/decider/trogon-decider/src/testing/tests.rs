@@ -658,3 +658,9 @@ impl crate::Evolve<TestEvent> for TestState {
         }
     }
 }
+
+impl crate::DeciderState<TestEvent> for TestState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}

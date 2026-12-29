@@ -33,6 +33,12 @@ impl Evolve<RecordEvent> for RecordState {
     }
 }
 
+impl trogon_decider_runtime::DeciderState<RecordEvent> for RecordState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
 impl Decider for RecordCommand {
     type StreamId = str;
     type State = RecordState;

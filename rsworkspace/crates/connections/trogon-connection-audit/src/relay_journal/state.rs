@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use trogon_decider_runtime::Evolve;
+use trogon_decider_runtime::{DeciderState, Evolve};
 
 use super::event::{AcceptanceRecorded, Claimed, RelayInvocationEvent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
@@ -182,6 +182,12 @@ pub enum RelayEvolveError {
     OwnerFenceMismatch,
     #[error("restore epoch does not match")]
     RestoreEpochMismatch,
+}
+
+impl DeciderState<RelayInvocationEvent> for RelayInvocationState {
+    fn is_terminal(&self) -> bool {
+        self.phase.is_terminal()
+    }
 }
 
 impl Evolve<RelayInvocationEvent> for RelayInvocationState {

@@ -1,8 +1,8 @@
 # Decider crates
 
-Every stream here is driven by a pair of pure functions: `evolve` folds an event into state, and
-`decide` takes that state plus a command and returns a decision. Neither touches I/O. The log is the
-source of truth, and state is always a replay of it, from the beginning or resumed from a snapshot.
+Each decider uses `evolve` to fold an event into state, `decide` to evaluate a command against
+that state, and `is_terminal` to report when no future command can change it. All are pure.
+The log is the source of truth. Replay starts at the beginning or resumes from a snapshot.
 Because `decide` reads nothing outside its own arguments, it is testable without a broker and
 deterministic on replay.
 

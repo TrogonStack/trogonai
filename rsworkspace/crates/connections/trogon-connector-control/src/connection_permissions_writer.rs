@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandId, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity,
@@ -66,6 +66,12 @@ pub struct ConnectionPermissionWriteEvent(pub ConnectionPermissionEvent);
 /// Writer-owned fold wrapper so the existing reader state stays untouched.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConnectionPermissionWriteState(pub ConnectionPermissionState);
+
+impl DeciderState<ConnectionPermissionWriteEvent> for ConnectionPermissionWriteState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
 
 impl Evolve<ConnectionPermissionWriteEvent> for ConnectionPermissionWriteState {
     type Error = ConnectionPermissionEvolveError;

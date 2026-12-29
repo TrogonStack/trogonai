@@ -94,6 +94,14 @@ fn owner(revision: u64, destination: &str) -> Binding {
     Binding::Owner(Box::new(crate::issues::proto::transfer_to_proto(&transfer)))
 }
 
+#[test]
+fn only_home_bindings_are_permanent() {
+    let state = Bound::default();
+    assert!(!state.is_terminal());
+    assert!(state.evolve(&home(BOARD)).unwrap().is_terminal());
+    assert!(!Bound::default().evolve(&owner(1, BOARD)).unwrap().is_terminal());
+}
+
 #[tokio::test]
 async fn owner_revision_is_monotonic_across_concurrent_writes_and_retries() -> Result<()> {
     let server = Server::start().await;

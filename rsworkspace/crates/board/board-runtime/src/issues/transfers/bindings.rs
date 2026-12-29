@@ -5,7 +5,8 @@ use trogonai_proto::issues::v1::TransferStep;
 use anyhow::Result;
 use buffa::Message;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
 use trogonai_proto::issues::v1;
@@ -113,6 +114,12 @@ impl Evolve<Binding> for Bound {
             Err(error) => return Err(error),
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<Binding> for Bound {
+    fn is_terminal(&self) -> bool {
+        matches!(self.0, Some(Binding::Home(_)))
     }
 }
 

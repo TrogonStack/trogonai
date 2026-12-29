@@ -8,7 +8,8 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 use trogonai_proto::issues::v1;
@@ -89,6 +90,12 @@ impl Evolve<DeletionStepRecorded> for DeletionProcess {
         Ok(Self {
             reached: self.reached.max(Some(event.step)),
         })
+    }
+}
+
+impl DeciderState<DeletionStepRecorded> for DeletionProcess {
+    fn is_terminal(&self) -> bool {
+        self.reached == Some(DeletionStep::Completed)
     }
 }
 

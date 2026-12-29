@@ -1,8 +1,12 @@
 use crate::Evolve;
 
-/// State initialization and event replay shared by deciders.
+/// State initialization, replay, and lifetime shared by deciders.
 ///
-/// Implemented automatically for types implementing [`Default`] and [`Evolve`].
-pub trait DeciderState<Event>: Default + Evolve<Event> {}
-
-impl<T, Event> DeciderState<Event> for T where T: Default + Evolve<Event> {}
+/// [`Default`] supplies the initial state and [`Evolve`] applies each event.
+pub trait DeciderState<Event>: Default + Evolve<Event> {
+    /// Returns `true` only when no future command can change this instance.
+    ///
+    /// A host can use this signal to release cached state. Return `false` for
+    /// an open-ended lifetime or when this state cannot establish finality.
+    fn is_terminal(&self) -> bool;
+}

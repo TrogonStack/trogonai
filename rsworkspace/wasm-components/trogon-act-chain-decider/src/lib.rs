@@ -8,8 +8,8 @@
 //! this crate's `[package.metadata.decider-test] exempt` key, and not consumed by any other crate.
 
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, StateSnapshot,
-    WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    StateSnapshot, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 
@@ -124,6 +124,12 @@ pub enum PlanDecideError {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid plan event")]
 pub struct PlanEvolveError;
+
+impl DeciderState<PlanEvent> for PlanState {
+    fn is_terminal(&self) -> bool {
+        self.steps_applied != 0
+    }
+}
 
 impl Evolve<PlanEvent> for PlanState {
     type Error = PlanEvolveError;

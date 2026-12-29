@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::Evolve;
+use trogon_decider::{DeciderState, Evolve};
 use trogonai_proto::peers::{PeerEventCase, v1alpha1 as proto};
 
 pub use super::evolve_error::EvolveError;
@@ -7,6 +7,12 @@ pub use super::peer_state::PeerState;
 pub(super) use super::state_values::{
     parse_enrollment, read_time, required, timestamp_seconds_supported, validate_attachment,
 };
+
+impl DeciderState<proto::PeerEvent> for PeerState {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
 
 impl Evolve<proto::PeerEvent> for PeerState {
     type Error = EvolveError;

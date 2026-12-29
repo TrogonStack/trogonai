@@ -11,7 +11,7 @@ use crate::task::{TaskEventCase, TaskStatusCase};
 pub use crate::thread_error::ThreadError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Events, Evolve, WritePrecondition};
 pub use trogonai_proto::board::threads::ThreadEventPayloadError as EventDecodeError;
 use trogonai_proto::board::threads::v1;
 use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
@@ -2722,6 +2722,12 @@ impl Evolve<ThreadEvent> for ThreadState {
             self.insert_receipt(event.actor.clone(), receipt.key.clone(), receipt.clone());
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<ThreadEvent> for ThreadState {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

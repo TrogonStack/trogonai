@@ -1,7 +1,7 @@
 use std::num::NonZeroU64;
 
 use serde_json::{Value, json};
-use trogon_decider::testing::TestCase;
+use trogon_decider::{DeciderState, Evolve, testing::TestCase};
 
 use super::*;
 use crate::board::Principal;
@@ -86,6 +86,12 @@ fn board_schema_versions_are_immutable_and_capped() {
     let full: Vec<_> = (1..=u32::try_from(MAX_BOARD_SCHEMAS).unwrap())
         .map(|number| registered(&board_schema("fixture", number, json!(true))))
         .collect();
+    let mut registry = BoardSchemaRegistry::default();
+    for event in &full {
+        assert!(!registry.is_terminal());
+        registry = registry.evolve(event).unwrap();
+    }
+    assert!(registry.is_terminal());
     TestCase::<RegisterBoardSchema>::new()
         .given(full)
         .when(register(board_schema("another", 1, json!(true))))

@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, num::NonZeroU64};
 
 use serde_json::Value;
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogonai_proto::board::schemas::{SchemaEventCase, v1};
 
 use super::{
@@ -34,6 +34,12 @@ impl Evolve<v1::SchemaEvent> for SchemaVersions {
             None => return Err(SchemaEvolveError::Invalid("schema event")),
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<v1::SchemaEvent> for SchemaVersions {
+    fn is_terminal(&self) -> bool {
+        false
     }
 }
 

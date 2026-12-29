@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use buffa::Message;
 use sha2::{Digest, Sha256};
 
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogonai_proto::issues::v1::{
     __buffa::oneof::{transfer_decision::Decision as Outcome, transfer_process_event::Event},
     TransferDecision, TransferEffectConfirmed, TransferLock, TransferProcessDecision, TransferProcessEvent,
@@ -361,6 +361,20 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
             Event::Completed(_) => self.completed = true,
         }
         Ok(self)
+    }
+}
+
+impl DeciderState<TransferProcessEvent> for TransferProcess {
+    fn is_terminal(&self) -> bool {
+        if !self.completed {
+            return false;
+        }
+        // A completed transfer may still admit a late reservation manifest or cancellation.
+        match self.plan.as_ref().and_then(|plan| plan.decision.decision.as_ref()) {
+            Some(Outcome::Accepted(_)) => self.manifest.is_some() || self.fence.is_none(),
+            Some(Outcome::Rejected(_)) => self.reservation_rejection.is_some(),
+            None => false,
+        }
     }
 }
 

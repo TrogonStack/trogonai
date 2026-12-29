@@ -20,7 +20,7 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Decider, Decision, Evolve as _, WritePrecondition};
+use trogon_decider::{Decider, DeciderState as _, Decision, Evolve as _, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
@@ -953,7 +953,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if is_terminal(grant) {
+        if history.state.is_terminal() {
             return Ok(unchanged(history.stream_revision));
         }
         self.execute(scope, command_id, &command, Some(expected_revision)).await
@@ -995,7 +995,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if is_terminal(grant) {
+        if history.state.is_terminal() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1040,7 +1040,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if is_terminal(grant) {
+        if history.state.is_terminal() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -1123,7 +1123,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if is_terminal(grant) {
+        if history.state.is_terminal() {
             return Ok(unchanged(history.stream_revision));
         }
         let authority = self
@@ -1157,7 +1157,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if is_terminal(grant) {
+        if history.state.is_terminal() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1193,7 +1193,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if is_terminal(grant) {
+        if history.state.is_terminal() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -2429,13 +2429,6 @@ fn unchanged(stream_revision: u64) -> ConnectionGrantWrite {
         event_id: None,
         outcome: ConnectionGrantWriteOutcome::Unchanged,
     }
-}
-
-fn is_terminal(grant: &state_v1::ConnectionGrant) -> bool {
-    matches!(
-        grant.lifecycle.as_known(),
-        Some(v1::ConnectionGrantLifecycle::Revoked | v1::ConnectionGrantLifecycle::Expired)
-    )
 }
 
 fn grant_expiry(grant: &state_v1::ConnectionGrant) -> Result<&Timestamp, ConnectionGrantWriteError> {

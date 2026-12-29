@@ -108,6 +108,7 @@ fn folds_the_full_success_and_publication_path() {
         .expect("dispatched")
         .evolve(&succeeded())
         .expect("succeeded");
+    assert!(!state.is_terminal());
     let AcquisitionState::Present(acquisition) = &state else {
         panic!("expected a present acquisition");
     };
@@ -119,13 +120,16 @@ fn folds_the_full_success_and_publication_path() {
                 acquisition_ref: MessageField::some(acquisition_ref()),
             }),
         )))
-        .expect("reserved")
+        .expect("reserved");
+    assert!(!state.is_terminal());
+    let state = state
         .evolve(&AcquisitionEvent::from_event(acquisition_event::Event::ReplyPublished(
             Box::new(AcquisitionReplyPublished {
                 acquisition_ref: MessageField::some(acquisition_ref()),
             }),
         )))
         .expect("published");
+    assert!(state.is_terminal());
 
     let status = state.status().expect("status");
     let custody = status.custody.expect("custody");
@@ -203,6 +207,7 @@ fn failure_before_dispatch_is_terminal() {
         .expect("accepted")
         .evolve(&failed)
         .expect("failed");
+    assert!(state.is_terminal());
     let status = state.status().expect("status");
     assert!(matches!(
         status.custody,
@@ -231,6 +236,7 @@ fn withheld_requires_a_successful_custody_outcome() {
             }),
         )))
         .expect("withheld");
+    assert!(state.is_terminal());
     let status = state.status().expect("status");
     let Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =
         status.custody

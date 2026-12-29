@@ -69,7 +69,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+    /// # use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
     /// # struct PlaceAndDiscount { order_id: String }
     /// # #[derive(Debug, PartialEq, Eq)]
     /// # enum OrderEvent {
@@ -92,6 +92,9 @@ where
     /// #     fn evolve(self, event: &OrderEvent) -> Result<Self, Self::Error> {
     /// #         match event { OrderEvent::Placed { .. } | OrderEvent::Discounted { .. } => Ok(Self::Placed) }
     /// #     }
+    /// # }
+    /// # impl DeciderState<OrderEvent> for OrderState {
+    /// #     fn is_terminal(&self) -> bool { false }
     /// # }
     /// # impl Decider for PlaceAndDiscount {
     /// #     type StreamId = str;

@@ -42,6 +42,7 @@ fn scheduled() -> ScheduleState {
 #[test]
 fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
     let first = scheduled().evolve(&ScheduleEvent::Started { due_at_ms: 100 }).unwrap();
+    assert!(!first.is_terminal());
     assert_eq!(
         first.clone().evolve(&ScheduleEvent::Canceled),
         Err(ScheduleError::InFlight)
@@ -59,6 +60,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
         }),
         Err(ScheduleError::Inactive)
     );
+    assert!(!next.is_terminal());
     let finished = next
         .evolve(&ScheduleEvent::Started { due_at_ms: 110 })
         .unwrap()
@@ -66,9 +68,9 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
             due_at_ms: 110,
             message_id: None,
         })
-        .unwrap()
-        .0
         .unwrap();
+    assert!(finished.is_terminal());
+    let finished = finished.0.unwrap();
     assert_eq!(finished.status, ScheduleStatus::Finished);
     assert_eq!(finished.delivered, 2);
 }
@@ -76,6 +78,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
 fn canceled_or_revoked_schedules_never_start_an_occurrence() {
     for terminal in [ScheduleEvent::Canceled, ScheduleEvent::AccessRevoked] {
         let state = scheduled().evolve(&terminal).unwrap();
+        assert!(state.is_terminal());
         assert_eq!(
             state.evolve(&ScheduleEvent::Started { due_at_ms: 100 }),
             Err(ScheduleError::Inactive)

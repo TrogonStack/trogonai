@@ -3,7 +3,7 @@ use std::error::Error;
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
@@ -157,6 +157,12 @@ impl EventDecode for ProvisioningRecorded {
         Ok(EventDecodeOutcome::Decoded(Self(ProvisioningRef::decode_from_slice(
             event.payload,
         )?)))
+    }
+}
+
+impl DeciderState<ProvisioningRecorded> for ProvisioningState {
+    fn is_terminal(&self) -> bool {
+        self.0.is_some()
     }
 }
 

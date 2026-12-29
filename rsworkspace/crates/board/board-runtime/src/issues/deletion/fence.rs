@@ -8,7 +8,8 @@
 use std::convert::Infallible;
 
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -42,6 +43,12 @@ impl Evolve<DeletionFenced> for Fence {
 
     fn evolve(self, _: &DeletionFenced) -> Result<Self, Self::Error> {
         Ok(Self { fenced: true })
+    }
+}
+
+impl DeciderState<DeletionFenced> for Fence {
+    fn is_terminal(&self) -> bool {
+        self.fenced
     }
 }
 

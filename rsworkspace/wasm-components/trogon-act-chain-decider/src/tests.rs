@@ -87,7 +87,8 @@ fn the_second_step_observes_state_evolved_by_the_first() {
         stream_id: "plan-7".to_owned(),
     };
     assert_eq!(command.stream_id(), "plan-7");
-    TestCase::<RunTwoStepPlan>::new()
+    assert!(!PlanState::default().is_terminal());
+    let completed = TestCase::<RunTwoStepPlan>::new()
         .given_no_history()
         .when(command)
         .then([
@@ -96,6 +97,7 @@ fn the_second_step_observes_state_evolved_by_the_first() {
                 steps_observed_before: 1,
             },
         ]);
+    assert!(completed.resulting_state().is_terminal());
 }
 
 #[test]

@@ -2,8 +2,8 @@ use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, Evolve,
-    WritePrecondition,
+    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType,
+    Evolve, WritePrecondition,
 };
 use trogonai_proto::connections::control::v1alpha1::{ControlRequestPhase, ControlRequestRecord};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
@@ -103,6 +103,13 @@ impl LifecycleState {
             Self::Empty => Ok(()),
             Self::Present(_) => Err(LifecycleError::AlreadyAccepted),
         }
+    }
+}
+
+impl DeciderState<LifecycleEvent> for LifecycleState {
+    fn is_terminal(&self) -> bool {
+        self.present()
+            .is_some_and(|snapshot| snapshot.state == ReservationState::Settled)
     }
 }
 

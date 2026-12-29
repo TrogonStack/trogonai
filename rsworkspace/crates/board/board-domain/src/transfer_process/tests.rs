@@ -1,5 +1,5 @@
 use super::*;
-use trogonai_proto::issues::v1::TransferRejection;
+use trogonai_proto::issues::v1::{TransferRejection, TransferReservationsCancelled};
 
 fn event(value: Event) -> TransferProcessEvent {
     TransferProcessEvent { event: Some(value) }
@@ -12,14 +12,12 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
         transfer_id: id.clone(),
         ..Default::default()
     };
+    let rejection = TransferRejection {
+        transfer_id: id,
+        ..Default::default()
+    };
     let decision = TransferDecision {
-        decision: Some(
-            TransferRejection {
-                transfer_id: id,
-                ..Default::default()
-            }
-            .into(),
-        ),
+        decision: Some(rejection.clone().into()),
     };
     let effects: Vec<_> = [
         TransferStep::SourceRejected,
@@ -57,5 +55,11 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
         assert_eq!(state.validate_confirmation(&divergent), Err(ProcessError::Conflict));
     }
     let finished = state.evolve(&completed).unwrap();
+    assert!(!finished.is_terminal());
+    let cancellation = TransferReservationsCancelled {
+        decision: rejection.into(),
+    };
+    let finished = finished.evolve(&event(cancellation.into())).unwrap();
+    assert!(finished.is_terminal());
     assert_eq!(finished.evolve(&completed).unwrap_err(), ProcessError::AlreadyRecorded);
 }

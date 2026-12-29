@@ -5,7 +5,7 @@
 //! owner snapshot exactly aligned with the registration facts that were
 //! authorized.
 
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 
 use super::{AuthoritativeExecutorRegistration, ExecutorProjectScope, ExecutorRegistrationKey};
 
@@ -187,6 +187,13 @@ impl Decider for WithdrawExecutorRegistration {
             return Err(ExecutorRegistrationCommandError::ConflictingLiveRegistration);
         }
         Ok(Decision::event(ExecutorRegistrationEvent::Withdrawn(current.clone())))
+    }
+}
+
+impl DeciderState<ExecutorRegistrationEvent> for ExecutorRegistrationState {
+    fn is_terminal(&self) -> bool {
+        // A withdrawn registration can be reissued at a higher revision.
+        false
     }
 }
 

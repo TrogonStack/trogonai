@@ -1,5 +1,5 @@
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::Evolve;
+use trogon_decider::{DeciderState, Evolve};
 use trogonai_proto::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CleanupObligationKind, ConnectionId, CredentialResourceParent, ProjectResourceParent,
     StageDiscardEvidence, StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
@@ -204,6 +204,13 @@ fn discard_reason_matches(reason: StageDiscardReason, evidence: &StageDiscardEvi
         }
         StageDiscardReason::AttemptExpired => outcome == Some(StageDiscardTerminalOutcome::Expired),
         StageDiscardReason::Unspecified => false,
+    }
+}
+
+impl DeciderState<CredentialHistoryEvent> for StagedCredentialState {
+    fn is_terminal(&self) -> bool {
+        self.present()
+            .is_some_and(|staged| staged.lifecycle == StagedLifecycle::Destroyed)
     }
 }
 

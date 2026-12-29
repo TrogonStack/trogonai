@@ -4,7 +4,7 @@
 //! Credential material stays in custody behind opaque references.
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -119,6 +119,13 @@ pub(crate) fn verify_configuration(configuration: &v1::CommittedConfiguration) -
         return Err(ConnectionDecideError::ConfigurationMismatch);
     }
     Ok(())
+}
+
+impl DeciderState<ConnectionEvent> for ConnectionState {
+    fn is_terminal(&self) -> bool {
+        self.present()
+            .is_some_and(|connection| connection.lifecycle.as_known() == Some(v1::ConnectionLifecycle::Revoked))
+    }
 }
 
 impl Evolve<ConnectionEvent> for ConnectionState {
