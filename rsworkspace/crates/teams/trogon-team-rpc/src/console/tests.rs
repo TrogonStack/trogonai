@@ -19,7 +19,25 @@ use trogon_session_plan::{AgentRevisionHistoryConfig, provision_agent_revision_h
 use trogon_team_service::TeamCaller;
 use trogonai_proto::teams::{CreateTeamRequest, GetTeamRequest, GetTeamResponse, ProjectId, TeamId, TenantId};
 
-use super::{constants::GET_TEAM, router};
+use super::{constants::GET_TEAM, router, status_routes};
+use crate::check::LIVENESS_PATH;
+
+#[tokio::test]
+async fn status_reports_only_an_empty_ok() -> Result<()> {
+    for method in [axum::http::Method::GET, axum::http::Method::HEAD] {
+        let response = status_routes()
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(LIVENESS_PATH)
+                    .body(Body::empty())?,
+            )
+            .await?;
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(to_bytes(response.into_body(), usize::MAX).await?.is_empty());
+    }
+    Ok(())
+}
 
 fn viewer(origin: &str) -> Result<(TrustedProxy, HeaderMap)> {
     let (proxy, [headers]) = viewers(origin, ["viewer"])?;

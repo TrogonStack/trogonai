@@ -274,6 +274,24 @@ relay:
   returns `external: true`. A request to that endpoint without the proxy
   certificate must fail even with a valid bearer token.
 
+## Opt in to a single Team host
+
+Leave `teamHost.enabled` false unless this Console should serve Agent teams.
+When enabled, the chart adds one `trogon-team-rpc` container that listens only
+on loopback, enables the `teams` dashboard feature, and sets
+`TROGONAI_TEAMS_UPSTREAM_URL` to that address. The Service and Ingress never
+expose the Team listener. Pin a separate Team host image with
+`teamHost.image.repository`, `tag` and `digest`. Supply deployment-specific
+`tenant`, `project`, `issuer` and `audience`, plus Agent registry stream
+settings and a NATS identity that is distinct from the Console relay.
+
+Managed peers always pass `--require-session-assignments` and need a vault key
+Secret for `TROGONAI_PEER_VAULT_KEY_HEX`. Managed work is optional and requires
+the Agent configuration stream, prefix and minimum replica settings. Keep one
+replica with `Recreate` so two hosts never overlap on the same tenant account.
+See [Serve Team rosters](/how-to/serve-team-rosters) for broker grants and host
+flags.
+
 ## Operate and upgrade
 
 The chart runs one replica with the `Recreate` strategy, so an upgrade

@@ -334,6 +334,450 @@
         "type": "string"
       }
     },
+    "teamHost": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "type": "string",
+              "pattern": "^$|^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
+            },
+            "tag": {
+              "type": "string",
+              "pattern": "^$|^(pr-([1-9][0-9]*-)?)?[0-9a-f]{40}$"
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^$|^sha256:[0-9a-f]{64}$"
+            }
+          },
+          "required": [
+            "repository",
+            "tag",
+            "digest"
+          ]
+        },
+        "imagePullPolicy": {
+          "type": "string",
+          "enum": [
+            "Always",
+            "IfNotPresent",
+            "Never"
+          ]
+        },
+        "listenPort": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 65535
+        },
+        "tenant": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[A-Za-z0-9_-]+$"
+        },
+        "project": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^$|^[A-Za-z0-9_-]+$"
+        },
+        "issuer": {
+          "type": "string",
+          "pattern": "^$|^https://[^/@?#\\s]+(/[^?#\\s]*)?$"
+        },
+        "audience": {
+          "type": "string",
+          "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"
+        },
+        "agentStream": {
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^$|^[A-Za-z0-9._-]+$"
+        },
+        "agentPrefix": {
+          "type": "string",
+          "maxLength": 255,
+          "pattern": "^$|^[A-Za-z0-9._-]+$"
+        },
+        "agentMinimumReplicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "maxBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "logFilter": {
+          "type": "string",
+          "minLength": 1
+        },
+        "nats": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "url": {
+              "type": "string",
+              "pattern": "^$|^tls://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?(,tls://([A-Za-z0-9.-]+|\\[[0-9A-Fa-f:]+\\])(:[0-9]{1,5})?)*$"
+            },
+            "credentialsSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                }
+              },
+              "required": [
+                "name",
+                "key"
+              ]
+            },
+            "tls": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "existingSecret": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "mountPath": {
+                  "type": "string",
+                  "pattern": "^/[^\\s]*[^/\\s]$"
+                }
+              },
+              "required": [
+                "existingSecret",
+                "mountPath"
+              ]
+            },
+            "caSecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                },
+                "mountPath": {
+                  "type": "string",
+                  "pattern": "^/[^\\s]*[^/\\s]$"
+                }
+              },
+              "required": [
+                "name",
+                "key",
+                "mountPath"
+              ]
+            }
+          },
+          "required": [
+            "url",
+            "credentialsSecret",
+            "tls",
+            "caSecret"
+          ]
+        },
+        "oidcCASecret": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+            },
+            "key": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "^[A-Za-z0-9._-]+$"
+            }
+          },
+          "required": [
+            "name",
+            "key"
+          ]
+        },
+        "managedPeers": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "vaultKeySecret": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^$|^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
+                },
+                "key": {
+                  "type": "string",
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$"
+                }
+              },
+              "required": [
+                "name",
+                "key"
+              ]
+            },
+            "requireTurnRetryApproval": {
+              "type": "boolean"
+            },
+            "sessionInput": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled",
+            "vaultKeySecret",
+            "requireTurnRetryApproval",
+            "sessionInput"
+          ]
+        },
+        "managedWork": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "agentConfigurationStream": {
+              "type": "string",
+              "maxLength": 255,
+              "pattern": "^$|^[A-Za-z0-9._-]+$"
+            },
+            "agentConfigurationPrefix": {
+              "type": "string",
+              "maxLength": 255,
+              "pattern": "^$|^[A-Za-z0-9._-]+$"
+            },
+            "agentConfigurationMinimumReplicas": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 16
+            },
+            "requireRolePolicy": {
+              "type": "boolean"
+            },
+            "teamWorkLimits": {
+              "type": "boolean"
+            },
+            "teamDirectLimits": {
+              "type": "boolean"
+            },
+            "teamHandoffLimits": {
+              "type": "boolean"
+            },
+            "manageRoleGrants": {
+              "type": "boolean"
+            },
+            "automaticPrivateOffers": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled",
+            "agentConfigurationStream",
+            "agentConfigurationPrefix",
+            "agentConfigurationMinimumReplicas",
+            "requireRolePolicy",
+            "teamWorkLimits",
+            "teamDirectLimits",
+            "teamHandoffLimits",
+            "manageRoleGrants",
+            "automaticPrivateOffers"
+          ]
+        },
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "requests": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            },
+            "limits": {
+              "type": "object",
+              "additionalProperties": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              }
+            }
+          },
+          "required": [
+            "requests",
+            "limits"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "image",
+        "imagePullPolicy",
+        "listenPort",
+        "tenant",
+        "project",
+        "issuer",
+        "audience",
+        "agentStream",
+        "agentPrefix",
+        "agentMinimumReplicas",
+        "maxBytes",
+        "logFilter",
+        "nats",
+        "oidcCASecret",
+        "managedPeers",
+        "managedWork",
+        "resources"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "image": {
+                "properties": {
+                  "repository": {
+                    "minLength": 1
+                  },
+                  "tag": {
+                    "minLength": 40
+                  },
+                  "digest": {
+                    "minLength": 71
+                  }
+                }
+              },
+              "tenant": {
+                "minLength": 1
+              },
+              "project": {
+                "minLength": 1
+              },
+              "issuer": {
+                "minLength": 1
+              },
+              "audience": {
+                "minLength": 1
+              },
+              "agentStream": {
+                "minLength": 1
+              },
+              "agentPrefix": {
+                "minLength": 1
+              },
+              "nats": {
+                "properties": {
+                  "url": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "managedPeers": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "managedPeers": {
+                "properties": {
+                  "vaultKeySecret": {
+                    "properties": {
+                      "name": {
+                        "minLength": 1
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "managedWork": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "managedPeers": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                }
+              },
+              "managedWork": {
+                "properties": {
+                  "agentConfigurationStream": {
+                    "minLength": 1
+                  },
+                  "agentConfigurationPrefix": {
+                    "minLength": 1
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
     "extraEnv": {
       "type": "array",
       "items": {
@@ -350,7 +794,8 @@
                 "VITE_PROVIDER_CONSOLE_ORIGIN",
                 "TROGONAI_CONSOLE_LISTEN_PORT",
                 "TROGONAI_PROVIDER_RELAY_PORT",
-                "TROGONAI_CONSOLE_PROXY_CA_FILE"
+                "TROGONAI_CONSOLE_PROXY_CA_FILE",
+                "TROGONAI_TEAMS_UPSTREAM_URL"
               ]
             }
           }
@@ -524,6 +969,7 @@
     "console",
     "relay",
     "natsTLS",
+    "teamHost",
     "podAnnotations",
     "podLabels",
     "extraEnv",

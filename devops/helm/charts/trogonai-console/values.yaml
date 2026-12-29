@@ -70,6 +70,76 @@ natsTLS:
   existingSecret: ""
   mountPath: /var/run/console/nats-tls
 
+# Opt-in single Team host beside the Console. Disabled by default. When enabled,
+# the pod runs one trogon-team-rpc process on loopback, adds the teams feature,
+# and sets TROGONAI_TEAMS_UPSTREAM_URL. Keep one replica with Recreate so hosts
+# never overlap. Supply a separate image pin and Secret references; the chart
+# never embeds secret values.
+teamHost:
+  enabled: false
+  image:
+    repository: ghcr.io/trogonstack/images/trogonai/trogon-team-rpc
+    tag: ""
+    digest: ""
+  imagePullPolicy: IfNotPresent
+  # Connect listener bound to 127.0.0.1 only. Not published by Service or Ingress.
+  listenPort: 8187
+  tenant: ""
+  project: ""
+  issuer: ""
+  # Audience of the credential the Console forwards (client ID or proxy audience).
+  audience: ""
+  agentStream: ""
+  agentPrefix: ""
+  agentMinimumReplicas: 1
+  # Capacity of each Team storage resource, in bytes.
+  maxBytes: 67108864
+  logFilter: info
+  nats:
+    url: ""
+    # Separate from relay.nats.credentialsSecret / natsTLS.
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+    tls:
+      existingSecret: ""
+      mountPath: /var/run/team-host/nats-tls
+    # Optional broker CA when using credentials against a private CA.
+    caSecret:
+      name: ""
+      key: ca.crt
+      mountPath: /var/run/team-host/nats-ca
+  # Optional issuer CA PEM for TROGONAI_TEAM_OIDC_CA_PEM.
+  oidcCASecret:
+    name: ""
+    key: ca.pem
+  managedPeers:
+    enabled: false
+    # Required when managedPeers.enabled. 32-byte hex key for TROGONAI_PEER_VAULT_KEY_HEX.
+    vaultKeySecret:
+      name: ""
+      key: vault-key-hex
+    requireTurnRetryApproval: false
+    sessionInput: false
+  managedWork:
+    enabled: false
+    agentConfigurationStream: ""
+    agentConfigurationPrefix: ""
+    agentConfigurationMinimumReplicas: 1
+    requireRolePolicy: false
+    teamWorkLimits: false
+    teamDirectLimits: false
+    teamHandoffLimits: false
+    manageRoleGrants: false
+    automaticPrivateOffers: false
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
 podAnnotations: {}
 podLabels: {}
 extraEnv: []

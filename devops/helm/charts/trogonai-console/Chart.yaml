@@ -1,6 +1,6 @@
 apiVersion: v2
 name: trogonai-console
-description: Console web server and provider relay with direct OIDC or trusted proxy sign-in
+description: Console web server, provider relay, and optional single Team host sidecar
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

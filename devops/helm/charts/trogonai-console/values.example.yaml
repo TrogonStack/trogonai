@@ -16,3 +16,26 @@ relay:
     url: tls://nats.example.com:4222
     credentialsSecret:
       name: console-nats-credentials
+# Optional single Team host on loopback. Leave disabled unless you pin a Team
+# host image and separate NATS credentials. Managed peers always require Session
+# assignments; managed work also needs the Agent configuration stream settings.
+# teamHost:
+#   enabled: true
+#   image:
+#     repository: ghcr.io/trogonstack/images/trogonai/trogon-team-rpc
+#     tag: "<commit>"
+#     digest: sha256:<digest>
+#   tenant: TENANT_ACCOUNT
+#   project: shop
+#   issuer: https://identity.example.com
+#   audience: console
+#   agentStream: AGENTS
+#   agentPrefix: tenant.agents
+#   nats:
+#     url: tls://nats.example.com:4222
+#     credentialsSecret:
+#       name: team-host-nats-credentials
+#   managedPeers:
+#     enabled: true
+#     vaultKeySecret:
+#       name: team-host-peer-vault

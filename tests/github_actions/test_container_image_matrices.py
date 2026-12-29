@@ -72,6 +72,9 @@ class ImageMatricesTest(unittest.TestCase):
         self.assertEqual(amd64["trogonai-gateway"]["binaries"], "trogon-gateway:trogon-gateway")
         self.assertEqual(amd64["trogonai-board"]["binaries"], "board-server:board-server")
         self.assertEqual(amd64["trogonai-board"]["tools"], "rust buf")
+        self.assertFalse(images["trogon-team-rpc"])
+        self.assertEqual(amd64["trogon-team-rpc"]["binaries"], "trogon-team-rpc:trogon-team-rpc")
+        self.assertEqual(amd64["trogon-team-rpc"]["tools"], "rust")
         self.assertEqual(amd64["trogon-sandbox-subprocess-worker"]["binaries"].split(), [
             "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
             "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd",

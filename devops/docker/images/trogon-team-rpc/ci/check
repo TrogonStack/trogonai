@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Use a local image with neither credentials nor network access.
+image="${1:?supply the local Team RPC host image}"
+docker run --rm --pull=never --read-only --network none --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint /bin/sh "$image" -euc '
+  test "$(id -u)" = 65532
+  test -r /etc/ssl/certs/ca-certificates.crt
+  test ! -e /run/secrets
+  test -z "${NATS_URL-}${NATS_CREDS-}${NATS_CA-}${TROGONAI_PEER_VAULT_KEY_HEX-}${TROGONAI_TEAM_OIDC_CA_PEM-}"
+  trogon-team-rpc --help >/dev/null
+  trogon-team-rpc check --help >/dev/null
+  if trogon-team-rpc check --listen 127.0.0.1:8187 >/dev/null 2>&1; then
+    echo "Probe accepted an absent Team host" >&2
+    exit 1
+  fi
+  if error="$(trogon-team-rpc 2>&1)"; then
+    echo "Team host started without required options" >&2
+    exit 1
+  fi
+  case "$error" in
+    *"required arguments"*|*"the following required arguments were not provided"*) ;;
+    *)
+      echo "Team host failed before checking required options" >&2
+      printf '%s\n' "$error" >&2
+      exit 1
+      ;;
+  esac
+'
+echo "Team RPC host image CLI and refusal checks passed"

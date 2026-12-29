@@ -1,4 +1,7 @@
 {{- include "trogonai-console.ports" . }}
+{{- if .Values.teamHost.enabled -}}
+{{- include "trogonai-console.teamHost" . }}
+{{- end }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -9,7 +12,7 @@ data:
   DASHBOARD_TOML: |
     kind = "DashboardFeatures"
     [spec]
-    enabled = ["provider-settings"{{ if .Values.console.board.upstreamUrl }}, "board"{{ end }}]
+    enabled = ["provider-settings"{{ if .Values.console.board.upstreamUrl }}, "board"{{ end }}{{ if .Values.teamHost.enabled }}, "teams"{{ end }}]
   VITE_PROVIDER_CONSOLE_ORIGIN: {{ include "trogonai-console.publicUrl" . | quote }}
   TROGONAI_CONSOLE_LISTEN_PORT: {{ .Values.console.listenPort | quote }}
   TROGONAI_PROVIDER_RELAY_PORT: {{ .Values.relay.port | quote }}
