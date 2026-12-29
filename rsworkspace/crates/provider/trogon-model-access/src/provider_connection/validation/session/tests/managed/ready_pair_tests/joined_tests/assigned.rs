@@ -6,12 +6,7 @@ use anyhow::{Result, ensure};
 
 use super::super::{Broker, Host, peer};
 
-pub(super) async fn send_for_review(
-    broker: &Broker,
-    host: &Host,
-    reviewer: &str,
-    task: &str,
-) -> Result<(String, String)> {
+pub(super) async fn wait_for_reviewer(host: &Host, reviewer: &str) -> Result<()> {
     tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             let activity = host.activity().await?;
@@ -24,7 +19,16 @@ pub(super) async fn send_for_review(
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     })
-    .await??;
+    .await?
+}
+
+pub(super) async fn send_for_review(
+    broker: &Broker,
+    host: &Host,
+    reviewer: &str,
+    task: &str,
+) -> Result<(String, String)> {
+    wait_for_reviewer(host, reviewer).await?;
     let mut discover = broker.peer("quinn");
     discover.arg("discover");
     let roster: serde_json::Value = serde_json::from_str(&peer::invoke(discover, None).await?)?;

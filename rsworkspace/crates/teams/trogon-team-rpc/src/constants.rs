@@ -55,3 +55,6 @@ pub(crate) const NO_REVIEW_REPLY: &str = "No review ran because the signed revie
 pub(crate) const REVIEW_POLL: Duration = Duration::from_secs(1);
 /// Local bound for waiting on a signed choice. Host `expires_at_ms` can end sooner.
 pub(crate) const REVIEW_WAIT: Duration = Duration::from_secs(35);
+
+// At page size one a full host may need a final empty page.
+pub(crate) const ROSTER_PAGE_BOUND: usize = 128;

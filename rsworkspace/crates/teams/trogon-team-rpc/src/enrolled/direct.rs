@@ -1,0 +1,196 @@
+//! Authenticated one-shot direct assignment from a trusted enrolled Peer.
+
+#[cfg(test)]
+mod tests;
+
+use trogon_peer::{IdempotencyKey, MessageId, PeerId};
+use trogon_peer_context::MAX_MESSAGE_BYTES;
+use trogon_peer_nats::PeerRpcClient;
+use trogon_team_nats::TrustedTeamSessionRuntime;
+use trogonai_proto::peers::v1alpha1::{
+    AttachmentRef, MessageStatus, SendRequest, SendResponse, StatusRequest, StatusResponse,
+};
+
+use super::{TrustedPeerRun, TrustedPeerRunError, enrollment_identity};
+use crate::connector::ExpectedReply;
+
+/// One directed request to an independently assigned reviewer. Only the
+/// owner resolves the mapping. Never use a display name or an inbound prompt.
+#[derive(Clone)]
+pub struct DirectAssignment {
+    reviewer: PeerId,
+    tenant: String,
+    team: String,
+    collaboration: String,
+    key: IdempotencyKey,
+    text: String,
+}
+
+impl std::fmt::Debug for DirectAssignment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectAssignment").finish_non_exhaustive()
+    }
+}
+
+impl DirectAssignment {
+    /// Use the reviewer's authenticated runtime assignment. The Team service
+    /// checks both live bindings and current authorization at send time.
+    pub fn for_session(
+        target: &TrustedTeamSessionRuntime,
+        request_key: &str,
+        text: String,
+    ) -> Result<Self, TrustedPeerRunError> {
+        target.validate().map_err(|_| TrustedPeerRunError::Assignment)?;
+        let identity = enrollment_identity(target).map_err(|_| TrustedPeerRunError::Assignment)?;
+        let key = IdempotencyKey::new(request_key).map_err(|_| TrustedPeerRunError::Assignment)?;
+        require_direct_key(&key)?;
+        Ok(Self {
+            reviewer: identity.peer_id().clone(),
+            tenant: target.tenant_id.clone(),
+            team: target.team_id.clone(),
+            collaboration: target.collaboration_ref.clone(),
+            key,
+            text: require_assignment_text(text)?,
+        })
+    }
+
+    pub(super) fn require_scope(&self, run: &TrustedPeerRun) -> Result<(), TrustedPeerRunError> {
+        if run.identity.owner().tenant().as_str() != self.tenant
+            || run.team.value.as_deref() != Some(&self.team)
+            || run.collaboration.as_str() != self.collaboration
+        {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Sender {
+    Accepted(ExpectedReply),
+    Direct(DirectAssignment),
+}
+
+impl Sender {
+    pub(super) fn reviewer(&self) -> &PeerId {
+        match self {
+            Self::Accepted(pin) => &pin.reviewer,
+            Self::Direct(assignment) => &assignment.reviewer,
+        }
+    }
+
+    pub(super) async fn pin(
+        &self,
+        rpc: &PeerRpcClient,
+        attachment: &AttachmentRef,
+    ) -> Result<ExpectedReply, TrustedPeerRunError> {
+        let request = match self {
+            Self::Accepted(pin) => return Ok(pin.clone()),
+            Self::Direct(request) => request,
+        };
+        let wire = SendRequest {
+            attachment_ref: attachment.clone().into(),
+            recipient_peer_id: Some(request.reviewer.as_str().to_owned()),
+            idempotency_key: Some(request.key.as_str().to_owned()),
+            text: Some(request.text.clone()),
+            ..Default::default()
+        };
+        let response = rpc.send(&wire).await.map_err(|_| TrustedPeerRunError::Run)?;
+        let pin = accept_direct_receipt(
+            attachment,
+            &request.reviewer,
+            &request.collaboration,
+            request.text.len(),
+            &response,
+        )?;
+        // A repeated request key can return the original acceptance even
+        // after its reply was consumed. Do not wait on an empty inbox.
+        let status = rpc
+            .status(&StatusRequest {
+                attachment_ref: attachment.clone().into(),
+                idempotency_key: wire.idempotency_key,
+            })
+            .await
+            .map_err(|_| TrustedPeerRunError::Run)?;
+        require_pending(&response, &status)?;
+        Ok(pin)
+    }
+}
+
+fn require_assignment_text(text: String) -> Result<String, TrustedPeerRunError> {
+    if text.trim().is_empty() || text.len() > MAX_MESSAGE_BYTES {
+        return Err(TrustedPeerRunError::Assignment);
+    }
+    Ok(text)
+}
+
+fn require_direct_key(key: &IdempotencyKey) -> Result<(), TrustedPeerRunError> {
+    if key.as_str().starts_with("managed-reply-") {
+        return Err(TrustedPeerRunError::Assignment);
+    }
+    Ok(())
+}
+
+/// Accept only an immediate direct receipt for this sender and reviewer.
+fn accept_direct_receipt(
+    attachment: &AttachmentRef,
+    reviewer: &PeerId,
+    collaboration: &str,
+    bytes: usize,
+    response: &SendResponse,
+) -> Result<ExpectedReply, TrustedPeerRunError> {
+    if response.queued_until_ms.is_some() {
+        return Err(TrustedPeerRunError::Run);
+    }
+    let message = response.message.as_option().ok_or(TrustedPeerRunError::Run)?;
+    if message.recipient_peer_id.as_deref() != Some(reviewer.as_str())
+        || message.sender_peer_id != attachment.peer_id
+        || attachment.peer_id.as_deref().is_none_or(str::is_empty)
+        || message.reply_to_message_id.is_some()
+        || message.collaboration_ref.as_deref() != Some(collaboration)
+        || message.content_size_bytes.map(|len| len as usize) != Some(bytes)
+    {
+        return Err(TrustedPeerRunError::Run);
+    }
+    let original = message
+        .message_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or(TrustedPeerRunError::Run)?;
+    let original = MessageId::new(original).map_err(|_| TrustedPeerRunError::Run)?;
+    Ok(ExpectedReply {
+        original,
+        reviewer: reviewer.clone(),
+    })
+}
+
+fn require_pending(sent: &SendResponse, status: &StatusResponse) -> Result<(), TrustedPeerRunError> {
+    if !sent.message.is_set()
+        || status.message != sent.message
+        || status.queued_until_ms.is_some()
+        || status.work_status.is_some()
+        || status.request_batch.is_set()
+        || !matches!(
+            status.status.and_then(|s| s.as_known()),
+            Some(
+                MessageStatus::MESSAGE_STATUS_ACCEPTED
+                    | MessageStatus::MESSAGE_STATUS_INTAKE_RECORDED
+                    | MessageStatus::MESSAGE_STATUS_BATCH_PREPARED
+                    | MessageStatus::MESSAGE_STATUS_APPLICATION_ACKNOWLEDGED
+            )
+        )
+    {
+        return Err(TrustedPeerRunError::Run);
+    }
+    match (status.managed_reply_id.as_deref(), status.managed_reply_acknowledged) {
+        (None, None) => Ok(()),
+        (Some(id), Some(consumed)) => {
+            MessageId::new(id).map_err(|_| TrustedPeerRunError::Run)?;
+            if consumed {
+                return Err(TrustedPeerRunError::ReplyAcknowledged);
+            }
+            Ok(())
+        }
+        _ => Err(TrustedPeerRunError::Run),
+    }
+}

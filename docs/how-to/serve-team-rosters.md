@@ -447,20 +447,31 @@ turn host and measured guest for that Session. The owner checks the
 guest digest and the live approvals before returning the worker. A
 single watch channel cannot supply both approvals.
 
-Start the reviewer as described above. On the sender, call
-`SessionWorker::run_preissued_session_reply_once` with the sender's
-`PreissuedSessionReview` configuration, a send future and a shutdown
-signal. Put discovery and sending inside the future. The worker polls
-it only after claiming the sender's assignment. Use the sender's Peer
-credentials to discover the reviewer, send the request and detach.
-Return `ExpectedReply::parse(&message_id, &reviewer_peer_id)` using
-the accepted message ID and the Peer you selected. Propagate an
-unconfirmed send as an error.
+Start the reviewer as described above. Use the reviewer's authenticated
+runtime mapping to build
+`DirectAssignment::for_session(&target, request_key, text)`. Only the
+launch owner needs that mapping. Use a stable request key outside the
+reserved `managed-reply-` namespace and up to 2,048 bytes of nonblank
+text. Activity can tell you when the reviewer is ready. Never use a
+display name to choose the destination.
 
-The worker enrolls the sender again and accepts only that reply. It
-passes the review text to the sender as untrusted input without
-forwarding the reviewer's signed instructions. The sender acknowledges
-the reply after its own turn finishes and sends no further message.
+Pass the assignment, the sender's `PreissuedSessionReview` and a shutdown
+signal to `SessionWorker::run_preissued_session_reply_once`. The sender
+checks the tenant, Team and collaboration, claims its assignment and
+enrolls once. It sends through the restricted Peer client and checks the
+receipt against both Peer IDs, the collaboration and the message size.
+If sending is unconfirmed, check activity before retrying. The sender
+reads the status for the same key. If that exact reply was already
+acknowledged, it returns `ReplyAcknowledged` before waiting or starting
+another turn. Acknowledgment of the original request alone does not
+prove that its reply was consumed.
+
+The same attachment accepts only a reply from that reviewer to the
+accepted message. It confirms reviewer presence before reserving a turn.
+It passes the review text to the sender as untrusted
+input without forwarding the reviewer's signed instructions. The sender
+acknowledges the reply after its own turn finishes and sends no further
+message.
 
 Keep the sender's binding active while the reviewer reads the final
 receipt. The sender checks the live roster for up to 120 seconds after
@@ -469,6 +480,14 @@ Roster absence only controls teardown. The reviewer still checks the
 application acknowledgment itself. If the sender reports
 `ReviewerShutdown`, check the reviewer and the receipt before restarting.
 The sender has already acknowledged the reply.
+
+If the acknowledgment response is lost, the worker retries only the
+same batch on its current attachment while the lease remains live.
+It checks the batch ID, ordered message IDs, preparation time and
+acknowledgment timestamp. A denied request or mismatched receipt ends
+the attempt. After a process crash, reconcile the installed Session
+outcome before authorizing another turn. A reservation cannot prove
+that the provider finished.
 
 ### Check worker completion
 

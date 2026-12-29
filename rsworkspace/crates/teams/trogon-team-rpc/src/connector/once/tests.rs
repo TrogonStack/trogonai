@@ -5,6 +5,7 @@ use grpc_nats_micro::{
 };
 
 use super::*;
+use trogonai_proto::google::rpc::Code;
 
 const REVIEWER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const LEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -255,29 +256,91 @@ async fn one_shot_delivery_retries_transient_receipt_loss_but_never_denial() -> 
     Ok(())
 }
 
+fn present() -> peer::RosterResponse {
+    peer::RosterResponse {
+        peers: vec![peer::PeerPresence {
+            peer_id: Some(REVIEWER.into()),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+}
+
+fn page(next: Option<&str>) -> peer::RosterResponse {
+    peer::RosterResponse {
+        next_page_token: next.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
 #[tokio::test]
-async fn sender_keeps_binding_through_reviewers_final_receipt_read() -> Result<()> {
+async fn presence_waits_until_reviewer_is_sighted_before_ack() -> Result<()> {
     let reviewer = PeerId::parse(REVIEWER)?;
-    let mut pages = vec![
-        peer::RosterResponse::default(),
-        peer::RosterResponse {
-            peers: vec![peer::PeerPresence {
-                peer_id: Some(REVIEWER.into()),
-                ..Default::default()
-            }],
-            ..Default::default()
-        },
-        peer::RosterResponse {
-            next_page_token: Some("1".repeat(64)),
-            ..Default::default()
-        },
-    ];
+    let mut pages = vec![present(), page(None), page(Some(&"1".repeat(64)))];
     let mut seen = Vec::new();
-    wait_for_departure(&reviewer, async |token| {
+    wait_for_reviewer(&reviewer, Visibility::Present, async |token| {
         seen.push(token);
         pages.pop().ok_or_else(|| anyhow!("extra roster read"))
     })
     .await?;
     assert_eq!(seen, [None, Some("1".repeat(64)), None]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn departure_releases_on_first_complete_absence_after_prior_sighting() -> Result<()> {
+    let reviewer = PeerId::parse(REVIEWER)?;
+    // Pre-ACK sighting already happened. The first empty post-ACK scan must
+    // release even when the reviewer left immediately after reading the receipt.
+    let mut seen = Vec::new();
+    wait_for_reviewer(&reviewer, Visibility::Absent, async |token| {
+        seen.push(token);
+        Ok(page(None))
+    })
+    .await?;
+    assert_eq!(seen, [None]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sender_keeps_binding_through_reviewers_final_receipt_read() -> Result<()> {
+    let reviewer = PeerId::parse(REVIEWER)?;
+    let mut pages = vec![page(None), present(), present()];
+    let mut seen = Vec::new();
+    wait_for_reviewer(&reviewer, Visibility::Absent, async |token| {
+        seen.push(token);
+        pages.pop().ok_or_else(|| anyhow!("extra roster read"))
+    })
+    .await?;
+    assert_eq!(seen, [None, None, None]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn roster_scan_rejects_a_stalled_cursor() -> Result<()> {
+    let reviewer = PeerId::parse(REVIEWER)?;
+    let stalled = "1".repeat(64);
+    let error = reviewer_on_roster(&reviewer, async |_| Ok(page(Some(&stalled))))
+        .await
+        .err()
+        .ok_or_else(|| anyhow!("expected stalled cursor rejection"))?;
+    assert!(error.to_string().contains("roster did not advance"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn roster_scan_rejects_an_unbounded_page_walk() -> Result<()> {
+    let reviewer = PeerId::parse(REVIEWER)?;
+    let mut page_index = 0u128;
+    let error = reviewer_on_roster(&reviewer, async |_| {
+        page_index += 1;
+        let next = format!("{page_index:0>64x}");
+        Ok(page(Some(&next)))
+    })
+    .await
+    .err()
+    .ok_or_else(|| anyhow!("expected page bound rejection"))?;
+    assert!(error.to_string().contains("roster exceeded page bound"));
+    assert_eq!(page_index, ROSTER_PAGE_BOUND as u128 + 1);
     Ok(())
 }
