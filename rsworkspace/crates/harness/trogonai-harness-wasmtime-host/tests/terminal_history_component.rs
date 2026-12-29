@@ -171,6 +171,18 @@ async fn dialogue(
     resume: bool,
     files: Option<MemoryFileSystem>,
 ) -> anyhow::Result<String> {
+    dialogue_with_journal(stores, scope, provider, turns, resume, files, None).await
+}
+
+async fn dialogue_with_journal(
+    stores: HostStores,
+    scope: StoreScope,
+    provider: Arc<Answering>,
+    turns: &[(&str, &str)],
+    resume: bool,
+    files: Option<MemoryFileSystem>,
+    journal: Option<Arc<trogonai_harness_host::memory::MemoryJournalStore>>,
+) -> anyhow::Result<String> {
     let path = support::required_component("trogonai-term.wasm");
     let keys = Keys::default();
     let screen = Screen::default();
@@ -185,9 +197,15 @@ async fn dialogue(
     } else {
         None
     };
-    let host = state(stores, scope, provider, &keys, &screen, files.clone());
+    let mut host = state(stores, scope.clone(), provider, &keys, &screen, files.clone());
     if let Some(root) = resumed_root {
-        host.admit_session_root(root)?;
+        host.admit_session_root(root.clone())?;
+        if let Some(store) = journal {
+            let id = trogonai_harness_host::journal::JournalId::new("terminal")?;
+            let grant =
+                trogonai_harness_wasmtime_host::guest_journal::JournalAuthority::new(scope, root, store, id).await?;
+            host.grant_journal_authority(grant);
+        }
     }
     let configuration = if resume {
         br#"{"resume":"last","model":"rust/test1"}"#.to_vec()
@@ -461,6 +479,76 @@ async fn a_built_terminal_followup_carries_the_committed_conversation() -> anyho
             Message::user("continue this conversation"),
         ]
     );
+    Ok(())
+}
+
+#[cfg_attr(trogonai_skip_component_tests, ignore = "requires built trogonai-term.wasm")]
+#[tokio::test]
+async fn a_granted_terminal_journal_matches_the_resumed_session_across_guest_restarts() -> anyhow::Result<()> {
+    let provider = Arc::new(Answering::default());
+    let stores = HostStores::in_memory();
+    let scope = scope();
+    dialogue(
+        stores.clone(),
+        scope.clone(),
+        provider.clone(),
+        &[("saved question", "remembered answer 1")],
+        false,
+        None,
+    )
+    .await?;
+    let journal = Arc::new(trogonai_harness_host::memory::MemoryJournalStore::default());
+    for (prompt, answer) in [
+        ("second question", "remembered answer 2"),
+        ("third question", "remembered answer 3"),
+    ] {
+        let transcript = dialogue_with_journal(
+            stores.clone(),
+            scope.new_session(),
+            provider.clone(),
+            &[(prompt, answer)],
+            true,
+            None,
+            Some(journal.clone()),
+        )
+        .await?;
+        assert!(
+            !transcript.contains("request failed"),
+            "unexpected refusal {transcript}"
+        );
+        let sessions = stores
+            .sessions
+            .session_list(&scope)
+            .await
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+        let saved = stores
+            .sessions
+            .session_load(&scope, sessions[0].id.clone())
+            .await
+            .map_err(|error| anyhow::anyhow!("{error:?}"))?
+            .expect("saved session");
+        let (durable, _, _) =
+            trogonai_harness_session::session_envelope::decode_session_envelope(std::str::from_utf8(&saved.value)?);
+        let state = trogonai_harness_session::durable_state_codec::decode_state(&durable, Default::default())?;
+        let recorded = trogonai_harness_agent::portable_journal::Journal::open(
+            journal.clone(),
+            trogonai_harness_host::journal::JournalId::new("terminal")?,
+        )
+        .await?;
+        assert_eq!(recorded.state().history(), state.history.turns());
+    }
+    let reopened = trogonai_harness_agent::portable_journal::Journal::open(
+        journal,
+        trogonai_harness_host::journal::JournalId::new("terminal")?,
+    )
+    .await?;
+    let prompts = reopened
+        .state()
+        .history()
+        .iter()
+        .map(|turn| turn.user().unwrap().text.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(prompts, ["saved question", "second question", "third question"]);
     Ok(())
 }
 

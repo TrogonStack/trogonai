@@ -11,22 +11,6 @@ pub(crate) fn byte_stream() -> (StreamWriter<u8>, StreamReader<u8>) {
     unsafe { stream_new(<u8 as wit_stream::StreamPayload>::VTABLE) }
 }
 
-struct Component;
-
-use exports::trogonstack::trogonai::core_lifecycle::{Guest, Initialization, LifecycleError};
-
-impl Guest for Component {
-    async fn initialize(options: Initialization) -> Result<(), LifecycleError> {
-        crate::hosted::initialize(options.configuration.as_deref())
-    }
-
-    async fn run() -> Result<(), LifecycleError> {
-        crate::hosted::run().await
-    }
-
-    async fn shutdown() -> Result<(), LifecycleError> {
-        crate::hosted::shutdown()
-    }
-}
+pub(crate) struct Component;
 
 export!(Component);

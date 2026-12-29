@@ -38,6 +38,25 @@ interface hosted-model {
   post: async func(headers: list<field>, body: list<u8>) -> result<response, exchange-error>;
 }
 
+/// The launcher selects one isolated hook instance. The guest can discover
+/// its turn events but cannot choose a component or grant it capabilities.
+interface hosted-hooks {
+  use trogonstack:trogonai-hook/types@0.3.0.{
+    hook-event, handler-error, turn-start-input, post-turn-end-input,
+    prepare-request-input, prepare-request-action, pre-tool-use-input,
+    pre-tool-use-action, stop-input, stop-action,
+  };
+
+  /// Empty when the launcher did not select a hook.
+  events: func() -> list<hook-event>;
+  turn-start: async func(input: turn-start-input) -> result<_, handler-error>;
+  prepare-request: async func(input: prepare-request-input) -> result<prepare-request-action, handler-error>;
+  /// The host refuses argument changes before the client sees a permission request.
+  pre-tool-use: async func(input: pre-tool-use-input) -> result<pre-tool-use-action, handler-error>;
+  stop: async func(input: stop-input) -> result<stop-action, handler-error>;
+  post-turn-end: async func(input: post-turn-end-input) -> result<_, handler-error>;
+}
+
 /// One externally managed ACP turn over standard input and output.
 ///
 /// It leaves out every store, tool, workspace, environment and network import
@@ -51,6 +70,7 @@ world hosted-acp {
   import wasi:clocks/monotonic-clock@0.3.0;
   import wasi:random/random@0.3.0;
   import hosted-model;
+  import hosted-hooks;
 
   export core-lifecycle;
 }

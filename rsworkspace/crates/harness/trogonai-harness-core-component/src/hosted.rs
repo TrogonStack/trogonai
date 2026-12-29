@@ -20,10 +20,12 @@ use trogonai_harness_tooling::{
 use trogonai_harness_types::Credential;
 
 use crate::bindings;
-use bindings::exports::trogonstack::trogonai::core_lifecycle::LifecycleError;
+use crate::bindings::exports::trogonstack::trogonai::core_lifecycle::{Guest, Initialization, LifecycleError};
+use crate::constants::HOST_HELD_CREDENTIAL;
 
 #[path = "../../../../wasm-shared/acp_stdio.rs"]
 mod acp_stdio;
+mod hooks;
 mod model;
 #[path = "../../../../wasm-shared/wasi_clock.rs"]
 mod wasi_clock;
@@ -31,10 +33,6 @@ mod wasi_clock;
 use acp_stdio::{OutputQueue, PendingOutput, QueuedOutput, WasiStdio};
 use model::PinnedModel;
 use wasi_clock::{WasiClock, WasiTimer};
-
-/// Stands where the native launcher holds the proxy key. The transport drops
-/// it before the request leaves the guest.
-const HOST_HELD_CREDENTIAL: &str = "held-by-host";
 
 struct Runtime {
     state: ServerState<HostedTransport<PinnedModel>>,
@@ -46,42 +44,46 @@ thread_local! {
     static INITIALIZED: Cell<bool> = const { Cell::new(false) };
 }
 
-pub(crate) fn initialize(configuration: Option<&[u8]>) -> Result<(), LifecycleError> {
-    if INITIALIZED.with(Cell::get) {
-        return Err(LifecycleError::AlreadyInitialized);
+impl Guest for bindings::Component {
+    async fn initialize(options: Initialization) -> Result<(), LifecycleError> {
+        if INITIALIZED.with(Cell::get) {
+            return Err(LifecycleError::AlreadyInitialized);
+        }
+        let runtime = options
+            .configuration
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(create_runtime)
+            .ok_or(LifecycleError::InvalidConfiguration)?;
+        RUNTIME.with(|slot| *slot.borrow_mut() = Some(runtime));
+        INITIALIZED.with(|initialized| initialized.set(true));
+        Ok(())
     }
-    let runtime = configuration
-        .and_then(|bytes| std::str::from_utf8(bytes).ok())
-        .and_then(create_runtime)
-        .ok_or(LifecycleError::InvalidConfiguration)?;
-    RUNTIME.with(|slot| *slot.borrow_mut() = Some(runtime));
-    INITIALIZED.with(|initialized| initialized.set(true));
-    Ok(())
-}
 
-pub(crate) async fn run() -> Result<(), LifecycleError> {
-    let Runtime { mut state, output } = RUNTIME
-        .with(|slot| slot.borrow_mut().take())
-        .ok_or(LifecycleError::NotInitialized)?;
-    let (stdin, _stdin_result) = bindings::wasi::cli::stdin::read_via_stream();
-    let (writer, reader) = bindings::byte_stream();
-    let _stdout_result = bindings::wasi::cli::stdout::write_via_stream(reader);
-    let mut stdio = WasiStdio::new(stdin, writer, output);
-    let backend = Rc::new(WasmSessionBackend::new(VolatileStore::default()));
-    state
-        .serve_async(Reader::new(stdio.by_ref()), backend, Rc::new(AcpPromptHandler))
-        .await;
-    state.shutdown().await;
-    stdio.flush().await;
-    Ok(())
-}
-
-pub(crate) fn shutdown() -> Result<(), LifecycleError> {
-    if !INITIALIZED.with(|initialized| initialized.replace(false)) {
-        return Err(LifecycleError::NotInitialized);
+    async fn run() -> Result<(), LifecycleError> {
+        let Runtime { mut state, output } = RUNTIME
+            .with(|slot| slot.borrow_mut().take())
+            .ok_or(LifecycleError::NotInitialized)?;
+        let (stdin, _stdin_result) = bindings::wasi::cli::stdin::read_via_stream();
+        let (writer, reader) = bindings::byte_stream();
+        let _stdout_result = bindings::wasi::cli::stdout::write_via_stream(reader);
+        let mut stdio = WasiStdio::new(stdin, writer, output);
+        let backend = Rc::new(WasmSessionBackend::new(VolatileStore::default()));
+        state
+            .serve_async(Reader::new(stdio.by_ref()), backend, Rc::new(AcpPromptHandler))
+            .await;
+        state.shutdown().await;
+        stdio.flush().await;
+        Ok(())
     }
-    RUNTIME.with(|slot| slot.borrow_mut().take());
-    Ok(())
+
+    async fn shutdown() -> Result<(), LifecycleError> {
+        if !INITIALIZED.with(|initialized| initialized.replace(false)) {
+            return Err(LifecycleError::NotInitialized);
+        }
+        RUNTIME.with(|slot| slot.borrow_mut().take());
+        Ok(())
+    }
 }
 
 fn create_runtime(registry: &str) -> Option<Runtime> {
@@ -93,6 +95,7 @@ fn create_runtime(registry: &str) -> Option<Runtime> {
     let route = HostedRoute::new(registry, Credential::new(HOST_HELD_CREDENTIAL).ok()?).ok()?;
     let output = Arc::new(PendingOutput::default());
     let state = route.server(model, Box::new(QueuedOutput(Arc::clone(&output))), host());
+    state.connection.borrow_mut().lifecycle_view = hooks::runtime()?;
     Some(Runtime { state, output })
 }
 

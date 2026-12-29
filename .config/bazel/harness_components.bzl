@@ -166,7 +166,7 @@ harness_precompiled_components = rule(
 precompiled for the target platform's Rust triple by `trogonai-precompile-components`, as
 `mise run harness:release` does, for a release to embed beside the components.""",
     attrs = {
-        "components": attr.label(mandatory = True, allow_files = True, doc = "A `harness_component_directory`."),
+        "components": attr.label_list(mandatory = True, allow_files = True, doc = "Component files or directories to precompile."),
         "_precompile": attr.label(default = _PRECOMPILE, cfg = "exec", executable = True),
     },
     toolchains = [rust_common.toolchain_type],

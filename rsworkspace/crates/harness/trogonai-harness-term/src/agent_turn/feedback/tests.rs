@@ -84,7 +84,7 @@ fn diff() -> DiffEntryPayload {
     }
 }
 
-fn run_command(feedback: &TurnFeedback<'_>) {
+fn run_command(feedback: &TurnFeedback<'_>, on_started: impl FnOnce()) {
     feedback
         .push(ToolLifecycleEvent::AuthoritativeStarted(StartedTool {
             id: id(),
@@ -97,6 +97,7 @@ fn run_command(feedback: &TurnFeedback<'_>) {
             resolved_display_target: None,
         }))
         .expect("start");
+    on_started();
     feedback.ran_command(id());
     feedback
         .push(ToolLifecycleEvent::Terminal(FinishedTool {
@@ -115,7 +116,7 @@ fn tool_feedback_arrives_in_the_order_the_turn_reports_it() {
     let fixture = Fixture::new();
     let feedback = fixture.feedback();
 
-    run_command(&feedback);
+    run_command(&feedback, || {});
     ready(feedback.push_diff_block(&diff()));
     ready(feedback.push_interactive(&SemanticNotice::new("tool", NoticeTone::Warning, "careful")));
     ready(feedback.push_user_feedback("looks right"));
@@ -190,4 +191,37 @@ fn side_network_calls_are_recorded_once_beside_the_agent_records() {
 
     let bodies: Vec<_> = fixture.notices().into_iter().map(|(_, body)| body).collect();
     assert_eq!(bodies, ["permission_review · 7ms · model: reviewer", "agent call"]);
+}
+
+#[test]
+fn live_output_is_visible_before_exit_and_the_final_result_does_not_open_a_second_block() {
+    let fixture = Fixture::new();
+    run_command(&fixture.feedback(), || {
+        fixture
+            .rendering
+            .borrow_mut()
+            .stream_command_output(&id(), trogonai_harness_tooling::Stream::Stdout, b"live output\n")
+            .expect("stream");
+        assert_eq!(
+            fixture.rendering.borrow().transcript.open_command_output_lifecycle_id(),
+            Some(&id())
+        );
+        assert!(fixture.classes().contains(&RawEntryClass::CommandOutput));
+    });
+    assert!(
+        fixture
+            .rendering
+            .borrow()
+            .transcript
+            .open_command_output_lifecycle_id()
+            .is_none()
+    );
+    assert_eq!(
+        fixture
+            .classes()
+            .iter()
+            .filter(|class| **class == RawEntryClass::CommandOutput)
+            .count(),
+        1
+    );
 }

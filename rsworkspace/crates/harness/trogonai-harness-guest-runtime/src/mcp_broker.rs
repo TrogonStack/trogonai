@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use futures_util::FutureExt;
 use futures_util::future::{Either, select};
 use futures_util::lock::Mutex;
-use serde_json::json;
+use serde_json::Value;
 use trogonai_harness_acp::mcp_broker::{AcpMcpBroker, EngineRequestObserver, McpToolOrigin};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::SearchDetail;
@@ -895,34 +895,39 @@ fn call_result(result: types::ToolCallResult) -> CallResult {
                 mime_type: image.media_type,
             }),
             types::ContentValue::Audio(audio) => text.push(
-                json!({
-                    "type": "audio",
-                    "mimeType": audio.media_type,
-                    "delivery": "audio content was not sent to the model",
-                })
+                Value::from_iter([
+                    ("type", Value::from("audio")),
+                    ("mimeType", Value::from(audio.media_type)),
+                    ("delivery", Value::from("audio content was not sent to the model")),
+                ])
                 .to_string(),
             ),
             types::ContentValue::ResourceLink(link) => text.push(
-                json!({
-                    "type": "resource_link",
-                    "uri": link.uri,
-                    "name": link.name,
-                    "title": link.title,
-                    "description": link.description,
-                    "mimeType": link.mime_type,
-                    "size": link.size,
-                })
+                Value::from_iter([
+                    ("type", Value::from("resource_link")),
+                    ("uri", Value::from(link.uri)),
+                    ("name", Value::from(link.name)),
+                    ("title", Value::from(link.title)),
+                    ("description", Value::from(link.description)),
+                    ("mimeType", Value::from(link.mime_type)),
+                    ("size", Value::from(link.size)),
+                ])
                 .to_string(),
             ),
             types::ContentValue::Embedded(resource) => {
-                let mut described = json!({"uri": resource.uri, "mimeType": resource.media_type});
-                match resource.data {
-                    types::ResourceData::Text(value) => described["text"] = value.into(),
-                    types::ResourceData::Blob(_) => {
-                        described["delivery"] = "binary resource content was not sent to the model".into();
-                    }
-                }
-                text.push(json!({"type": "resource", "resource": described}).to_string());
+                let content = match resource.data {
+                    types::ResourceData::Text(value) => ("text", Value::from(value)),
+                    types::ResourceData::Blob(_) => (
+                        "delivery",
+                        Value::from("binary resource content was not sent to the model"),
+                    ),
+                };
+                let described = Value::from_iter([
+                    ("uri", Value::from(resource.uri)),
+                    ("mimeType", Value::from(resource.media_type)),
+                    content,
+                ]);
+                text.push(Value::from_iter([("type", Value::from("resource")), ("resource", described)]).to_string());
             }
         }
     }
