@@ -360,6 +360,16 @@ pub fn engine() -> anyhow::Result<Engine> {
     pooled_engine(engine_config())
 }
 
+/// Creates an asynchronous component engine with store-local fuel accounting.
+///
+/// Set fuel before instantiating any guest. This engine uses fuel yields in
+/// place of epoch ticks, so a busy guest needs no separate timer thread.
+pub fn metered_engine() -> anyhow::Result<Engine> {
+    let mut config = engine_config();
+    config.epoch_interruption(false).consume_fuel(true);
+    pooled_engine(config)
+}
+
 /// [`engine`], keeping compiled code in the `cache` directory, so a component
 /// that has not changed is compiled once rather than every time it is loaded.
 ///

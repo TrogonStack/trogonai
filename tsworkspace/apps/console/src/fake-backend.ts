@@ -12,6 +12,8 @@ import type { InMemorySourcesClient } from './features/gateway-sources/fake/in-m
 import { createFakeHierarchyClient } from './features/hierarchy/fake';
 import type { InMemoryHierarchyClient } from './features/hierarchy/fake/in-memory-client';
 import { workspaceNodeDirectory } from './features/hierarchy/fake/workspace-nodes';
+import { InMemoryNatsAdministrationClient } from './features/nats-administration/fake';
+import type { InMemoryNatsAdministrationClientOptions } from './features/nats-administration/fake';
 import type { ProjectResources, ProjectResourceSummary } from './features/projects/client';
 import type { ProjectId } from './features/projects/domain/project-id';
 import { createFakeProjectsClient } from './features/projects/fake';
@@ -28,6 +30,7 @@ export interface FakeBackendOptions {
   readonly latencyMs?: number;
   readonly seeded?: boolean;
   readonly clock?: () => Date;
+  readonly natsAdministration?: InMemoryNatsAdministrationClientOptions;
 }
 
 export interface FakeBackend {
@@ -40,6 +43,7 @@ export interface FakeBackend {
   readonly gatewaySources: { forProject(projectId: ProjectId): InMemorySourcesClient };
   readonly schedules: { forProject(projectId: ProjectId): InMemorySchedulesClient };
   readonly keyCustody: InMemoryTenantCustodyClient;
+  readonly natsAdministration: InMemoryNatsAdministrationClient;
 }
 
 interface ProjectWorkspace {
@@ -139,5 +143,6 @@ export function createFakeBackend(options: FakeBackendOptions = {}): FakeBackend
     gatewaySources: { forProject: (projectId) => workspaceOf(projectId).gatewaySources },
     schedules: { forProject: (projectId) => workspaceOf(projectId).schedules },
     keyCustody: createFakeTenantCustodyClient(options),
+    natsAdministration: new InMemoryNatsAdministrationClient(options.natsAdministration ?? {}),
   };
 }

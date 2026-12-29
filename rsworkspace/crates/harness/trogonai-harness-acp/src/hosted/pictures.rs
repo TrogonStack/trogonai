@@ -1,7 +1,14 @@
 //! Tool images for Messages proxies that discard images nested in tool results.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The Messages translation preserves a dynamic provider payload."
+    )
+)]
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use trogonai_harness_host::http::{HttpError, HttpRequest};
 
 use super::constants::MAX_PICTURE_BODY_BYTES;
@@ -46,10 +53,7 @@ fn encoded(value: &Value) -> Result<Vec<u8>, HttpError> {
 }
 
 fn text(words: String) -> Value {
-    Value::Object(serde_json::Map::from_iter([
-        ("type".to_owned(), Value::from("text")),
-        ("text".to_owned(), Value::String(words)),
-    ]))
+    json!({"type":"text", "text":words})
 }
 
 fn remove_pictures(payload: &mut Value, policy: ResultPictures) -> Vec<Picture> {

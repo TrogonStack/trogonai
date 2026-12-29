@@ -4,10 +4,12 @@
 //! in. A named component that cannot run ends the launch; it is never replaced
 //! by the native path.
 
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_acp::hosted::HostedRoute;
@@ -24,9 +26,11 @@ use trogonai_harness_tooling::{
     Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError, WebSearchPolicy,
 };
 use trogonai_harness_types::Credential;
-use trogonai_harness_wasmtime_host::hosted::{HostedModel, run_hosted_stdio};
+use trogonai_harness_wasmtime_host::hosted::{HostedLimits, HostedModel, run_hosted_stdio_with_limits};
 
-use super::constants::{HOSTED_COMPONENT_VARIABLE, HOSTED_PROXY_KEY_VARIABLE};
+use super::constants::{
+    HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_PROXY_KEY_VARIABLE, HOSTED_TIMEOUT_VARIABLE,
+};
 use super::{AcpStandardStreams, NativeAcpStreams};
 use crate::hook_component_selection;
 
@@ -69,6 +73,9 @@ fn serve() -> Result<(), String> {
             HostedModel::new(definition, &credential, Arc::new(transport)).map_err(|error| error.to_string())?;
         return serve_component(Path::new(&component), raw, model);
     }
+    if ProcessEnvironment.contains(HOSTED_FUEL_VARIABLE) || ProcessEnvironment.contains(HOSTED_TIMEOUT_VARIABLE) {
+        return Err(format!("component limits require {HOSTED_COMPONENT_VARIABLE}"));
+    }
     let hooks = hook_component_selection::hosted::select(&ProcessEnvironment)?;
     let route = HostedRoute::new(registry, credential)?;
     let reader = NativeAcpStreams.acp_reader().map_err(|_| "could not open stdin")?;
@@ -91,13 +98,41 @@ fn serve() -> Result<(), String> {
     Ok(())
 }
 
+fn component_limits(environment: &dyn Environment) -> Result<HostedLimits, String> {
+    let read = |name: &str| -> Result<Option<NonZeroU64>, String> {
+        if !environment.contains(name) {
+            return Ok(None);
+        }
+        environment
+            .var(name)
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|value| value.parse().ok())
+            .map(Some)
+            .ok_or_else(|| format!("{name} must be a positive integer"))
+    };
+    let mut limits = HostedLimits::default();
+    if let Some(fuel) = read(HOSTED_FUEL_VARIABLE)? {
+        limits.fuel = fuel;
+    }
+    if let Some(millis) = read(HOSTED_TIMEOUT_VARIABLE)? {
+        limits.timeout = Duration::from_millis(millis.get());
+    }
+    Ok(limits)
+}
+
 fn serve_component(component: &Path, registry: String, model: HostedModel) -> Result<(), String> {
+    let limits = component_limits(&ProcessEnvironment)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
         .map_err(|_| "could not start the component host")?;
-    let served = runtime.block_on(run_hosted_stdio(component, registry.into_bytes(), model));
+    let served = runtime.block_on(run_hosted_stdio_with_limits(
+        component,
+        registry.into_bytes(),
+        model,
+        limits,
+    ));
     // A guest that ended early leaves a blocked stdin read behind, which an
     // orderly shutdown would wait on.
     runtime.shutdown_background();

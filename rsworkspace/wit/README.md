@@ -177,7 +177,7 @@ Documented on the WIT types and enforced by native code today:
 | `pure-tool` | `invocation-context` | Computation without workspace, network or process access |
 | `workspace-read-tool` | `workspace-files` | Host admits paths and lends handles; `wasi:filesystem` preopens a POSIX tree |
 | `workspace-mutation-tool` | `workspace-files` | Staged writes, host authorization, then commit; active |
-| `search-tool` | `workspace-search` | Admitted glob/grep, served by the host from the admitted roots, with grep output mode, context lines, and offset (`grep-options`) and a window, counts, and incomplete flag on the page; WASI 0.3 has no search package |
+| `search-tool` | `workspace-search` | Path globs, text matches and candidate paths under host-admitted roots, with grep output mode, context lines, and offset (`grep-options`) and a window, counts, and incomplete flag on the page; WASI 0.3 has no search package |
 | `process-tool` | `process` | WASI 0.3 has no spawn package; `wasi:cli/run` is the guest's own entry; `write-input` accepts only the input the core approved for the call; active |
 | `pty-tool` | `execution-values`, `pty` | No PTY package; `wasi:cli/terminal-*` is guest stdio; active |
 | `http-tool` | `wasi:clocks`, `wasi:random`, `wasi:http/client@0.3.0` | Standard WASI; the host grants hosts and schemes and caps body size and wall time; active |
@@ -197,7 +197,7 @@ tools that are still native.
 | --- | --- |
 | `read_file`, `list_files` | `workspace-read-tool` (active, component only) |
 | `file_info`, `read_tool_result` | `workspace-read-tool` |
-| `glob_files`, `grep_files` | `search-tool` (active, component only) |
+| `glob_files`, `grep_files`, `candidate_files` | `search-tool` (active, component only) |
 | `semantic_search` | `search-tool` (proposed; the host refuses `semantic`) |
 | `write_file`, `edit_file`, `create_folder`, `delete_file`, `rename_file`, `copy_file` | `workspace-mutation-tool` (active, component only) |
 | `memory` | `workspace-mutation-tool` |

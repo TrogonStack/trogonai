@@ -1,3 +1,11 @@
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The test builds the exact hosted frame shape under test."
+    )
+)]
+
 use serde_json::json;
 
 use super::*;

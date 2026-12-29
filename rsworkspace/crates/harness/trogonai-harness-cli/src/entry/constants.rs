@@ -34,6 +34,9 @@ pub(super) const HOSTED_PROXY_KEY_VARIABLE: &str = "TROGONAI_HOSTED_PROXY_KEY";
 /// Names the `hosted-acp` component a hosted launch runs its turn in.
 pub(super) const HOSTED_COMPONENT_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT";
 
+pub(super) const HOSTED_FUEL_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT_FUEL";
+pub(super) const HOSTED_TIMEOUT_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT_TIMEOUT_MS";
+
 pub(super) const BENCH_VARIABLE: &str = "TROGONAI_AGENT_BENCH";
 
 pub(super) const VERCEL_OIDC_TOKEN_VARIABLE: &str = "VERCEL_OIDC_TOKEN";

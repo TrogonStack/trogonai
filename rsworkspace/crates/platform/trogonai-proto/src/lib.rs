@@ -118,6 +118,8 @@ pub use crate::r#gen::trogonai::policy;
 
 #[cfg(feature = "model-access")]
 pub use crate::r#gen::trogonai::model_access;
+#[cfg(feature = "nats-administration")]
+pub use crate::r#gen::trogonai::nats as nats_administration;
 
 #[cfg(any(feature = "audit", feature = "policy"))]
 pub use crate::r#gen::trogonai::platform;
