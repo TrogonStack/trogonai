@@ -27,9 +27,13 @@ fn healthy_response_requires_empty_200() {
 #[tokio::test]
 async fn non_loopback_and_ephemeral_ports_are_rejected() -> anyhow::Result<()> {
     let remote = parse(&["--listen", "1.2.3.4:8187"])?;
-    assert!(run(remote).await.unwrap_err().to_string().contains("loopback"));
+    assert!(run(remote).await.is_err_and(|err| err.to_string().contains("loopback")));
     let ephemeral = parse(&["--listen", "127.0.0.1:0"])?;
-    assert!(run(ephemeral).await.unwrap_err().to_string().contains("explicit port"));
+    assert!(
+        run(ephemeral)
+            .await
+            .is_err_and(|err| err.to_string().contains("explicit port"))
+    );
     Ok(())
 }
 
