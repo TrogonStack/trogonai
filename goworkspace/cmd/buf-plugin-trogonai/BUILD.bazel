@@ -5,6 +5,7 @@ go_library(
     name = "buf-plugin-trogonai_lib",
     srcs = [
         "alpha.go",
+        "lifecycle.go",
         "main.go",
     ],
     importpath = "github.com/TrogonStack/trogonai/goworkspace/cmd/buf-plugin-trogonai",
@@ -13,8 +14,10 @@ go_library(
         "@build_buf_go_bufplugin//check/checkutil",
         "@build_buf_go_bufplugin//descriptor",
         "@org_golang_google_genproto_googleapis_api//annotations",
+        "@org_golang_google_protobuf//encoding/protowire",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//reflect/protoreflect",
+        "@org_golang_google_protobuf//types/dynamicpb",
     ],
 )
 
@@ -28,6 +31,7 @@ go_test(
     name = "buf-plugin-trogonai_test",
     srcs = [
         "alpha_test.go",
+        "lifecycle_test.go",
         "main_test.go",
     ],
     embed = [":buf-plugin-trogonai_lib"],
