@@ -145,9 +145,11 @@ export function ReviewCyclePanel({
 
   if (code === Code.Unauthenticated) return null;
 
+  // The review request anchors the six entries to the open handoff.
+  const mismatch = !!query.data && query.data.length === 6 && query.data[2]?.handoffId !== reviewHandoffId;
   // Drop every prior row on error (including NotFound after archival) even when the
   // review handoff id is unchanged and React Query still holds the last success.
-  const entries = code || query.isPending ? undefined : query.data;
+  const entries = code || mismatch || query.isPending ? undefined : query.data;
   const complete = entries?.length === 6 ? entries : undefined;
 
   return (
@@ -179,7 +181,7 @@ export function ReviewCyclePanel({
         <p role="status" className="text-muted-foreground text-sm">
           No complete review cycle is available for this handoff.
         </p>
-      ) : code ? (
+      ) : code || mismatch ? (
         <p role="status" className="text-muted-foreground text-sm">
           Review cycle details are unavailable.
         </p>
