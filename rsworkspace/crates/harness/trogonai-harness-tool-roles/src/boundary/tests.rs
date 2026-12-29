@@ -91,12 +91,8 @@ fn combined_inventory_rows_do_not_overstate_active_operations() {
     assert_eq!(support(Boundary::HostNotificationSink), BoundarySupport::Unsupported);
     assert_eq!(support(Boundary::RequestContext), BoundarySupport::Active);
     assert_eq!(support(Boundary::Instructions), BoundarySupport::Active);
-    for boundary in [
-        Boundary::SkillService,
-        Boundary::MemoryService,
-        Boundary::WebSearch,
-        Boundary::WebFetch,
-    ] {
+    assert_eq!(support(Boundary::SkillService), BoundarySupport::Active);
+    for boundary in [Boundary::MemoryService, Boundary::WebSearch, Boundary::WebFetch] {
         assert_eq!(support(boundary), BoundarySupport::Unsupported);
     }
 }
@@ -247,4 +243,64 @@ fn availability_requires_a_declared_grant() {
         Err(CapabilityError::NotGranted)
     );
     assert_eq!(authority.grant(Capability::Terminal), Err(CapabilityError::Undeclared));
+}
+
+#[test]
+fn skills_embed_profile_exclusively_declares_skill_service_with_epoch_invalidation() {
+    for profile in [
+        ComponentProfile::Core,
+        ComponentProfile::Embed,
+        ComponentProfile::Terminal,
+        ComponentProfile::Tool,
+        ComponentProfile::Provider,
+    ] {
+        let authority = CapabilityAuthority::new(profile);
+        let snapshot = authority.snapshot();
+        assert!(!snapshot.declared(Capability::SkillService));
+        assert!(!snapshot.granted(Capability::SkillService));
+        assert!(!snapshot.available(Capability::SkillService));
+        assert_eq!(
+            authority.grant(Capability::SkillService),
+            Err(CapabilityError::Undeclared)
+        );
+    }
+
+    let authority = CapabilityAuthority::new(ComponentProfile::SkillsEmbed);
+    let initial = authority.snapshot();
+    assert!(initial.declared(Capability::SkillService));
+    assert!(!initial.granted(Capability::SkillService));
+    assert!(!initial.available(Capability::SkillService));
+    assert!(!initial.declared(Capability::Terminal));
+    assert!(!initial.declared(Capability::OauthStore));
+
+    let granted_epoch = authority
+        .grant(Capability::SkillService)
+        .expect("SkillService is declared on SkillsEmbed");
+    assert!(granted_epoch > initial.epoch());
+    assert!(!initial.is_current(&authority));
+
+    let available_epoch = authority
+        .set_available(Capability::SkillService, true)
+        .expect("SkillService was granted");
+    assert!(available_epoch > granted_epoch);
+    let active = authority.snapshot();
+    assert!(active.granted(Capability::SkillService));
+    assert!(active.available(Capability::SkillService));
+
+    let unavailable_epoch = authority
+        .set_available(Capability::SkillService, false)
+        .expect("toggle availability");
+    assert!(unavailable_epoch > available_epoch);
+    assert!(!active.is_current(&authority));
+    let paused = authority.snapshot();
+    assert!(paused.granted(Capability::SkillService));
+    assert!(!paused.available(Capability::SkillService));
+
+    let revoked_epoch = authority.revoke(Capability::SkillService).expect("revoke SkillService");
+    assert!(revoked_epoch > unavailable_epoch);
+    assert!(!paused.is_current(&authority));
+    let revoked = authority.snapshot();
+    assert!(revoked.declared(Capability::SkillService));
+    assert!(!revoked.granted(Capability::SkillService));
+    assert!(!revoked.available(Capability::SkillService));
 }

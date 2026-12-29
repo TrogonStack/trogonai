@@ -6,7 +6,7 @@ use std::sync::{Arc, RwLock};
 
 mod constants;
 pub use constants::{BOUNDARY_INVENTORY, PACKAGE_SUPPORT};
-use constants::{CORE_CAPABILITIES, TERMINAL_CAPABILITIES, TOOL_CAPABILITIES};
+use constants::{CORE_CAPABILITIES, SKILLS_EMBED_CAPABILITIES, TERMINAL_CAPABILITIES, TOOL_CAPABILITIES};
 
 /// A communication point whose ownership is fixed by the component profiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -454,6 +454,8 @@ pub enum ComponentProfile {
     Terminal,
     /// Typed embed guest, with the same imports as core.
     Embed,
+    /// Opt-in typed embed guest with bounded host-supplied skills.
+    SkillsEmbed,
     /// Standalone tool role guest (`pure-tool`, `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`, `http-tool`, `desktop-tool`).
     Tool,
     /// Credential-free model provider with no tool-call grant.
@@ -658,6 +660,7 @@ pub struct CapabilityState {
 pub const fn declared_capabilities(profile: ComponentProfile) -> &'static [Capability] {
     match profile {
         ComponentProfile::Core | ComponentProfile::Embed => CORE_CAPABILITIES,
+        ComponentProfile::SkillsEmbed => SKILLS_EMBED_CAPABILITIES,
         ComponentProfile::Terminal => TERMINAL_CAPABILITIES,
         ComponentProfile::Tool => TOOL_CAPABILITIES,
         ComponentProfile::Provider => &[Capability::ProviderTurn],

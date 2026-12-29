@@ -17,7 +17,8 @@ import tempfile
 
 TASK = Path(sys.argv[1]).resolve()
 NAMES = [
-    "core", "core-builtin", "definitions-builtin", "term", "embed", "durable-embed", "durable-bound-embed", "workspace-read-tool", "list-files-tool", "grep-tool", "glob-tool",
+    "core", "core-builtin", "definitions-builtin", "term", "embed", "durable-embed", "durable-bound-embed", "hosted-acp", "skills-embed",
+    "workspace-read-tool", "list-files-tool", "grep-tool", "glob-tool",
     "write-tool", "edit-tool", "create-folder-tool", "delete-tool", "rename-tool", "copy-tool", "check-tool", "process-tool", "pty-tool",
     "http-tool", "desktop-tool", "lsp", "contract-checker", "contract-approver", "reference-provider", "reference-hook",
     "reference-mcp-server", "herdr-hook", "otlp-exporter", "wasi-p3-proof", "script-sandbox",
@@ -82,6 +83,8 @@ with tempfile.TemporaryDirectory(prefix="trogonai-provenance-proof-") as tmp:
             "trogonai-workspace-read-tool.wasm": {"source.rs": digest(baseline_source)},
             "trogonai-durable-embed.wasm": {"source.rs": digest(baseline_source)},
             "trogonai-durable-bound-embed.wasm": {"source.rs": digest(baseline_source)},
+            "trogonai-skills-embed.wasm": {"source.rs": digest(baseline_source)},
+            "trogonai-hosted-acp.wasm": {"source.rs": digest(baseline_source)},
         },
     }
     cases = [
@@ -93,6 +96,8 @@ with tempfile.TemporaryDirectory(prefix="trogonai-provenance-proof-") as tmp:
         "missing-manifest-entry", "unexpected-manifest-entry", "version-failure",
         "missing-durable-source-record", "missing-bound-source-record",
         "empty-bound-source-record", "bound-source-input-mismatch",
+        "missing-skills-source-record", "skills-source-input-mismatch",
+        "missing-hosted-source-record", "hosted-source-input-mismatch",
     ]
     outcomes = []
     for case in cases:
@@ -156,6 +161,14 @@ with tempfile.TemporaryDirectory(prefix="trogonai-provenance-proof-") as tmp:
             del changed["source_inputs"]["trogonai-durable-embed.wasm"]
         if case == "missing-bound-source-record":
             del changed["source_inputs"]["trogonai-durable-bound-embed.wasm"]
+        if case == "missing-skills-source-record":
+            del changed["source_inputs"]["trogonai-skills-embed.wasm"]
+        if case == "skills-source-input-mismatch":
+            changed["source_inputs"]["trogonai-skills-embed.wasm"]["source.rs"] = "0" * 64
+        if case == "missing-hosted-source-record":
+            del changed["source_inputs"]["trogonai-hosted-acp.wasm"]
+        if case == "hosted-source-input-mismatch":
+            changed["source_inputs"]["trogonai-hosted-acp.wasm"]["source.rs"] = "0" * 64
         if case == "empty-bound-source-record":
             changed["source_inputs"]["trogonai-durable-bound-embed.wasm"] = {}
         if case == "bound-source-input-mismatch":

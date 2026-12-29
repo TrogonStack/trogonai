@@ -63,6 +63,8 @@ pub mod host_mutations;
 pub mod host_provider_adapter;
 mod host_provider_binding;
 pub mod host_provider_service;
+mod host_skills;
+pub mod hosted;
 mod hosts;
 mod json_object;
 mod manager_errors;
@@ -160,6 +162,10 @@ pub mod terminal;
 #[allow(missing_docs)]
 pub mod embed;
 
+/// Generated bindings for the opt-in `skills-embed` world.
+#[allow(missing_docs)]
+pub mod skills_embed;
+
 /// Generated bindings for the `durable-embed` world.
 #[allow(missing_docs)]
 pub mod durable_embed;
@@ -186,6 +192,7 @@ pub struct HostState {
     provider: Option<Arc<host_provider_service::HostProviderService>>,
     mcp: Option<mcp_broker::McpBrokerHandle>,
     mcp_resources: mcp_host::McpResources,
+    skills: Option<trogonai_harness_skills::SkillCatalog>,
     script_runs: script_service::ScriptRuns,
     language_runs: language_service::LanguageRuns,
     authority: CapabilityAuthority,
@@ -1499,6 +1506,7 @@ impl HostState {
             provider: None,
             mcp: None,
             mcp_resources: mcp_host::McpResources::default(),
+            skills: None,
             script_runs: script_service::ScriptRuns::default(),
             language_runs: language_service::LanguageRuns::default(),
             authority: CapabilityAuthority::new(ComponentProfile::Core),
@@ -1604,6 +1612,27 @@ impl HostState {
         self.mcp = Some(broker);
         self.make_capability_available(Capability::McpClient);
         self
+    }
+
+    /// Installs an explicit, bounded, immutable host-supplied skill catalog
+    /// for the opt-in `skills-embed` world.
+    ///
+    /// Installing a catalog alone does not grant skills on ordinary `Core`,
+    /// `Embed`, `Terminal`, `Tool`, or `Provider` profiles; the host must
+    /// activate [`ComponentProfile::SkillsEmbed`] (for example through
+    /// [`instantiate_skills_embed`] or [`HostState::activate_skills_embed`]).
+    #[must_use]
+    pub fn with_skills(mut self, catalog: trogonai_harness_skills::SkillCatalog) -> Self {
+        self.skills = Some(catalog);
+        self.make_capability_available(Capability::SkillService);
+        self
+    }
+
+    /// Activates [`ComponentProfile::SkillsEmbed`] on this host state so
+    /// [`Capability::SkillService`] is declared and governed by the live
+    /// [`CapabilityAuthority`] epoch.
+    pub fn activate_skills_embed(&mut self) {
+        self.activate_profile(ComponentProfile::SkillsEmbed);
     }
 
     /// Lets the guest run code-mode programs in `sandbox`.
@@ -2040,6 +2069,28 @@ pub fn embed_linker(engine: &Engine) -> anyhow::Result<Linker<HostState>> {
     let mut linker = core_linker(engine)?;
     hosts::add_image_imports(&mut linker)?;
     Ok(linker)
+}
+
+/// Creates the additive opt-in host-skills embedding linker without altering
+/// any existing world or linker.
+pub fn skills_embed_linker(engine: &Engine) -> anyhow::Result<Linker<HostState>> {
+    let mut linker = embed_linker(engine)?;
+    host_skills::add_to_linker(&mut linker)?;
+    Ok(linker)
+}
+
+/// Instantiates a `skills-embed` component while explicitly activating
+/// [`ComponentProfile::SkillsEmbed`] on `state` at the embedding edge.
+pub async fn instantiate_skills_embed(
+    engine: &Engine,
+    component: &Component,
+    mut state: HostState,
+) -> anyhow::Result<(Store<HostState>, skills_embed::SkillsEmbed)> {
+    state.activate_profile(ComponentProfile::SkillsEmbed);
+    let linker = skills_embed_linker(engine)?;
+    let mut store = store(engine, state);
+    let instance = skills_embed::SkillsEmbed::instantiate_async(&mut store, component, &linker).await?;
+    Ok((store, instance))
 }
 
 /// Creates the additive durable embedding linker without altering the old world.

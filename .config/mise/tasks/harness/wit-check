@@ -83,6 +83,16 @@ require_workspace_profiles() {
   forbid_world_import "$printed" search-tool workspace-mutate
 }
 
+require_model_call_profile() {
+  local printed imports
+  printed="$("$wasm_tools_bin" component wit "$1")"
+  imports="$(printf '%s\n' "$printed" | sed -n '/^world model-call-plugin {$/,/^}$/s/^  import //p')"
+  if [ "$imports" != 'types;' ]; then
+    echo "model-call-plugin must import only its own types" >&2
+    exit 1
+  fi
+}
+
 require_language_server_profile() {
   local dir="$1"
   local printed
@@ -170,19 +180,29 @@ encode_first_party() {
 }
 
 encode_and_validate wit "trogonstack:trogonai@0.1.0"
-require_worlds wit core terminal embed durable-embed durable-bound-embed artifact-services
+require_worlds wit core terminal embed durable-embed durable-bound-embed hosted-acp skills-embed artifact-services
 printed="$("$wasm_tools_bin" component wit wit)"
 printed_authority="$printed"
 require_world_import "$printed" durable-bound-embed trogonstack:trogonai-provider/host-provider-binding@0.1.0
-for world in core terminal embed durable-embed; do
+for world in core terminal embed durable-embed skills-embed; do
   forbid_world_import "$printed" "$world" trogonstack:trogonai-provider/host-provider-binding@0.1.0
 done
-for authority_world in core terminal embed; do
+require_world_import "$printed" skills-embed host-skills
+for world in core terminal embed durable-embed durable-bound-embed hosted-acp; do
+  forbid_world_import "$printed" "$world" host-skills
+done
+for authority_world in core terminal embed skills-embed; do
   require_world_import "$printed_authority" "$authority_world" authority-reads
   require_world_import "$printed_authority" "$authority_world" scheduler-transactions
   require_world_import "$printed_authority" "$authority_world" session-writers
   require_world_import "$printed_authority" "$authority_world" manager-services
   require_world_import "$printed_authority" "$authority_world" relationship-records
+done
+# The hosted turn reaches its model through the pinned route alone.
+require_world_import "$printed" hosted-acp hosted-model
+for ambient in wasi:http/client@0.3.0 wasi:cli/environment@0.3.0 host-tools host-mutations workspace \
+  config-store session-store trogonstack:trogonai-provider/host-provider@0.1.0; do
+  forbid_world_import "$printed" hosted-acp "$ambient"
 done
 deny_guest_filesystem wit "trogonstack:trogonai worlds"
 
@@ -196,6 +216,10 @@ encode_first_party wit/deps/trogonstack-trogonai-provider-0.1.0 "trogonstack:tro
 
 encode_first_party wit/deps/trogonstack-trogonai-hook-0.3.0 "trogonstack:trogonai-hook@0.3.0" \
   pure-hook status-hook http-hook
+
+encode_first_party wit/deps/trogonstack-trogonai-model-call-0.1.0 "trogonstack:trogonai-model-call@0.1.0" \
+  --profile require_model_call_profile \
+  model-call-plugin
 
 encode_first_party wit/deps/trogonstack-trogonai-mcp-0.2.0 "trogonstack:trogonai-mcp@0.2.0" \
   mcp-server mcp-client mcp-client-management mcp-server-next

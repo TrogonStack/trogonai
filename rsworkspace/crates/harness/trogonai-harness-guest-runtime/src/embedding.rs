@@ -8,6 +8,9 @@ use std::sync::Arc;
 
 #[path = "embedding_journal.rs"]
 mod durable;
+#[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
+#[path = "embedding_skills.rs"]
+mod skills;
 use std::task::{Poll, Waker};
 
 use trogonai_harness_acp::embedding::{
@@ -264,6 +267,10 @@ async fn open_session(
     let cfg = Rc::get_mut(&mut component.state.cfg)
         .ok_or_else(|| wit::SessionError::Failed("configuration is already shared".to_owned()))?;
     cfg.home_override = Some(PathBuf::from("/"));
+    #[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
+    skills::install(&mut component.state)
+        .await
+        .map_err(wit::SessionError::Failed)?;
     let store = WitSessionStore::default();
     let pending_images = store.pending_images.clone();
     let backend = Rc::new(

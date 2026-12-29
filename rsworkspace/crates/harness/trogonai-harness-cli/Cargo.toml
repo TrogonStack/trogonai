@@ -55,6 +55,7 @@ trogonai-harness-types = { workspace = true }
 trogonai-harness-upgrade = { workspace = true }
 trogonai-harness-usage = { workspace = true }
 trogonai-harness-usage-ledger = { workspace = true }
+trogonai-harness-wasmtime-host = { workspace = true }
 trogonai-harness-workspace = { workspace = true }
 futures-channel = { workspace = true }
 futures-executor = { workspace = true }

@@ -36,6 +36,7 @@ wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"
 
 [features]
 embed = []
+skills-embed = ["embed"]
 export-entrypoints = []
 durable-worker = ["embed"]
 durable-bound-worker = ["durable-worker"]

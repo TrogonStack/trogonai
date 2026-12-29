@@ -87,6 +87,36 @@ handling. Allow Once commits that exact change; Allow Always retains only the
 offered file scope. A stale target or preimage is refused without substituting a
 replacement change.
 
+## Provider-executed web search
+
+For an explicitly declared provider-executed `web_search`, the guest checks
+the host catalog for the request's selected model before sending it. This can
+require one additional catalog fetch per request. A missing model, a denied
+catalog or a missing search capability withholds search. Cancellation stops
+the request. The guest refuses a forced search or a required tool choice with
+no remaining tools. A host callback with the same name follows the ordinary
+host tool policy.
+
+## Host-supplied skills
+
+Build `trogonai-skills-embed.wasm` with `mise run harness:component-skills-embed`.
+The `skills-embed` world extends `embed` with the `host-skills` interface.
+Use `HostState::with_skills` to supply a bounded `SkillCatalog` and
+`instantiate_skills_embed` to select the profile. A catalog alone does
+not enable skill reads on the other profiles.
+
+The guest checks capability discovery at session open. When the host
+grants `SkillService` and the session permits it, the model can see the
+catalog and use `skill` to read a listed skill or a relative text resource.
+A location such as `host-skill:release` identifies a catalog entry.
+Use the returned `next_offset` in bytes when a chunk is incomplete.
+The host rejects a byte offset inside a UTF-8 character.
+
+The host checks its live grant on every read. To suspend access, call
+`set_capability_availability(Capability::SkillService, false)`. To withdraw
+the grant, call `revoke_capability(Capability::SkillService)`. Neither action
+can remove content already sent to the provider or retained in history.
+
 ## Durable queue and recovery
 
 Durable queue recovery requires a host-owned journal grant for the exact

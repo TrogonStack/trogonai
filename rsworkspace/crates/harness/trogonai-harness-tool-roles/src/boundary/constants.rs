@@ -37,7 +37,7 @@ pub const BOUNDARY_INVENTORY: &[BoundaryOwnership] = &[
     active(Boundary::RequestContext, Location::EmbedGuest, Location::NativeHost),
     active(Boundary::Instructions, Location::EmbedGuest, Location::NativeHost),
     unsupported(Boundary::KnowledgeServices, Location::EmbedGuest, Location::NativeHost),
-    unsupported(Boundary::SkillService, Location::EmbedGuest, Location::NativeHost),
+    active(Boundary::SkillService, Location::EmbedGuest, Location::NativeHost),
     unsupported(Boundary::MemoryService, Location::EmbedGuest, Location::NativeHost),
     unsupported(Boundary::WebSearch, Location::EmbedGuest, Location::NativeHost),
     unsupported(Boundary::WebFetch, Location::EmbedGuest, Location::NativeHost),
@@ -119,6 +119,25 @@ pub(crate) const CORE_CAPABILITIES: &[Capability] = &[
     Capability::OutboundHttp,
     Capability::WorkspaceContext,
     Capability::Instructions,
+    Capability::McpClient,
+];
+
+pub(crate) const SKILLS_EMBED_CAPABILITIES: &[Capability] = &[
+    Capability::ConfigStore,
+    Capability::PromptHistory,
+    Capability::SessionStore,
+    Capability::ResultStore,
+    Capability::ToolCatalog,
+    Capability::ToolCall,
+    Capability::WorkspaceInfo,
+    Capability::WorkspaceExecute,
+    Capability::ClipboardRead,
+    Capability::ClipboardWrite,
+    Capability::UrlOpen,
+    Capability::OutboundHttp,
+    Capability::WorkspaceContext,
+    Capability::Instructions,
+    Capability::SkillService,
     Capability::McpClient,
 ];
 

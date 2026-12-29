@@ -16506,6 +16506,7 @@ dependencies = [
  "trogonai-harness-upgrade",
  "trogonai-harness-usage",
  "trogonai-harness-usage-ledger",
+ "trogonai-harness-wasmtime-host",
  "trogonai-harness-workspace",
  "wasmtime 51.0.2",
  "zeroize",
@@ -16646,7 +16647,17 @@ dependencies = [
 name = "trogonai-harness-core-component"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "trogonai-harness-acp",
+ "trogonai-harness-config",
  "trogonai-harness-guest-runtime",
+ "trogonai-harness-host",
+ "trogonai-harness-session",
+ "trogonai-harness-tooling",
+ "trogonai-harness-types",
+ "wit-bindgen 0.64.0",
 ]
 
 [[package]]
@@ -17705,6 +17716,7 @@ dependencies = [
  "opentelemetry-proto",
  "prost 0.14.6",
  "rustix 1.1.6",
+ "serde",
  "serde_json",
  "sha2 0.11.3",
  "tempfile",
