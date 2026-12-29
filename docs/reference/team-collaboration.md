@@ -51,6 +51,7 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `TEAM_SESSION_ASSIGNMENTS` | Trusted runtime via `TeamSessionAssignmentPublisher` | Pins a Ready launch, configuration and expiry to a Session. The host rechecks the exact inventory revision and contents before and after reading membership. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
 | `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Capabilities must match offered skill keys on the pinned Agent revision. Rechecked on claim and renew. |
+| `TEAM_ROLE_POLICY_<hex tenant>` | Trusted service via `RolePolicyApi` for separate issuer and operator identities | With [`--require-role-policy`](../how-to/serve-team-rosters.md#require-independent-approval-for-role-claims), each Work resolution requires a live operator grant for the same Project, Team, Agent and revision. Only shared roles and capabilities apply, with the smaller capacity and earlier deadline. |
 | `TEAM_WORK_LIMITS` | Trusted policy owner via `WorkLimits::publish` | Optional limits on active units, concurrent claims, cumulative units and private role delegation for one Project and Team. |
 | `TEAM_INPUT_GRANTS` | Trusted publisher outside the Team host | Exact Person grant for `review_focus` on one Project, Team and Agent. Exclusive `expires_at` in Unix milliseconds. Rechecked on every signed read or answer. Never substitutes for Project membership or a managed Session. |
 | `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
@@ -214,6 +215,7 @@ boundary.
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |
 | Role and Session bindings | Restore `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Version 2 bindings also require the referenced revisions in `TEAM_SESSION_ASSIGNMENTS`. The host rechecks expiry, membership, placement and lifecycle |
+| Independent role approval | Restore the protected `TEAM_ROLE_POLICY_<hex tenant>` event stream and retain `--require-role-policy` on the host. A snapshot alone cannot authorize Work. Each Agent revision permits up to 16,384 policy events per Team. |
 
 If a write times out, read the owned resource before retrying. An
 accepted Team creation returns `ALREADY_EXISTS` on exact retry. An edit with a

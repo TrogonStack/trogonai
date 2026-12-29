@@ -35,6 +35,9 @@ struct Options {
     /// Enable role claims and review jobs with a provisioned Team role authority.
     #[arg(long, requires = "managed_peers")]
     managed_work: bool,
+    /// Bound managed Work admission by a live independent role-policy grant.
+    #[arg(long, requires = "managed_work")]
+    require_role_policy: bool,
     /// Require a live Team policy for Work units, claims and private role delegations.
     #[arg(long, requires = "managed_work")]
     team_work_limits: bool,
@@ -172,6 +175,11 @@ async fn main() -> Result<()> {
                 options.manage_role_grants,
             )
             .await?
+        } else {
+            host
+        };
+        let host = if options.require_role_policy {
+            host.with_role_policy(js.clone(), options.max_bytes).await?
         } else {
             host
         };

@@ -114,6 +114,17 @@ impl Host {
         Ok(self)
     }
 
+    /// Require a live independent role-policy grant on managed Work resolution.
+    pub(crate) async fn with_role_policy(
+        mut self,
+        js: jetstream::Context,
+        capacity: NonZeroU32,
+    ) -> anyhow::Result<Self> {
+        let owner = self.coordination.as_mut().ok_or(Error::NotFound)?;
+        owner.roles.require_role_policy(&js, capacity).await?;
+        Ok(self)
+    }
+
     pub(crate) async fn with_work_limits(mut self, js: jetstream::Context) -> anyhow::Result<Self> {
         let owner = self.coordination.as_mut().ok_or(Error::NotFound)?;
         let tenant = TenantId {

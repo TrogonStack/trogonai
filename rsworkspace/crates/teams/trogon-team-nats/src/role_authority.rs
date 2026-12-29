@@ -19,12 +19,13 @@ use trogon_session_plan::{
     AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig, AgentRevisionHistoryConfig,
     AgentRevisionHistoryError, AgentRevisionReadError, AgentRevisionReader, wire::agent,
 };
-use trogon_team::TeamStreamId;
+use trogon_team::{AgentId as PolicyAgentId, RolePolicyScope, RolePolicyStreamId, TeamStreamId, UnixMillis};
 use trogon_team_service::{TeamServiceError, replay_team};
 use trogonai_proto::teams::{AgentId, ProjectId, TeamId, TeamScope, TenantId};
 
 use crate::{
-    LiveTeamHierarchy, TeamHierarchy, TeamJetStreamStore, TeamStoreConfig, TeamStoreError,
+    LiveTeamHierarchy, RolePolicyApi, RolePolicyDispatchError, RolePolicyJetStreamStore, RolePolicyStoreConfig,
+    RolePolicyStoreError, TeamHierarchy, TeamJetStreamStore, TeamStoreConfig, TeamStoreError,
     authority::Authority,
     constants::{TEAM_ROLE_ASSIGNMENTS, VALUE_LIMIT},
 };
@@ -235,6 +236,8 @@ pub struct ManagedRoleAccess {
     grants: TeamRolePublisher,
     hierarchy: LiveTeamHierarchy,
     store: TeamJetStreamStore,
+    /// Opt-in independent ceiling. Absent keeps the historical Work path.
+    role_policy: Option<RolePolicyApi<RolePolicyJetStreamStore>>,
 }
 
 impl ManagedRoleAccess {
@@ -260,7 +263,28 @@ impl ManagedRoleAccess {
             grants: TeamRolePublisher::open(&js, registry, artifacts).await?,
             hierarchy,
             store,
+            role_policy: None,
         })
+    }
+
+    /// Bound every Work resolution by a live independent role-policy grant.
+    ///
+    /// Administrators still inspect and revoke the stored TEAM_ROLE_ASSIGNMENTS
+    /// record through [`TeamRoleGrantApi`] without consulting this ceiling.
+    pub async fn require_role_policy(
+        &mut self,
+        js: &jetstream::Context,
+        capacity: NonZeroU32,
+    ) -> Result<(), TeamServiceError> {
+        if self.role_policy.is_some() {
+            return Ok(());
+        }
+        let config = RolePolicyStoreConfig::new(self.tenant.clone(), capacity).map_err(policy_store_error)?;
+        let store = RolePolicyJetStreamStore::open(js.clone(), &config)
+            .await
+            .map_err(policy_store_error)?;
+        self.role_policy = Some(RolePolicyApi::new(store));
+        Ok(())
     }
 
     /// Recheck the trusted grant, placement, pinned revision and membership.
@@ -270,10 +294,37 @@ impl ManagedRoleAccess {
         // Administrators can still inspect and narrow an obsolete grant.
         // Work admission must reject the entire overbroad grant.
         self.grants.require_offer(&configuration, &record).await?;
-        // Revocation during the registry and membership reads must take effect too.
+        let effective = self.effective_assignment(record, now).await?;
+        // Fence the original assignment after all remote authority reads, including policy replay.
         let key = assignment_key(&self.tenant.value, &self.project.value, team_id, agent_id);
         if self.grants.store.read(&key).await?.map(|e| e.revision) != Some(entry.revision) {
             return Err(TeamServiceError::Denied);
+        }
+        Ok(effective)
+    }
+
+    async fn effective_assignment(
+        &self,
+        mut record: RoleAssignmentRecord,
+        now: u64,
+    ) -> Result<RoleAssignment, TeamServiceError> {
+        if let Some(policy) = &self.role_policy {
+            let grant = policy
+                .active_grant(&policy_stream(&record)?, UnixMillis::new(now))
+                .await
+                .map_err(policy_error)?
+                .ok_or(TeamServiceError::Denied)?;
+            record
+                .roles
+                .retain(|role| grant.roles.iter().any(|allowed| allowed.as_str() == role));
+            if record.roles.is_empty() {
+                return Err(TeamServiceError::Denied);
+            }
+            record
+                .capabilities
+                .retain(|capability| grant.capabilities.iter().any(|allowed| allowed.as_str() == capability));
+            record.claim_capacity = record.claim_capacity.min(grant.claim_capacity.get());
+            record.expires_at = record.expires_at.min(grant.expires_at.get());
         }
         Ok(RoleAssignment {
             tenant_id: record.tenant_id,
@@ -405,6 +456,36 @@ fn store_error(error: TeamStoreError) -> TeamServiceError {
     match error {
         TeamStoreError::EmptyTenant | TeamStoreError::Scope(_) => TeamServiceError::InvalidInput,
         _ => TeamServiceError::Unavailable,
+    }
+}
+
+fn policy_stream(record: &RoleAssignmentRecord) -> Result<RolePolicyStreamId, TeamServiceError> {
+    let agent = PolicyAgentId::new(record.agent_id.clone()).map_err(|_| TeamServiceError::Denied)?;
+    let scope = RolePolicyScope::new(
+        record.tenant_id.clone(),
+        record.project_id.clone(),
+        record.team_id.clone(),
+        agent,
+        record.agent_revision,
+    )
+    .map_err(|_| TeamServiceError::Denied)?;
+    RolePolicyStreamId::try_from(scope).map_err(|_| TeamServiceError::Denied)
+}
+
+fn policy_store_error(error: RolePolicyStoreError) -> TeamServiceError {
+    match error {
+        RolePolicyStoreError::EmptyTenant | RolePolicyStoreError::Scope(_) => TeamServiceError::InvalidInput,
+        _ => TeamServiceError::Unavailable,
+    }
+}
+
+fn policy_error(error: RolePolicyDispatchError) -> TeamServiceError {
+    match error {
+        RolePolicyDispatchError::Unavailable => TeamServiceError::Unavailable,
+        RolePolicyDispatchError::Decide(_)
+        | RolePolicyDispatchError::Conflict
+        | RolePolicyDispatchError::HistoryLimit
+        | RolePolicyDispatchError::InvalidHistory => TeamServiceError::Denied,
     }
 }
 

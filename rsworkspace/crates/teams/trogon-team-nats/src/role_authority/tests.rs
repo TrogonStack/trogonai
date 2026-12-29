@@ -1,6 +1,7 @@
 mod management_tests;
 
-use std::num::NonZeroU32;
+use std::collections::BTreeSet;
+use std::num::{NonZeroU32, NonZeroU64};
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField};
@@ -8,13 +9,21 @@ use serde_json::{Value, json};
 use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{CommandPrincipal, Event, EventEncode, EventType, Headers, PrincipalId, PrincipalKind};
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_nats::{
+    NatsAuth,
+    test_support::{JetStreamTestServer, TlsTestServer},
+};
 use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
 use trogon_session_plan::{
     AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentRegistryEvent,
     AgentRevisionHistoryConfig, AgentRevisionReader, AgentRevisionStreamId,
     provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream, wire::agent,
     wire::agent::__buffa::oneof::agent_event::Event as RegistryChange,
+};
+use trogon_team::{
+    AgentId as PolicyAgentId, Budget, CapabilityId, GrantOperatorRole, GrantOperatorRoleParams, OperatorId,
+    PolicyIssuerId, PublishRoleCeiling, PublishRoleCeilingParams, RevokeOperatorRole, RevokeOperatorRoleParams, RoleId,
+    RolePolicyActor, RolePolicyScope, RolePolicyStreamId, UnixMillis,
 };
 use trogon_team_service::{TeamCaller, TeamService, TeamServiceError};
 use trogonai_proto::teams::{
@@ -23,8 +32,8 @@ use trogonai_proto::teams::{
 
 use crate::{
     LiveTeamHierarchy, ManagedRoleAccess, ProjectAgentDirectory, ProjectTeamPolicy, ReduceRoleGrant, RevokeRoleGrant,
-    RoleGrantView, TeamJetStreamStore, TeamRoleGrantApi, TeamRolePublisher, TeamStoreConfig, TrustedTeamRoleGrant,
-    VerifiedTeamRolePlan,
+    RoleGrantView, RolePolicyApi, RolePolicyJetStreamStore, RolePolicyStoreConfig, TeamJetStreamStore,
+    TeamRoleGrantApi, TeamRolePublisher, TeamStoreConfig, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
     constants::{RESOURCE_HIERARCHY, TEAM_ROLE_ASSIGNMENTS, VALUE_LIMIT},
 };
 
@@ -242,8 +251,14 @@ async fn open_publisher() -> TestResult<PublisherFixture> {
     })
 }
 
+#[allow(dead_code)] // retains the broker for the fixture lifetime
+enum BrokerHold {
+    Plain(JetStreamTestServer),
+    Tls(TlsTestServer),
+}
+
 struct AccessFixture {
-    _broker: JetStreamTestServer,
+    _broker: BrokerHold,
     js: jetstream::Context,
     registry: AgentRevisionHistoryConfig,
     hierarchy: kv::Store,
@@ -261,6 +276,22 @@ impl AccessFixture {
     async fn open() -> TestResult<Self> {
         let broker = JetStreamTestServer::start_with_atomic_batches().await;
         let js = broker.jetstream().await;
+        Self::build(BrokerHold::Plain(broker), js).await
+    }
+
+    async fn open_over_tls() -> TestResult<Self> {
+        let server = TlsTestServer::start_with_configuration("jetstream {store_dir: \"/data\"}").await;
+        let client = server
+            .connect_options(NatsAuth::None)
+            .await?
+            .connect(server.address())
+            .await?;
+        assert!(client.server_info().tls_required);
+        let js = jetstream::new(client);
+        Self::build(BrokerHold::Tls(server), js).await
+    }
+
+    async fn build(_broker: BrokerHold, js: jetstream::Context) -> TestResult<Self> {
         let (registry, artifacts) = open_streams(&js).await?;
 
         let hierarchy = bucket(&js, RESOURCE_HIERARCHY).await?;
@@ -321,7 +352,7 @@ impl AccessFixture {
         let policy_hierarchy = LiveTeamHierarchy::open(&js, tenant(), project()).await?;
         let policy = ProjectTeamPolicy::open(tenant(), &js, policy_hierarchy).await?;
         Ok(Self {
-            _broker: broker,
+            _broker,
             js,
             registry,
             hierarchy,
@@ -330,6 +361,18 @@ impl AccessFixture {
             access,
             policy,
         })
+    }
+
+    async fn require_role_policy(&mut self) -> TestResult {
+        self.access.require_role_policy(&self.js, capacity()).await?;
+        Ok(())
+    }
+
+    async fn role_policy(&self) -> TestResult<RolePolicyApi<RolePolicyJetStreamStore>> {
+        let config = RolePolicyStoreConfig::new(tenant(), capacity())?;
+        Ok(RolePolicyApi::new(
+            RolePolicyJetStreamStore::open(self.js.clone(), &config).await?,
+        ))
     }
 
     async fn remove_sol(&self) -> TestResult {
@@ -347,6 +390,24 @@ impl AccessFixture {
             .await?;
         Ok(())
     }
+}
+
+fn policy_stream(agent: &str, revision: u64) -> TestResult<RolePolicyStreamId> {
+    Ok(RolePolicyStreamId::try_from(RolePolicyScope::new(
+        tenant().value,
+        project().value,
+        "checkout",
+        PolicyAgentId::new(agent)?,
+        revision,
+    )?)?)
+}
+
+fn policy_roles(values: &[&str]) -> TestResult<BTreeSet<RoleId>> {
+    values.iter().map(|value| Ok(RoleId::new(*value)?)).collect()
+}
+
+fn policy_caps(values: &[&str]) -> TestResult<BTreeSet<CapabilityId>> {
+    values.iter().map(|value| Ok(CapabilityId::new(*value)?)).collect()
 }
 
 #[tokio::test]
@@ -708,6 +769,150 @@ async fn policy_rotation_requires_the_last_grant_and_cannot_revive_revocation() 
     publisher.revoke(&agent, &rotated, later).await?;
     assert_eq!(
         publisher.replace(&agent, &rotated, &original, later).await,
+        Err(TeamServiceError::NotFound)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn default_resolve_ignores_independent_role_policy() -> TestResult {
+    let fixture = AccessFixture::open().await?;
+    fixture
+        .publisher
+        .assign(&plan("sol"), &grant(&["tester", "reviewer"], 25, 5_000))
+        .await?;
+    let assignment = fixture.access.resolve("checkout", "sol", 1_000).await?;
+    assert_eq!(assignment.roles, vec!["reviewer", "tester"]);
+    assert_eq!(assignment.claim_capacity, 25);
+    assert_eq!(assignment.expires_at, 5_000);
+    Ok(())
+}
+
+async fn delegate_tester(fixture: &AccessFixture, capabilities: &[&str]) -> TestResult {
+    let api = fixture.role_policy().await?;
+    let stream = policy_stream("sol", 1)?;
+    api.publish(PublishRoleCeiling::new(PublishRoleCeilingParams {
+        stream: stream.clone(),
+        issuer: PolicyIssuerId::new("policy-owner")?,
+        roles: policy_roles(&["tester", "reviewer"])?,
+        capabilities: policy_caps(&["verify-payment", "other"])?,
+        claim_capacity: Budget::new(10),
+        now: UnixMillis::new(100),
+        expires_at: UnixMillis::new(4_000),
+    }))
+    .await?;
+    api.grant(GrantOperatorRole::new(GrantOperatorRoleParams {
+        stream: stream.clone(),
+        expected_revision: NonZeroU64::new(1).ok_or("zero revision")?,
+        operator: OperatorId::new("project-admin")?,
+        roles: policy_roles(&["tester"])?,
+        capabilities: policy_caps(capabilities)?,
+        claim_capacity: Budget::new(5),
+        now: UnixMillis::new(200),
+        expires_at: UnixMillis::new(3_000),
+    }))
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn required_role_policy_denies_disjoint_roles() -> TestResult {
+    let mut fixture = AccessFixture::open().await?;
+    fixture.require_role_policy().await?;
+    fixture
+        .publisher
+        .assign(&plan("sol"), &grant(&["reviewer"], 25, 5_000))
+        .await?;
+    delegate_tester(&fixture, &["verify-payment"]).await?;
+    assert_eq!(
+        fixture.access.resolve("checkout", "sol", 1_000).await,
+        Err(TeamServiceError::Denied)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_broader_delegation_cannot_extend_the_underlying_assignment() -> TestResult {
+    let mut fixture = AccessFixture::open().await?;
+    fixture.require_role_policy().await?;
+    fixture
+        .publisher
+        .assign(&plan("sol"), &grant(&["tester"], 2, 2_000))
+        .await?;
+    delegate_tester(&fixture, &["other"]).await?;
+    let assignment = fixture.access.resolve("checkout", "sol", 1_000).await?;
+    assert!(assignment.capabilities.is_empty());
+    assert_eq!(assignment.claim_capacity, 2);
+    assert_eq!(assignment.expires_at, 2_000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn required_role_policy_withholds_activates_and_revokes_over_tls() -> TestResult {
+    let mut fixture = AccessFixture::open_over_tls().await?;
+    fixture.require_role_policy().await?;
+    fixture
+        .publisher
+        .assign(&plan("sol"), &grant(&["tester", "reviewer"], 25, 5_000))
+        .await?;
+
+    assert_eq!(
+        fixture.access.resolve("checkout", "sol", 1_000).await,
+        Err(TeamServiceError::Denied)
+    );
+    let withheld = fixture.management().get(&admin()?, "checkout", "sol", 1).await?;
+    assert_eq!(withheld.roles, vec!["reviewer", "tester"]);
+
+    delegate_tester(&fixture, &["verify-payment"]).await?;
+    let active = fixture.access.authorize("checkout", "sol", "tester", 3, 1_000).await?;
+    assert_eq!(active.roles, vec!["tester"]);
+    assert_eq!(active.capabilities, vec!["verify-payment"]);
+    assert_eq!(active.claim_capacity, 5);
+    assert_eq!(active.expires_at, 3_000);
+    assert_eq!(
+        fixture.access.authorize("checkout", "sol", "tester", 6, 1_000).await,
+        Err(TeamServiceError::Denied)
+    );
+    assert_eq!(
+        fixture.access.resolve("checkout", "sol", 3_000).await,
+        Err(TeamServiceError::Denied)
+    );
+    assert_eq!(
+        fixture.access.authorize("checkout", "sol", "reviewer", 1, 1_000).await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let api = fixture.role_policy().await?;
+    let stream = policy_stream("sol", 1)?;
+    api.revoke_grant(RevokeOperatorRole::new(RevokeOperatorRoleParams {
+        stream,
+        expected_revision: NonZeroU64::new(2).ok_or("zero revision")?,
+        actor: RolePolicyActor::Operator(OperatorId::new("project-admin")?),
+        now: UnixMillis::new(1_100),
+    }))
+    .await?;
+    assert_eq!(
+        fixture.access.resolve("checkout", "sol", 1_200).await,
+        Err(TeamServiceError::Denied)
+    );
+    let after = fixture.management().get(&admin()?, "checkout", "sol", 1).await?;
+    assert_eq!(after.revision, withheld.revision);
+    assert_eq!(after.roles, withheld.roles);
+    fixture
+        .management()
+        .revoke(
+            &admin()?,
+            &RevokeRoleGrant {
+                team_id: "checkout".into(),
+                agent_id: "sol".into(),
+                agent_revision: 1,
+                expected_revision: after.revision,
+            },
+        )
+        .await?;
+    assert_eq!(
+        fixture.management().get(&admin()?, "checkout", "sol", 1).await,
         Err(TeamServiceError::NotFound)
     );
     Ok(())
