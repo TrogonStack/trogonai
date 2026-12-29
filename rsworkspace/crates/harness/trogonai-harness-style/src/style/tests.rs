@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde_json::json;
 use trogonai_harness_agent::builtin_prompt::{AgentDefinition, DefinitionPart};
 use trogonai_harness_agent::launch_config::LaunchConfig;
+use trogonai_harness_agent::model_call_hook::CallMessages;
 use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
 use trogonai_harness_config::MaxAgentSteps;
 use trogonai_harness_contracts::{PermissionMode, Tool};
@@ -20,6 +21,7 @@ use super::{
 };
 use crate::bash_tool::{BashPresentation, BashTool};
 use crate::edit_tool::{EditPresentation, EditTool};
+use crate::model_call_plugin::tests::{call, plugin};
 use crate::output_shape::OutputShape;
 use crate::read_tool::ReadTool;
 use crate::session_files::SessionFiles;
@@ -384,4 +386,23 @@ fn composed_tools_keep_factory_order_without_changing_the_ordinary_registry() {
     assert_eq!(names(&selected), ["bash", "edit", "write", "read"]);
     let offered: Vec<_> = selected.tools().map(|tool| tool.spec().name.to_string()).collect();
     assert_eq!(offered, names(&selected));
+}
+
+#[test]
+fn a_launch_runs_a_model_call_plugin_only_when_given_one() {
+    assert!(composed(&style()).model_call_hook.is_none());
+    let cfg = super::compose_with_model_call_plugin(&style(), inputs(), plugin()).expect("the style composes");
+    let hook = cfg.model_call_hook.expect("the plugin is installed");
+    let messages = [trogonai_harness_types::Message::user("hello")];
+    assert_eq!(
+        futures_executor::block_on(hook.before_call(call(3), &messages)),
+        CallMessages::Abort
+    );
+
+    let mut hooked = style();
+    hooked.call_hook = Some(|_, _| plugin().hook(None));
+    assert!(matches!(
+        super::compose_with_model_call_plugin(&hooked, inputs(), plugin()),
+        Err(ComposeError::PluginShadowed)
+    ));
 }

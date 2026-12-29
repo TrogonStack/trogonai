@@ -23,6 +23,7 @@ mod edit_tool;
 mod file_tool;
 mod instructions;
 mod meter;
+pub mod model_call_plugin;
 mod opening;
 mod output_shape;
 mod prompt_command;
@@ -42,6 +43,7 @@ pub use instructions::{
     discover_instructions, load_instructions, prepend_discovered,
 };
 pub use meter::{Meter, MeterLine};
+pub use model_call_plugin::ModelCallPlugin;
 pub use opening::{
     FirstUserRenderer, ListedSkill, Opening, OpeningContext, OpeningDocs, OpeningError, OpeningFacts, OpeningHost,
     OpeningKind, OpeningModel, SkillCollision, SkillRoot, SystemRenderer, compose_opening,
@@ -52,7 +54,7 @@ pub use read_tool::{READ_TOOL_NAME, ReadPresentation, ReadTool};
 pub use session_files::SessionFiles;
 pub use style::{
     CallHookFactory, ComposeError, ComposeInputs, InstructionPlacement, RAISED_TOOL_RESULT_BYTES, Style, compose,
-    compose_with_tools, named_reasoning,
+    compose_with_model_call_plugin, compose_with_tools, named_reasoning,
 };
 pub use style_session::{Reply, StyleSession, StyleSessionError};
 pub use transcript_file::TranscriptFile;

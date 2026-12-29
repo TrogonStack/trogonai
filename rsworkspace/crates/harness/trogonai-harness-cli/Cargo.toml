@@ -78,6 +78,8 @@ trogonai-harness-tool-roles = { workspace = true, features = ["test-components"]
 rcgen = { workspace = true, features = ["crypto", "ring", "pem"] }
 futures-util = { workspace = true, features = ["std"] }
 trogonai-harness-composition = { workspace = true }
+# The shared model-call component fixture.
+trogonai-harness-host = { workspace = true, features = ["test-support"] }
 # Real workspaces and profiles for the run_check registration tests.
 tempfile = { workspace = true }
 # A NATS server in a container, for the session journal test.

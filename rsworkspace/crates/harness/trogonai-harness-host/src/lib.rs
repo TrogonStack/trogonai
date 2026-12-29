@@ -51,6 +51,7 @@ pub mod memory;
 mod memory_journal;
 #[cfg(feature = "memory")]
 mod memory_script;
+pub mod model_call_plugin;
 pub mod private_file;
 pub mod private_listener;
 pub mod private_root;
