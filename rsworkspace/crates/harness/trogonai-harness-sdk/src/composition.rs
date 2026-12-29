@@ -104,7 +104,38 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         Arc::clone(&clock),
         Arc::clone(&tracer),
     )?;
-    let read_only = trogonai_harness_tools::builtin_tools::read_only_tools();
+    let (read_only, prompt_policy) = if let Some(catalog) = system.profile.skills.as_ref() {
+        let skill_tool = Arc::new(crate::skills::HostSkillTool::new(catalog.clone()));
+        let skill_denied = system.profile.permission_mode != trogonai_harness_contracts::PermissionMode::Yolo
+            && system
+                .profile
+                .permission_rules
+                .as_ref()
+                .is_some_and(|rules| rules.denies_all_targets_for_tool(skill_tool.spec()));
+        tools
+            .register(skill_tool)
+            .map_err(|error| Error::Runtime(format!("host skill tool: {error}")))?;
+        let mut admitted: Vec<trogonai_harness_types::ToolName> =
+            trogonai_harness_tools::builtin_tools::read_only_tools()
+                .names()
+                .cloned()
+                .collect();
+        admitted.push(const { trogonai_harness_types::ToolName::from_static("skill") });
+        let prompt = if skill_denied {
+            String::new()
+        } else {
+            catalog.prompt_section()
+        };
+        (
+            trogonai_harness_tooling::ReadOnlyTools::only(admitted),
+            PromptPolicy::new(prompt),
+        )
+    } else {
+        (
+            trogonai_harness_tools::builtin_tools::read_only_tools(),
+            PromptPolicy::new(""),
+        )
+    };
     let mode = const { ModeId::from_static("sdk-read-only") };
     let modes = Modes::new(
         mode.clone(),
@@ -123,7 +154,7 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         "/models",
         gateway,
         Box::new(NoSecretStore),
-        PromptPolicy::new(""),
+        prompt_policy,
         ContextRegistry::new(Arc::new(EmptyContextProvider)),
         modes,
         200,
@@ -138,7 +169,8 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
     .with_model_override(system.model.clone())
     .with_stream_provider(system.provider.clone())
     .with_tool_registry(tools)
-    .with_allow_acp_mcp(false);
+    .with_allow_acp_mcp(false)
+    .with_composed_tools_only(true);
     cfg.provider_override = Some(trogonai_harness_types::ProviderId::Gateway);
     cfg.permission_override = Some(system.profile.permission_mode);
     cfg.permission_rules_override = system.profile.permission_rules.clone();

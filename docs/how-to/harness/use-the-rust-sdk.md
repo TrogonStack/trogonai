@@ -65,6 +65,39 @@ selected workspace. Their host supplies no write, process, network, or secret
 access. Your provider runs with the authority your application gives it and
 receives tool results, so choose the workspace with that provider in mind.
 
+## Supply skills from a trusted directory
+
+The SDK starts with no skills. To offer a skill, put its `SKILL.md` in a
+direct subdirectory of a trusted, absolute skills root. For example, put
+the release skill at `release/SKILL.md` under that root. Give the file
+YAML front matter with a `name` and a `description`, followed by the skill
+instructions.
+
+Use the following profile in the call to `System::builder().host(...)`.
+Pass the existing workspace and the skills root as separate paths.
+
+```rust
+use std::path::Path;
+use trogonai::HostProfile;
+use trogonai::skills::SkillLimits;
+use trogonai_native::{LocalHost, LocalSkills};
+
+fn profile_with_skills(
+    workspace: &Path,
+    skills_root: &Path,
+) -> Result<HostProfile, Box<dyn std::error::Error>> {
+    let catalog = LocalSkills::load_directory_strict(skills_root, SkillLimits::default())?;
+    Ok(LocalHost::read_only(workspace)?.with_skills(catalog).profile()?)
+}
+```
+
+The strict loader rejects a catalog with diagnostics. To inspect rejected
+entries before deciding what to admit, use `LocalSkills::load_directory`
+and read `diagnostics()` and `diagnostics_truncated()`. Loading a catalog
+does not add the skills root to the workspace. The provider sees skill
+descriptions and can receive the contents of requested resources. Keep
+private data out of the supplied catalog.
+
 ## Check how the turn ended
 
 `finish()` returns a `TurnOutcome`. Inspect `receipt.disposition` to see
