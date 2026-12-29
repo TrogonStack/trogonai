@@ -28,6 +28,7 @@ import {
   turnRetryAction,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
+import { AuthorizedTopology } from './authorized-topology';
 import { delegationClient } from './delegation-client';
 import { DelegationPanel } from './delegation-panel';
 import { DeliveryReviews } from './delivery-reviews';
@@ -614,6 +615,17 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
         </CardHeader>
         {!loading && activity && (
           <>
+            {memberIds ? (
+              <AuthorizedTopology
+                memberIds={memberIds}
+                agents={activity.agents}
+                entries={activity.entries}
+                selectedId={selectedId}
+                onSelect={selectHandoff}
+              />
+            ) : (
+              <HandoffPaths entries={activity.entries} selectedId={selectedId} onSelect={selectHandoff} />
+            )}
             <AgentPresenceList
               key={grantEpoch}
               agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
@@ -635,7 +647,6 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
               selectedId={selectedId}
               onSelect={selectHandoff}
             />
-            <HandoffPaths entries={activity.entries} selectedId={selectedId} onSelect={selectHandoff} />
           </>
         )}
         <div aria-live="polite">

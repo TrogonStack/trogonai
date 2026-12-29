@@ -2303,6 +2303,130 @@ it('shows the pinned Agent before a first handoff and removes presence on access
   expect(screen.queryByRole('heading', { name: 'Waiting for a person' })).toBeNull();
 });
 
+it('renders authorized topology from GetTeam membership and live activity, omitting off-roster edges', async () => {
+  const agents = [
+    presenceAgent({ agentId: 'agent:quinn' }),
+    presenceAgent({ agentId: 'agent:remy' }),
+    presenceAgent({ agentId: 'agent:sage' }),
+  ];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockResolvedValueOnce(
+      activityReply({
+        canControl: false,
+        agents,
+        entries: [
+          entry({
+            handoffId: 'keep-pair',
+            senderAgentId: 'agent:quinn',
+            recipientAgentId: 'agent:remy',
+            status: 'accepted',
+            replyTo: 'msg-private-body',
+          }),
+          entry({
+            handoffId: 'removed-pair',
+            senderAgentId: 'agent:quinn',
+            recipientAgentId: 'agent:sage',
+            status: 'queued',
+          }),
+        ],
+      }),
+    ),
+  );
+  render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
+  const topology = await screen.findByRole('region', { name: 'Team exchanges' });
+  expect(within(topology).getByLabelText('agent:quinn, Ready')).toBeVisible();
+  expect(within(topology).getByLabelText('agent:remy, Ready')).toBeVisible();
+  expect(within(topology).queryByText('agent:sage')).toBeNull();
+  expect(
+    within(topology).getByRole('button', { name: /agent:quinn to agent:remy, 1 exchange, latest accepted/ }),
+  ).toBeVisible();
+  expect(within(topology).queryByText(/agent:sage/)).toBeNull();
+  expect(within(topology).queryByText(/msg-private-body/)).toBeNull();
+  expect(within(topology).queryByText(/keep-pair|removed-pair/)).toBeNull();
+  expect(screen.getByRole('region', { name: 'Handoff paths' })).toBeVisible();
+  expect(screen.getByRole('list', { name: 'Agent presence' })).toBeVisible();
+});
+
+it('clears authorized topology when activity access is denied', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      activityReply({
+        canControl: false,
+        agents: [presenceAgent()],
+        entries: [entry()],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  vi.stubGlobal('fetch', request);
+  render(page(vi.fn(), ['agent:quinn', 'agent:remy']));
+  expect(await screen.findByRole('region', { name: 'Team exchanges' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByRole('region', { name: 'Team exchanges' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Current members' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Handoff paths' })).toBeNull();
+});
+
+it('forgets authorized topology when the Team scope changes', async () => {
+  const client = new QueryClient();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      const body = fromBinary(teamCollaboration.GetActivityRequestSchema, (init as RequestInit).body as Uint8Array);
+      if (body.teamId?.value === 'team-a') {
+        return activityReply({
+          canControl: false,
+          agents: [presenceAgent({ agentId: 'agent:quinn' }), presenceAgent({ agentId: 'agent:remy' })],
+          entries: [entry({ handoffId: 'scope-a' })],
+        });
+      }
+      return activityReply({
+        canControl: false,
+        agents: [presenceAgent({ agentId: 'agent:sage' })],
+        entries: [
+          entry({
+            handoffId: 'scope-b',
+            senderAgentId: 'agent:sage',
+            recipientAgentId: 'agent:sage',
+          }),
+        ],
+      });
+    }),
+  );
+  const view = render(
+    <QueryClientProvider client={client}>
+      <HandoffActivityPanel
+        project={projectId}
+        teamId="team-a"
+        tag="current"
+        memberIds={['agent:quinn', 'agent:remy']}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const first = await screen.findByRole('region', { name: 'Team exchanges' });
+  expect(within(first).getByRole('button', { name: /agent:quinn to agent:remy/ })).toBeVisible();
+  view.rerender(
+    <QueryClientProvider client={client}>
+      <HandoffActivityPanel
+        project={projectId}
+        teamId="team-b"
+        tag="current"
+        memberIds={['agent:sage']}
+        onUnauthenticated={vi.fn()}
+      />
+    </QueryClientProvider>,
+  );
+  const next = await screen.findByRole('region', { name: 'Team exchanges' });
+  expect(within(next).getByLabelText('agent:sage, Ready')).toBeVisible();
+  expect(within(next).queryByText('agent:quinn')).toBeNull();
+  expect(within(next).queryByText('agent:remy')).toBeNull();
+  expect(within(next).queryByRole('button', { name: /agent:quinn to agent:remy/ })).toBeNull();
+  expect(within(next).getByRole('status')).toHaveTextContent(/No handoff exchanges among current members/);
+});
+
 it('loads the latest page with three GetActivity arguments and replaces rows when paging older', async () => {
   const newest = entry({ handoffId: 'msg-newest', timestampMs: 1_700_000_000_200n });
   const older = entry({ handoffId: 'msg-older', timestampMs: 1_700_000_000_100n });
