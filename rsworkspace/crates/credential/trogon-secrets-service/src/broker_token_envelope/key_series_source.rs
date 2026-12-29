@@ -315,6 +315,28 @@ where
         tenant: &TenantId,
         binding: &TokenSetSealBinding,
     ) -> Result<TokenSetKeySeries, TokenSetKeySelectionError> {
+        let (generation, platform, customer) = self.resolve_current_keys(tenant).await?;
+        let series = match customer {
+            Some(customer) => {
+                TokenSetKeySeries::customer_managed(&binding.tenant_id, generation.get(), platform, customer)?
+            }
+            None => TokenSetKeySeries::new(&binding.tenant_id, generation.get(), platform)?,
+        };
+        self.recheck_series(&series, tenant, KeyUsage::Wrap).await?;
+        Ok(series)
+    }
+
+    /// Resolves the tenant's current sealing wrapping keys from the
+    /// authoritative default aligned with history.
+    ///
+    /// Returns the history ordinal together with the platform share and, when
+    /// the current default is customer-managed, the mandatory customer share.
+    /// Callers that seal token sets keep the ordinal; Session sealers discard
+    /// it and use their own series generation registry.
+    async fn resolve_current_keys(
+        &self,
+        tenant: &TenantId,
+    ) -> Result<(NonZeroU32, KeyRef, Option<KeyRef>), TokenSetKeySelectionError> {
         let purpose = sealing_purpose()?;
         let current_key = self.current.current_key(tenant, &purpose).await.map_err(map_current)?;
         let entries = self
@@ -326,22 +348,13 @@ where
         if current_key.as_ref() != Some(&current.key_ref) {
             return Err(TokenSetKeySelectionError::Unavailable);
         }
-        let series = match self.tiers.tier(&current.key_ref).await.map_err(map_tier_unavailable)? {
-            TenantKeyTier::Platform => {
-                TokenSetKeySeries::new(&binding.tenant_id, current.generation.get(), current.key_ref.clone())?
-            }
+        match self.tiers.tier(&current.key_ref).await.map_err(map_tier_unavailable)? {
+            TenantKeyTier::Platform => Ok((current.generation, current.key_ref.clone(), None)),
             TenantKeyTier::CustomerManaged => {
                 let platform = self.platform_share(&entries, current.generation).await?;
-                TokenSetKeySeries::customer_managed(
-                    &binding.tenant_id,
-                    current.generation.get(),
-                    platform.key_ref,
-                    current.key_ref.clone(),
-                )?
+                Ok((current.generation, platform.key_ref, Some(current.key_ref.clone())))
             }
-        };
-        self.recheck_series(&series, tenant, KeyUsage::Wrap).await?;
-        Ok(series)
+        }
     }
 
     async fn select_stored(
@@ -376,6 +389,20 @@ where
         let (platform, customer) = self.stored_tiers(stored_keys).await?;
         let keys: Vec<KeyRef> = std::iter::once(platform).chain(customer).collect();
         self.recheck_keys(keys.iter(), tenant, KeyUsage::Unwrap).await?;
+        Ok(keys)
+    }
+
+    /// Authorizes the wrapping keys for a new seal under `tenant`.
+    ///
+    /// Resolves the same authoritative default and history as a token-set
+    /// seal: platform share first, mandatory customer share when the current
+    /// default is customer-managed, then live Wrap admission for the sealing
+    /// purpose. Returns only the ordered key refs; it does not expose the
+    /// token-set history ordinal as a Session generation.
+    pub async fn authorize_current_keys(&self, tenant: &TenantId) -> Result<Vec<KeyRef>, TokenSetKeySelectionError> {
+        let (_generation, platform, customer) = self.resolve_current_keys(tenant).await?;
+        let keys: Vec<KeyRef> = std::iter::once(platform).chain(customer).collect();
+        self.recheck_keys(keys.iter(), tenant, KeyUsage::Wrap).await?;
         Ok(keys)
     }
 

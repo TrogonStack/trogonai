@@ -1,0 +1,57 @@
+# Session sealing leases
+
+Session writers need a seal lease for each lifecycle fact. Replay readers
+need an open lease for the generation stored in the fact's envelope.
+The two operations require separate grants under
+[ADR 0083, decision 4](../adr/0083-sealed-content-envelope.md).
+Neither grant authorizes a Session command or a read of the event stream.
+
+## Request and reply
+
+Send a binary `trogonai.platform.sealing.v1.SessionLeaseRequest` over core
+NATS in the platform account. The delivered subject identifies the tenant
+account NKey, service principal, stream and operation.
+
+```text
+<tenant>.sealing.v1.lease.service.<principal_id>.SESSION_EVENTS.<seal|open>
+```
+
+The issuer must match the subject to a live grant and to the selected
+request arm. Each request supplies a fresh public curve NKey for the reply.
+The key identifies the recipient and carries no authority.
+
+| Operation | Request | Grant |
+| --- | --- | --- |
+| `seal` | The series `<tenant>.SESSION_EVENTS` and exactly one unit | The issuer's current generation, ordered wraps and a single-use reservation |
+| `open` | The exact series, generation and ordered wraps from the envelope | The same key reference and wraps, with no reservation |
+
+The outer `SealingLeaseReply` uses the
+[shared refusal codes and authenticated box](./files-sealing-leases.md#reply-and-authenticated-plaintext).
+The box contains a `SessionLeaseGrant`. The holder authenticates the issuer
+against its boot material, checks the operation and series, and rejects a
+revision below its invalidation watermark. The 54 to 60 second lifetime
+starts on the holder's monotonic clock when it sends the request.
+`stream_cutover_sequence` must be zero because the stream requires sealing
+from its first fact. A missing or refused lease never permits plaintext.
+
+## Generation accounting
+
+Provisioning initializes the series in the protected `SEALING_DATA_KEYS`
+JetStream bucket with at least three replicas. Each `SessionGenerationRecord`
+tracks the current generation, creation time, last reservation time and
+units spent. The platform wrap comes first. Customer-managed tenants require
+a second wrap under a distinct customer key.
+
+The registry verifies the wraps before charging a unit by compare-and-set.
+After 30 days or 2³⁰ units, the same write installs the next generation
+and charges its first unit. A conflicting writer reloads the winning record.
+An uncertain acknowledgement yields no receipt. The issuer never refunds
+a unit after a lost reply or failed append.
+
+`LeasedSessionFactCodec` limits plaintext to 131,072 bytes and the encoded
+envelope to 262,144 bytes. It binds each fact to its tenant, stream, subject,
+event ID and type. The registry retains only the current generation, so
+replay must preserve the historical envelope's exact wraps.
+
+The Session profile excludes the Files object bucket, primary completion
+journal and sender recovery journal. Each needs independent store authority.

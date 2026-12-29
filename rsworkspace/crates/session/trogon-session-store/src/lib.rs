@@ -27,8 +27,9 @@ pub use runtime::{
     SessionInspectionState, SessionRuntime,
 };
 pub use sealed::{
-    KeyManagementSealing, KeyManagementSealingError, MAX_SEALED_SESSION_FACT_BYTES, MAX_SESSION_FACT_PLAINTEXT_BYTES,
-    SealedSessionFactCodec, SealedSessionFactCodecError, SessionDataKeyRef, SessionFactContext, SessionKeyWrap,
-    SessionSealingAuthority, SessionSealingConfigError, SessionSealingKeySet, SessionSealingKeySource,
-    SessionSealingLease, SessionSealingValueError,
+    KeyManagementSealing, KeyManagementSealingError, LeasedSessionFactCodec, LeasedSessionFactCodecError,
+    MAX_SEALED_SESSION_FACT_BYTES, MAX_SESSION_FACT_PLAINTEXT_BYTES, SealedSessionFactCodec,
+    SealedSessionFactCodecError, SessionDataKeyRef, SessionFactContext, SessionKeyWrap, SessionSealingAuthority,
+    SessionSealingConfigError, SessionSealingKeySet, SessionSealingKeySource, SessionSealingLease,
+    SessionSealingValueError,
 };

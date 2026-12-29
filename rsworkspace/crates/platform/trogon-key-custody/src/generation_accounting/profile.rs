@@ -6,21 +6,26 @@ use async_nats::jetstream::{
 };
 use trogon_nats::jetstream::NativeKvScope;
 
-use super::FilesGenerationError;
 use super::constants::RECORD_LIMIT;
 
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum ProfileError {
+    #[error("the sealing registry stream does not meet its durable native KV profile")]
+    Configuration,
+    #[error("the sealing registry stream incarnation changed")]
+    StreamChanged,
+    #[error("the sealing registry stream could not be inspected")]
+    Stream(#[source] async_nats::jetstream::context::GetStreamError),
+}
+
 #[derive(Clone)]
-pub(super) struct RegistryProfile {
+pub(crate) struct RegistryProfile {
     replicas: usize,
     incarnation: i128,
 }
 
 impl RegistryProfile {
-    pub(super) async fn bind(
-        context: &Context,
-        scope: &NativeKvScope,
-        replicas: usize,
-    ) -> Result<Self, FilesGenerationError> {
+    pub(crate) async fn bind(context: &Context, scope: &NativeKvScope, replicas: usize) -> Result<Self, ProfileError> {
         let info = inspect_stream(context, scope, replicas).await?;
         Ok(Self {
             replicas,
@@ -28,32 +33,25 @@ impl RegistryProfile {
         })
     }
 
-    pub(super) async fn inspect(&self, context: &Context, scope: &NativeKvScope) -> Result<u64, FilesGenerationError> {
+    pub(crate) async fn inspect(&self, context: &Context, scope: &NativeKvScope) -> Result<u64, ProfileError> {
         let info = inspect_stream(context, scope, self.replicas).await?;
         if info.created.unix_timestamp_nanos() != self.incarnation {
-            return Err(FilesGenerationError::StreamChanged);
+            return Err(ProfileError::StreamChanged);
         }
         Ok(info.state.last_sequence)
     }
 }
 
-async fn inspect_stream(
-    context: &Context,
-    scope: &NativeKvScope,
-    replicas: usize,
-) -> Result<Info, FilesGenerationError> {
-    let stream = context
-        .get_stream(scope.stream())
-        .await
-        .map_err(FilesGenerationError::Stream)?;
+async fn inspect_stream(context: &Context, scope: &NativeKvScope, replicas: usize) -> Result<Info, ProfileError> {
+    let stream = context.get_stream(scope.stream()).await.map_err(ProfileError::Stream)?;
     let info = stream.cached_info();
     if !is_durable(&info.config, scope, replicas) || info.mirror.is_some() || !info.sources.is_empty() {
-        return Err(FilesGenerationError::Configuration);
+        return Err(ProfileError::Configuration);
     }
     Ok(info.clone())
 }
 
-pub(super) fn is_durable(config: &Config, scope: &NativeKvScope, replicas: usize) -> bool {
+pub(crate) fn is_durable(config: &Config, scope: &NativeKvScope, replicas: usize) -> bool {
     config.name == scope.stream()
         && config.subjects == [format!("$KV.{}.>", scope.bucket())]
         && config.storage == StorageType::File

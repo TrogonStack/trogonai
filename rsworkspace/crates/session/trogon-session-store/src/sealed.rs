@@ -1,11 +1,9 @@
 //! ADR 0083 sealed-content authentication for stored Session facts.
 //!
-//! [`SealedSessionFactCodec`] is the production envelope adapter. It owns the
-//! `SealedContent` encoding, stream-event associated data and AES-256-GCM
-//! operation. A [`SessionSealingAuthority`] supplies the data-key lease and
-//! the wrapping keys for the exact Session series. The checkout has no
-//! authoritative per-series Session key-generation contract, so there is no
-//! production default authority: the Secrets Service must provide one.
+//! [`SealedSessionFactCodec`] uses the Session-specific sealing authority.
+//! [`LeasedSessionFactCodec`] uses shared seal and open leases. Both bind the
+//! same tenant, stream, subject, event ID and type to the stored envelope.
+//! The deployment supplies the authority for the exact Session series.
 
 use std::error::Error;
 use std::future::Future;
@@ -19,11 +17,13 @@ use crate::{SessionFactCodec, SessionKey};
 
 mod envelope;
 mod key_management;
+mod leased;
 
 #[cfg(test)]
 mod tests;
 
 pub use key_management::{KeyManagementSealing, KeyManagementSealingError, SessionSealingKeySource};
+pub use leased::{LeasedSessionFactCodec, LeasedSessionFactCodecError};
 
 mod constants;
 
