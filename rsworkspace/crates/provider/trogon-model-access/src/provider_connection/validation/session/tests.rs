@@ -339,10 +339,16 @@ fn measured_guest() -> Arc<ManagedComponent> {
     GUEST.clone()
 }
 
+enum StartedDigest {
+    Original,
+    Mismatch,
+}
+
 /// What happens in an activated Session before its connection is revoked for good.
 enum Check<'a> {
     AssignedBinding(managed::EndBinding),
     ReadyOwner(managed::ReadyOwner),
+    SupervisorLoss(&'a managed::Broker, StartedDigest),
     ReadyPair(Option<&'a managed::Broker>),
     ReadyPairOwnedPeer(&'a managed::Broker),
     ReadyPairPreissued(&'a managed::Broker, managed::Stop),
@@ -365,7 +371,8 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let (model, host) = (row.model(), row.host());
     let server;
     let (js, custody_client, account_id) = match &check {
-        Check::ReadyPair(Some(broker))
+        Check::SupervisorLoss(broker, _)
+        | Check::ReadyPair(Some(broker))
         | Check::ReadyPairOwnedPeer(broker)
         | Check::ReadyPairPreissued(broker, _)
         | Check::ReadyPairJoinedRpc(broker, _) => (
@@ -430,7 +437,9 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     .unwrap();
     let provider = ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap();
     let broker = match &check {
-        Check::ReadyPairJoinedRpc(broker, _) | Check::ReadyPairPreissued(broker, _) => {
+        Check::SupervisorLoss(broker, _)
+        | Check::ReadyPairJoinedRpc(broker, _)
+        | Check::ReadyPairPreissued(broker, _) => {
             js.create_stream(approval_stream_config(&tenant)).await.unwrap();
             Some(*broker)
         }
@@ -587,6 +596,14 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             .unwrap();
     });
     match check {
+        Check::SupervisorLoss(broker, digest) => {
+            let mut routes = Arc::try_unwrap(routes).ok().unwrap();
+            Box::pin(session.check_supervisor_loss(broker, &mut routes, matches!(digest, StartedDigest::Original)))
+                .await;
+            revoke.await;
+            custody.shutdown().await;
+            return;
+        }
         Check::ReadyPair(broker) => {
             Box::pin(session.check_ready_pair(&routes, model, route, broker)).await;
             revoke.await;

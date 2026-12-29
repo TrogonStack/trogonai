@@ -135,29 +135,64 @@ where
         self.retire(&exit).await
     }
 
+    /// Retire an abandoned attempt after the exit observer confirms termination.
+    /// Bind the store, owners and codec to the authenticated tenant independently.
+    /// The observer's digest must match the recorded Started fact. This operation
+    /// grants no authority to start an attempt or publish Ready evidence.
+    pub async fn retire_after_loss(
+        store: Arc<S>,
+        owners: Arc<O>,
+        codec: Arc<C>,
+        tenant: &TenantAccount,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        approval: &super::ApprovedRecoveredExit,
+    ) -> Result<StreamPosition, SessionError> {
+        let pins = &approval.pins;
+        if &pins.end.tenant != tenant || &pins.end.caller != caller || &pins.end.key != key {
+            return Err(SessionError::SourceChanged);
+        }
+        let exit = IssuedExecutionCommand::bind(pins.end.original.clone(), approval.live.clone(), approval.deadline)
+            .map_err(|error| SessionError::Admission(Box::new(error)))?;
+        let policy = AttemptPolicy {
+            owners: owners.as_ref(),
+            caller,
+            key,
+            phase: Phase::End(&exit, &pins.start_digest),
+        };
+        Self::scoped_runtime(store, codec, policy)?
+            .end_execution_attempt(caller, key, &exit.original)
+            .await
+    }
+
     fn runtime<'a>(
         &'a self,
         phase: Phase<'a>,
     ) -> Result<SessionRuntime<S, ManagedPlanAdmission<AttemptPolicy<'a, O>>, C>, SessionError> {
         let policy = AttemptPolicy {
             owners: self.owners.as_ref(),
-            launch: &self.launch,
+            caller: &self.launch.caller,
+            key: &self.launch.key,
             phase,
         };
+        Self::scoped_runtime(self.store.clone(), self.codec.clone(), policy)
+    }
+
+    fn scoped_runtime(
+        store: Arc<S>,
+        codec: Arc<C>,
+        policy: AttemptPolicy<'_, O>,
+    ) -> Result<SessionRuntime<S, ManagedPlanAdmission<AttemptPolicy<'_, O>>, C>, SessionError> {
         let admission = ManagedPlanAdmission::new(RegisteredPlanDecoder::managed_primary_contract(), Arc::new(policy))
             .map_err(|error| SessionError::Admission(Box::new(error)))?;
-        Ok(SessionRuntime::new(
-            self.store.clone(),
-            Arc::new(admission),
-            self.codec.clone(),
-        ))
+        Ok(SessionRuntime::new(store, Arc::new(admission), codec))
     }
 
     /// Return the authenticated Started digest for the launch inventory.
     pub async fn start(&self) -> Result<(StreamPosition, [u8; 32]), SessionError> {
         let launch = &self.launch;
         let result = self
-            .runtime(Phase::Start)?
+            .runtime(Phase::Start(&launch.start))?
             .start_execution_attempt(&launch.caller, &launch.key, &launch.start.original)
             .await?;
         if self.started.get_or_init(|| result.1) != &result.1 {
@@ -208,9 +243,12 @@ where
     /// admitted plan and the approved launch before the guarded append.
     pub async fn mark_ready(&self, original: &[u8]) -> Result<StreamPosition, SessionError> {
         let ready = self.ready.get().ok_or(SessionError::SourceChanged)?;
-        self.runtime(Phase::Ready(ready))?
-            .mark_execution_attempt_ready(&self.launch.caller, &self.launch.key, original)
-            .await
+        self.runtime(Phase::Ready {
+            registration: ready,
+            start: &self.launch.start,
+        })?
+        .mark_execution_attempt_ready(&self.launch.caller, &self.launch.key, original)
+        .await
     }
 
     /// Only for launches issued in process. Broker-scheduled attempts always

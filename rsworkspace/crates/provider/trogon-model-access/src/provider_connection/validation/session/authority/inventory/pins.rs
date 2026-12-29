@@ -16,7 +16,8 @@ use super::super::{
 use crate::provider_connection::validation::session::GrantError;
 
 use super::constants::{
-    END_COMMAND_DOMAIN, END_PHASE, LAUNCH_DOMAIN, PRIMARY_DOMAIN, START_COMMAND_DOMAIN, START_PHASE,
+    END_COMMAND_DOMAIN, END_PHASE, LAUNCH_DOMAIN, PRIMARY_DOMAIN, RECOVERED_EXIT_DOMAIN, START_COMMAND_DOMAIN,
+    START_PHASE,
 };
 
 /// Stable primary-approval pins without the live watch or deadline.
@@ -65,6 +66,14 @@ pub struct EndCommandPins {
     pub attempt: String,
     pub caller: SubjectPrincipal,
     pub original: Vec<u8>,
+}
+
+/// Exit-observer retirement after supervisor loss. Reuses the attempt's
+/// exit-observer subject so ordinary end and recovered exit cannot both grant.
+#[derive(Clone)]
+pub struct RecoveredExitPins {
+    pub end: EndCommandPins,
+    pub start_digest: [u8; 32],
 }
 
 fn put_str(digest: &mut Sha256, field: &str) {
@@ -282,6 +291,16 @@ pub(super) fn end_command_digest(pins: &EndCommandPins) -> Result<[u8; 32], Gran
         &pins.caller,
         &pins.original,
     ))
+}
+
+/// Digest of a recovered exit: validated end command plus the Started digest.
+pub(super) fn recovered_exit_digest(pins: &RecoveredExitPins) -> Result<[u8; 32], GrantError> {
+    let end = end_command_digest(&pins.end)?;
+    let mut digest = Sha256::new();
+    digest.update(RECOVERED_EXIT_DOMAIN);
+    digest.update(end);
+    digest.update(pins.start_digest);
+    Ok(digest.finalize().into())
 }
 
 #[cfg(test)]

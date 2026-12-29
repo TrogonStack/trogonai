@@ -129,6 +129,13 @@ fn end_for(account: &TenantAccount, launch: &ReadyLaunch) -> EndCommandPins {
     }
 }
 
+fn recovered_for(account: &TenantAccount, launch: &ReadyLaunch) -> RecoveredExitPins {
+    RecoveredExitPins {
+        end: end_for(account, launch),
+        start_digest: launch.start_digest,
+    }
+}
+
 async fn open_approvals(account: &TenantAccount) -> (JetStreamTestServer, AttemptApprovals) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
@@ -522,6 +529,193 @@ async fn stream_loss_or_replacement_fails_closed_with_a_bounded_live_timeout() {
     ));
     assert!(!*watched_launch.live.borrow() || watched_launch.live.has_changed().unwrap_or(true));
     assert!(!*watched_primary.live.borrow() || watched_primary.live.has_changed().unwrap_or(true));
+}
+
+#[tokio::test]
+async fn recovered_exit_denies_tampering_replay_and_unavailable_pins() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+    let recovered = recovered_for(&account, &launch);
+
+    assert!(matches!(
+        approvals.watch_recovered_exit(recovered.clone()).await,
+        Err(GrantError::Denied)
+    ));
+
+    let mut unavailable = recovered.clone();
+    unavailable.end.original = start_bytes(launch.key.session_id(), &launch.attempt);
+    // Wrong-phase bytes never become a recovered-exit grant.
+    assert!(matches!(
+        approvals.approve_recovered_exit(&unavailable, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
+    unavailable.end.original.clear();
+    assert!(matches!(
+        approvals.approve_recovered_exit(&unavailable, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
+
+    let revision = approvals
+        .approve_recovered_exit(&recovered, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    assert!(revision > 0);
+    // Exact retry recovers the same revision; a different expiry cannot rewrite it.
+    assert_eq!(
+        approvals
+            .approve_recovered_exit(&recovered, FAR_FUTURE_MS)
+            .await
+            .unwrap(),
+        revision
+    );
+    assert!(matches!(
+        approvals.approve_recovered_exit(&recovered, FAR_FUTURE_MS + 1).await,
+        Err(GrantError::Replay)
+    ));
+
+    let mut tampered_end = recovered.clone();
+    let mut command = wire::EndExecutionAttempt::decode_from_slice(&tampered_end.end.original).unwrap();
+    command.detail = Some("changed".into());
+    tampered_end.end.original = command.encode_to_vec();
+    assert!(matches!(
+        approvals.watch_recovered_exit(tampered_end).await,
+        Err(GrantError::Denied)
+    ));
+
+    let mut tampered_start = recovered.clone();
+    tampered_start.start_digest[0] ^= 1;
+    assert!(matches!(
+        approvals.watch_recovered_exit(tampered_start).await,
+        Err(GrantError::Denied)
+    ));
+
+    let watched = approvals.watch_recovered_exit(recovered.clone()).await.unwrap();
+    assert_eq!(watched.pins.end.original, recovered.end.original);
+    assert_eq!(watched.pins.start_digest, recovered.start_digest);
+    assert!(*watched.live.borrow());
+    assert!(watched.deadline > Instant::now());
+}
+
+#[tokio::test]
+async fn recovered_exit_and_ordinary_end_exclude_each_other_on_one_subject() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+    let end = end_for(&account, &launch);
+    let recovered = recovered_for(&account, &launch);
+
+    let end_revision = approvals.approve_end(&end, FAR_FUTURE_MS).await.unwrap();
+    assert!(matches!(
+        approvals.approve_recovered_exit(&recovered, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.watch_recovered_exit(recovered.clone()).await,
+        Err(GrantError::Denied)
+    ));
+    approvals.watch_end(end.clone()).await.unwrap();
+    approvals.revoke_end(&end, end_revision).await.unwrap();
+    assert!(matches!(
+        approvals.approve_recovered_exit(&recovered, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Revoked | GrantError::Denied)
+    ));
+
+    let other = tenant();
+    let (_other_server, other_approvals) = open_approvals(&other).await;
+    let other_launch = launch_for(&other);
+    let other_end = end_for(&other, &other_launch);
+    let other_recovered = recovered_for(&other, &other_launch);
+    let recovered_revision = other_approvals
+        .approve_recovered_exit(&other_recovered, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    assert!(matches!(
+        other_approvals.approve_end(&other_end, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Denied)
+    ));
+    assert!(matches!(
+        other_approvals.watch_end(other_end.clone()).await,
+        Err(GrantError::Denied)
+    ));
+    other_approvals
+        .watch_recovered_exit(other_recovered.clone())
+        .await
+        .unwrap();
+    other_approvals
+        .revoke_recovered_exit(&other_recovered, recovered_revision)
+        .await
+        .unwrap();
+    assert!(matches!(
+        other_approvals.approve_end(&other_end, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Revoked | GrantError::Denied)
+    ));
+}
+
+#[tokio::test]
+async fn recovered_exit_revocation_withdraws_live_and_blocks_reuse() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+    let recovered = recovered_for(&account, &launch);
+    let revision = approvals
+        .approve_recovered_exit(&recovered, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    let watched = approvals.watch_recovered_exit(recovered.clone()).await.unwrap();
+    assert!(*watched.live.borrow());
+
+    assert!(matches!(
+        approvals.revoke_recovered_exit(&recovered, 0).await,
+        Err(GrantError::Denied)
+    ));
+    assert!(*watched.live.borrow());
+    assert!(!watched.live.has_changed().unwrap_or(true));
+
+    approvals.revoke_recovered_exit(&recovered, revision).await.unwrap();
+    wait_withdrawn(watched.live.clone()).await;
+    assert!(matches!(
+        approvals.watch_recovered_exit(recovered.clone()).await,
+        Err(GrantError::Revoked | GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.approve_recovered_exit(&recovered, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Revoked | GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.revoke_recovered_exit(&recovered, revision).await,
+        Err(GrantError::Revoked | GrantError::Denied)
+    ));
+}
+
+#[tokio::test]
+async fn recovered_exit_stream_loss_fails_closed_as_unavailable() {
+    let account = tenant();
+    let server = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = server.jetstream().await;
+    js.create_stream(approval_stream_config(&account)).await.unwrap();
+    let approvals = AttemptApprovals::open(&js, account.clone()).await.unwrap();
+    let launch = launch_for(&account);
+    let recovered = recovered_for(&account, &launch);
+    let revision = approvals
+        .approve_recovered_exit(&recovered, FAR_FUTURE_MS)
+        .await
+        .unwrap();
+    let watched = approvals.watch_recovered_exit(recovered.clone()).await.unwrap();
+    assert!(*watched.live.borrow());
+
+    js.delete_stream(APPROVAL_STREAM).await.unwrap();
+    assert!(matches!(
+        approvals.revoke_recovered_exit(&recovered, revision).await,
+        Err(GrantError::Unavailable | GrantError::Denied | GrantError::Revoked)
+    ));
+    wait_withdrawn(watched.live.clone()).await;
+    js.create_stream(approval_stream_config(&account)).await.unwrap();
+    let reopened = AttemptApprovals::open(&js, account).await.unwrap();
+    assert!(matches!(
+        reopened.watch_recovered_exit(recovered).await,
+        Err(GrantError::Denied | GrantError::Unavailable | GrantError::Revoked)
+    ));
 }
 
 #[tokio::test]

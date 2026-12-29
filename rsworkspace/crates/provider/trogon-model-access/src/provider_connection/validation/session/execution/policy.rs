@@ -9,24 +9,29 @@ use trogon_session_store::{
 };
 
 use super::super::{ApprovalLease, ReadyConfiguration, SessionRouteError};
-use super::{IssuedExecutionCommand, IssuedLaunch, Registration};
+use super::{IssuedExecutionCommand, Registration};
 
 #[derive(Clone, Copy)]
 pub(super) enum Phase<'a> {
-    Start,
-    Ready(&'a Registration),
+    Start(&'a IssuedExecutionCommand),
+    Ready {
+        registration: &'a Registration,
+        start: &'a IssuedExecutionCommand,
+    },
     End(&'a IssuedExecutionCommand, &'a [u8; 32]),
 }
 
+/// Each phase retains only the grants needed for that operation.
 pub(super) struct AttemptPolicy<'a, O> {
     pub(super) owners: &'a O,
-    pub(super) launch: &'a IssuedLaunch,
+    pub(super) caller: &'a SubjectPrincipal,
+    pub(super) key: &'a SessionKey,
     pub(super) phase: Phase<'a>,
 }
 
 impl<O: PlanOwners> AttemptPolicy<'_, O> {
     fn scope(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<(), PlanError> {
-        if caller != &self.launch.caller || key != &self.launch.key {
+        if caller != self.caller || key != self.key {
             return Err(PlanError::SourceUnavailable);
         }
         Ok(())
@@ -58,7 +63,7 @@ impl<O: PlanOwners> PlanOwners for AttemptPolicy<'_, O> {
         let grant = match self.phase {
             // A scheduler withdrawal must fence a pending Ready append too.
             // authorize_attempt_ready separately retains the launch lease.
-            Phase::Start | Phase::Ready(_) => &self.launch.start,
+            Phase::Start(start) | Phase::Ready { start, .. } => start,
             Phase::End(exit, _) => exit,
         };
         self.authorize(caller, key, &grant.lease).await
@@ -79,10 +84,11 @@ impl<O: PlanOwners> ManagedAttemptWriter for AttemptPolicy<'_, O> {
         &self,
         material: AttemptStartAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self::SourceLease, PlanError> {
-        let start = &self.launch.start;
+        let Phase::Start(start) = self.phase else {
+            return Err(PlanError::SourceUnavailable);
+        };
         let command = material.command;
-        if !matches!(self.phase, Phase::Start)
-            || material.original_command != start.original
+        if material.original_command != start.original
             || material.identity.session_key() != material.key
             || command
                 .authenticated_remote_subject
@@ -100,7 +106,7 @@ impl<O: PlanOwners> ManagedAttemptWriter for AttemptPolicy<'_, O> {
         &self,
         material: AttemptReadyAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self::SourceLease, PlanError> {
-        let Phase::Ready(registration) = self.phase else {
+        let Phase::Ready { registration, .. } = self.phase else {
             return Err(PlanError::SourceUnavailable);
         };
         let pins = &registration.launch;

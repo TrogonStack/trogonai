@@ -19,8 +19,8 @@ use tokio::sync::watch;
 use tokio::time::{sleep, sleep_until, timeout};
 
 use super::{
-    ApprovedEndCommand, ApprovedLaunch, ApprovedPrimaryAccess, ApprovedStartCommand, GrantError, ReadyLaunch,
-    SessionKey, TenantAccount,
+    ApprovedEndCommand, ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedStartCommand, GrantError,
+    ReadyLaunch, SessionKey, TenantAccount,
 };
 #[cfg(test)]
 use super::{ModelDriverRef, NatsToken, SubjectPrincipal};
@@ -28,7 +28,7 @@ pub use constants::APPROVAL_STREAM;
 use constants::{APPROVAL_FILTER_SUFFIX, READ_TIMEOUT, REFRESH_INTERVAL};
 use history::History;
 pub use permissions::{ApprovalPermissions, ApprovalPermissionsError, ApprovalRole};
-pub use pins::{EndCommandPins, PrimaryAccessPins, StartCommandPins};
+pub use pins::{EndCommandPins, PrimaryAccessPins, RecoveredExitPins, StartCommandPins};
 pub use stream::approval_stream_config;
 
 /// Configure one literal filter per broker account in the protected stream.
@@ -108,15 +108,27 @@ impl AttemptApprovals {
         })
     }
 
+    // Ordinary and recovered exits compete for the same one-use decision.
+    fn exit_subject(&self, pins: &EndCommandPins) -> Result<String, GrantError> {
+        self.subject(
+            &pins.tenant,
+            &pins.key,
+            &pins.attempt,
+            ApprovalRole::ExitObserver.as_str(),
+        )
+    }
+
     fn end(&self, pins: &EndCommandPins) -> Result<Approval, GrantError> {
         Ok(Approval {
-            subject: self.subject(
-                &pins.tenant,
-                &pins.key,
-                &pins.attempt,
-                ApprovalRole::ExitObserver.as_str(),
-            )?,
+            subject: self.exit_subject(pins)?,
             digest: pins::end_command_digest(pins)?,
+        })
+    }
+
+    fn recovered_exit(&self, pins: &RecoveredExitPins) -> Result<Approval, GrantError> {
+        Ok(Approval {
+            subject: self.exit_subject(&pins.end)?,
+            digest: pins::recovered_exit_digest(pins)?,
         })
     }
 
@@ -138,6 +150,15 @@ impl AttemptApprovals {
     /// Exit observer only. Supply an absolute Unix millisecond expiry.
     pub async fn approve_end(&self, pins: &EndCommandPins, expires_at_ms: u64) -> Result<u64, GrantError> {
         self.approve(self.end(pins)?, expires_at_ms).await
+    }
+
+    /// Exit observer only after supervisor loss. Shares the end subject.
+    pub async fn approve_recovered_exit(
+        &self,
+        pins: &RecoveredExitPins,
+        expires_at_ms: u64,
+    ) -> Result<u64, GrantError> {
+        self.approve(self.recovered_exit(pins)?, expires_at_ms).await
     }
 
     async fn approve(&self, approval: Approval, expires_at_ms: u64) -> Result<u64, GrantError> {
@@ -176,6 +197,11 @@ impl AttemptApprovals {
     /// Withdraw only the matching end command. Reapproval needs a new attempt.
     pub async fn revoke_end(&self, pins: &EndCommandPins, revision: u64) -> Result<(), GrantError> {
         self.revoke(self.end(pins)?, revision).await
+    }
+
+    /// Withdraw only the matching recovered exit. Reapproval needs a new attempt.
+    pub async fn revoke_recovered_exit(&self, pins: &RecoveredExitPins, revision: u64) -> Result<(), GrantError> {
+        self.revoke(self.recovered_exit(pins)?, revision).await
     }
 
     async fn revoke(&self, approval: Approval, revision: u64) -> Result<(), GrantError> {
@@ -219,6 +245,12 @@ impl AttemptApprovals {
     pub async fn watch_end(&self, pins: EndCommandPins) -> Result<ApprovedEndCommand, GrantError> {
         let (live, deadline) = self.watch(self.end(&pins)?).await?;
         Ok(ApprovedEndCommand { pins, live, deadline })
+    }
+
+    /// Resolve recovered exit pins after supervisor loss and monitor withdrawal.
+    pub async fn watch_recovered_exit(&self, pins: RecoveredExitPins) -> Result<ApprovedRecoveredExit, GrantError> {
+        let (live, deadline) = self.watch(self.recovered_exit(&pins)?).await?;
+        Ok(ApprovedRecoveredExit { pins, live, deadline })
     }
 
     async fn watch(&self, approval: Approval) -> Result<(watch::Receiver<bool>, Instant), GrantError> {

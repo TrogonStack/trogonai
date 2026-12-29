@@ -225,6 +225,30 @@ of the Ready object.
    start prevents new start and Ready writes. It does not retire the attempt
    or withdraw the launch and model grants from a running worker.
 
+### Retire an attempt after losing its supervisor
+
+First withdraw the launch and primary approvals and confirm that the
+worker stopped. A missing heartbeat alone cannot establish termination.
+Keep the original Started digest in the execution inventory when the
+attempt starts. It covers the recorded fact, whose fields differ from
+the start command.
+
+1. Have the exit observer verify the tenant, Session, execution service
+   principal, attempt ID, outcome and time. Pair the exact end command
+   with the inventory's Started digest in `RecoveredExitPins`.
+1. Call `approve_recovered_exit` under the exit observer identity. This
+   consumes the same decision slot as `approve_end`. If a different
+   decision already exists, stop and reconcile the recorded outcome.
+1. Read the approval with `watch_recovered_exit`. In the replacement
+   execution service, reopen the tenant's Session store and supply its
+   authorized plan owner and codec to `SupervisedAttempt::retire_after_loss`.
+   Pass the authenticated service principal and Session key independently.
+   A mismatch with the recorded Started fact prevents the append.
+1. Retry an uncertain append with the original approval while it is
+   live. After confirming retirement, revoke it with
+   `revoke_recovered_exit` and the original approval revision. A new
+   attempt needs a fresh ID, keys and approvals.
+
 ## Verify the Agent before Session Start
 
 Use separate operator and runtime identities. Provision the Agent registry

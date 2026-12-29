@@ -46,6 +46,8 @@ pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys,
 pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
 const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
+mod supervisor_loss;
+
 enum Schedule {
     Local {
         _owner: watch::Sender<bool>,
@@ -74,6 +76,7 @@ pub(super) struct History {
     pub(super) codec: Arc<Codec>,
     pub(super) admission: Arc<ManagedPlanAdmission<Owners>>,
     pub(super) execution: SupervisedAttempt<Store, Owners, Codec>,
+    owners: Arc<Owners>,
     schedule: Schedule,
     head: StreamPosition,
     plan_digest: wire::Digest,
@@ -160,7 +163,8 @@ impl History {
             let approval = reader.watch_start(pins.clone()).await.unwrap();
             let live = approval.live.clone();
             let execution =
-                SupervisedAttempt::from_approval(store.clone(), owners, codec.clone(), tenant, approval).unwrap();
+                SupervisedAttempt::from_approval(store.clone(), owners.clone(), codec.clone(), tenant, approval)
+                    .unwrap();
             (execution, Schedule::Broker { pins, revision, live })
         } else {
             let (owner, live) = watch::channel(true);
@@ -176,7 +180,7 @@ impl History {
                 .unwrap(),
             };
             (
-                SupervisedAttempt::new(store.clone(), owners, codec.clone(), launch),
+                SupervisedAttempt::new(store.clone(), owners.clone(), codec.clone(), launch),
                 Schedule::Local { _owner: owner },
             )
         };
@@ -188,6 +192,7 @@ impl History {
             codec,
             admission,
             execution,
+            owners,
             schedule,
             head,
             plan_digest: command.execution_plan.plan_digest.as_option().unwrap().clone(),
