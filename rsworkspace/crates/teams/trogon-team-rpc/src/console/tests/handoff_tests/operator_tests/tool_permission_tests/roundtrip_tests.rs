@@ -1,98 +1,19 @@
 use super::*;
 use anyhow::anyhow;
-use sha2::{Digest as _, Sha256};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use trogon_team_nats::{SessionToolGrantPublisher, ToolOperationInventory};
 use trogon_team_rpc::{ExactToolExecutionOwner, ToolExecutionScope, TrustedToolCall, consume_one_use_tool_permission};
-
-use trogon_team_nats::{
-    ProvisionedToolOperation, SessionToolGrantPublisher, SessionToolGrantReceipt, ToolOperationInventory,
-    TrustedSessionToolGrant,
-};
-
+use trogon_team_service::TeamServiceError;
 use trogonai_proto::peers::v1alpha1 as peer;
 use trogonai_proto::teams::{
-    ConsumeSessionToolPermissionRequest, DecideSessionToolPermissionRequest, DecideSessionToolPermissionResponse,
-    GetSessionToolPermissionRequest, GetSessionToolPermissionResponse, RequestSessionToolPermissionRequest,
-    RequestSessionToolPermissionResponse, SessionToolPermission,
+    DecideSessionToolPermissionResponse, GetSessionToolPermissionRequest, GetSessionToolPermissionResponse,
+    RequestSessionToolPermissionRequest, RequestSessionToolPermissionResponse, WithdrawSessionToolPermissionRequest,
 };
 
 const TOOL_CALL: &str = "tool-call-shell-1";
 const OPERATION_NAME: &str = "shell";
-
-fn now_ms() -> Result<u64> {
-    Ok(u64::try_from(
-        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-    )?)
-}
-
-fn digest_hex(label: &str) -> String {
-    hex::encode(Sha256::digest(label.as_bytes()))
-}
-
-async fn issue_grant(
-    grants: &SessionToolGrantPublisher,
-    operation: &ProvisionedToolOperation,
-    operator: &Operator,
-) -> Result<SessionToolGrantReceipt> {
-    let scope = operation.permission_scope()?;
-    Ok(grants
-        .issue(&TrustedSessionToolGrant {
-            scope,
-            person_id: person(operator).await?.principal().id().as_str().to_owned(),
-            expires_at: now_ms()? + 300_000,
-        })
-        .await?)
-}
-
-fn get(id: &str, operation_id: &str) -> GetSessionToolPermissionRequest {
-    GetSessionToolPermissionRequest {
-        project_id: setup::project().into(),
-        team_id: setup::team().into(),
-        handoff_id: Some(id.into()),
-        operation_id: Some(operation_id.into()),
-        ..Default::default()
-    }
-}
-
-fn decide(permission: &SessionToolPermission, decision: &str) -> DecideSessionToolPermissionRequest {
-    DecideSessionToolPermissionRequest {
-        project_id: setup::project().into(),
-        team_id: setup::team().into(),
-        handoff_id: permission.handoff_id.clone(),
-        operation_id: permission.operation_id.clone(),
-        request_id: permission.request_id.clone(),
-        expected_revision: permission.revision,
-        decision: Some(decision.into()),
-    }
-}
-
-fn consume(
-    permission: &SessionToolPermission,
-    peer_id: Option<String>,
-    connector_id: Option<String>,
-    generation: Option<u64>,
-) -> ConsumeSessionToolPermissionRequest {
-    ConsumeSessionToolPermissionRequest {
-        handoff_id: permission.handoff_id.clone(),
-        operation_id: permission.operation_id.clone(),
-        request_id: permission.request_id.clone(),
-        expected_revision: permission.revision,
-        peer_id,
-        connector_id,
-        generation,
-    }
-}
-
-struct ReservedHandoff {
-    id: String,
-    owner: TrustedPeerOwner,
-    peer_id: Option<String>,
-    connector_id: Option<String>,
-    generation: Option<u64>,
-    operation: ProvisionedToolOperation,
-    operation_id: String,
-}
+const OPERATION_BYTES: &[u8] = b"operation-shell";
+const ARGUMENT_BYTES: &[u8] = b"arguments-shell";
 
 async fn reserve_and_provision(
     broker: &Broker,
@@ -100,125 +21,16 @@ async fn reserve_and_provision(
     host: &Host,
     key: &str,
 ) -> Result<(ReservedHandoff, ExactToolExecutionOwner)> {
-    let quinn = broker.rpc("quinn").await?;
-    let remy = broker.rpc("remy").await?;
-    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
-    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
-    let accepted = quinn.send(&assignment(&lead, &reviewer, key)).await?;
-    let id = accepted
-        .message
-        .message_id
-        .as_deref()
-        .ok_or_else(|| anyhow!("handoff"))?
-        .to_owned();
-    host.reconcile(0).await?;
-    let reference = &reviewer.attachment.attachment_ref;
-    let prepare = peer::PrepareBatchRequest {
-        attachment_ref: reference.clone(),
-        ..Default::default()
-    };
-    let prepared = remy.prepare_batch(&prepare).await?;
-    assert_eq!(prepared.batch.message_ids, [id.as_str()]);
-    let reserved = remy
-        .prepare_batch(&peer::PrepareBatchRequest {
-            reserve_turn_for: Some(id.clone()),
-            ..prepare
-        })
-        .await?;
-    let attempt = reserved
-        .reserved_turn_attempt
-        .ok_or_else(|| anyhow!("reserved turn attempt"))?;
-    let connector_id = reference.connector_id.as_deref().ok_or_else(|| anyhow!("connector"))?;
-    let generation = reference.generation.ok_or_else(|| anyhow!("generation"))?;
-    let attachment_id = ProvisionedToolOperation::attachment_pin(connector_id, generation, attempt, "quinn", 1, 1)?;
-    let operation = ProvisionedToolOperation {
-        broker_account: "demo-broker".into(),
-        tenant_id: "demo".into(),
-        project_id: "shop".into(),
-        team_id: "checkout".into(),
-        agent_id: "remy".into(),
-        agent_revision: 1,
-        managed_session_id: "managed-remy".into(),
-        native_session_id: "session-remy".into(),
-        installation_id: "installation-remy".into(),
-        caller_id: "remy".into(),
-        peer_id: reference.peer_id.clone().ok_or_else(|| anyhow!("peer"))?,
-        connector_id: connector_id.into(),
-        generation,
-        handoff_id: id.clone(),
-        attachment_id,
-        reserved_turn: u64::from(attempt),
-        tool_call_id: TOOL_CALL.into(),
-        operation_name: OPERATION_NAME.into(),
-        operation_digest: digest_hex("operation-shell"),
-        arguments_digest: digest_hex("arguments-shell"),
-        expires_at_ms: now_ms()? + 300_000,
-    };
-    let operation_id = operation.operation_id()?;
-    let inventory = ToolOperationInventory::open(&setup.js).await?;
-    assert!(
-        ExactToolExecutionOwner::register(
-            inventory,
-            operation.clone(),
-            b"operation-shell".to_vec(),
-            b"other".to_vec(),
-        )
-        .await
-        .is_err()
-    );
-    let inventory = ToolOperationInventory::open(&setup.js).await?;
-    assert!(inventory.resolve(&operation_id).await.is_err());
-    let executor = ExactToolExecutionOwner::register(
-        inventory,
-        operation.clone(),
-        b"operation-shell".to_vec(),
-        b"arguments-shell".to_vec(),
+    let turn = reserve_turn(broker, host, key).await?;
+    provision_owner(
+        setup,
+        &turn,
+        TOOL_CALL,
+        OPERATION_NAME,
+        OPERATION_BYTES.to_vec(),
+        ARGUMENT_BYTES.to_vec(),
     )
-    .await?;
-    Ok((
-        ReservedHandoff {
-            id,
-            owner: TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("remy")?),
-            peer_id: reference.peer_id.clone(),
-            connector_id: reference.connector_id.clone(),
-            generation: reference.generation,
-            operation,
-            operation_id,
-        },
-        executor,
-    ))
-}
-
-fn request(handoff: &ReservedHandoff) -> Vec<u8> {
-    RequestSessionToolPermissionRequest {
-        handoff_id: Some(handoff.id.clone()),
-        operation_id: Some(handoff.operation_id.clone()),
-        peer_id: handoff.peer_id.clone(),
-        connector_id: handoff.connector_id.clone(),
-        generation: handoff.generation,
-    }
-    .encode_to_vec()
-}
-
-// Production connectors renew the attachment while waiting for a human.
-// Keep this future scoped to the test, and propagate any heartbeat failure.
-async fn maintain_attachment(broker: &Broker, handoff: &ReservedHandoff) -> Result<()> {
-    let rpc = broker.rpc("remy").await?;
-    let request = peer::HeartbeatRequest {
-        attachment_ref: peer::AttachmentRef {
-            peer_id: handoff.peer_id.clone(),
-            connector_id: handoff.connector_id.clone(),
-            generation: handoff.generation,
-        }
-        .into(),
-        availability: Some(peer::PeerAvailability::PEER_AVAILABILITY_BUSY.into()),
-        delivery_capability: Some(peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE.into()),
-        ..Default::default()
-    };
-    loop {
-        rpc.heartbeat(&request).await?;
-        tokio::time::sleep(Duration::from_secs(3)).await;
-    }
+    .await
 }
 
 #[tokio::test]
@@ -350,8 +162,8 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
         let right_owner = ExactToolExecutionOwner::register(
             ToolOperationInventory::open(&setup.js).await?,
             handoff.operation.clone(),
-            b"operation-shell".to_vec(),
-            b"arguments-shell".to_vec(),
+            OPERATION_BYTES.to_vec(),
+            ARGUMENT_BYTES.to_vec(),
         )
         .await?;
         let proof = peer::AttachmentRef {
@@ -364,7 +176,7 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
                 handoff.operation_id.clone(),
                 handoff.id.clone(),
                 OPERATION_NAME.into(),
-                b"operation-shell".to_vec(),
+                OPERATION_BYTES.to_vec(),
                 args.to_vec(),
             )
         };
@@ -372,8 +184,8 @@ async fn signed_person_approves_once_and_worker_consumes_exactly_once() -> Resul
         let execute = |operation: Vec<u8>, arguments: Vec<u8>| {
             let calls = &calls;
             async move {
-                assert_eq!(operation, b"operation-shell");
-                assert_eq!(arguments, b"arguments-shell");
+                assert_eq!(operation, OPERATION_BYTES);
+                assert_eq!(arguments, ARGUMENT_BYTES);
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             }
@@ -509,8 +321,8 @@ async fn revoked_operation_inventory_blocks_owner_dispatch_before_consume() -> R
         let execute = |operation: Vec<u8>, arguments: Vec<u8>| {
             let calls = &calls;
             async move {
-                assert_eq!(operation, b"operation-shell");
-                assert_eq!(arguments, b"arguments-shell");
+                assert_eq!(operation, OPERATION_BYTES);
+                assert_eq!(arguments, ARGUMENT_BYTES);
                 calls.fetch_add(1, Ordering::SeqCst);
                 Ok(())
             }
