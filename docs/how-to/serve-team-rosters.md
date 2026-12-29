@@ -804,6 +804,13 @@ first fresh snapshot. Presence alone never authorizes a send.
 
 1. Refresh activity. Find the reply from Remy with **Reply to** pointing
    to Quinn's message ID. Only the participants receive the private text.
+   **Pending replies** shows the five newest replies waiting for
+   acknowledgment when both sides of the exchange appear on this page.
+   Choose a reply ID to inspect its decision history. The arrow points
+   from the reviewer back to the sender. A reserved turn does not confirm
+   that the model finished. If the two messages fall on different pages,
+   use the full activity list to find the reply.
+
    As Quinn, set `ASSIGNMENT_ID` to the accepted message ID that `send`
    printed. Keep Quinn's Session and ACP prefix. Wait for the response
    from the same reviewer.

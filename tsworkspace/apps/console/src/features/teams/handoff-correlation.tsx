@@ -3,10 +3,7 @@ import { CornerUpLeftIcon, ForwardIcon, MessagesSquareIcon, ReplyIcon } from 'lu
 import { Badge } from '@/components/ui/badge';
 
 import { automaticWorkLabels, handoffStatusLabel, type HandoffEntry } from './activity-client';
-
-function inverseAgents(a: HandoffEntry, b: HandoffEntry) {
-  return a.senderAgentId === b.recipientAgentId && a.recipientAgentId === b.senderAgentId;
-}
+import { inverseAgents } from './handoff-exchanges';
 
 /** Exact replyTo + inverse sender/recipient only. Never uses timestamps. */
 export function correlatedFor(selected: HandoffEntry, entries: readonly HandoffEntry[]) {

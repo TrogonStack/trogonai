@@ -35,6 +35,7 @@ import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffCorrelation } from './handoff-correlation';
 import { HandoffPaths } from './handoff-paths';
 import { jobClient } from './job-client';
+import { PendingReplies } from './pending-replies';
 import { canOpenReviewCycle, hasReviewCycle, ReviewCyclePanel } from './review-cycle';
 import { roleGrantClient } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
@@ -643,6 +644,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
               }
             />
             <DeliveryReviews entries={visibleEntries} selectedId={selectedId} onSelect={selectHandoff} />
+            <PendingReplies entries={visibleEntries} selectedId={selectedId} onSelect={selectHandoff} />
             <HandoffPaths entries={visibleEntries} selectedId={selectedId} onSelect={selectHandoff} />
           </>
         )}
