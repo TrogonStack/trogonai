@@ -88,6 +88,22 @@ impl AgentPermissions {
         })
     }
 
+    /// Same grants as [`Self::for_assigned_session`], plus publish of
+    /// [`client_ops::ElicitationCreateSubject`] for this Session.
+    pub fn for_assigned_session_with_elicitation(
+        prefix: &AcpPrefix,
+        session: &AcpSessionId,
+        inbox_prefix: &str,
+    ) -> Result<Self, AgentPermissionsError> {
+        let mut grants = Self::for_assigned_session(prefix, session, inbox_prefix)?;
+        let elicitation = client_ops::ElicitationCreateSubject::new(prefix, session).to_string();
+        if elicitation.len() > MAX_SUBJECT_BYTES {
+            return Err(AgentPermissionsError::SubjectTooLong);
+        }
+        grants.publish_allow.push(elicitation);
+        Ok(grants)
+    }
+
     pub fn publish_allow(&self) -> &[String] {
         &self.publish_allow
     }

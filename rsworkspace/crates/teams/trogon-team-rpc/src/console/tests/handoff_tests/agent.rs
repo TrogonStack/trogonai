@@ -159,6 +159,33 @@ async fn participant(
     Ok((turn, task))
 }
 
+/// Serve one review on an independently permissioned ACP connection.
+/// The operator preprovisions streams before the responder starts.
+pub(super) async fn with_review_server<T>(
+    client: Client,
+    task: &str,
+    review: impl Future<Output = Result<T>>,
+) -> Result<(String, T)> {
+    server::on_local_set(async {
+        let reviewer = server::SessionServer::new("session-remy");
+        reviewer.expect(task.to_owned()).await;
+        let (ready, started) = oneshot::channel();
+        let (stop, stopped) = oneshot::channel();
+        let serving = tokio::task::spawn_local(reviewer.clone().serve(client, "checkout_reviewer", ready, stopped));
+        tokio::time::timeout(Duration::from_secs(15), started).await??;
+        let result = review.await;
+        let _ = stop.send(());
+        tokio::time::timeout(Duration::from_secs(15), serving).await???;
+        let output = result?;
+        assert_eq!(reviewer.prompts(), 1);
+        assert_eq!(reviewer.models(), 1);
+        let reply = reviewer.last_reply().await?;
+        ensure!(!reply.trim().is_empty(), "empty review");
+        Ok((reply, output))
+    })
+    .await
+}
+
 pub(super) async fn responder(
     agent: Client,
     namespace: &'static str,

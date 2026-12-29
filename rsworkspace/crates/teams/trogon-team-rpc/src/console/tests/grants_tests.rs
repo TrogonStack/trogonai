@@ -38,6 +38,14 @@ const PRIVATE_RENEW: &str = "peer.v1.remy.TeamWorkService.RenewWork";
 const PRIVATE_INBOX: &str = "_INBOX.demo.remy.c2";
 const WORK_FOREIGN_INBOX: &str = "_INBOX.demo.remy.c2.>";
 const PRIVATE_FOREIGN_INBOX: &str = "_INBOX.demo.sol.c1.>";
+const ACP_PREFIX: &str = "checkout_reviewer";
+const ACP_SESSION: &str = "session-remy";
+const ACP_RESPONDER_INBOX: &str = "_INBOX.demo.acp:responder.checkout_reviewer";
+const ACP_OWN_PROMPT: &str = "checkout_reviewer.v1.session.session-remy.agent.prompt";
+const ACP_OWN_CANCEL: &str = "checkout_reviewer.v1.session.session-remy.agent.cancel";
+const ACP_OWN_RESPONSE: &str = "checkout_reviewer.v1.session.session-remy.agent.response";
+const ACP_PEER_SEND: &str = "peer.v1.remy.PeerService.Send";
+const ACP_RESPONDER_INBOX_WILDCARD: &str = "_INBOX.demo.acp:responder.checkout_reviewer.>";
 
 pub(super) fn packaged_grants() -> Result<Option<std::path::PathBuf>> {
     let Some(path) = SystemEnv.var_os("TROGONAI_TEAM_TEST_GRANTS") else {
@@ -51,12 +59,7 @@ pub(super) fn packaged_grants() -> Result<Option<std::path::PathBuf>> {
     Ok(Some(path.into()))
 }
 
-pub(super) async fn render_grant_block(
-    program: &std::path::Path,
-    caller: &str,
-    connection: &str,
-    grants: &[&str],
-) -> Result<Value> {
+pub(super) async fn render_permissions(program: &std::path::Path, args: &[&str]) -> Result<Value> {
     let mut command = Command::new(program);
     command
         .env_clear()
@@ -65,8 +68,7 @@ pub(super) async fn render_grant_block(
                 .var_os("LLVM_PROFILE_FILE")
                 .map(|profile| ("LLVM_PROFILE_FILE", profile)),
         )
-        .args(["--tenant", TENANT, "--caller", caller, "--connection", connection])
-        .args(grants.iter().flat_map(|grant| ["--grant", *grant]))
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -74,6 +76,21 @@ pub(super) async fn render_grant_block(
     let output = command.output().await?;
     ensure!(output.status.success(), "packaged team-grants failed");
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+pub(super) async fn render_grant_block(
+    program: &std::path::Path,
+    caller: &str,
+    connection: &str,
+    grants: &[&str],
+) -> Result<Value> {
+    let mut args = Vec::with_capacity(6 + grants.len() * 2);
+    args.extend(["--tenant", TENANT, "--caller", caller, "--connection", connection]);
+    for grant in grants {
+        args.push("--grant");
+        args.push(*grant);
+    }
+    render_permissions(program, &args).await
 }
 
 async fn connect(
@@ -272,5 +289,104 @@ async fn packaged_team_grants_allow_requesting_but_never_answering_human_input_o
     ] {
         deny_publish(&client, &mut errors, subject).await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn packaged_team_grants_acp_client_and_responder_confine_assigned_session_over_tls() -> Result<()> {
+    let Some(program) = packaged_grants()? else {
+        return Ok(());
+    };
+    let client_permissions = render_permissions(
+        &program,
+        &[
+            "--tenant",
+            TENANT,
+            "--caller",
+            PRIVATE_CALLER,
+            "--connection",
+            PRIVATE_CONNECTION,
+            "--grant",
+            "peer",
+            "--grant",
+            "acp-client",
+            "--acp-prefix",
+            ACP_PREFIX,
+            "--acp-session",
+            ACP_SESSION,
+            "--acp-replies",
+        ],
+    )
+    .await?;
+    let responder_permissions = render_permissions(
+        &program,
+        &[
+            "--tenant",
+            TENANT,
+            "--grant",
+            "acp-responder",
+            "--acp-prefix",
+            ACP_PREFIX,
+            "--acp-session",
+            ACP_SESSION,
+        ],
+    )
+    .await?;
+
+    let service = KeyPair::new_user();
+    let client_key = KeyPair::new_user();
+    let responder_key = KeyPair::new_user();
+    let users = json!([
+        service_user(&service),
+        caller_user(&client_key, client_permissions),
+        caller_user(&responder_key, responder_permissions),
+    ]);
+    let server = TlsTestServer::start_with_configuration(&authorization_users(users)).await;
+
+    let (service_client, _) = connect(&server, &service, None).await?;
+    let (client, mut client_errors) = connect(&server, &client_key, Some(PRIVATE_INBOX)).await?;
+    let (responder, mut responder_errors) = connect(&server, &responder_key, Some(ACP_RESPONDER_INBOX)).await?;
+
+    for subject in [ACP_PEER_SEND, ACP_OWN_PROMPT, ACP_OWN_CANCEL] {
+        admit_request(&service_client, &client, &mut client_errors, subject).await?;
+    }
+    admit_request(&service_client, &responder, &mut responder_errors, ACP_OWN_RESPONSE).await?;
+
+    for subject in [
+        "checkout_reviewer.v1.session.session-other.agent.prompt",
+        "checkout_reviewer.v1.session.session-other.agent.cancel",
+        "checkout_lead.v1.session.session-remy.agent.prompt",
+        "$JS.API.STREAM.MSG.GET.CHECKOUT_LEAD_CLIENT_OPS",
+        "$JS.API.STREAM.MSG.GET.CHECKOUT_LEAD_RESPONSES",
+        "$JS.API.STREAM.CREATE.CHECKOUT_REVIEWER_CLIENT_OPS",
+        "$KV.TEAM_SESSIONS.assigned-probe",
+        "$KV.TEAM_SESSION_ASSIGNMENTS.assigned-probe",
+        ADMIN_CREATE,
+        "peer.v1.sol.PeerService.Send",
+    ] {
+        deny_publish(&client, &mut client_errors, subject).await?;
+    }
+    deny_subscribe(&client, &mut client_errors, PRIVATE_FOREIGN_INBOX).await?;
+    deny_subscribe(&client, &mut client_errors, ACP_RESPONDER_INBOX_WILDCARD).await?;
+    deny_subscribe(&client, &mut client_errors, "checkout_lead.v1.session.*.client.>").await?;
+
+    for subject in [
+        "checkout_reviewer.v1.session.session-remy.client.elicitation.create",
+        "checkout_reviewer.v1.session.session-remy.client.session.request_permission",
+        "checkout_reviewer.v1.session.session-other.agent.response",
+        "checkout_lead.v1.session.session-remy.agent.response",
+        ACP_PEER_SEND,
+        "$JS.API.STREAM.MSG.GET.CHECKOUT_LEAD_COMMANDS",
+        "$JS.API.STREAM.CREATE.CHECKOUT_REVIEWER_COMMANDS",
+        "$KV.TEAM_SESSIONS.assigned-probe",
+        "$KV.TEAM_SESSION_ASSIGNMENTS.assigned-probe",
+        "peer.v1.remy.TeamChannelService.CreateChannel",
+    ] {
+        deny_publish(&responder, &mut responder_errors, subject).await?;
+    }
+    deny_subscribe(&responder, &mut responder_errors, WORK_FOREIGN_INBOX).await?;
+    deny_subscribe(&responder, &mut responder_errors, "_INBOX.other.>").await?;
+    deny_subscribe(&responder, &mut responder_errors, "checkout_lead.v1.global.agent.>").await?;
+
     Ok(())
 }

@@ -2,6 +2,7 @@
 
 use super::super::*;
 use super::{agent, peer_command, pending_input};
+use crate::console::tests::handoff_tests::broker::ReviewerGrants;
 use acp_nats::{
     AcpPrefix, AcpSessionId, ClientHandler as _, NatsClientProxy, jetstream::provision::provision_streams,
     nats::commands::PromptSubject, wire::decode_request_params,
@@ -59,7 +60,9 @@ fn accepted_focus(action: &ElicitationAction) -> Result<&str> {
 
 #[tokio::test]
 async fn packaged_on_demand_review_elicitation_accepts_security_once() -> Result<()> {
-    let broker = Broker::start().await?;
+    let Some((broker, agent)) = Broker::packaged_review_grants(ReviewerGrants::OnDemandInput).await? else {
+        return Ok(());
+    };
     let Some(mut enroll) = broker.peer_process("remy")? else {
         return Ok(());
     };
@@ -117,7 +120,6 @@ async fn packaged_on_demand_review_elicitation_accepts_security_once() -> Result
     };
     ensure!(text.text.contains(task), "unexpected assignment");
     let elicitation = review_request(&nonce);
-    let agent = broker.review_agent().await?;
     let proxy = NatsClientProxy::new(agent.clone(), session.clone(), prefix.clone(), Duration::from_secs(30));
     ensure!(
         proxy

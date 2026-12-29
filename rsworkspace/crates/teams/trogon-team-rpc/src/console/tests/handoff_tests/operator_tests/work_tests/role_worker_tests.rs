@@ -1,4 +1,4 @@
-use super::super::super::{agent, receive};
+use super::super::super::{agent, broker::ReviewerGrants, receive};
 use super::*;
 use anyhow::{Context as _, ensure};
 use futures::StreamExt;
@@ -84,7 +84,9 @@ enum Assignment {
 async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
     let automatic = !matches!(assignment, Assignment::Manual);
     let queued = matches!(assignment, Assignment::Queued);
-    let broker = Broker::private_reviewer().await?;
+    let Some((broker, responder)) = Broker::packaged_review_grants(ReviewerGrants::PrivateRole).await? else {
+        return Ok(());
+    };
     let Some(_) = broker.peer_process("remy")? else {
         // Cargo unit tests do not receive the packaged binary. Bazel supplies it.
         return Ok(());
@@ -156,11 +158,9 @@ async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
         .peer_process("remy")?
         .ok_or_else(|| anyhow::anyhow!("missing packaged team-peer"))?;
     process.args(role_args());
-    let reviewed = agent::responder(
-        broker.service().await?,
-        "checkout_reviewer",
-        "session-remy",
-        PRIVATE.into(),
+    acp_nats::jetstream::provision::provision_streams(
+        &acp_nats::NatsJetStreamClient::new(setup.js.clone()),
+        &acp_nats::AcpPrefix::new("checkout_reviewer")?,
     )
     .await?;
 
@@ -252,12 +252,13 @@ async fn verify_packaged_worker(assignment: Assignment) -> Result<()> {
             );
             Ok::<_, anyhow::Error>(request_id)
         };
-        let (text, (), request_id) = tokio::try_join!(async { reviewed.await? }, worker, publish)?;
-        Ok::<_, anyhow::Error>((text, request_id))
+        let ((), request_id) = tokio::try_join!(worker, publish)?;
+        Ok::<_, anyhow::Error>(request_id)
     };
+    let review = agent::with_review_server(responder, PRIVATE, assignment_flow);
     let (reply, request_id) = tokio::select! {
         _=host.run()=>anyhow::bail!("host stopped"),
-        result=timeout(Duration::from_secs(115),assignment_flow)=>result??,
+        result=timeout(Duration::from_secs(115),review)=>result??,
     };
     ensure!(!reply.trim().is_empty(), "missing managed reply text");
 
