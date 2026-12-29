@@ -159,7 +159,8 @@ checks the signed person's Project administrator role on each write.
 ## Publish independent Session approvals
 
 Use this procedure to keep Session approvals in JetStream. Authenticate
-the scheduler, execution owner, model owner and exit observer separately.
+the Session access owner, scheduler, execution owner, model owner and
+exit observer separately.
 Resolve the execution inventory, reader and model release independently
 of the Ready object.
 
@@ -169,6 +170,7 @@ of the Ready object.
 
    ```sh
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output stream
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output source
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output scheduler
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output launch
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output primary
@@ -190,11 +192,18 @@ of the Ready object.
    `ApprovalPermissions::for_role`. They allow stream info, message get
    and replies in the role's inbox. Each publisher may write only to
    `<account>.model-access.approvals.<role>.*`. Use the literal role from
-   its output. Give the reader no publication grant. Keep all five identities
+   its output. Give the reader no publication grant. Keep all six identities
    separate from the Team host and Peer workers. Deny those workloads
    access to the approval subjects, reply inboxes, stream administration,
    direct reads and consumer APIs.
-1. Open `AttemptApprovals` under each identity. Have the scheduler call
+1. Open `AttemptApprovals` under each identity. Have the access owner
+   approve the executor and each reader separately. Bind each decision
+   to a fresh grant ID, tenant, Session key, authenticated principal and
+   approved plan digest. Retain the grant ID and revision for revocation.
+   The reader must obtain the same coordinates from trusted inventory.
+   Access to Session history alone grants no authority to start an
+   attempt or invoke a model.
+1. Have the scheduler call
    `approve_start` with `StartCommandPins` for the tenant, Session key,
    attempt ID, execution service principal and original `StartExecutionAttempt`
    bytes. Retain those bytes. Re-encoding the command can change its digest.
@@ -239,15 +248,21 @@ the start command.
 1. Call `approve_recovered_exit` under the exit observer identity. This
    consumes the same decision slot as `approve_end`. If a different
    decision already exists, stop and reconcile the recorded outcome.
-1. Read the approval with `watch_recovered_exit`. In the replacement
-   execution service, reopen the tenant's Session store and supply its
-   authorized plan owner and codec to `SupervisedAttempt::retire_after_loss`.
-   Pass the authenticated service principal and Session key independently.
+1. In the replacement service, use `watch_plan_sources` to reopen the
+   approved plan with the executor and reader grants. Call
+   `SessionRuntime::inspect_session` on a read-only store with the trusted
+   plan digest. Compare the attempt ID and Started digest to the inventory.
+   A recorded Ready fact cannot establish that a worker is still running.
+1. Supply the tenant, Session key and authenticated executor principal
+   independently to `SupervisedSessionScope::open` with the protected
+   stream profile, plan owners and codec. Read the approval with
+   `watch_recovered_exit` and pass it to `SupervisedSession::retire_after_loss`.
    A mismatch with the recorded Started fact prevents the append.
 1. Retry an uncertain append with the original approval while it is
    live. After confirming retirement, revoke it with
    `revoke_recovered_exit` and the original approval revision. A new
-   attempt needs a fresh ID, keys and approvals.
+   attempt needs a fresh ID, keys and approvals. Pass the scheduler's
+   new start approval to `bind_attempt` on the same Session handle.
 
 ## Verify the Agent before Session Start
 
@@ -273,10 +288,12 @@ read access to the registry. Keep writes with the Agent platform.
    `RegistryReadyPlan::new` with the Session key, approved plan digest,
    retained revision and independent model policy lease. Obtain the
    digest from the launch inventory before reading Session history.
-1. Bind the executor and each reader to separate live grants with
-   `ScopedSessionSource::new`. Call `with_source` on the registry plan.
-   The keys must match. Withdrawing one caller's grant leaves other
-   callers' grants intact. A new approval requires a new grant.
+1. Have the access owner call `approve_source` for each caller. Under
+   the reader identity, pass the registry plan and those `SourceAccessPins`
+   to `watch_plan_sources`. The tenant, Session key and digest must match.
+   Call `revoke_source` with the original revision to withdraw one caller
+   while retaining the others. Reapproval needs a fresh grant ID and a
+   new watch. Existing handles stay withdrawn.
 1. After an archive, stream replacement or observation failure, stop
    the worker. Reopen the protected stores and obtain fresh authority
    before starting another worker.

@@ -26,11 +26,14 @@ pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaun
 pub use authority::{
     APPROVAL_STREAM, ApprovalLease, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, ApprovedEndCommand,
     ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedStartCommand, AttemptApprovals,
-    EndCommandPins, PrimaryAccessPins, RecoveredExitPins, StartCommandPins, approval_stream_config, approval_subjects,
+    EndCommandPins, PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, approval_stream_config,
+    approval_subjects,
 };
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
-pub use execution::{IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt};
+pub use execution::{
+    IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisedSession, SupervisedSessionScope,
+};
 #[cfg(test)]
 pub(crate) use grant::CompletionGate;
 pub use grant::{

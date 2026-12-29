@@ -22,7 +22,10 @@ pub use codec::SessionFactCodec;
 pub use error::SessionError;
 pub use key::SessionKey;
 pub use native::{SessionNativeError, SessionStreamProfile, SessionSubjectResolver};
-pub use runtime::{AssistantOutcome, ReadyAttemptEvidence, RecordedDispatch, RecoveredChild, SessionRuntime};
+pub use runtime::{
+    AssistantOutcome, ReadyAttemptEvidence, RecordedDispatch, RecoveredChild, SessionInspection,
+    SessionInspectionState, SessionRuntime,
+};
 pub use sealed::{
     KeyManagementSealing, KeyManagementSealingError, MAX_SEALED_SESSION_FACT_BYTES, MAX_SESSION_FACT_PLAINTEXT_BYTES,
     SealedSessionFactCodec, SealedSessionFactCodecError, SessionDataKeyRef, SessionFactContext, SessionKeyWrap,

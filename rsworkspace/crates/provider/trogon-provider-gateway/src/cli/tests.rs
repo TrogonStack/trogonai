@@ -257,7 +257,15 @@ fn session_approval_config_requires_tenant_and_known_output() {
     assert!(Cli::try_parse_from(prefix.into_iter().chain(["--output", "stream"])).is_err());
     assert!(Cli::try_parse_from(prefix.into_iter().chain(["--tenant", "account", "--output", "unknown"])).is_err());
 
-    for output in ["stream", "launch", "primary", "reader", "scheduler", "exit-observer"] {
+    for output in [
+        "stream",
+        "launch",
+        "primary",
+        "reader",
+        "source",
+        "scheduler",
+        "exit-observer",
+    ] {
         let cli = Cli::try_parse_from(
             prefix
                 .into_iter()
@@ -275,6 +283,7 @@ fn session_approval_config_requires_tenant_and_known_output() {
                 "launch" => super::SessionApprovalOutput::Launch,
                 "primary" => super::SessionApprovalOutput::Primary,
                 "reader" => super::SessionApprovalOutput::Reader,
+                "source" => super::SessionApprovalOutput::Source,
                 "scheduler" => super::SessionApprovalOutput::Scheduler,
                 "exit-observer" => super::SessionApprovalOutput::ExitObserver,
                 _ => panic!("unexpected output"),
@@ -284,6 +293,7 @@ fn session_approval_config_requires_tenant_and_known_output() {
             parsed.role().map(|role| role.as_str()),
             match output {
                 "stream" => None,
+                "source" => Some("source"),
                 "scheduler" => Some("scheduler"),
                 "exit-observer" => Some("exit-observer"),
                 "launch" => Some("launch"),

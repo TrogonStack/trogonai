@@ -315,7 +315,7 @@ pub(super) struct Inventory {
     interpreter: ModelSelectionRuntime,
     resolver: ManagedPrimaryResolver,
     key: SessionKey,
-    plan_digest: [u8; 32],
+    pub(super) plan_digest: [u8; 32],
     deadline: Instant,
 }
 
@@ -442,7 +442,7 @@ pub(super) type RecoveryOwners =
 impl Inventory {
     // Keep only the independently provisioned runtime, project and model pins.
     // Reopen the protected streams over the replacement service's own connection.
-    pub(super) async fn reopen(&self, js: &Context, grants: ScopedSessionSource<ApprovalLease>) -> Arc<RecoveryOwners> {
+    pub(super) async fn reopen(&self, js: &Context) -> RegistryReadyPlan<ModelSelectionRuntime, ApprovalLease> {
         let configuration = AgentConfigurationArtifactReader::open(js, artifact_config())
             .await
             .unwrap();
@@ -460,8 +460,6 @@ impl Inventory {
             .await
             .unwrap();
         let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
-        let plans =
-            RegistryReadyPlan::new(self.key.clone(), self.plan_digest, retained, policy, &self.resolver).unwrap();
-        Arc::new(plans.with_source(grants).unwrap())
+        RegistryReadyPlan::new(self.key.clone(), self.plan_digest, retained, policy, &self.resolver).unwrap()
     }
 }

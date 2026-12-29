@@ -42,6 +42,10 @@ impl SessionStreamProfile {
         })
     }
 
+    pub fn namespace(&self) -> &NatsToken {
+        &self.namespace
+    }
+
     pub fn stream_name(&self) -> &str {
         &self.stream_name
     }

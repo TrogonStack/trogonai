@@ -12,9 +12,10 @@ fn grants(role: ApprovalRole) -> ApprovalPermissions {
     ApprovalPermissions::for_role(&tenant(), role).unwrap()
 }
 
-const PUBLISHERS: [ApprovalRole; 4] = [
+const PUBLISHERS: [ApprovalRole; 5] = [
     ApprovalRole::Launch,
     ApprovalRole::Primary,
+    ApprovalRole::Source,
     ApprovalRole::Scheduler,
     ApprovalRole::ExitObserver,
 ];
@@ -24,6 +25,7 @@ fn roles_use_distinct_inbox_prefixes() {
     let account = tenant();
     let launch = ApprovalPermissions::for_role(&account, ApprovalRole::Launch).unwrap();
     let primary = ApprovalPermissions::for_role(&account, ApprovalRole::Primary).unwrap();
+    let source = ApprovalPermissions::for_role(&account, ApprovalRole::Source).unwrap();
     let scheduler = ApprovalPermissions::for_role(&account, ApprovalRole::Scheduler).unwrap();
     let exit = ApprovalPermissions::for_role(&account, ApprovalRole::ExitObserver).unwrap();
     let reader = ApprovalPermissions::for_role(&account, ApprovalRole::ReadOnly).unwrap();
@@ -34,6 +36,10 @@ fn roles_use_distinct_inbox_prefixes() {
     assert_eq!(
         primary.inbox_prefix(),
         format!("_INBOX.{}.approvals.primary", account.as_str())
+    );
+    assert_eq!(
+        source.inbox_prefix(),
+        format!("_INBOX.{}.approvals.source", account.as_str())
     );
     assert_eq!(
         scheduler.inbox_prefix(),
@@ -50,6 +56,7 @@ fn roles_use_distinct_inbox_prefixes() {
     let prefixes = [
         launch.inbox_prefix(),
         primary.inbox_prefix(),
+        source.inbox_prefix(),
         scheduler.inbox_prefix(),
         exit.inbox_prefix(),
         reader.inbox_prefix(),
@@ -110,6 +117,7 @@ fn grants_omit_team_surfaces_and_broad_wildcards() {
     for role in [
         ApprovalRole::Launch,
         ApprovalRole::Primary,
+        ApprovalRole::Source,
         ApprovalRole::Scheduler,
         ApprovalRole::ExitObserver,
         ApprovalRole::ReadOnly,

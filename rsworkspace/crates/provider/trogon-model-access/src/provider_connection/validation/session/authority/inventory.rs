@@ -1,5 +1,5 @@
-//! Separate execution, model, scheduler and exit-observer owners publish
-//! approval digests under disjoint broker grants. The reader supplies
+//! Separate execution, model, source, scheduler and exit-observer owners
+//! publish approval digests under disjoint broker grants. The reader supplies
 //! independently authenticated inventory. No Ready object, Team binding or
 //! caller can supply these pins.
 
@@ -7,6 +7,7 @@ mod constants;
 mod history;
 mod permissions;
 mod pins;
+mod plan_sources;
 mod stream;
 #[cfg(test)]
 mod tests;
@@ -19,8 +20,8 @@ use tokio::sync::watch;
 use tokio::time::{sleep, sleep_until, timeout};
 
 use super::{
-    ApprovedEndCommand, ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedStartCommand, GrantError,
-    ReadyLaunch, SessionKey, TenantAccount,
+    ApprovedEndCommand, ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedSourceAccess,
+    ApprovedStartCommand, GrantError, ReadyLaunch, SessionKey, TenantAccount,
 };
 #[cfg(test)]
 use super::{ModelDriverRef, NatsToken, SubjectPrincipal};
@@ -28,7 +29,7 @@ pub use constants::APPROVAL_STREAM;
 use constants::{APPROVAL_FILTER_SUFFIX, READ_TIMEOUT, REFRESH_INTERVAL};
 use history::History;
 pub use permissions::{ApprovalPermissions, ApprovalPermissionsError, ApprovalRole};
-pub use pins::{EndCommandPins, PrimaryAccessPins, RecoveredExitPins, StartCommandPins};
+pub use pins::{EndCommandPins, PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins};
 pub use stream::approval_stream_config;
 
 /// Configure one literal filter per broker account in the protected stream.
@@ -37,8 +38,9 @@ pub fn approval_subjects(tenant: &TenantAccount) -> String {
 }
 
 /// Open a separate handle under each owner's credentials. Only the execution
-/// owner may publish launch rows, and only the model owner may publish primary
-/// rows. The Session host needs read access only.
+/// owner may publish launch rows, only the model owner may publish primary
+/// rows, and only the source owner may publish source rows. The Session host
+/// needs read access only.
 pub struct AttemptApprovals {
     tenant: TenantAccount,
     history: History,
@@ -101,6 +103,18 @@ impl AttemptApprovals {
         })
     }
 
+    fn source(&self, pins: &SourceAccessPins) -> Result<Approval, GrantError> {
+        Ok(Approval {
+            subject: self.subject(
+                &pins.tenant,
+                &pins.key,
+                pins.grant_id.as_str(),
+                ApprovalRole::Source.as_str(),
+            )?,
+            digest: pins::source_digest(pins)?,
+        })
+    }
+
     fn start(&self, pins: &StartCommandPins) -> Result<Approval, GrantError> {
         Ok(Approval {
             subject: self.subject(&pins.tenant, &pins.key, &pins.attempt, ApprovalRole::Scheduler.as_str())?,
@@ -140,6 +154,11 @@ impl AttemptApprovals {
     /// Model owner only. Supply an absolute Unix millisecond expiry.
     pub async fn approve_primary(&self, pins: &PrimaryAccessPins, expires_at_ms: u64) -> Result<u64, GrantError> {
         self.approve(self.primary(pins)?, expires_at_ms).await
+    }
+
+    /// Source owner only. Supply an absolute Unix millisecond expiry.
+    pub async fn approve_source(&self, pins: &SourceAccessPins, expires_at_ms: u64) -> Result<u64, GrantError> {
+        self.approve(self.source(pins)?, expires_at_ms).await
     }
 
     /// Scheduler only. Supply an absolute Unix millisecond expiry.
@@ -189,6 +208,11 @@ impl AttemptApprovals {
         self.revoke(self.primary(pins)?, revision).await
     }
 
+    /// Withdraw only the matching session-source authorization.
+    pub async fn revoke_source(&self, pins: &SourceAccessPins, revision: u64) -> Result<(), GrantError> {
+        self.revoke(self.source(pins)?, revision).await
+    }
+
     /// Withdraw only the matching start command. Reapproval needs a new attempt.
     pub async fn revoke_start(&self, pins: &StartCommandPins, revision: u64) -> Result<(), GrantError> {
         self.revoke(self.start(pins)?, revision).await
@@ -233,6 +257,15 @@ impl AttemptApprovals {
             live,
             deadline,
         })
+    }
+
+    /// Resolve the exact caller and plan for one session-source grant.
+    pub(in super::super) async fn watch_source(
+        &self,
+        pins: SourceAccessPins,
+    ) -> Result<ApprovedSourceAccess, GrantError> {
+        let (live, deadline) = self.watch(self.source(&pins)?).await?;
+        Ok(ApprovedSourceAccess::from_watch(pins, live, deadline))
     }
 
     /// Resolve the scheduler's exact StartExecutionAttempt and monitor withdrawal.

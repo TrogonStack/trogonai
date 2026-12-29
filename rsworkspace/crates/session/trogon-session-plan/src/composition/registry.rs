@@ -36,6 +36,15 @@ where
         Ok(Self { key, digest, lease })
     }
 
+    /// The independently approved coordinates used to look up caller grants.
+    pub fn key(&self) -> &SessionKey {
+        &self.key
+    }
+
+    pub fn plan_digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
     /// Pair the retained plan with principal grants for the same Session.
     pub fn with_source<L: SessionAdmissionLease + Clone>(
         self,

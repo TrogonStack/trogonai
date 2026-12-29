@@ -1,6 +1,8 @@
 mod attempts;
+mod inspection;
 mod messages;
 pub use crate::history::messages::AssistantOutcome;
+pub use inspection::{SessionInspection, SessionInspectionState};
 
 use std::{
     sync::Arc,
@@ -243,6 +245,31 @@ where
         .await
     }
 
+    async fn confirm_history_head(
+        &self,
+        key: &SessionKey,
+        ready: &AuthorizedHistory<A::Lease>,
+        plan_lease: &A::Lease,
+    ) -> Result<bool, SessionError> {
+        let position = ready.history.position;
+        let confirmed = guarded(&[&ready.source, plan_lease], ready.deadline, async {
+            self.store
+                .read_stream_bounded(
+                    ReadStreamRequest {
+                        stream_id: key,
+                        from: ReadFrom::Position(position),
+                    },
+                    1,
+                )
+                .await
+                .map_err(|error| SessionError::Persistence(Box::new(error)))
+        })
+        .await?;
+        let retained_head = ready.history.originals.last().map(|(event, _, _)| event.id);
+        let confirmed_head = confirmed.events.first().map(|event| event.event.id);
+        Ok(confirmed.current_position == Some(position) && retained_head.is_some() && retained_head == confirmed_head)
+    }
+
     /// Returns the current plan identity without returning the retained plan or configuration bytes.
     pub async fn authorize_ready_attempt(
         &self,
@@ -306,22 +333,7 @@ where
             .ok_or(SessionError::UnsupportedHistory)?
             .clone();
         let position = ready.history.position;
-        let confirmed = guarded(&[&ready.source, &plan_lease], ready.deadline, async {
-            self.store
-                .read_stream_bounded(
-                    ReadStreamRequest {
-                        stream_id: key,
-                        from: ReadFrom::Position(position),
-                    },
-                    1,
-                )
-                .await
-                .map_err(|error| SessionError::Persistence(Box::new(error)))
-        })
-        .await?;
-        let retained_head = ready.history.originals.last().map(|(event, _, _)| event.id);
-        let confirmed_head = confirmed.events.first().map(|event| event.event.id);
-        if confirmed.current_position != Some(position) || retained_head.is_none() || retained_head != confirmed_head {
+        if !self.confirm_history_head(key, &ready, &plan_lease).await? {
             return Ok(None);
         }
         Ok(Some((

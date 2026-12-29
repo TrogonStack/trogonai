@@ -8,6 +8,8 @@ mod assistant_starts_tests;
 mod assistant_writer_tests;
 #[path = "delegation_recovery/attempt_writer_tests.rs"]
 mod attempt_writer_tests;
+#[path = "delegation_recovery/inspection_tests.rs"]
+mod inspection_tests;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
 #[path = "delegation_recovery/user_writer_tests.rs"]
