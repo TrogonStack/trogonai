@@ -1,13 +1,15 @@
 //! Exact, domain-separated digests for one Ready launch, one primary model
-//! approval, one session-source grant and one scheduler or exit-observer
-//! command. Owners hash these pins into protected attempt history; the
-//! digests never carry secrets, JSON or runtime lease state.
+//! approval, one session-source grant, one managed-turn grant and one
+//! scheduler or exit-observer command. Owners hash these pins into protected
+//! attempt history; the digests never carry secrets, JSON or runtime lease
+//! state.
 
 use std::sync::OnceLock;
 
 use buffa::{Message, MessageName};
 use sha2::{Digest as _, Sha256};
 use trogon_proto_preflight::{WireLimits, WireSchemaPool, preflight};
+use trogon_session_plan::ManagedTurnPins;
 use trogon_session_store::wire;
 
 use super::super::{
@@ -17,7 +19,7 @@ use crate::provider_connection::validation::session::GrantError;
 
 use super::constants::{
     END_COMMAND_DOMAIN, END_PHASE, LAUNCH_DOMAIN, PRIMARY_DOMAIN, RECOVERED_EXIT_DOMAIN, SOURCE_DOMAIN,
-    START_COMMAND_DOMAIN, START_PHASE,
+    START_COMMAND_DOMAIN, START_PHASE, TURN_DOMAIN,
 };
 
 /// Stable primary-approval pins without the live watch or deadline.
@@ -57,6 +59,14 @@ pub struct SourceAccessPins {
     pub grant_id: NatsToken,
     pub caller: SubjectPrincipal,
     pub plan_digest: [u8; 32],
+}
+
+/// Managed-turn approval pins for one exact Session turn. Distinct from source,
+/// primary and launch; the subject coordinate is the turn id alone.
+#[derive(Clone)]
+pub struct TurnAccessPins {
+    pub tenant: TenantAccount,
+    pub pins: ManagedTurnPins,
 }
 
 /// Exact StartExecutionAttempt bytes bound to one scheduler identity.
@@ -194,6 +204,32 @@ pub(super) fn source_digest(pins: &SourceAccessPins) -> Result<[u8; 32], GrantEr
     put_str(&mut digest, pins.grant_id.as_str());
     put_str(&mut digest, &pins.caller.to_string());
     digest.update(pins.plan_digest);
+    Ok(digest.finalize().into())
+}
+
+/// Digest of one managed-turn grant. Binds tenant and every ManagedTurnPins
+/// field under a distinct domain with length-framed variable fields.
+pub(super) fn turn_digest(pins: &TurnAccessPins) -> Result<[u8; 32], GrantError> {
+    let turn = &pins.pins;
+    if turn.turn_id().is_empty()
+        || turn.execution_attempt_id().is_empty()
+        || turn.user_message_id().is_empty()
+        || turn.assistant_message_id().is_empty()
+    {
+        return Err(GrantError::Denied);
+    }
+    let mut digest = Sha256::new();
+    digest.update(TURN_DOMAIN);
+    put_session_key(&mut digest, &pins.tenant, turn.key());
+    put_str(&mut digest, &turn.caller().to_string());
+    put_str(&mut digest, &turn.outcome_writer().to_string());
+    put_bytes(&mut digest, turn.plan_digest());
+    put_str(&mut digest, turn.execution_attempt_id());
+    put_bytes(&mut digest, turn.started_digest());
+    put_str(&mut digest, turn.turn_id());
+    put_str(&mut digest, turn.user_message_id());
+    put_str(&mut digest, turn.assistant_message_id());
+    put_bytes(&mut digest, turn.prompt_text_digest());
     Ok(digest.finalize().into())
 }
 

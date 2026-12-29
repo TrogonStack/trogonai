@@ -20,11 +20,17 @@ pub(in crate::provider_connection::validation::session::tests::managed) fn compl
     Arc::new(sealing_authority(tenant, PRIMARY_COMPLETIONS_STREAM))
 }
 
-pub(super) async fn no_dispatch(_: Arc<dyn HostProviderBackend>, _: String) -> Result<(), TurnError> {
+pub(in crate::provider_connection::validation::session::tests::managed) async fn no_dispatch(
+    _: Arc<dyn HostProviderBackend>,
+    _: String,
+) -> Result<(), TurnError> {
     panic!("a denied or repeated Session turn reached the host")
 }
 
-pub(super) fn caller(session: &ManagedSession, routes: &Routes) -> Caller {
+pub(in crate::provider_connection::validation::session::tests::managed) fn caller(
+    session: &ManagedSession,
+    routes: &Routes,
+) -> Caller {
     Caller {
         tenant: routes.tenant.clone(),
         person: session.history.caller.clone(),

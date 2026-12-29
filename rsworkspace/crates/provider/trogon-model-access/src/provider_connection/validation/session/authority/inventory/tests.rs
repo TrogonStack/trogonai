@@ -6,8 +6,8 @@ use nkeys::KeyPair;
 use rand_core::OsRng;
 use sha2::{Digest as _, Sha256};
 use trogon_nats::test_support::JetStreamTestServer;
-use trogon_session_plan::wire::agent;
-use trogon_session_store::wire;
+use trogon_session_plan::{ManagedTurnPinParts, ManagedTurnPins, wire::agent};
+use trogon_session_store::{SessionAdmissionLease, wire};
 
 use super::*;
 
@@ -133,6 +133,40 @@ fn recovered_for(account: &TenantAccount, launch: &ReadyLaunch) -> RecoveredExit
     RecoveredExitPins {
         end: end_for(account, launch),
         start_digest: launch.start_digest,
+    }
+}
+
+fn turn_for(account: &TenantAccount, launch: &ReadyLaunch) -> TurnAccessPins {
+    TurnAccessPins {
+        tenant: account.clone(),
+        pins: ManagedTurnPins::new(ManagedTurnPinParts {
+            caller: SubjectPrincipal::from_tokens("person", "reader").unwrap(),
+            outcome_writer: SubjectPrincipal::from_tokens("service", "writer").unwrap(),
+            key: launch.key.clone(),
+            plan_digest: [8; 32],
+            execution_attempt_id: launch.attempt.clone(),
+            started_digest: launch.start_digest,
+            turn_id: "turn-one".into(),
+            user_message_id: "user-one".into(),
+            assistant_message_id: "assistant-one".into(),
+            prompt_text_digest: [10; 32],
+        })
+        .unwrap(),
+    }
+}
+
+fn turn_parts(pins: &ManagedTurnPins) -> ManagedTurnPinParts {
+    ManagedTurnPinParts {
+        caller: pins.caller().clone(),
+        outcome_writer: pins.outcome_writer().clone(),
+        key: pins.key().clone(),
+        plan_digest: *pins.plan_digest(),
+        execution_attempt_id: pins.execution_attempt_id().into(),
+        started_digest: *pins.started_digest(),
+        turn_id: pins.turn_id().into(),
+        user_message_id: pins.user_message_id().into(),
+        assistant_message_id: pins.assistant_message_id().into(),
+        prompt_text_digest: *pins.prompt_text_digest(),
     }
 }
 
@@ -715,6 +749,146 @@ async fn recovered_exit_stream_loss_fails_closed_as_unavailable() {
     assert!(matches!(
         reopened.watch_recovered_exit(recovered).await,
         Err(GrantError::Denied | GrantError::Unavailable | GrantError::Revoked)
+    ));
+}
+
+#[tokio::test]
+async fn turn_approval_covers_expiry_withdrawal_cross_tenant_pin_changes_and_replay() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+    let turn = turn_for(&account, &launch);
+
+    assert!(matches!(
+        approvals.watch_turn(turn.clone()).await,
+        Err(GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.approve_turn(&turn, now_ms() - 1).await,
+        Err(GrantError::Expired)
+    ));
+
+    let foreign = tenant();
+    let foreign_turn = turn_for(&foreign, &launch_for(&foreign));
+    assert!(matches!(
+        approvals.approve_turn(&foreign_turn, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.watch_turn(foreign_turn).await,
+        Err(GrantError::Denied)
+    ));
+
+    let revision = approvals.approve_turn(&turn, FAR_FUTURE_MS).await.unwrap();
+    assert_eq!(approvals.approve_turn(&turn, FAR_FUTURE_MS).await.unwrap(), revision);
+    assert!(matches!(
+        approvals.approve_turn(&turn, FAR_FUTURE_MS + 1).await,
+        Err(GrantError::Replay)
+    ));
+
+    let mut other_writer = turn_parts(&turn.pins);
+    other_writer.outcome_writer = SubjectPrincipal::from_tokens("service", "intruder").unwrap();
+    assert!(matches!(
+        approvals
+            .watch_turn(TurnAccessPins {
+                tenant: account.clone(),
+                pins: ManagedTurnPins::new(other_writer).unwrap(),
+            })
+            .await,
+        Err(GrantError::Denied)
+    ));
+
+    let mut changed_prompt = turn_parts(&turn.pins);
+    changed_prompt.prompt_text_digest[0] ^= 1;
+    assert!(matches!(
+        approvals
+            .watch_turn(TurnAccessPins {
+                tenant: account.clone(),
+                pins: ManagedTurnPins::new(changed_prompt).unwrap(),
+            })
+            .await,
+        Err(GrantError::Denied)
+    ));
+
+    // A source grant that reuses the turn id stays on a different role subject.
+    let source_shaped = SourceAccessPins {
+        tenant: account.clone(),
+        key: turn.pins.key().clone(),
+        grant_id: NatsToken::new(turn.pins.turn_id()).unwrap(),
+        caller: turn.pins.caller().clone(),
+        plan_digest: *turn.pins.plan_digest(),
+    };
+    approvals.approve_source(&source_shaped, FAR_FUTURE_MS).await.unwrap();
+    let watched = approvals.watch_turn(turn.clone()).await.unwrap();
+    let lease = watched.into_authorized(&account, &turn.pins).unwrap();
+    lease.require_live().unwrap();
+
+    approvals.revoke_turn(&turn, revision).await.unwrap();
+    tokio::time::timeout(LIVE_TIMEOUT, lease.withdrawn())
+        .await
+        .expect("revoked turn lease must withdraw within the bounded timeout");
+    assert!(lease.require_live().is_err());
+    assert!(matches!(
+        approvals.watch_turn(turn.clone()).await,
+        Err(GrantError::Revoked | GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.approve_turn(&turn, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Revoked | GrantError::Denied)
+    ));
+}
+
+#[tokio::test]
+async fn turn_approval_expires_and_keeps_broker_role_grants_disjoint() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+
+    let turn_grants = ApprovalPermissions::for_role(&account, ApprovalRole::Turn).unwrap();
+    let source_grants = ApprovalPermissions::for_role(&account, ApprovalRole::Source).unwrap();
+    let launch_grants = ApprovalPermissions::for_role(&account, ApprovalRole::Launch).unwrap();
+    let primary_grants = ApprovalPermissions::for_role(&account, ApprovalRole::Primary).unwrap();
+    let reader_grants = ApprovalPermissions::for_role(&account, ApprovalRole::ReadOnly).unwrap();
+    let turn_subject = format!("{}.model-access.approvals.turn.*", account.as_str());
+    let source_subject = format!("{}.model-access.approvals.source.*", account.as_str());
+    let launch_subject = format!("{}.model-access.approvals.launch.*", account.as_str());
+    let primary_subject = format!("{}.model-access.approvals.primary.*", account.as_str());
+    assert!(turn_grants.publish_allow().contains(&turn_subject));
+    assert!(!turn_grants.publish_allow().contains(&source_subject));
+    assert!(!turn_grants.publish_allow().contains(&launch_subject));
+    assert!(!turn_grants.publish_allow().contains(&primary_subject));
+    assert!(!source_grants.publish_allow().contains(&turn_subject));
+    assert!(!launch_grants.publish_allow().contains(&turn_subject));
+    assert!(!primary_grants.publish_allow().contains(&turn_subject));
+    assert!(
+        reader_grants
+            .publish_allow()
+            .iter()
+            .all(|subject| !subject.contains(".model-access.approvals."))
+    );
+    assert_eq!(
+        turn_grants.inbox_prefix(),
+        format!("_INBOX.{}.approvals.turn", account.as_str())
+    );
+
+    let mut parts = turn_parts(&turn_for(&account, &launch).pins);
+    parts.turn_id = "turn-expiry".into();
+    let short_lived = TurnAccessPins {
+        tenant: account.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    };
+    let soon = now_ms() + 2000;
+    approvals.approve_turn(&short_lived, soon).await.unwrap();
+    let expiring = approvals.watch_turn(short_lived.clone()).await.unwrap();
+    let lease = expiring.into_authorized(&account, &short_lived.pins).unwrap();
+    tokio::time::timeout(LIVE_TIMEOUT, lease.withdrawn())
+        .await
+        .expect("expired turn lease must withdraw within the bounded timeout");
+    assert!(lease.require_live().is_err());
+    assert!(Instant::now() >= lease.deadline());
+    assert!(matches!(
+        approvals.watch_turn(short_lived).await,
+        Err(GrantError::Expired)
     ));
 }
 

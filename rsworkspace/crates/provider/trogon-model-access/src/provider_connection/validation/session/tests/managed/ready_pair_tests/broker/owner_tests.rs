@@ -176,6 +176,7 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
         &broker.scheduler_issuer,
         &broker.exit_observer_issuer,
         &broker.source_issuer,
+        &broker.turn_issuer,
         &broker.approval_reader,
     ];
     for separate in [
@@ -203,8 +204,10 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
     let scheduler = format!("{tenant}.model-access.approvals.scheduler.attempt-a");
     let exit_observer = format!("{tenant}.model-access.approvals.exit-observer.attempt-a");
     let source = format!("{tenant}.model-access.approvals.source.grant-a");
-    let role_subjects = [&launch, &primary, &scheduler, &exit_observer, &source];
+    let turn = format!("{tenant}.model-access.approvals.turn.grant-a");
+    let role_subjects = [&launch, &primary, &scheduler, &exit_observer, &source, &turn];
     let foreign_source = format!("{other}.model-access.approvals.source.grant-a");
+    let foreign_turn = format!("{other}.model-access.approvals.turn.grant-a");
     let foreign_launch = format!("{other}.model-access.approvals.launch.attempt-a");
     let foreign_primary = format!("{other}.model-access.approvals.primary.attempt-a");
     let foreign_scheduler = format!("{other}.model-access.approvals.scheduler.attempt-a");
@@ -220,6 +223,7 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
         (&broker.scheduler_issuer, &scheduler, &foreign_scheduler),
         (&broker.exit_observer_issuer, &exit_observer, &foreign_exit),
         (&broker.source_issuer, &source, &foreign_source),
+        (&broker.turn_issuer, &turn, &foreign_turn),
     ] {
         let (issuer, mut errors) = client_with_errors(&broker, key).await;
         issuer.publish(own.clone(), vec![1].into()).await.unwrap();
@@ -245,7 +249,7 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
         denied_subscription(&reader, &mut errors, subject).await;
     }
     denied_publish(&reader, &mut errors, &recovery).await;
-    let publishers = ["launch", "primary", "scheduler", "exit-observer", "source"];
+    let publishers = ["launch", "primary", "scheduler", "exit-observer", "source", "turn"];
     for role in publishers {
         let inbox = format!("_INBOX.{tenant}.approvals.{role}.probe");
         denied_subscription(&reader, &mut errors, &inbox).await;

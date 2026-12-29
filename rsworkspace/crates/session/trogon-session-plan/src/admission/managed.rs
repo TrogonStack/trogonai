@@ -43,6 +43,31 @@ pub struct ManagedReadyPlanIdentity {
 }
 
 impl ManagedReadyPlanIdentity {
+    #[cfg(test)]
+    pub(crate) fn test_fixture(key: SessionKey, plan_digest: [u8; 32], primary_model_name: impl Into<String>) -> Self {
+        Self {
+            key,
+            identity: ReadyPlanIdentity {
+                project_id: ProjectId {
+                    value: "project".into(),
+                },
+                agent_revision: agent::AgentRevisionRef {
+                    agent_id: "agent".into(),
+                    revision_number: 1,
+                    ..Default::default()
+                },
+            },
+            plan_digest,
+            implementation: Default::default(),
+            effective_runtime_digest: [0; 32],
+            configuration_digest: [0; 32],
+            primary: Default::default(),
+            primary_model_name: primary_model_name.into(),
+            selection_digest: [0; 32],
+            route_digest: [0; 32],
+        }
+    }
+
     pub fn session_key(&self) -> &SessionKey {
         &self.key
     }

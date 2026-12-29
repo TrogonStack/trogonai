@@ -5,7 +5,7 @@
 mod inventory;
 pub use inventory::{
     APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, EndCommandPins,
-    PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, approval_stream_config,
+    PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, TurnAccessPins, approval_stream_config,
     approval_subjects,
 };
 
@@ -14,7 +14,7 @@ use std::time::Instant;
 use tokio::sync::watch;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
-use trogon_session_plan::wire::plan::ModelDriverRef;
+use trogon_session_plan::{ManagedTurnPins, wire::plan::ModelDriverRef};
 use trogon_session_store::SessionAdmissionLease;
 
 use super::{
@@ -142,6 +142,45 @@ impl ApprovedSourceAccess {
         }
         self.lease.require_live().map_err(|_| GrantError::Revoked)?;
         Ok((self.pins.caller, self.lease))
+    }
+}
+
+/// The turn owner independently approves one exact managed turn. Keep this
+/// publisher distinct from launch, primary and source roles.
+pub struct ApprovedTurn {
+    pins: TurnAccessPins,
+    lease: ApprovalLease,
+}
+
+impl ApprovedTurn {
+    pub(super) fn from_watch(pins: TurnAccessPins, live: watch::Receiver<bool>, deadline: Instant) -> Self {
+        Self {
+            pins,
+            lease: ApprovalLease::retain(live, deadline),
+        }
+    }
+
+    /// Wait for this exact decision to expire or be withdrawn.
+    pub async fn withdrawn(&self) {
+        self.lease.withdrawn().await
+    }
+
+    /// Consume this decision for one matching tenant and ManagedTurnPins.
+    /// Returns the original retained lease only while the inventory decision
+    /// remains live. The decision itself cannot be forged from proposed pins.
+    pub(super) fn into_authorized(
+        self,
+        tenant: &TenantAccount,
+        pins: &ManagedTurnPins,
+    ) -> Result<ApprovalLease, GrantError> {
+        if &self.pins.tenant != tenant || &self.pins.pins != pins {
+            return Err(GrantError::Denied);
+        }
+        if Instant::now() >= SessionAdmissionLease::deadline(&self.lease) {
+            return Err(GrantError::Expired);
+        }
+        self.lease.require_live().map_err(|_| GrantError::Revoked)?;
+        Ok(self.lease)
     }
 }
 

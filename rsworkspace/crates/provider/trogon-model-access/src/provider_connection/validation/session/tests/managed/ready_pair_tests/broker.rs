@@ -36,6 +36,8 @@ pub(crate) struct Broker {
     /// Independent exit-observer approval issuer. Distinct from launch, primary, scheduler, and reader.
     exit_observer_issuer: KeyPair,
     source_issuer: KeyPair,
+    /// Independent turn-role approval issuer. Distinct from launch, primary, source, and reader.
+    turn_issuer: KeyPair,
     /// Read-only approval history identity. Cannot grant any role.
     approval_reader: KeyPair,
     agents: Vec<(String, KeyPair)>,
@@ -156,6 +158,7 @@ impl Broker {
         let scheduler_issuer = KeyPair::new_user();
         let exit_observer_issuer = KeyPair::new_user();
         let source_issuer = KeyPair::new_user();
+        let turn_issuer = KeyPair::new_user();
         let approval_reader = KeyPair::new_user();
         let tenant = TenantAccount::parse(&account_id).expect("fixture broker tenant");
         let launch_grants = approval_grants(&tenant, ApprovalRole::Launch);
@@ -163,6 +166,7 @@ impl Broker {
         let scheduler_grants = approval_grants(&tenant, ApprovalRole::Scheduler);
         let exit_observer_grants = approval_grants(&tenant, ApprovalRole::ExitObserver);
         let source_grants = approval_grants(&tenant, ApprovalRole::Source);
+        let turn_grants = approval_grants(&tenant, ApprovalRole::Turn);
         let reader_grants = approval_grants(&tenant, ApprovalRole::ReadOnly);
         let agents: Vec<_> = ["quinn", "remy"]
             .into_iter()
@@ -214,6 +218,7 @@ impl Broker {
             approval_user(&scheduler_issuer, &scheduler_grants),
             approval_user(&exit_observer_issuer, &exit_observer_grants),
             approval_user(&source_issuer, &source_grants),
+            approval_user(&turn_issuer, &turn_grants),
             approval_user(&approval_reader, &reader_grants),
         ];
 
@@ -270,6 +275,7 @@ impl Broker {
             scheduler_issuer,
             exit_observer_issuer,
             source_issuer,
+            turn_issuer,
             approval_reader,
             agents,
             responders,
@@ -325,6 +331,14 @@ impl Broker {
             .inbox_prefix()
             .to_owned();
         async_nats::jetstream::new(self.connect(&self.source_issuer, Some(inbox)).await)
+    }
+
+    /// Least-privilege JetStream client that may grant managed-turn approvals.
+    pub(in super::super::super) async fn turn_issuer(&self) -> async_nats::jetstream::Context {
+        let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::Turn)
+            .inbox_prefix()
+            .to_owned();
+        async_nats::jetstream::new(self.connect(&self.turn_issuer, Some(inbox)).await)
     }
 
     /// Least-privilege JetStream client that may inspect attempt-approval history only.

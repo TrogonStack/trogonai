@@ -2428,6 +2428,12 @@ After termination, pass the independent `watch_end` approval to
 `end_approved`. Keep the attempt handle in the execution service throughout
 its lifetime.
 
+Use `session-approval-config --output turn` for the independent turn owner.
+Only that identity can publish to `<account>.model-access.approvals.turn.*`.
+The reader can watch the decision but cannot authorize a prompt. See
+[Approve one managed turn](../../../../docs/how-to/serve-team-rosters.md#approve-one-managed-turn)
+for the execution and confirmation steps.
+
 For in-process decisions, bind the scheduler's original
 `StartExecutionAttempt` bytes and its withdrawal signal and deadline with
 `IssuedExecutionCommand::bind`. Use one signal per decision. A change or

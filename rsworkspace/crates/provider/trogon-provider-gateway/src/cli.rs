@@ -217,6 +217,8 @@ pub(crate) enum SessionApprovalOutput {
     Reader,
     /// Grants to authorize Session source ownership.
     Source,
+    /// Grants to authorize a single managed prompt and its outcome.
+    Turn,
     /// Grants to authorize an exact Session start command.
     Scheduler,
     /// Grants to authorize an exact Session retirement command.
@@ -231,6 +233,7 @@ impl SessionApprovalOutput {
             Self::Primary => Some(ApprovalRole::Primary),
             Self::Reader => Some(ApprovalRole::ReadOnly),
             Self::Source => Some(ApprovalRole::Source),
+            Self::Turn => Some(ApprovalRole::Turn),
             Self::Scheduler => Some(ApprovalRole::Scheduler),
             Self::ExitObserver => Some(ApprovalRole::ExitObserver),
         }

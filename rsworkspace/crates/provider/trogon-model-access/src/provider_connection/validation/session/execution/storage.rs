@@ -8,8 +8,10 @@ use std::sync::Arc;
 use async_nats::jetstream;
 use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
 use trogon_identity_types::SubjectPrincipal;
-use trogon_session_plan::{ManagedPlanSourceLease, PlanError, PlanOwners};
-use trogon_session_store::{SessionError, SessionFactCodec, SessionKey, SessionNativeError, SessionStreamProfile};
+use trogon_session_plan::{ManagedPlanAdmission, ManagedPlanSourceLease, PlanError, PlanOwners, RegisteredPlanDecoder};
+use trogon_session_store::{
+    SessionError, SessionFactCodec, SessionKey, SessionNativeError, SessionRuntime, SessionStreamProfile,
+};
 
 use super::super::{ApprovedRecoveredExit, ApprovedStartCommand, TenantAccount};
 use super::SupervisedAttempt;
@@ -70,6 +72,33 @@ where
     O: PlanOwners<PlanLease: ManagedPlanSourceLease>,
     C: SessionFactCodec,
 {
+    pub(in super::super) fn turn_reader(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+    ) -> Result<Arc<SessionRuntime<S, ManagedPlanAdmission<O>, C>>, PlanError> {
+        if tenant != &self.scope.tenant || key != &self.scope.key {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
+        self.turn_runtime(self.owners.clone())
+    }
+
+    pub(in super::super) fn turn_owners(&self) -> Arc<O> {
+        self.owners.clone()
+    }
+
+    pub(in super::super) fn turn_runtime<P: PlanOwners<PlanLease: ManagedPlanSourceLease>>(
+        &self,
+        owners: Arc<P>,
+    ) -> Result<Arc<SessionRuntime<S, ManagedPlanAdmission<P>, C>>, PlanError> {
+        let admission = ManagedPlanAdmission::new(RegisteredPlanDecoder::managed_primary_contract(), owners)?;
+        Ok(Arc::new(SessionRuntime::new(
+            self.store.clone(),
+            Arc::new(admission),
+            self.codec.clone(),
+        )))
+    }
+
     /// Issue an attempt only when the scheduler's pins match this owner's scope.
     pub fn bind_attempt(&self, approval: ApprovedStartCommand) -> Result<SupervisedAttempt<S, O, C>, PlanError> {
         if !self.matches_start(&approval) {

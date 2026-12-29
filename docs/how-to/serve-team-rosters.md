@@ -159,8 +159,8 @@ checks the signed person's Project administrator role on each write.
 ## Publish independent Session approvals
 
 Use this procedure to keep Session approvals in JetStream. Authenticate
-the Session access owner, scheduler, execution owner, model owner and
-exit observer separately.
+the Session access owner, scheduler, execution owner, model owner,
+turn owner and exit observer separately.
 Resolve the execution inventory, reader and model release independently
 of the Ready object.
 
@@ -171,6 +171,7 @@ of the Ready object.
    ```sh
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output stream
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output source
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output turn
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output scheduler
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output launch
    trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output primary
@@ -192,7 +193,7 @@ of the Ready object.
    `ApprovalPermissions::for_role`. They allow stream info, message get
    and replies in the role's inbox. Each publisher may write only to
    `<account>.model-access.approvals.<role>.*`. Use the literal role from
-   its output. Give the reader no publication grant. Keep all six identities
+   its output. Give the reader no publication grant. Keep all seven identities
    separate from the Team host and Peer workers. Deny those workloads
    access to the approval subjects, reply inboxes, stream administration,
    direct reads and consumer APIs.
@@ -233,6 +234,28 @@ of the Ready object.
    `end_approved`. Retirement can proceed after `revoke_start`. Revoking a
    start prevents new start and Ready writes. It does not retire the attempt
    or withdraw the launch and model grants from a running worker.
+
+### Approve one managed turn
+
+1. Grant Session source access separately to the person who submits the
+   prompt and the service that records the outcome. Open the supervised
+   Session with both grants and the executor's grant.
+1. Have the turn owner call `managed_turn_pins` with the authenticated
+   caller, approved prompt text, request ID, outcome writer, Session key,
+   plan digest, attempt ID and recorded Started digest. Pair the result
+   with the tenant in `TurnAccessPins`. Call `approve_turn` and keep the
+   revision. Changing the prompt cannot create a new invocation under
+   the same request ID.
+1. Under the reader identity, resolve the same pins independently and
+   call `watch_turn`. Pass its result to `execute_managed_turn` in
+   `ManagedTurnCall` alongside the primary access, caller, request and
+   trusted host. The service checks the exact Complete command against
+   the tenant's sealed primary completion journal.
+1. After an uncertain reply, obtain a fresh watch on the same decision
+   and call `confirm_managed_turn`. This only reads a recorded completion.
+   If the outcome remains unknown, reconcile it before proposing another
+   invocation. To withdraw permission, have the turn owner call
+   `revoke_turn` with the original pins and revision.
 
 ### Retire an attempt after losing its supervisor
 

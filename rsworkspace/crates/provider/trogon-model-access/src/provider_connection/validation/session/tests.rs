@@ -1,6 +1,7 @@
 mod completions_tests;
 mod history;
 mod managed;
+mod managed_turn_tests;
 mod plan;
 mod provider_wire;
 mod rows_tests;
@@ -349,6 +350,7 @@ enum Check<'a> {
     AssignedBinding(managed::EndBinding),
     ReadyOwner(managed::ReadyOwner),
     SupervisorLoss(&'a managed::Broker, StartedDigest),
+    ApprovedTurn(&'a managed::Broker),
     ReadyPair(Option<&'a managed::Broker>),
     ReadyPairOwnedPeer(&'a managed::Broker),
     ReadyPairPreissued(&'a managed::Broker, managed::Stop),
@@ -372,6 +374,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let server;
     let (js, custody_client, account_id) = match &check {
         Check::SupervisorLoss(broker, _)
+        | Check::ApprovedTurn(broker)
         | Check::ReadyPair(Some(broker))
         | Check::ReadyPairOwnedPeer(broker)
         | Check::ReadyPairPreissued(broker, _)
@@ -438,6 +441,7 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let provider = ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap();
     let broker = match &check {
         Check::SupervisorLoss(broker, _)
+        | Check::ApprovedTurn(broker)
         | Check::ReadyPairJoinedRpc(broker, _)
         | Check::ReadyPairPreissued(broker, _) => {
             js.create_stream(approval_stream_config(&tenant)).await.unwrap();
@@ -603,6 +607,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
             revoke.await;
             custody.shutdown().await;
             return;
+        }
+        Check::ApprovedTurn(broker) => {
+            Box::pin(session.check_approved_turn(&routes, &custody, model, broker)).await;
+            revoke.await;
         }
         Check::ReadyPair(broker) => {
             Box::pin(session.check_ready_pair(&routes, model, route, broker)).await;

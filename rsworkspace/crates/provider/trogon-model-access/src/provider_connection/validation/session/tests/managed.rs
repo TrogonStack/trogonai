@@ -1,3 +1,4 @@
+mod approved_turn;
 mod assigned_binding;
 pub(super) use assigned_binding::EndBinding;
 mod grants;
@@ -330,6 +331,17 @@ impl ManagedSession {
         revoke: impl Future<Output = ()>,
     ) {
         grants::check_grants(self, routes, custody, model, revoke).await;
+    }
+
+    pub(super) async fn check_approved_turn(
+        &self,
+        routes: &Arc<Routes>,
+        custody: &SessionCustody,
+        model: &str,
+        broker: &Broker,
+    ) {
+        let (_owner, access) = grants::approve(self, routes, model);
+        approved_turn::check(self, routes, &access, custody, broker).await;
     }
 
     pub(super) async fn check_disconnect_during_reply(
