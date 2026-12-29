@@ -19,6 +19,7 @@ mod provider_connection_cli;
 mod registration;
 mod revocation;
 mod server;
+mod session_approval;
 mod session_approval_config;
 mod settings_rpc;
 mod telemetry;
@@ -38,12 +39,17 @@ async fn main() -> Result<(), error::Error> {
         if !matches!(
             &command,
             cli::Command::SessionApprovalConfig { .. }
+                | cli::Command::SessionApproval(_)
                 | cli::Command::ServeClaude { .. }
                 | cli::Command::ServeLlm { .. }
         ) {
             init_runtime();
         }
         let result: Result<(), error::Error> = match command {
+            cli::Command::SessionApproval(args) => {
+                trogon_std::tls::install_default_crypto_provider();
+                return session_approval::run(args).await.map_err(Into::into);
+            }
             cli::Command::SessionApprovalConfig { tenant, output } => {
                 return session_approval_config::run(&tenant, output).map_err(Into::into);
             }

@@ -13,6 +13,8 @@ pub(crate) enum Error {
     #[error(transparent)]
     ProviderConnection(#[from] crate::provider_connection_cli::ProviderConnectionCliError),
     #[error(transparent)]
+    SessionApproval(#[from] crate::session_approval::SessionApprovalError),
+    #[error(transparent)]
     SessionApprovalConfig(#[from] crate::session_approval_config::SessionApprovalConfigError),
     #[error(transparent)]
     Config(#[from] crate::config::ConfigError),

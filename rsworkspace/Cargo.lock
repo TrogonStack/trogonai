@@ -13843,6 +13843,8 @@ dependencies = [
  "trogon-secrets-client",
  "trogon-secrets-service",
  "trogon-semconv",
+ "trogon-session-plan",
+ "trogon-session-store",
  "trogon-std",
  "trogon-telemetry",
  "trogon-workload-identity",

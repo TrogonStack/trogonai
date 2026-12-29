@@ -194,6 +194,8 @@ pub(crate) enum Command {
         #[command(subcommand)]
         operation: ProviderConnectionOperation,
     },
+    /// Publish or withdraw one independent Session approval from a JSON decision on stdin.
+    SessionApproval(crate::session_approval::Args),
     /// Print offline JetStream approval stream config or one role's grants.
     SessionApprovalConfig {
         /// Tenant NATS account public key.
