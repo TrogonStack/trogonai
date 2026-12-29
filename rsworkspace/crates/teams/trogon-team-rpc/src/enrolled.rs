@@ -5,8 +5,11 @@
 //! ID come only from [`TrustedTeamSessionRuntime`]. Peer assignment text is
 //! never consulted for identity.
 
+mod one_shot;
 #[cfg(test)]
 mod tests;
+
+pub use one_shot::run_enrolled_once;
 
 use std::future::Future;
 use std::num::NonZeroU32;
@@ -107,6 +110,21 @@ impl TrustedPeerRun {
         let scope = self.review_scope(project)?;
         self.review = Some(Review { input, scope, strategy });
         Ok(self)
+    }
+
+    fn check_one_shot(&self) -> Result<(), TrustedPeerRunError> {
+        if self.max_turns != NonZeroU32::MIN
+            || self
+                .review
+                .as_ref()
+                .is_some_and(|r| r.strategy != ReviewPromptStrategy::BeforePrompt)
+        {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        // Check the dedicated stream namespace before spending a reservation.
+        crate::AcpClientPermissions::for_assigned_session(&self.acp_prefix, &self.session_id, None)
+            .map(|_| ())
+            .map_err(|_| TrustedPeerRunError::Assignment)
     }
 
     fn review_scope(&self, project: ProjectId) -> Result<ReviewScope, TrustedPeerRunError> {

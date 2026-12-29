@@ -1,0 +1,154 @@
+//! One reserved Peer presentation, one owned Session invocation, one sealed reply.
+
+use std::time::Duration;
+
+use acp_nats::NatsJetStreamClient;
+use acp_nats_agent::{AdmitAll, AgentSideNatsConnection};
+use anyhow::{Result, anyhow, ensure};
+use tokio::{sync::oneshot, task::LocalSet, time::timeout};
+use trogon_peer::MessageId;
+use trogon_peer_nats::PeerRpcClient;
+
+use super::{TrustedPeerRun, TrustedPeerRunError, enroll_and_run};
+use crate::{
+    AcpTurn,
+    acp_turn::{frame_prompt, frame_prompt_with_review},
+    connector::run_attached_once_confirmed,
+    managed_prompt::ManagedPromptAgent,
+    review_input::{NO_REVIEW_REPLY, ReviewDecision, await_review_choice, now_ms},
+};
+
+/// Enroll a one-turn worker with separate restricted ACP client and responder
+/// connections. The owner supplies a single callback for its installed Session.
+/// The callback receives only the exact framed prompt for the reserved message.
+///
+/// Signed review must use BeforePrompt. A decline or expiry skips the model.
+/// This future owns the local ACP tasks. Await it inside the Session supervisor
+/// so dropping the worker also drops the in-flight turn and responder.
+pub async fn run_enrolled_once(
+    rpc: &PeerRpcClient,
+    client: async_nats::Client,
+    responder: async_nats::Client,
+    run: TrustedPeerRun,
+    invoke: impl AsyncFnOnce(String) -> Result<String>,
+) -> Result<(), TrustedPeerRunError> {
+    run.check_one_shot()?;
+    enroll_and_run(rpc, &run, async |attachment| {
+        let mut invoke = Some(invoke);
+        run_attached_once_confirmed(rpc, &attachment, async |id, text| {
+            let (frame, expires) = if let Some(review) = &run.review {
+                match await_review_choice(&review.input, &review.scope, &attachment, id).await? {
+                    ReviewDecision::Skipped => return Ok(NO_REVIEW_REPLY.to_owned()),
+                    ReviewDecision::Focus(focus, deadline) => (frame_prompt_with_review(text, focus), Some(deadline)),
+                }
+            } else {
+                (frame_prompt(text), None)
+            };
+            let invoke = invoke.take().ok_or_else(|| anyhow!("Session turn already spent"))?;
+            let mut turn = AcpTurn::connect(client.clone(), run.acp_prefix.as_str(), run.session_id.as_str()).await?;
+            let (send, receive) = oneshot::channel();
+            let (reply, result) = oneshot::channel();
+            let agent = ManagedPromptAgent::new(
+                run.session_id.clone(),
+                MessageId::new(id)?,
+                responder.clone(),
+                run.acp_prefix.clone(),
+                frame.clone(),
+                move |prompt| async move {
+                    send.send(prompt).map_err(|_| ())?;
+                    result.await.map_err(|_| ())
+                },
+            );
+            let work = async {
+                if let Some(deadline) = expires
+                    && now_ms()? >= deadline
+                {
+                    return Ok(NO_REVIEW_REPLY.to_owned());
+                }
+                let owner = invoke_once(receive, reply, expires, invoke);
+                confirmed_reply(owner, turn.prompt_framed(id, frame)).await
+            };
+            serve(&run, responder.clone(), agent, work).await
+        })
+        .await
+        .map_err(|_| TrustedPeerRunError::Run)
+    })
+    .await
+}
+
+async fn confirmed_reply(
+    owner: impl Future<Output = Result<String>>,
+    transport: impl Future<Output = Result<String>>,
+) -> Result<String> {
+    let (sealed, observed) = tokio::try_join!(owner, transport)?;
+    ensure!(observed == sealed, "unconfirmed Session reply");
+    Ok(sealed)
+}
+
+async fn invoke_once(
+    prompt: oneshot::Receiver<String>,
+    mut reply: oneshot::Sender<String>,
+    expires: Option<u64>,
+    invoke: impl AsyncFnOnce(String) -> Result<String>,
+) -> Result<String> {
+    let frame = prompt.await.map_err(|_| anyhow!("missing prompt"))?;
+    if let Some(deadline) = expires {
+        ensure!(now_ms()? < deadline, "review expired");
+    }
+    let sealed = tokio::select! {
+        biased;
+        () = reply.closed() => return Err(anyhow!("prompt cancelled")),
+        result = invoke(frame) => result?,
+    };
+    reply.send(sealed.clone()).map_err(|_| anyhow!("prompt cancelled"))?;
+    Ok(sealed)
+}
+
+// Keep the transport alive through the client's terminal response. Stopping
+// at AgentHandler::prompt return would nack the command during reply delivery.
+async fn serve(
+    run: &TrustedPeerRun,
+    responder: async_nats::Client,
+    agent: ManagedPromptAgent,
+    work: impl Future<Output = Result<String>>,
+) -> Result<String> {
+    let (stop, shutdown) = oneshot::channel::<()>();
+    let (ready, started) = oneshot::channel();
+    let (_connection, serving) = AgentSideNatsConnection::with_jetstream_gated_until_ready(
+        agent,
+        AdmitAll,
+        responder.clone(),
+        NatsJetStreamClient::new(async_nats::jetstream::new(responder.clone())),
+        run.acp_prefix.clone(),
+        |task| {
+            tokio::task::spawn_local(task);
+        },
+        async move {
+            let _ = shutdown.await;
+        },
+        ready,
+    );
+    LocalSet::new()
+        .run_until(async {
+            tokio::pin!(serving);
+            let result = tokio::select! {
+                biased;
+                _ = &mut serving => return Err(anyhow!("ACP responder stopped")),
+                result = async {
+                    timeout(Duration::from_secs(15), started).await??;
+                    work.await
+                } => result,
+            };
+            let _ = stop.send(());
+            timeout(Duration::from_secs(5), async {
+                serving.await.map_err(|_| anyhow!("ACP responder shutdown failed"))?;
+                responder.flush().await.map_err(|_| anyhow!("ACP flush failed"))
+            })
+            .await??;
+            result
+        })
+        .await
+}
+
+#[cfg(test)]
+mod tests;

@@ -97,6 +97,22 @@ struct Invocation<'a, R> {
     caller: Caller,
 }
 
+/// Dispatch for an already admitted in-process owner with the same wire limits
+/// and timeout as the broker endpoint.
+#[cfg(any(test, feature = "team-sessions"))]
+pub(super) async fn invoke_owned<R: Operation>(
+    operation: R,
+    caller: Caller,
+    bytes: Vec<u8>,
+) -> Result<Vec<u8>, ServiceFault> {
+    Invocation {
+        operation: &operation,
+        caller,
+    }
+    .handle(&bytes, ContentType::Protobuf)
+    .await
+}
+
 impl<R: Operation> EndpointHandler for Invocation<'_, R> {
     fn handle<'a>(
         &'a self,

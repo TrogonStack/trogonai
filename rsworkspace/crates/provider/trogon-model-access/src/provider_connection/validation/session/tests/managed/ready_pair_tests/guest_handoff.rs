@@ -29,6 +29,7 @@ use crate::provider_connection::{
 };
 
 /// The owner takes the route and identity from Ready admission before receiving the prompt.
+#[derive(Clone)]
 pub(super) struct PinnedSessionTurn {
     pub(super) expected: super::super::plan::ExpectedTurn,
     pub(super) key: trogon_session_store::SessionKey,
@@ -89,6 +90,25 @@ pub(super) async fn serve(
     let (prompt, reply) = tokio::time::timeout(Duration::from_secs(90), incoming.recv())
         .await?
         .ok_or_else(|| anyhow!("no ACP prompt"))?;
+    let text = serve_turn(Endpoint::Rpc(client), routes, row, pinned, custody, prompt).await?;
+    reply.send(text.clone()).map_err(|_| anyhow!("ACP handler closed"))?;
+    Ok(text)
+}
+
+pub(super) enum Endpoint {
+    Rpc(Client),
+    Owned(session_rpc::OwnedSessionTurn),
+}
+
+/// Install the local TLS upstream before either path can execute the guest.
+pub(super) async fn serve_turn(
+    endpoint: Endpoint,
+    routes: &Routes,
+    row: ProviderWire,
+    pinned: PinnedSessionTurn,
+    custody: &SessionCustody,
+    prompt: String,
+) -> Result<String> {
     let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
     *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
         row.uri(),
@@ -120,11 +140,26 @@ pub(super) async fn serve(
         tls.shutdown().await?;
         Ok::<_, anyhow::Error>(text)
     };
-    let (response, text) = tokio::try_join!(run(&client, &pinned, turn, &prompt), upstream)?;
+    let dispatch = async {
+        match endpoint {
+            Endpoint::Rpc(client) => {
+                let response = run(&client, &pinned, turn, &prompt).await?;
+                Ok::<_, anyhow::Error>((response.text, response.model))
+            }
+            Endpoint::Owned(owned) => {
+                let revision = trogon_decider_runtime::StreamPosition::try_new(pinned.revision).unwrap();
+                let response = owned
+                    .run(revision, turn, prompt.clone())
+                    .await
+                    .map_err(|_| anyhow!("owned Session turn failed"))?;
+                Ok((response.text, response.model))
+            }
+        }
+    };
+    let ((sealed, model), text) = tokio::try_join!(dispatch, upstream)?;
     ensure!(
-        response.text == text && response.model == row.model_name(),
+        sealed == text && model == row.model_name(),
         "unexpected sealed provider response"
     );
-    reply.send(response.text).map_err(|_| anyhow!("ACP handler closed"))?;
-    Ok(text)
+    Ok(sealed)
 }

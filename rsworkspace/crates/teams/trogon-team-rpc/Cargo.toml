@@ -23,6 +23,7 @@ serde_json.workspace = true
 opentelemetry.workspace = true
 async-trait.workspace = true
 acp-nats.workspace = true
+acp-nats-agent.workspace = true
 agent-client-protocol.workspace = true
 trogon-peer-context = { path = "../../peers/trogon-peer-context" }
 chrono.workspace = true
@@ -53,7 +54,6 @@ trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
-acp-nats-agent = { workspace = true }
 axum-server.workspace = true
 bytes.workspace = true
 rcgen.workspace = true

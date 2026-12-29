@@ -6,6 +6,7 @@
 //! Bind each instance to one tenant. Only the delivered subject identifies
 //! the caller, and replies cannot be redirected to another principal.
 
+mod acp_client_permissions;
 mod acp_turn;
 mod admission;
 mod channel_client;
@@ -14,10 +15,12 @@ mod connector;
 mod constants;
 mod enrolled;
 mod fault;
+mod managed_prompt;
 mod review_input;
 mod server;
 mod work_pool;
 
+pub use acp_client_permissions::{AcpClientPermissions, AcpClientPermissionsError};
 pub use acp_turn::{AcpTurn, ReviewFocus};
 pub use channel_client::{
     ChannelRpcClient, InputRpcClient, JobRpcClient, WorkRpcClient, channel_publish_subjects, input_publish_subjects,
@@ -30,7 +33,7 @@ pub use constants::{
     TEAM_INPUT_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS,
     TEAM_WORK_SERVICE_NAME,
 };
-pub use enrolled::{TrustedPeerRun, TrustedPeerRunError, run_enrolled_attached};
+pub use enrolled::{TrustedPeerRun, TrustedPeerRunError, run_enrolled_attached, run_enrolled_once};
 pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
 pub use server::{TeamRpcServeError, serve_team_rpc};
 pub use work_pool::{ClaimNextError, PrivateRole, claim_next_for_role, wait_for_private_role, wait_for_role};

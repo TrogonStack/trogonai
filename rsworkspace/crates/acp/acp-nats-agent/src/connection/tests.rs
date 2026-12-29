@@ -729,6 +729,85 @@ async fn with_jetstream_runs_both_loops() {
 }
 
 #[tokio::test]
+async fn with_jetstream_gated_until_ready_signals_after_commands_subscribe() {
+    let nats = MockNatsClient::new();
+    let factory = work_queue_commands();
+    let (consumer, messages) = MockJetStreamConsumer::new();
+    factory.add_consumer(consumer);
+
+    // Keep core subscriptions open so JetStream readiness wins the race.
+    let _global_tx = nats.inject_messages();
+    let _ext_tx = nats.inject_messages();
+    let (ready, started) = tokio::sync::oneshot::channel();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (_conn, io_task) = AgentSideNatsConnection::with_jetstream_gated_until_ready(
+                MockAgent::new(),
+                AdmitAll,
+                nats,
+                factory,
+                test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                async {
+                    let _ = stopped.await;
+                },
+                ready,
+            );
+            let serving = tokio::task::spawn_local(io_task);
+
+            started.await.expect("ready after the initial COMMANDS subscribe");
+            let _ = stop.send(());
+            drop(messages);
+            serving.await.unwrap().expect("serving stops cleanly");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn with_jetstream_gated_until_ready_never_signals_when_subscribe_fails() {
+    let nats = MockNatsClient::new();
+    // No mock consumer: create_consumer fails before readiness.
+    let factory = work_queue_commands();
+
+    let _global_tx = nats.inject_messages();
+    let _ext_tx = nats.inject_messages();
+    let (ready, mut started) = tokio::sync::oneshot::channel();
+
+    let local = tokio::task::LocalSet::new();
+    local
+        .run_until(async {
+            let (_conn, io_task) = AgentSideNatsConnection::with_jetstream_gated_until_ready(
+                MockAgent::new(),
+                AdmitAll,
+                nats,
+                factory,
+                test_prefix(),
+                |fut| {
+                    tokio::task::spawn_local(fut);
+                },
+                std::future::pending(),
+                ready,
+            );
+
+            let result = io_task.await;
+            assert!(result.is_err(), "startup must fail without a COMMANDS consumer");
+            assert!(
+                matches!(
+                    started.try_recv(),
+                    Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+                ),
+                "failed subscribe must not signal ready"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn serve_global_subscribes_to_global_and_ext() {
     let nats = MockNatsClient::new();
     let agent = MockAgent::new();
@@ -831,6 +910,7 @@ async fn serve_js_dispatches_message() {
                     tokio::task::spawn_local(fut);
                 },
                 std::future::pending(),
+                tokio::sync::oneshot::channel().0,
             )
             .await;
 
@@ -868,6 +948,7 @@ async fn serve_js_handles_consumer_stream_error() {
                     tokio::task::spawn_local(fut);
                 },
                 std::future::pending(),
+                tokio::sync::oneshot::channel().0,
             )
             .await;
         })
@@ -893,6 +974,7 @@ async fn serve_js_consumer_creation_failure() {
                     tokio::task::spawn_local(fut);
                 },
                 std::future::pending(),
+                tokio::sync::oneshot::channel().0,
             )
             .await;
             assert!(result.is_err());
@@ -1852,6 +1934,7 @@ async fn stopping_nacks_in_flight_and_undispatched_commands_and_returns() {
                             tokio::task::spawn_local(fut);
                         },
                         async move { stop.notified().await },
+                        tokio::sync::oneshot::channel().0,
                     )
                     .await
                 }
@@ -2007,6 +2090,7 @@ async fn serve_js_does_not_dispatch_a_redelivery_of_an_in_flight_command() {
                             tokio::task::spawn_local(fut);
                         },
                         std::future::pending(),
+                        tokio::sync::oneshot::channel().0,
                     )
                     .await
                 }
@@ -2080,6 +2164,7 @@ async fn serve_js_recreates_a_lost_consumer() {
                     tokio::task::spawn_local(fut);
                 },
                 std::future::pending(),
+                tokio::sync::oneshot::channel().0,
             )
             .await;
             yield_until(|| !nats.published_messages().is_empty()).await;
@@ -2118,6 +2203,7 @@ async fn durable_configs_around_a_loss() -> Vec<async_nats::jetstream::consumer:
                     tokio::task::spawn_local(fut);
                 },
                 std::future::pending(),
+                tokio::sync::oneshot::channel().0,
             )
             .await
             .unwrap();
@@ -2175,6 +2261,7 @@ async fn a_commands_stream_that_is_not_a_work_queue_is_refused_before_any_consum
         &test_prefix(),
         |_| {},
         std::future::pending(),
+        tokio::sync::oneshot::channel().0,
     )
     .await;
 

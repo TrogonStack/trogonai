@@ -371,6 +371,54 @@ Session should start immediately and may request a focus during the turn.
 Without review enabled, the worker makes no input requests. A review choice
 never authorizes a tool call.
 
+### Run one review on the installed Session
+
+When the launch owner also hosts the measured guest, set the turn limit to
+`NonZeroU32::MIN` and use `BeforePrompt`. Call
+`SessionWorker::run_with_owned_session_turn` with the launch from
+`into_review_run`. The callback receives the restricted Peer client and one
+`OwnedSessionTurn` bound to the installed Session. Use the connection revision
+from the authenticated owner and a fresh turn ID for this invocation.
+
+```rust,no_run
+|rpc, turn| async move {
+    run_enrolled_once(&rpc, acp_client, acp_responder, run, async move |prompt| {
+        let answer = turn.run(revision, turn_id, prompt).await
+            .map_err(|_| anyhow::anyhow!("Session turn failed"))?;
+        Ok(answer.text)
+    }).await
+}
+```
+
+Preprovision the streams for a dedicated ACP prefix. Use lowercase ASCII
+letters, digits, underscores and hyphens. Never share a prefix between
+Sessions because client subscriptions and stream reads span the prefix.
+
+1. Add the grants from `trogon_team_rpc::AcpClientPermissions::for_assigned_session`
+   to the client's own reply inbox permissions. Pass `None` for the responder
+   inbox unless the Agent makes client requests. For those requests, pass its
+   dedicated inbox prefix without a trailing wildcard.
+2. Use a separate connection for the responder. Apply
+   `acp_nats_agent::AgentPermissions::for_assigned_session` for the same
+   prefix and native Session. The responder needs no Session RPC, model
+   credential or Team storage access.
+
+Use an inbox dedicated to one assignment. The worker rejects a batch
+containing multiple messages. It waits up to 15 seconds for its own
+command subscription to start and checks the reserved message ID, exact prompt and signed focus
+before invoking the guest. It sends a Peer reply only when the ACP text
+matches the guest's sealed answer. A declined review returns the fixed
+reply without starting the responder. After committing a reply and
+acknowledging the original, the worker keeps its attachment for up to
+120 seconds while the sender processes the reply. Only an application
+acknowledgment for that exact reply confirms delivery. If the wait fails,
+check the existing receipt before retrying.
+
+Await the worker inside its supervisor. Stopping the owner cancels any
+in-flight invocation. It cannot undo a provider call that already ran.
+
+### Check worker completion
+
 The worker derives the expected Peer ID from the tenant, caller, installation
 and native Session. It checks both returned IDs, the connector and the
 attachment generation before prompting. After a valid enrollment it tries to detach
@@ -1930,6 +1978,17 @@ provider request and returns the reviewer's output. The Session must seal
 that exact text for the same turn, project, connection, revision and model
 before the ACP responder sends it back. The guest has a 45-second deadline,
 including inference. Token counts come from the test endpoint.
+
+Use `--test_arg=ready_pair_joined_rpc_review_through_owned_session_turn`
+to run the same review directly on the installed Session. Check that the
+sealed guest text reaches the author and the worker stays attached until
+the author acknowledges it. Releasing the binding must preserve the
+independently issued assignment at its original revision. Use
+`--test_arg=ready_pair_joined_rpc_owned_decline` to verify that a decline
+skips the guest and publishes no prompt. To test loss of authority, use
+`--test_arg=ready_pair_joined_rpc_broker_stall`. The test pauses the TLS
+broker until the worker stops, resumes it and checks both records are
+retired, further enrollment and delivery fail, and Session RPC has stopped.
 
 The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host

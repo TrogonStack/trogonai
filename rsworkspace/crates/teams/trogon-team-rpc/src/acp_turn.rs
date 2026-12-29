@@ -13,6 +13,8 @@ mod review_focus;
 mod review_form;
 mod review_slot;
 
+pub(crate) use prompt_text::{peer_message_id, prompt_meta};
+
 #[cfg(test)]
 mod live_tests;
 
@@ -24,7 +26,7 @@ use agent_client_protocol::v1::schema::{CancelNotification, ContentBlock, Prompt
 use anyhow::{Result, bail};
 use client::TurnClient;
 use error::{AcpTurnError, redact_agent_error};
-use prompt_text::{frame_prompt, frame_prompt_with_review, prompt_meta};
+pub(crate) use prompt_text::{frame_prompt, frame_prompt_with_review};
 pub use review_focus::ReviewFocus;
 use std::time::Duration;
 use trogon_peer::MessageId;
@@ -159,7 +161,7 @@ impl AcpTurn {
         Ok(message_id)
     }
 
-    async fn prompt_framed(&mut self, message_id: &str, body: String) -> Result<String> {
+    pub(crate) async fn prompt_framed(&mut self, message_id: &str, body: String) -> Result<String> {
         let message_id = self.start(message_id)?;
         let outcome = self.run_prompt(&message_id, body, None).await;
         self.busy = false;

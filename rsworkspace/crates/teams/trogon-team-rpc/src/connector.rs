@@ -2,7 +2,9 @@
 //! the sender's idempotency index, are the recovery point on reconnect.
 
 mod claimed;
+mod once;
 pub use claimed::{ClaimedAssignment, run_claimed};
+pub(crate) use once::run_attached_once_confirmed;
 
 use std::{
     num::{NonZeroU32, NonZeroU64},

@@ -16,7 +16,7 @@ const READY_PERSON: &str = "person.fixture";
 
 /// TLS JetStream broker for verified Ready Session to packaged Peer handoff tests.
 pub(crate) struct Broker {
-    server: TlsTestServer,
+    pub(super) server: TlsTestServer,
     pub(crate) account_id: String,
     service: KeyPair,
     /// Least-privilege Session RPC service identity for the approved Ready person.
@@ -65,25 +65,15 @@ fn owner_permissions(account_id: &str) -> serde_json::Value {
 }
 
 fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<String>) {
-    let prefix = acp_prefix(caller);
-    if caller == "remy" {
-        publish.push(format!("_INBOX.demo.acp.{prefix}.>"));
-    }
-    let stream_prefix = prefix.to_ascii_uppercase();
-    publish.push(format!("$JS.API.CONSUMER.CREATE.{stream_prefix}_CLIENT_OPS"));
-    publish.push(format!("$JS.ACK.{stream_prefix}_RESPONSES.>"));
-    subscribe.push(format!("{prefix}.v1.session.*.client.>"));
-    for method in ["prompt", "cancel"] {
-        publish.push(format!("{prefix}.v1.session.session-{caller}.agent.{method}"));
-    }
-    for kind in ["CLIENT_OPS", "RESPONSES"] {
-        let stream = format!("{stream_prefix}_{kind}");
-        publish.push(format!("$JS.API.STREAM.INFO.{stream}"));
-        publish.push(format!("$JS.API.STREAM.MSG.GET.{stream}"));
-        for verb in ["CREATE", "INFO", "DELETE", "MSG.NEXT"] {
-            publish.push(format!("$JS.API.CONSUMER.{verb}.{stream}.>"));
-        }
-    }
+    let prefix = AcpPrefix::new(acp_prefix(caller)).expect("fixture ACP prefix");
+    let session = AcpSessionId::new(format!("session-{caller}")).expect("fixture ACP session");
+    // Only the reviewer Peer answers agent-side request/reply on the responder inbox.
+    let responder_inbox = (caller == "remy").then(|| format!("_INBOX.demo.acp.{}", prefix.as_str()));
+    let grants =
+        trogon_team_rpc::AcpClientPermissions::for_assigned_session(&prefix, &session, responder_inbox.as_deref())
+            .expect("fixture ACP client grants");
+    publish.extend(grants.publish_allow().iter().cloned());
+    subscribe.extend(grants.subscribe_allow().iter().cloned());
 }
 
 impl Broker {

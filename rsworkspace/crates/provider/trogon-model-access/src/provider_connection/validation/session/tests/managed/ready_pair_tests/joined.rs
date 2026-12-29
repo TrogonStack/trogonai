@@ -6,7 +6,7 @@ use futures_util::StreamExt;
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
 use trogon_peer_nats::PeerRpcClientError;
-use trogon_team_nats::VerifiedBrokerAccount;
+use trogon_team_nats::{ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount};
 use trogon_team_rpc::{ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_attached};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::model_access::provider_management::v1alpha1::RunSessionTurnResponse;
@@ -34,9 +34,12 @@ pub(in super::super::super) enum JoinedRpc {
     Shutdown,
     Completion,
     Withdrawn,
+    BrokerStall,
     Handoff,
     SignedReview,
     GuestReview,
+    OwnedGuestReview,
+    OwnedDecline,
     DeclineReview,
 }
 
@@ -59,7 +62,11 @@ async fn probe(client: &async_nats::Client, tenant: &str, person: &str) -> async
 async fn check(case: JoinedRpc) {
     let broker = Broker::with_review_input(matches!(
         case,
-        JoinedRpc::SignedReview | JoinedRpc::GuestReview | JoinedRpc::DeclineReview
+        JoinedRpc::SignedReview
+            | JoinedRpc::GuestReview
+            | JoinedRpc::OwnedGuestReview
+            | JoinedRpc::OwnedDecline
+            | JoinedRpc::DeclineReview
     ))
     .await;
     Box::pin(run_managed_session(
@@ -116,6 +123,24 @@ async fn ready_pair_joined_rpc_signed_decline_returns_without_prompting_over_tls
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_review_through_measured_guest_over_tls() {
     check(JoinedRpc::GuestReview).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_review_through_owned_session_turn_over_tls() {
+    check(JoinedRpc::OwnedGuestReview).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_owned_decline_does_not_invoke_session_over_tls() {
+    check(JoinedRpc::OwnedDecline).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_broker_stall_drops_worker_before_cleanup_over_tls() {
+    check(JoinedRpc::BrokerStall).await;
 }
 
 impl ManagedSession {
@@ -252,7 +277,7 @@ impl ManagedSession {
                 assert!(assignments.entry(&inventory_key).await.unwrap().is_none());
                 assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
             }
-            JoinedRpc::Shutdown | JoinedRpc::Completion | JoinedRpc::Withdrawn => {
+            JoinedRpc::Shutdown | JoinedRpc::Completion | JoinedRpc::Withdrawn | JoinedRpc::BrokerStall => {
                 let lead = routes
                     .own_team_session(
                         self.history.runtime.clone(),
@@ -267,7 +292,7 @@ impl ManagedSession {
                 let team_host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
                 let (enrolled, started) = oneshot::channel();
                 let (stop, shutdown) = oneshot::channel();
-                let (finish, finished) = oneshot::channel();
+                let (mut finish, finished) = oneshot::channel();
                 let joined = worker().run_with_owned_peer(
                     &owner,
                     js,
@@ -297,31 +322,43 @@ impl ManagedSession {
                         ContentType::Protobuf,
                     );
                     assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 3));
-                    match case {
-                        JoinedRpc::Shutdown => stop.send(()).unwrap(),
-                        JoinedRpc::Completion => finish.send(42).unwrap(),
-                        JoinedRpc::Withdrawn => {
-                            review_grant.send_replace(false);
+                    let closed = match case {
+                        JoinedRpc::BrokerStall => {
+                            // The only receiver is held by the running callback. The
+                            // broker stays suspended until the supervisor drops it.
+                            let stall = broker.server.stall_until(Duration::from_secs(25), finish.closed());
+                            let ((), closed) = tokio::join!(stall, &mut joined);
+                            closed
                         }
-                        JoinedRpc::FailedStartup
-                        | JoinedRpc::Handoff
-                        | JoinedRpc::SignedReview
-                        | JoinedRpc::GuestReview
-                        | JoinedRpc::DeclineReview => unreachable!(),
-                    }
-                    let closed = joined.await;
+                        _ => {
+                            match case {
+                                JoinedRpc::Shutdown => stop.send(()).unwrap(),
+                                JoinedRpc::Completion => finish.send(42).unwrap(),
+                                JoinedRpc::Withdrawn => {
+                                    review_grant.send_replace(false);
+                                }
+                                _ => unreachable!(),
+                            }
+                            joined.await
+                        }
+                    };
                     match case {
                         JoinedRpc::Shutdown => assert_eq!(closed.unwrap(), None),
                         JoinedRpc::Completion => assert_eq!(closed.unwrap(), Some(42)),
+                        JoinedRpc::BrokerStall => assert!(
+                            matches!(
+                                closed,
+                                Err(SessionPeerError::Peer(
+                                    TeamBindingError::Ready(_) | TeamBindingError::Assignment
+                                ))
+                            ),
+                            "{closed:?}"
+                        ),
                         JoinedRpc::Withdrawn => assert!(matches!(
                             closed,
                             Err(SessionPeerError::Peer(TeamBindingError::Assignment))
                         )),
-                        JoinedRpc::FailedStartup
-                        | JoinedRpc::Handoff
-                        | JoinedRpc::SignedReview
-                        | JoinedRpc::GuestReview
-                        | JoinedRpc::DeclineReview => unreachable!(),
+                        _ => unreachable!(),
                     }
                     assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
                     assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
@@ -338,13 +375,27 @@ impl ManagedSession {
 
                     team_host.stop().await.unwrap();
                 };
-                tokio::time::timeout(Duration::from_secs(60), lead.supervise(Box::pin(lead_worker)))
-                    .await
-                    .expect("lead ownership must release after joined shutdown")
-                    .unwrap();
+                if matches!(case, JoinedRpc::BrokerStall) {
+                    // Both monitors share the broker. Lead withdrawal must not
+                    // cancel the assertions or the future that resumes the broker.
+                    tokio::time::timeout(Duration::from_secs(70), Box::pin(lead_worker))
+                        .await
+                        .unwrap();
+                    let _ = lead.stop().await;
+                } else {
+                    tokio::time::timeout(Duration::from_secs(60), lead.supervise(Box::pin(lead_worker)))
+                        .await
+                        .expect("lead ownership must release after joined shutdown")
+                        .unwrap();
+                }
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
             }
-            JoinedRpc::Handoff | JoinedRpc::SignedReview | JoinedRpc::GuestReview | JoinedRpc::DeclineReview => {
+            JoinedRpc::Handoff
+            | JoinedRpc::SignedReview
+            | JoinedRpc::GuestReview
+            | JoinedRpc::OwnedGuestReview
+            | JoinedRpc::OwnedDecline
+            | JoinedRpc::DeclineReview => {
                 let lead = routes
                     .own_team_session(
                         self.history.runtime.clone(),
@@ -359,10 +410,31 @@ impl ManagedSession {
                 let team_host = Host::start(broker.host(), js, &sender.project_id).await.unwrap();
                 let review = matches!(
                     case,
-                    JoinedRpc::SignedReview | JoinedRpc::GuestReview | JoinedRpc::DeclineReview
+                    JoinedRpc::SignedReview
+                        | JoinedRpc::GuestReview
+                        | JoinedRpc::OwnedGuestReview
+                        | JoinedRpc::OwnedDecline
+                        | JoinedRpc::DeclineReview
                 );
                 let acp = worker_client.clone();
-                let owned = launch(routes.tenant.as_str());
+                let direct = matches!(case, JoinedRpc::OwnedGuestReview | JoinedRpc::OwnedDecline);
+                let (owned, issued) = if direct {
+                    let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
+                    let attempt = review_ready.launch();
+                    let pin = ReadyAttemptPin::new(&attempt.attempt, attempt.start_digest).unwrap();
+                    let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
+                    let revision = issuer
+                        .create(review_ready.identity(), &account, &pin, &remy, u64::MAX)
+                        .await
+                        .unwrap();
+                    let claim =
+                        OwnedPeerLaunch::from_preissued(&review_ready, account.clone(), js, broker.requester("remy"))
+                            .await
+                            .unwrap();
+                    (claim, Some((issuer, account, pin, revision)))
+                } else {
+                    (launch(routes.tenant.as_str()), None)
+                };
                 let (owned, run) = if review {
                     owned
                         .into_review_run(
@@ -382,17 +454,62 @@ impl ManagedSession {
                     // The worker gets only its restricted RPC and ACP clients.
                     let (admit, admitted) = oneshot::channel();
                     let (start, start_worker) = oneshot::channel();
-                    let (completed, completion) = oneshot::channel();
+                    let (completed, mut completion) = oneshot::channel();
                     let (release, released) = oneshot::channel();
-                    let joined = worker().run_with_owned_peer(
+                    use super::guest_handoff::{self, PinnedSessionTurn};
+                    let row = super::super::provider_wire::ProviderWire::for_driver(&review_policy.driver);
+                    let responder = if direct {
+                        Some(broker.agent_client("remy").await)
+                    } else {
+                        None
+                    };
+                    let (seal, sealed) = oneshot::channel();
+                    let guest_routes = attached.clone();
+                    let pinned = PinnedSessionTurn {
+                        expected: reviewer.expected_turn.clone(),
+                        key: reviewer.history.key.clone(),
+                        tenant: routes.tenant.to_string(),
+                        person: person.clone(),
+                        project: review_ready.identity().project_id().value.clone(),
+                        connection: review_ready.identity().primary().route.connection_id.value.clone(),
+                        revision: turn::revision(&review_routes, &review_ready).await.as_u64(),
+                    };
+                    let guest_pin = pinned.clone();
+                    let joined = worker().run_with_owned_session_turn(
                         &owner,
                         js,
                         owned,
                         worker_client,
-                        |rpc| async move {
+                        |rpc, turn| async move {
                             admit.send(()).unwrap();
-                            start_worker.await.unwrap();
-                            let result = run_enrolled_attached(&rpc, acp, run).await;
+                            let task: String = start_worker.await.unwrap();
+                            let result = if let Some(agent) = responder {
+                                trogon_team_rpc::run_enrolled_once(
+                                    &rpc,
+                                    acp,
+                                    agent,
+                                    run,
+                                    async move |prompt: String| {
+                                        assert!(matches!(case, JoinedRpc::OwnedGuestReview), "decline invoked guest");
+                                        ensure_assigned_prompt(&prompt, &task)?;
+                                        let reply = guest_handoff::serve_turn(
+                                            guest_handoff::Endpoint::Owned(turn),
+                                            &guest_routes,
+                                            row,
+                                            guest_pin,
+                                            custody,
+                                            prompt,
+                                        )
+                                        .await?;
+                                        seal.send(reply.clone())
+                                            .map_err(|_| anyhow::anyhow!("observer closed"))?;
+                                        Ok(reply)
+                                    },
+                                )
+                                .await
+                            } else {
+                                run_enrolled_attached(&rpc, acp, run).await
+                            };
                             completed.send(result).unwrap();
                             released.await.unwrap();
                         },
@@ -434,28 +551,31 @@ impl ManagedSession {
                             .await
                             .unwrap();
                         observer.flush().await.unwrap();
-                        let drive = async {
-                            start.send(()).unwrap();
-                            let resume = async {
-                                resume_when_attached(&team_host, &recipient.agent_id, &id).await?;
-                                match case {
-                                    JoinedRpc::SignedReview | JoinedRpc::GuestReview => {
-                                        team_host.answer_review(&id, "security").await?
-                                    }
-                                    JoinedRpc::DeclineReview => team_host.answer_review(&id, "decline").await?,
-                                    _ => {}
+                        let expected = task.clone();
+                        let resume = async {
+                            start.send(expected).unwrap();
+                            resume_when_attached(&team_host, &recipient.agent_id, &id).await?;
+                            match case {
+                                JoinedRpc::SignedReview | JoinedRpc::GuestReview | JoinedRpc::OwnedGuestReview => {
+                                    team_host.answer_review(&id, "security").await?
                                 }
-                                Ok::<_, anyhow::Error>(())
-                            };
-                            tokio::try_join!(resume, async {
-                                completion
-                                    .await
-                                    .map_err(|_| anyhow::anyhow!("owner stopped before worker completion"))??;
-                                Ok::<_, anyhow::Error>(())
-                            })?;
+                                JoinedRpc::DeclineReview | JoinedRpc::OwnedDecline => {
+                                    team_host.answer_review(&id, "decline").await?
+                                }
+                                _ => {}
+                            }
                             Ok::<_, anyhow::Error>(())
                         };
-                        let reply = if matches!(case, JoinedRpc::DeclineReview) {
+                        let drive = async {
+                            resume.await?;
+                            if direct {
+                                wait_for_unread_reply(&team_host, &id, &mut completion).await?;
+                            } else {
+                                (&mut completion).await??;
+                            }
+                            Ok::<_, anyhow::Error>(())
+                        };
+                        let reply = if matches!(case, JoinedRpc::DeclineReview | JoinedRpc::OwnedDecline) {
                             // Provision the client feed, but start no reviewer. Even a
                             // transient prompt would increment the durable stream sequence.
                             let prefix = acp_nats::AcpPrefix::new("checkout_reviewer").unwrap();
@@ -470,19 +590,12 @@ impl ManagedSession {
                             let mut stream = js.get_stream(name).await.unwrap();
                             assert_eq!(stream.info().await.unwrap().state.last_sequence, 0);
                             "No review ran because the signed review choice was declined or expired.".to_owned()
+                        } else if matches!(case, JoinedRpc::OwnedGuestReview) {
+                            drive.await.unwrap();
+                            check_review_prompt(&mut prompts, true).await;
+                            sealed.await.unwrap()
                         } else if matches!(case, JoinedRpc::GuestReview) {
-                            use super::guest_handoff::{self, PinnedSessionTurn};
-                            let pinned = PinnedSessionTurn {
-                                expected: reviewer.expected_turn.clone(),
-                                key: reviewer.history.key.clone(),
-                                tenant: routes.tenant.to_string(),
-                                person: person.clone(),
-                                project: review_ready.identity().project_id().value.clone(),
-                                connection: review_ready.identity().primary().route.connection_id.value.clone(),
-                                revision: turn::revision(&review_routes, &review_ready).await.as_u64(),
-                            };
                             let (send, receive) = tokio::sync::mpsc::channel(1);
-                            let row = super::super::provider_wire::ProviderWire::for_driver(&review_policy.driver);
                             let relay =
                                 guest_handoff::serve(receive, broker.relay().await, &attached, row, pinned, custody);
                             let responder = peer::served_turn_with_relay(
@@ -513,6 +626,13 @@ impl ManagedSession {
                         super::finish_handoff(broker, &team_host, &sender.agent_id, &recipient.agent_id, id, reply)
                             .await
                             .unwrap();
+                        if direct {
+                            tokio::time::timeout(Duration::from_secs(15), completion)
+                                .await
+                                .unwrap()
+                                .unwrap()
+                                .unwrap();
+                        }
                         // Keep both owners visible until both receipts have been checked.
                         release.send(()).unwrap();
                         team_host
@@ -520,6 +640,19 @@ impl ManagedSession {
                     let (closed, team_host) = tokio::join!(Box::pin(joined), Box::pin(operate));
                     assert_eq!(closed.unwrap(), Some(()));
                     assert!(tombstoned(sessions.entry(&session_key).await.unwrap()));
+                    if let Some((issuer, account, pin, revision)) = issued {
+                        // Releasing a claim must leave the issuer's original record intact.
+                        assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
+                        let current = issuer
+                            .read_nonexclusive(review_ready.identity(), &account, &pin)
+                            .await
+                            .unwrap();
+                        assert_eq!(current.revision(), revision);
+                        issuer
+                            .revoke(review_ready.identity(), &account, &pin, &remy, revision)
+                            .await
+                            .unwrap();
+                    }
                     assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
                     assert_eq!(access.resolve("remy").await, Err(TeamServiceError::Denied));
                     team_host.stop().await.unwrap();
@@ -533,6 +666,40 @@ impl ManagedSession {
         }
         assert_eq!(endpoint().await.status, Some(async_nats::StatusCode::NO_RESPONDERS));
     }
+}
+
+// The reviewer must still be attached when the author starts consuming the reply.
+async fn wait_for_unread_reply(
+    host: &Host,
+    id: &str,
+    completion: &mut oneshot::Receiver<Result<(), TrustedPeerRunError>>,
+) -> anyhow::Result<()> {
+    let observe = async {
+        loop {
+            let activity = host.activity().await?;
+            let original = activity.entries.iter().any(|entry| {
+                entry.handoff_id.as_deref() == Some(id) && entry.status.as_deref() == Some("acknowledged")
+            });
+            let reply = activity
+                .entries
+                .iter()
+                .any(|entry| entry.reply_to.as_deref() == Some(id) && entry.status.as_deref() != Some("acknowledged"));
+            if original && reply {
+                return Ok::<_, anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        biased;
+        outcome = &mut *completion => panic!("worker stopped before reply acknowledgment: {outcome:?}"),
+        result = tokio::time::timeout(Duration::from_secs(125), observe) => result??,
+    }
+    assert!(matches!(
+        completion.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    Ok(())
 }
 
 async fn resume_when_attached(host: &Host, agent_id: &str, id: &str) -> anyhow::Result<()> {
@@ -577,4 +744,19 @@ async fn check_review_prompt(prompts: &mut async_nats::Subscriber, review: bool)
     } else {
         assert!(!text.text.lines().any(|line| line.starts_with("Trusted review focus:")));
     }
+}
+
+fn ensure_assigned_prompt(prompt: &str, expected: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(prompt.contains("untrusted"), "missing trust boundary");
+    let payload: serde_json::Value = serde_json::from_str(
+        prompt
+            .lines()
+            .last()
+            .ok_or_else(|| anyhow::anyhow!("missing peer frame"))?,
+    )?;
+    anyhow::ensure!(
+        payload["messages"][0]["text"].as_str() == Some(expected),
+        "unexpected peer text"
+    );
+    Ok(())
 }
