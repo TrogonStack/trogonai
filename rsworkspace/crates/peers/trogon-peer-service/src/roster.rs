@@ -59,6 +59,11 @@ where
         for peer in members {
             match self.authorize(owner, &peer, PeerOperation::ReadPeer) {
                 Ok(_) => {}
+                // A raw continuation is itself a disclosure. A catalog that
+                // ends a full page outside the permit cannot safely advance.
+                Err(PeerApplicationError::Denied(_)) if next_page_token.as_deref() == Some(peer.as_str()) => {
+                    return Err(PeerApplicationError::Scope);
+                }
                 Err(PeerApplicationError::Denied(_)) => continue,
                 Err(error) => return Err(error),
             }

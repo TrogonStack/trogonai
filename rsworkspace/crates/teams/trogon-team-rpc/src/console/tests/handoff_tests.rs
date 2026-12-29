@@ -3,6 +3,7 @@ mod broker;
 pub(super) mod issuer;
 mod operator_tests;
 mod recovery_tests;
+mod roster_pages_tests;
 mod send_vault_tests;
 mod setup;
 mod watch_tests;
