@@ -6,6 +6,7 @@ import json
 import os
 import secrets
 import select
+import shutil
 import signal
 import subprocess
 import tarfile
@@ -33,8 +34,11 @@ def unpack(directory):
             member.name == "trogonai" and member.isfile() and member.mode & 0o100,
             "expected one executable named trogonai at the archive root",
         )
-        package.extract(member, directory, filter="data")
-    return directory / "trogonai"
+        binary = directory / "trogonai"
+        with package.extractfile(member) as source, binary.open("xb") as output:
+            shutil.copyfileobj(source, output)
+        binary.chmod(member.mode & 0o755)
+    return binary
 
 
 class Model(BaseHTTPRequestHandler):
