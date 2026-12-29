@@ -6,9 +6,10 @@ use bytes::Bytes;
 use trogon_nats::AdvancedMockNatsClient;
 use trogonai_proto::google::rpc::{Code, Status};
 use trogonai_proto::grpc_nats_micro::v1::{SayRequest, SayResponse};
+use trogonai_proto::nats::micro::v1alpha1::MethodOptions;
 
 use super::{RequestError, request};
-use crate::binding::{EndpointBinding, ServiceBinding};
+use crate::binding::{EndpointBinding, SelectionError, ServiceBinding};
 use crate::constants::HEADER_ERROR_CODE;
 use crate::content_type::ContentType;
 use crate::discovery_metadata::DiscoveryMetadata;
@@ -145,9 +146,6 @@ async fn reports_a_round_trip_that_outlives_its_deadline() {
 
 #[tokio::test]
 async fn selecting_an_allowed_route_publishes_exactly_once_regardless_of_list_order() {
-    use crate::SelectionError;
-    use trogonai_proto::nats::micro::v1alpha1::MethodOptions;
-
     for subjects in [["echo.send", "legacy.send"], ["legacy.send", "echo.send"]] {
         let options = MethodOptions {
             endpoint_subjects: subjects.into_iter().map(str::to_owned).collect(),
