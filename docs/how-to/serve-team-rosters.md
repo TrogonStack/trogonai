@@ -1043,6 +1043,18 @@ Archive the channel and move new discussions to a new channel. Older
 histories already at the limit remain readable but cannot accept changes.
 Project and Team access checks still apply on every request.
 
+For a joined, open channel, `ReadChannel` reports how many more posts
+fit at the returned revision. The Console warns when space runs low.
+The `team-channel read` command and `team_channel_read` tool return
+`post_capacity` as `available` above 16 posts, `low` for 1 to 16 and
+`exhausted` for zero. Older hosts omit the field. Other activity can
+change the estimate before you send.
+
+If you lost the response to the last post, retry it unchanged even
+when the channel is full. The host can return the original receipt
+without adding another event. In the Console, choose **Send** again
+before editing the message, mentions or reply target.
+
 ### Find a channel across pages
 
 Use `team-channel` with the connection settings below and the subcommand

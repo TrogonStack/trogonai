@@ -13,13 +13,13 @@ use trogon_peer_mcp::{
 };
 use trogonai_proto::peers::v1alpha1 as v1;
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ChannelSummary, ClaimWorkRequest, ClaimWorkResponse,
-    CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetJobRequest, GetJobResponse, GetWorkRequest,
-    GetWorkResponse, JobPlan, JobStepView, JobView, JoinChannelRequest, JoinChannelResponse, LeaveChannelRequest,
-    LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest, ListEligibleWorkResponse,
-    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
-    RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
-    WorkView,
+    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ChannelPostCapacity, ChannelSummary, ClaimWorkRequest,
+    ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetJobRequest, GetJobResponse,
+    GetWorkRequest, GetWorkResponse, JobPlan, JobStepView, JobView, JoinChannelRequest, JoinChannelResponse,
+    LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest,
+    ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse,
+    RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest,
+    SubmitStepResultResponse, WorkView,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +52,7 @@ enum JobCall {
 struct ChannelBackend {
     calls: Arc<Mutex<Vec<ChannelCall>>>,
     list_response: Arc<Mutex<ListChannelsResponse>>,
+    read_response: Arc<Mutex<ReadChannelResponse>>,
 }
 
 #[derive(Clone)]
@@ -259,20 +260,7 @@ impl TeamChannelBackend for ChannelBackend {
         if request.channel_id.as_deref() == Some("unavailable") {
             return Err(std::io::Error::other("secret-channel-body"));
         }
-        Ok(ReadChannelResponse {
-            revision: Some(2),
-            joined: Some(true),
-            archived: Some(false),
-            cursor: Some(1),
-            posts: vec![trogonai_proto::teams::ChannelPost {
-                revision: Some(2),
-                message_id: Some("msg-1".into()),
-                sender: Some("agent:quinn".into()),
-                text: Some("secret-channel-body".into()),
-                reply_to: None,
-                mentions: vec!["agent:remy".into()],
-            }],
-        })
+        Ok(self.read_response.lock().expect("read").clone())
     }
 }
 
@@ -373,10 +361,29 @@ fn work_view() -> WorkView {
     }
 }
 
+fn default_channel_read() -> ReadChannelResponse {
+    ReadChannelResponse {
+        revision: Some(2),
+        joined: Some(true),
+        archived: Some(false),
+        cursor: Some(1),
+        posts: vec![trogonai_proto::teams::ChannelPost {
+            revision: Some(2),
+            message_id: Some("msg-1".into()),
+            sender: Some("agent:quinn".into()),
+            text: Some("secret-channel-body".into()),
+            reply_to: None,
+            mentions: vec!["agent:remy".into()],
+        }],
+        post_capacity: None,
+    }
+}
+
 fn channel_backend(list: ListChannelsResponse) -> ChannelBackend {
     ChannelBackend {
         calls: Arc::new(Mutex::new(Vec::new())),
         list_response: Arc::new(Mutex::new(list)),
+        read_response: Arc::new(Mutex::new(default_channel_read())),
     }
 }
 
@@ -1179,6 +1186,48 @@ async fn channel_read_does_not_advance_cursor() {
     assert_eq!(next.after_revision, Some(2));
     assert_eq!(next.limit, Some(1));
     assert_eq!(next.channel_id, first.channel_id);
+}
+
+#[tokio::test]
+async fn channel_read_projects_post_capacity_and_rejects_contradiction() {
+    let channel = channel_backend(default_channel_list());
+    let read = channel.read_response.clone();
+    let adapter = team_adapter(Some(channel), None, None);
+    bind(&adapter).await;
+
+    let absent = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("older host"),
+    );
+    assert!(absent.get("post_capacity").is_none());
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW.into()),
+        ..default_channel_read()
+    };
+    let low = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("low"),
+    );
+    assert_eq!(low["post_capacity"], "low");
+    assert!(low["posts"][0].get("post_capacity").is_none());
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        joined: Some(false),
+        posts: vec![],
+        cursor: None,
+        post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE.into()),
+        ..default_channel_read()
+    };
+    let contradiction = adapter
+        .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+        .await
+        .expect_err("capacity without join");
+    assert_eq!(contradiction.code(), PeerMcpErrorCode::InvalidMetadata);
 }
 
 #[tokio::test]

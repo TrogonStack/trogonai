@@ -23,6 +23,7 @@ struct ChannelPost {
 #[derive(Debug, Deserialize, PartialEq)]
 struct ChannelPage {
     revision: Option<u64>,
+    post_capacity: Option<String>,
     joined: Option<bool>,
     archived: Option<bool>,
     cursor: Option<u64>,
@@ -332,6 +333,7 @@ async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<(
     let mut remy = channel("remy")?;
     remy.args(["read", "--limit", "1"]);
     let remy_first = page(&invoke(remy, None).await?)?;
+    assert_eq!(remy_first.post_capacity.as_deref(), Some("available"));
     assert_eq!(remy_first.cursor, Some(3));
     assert_eq!(remy_first.posts.len(), 1);
     assert_eq!(remy_first.posts[0].text.as_deref(), Some("first"));
@@ -358,6 +360,7 @@ async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<(
     let mut remy = channel("remy")?;
     remy.args(["read", "--limit", "1", "--after-revision", &second_revision.to_string()]);
     let remy_third = page(&invoke(remy, None).await?)?;
+    assert_eq!(remy_third.post_capacity, remy_first.post_capacity);
     assert_eq!(remy_third.cursor, Some(3));
     assert_eq!(remy_third.posts.len(), 1);
     assert_eq!(remy_third.posts[0].text.as_deref(), Some("third"));

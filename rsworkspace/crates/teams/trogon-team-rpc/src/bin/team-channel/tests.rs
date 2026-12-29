@@ -1,4 +1,25 @@
+use buffa::EnumValue;
+use trogonai_proto::teams::{ChannelPost, ChannelPostCapacity};
+
 use super::*;
+
+fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
+    ReadChannelResponse {
+        revision: Some(2),
+        joined: Some(true),
+        archived: Some(false),
+        cursor: Some(1),
+        posts: vec![ChannelPost {
+            revision: Some(2),
+            message_id: Some("msg-1".into()),
+            sender: Some("agent:quinn".into()),
+            text: Some("hello".into()),
+            reply_to: None,
+            mentions: vec![],
+        }],
+        post_capacity: capacity.map(EnumValue::from),
+    }
+}
 
 #[test]
 fn channel_posts_preserve_bytes_and_reject_unbounded_input() -> Result<()> {
@@ -101,6 +122,54 @@ fn list_rejects_ignored_or_mismatched_continuations() -> Result<()> {
     assert_eq!(
         summaries(response, 1, Some("alpha"))?["next_after_channel_id"],
         "release"
+    );
+    Ok(())
+}
+
+#[test]
+fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()> {
+    let older = page(joined_open(None))?;
+    assert!(older.get("post_capacity").is_none());
+    assert_eq!(older["posts"][0]["text"], "hello");
+
+    for (capacity, label) in [
+        (ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE, "available"),
+        (ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW, "low"),
+        (ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED, "exhausted"),
+    ] {
+        assert_eq!(page(joined_open(Some(capacity)))?["post_capacity"], label);
+    }
+
+    assert!(
+        page(joined_open(Some(
+            ChannelPostCapacity::CHANNEL_POST_CAPACITY_UNSPECIFIED
+        )))
+        .is_err()
+    );
+    assert!(
+        page(ReadChannelResponse {
+            post_capacity: Some(EnumValue::from(99)),
+            ..joined_open(None)
+        })
+        .is_err()
+    );
+    assert!(
+        page(ReadChannelResponse {
+            joined: Some(false),
+            posts: vec![],
+            cursor: None,
+            post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE.into()),
+            ..joined_open(None)
+        })
+        .is_err()
+    );
+    assert!(
+        page(ReadChannelResponse {
+            archived: Some(true),
+            post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW.into()),
+            ..joined_open(None)
+        })
+        .is_err()
     );
     Ok(())
 }

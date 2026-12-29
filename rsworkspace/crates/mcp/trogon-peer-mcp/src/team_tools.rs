@@ -112,7 +112,7 @@ pub(crate) async fn channel_read<B: TeamChannelBackend>(
         })
         .await
         .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;
-    json_result(channel_page(response))
+    json_result(channel_page(response)?)
 }
 
 pub(crate) async fn channel_join<B: TeamChannelBackend>(

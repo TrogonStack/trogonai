@@ -18,7 +18,8 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
         )),
         "team_channel_read" => Some(tool::<ChannelReadInput>(
             "team_channel_read",
-            "Read Team channel membership, revision and unread posts without acknowledging them. Project and Team \
+            "Read Team channel membership, revision and unread posts without acknowledging them. Joined open channels \
+             may include post_capacity as available, low, or exhausted when the host reports it. Project and Team \
              come from connector configuration. Pass the last post revision as after_revision to read the next page. \
              Reading never advances your cursor and never starts a turn.",
         )),

@@ -168,6 +168,67 @@ it('rejects posts outside membership, out-of-range post revisions and invalid ch
   await expect(client.listChannels(input)).rejects.toMatchObject({ code: Code.DataLoss });
 });
 
+function capacityPage(
+  postCapacity: wire.ChannelPostCapacity,
+  overrides: { joined?: boolean; archived?: boolean; posts?: Array<typeof post> } = {},
+) {
+  return response(
+    toBinary(
+      wire.ReadChannelResponseSchema,
+      create(wire.ReadChannelResponseSchema, {
+        joined: overrides.joined ?? true,
+        archived: overrides.archived ?? false,
+        revision: 3n,
+        cursor: overrides.joined === false ? 0n : 2n,
+        posts: overrides.posts ?? (overrides.joined === false ? [] : [post]),
+        postCapacity,
+      }),
+    ),
+  );
+}
+
+it.each([
+  [wire.ChannelPostCapacity.AVAILABLE, 'available'],
+  [wire.ChannelPostCapacity.LOW, 'low'],
+  [wire.ChannelPostCapacity.EXHAUSTED, 'exhausted'],
+] as const)('maps joined-open post capacity %s to %s', async (wireValue, band) => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(capacityPage(wireValue)));
+  await expect(channelClient('verified').readChannel(input)).resolves.toMatchObject({ postCapacity: band });
+});
+
+it('omits post capacity when an older host leaves the field unset', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(page(3n)));
+  const snapshot = await channelClient('verified').readChannel(input);
+  expect(snapshot).not.toHaveProperty('postCapacity');
+});
+
+it('rejects unspecified, unknown or contradictory post capacity values', async () => {
+  const unknown = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    revision: 3n,
+    cursor: 2n,
+    posts: [post],
+    postCapacity: wire.ChannelPostCapacity.AVAILABLE,
+  });
+  const missingArchive = response(toBinary(wire.ReadChannelResponseSchema, unknown));
+  unknown.archived = false;
+  unknown.postCapacity = 99 as wire.ChannelPostCapacity;
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(missingArchive)
+      .mockResolvedValueOnce(capacityPage(wire.ChannelPostCapacity.UNSPECIFIED))
+      .mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, unknown)))
+      .mockResolvedValueOnce(capacityPage(wire.ChannelPostCapacity.LOW, { joined: false, posts: [] }))
+      .mockResolvedValueOnce(capacityPage(wire.ChannelPostCapacity.LOW, { archived: true })),
+  );
+  const client = channelClient('verified');
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await expect(client.readChannel(input)).rejects.toMatchObject({ code: Code.DataLoss });
+  }
+});
+
 it('sends the last displayed post as an exclusive continuation over Connect', async () => {
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(page(4n));
   vi.stubGlobal('fetch', request);

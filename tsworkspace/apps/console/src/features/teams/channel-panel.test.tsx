@@ -150,6 +150,109 @@ it('shows the selected channel and its sender, message ID and mentions', async (
   expect(screen.getAllByText(/Joined/).length).toBeGreaterThan(0);
 });
 
+it('warns when post capacity is low without inventing a capacity value', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'low' })),
+  });
+  await openChannel(client);
+  expect(screen.getByText('This channel has room for at most 16 more posts.')).toBeVisible();
+  expect(screen.queryByText(/available/i)).toBeNull();
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Still room' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+});
+
+it('guides readers when post capacity is exhausted and blocks only new posts', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot({ postCapacity: 'exhausted' })),
+  });
+  await openChannel(client);
+  expect(
+    screen.getByText(
+      'This channel is full. Finish reading, mark the latest post as read and continue in another channel.',
+    ),
+  ).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Too late' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Reply to agent:quinn' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Leave' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Archive' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Mark read through 5' })).toBeEnabled();
+  expect(client.postToChannel).not.toHaveBeenCalled();
+});
+
+it('keeps an exact keyed uncertain retry sendable after exhaustion', async () => {
+  const client = mockClient({
+    postToChannel: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('temporary', Code.Unavailable))
+      .mockResolvedValueOnce({ revision: 7n, messageId: 'msg-2' }),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ postCapacity: 'available' }))
+      .mockResolvedValue(snapshot({ revision: 7n, posts: [], postCapacity: 'exhausted' })),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hold the line' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  await screen.findByText(/This channel is full/);
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(client.postToChannel).mock.calls;
+  expect(calls[1][0]).toEqual(calls[0][0]);
+});
+
+it('clears a stale capacity warning when switching channels', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [summary({ channelId: 'releases' }), summary({ channelId: 'ops' })]),
+    readChannel: vi.fn(async (input) => {
+      if (input.channelId === 'ops') {
+        return snapshot({
+          posts: [{ revision: 8n, messageId: 'msg-ops', sender: 'agent:remy', text: 'In ops', mentions: [] }],
+        });
+      }
+      return snapshot({
+        postCapacity: 'low',
+        posts: [{ revision: 5n, messageId: 'msg-1', sender: 'agent:quinn', text: 'In releases', mentions: [] }],
+      });
+    }),
+  });
+  render(page({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: 'releases' }));
+  expect(await screen.findByText(/at most 16 more posts/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'ops' }));
+  expect(await screen.findByText('In ops')).toBeVisible();
+  expect(screen.queryByText(/at most 16 more posts/)).toBeNull();
+  expect(screen.queryByText(/This channel is full/)).toBeNull();
+});
+
+it('clears a stale capacity warning when access is denied', async () => {
+  const client = mockClient({
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ postCapacity: 'exhausted' }))
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+  });
+  await openChannel(client);
+  expect(screen.getByText(/This channel is full/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText(/This channel is full/)).toBeNull();
+  expect(screen.queryByText(/at most 16 more posts/)).toBeNull();
+});
+
+it('does not invent capacity guidance when the host omits the band', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () => snapshot()),
+  });
+  await openChannel(client);
+  expect(screen.queryByText(/at most 16 more posts/)).toBeNull();
+  expect(screen.queryByText(/This channel is full/)).toBeNull();
+  expect(screen.queryByText(/available/i)).toBeNull();
+});
+
 it('creates a channel without an observed revision', async () => {
   const client = mockClient({
     readChannel: vi.fn(async () => snapshot({ revision: 1n, joined: false, cursor: 0n, posts: [] })),

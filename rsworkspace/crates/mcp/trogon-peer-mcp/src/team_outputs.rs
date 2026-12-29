@@ -1,7 +1,7 @@
 use serde_json::{Map, Value};
 use trogonai_proto::teams::{
-    JobDependency, JobDependencyTarget, JobPanelDef, JobPanelView, JobPlan, JobReviewView, JobStepDef, JobStepView,
-    JobView, ListChannelsResponse, ListEligibleWorkResponse, ReadChannelResponse, WorkView,
+    ChannelPostCapacity, JobDependency, JobDependencyTarget, JobPanelDef, JobPanelView, JobPlan, JobReviewView,
+    JobStepDef, JobStepView, JobView, ListChannelsResponse, ListEligibleWorkResponse, ReadChannelResponse, WorkView,
 };
 
 use crate::PeerMcpError;
@@ -9,7 +9,27 @@ use crate::team_opaque::OpaqueId;
 
 use crate::constants::MAX_LIST_ENTRIES;
 
-pub(crate) fn channel_page(response: ReadChannelResponse) -> Value {
+fn channel_post_capacity(response: &ReadChannelResponse) -> Result<Option<&'static str>, PeerMcpError> {
+    let Some(value) = response.post_capacity.as_ref() else {
+        return Ok(None);
+    };
+    let capacity = value.as_known().ok_or(PeerMcpError::InvalidMetadata)?;
+    let label = match capacity {
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE => "available",
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW => "low",
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED => "exhausted",
+        ChannelPostCapacity::CHANNEL_POST_CAPACITY_UNSPECIFIED => {
+            return Err(PeerMcpError::InvalidMetadata);
+        }
+    };
+    if response.joined != Some(true) || response.archived != Some(false) {
+        return Err(PeerMcpError::InvalidMetadata);
+    }
+    Ok(Some(label))
+}
+
+pub(crate) fn channel_page(response: ReadChannelResponse) -> Result<Value, PeerMcpError> {
+    let post_capacity = channel_post_capacity(&response)?;
     let posts = response
         .posts
         .into_iter()
@@ -24,13 +44,17 @@ pub(crate) fn channel_page(response: ReadChannelResponse) -> Value {
             ]))
         })
         .collect();
-    Value::Object(Map::from_iter([
+    let mut page = Map::from_iter([
         ("revision".into(), response.revision.into()),
         ("joined".into(), response.joined.into()),
         ("archived".into(), response.archived.into()),
         ("cursor".into(), response.cursor.into()),
         ("posts".into(), Value::Array(posts)),
-    ]))
+    ]);
+    if let Some(post_capacity) = post_capacity {
+        page.insert("post_capacity".into(), post_capacity.into());
+    }
+    Ok(Value::Object(page))
 }
 
 pub(crate) fn channel_summaries(response: ListChannelsResponse) -> Result<Value, PeerMcpError> {
@@ -270,3 +294,6 @@ pub(crate) fn job_page(job: JobView) -> Value {
         ),
     ]))
 }
+
+#[cfg(test)]
+mod tests;

@@ -5,9 +5,9 @@ use trogon_decider_runtime::{
     AppendFailure, CommandError, CommandExecution, CommandId, Decider, ReplayLimit, StreamAppend,
 };
 use trogon_team::{
-    AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, ChannelError, ChannelEvent, ChannelPrincipal,
-    ChannelScope, ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel, LeaveChannel, MessageId,
-    PostToChannel, filter_visible_events,
+    AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, ChannelError, ChannelEvent, ChannelPostCapacity,
+    ChannelPrincipal, ChannelScope, ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel,
+    LeaveChannel, MessageId, PostToChannel, filter_visible_events,
 };
 use trogon_team_nats::{ChannelListError, ChannelReadError, ChannelVaultError};
 use trogon_team_service::TeamServiceError as Error;
@@ -208,10 +208,16 @@ impl Channels {
             joined: Some(state.is_member(member)),
             cursor: state.cursor(member),
             posts: vec![],
+            post_capacity: None,
         };
         if !state.is_member(member) {
             return Ok(page);
         }
+        page.post_capacity = state.post_capacity().map(|band| match band {
+            ChannelPostCapacity::Available => wire::ChannelPostCapacity::Available.into(),
+            ChannelPostCapacity::Low => wire::ChannelPostCapacity::Low.into(),
+            ChannelPostCapacity::Exhausted => wire::ChannelPostCapacity::Exhausted.into(),
+        });
         // Keep even mention-heavy pages below the default broker payload
         // limit. The reader advances only through the last post returned.
         // after_revision continues a catch-up page without mutating the cursor.

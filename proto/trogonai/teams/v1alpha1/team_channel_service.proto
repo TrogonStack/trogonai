@@ -114,12 +114,23 @@ message ChannelPost {
   repeated string mentions = 6;
 }
 
+// Additional posts that fit after reserving space for catch-up, leave and archive.
+// Concurrent commands can change this estimate before a post arrives.
+enum ChannelPostCapacity {
+  CHANNEL_POST_CAPACITY_UNSPECIFIED = 0;
+  CHANNEL_POST_CAPACITY_AVAILABLE = 1;
+  CHANNEL_POST_CAPACITY_LOW = 2;
+  CHANNEL_POST_CAPACITY_EXHAUSTED = 3;
+}
+
 message ReadChannelResponse {
   uint64 revision = 1;
   bool joined = 2;
   bool archived = 3;
   uint64 cursor = 4;
   repeated ChannelPost posts = 5;
+  // Only present for current members of an open channel. Older hosts omit it.
+  ChannelPostCapacity post_capacity = 6;
 }
 
 message ListChannelsRequest {
