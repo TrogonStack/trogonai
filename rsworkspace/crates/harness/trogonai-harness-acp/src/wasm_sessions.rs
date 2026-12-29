@@ -158,6 +158,15 @@ impl<S: WasmSessionStore> TurnWriter for WasmTurnWriter<'_, S> {
         next.history
             .compact(summary, prefix, cut)
             .map_err(|_| TurnWriteError::Invalid)?;
+        if !next.adopted_transcript.is_empty()
+            && !trogonai_harness_session::context_history::is_context_compaction(
+                &self.session.state.history,
+                &next.history,
+            )
+        {
+            return Err(TurnWriteError::Invalid);
+        }
+        next.adopted_transcript = Default::default();
         next.updated_at = UnixMillis::new(timestamp_ms);
         self.persist(next).await
     }
@@ -918,7 +927,15 @@ async fn commit_wasm_session_locked_with_usage<S: WasmSessionStore>(
             runtime.conversation_language().clone(),
         )
     };
-    next.history = DurableHistory::restored(history, context_start).ok_or(WasmCommitError::InvalidHistory)?;
+    let history = DurableHistory::restored(history, context_start).ok_or(WasmCommitError::InvalidHistory)?;
+    if !next.adopted_transcript.is_empty() {
+        if trogonai_harness_session::context_history::is_context_compaction(&next.history, &history) {
+            next.adopted_transcript = Default::default();
+        } else if next.history.context_start() != history.context_start() {
+            return Err(WasmCommitError::InvalidHistory);
+        }
+    }
+    next.history = history;
     if turn_usage.is_some() {
         next.recovery_checkpoint = None;
     }

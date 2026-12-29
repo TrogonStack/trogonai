@@ -32,7 +32,6 @@ use crate::lifecycle::{BlockedSettlement, PreparedToolBlockKind, PreparedToolCal
 use crate::parallel_execution::ToolRunError;
 use crate::parallel_execution::{
     ParallelAttemptObserver, ParallelRun, ParallelToolAttempt, ParallelToolRunner, run_parallel_read_only_calls,
-    run_sequential_read_only_calls,
 };
 use crate::runtime_deps::ToolExecutor;
 use crate::runtime_execution_memory::{local_result_status, prepare_tool_model_output};
@@ -264,9 +263,9 @@ pub async fn admit_parallel_group(
 /// deliberately declared `?Send` there. Nothing on this path crosses a thread
 /// to earn the bound back: this crate has no tokio, it builds for
 /// `wasm32-unknown-unknown` where `thread::spawn` does not exist, and the one
-/// concurrent site, `parallel_execution`'s `join_all`, polls its futures in
-/// place. Requiring `Send` here would push a bound through three crates to
-/// buy nothing.
+/// concurrent site, `parallel_execution`'s bounded read runner, polls its
+/// futures in place. Requiring `Send` here would push a bound through three
+/// crates to buy nothing.
 #[async_trait(?Send)]
 pub trait CallPermission {
     /// What may be done about this call, having written the asking down.
@@ -535,11 +534,7 @@ pub async fn run_admitted_group(
             recording: seams.recording,
         };
         let observer: Option<&dyn ParallelAttemptObserver> = Some(&previews);
-        run = Some(if cfg!(target_arch = "wasm32") {
-            run_sequential_read_only_calls(&calls, seams.runner, Some(seams.cancel), observer).await
-        } else {
-            run_parallel_read_only_calls(&calls, seams.runner, Some(seams.cancel), observer).await
-        });
+        run = Some(run_parallel_read_only_calls(&calls, seams.runner, Some(seams.cancel), observer).await);
     }
     note_settled_without_running(&seams, group, prepared).await;
     let attempts: &[ParallelToolAttempt] = run.as_ref().map_or(&[], ParallelRun::attempts);

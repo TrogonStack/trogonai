@@ -1551,3 +1551,175 @@ fn an_answer_cut_off_by_the_token_ceiling_is_still_an_answer() {
         .is_none()
     );
 }
+
+struct Streaming(Mutex<Vec<Result<StreamEvent, ProviderError>>>);
+
+#[async_trait]
+impl StreamProvider for Streaming {
+    async fn stream(&self, _request: ProviderRequest) -> Result<EventStream, ProviderError> {
+        let events = std::mem::take(&mut *self.0.lock().expect("the events are only taken once"));
+        Ok(Box::pin(futures_util::stream::iter(events)))
+    }
+
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(Vec::new())
+    }
+}
+
+fn failure_of(provider: &dyn StreamProvider) -> ProviderError {
+    let clock = clock();
+    let cancel = CancelToken::new();
+    let failure = block_on(stream_gateway_completion(
+        provider,
+        request(),
+        attempt(&clock, &cancel),
+        &mut Watching(|_| {}),
+    ))
+    .expect_err("the attempt fails");
+    let AttemptFailureError::Provider { error, .. } = failure else {
+        panic!("expected a provider failure");
+    };
+    error
+}
+
+fn unsent_connection_loss() -> ProviderError {
+    ProviderError::Transport {
+        message: "no route to host".into(),
+        failure: NetworkFailure {
+            cause: NetworkFailureCause::ConnectivityLost,
+            delivery: Delivery::DefinitelyUnsent,
+        },
+    }
+}
+
+#[test]
+fn a_stream_that_produced_output_before_failing_was_served() {
+    let started = StreamEvent::ToolCallStarted {
+        id: ToolCallId::new("call-1").expect("a printable call id"),
+        name: ToolName::new("web_search").expect("a well-formed tool name"),
+    };
+    for first in [
+        StreamEvent::Content("partial".into()),
+        StreamEvent::Reasoning("hm".into()),
+        started,
+    ] {
+        let error = failure_of(&Streaming(Mutex::new(vec![Ok(first), Err(unsent_connection_loss())])));
+        assert_eq!(Settlement::of(&error), Settlement::Ambiguous);
+        assert!(matches!(
+            error,
+            ProviderError::Transport { failure, .. }
+                if failure.delivery == Delivery::PossiblySent
+                    && failure.cause == NetworkFailureCause::TransportInterrupted
+        ));
+    }
+
+    let error = failure_of(&Streaming(Mutex::new(vec![Err(unsent_connection_loss())])));
+    assert_eq!(Settlement::of(&error), Settlement::Unbilled);
+}
+
+const MISSING_MODEL: &str = r#"{"error":{"code":"model_not_found","message":"no such model"}}"#;
+
+#[test]
+fn a_missing_model_is_refused_for_good_however_it_arrives() {
+    let missing = || ProviderError::Upstream {
+        status: 502,
+        message: MISSING_MODEL.into(),
+    };
+    assert!(RefusedAttempt::of(&missing(), a_refusal_input(AttemptState { consumed: 1, limit: 5 })).is_none());
+    for error in [
+        failure_of(&Answering::with(Err(missing()))),
+        failure_of(&Streaming(Mutex::new(vec![Err(missing())]))),
+    ] {
+        assert!(matches!(error, ProviderError::BadRequest(detail) if detail == MISSING_MODEL));
+    }
+}
+
+#[test]
+fn an_oversized_request_from_any_provider_reaches_recovery_as_a_413() {
+    for detail in [
+        r#"{"type":"error","error":{"type":"request_too_large","message":"too big"}}"#,
+        "HTTP 413",
+        "HTTP 413: payload rejected",
+    ] {
+        let error = failure_of(&Answering::with(Err(ProviderError::BadRequest(detail.into()))));
+        assert!(matches!(error, ProviderError::Upstream { status: 413, message } if message == detail));
+    }
+    let error = failure_of(&Answering::with(Err(ProviderError::BadRequest(
+        "HTTP 400: nope".into(),
+    ))));
+    assert!(matches!(error, ProviderError::BadRequest(_)));
+}
+
+#[test]
+fn recovery_weighs_what_the_failed_attempt_streamed() {
+    let failure = a_transport_failure(NetworkFailureCause::ConnectivityLost, Delivery::DefinitelyUnsent);
+    let shown = StreamProgress {
+        text_bytes: 8,
+        attempt_text_bytes: 8,
+        ..StreamProgress::default()
+    };
+    let account = FailedAttemptAccount::of(&failure, 0, FailureCause::ProviderUnavailable).after(shown);
+    assert_eq!(account.delivery(), Delivery::PossiblySent);
+    assert_eq!(account.cause(), FailureCause::TransportInterrupted);
+
+    let recovery = a_recovery_of(
+        &failure,
+        AttemptRecoveryInput {
+            progress: shown,
+            ..a_failed_attempt()
+        },
+    );
+    assert_eq!(recovery.decision().strategy, Strategy::ContinueResponse);
+    assert!(!recovery.replay_safe());
+}
+
+#[test]
+fn an_unsent_retry_keeps_what_an_earlier_attempt_left_behind() {
+    let failure = a_transport_failure(NetworkFailureCause::TransportInterrupted, Delivery::DefinitelyUnsent);
+    let earlier = StreamProgress {
+        text_bytes: 8,
+        ..StreamProgress::default()
+    };
+    let account = FailedAttemptAccount::of(&failure, 1, FailureCause::TransportInterrupted).after(earlier);
+    assert_eq!(account.delivery(), Delivery::DefinitelyUnsent);
+
+    let continuing = a_recovery_of(
+        &failure,
+        AttemptRecoveryInput {
+            progress: earlier,
+            recovering: Some(Strategy::ContinueResponse),
+            ..a_failed_attempt()
+        },
+    );
+    assert_eq!(continuing.decision().strategy, Strategy::ContinueResponse);
+
+    for (tool, strategy) in [
+        (ToolEvidence::Uncertain, Strategy::ReconcileTool),
+        (ToolEvidence::Confirmed, Strategy::ContinueAfterConfirmedTool),
+        (ToolEvidence::ProvenUnexecuted, Strategy::RegenerateTool),
+    ] {
+        let recovery = a_recovery_of(
+            &failure,
+            AttemptRecoveryInput {
+                tool,
+                recovering: Some(strategy),
+                ..a_failed_attempt()
+            },
+        );
+        assert_eq!(recovery.decision().strategy, strategy);
+    }
+}
+
+#[test]
+fn waiting_out_an_outage_does_not_release_an_uncertain_tool() {
+    let recovery = a_recovery_of(
+        &a_transport_failure(NetworkFailureCause::ConnectivityLost, Delivery::DefinitelyUnsent),
+        AttemptRecoveryInput {
+            tool: ToolEvidence::Uncertain,
+            recovering: Some(Strategy::ReconcileTool),
+            ..a_failed_attempt()
+        },
+    );
+    assert_eq!(recovery.decision().strategy, Strategy::ReconcileTool);
+    assert!(!recovery.decision().reserve_provider_attempt);
+}

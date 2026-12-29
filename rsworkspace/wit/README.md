@@ -10,10 +10,11 @@ host loads the `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, 
 
 | Package | Version | Owns | Worlds |
 | --- | --- | --- | --- |
-| `trogonstack:trogonai` | `0.1.0` | Lifecycle and typed session ABIs | `core`, `terminal`, `embed` |
+| `trogonstack:trogonai` | `0.1.0` | Lifecycle, hosted turns and typed session ABIs | `core`, `terminal`, `embed`, `skills-embed`, `durable-embed`, `durable-bound-embed`, `hosted-acp`, `artifact-services`, `oauth-storage`, `builtin-definitions` |
 | `trogonstack:trogonai-tool` | `0.2.0` | Tool export plus host-admitted workspace/process/PTY/desktop imports | `pure-tool`, `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `pty-tool`, `http-tool`, `desktop-tool` |
 | `trogonstack:trogonai-provider` | `0.1.0` | Model turn stream | `stream-provider`, `http-provider` |
 | `trogonstack:trogonai-hook` | `0.3.0` | Eight agent-lifecycle events plus a pane-bound multiplexer channel | `pure-hook`, `status-hook`, `http-hook` |
+| `trogonstack:trogonai-model-call` | `0.1.0` | Per-model-call policy: the outline of each request and the counts of each answered call, answered with keep, abort or one bounded appended text. Custom because a model call and its request are trogonai product semantics; it imports only its own types | `model-call-plugin` |
 | `trogonstack:trogonai-script` | `0.3.0` | The code-mode JavaScript engine: runs one program, reaching its host only for tool calls, catalogue lookups and console lines. Custom because a sandboxed program whose every call the agent admits is trogonai product semantics | `script-sandbox` |
 | `trogonstack:trogonai-mcp` | `0.2.0` | In-process MCP server catalog/call | `mcp-server`, `mcp-server-next` |
 | `trogonstack:trogonai-lsp` | `0.1.0` | Language services: diagnostics for changed files and navigation (definition, references, hover, symbols), in paths and character columns rather than LSP URIs and offsets. Custom because WASI has no process package and language-server sessions are trogonai product semantics | `language-server` |
@@ -35,6 +36,17 @@ Rust product surface. Existing `core` and
 
 `embed` introduces no dependency package. The WASI packages and digests already
 in `wkg.lock` apply unchanged.
+
+`skills-embed` includes `embed` and adds the `host-skills` import. The host
+supplies an immutable catalog and checks the current `SkillService` grant on
+each read. A resource name is relative to a listed skill. Offsets are byte
+positions at UTF-8 boundaries. Other embedding worlds keep their existing
+imports.
+
+`hosted-acp` runs one ACP turn over standard input and output. Its
+`hosted-model` import accepts headers and a request body. The host owns the
+destination, credential and approval for each POST. See the
+[hosted launcher](../../docs/reference/harness/hosted-wasm.md).
 
 First-party packages live under `wit/deps/trogonstack-trogonai-*-0.1.0/` so they
 version independently of the embed package. Bump a package's `0.1.0` when that
@@ -156,12 +168,13 @@ Documented on the WIT types and enforced by native code today:
 | Host tools | 64 entries; 64 KiB schema and 64 KiB description each |
 | Hooks | 128-byte handler names; 4 KiB block reasons; 64 KiB continuation context; 1 MiB rewritten argument JSON |
 | MCP | 1 MiB discovery frames; 4 MiB feature frames; 8 MiB tool-result frames; 5 MiB encoded images; completion ≤ 100 values / 64 KiB total / 4 KiB each |
+| Model-call plugin | 8 excerpts of 2 KiB each; 4 KiB appended text; 512-byte notice; 8 MiB component; 16 MiB memory and 50 million fuel per invocation |
 
 ## Capability profiles (`trogonai-tool`)
 
 | World | Extra imports | Why not WASI |
 | --- | --- | --- |
-| `pure-tool` | none | Needs no host capability |
+| `pure-tool` | `invocation-context` | Computation without workspace, network or process access |
 | `workspace-read-tool` | `workspace-files` | Host admits paths and lends handles; `wasi:filesystem` preopens a POSIX tree |
 | `workspace-mutation-tool` | `workspace-files` | Staged writes, host authorization, then commit; active |
 | `search-tool` | `workspace-search` | Admitted glob/grep, served by the host from the admitted roots, with grep output mode, context lines, and offset (`grep-options`) and a window, counts, and incomplete flag on the page; WASI 0.3 has no search package |
@@ -187,7 +200,8 @@ tools that are still native.
 | `glob_files`, `grep_files` | `search-tool` (active, component only) |
 | `semantic_search` | `search-tool` (proposed; the host refuses `semantic`) |
 | `write_file`, `edit_file`, `create_folder`, `delete_file`, `rename_file`, `copy_file` | `workspace-mutation-tool` (active, component only) |
-| `memory`, `skill` | `workspace-mutation-tool` |
+| `memory` | `workspace-mutation-tool` |
+| `skill` | `skills-embed` reads host-supplied skills through `host-skills` |
 | `open_file` | `desktop-tool` (active) |
 | `--allow-workspace-files` `read_file` / `write_file` / `edit_file` (wasmtime `--native`) | `workspace-read-tool` / `workspace-mutation-tool` (active; the host serves no file tool of its own) |
 | `bash` / shell (runtime, needs process) | `process-tool` (active as `workspace_execute`) |
@@ -246,6 +260,17 @@ times out, or returns a piece over 1 MiB is skipped and the turn keeps the
 instructions it had. A replaced system prompt is part of the provider's cached
 prefix, so return the same text each turn and put per-turn changes in the turn
 guidance.
+
+Model-call plugins (`trogonai-model-call`, world `model-call-plugin`) run around
+each model call of a turn, retries included, apart from the eight lifecycle
+hook events. The loader refuses any import but the package's own types and
+runs every invocation in a fresh instance. The guest sees the call index and
+the outline of the request; text excerpts are shown only when a Rust host
+grants them. The host builds every message: the guest may keep the request,
+stop it, or append one user message, and a failed or invalid decision stops
+the call. `trogonai-agent acp` and `trogonai-agent ask` load one when their
+launcher sets `TROGONAI_AGENT_MODEL_CALL_COMPONENT` to an absolute path, and
+refuse to start when that selection does not load. Subagents do not inherit it.
 
 MCP: legacy `mcp-server` exports lifecycle, capability discovery, tools,
 resources/templates, prompts, and completion, and imports `host-callbacks`

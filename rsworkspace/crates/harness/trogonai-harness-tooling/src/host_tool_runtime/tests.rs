@@ -725,3 +725,5 @@ fn only_a_reader_the_application_admitted_unattended_is_script_callable() {
         r#"[{"name": "lookup", "description": "Look up", "inputSchema": {"type": "object"}}]"#
     )));
 }
+
+mod hosted_policy_tests;

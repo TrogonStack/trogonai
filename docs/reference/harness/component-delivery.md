@@ -9,15 +9,14 @@ from the tree; where a claim is not proved by a gate, it says so.
 | Piece | Pinned to | Where |
 | --- | --- | --- |
 | WIT package | `trogonstack:trogonai@0.1.0` | `rsworkspace/wit/*.wit` |
-| Guest bindings | `wit-bindgen =0.62.0` | `rsworkspace/crates/harness/trogonai-harness-term`, `rsworkspace/crates/harness/trogonai-harness-core-component` |
-| Host runtime | `wasmtime =49.0.7`, `wasmtime-wasi =49.0.7` (p3), `wasmtime-wasi-http =49.0.7` (p3) | `rsworkspace/crates/harness/trogonai-harness-wasmtime-host` |
+| Guest bindings | `wit-bindgen =0.64.0` | `rsworkspace/crates/harness/trogonai-harness-term`, `rsworkspace/crates/harness/trogonai-harness-core-component` |
+| Host runtime | `wasmtime =51.0.2`, `wasmtime-wasi =51.0.2` (p3), `wasmtime-wasi-http =51.0.2` (p3) | `rsworkspace/crates/harness/trogonai-harness-wasmtime-host` |
 | Tooling | `wasm-tools 1.261.0`, stable Rust with `wasm32-unknown-unknown` | `.config/mise/config.toml` |
 | WASI | Preview 3 (`@0.3.0`) interfaces only: `wasi:cli`, `wasi:clocks`, `wasi:random/random`, `wasi:http/client` | `rsworkspace/wit/worlds.wit` |
 
-Guest bindings, host runtime, and component tooling move together. wit-bindgen
-0.62 emits the component-model async ABI that wasmtime 49 implements; a host
-on another wasmtime major, or a guest built with another wit-bindgen, is not a
-supported pairing and has not been tried.
+Guest bindings, host runtime and component tooling move together. Use the
+versions in `rsworkspace/Cargo.toml` for both sides of the component-model
+async ABI.
 
 ## Profiles (worlds)
 
@@ -26,6 +25,8 @@ supported pairing and has not been tried.
 | `core` | `core-lifecycle` (`initialize`, `run`, `shutdown`); headless ACP over WASI stdin/stdout | `rsworkspace/target/components/trogonai-core.wasm` | `trogonai-harness-core-component` |
 | `terminal` | `terminal-lifecycle`; the interactive TUI over host-owned terminal operations | `rsworkspace/target/components/trogonai-term.wasm` | `trogonai-harness-term` |
 | `embed` | everything in `core` plus the typed `agent` interface (`open`, `reopen`, `session` resource, `events` stream) | `rsworkspace/target/components/trogonai-embed.wasm` | `trogonai-harness-core-component` with feature `embed` |
+| [`hosted-acp`](/reference/harness/hosted-wasm) | `core-lifecycle` for one host-controlled turn over ACP v1 or v2 | `rsworkspace/target/components/trogonai-hosted-acp.wasm` | `trogonai-harness-core-component` with only feature `hosted` |
+| `skills-embed` | Typed `agent` sessions with a host-supplied skill catalog and grant checks on each read | `rsworkspace/target/components/trogonai-skills-embed.wasm` | `trogonai-harness-core-component` with feature `skills-embed` |
 | `workspace-read-tool` | `tool` (`describe`, `call`); reads and lists through host `workspace-read` | `rsworkspace/target/components/trogonai-workspace-read-tool.wasm` (`read_file`), `rsworkspace/target/components/trogonai-list-files-tool.wasm` (`list_files`) | `trogonai-harness-workspace-read-tool`, with feature `list` for the second artifact |
 | `workspace-mutation-tool` | `tool` (`describe`, `call`); stages, authorizes, and commits through host `workspace-mutate` | `rsworkspace/target/components/trogonai-write-tool.wasm` (`write_file`), `rsworkspace/target/components/trogonai-edit-tool.wasm` (`edit_file`), `rsworkspace/target/components/trogonai-create-folder-tool.wasm` (`create_folder`), `rsworkspace/target/components/trogonai-delete-tool.wasm` (`delete_file`), `rsworkspace/target/components/trogonai-rename-tool.wasm` (`rename_file`), `rsworkspace/target/components/trogonai-copy-tool.wasm` (`copy_file`) | `trogonai-harness-mutation-tool`, with feature `edit`, `create-folder`, `delete-file`, `rename-file` or `copy-file` for each artifact after the first |
 | `search-tool` | `tool` (`describe`, `call`); searches through host `workspace-search` | `rsworkspace/target/components/trogonai-grep-tool.wasm` (`grep_files`), `rsworkspace/target/components/trogonai-glob-tool.wasm` (`glob_files`) | `trogonai-harness-search-tool`, with feature `glob` for the second artifact |
@@ -76,8 +77,9 @@ bytes through verbatim. The runner's `headless` world drives `embed` for one
 prompt, with `ask`'s output contract; see
 [headless-output.md](/reference/harness/headless-output#the-same-run-over-webassembly).
 
-Role components under `rsworkspace/wit/deps/` are mostly contract-only. The active tool
-roles are `workspace-read-tool` (guest
+The loader accepts `pure-tool` for computation with invocation context and
+no workspace, network or process access. Shipped tool roles include
+`workspace-read-tool` (guest
 `rsworkspace/target/components/trogonai-workspace-read-tool.wasm`), `workspace-mutation-tool` (guests
 `rsworkspace/target/components/trogonai-write-tool.wasm` and `rsworkspace/target/components/trogonai-edit-tool.wasm`), and `search-tool` (guests
 `rsworkspace/target/components/trogonai-grep-tool.wasm` and `rsworkspace/target/components/trogonai-glob-tool.wasm`), `process-tool` (guest
@@ -89,10 +91,19 @@ loaded by `trogonai_harness_wasmtime_host::tool_role`. One role component descri
 one tool, so the two search tools are two artifacts built from one crate. The
 loader reads the world a component targets from the imports it declares, links
 only that world's imports, and refuses a component that matches no supported
-world. A `stream-provider` component is loaded by `component_roles::provider`
-(see below); MCP-server worlds stay WIT-only until they receive the same
-treatment; hook components are loaded by `component_roles::hook` here and,
-in the interactive CLI, by `trogonai-harness-host-native` (see below).
+world. The host loads `stream-provider` through `component_roles::provider`,
+`mcp-server-next` through `component_roles::mcp` and lifecycle hooks through
+`component_roles::hook`. The interactive CLI uses `trogonai-harness-host-native`
+for hooks. The legacy `mcp-server` world has no loader. The `core` and
+`terminal` guests use separate host imports for the configured MCP client
+and workspace context. Neither import grants direct filesystem access.
+
+The Wasmtime command-line runner leaves the MCP client unavailable. An
+embedding host can create a channel with `McpBrokerHandle::channel`, install
+the handle with `HostState::with_mcp_broker` and run a native task that
+answers the owner's requests. With that grant, the terminal can browse
+resources and prompts on configured servers. Server configuration and
+authentication stay with the host.
 
 `trogonai-harness-wasmtime-host core --provider-component <path.wasm>` installs a
 `stream-provider` component as the guest's provider in place of the host's
@@ -551,21 +562,23 @@ durability or recovery from every crash point; see
 - Clean published-artifact and distribution provenance. Local guest acceptance
   does not establish release readiness.
 - The provider world has a loader and a `core` runner path, exercised only
-  with the offline reference provider. MCP server worlds remain contract-only. The
+  with the offline reference provider. The MCP server component uses
+  `mcp-server-next`. Its tests do not prove live wire transport behavior. The
   `workspace-read-tool`, `workspace-mutation-tool`, `search-tool`, `process-tool`, `check-tool`, `pty-tool`, `http-tool`, and `desktop-tool` roles are active with shipped
   guests and a host call path; other tool worlds still need guests and
   loaders before they ship.
 - The `language-server` role is served by `trogonai-harness-host-native`
   (`language_services::LspComponent`, selected by `TROGONAI_AGENT_LSP_COMPONENT`)
-  and stays contract-only in `trogonai-harness-wasmtime-host`. Its `process`
+  and by the native `core` runner through `--lsp-component`. That runner
+  uses the native adapter to supply `language-sessions` to the guest. The
+  generic role loader and the terminal runner refuse this selection. Its `process`
   import is a separate policy from `process-tool`'s: only commands exactly equal
   to the host's own configured servers start, in a directory inside a workspace
   root; their input stays open for repeated writes; output streams with
   backpressure instead of a total cap; there is no wall-time cap while the
   session lives; and dropping a handle ends the process group. Its guest-driven
   tests run only with `--ignored` once `trogonai-lsp.wasm` is built, and use a scripted
-  Python server, not a real language server. No agent turn consumes the
-  sessions yet.
+  Python server. They do not verify a live language server.
 - `trogonai-agent` serves `read_file`, `list_files`, `grep_files`,
   `glob_files`, `write_file`, `edit_file`, `create_folder`, `delete_file`,
   `rename_file`, and `copy_file` from tool components:
@@ -663,7 +676,8 @@ durability or recovery from every crash point; see
   external paths), and a page holds at most 100 results, with at most 2000
   matches collected per search. `glob_files` has no `mode`, `offset`, or
   `context_lines`.
-- `workspace-search` serves `glob` and `grep` only. The `semantic` and
-  `candidates` queries are refused as `unsupported`, and no index revision
-  exists, so a cursor binds the workspace, query, filters, and the page it
-  followed.
+- `workspace-search` serves `glob`, `grep` and bounded `candidates` queries.
+  The shipped search components issue only `glob` and `grep`. A component
+  can request `candidates` to list matching paths without reading file contents.
+  The host refuses `semantic` queries. A cursor binds the workspace, query,
+  filters and preceding page. It does not pin a revision of the workspace.

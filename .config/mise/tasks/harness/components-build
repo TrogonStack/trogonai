@@ -9,6 +9,8 @@ cd "$ROOT/rsworkspace"
 # The core package shares its output path across feature selections.
 mise run harness:component-durable-embed
 mise run harness:component-durable-bound-embed
+mise run harness:component-hosted-acp
+mise run harness:component-skills-embed
 
 wasm_tools_bin="$(mise which wasm-tools --tool "wasm-tools@$(mise current wasm-tools)")"
 
@@ -43,6 +45,8 @@ artifacts=(
   target/components/trogonai-embed.wasm
   target/components/trogonai-durable-embed.wasm
   target/components/trogonai-durable-bound-embed.wasm
+  target/components/trogonai-hosted-acp.wasm
+  target/components/trogonai-skills-embed.wasm
   target/components/trogonai-wasi-p3-proof.wasm
   target/components/trogonai-script-sandbox.wasm
 )

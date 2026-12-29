@@ -1,0 +1,90 @@
+package trogonstack:trogonai-model-call@0.1.0;
+
+/// What a per-model-call plugin is shown and what it may answer.
+///
+/// The host hands over the shape of a request and the counts a provider
+/// reported. Credentials, workspace paths, system instructions, permission
+/// feedback, tool arguments, attachments and provider replay data stay with
+/// the host.
+interface types {
+  /// Which model call of a turn this is.
+  record call-index {
+    /// The turn the call belongs to.
+    turn: u64,
+    /// The step of that turn the call answers.
+    step: u64,
+    /// Where the call falls among the requests the turn has sent, from one.
+    call: u64,
+    /// Which attempt of this step's call it is, from one.
+    attempt: u32,
+  }
+
+  /// The outline of the messages a request would carry.
+  record conversation-shape {
+    /// Every message in the request.
+    messages: u32,
+    /// Prompts the person wrote.
+    user-messages: u32,
+    /// Model replies.
+    assistant-messages: u32,
+    /// Tool results.
+    tool-results: u32,
+    /// Tool calls the replies requested.
+    tool-calls: u32,
+    /// Bytes of text across every message.
+    text-bytes: u64,
+  }
+
+  /// The kind of message an excerpt was taken from.
+  enum excerpt-role {
+    user,
+    assistant,
+    tool-result,
+  }
+
+  /// The start of one message's text.
+  record excerpt {
+    role: excerpt-role,
+    /// At most 2 KiB, cut on a character boundary.
+    text: string,
+  }
+
+  /// A request about to be sent.
+  record before-call-input {
+    call: call-index,
+    shape: conversation-shape,
+    /// The latest messages' text, oldest first. Empty unless the host granted
+    /// excerpts, and never more than 8.
+    excerpts: list<excerpt>,
+  }
+
+  /// What the request goes out with.
+  variant call-decision {
+    /// Send the messages as they are.
+    keep,
+    /// Stop before dispatch and end the turn under its step-limit policy.
+    abort,
+    /// Send the messages as they are, followed by this text as one user
+    /// message. At most 4 KiB, not blank, and free of control characters
+    /// other than newline and tab.
+    append(string),
+  }
+
+  /// What the provider said a call used.
+  record usage {
+    input-tokens: option<u64>,
+    output-tokens: option<u64>,
+  }
+
+  /// An answered call.
+  record after-call-input {
+    call: call-index,
+    /// The model the call went to.
+    model: string,
+    usage: usage,
+    /// Whether the call carried messages other than the ones the turn laid out.
+    replaced: bool,
+    /// How many tools the reply asked to run.
+    reply-tool-calls: u32,
+  }
+}

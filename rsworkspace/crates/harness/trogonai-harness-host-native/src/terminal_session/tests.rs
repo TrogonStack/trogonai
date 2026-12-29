@@ -720,18 +720,75 @@ impl Drop for ClosingTerminal {
     }
 }
 
-#[test]
-fn command_exit_before_reader_start_keeps_final_output() {
-    let pause = PausedReaderStart::new();
-    let launch = TerminalLaunch::bare(
-        trogonai_harness_host::Command::new("/bin/sh")
-            .arg("-c")
-            .arg("printf FINAL_OUTPUT_SENTINEL")
+fn output_launch(scratch: &crate::scratch::TempTree, script: &str) -> TerminalLaunch {
+    let mut command = trogonai_harness_host::Command::new("/bin/sh").arg("-c");
+    if cfg!(target_os = "macos") {
+        // Darwin's session leader waits for queued output to drain and then revokes the tty
+        // on exit (see launcher_tail/tests.rs). Keep it alive while the command exits.
+        command = command
+            .arg(
+                r#"/bin/sh -c "$1" && : > command-exited || exit 73
+                   attempts=0
+                   while [ ! -f output-written ]; do
+                       attempts=$((attempts + 1))
+                       [ "$attempts" -lt 500 ] || exit 74
+                       /bin/sleep 0.01
+                   done"#,
+            )
+            .arg("terminal-output-fixture");
+    }
+    TerminalLaunch::bare(
+        command
+            .arg(script)
+            .current_dir(scratch.root())
             .with_only(std::collections::BTreeMap::new()),
         TerminalSize::new(24, 80),
-    );
+    )
+}
+
+fn wait_for_output_command_exit(
+    scratch: &crate::scratch::TempTree,
+    leader: ProcessId,
+    deadline: Instant,
+    may_be_reaped: bool,
+) {
+    let marker = scratch.path("command-exited");
+    let pid = rustix::process::Pid::from_raw(leader.get()).expect("a positive command PID");
+    loop {
+        if cfg!(target_os = "macos") {
+            if marker.exists() {
+                return;
+            }
+        } else {
+            match rustix::process::waitid(
+                rustix::process::WaitId::Pid(pid),
+                rustix::process::WaitIdOptions::EXITED
+                    | rustix::process::WaitIdOptions::NOHANG
+                    | rustix::process::WaitIdOptions::NOWAIT,
+            ) {
+                Ok(Some(status)) if status.exited() || status.killed() || status.dumped() => {
+                    assert_eq!(status.exit_status(), Some(0), "the command exits successfully");
+                    return;
+                }
+                Err(Errno::CHILD) if may_be_reaped => return,
+                Ok(_) | Err(Errno::INTR) => {}
+                Err(error) => panic!("the owned command's exit cannot be observed: {error}"),
+            }
+        }
+        assert!(Instant::now() < deadline, "command exit timed out");
+        thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn command_exit_before_reader_start_keeps_final_output() {
+    let scratch = crate::scratch::TempTree::new("final-output-before-reader");
+    let launch = output_launch(&scratch, "printf FINAL_OUTPUT_SENTINEL && : > output-written");
+    let reader_gate = PausedReaderStart::new();
     let mut handle =
         ClosingTerminal(block_on(NativeTerminalSessions::new().open(launch)).expect("the terminal command starts"));
+    // Unwinding must release the reader before ClosingTerminal waits for the child.
+    let pause = reader_gate;
     let mut events = handle.0.events().expect("the terminal has one event stream");
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut observed = Vec::new();
@@ -754,24 +811,7 @@ fn command_exit_before_reader_start_keeps_final_output() {
             }
         }
     };
-    let pid = rustix::process::Pid::from_raw(pid.get()).expect("a positive command PID");
-    loop {
-        match rustix::process::waitid(
-            rustix::process::WaitId::Pid(pid),
-            rustix::process::WaitIdOptions::EXITED
-                | rustix::process::WaitIdOptions::NOHANG
-                | rustix::process::WaitIdOptions::NOWAIT,
-        ) {
-            Ok(Some(status)) if status.exited() || status.killed() || status.dumped() => {
-                assert_eq!(status.exit_status(), Some(0), "the command exits successfully");
-                break;
-            }
-            Ok(_) | Err(Errno::INTR) => {}
-            Err(error) => panic!("the owned command's exit cannot be observed: {error}"),
-        }
-        assert!(Instant::now() < deadline, "command exit timed out");
-        thread::yield_now();
-    }
+    wait_for_output_command_exit(&scratch, pid, deadline, false);
     pause.release();
     loop {
         match events.next().now_or_never() {
@@ -805,27 +845,17 @@ fn descendant_output_after_root_exit_reaches_the_session() {
     const SENTINEL: &[u8] = b"DESCENDANT_AFTER_ROOT_SENTINEL";
     const EXPIRED: &[u8] = b"DESCENDANT_RELEASE_EXPIRED";
     let scratch = crate::scratch::TempTree::new("descendant-output-after-root");
-    let release = scratch.path("root-exited");
-    let launch = TerminalLaunch::bare(
-        trogonai_harness_host::Command::new("/bin/sh")
-            .arg("-c")
-            // The root leads the terminal's session, so its exit hangs up the
-            // foreground process group this subshell shares, as a terminal
-            // emulator's would. The root ignores hangups before it forks, so
-            // the subshell inherits that and, like a `nohup` program, keeps
-            // writing after the root is gone.
-            .arg(
-                "trap '' HUP; ( attempts=0; while [ ! -f \"$1\" ]; do \
-                 attempts=$((attempts + 1)); \
-                 if [ \"$attempts\" -ge 500 ]; then \
-                 printf DESCENDANT_RELEASE_EXPIRED; exit 72; fi; \
-                 /bin/sleep 0.01; done; \
-                 printf DESCENDANT_AFTER_ROOT_SENTINEL ) & exit 0",
-            )
-            .arg("descendant-output-fixture")
-            .arg(release.to_string_lossy().into_owned())
-            .with_only(std::collections::BTreeMap::new()),
-        TerminalSize::new(24, 80),
+    let release = scratch.path("release-descendant");
+    let launch = output_launch(
+        &scratch,
+        // Linux hangs up the foreground group on leader exit. The descendant must inherit
+        // the ignored hangup so its post-exit write can exercise the reader.
+        "trap '' HUP; ( attempts=0; while [ ! -f release-descendant ]; do \
+         attempts=$((attempts + 1)); \
+         if [ \"$attempts\" -ge 500 ]; then \
+         printf DESCENDANT_RELEASE_EXPIRED; exit 72; fi; \
+         /bin/sleep 0.01; done; \
+         printf DESCENDANT_AFTER_ROOT_SENTINEL && : > output-written ) & exit 0",
     );
     let opened = block_on(NativeTerminalSessions::new().open(launch));
     let mut handle = match opened {
@@ -857,25 +887,7 @@ fn descendant_output_after_root_exit_reaches_the_session() {
             }
         }
     };
-    let pid = rustix::process::Pid::from_raw(root.get()).expect("a positive command PID");
-    loop {
-        match rustix::process::waitid(
-            rustix::process::WaitId::Pid(pid),
-            rustix::process::WaitIdOptions::EXITED
-                | rustix::process::WaitIdOptions::NOHANG
-                | rustix::process::WaitIdOptions::NOWAIT,
-        ) {
-            Ok(Some(status)) if status.exited() || status.killed() || status.dumped() => {
-                assert_eq!(status.exit_status(), Some(0), "the root command exits");
-                break;
-            }
-            Err(Errno::CHILD) => break,
-            Ok(_) | Err(Errno::INTR) => {}
-            Err(error) => panic!("the owned command's exit cannot be observed: {error}"),
-        }
-        assert!(Instant::now() < deadline, "command exit timed out");
-        thread::yield_now();
-    }
+    wait_for_output_command_exit(&scratch, root, deadline, true);
     assert!(
         !observed.iter().any(|event| matches!(
             event,
@@ -919,7 +931,7 @@ fn descendant_output_after_root_exit_reaches_the_session() {
         "descendant output after root exit must reach the session: {observed:?}"
     );
     assert!(
-        matches!(observed.last(), Some(TerminalEvent::Ended(_))),
+        matches!(observed.last(), Some(TerminalEvent::Ended(ExitStatus::Code(0)))),
         "Ended must follow the descendant sentinel: {observed:?}"
     );
 }

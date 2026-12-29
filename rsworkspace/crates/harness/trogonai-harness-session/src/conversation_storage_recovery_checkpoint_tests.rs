@@ -1618,3 +1618,179 @@ fn a_crash_while_replacing_the_log_never_restores_a_passed_checkpoint() {
     }
     assert!(published, "no crash point fell between the new log and its controls");
 }
+
+fn transcript_record(text: &str) -> crate::adopted_transcript::AdoptedTranscriptRecord {
+    crate::adopted_transcript::AdoptedTranscriptRecord::new(
+        "transcript-0123abcd.txt",
+        text.len() as u64,
+        trogonai_harness_types::ContentHash::of(text.as_bytes()),
+        NonZeroU64::MIN,
+    )
+    .expect("valid transcript record")
+}
+
+#[test]
+fn history_window_only_a_committed_checkpoint_retires_the_prior_adoption() {
+    for direct in [false, true] {
+        let home = home();
+        let harness = Harness::new();
+        let store = store_over(&home, OpenMode::Writable);
+        let mut session = started(&store, &harness, state(TURN_COMMIT_SESSION));
+        let before = transcript_record("earlier");
+        let receipt = crate::reply_usage::ReplyUsage {
+            id: EventIdentifier::generate(&harness.entropy),
+            usage: trogonai_harness_types::ProviderUsage {
+                input_tokens: Some(17),
+                ..Default::default()
+            },
+        };
+        block_on(session.append_event(SessionUpdate::ReplyUsageRecorded(receipt.clone()), 110, &harness.tracer))
+            .expect("receipt");
+        block_on(session.append_event(
+            SessionUpdate::TranscriptAdopted(Box::new(before.clone())),
+            111,
+            &harness.tracer,
+        ))
+        .expect("adoption");
+        commit_titling_turn(&mut session, &harness, 112).expect("turn");
+        let summary = CompactedSummaryHistoryTurn::new("summary", 1, 1);
+        home.faults().fail_file_sync_at(1);
+        assert!(
+            block_on(session.commit_context_compaction(summary.clone(), None, None, 113, &harness.tracer)).is_err()
+        );
+        home.faults().heal();
+        assert_eq!(session.state().adopted_transcript.current(), Some(&before));
+        drop(session);
+        let mut session = reopen(&store, &harness);
+        assert_eq!(session.state().adopted_transcript.current(), Some(&before));
+        if direct {
+            block_on(session.append_event(
+                SessionUpdate::HistoryTurnCommitted(HistoryTurnCommitted {
+                    turn: HistoryTurn::CompactedSummary(summary),
+                    conversation_language: ConversationLanguage::default(),
+                    total_input_tokens: 0,
+                    total_output_tokens: 0,
+                    work_id: None,
+                }),
+                114,
+                &harness.tracer,
+            ))
+            .expect("summary event");
+        } else {
+            block_on(session.commit_context_compaction(summary, None, None, 114, &harness.tracer)).expect("checkpoint");
+        }
+        assert!(session.state().adopted_transcript.is_empty());
+        drop(session);
+        let mut session = reopen(&store, &harness);
+        assert!(session.state().adopted_transcript.is_empty());
+        assert_eq!(session.state().reply_usage.receipts(), std::slice::from_ref(&receipt));
+        let after = transcript_record("later");
+        block_on(session.append_event(
+            SessionUpdate::TranscriptAdopted(Box::new(after.clone())),
+            115,
+            &harness.tracer,
+        ))
+        .expect("adoption after checkpoint");
+        drop(session);
+        let session = reopen(&store, &harness);
+        assert_eq!(session.state().adopted_transcript.current(), Some(&after));
+        assert_eq!(session.state().total_input_tokens, 17);
+    }
+}
+
+#[test]
+fn history_window_snapshot_and_rewrite_keep_the_post_checkpoint_adoption() {
+    let home = home();
+    let harness = Harness::new();
+    let store = store_over(&home, OpenMode::Writable);
+    let mut initial = state(TURN_COMMIT_SESSION);
+    let adopted = transcript_record("after compaction");
+    initial
+        .history
+        .push(HistoryTurn::CompactedSummary(CompactedSummaryHistoryTurn::new(
+            "summary", 0, 1,
+        )));
+    initial
+        .history
+        .push(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+            UserTurn::new("next"),
+            "answer",
+        ))));
+    initial.adopted_transcript.record(adopted.clone());
+    drop(started(&store, &harness, initial));
+    let mut session = reopen(&store, &harness);
+    assert_eq!(session.state().adopted_transcript.current(), Some(&adopted));
+    assert!(matches!(
+        session.state().history.turns(),
+        [HistoryTurn::CompactedSummary(_), HistoryTurn::Assistant(_)]
+    ));
+    let mut stale = session.state().clone();
+    stale.adopted_transcript = Default::default();
+    assert!(block_on(session.commit_durable_state_replacement(stale, 120)).is_err());
+    block_on(session.commit_durable_state_replacement(session.state().clone(), 121)).expect("rewrite");
+    drop(session);
+    let session = reopen(&store, &harness);
+    assert_eq!(session.state().adopted_transcript.current(), Some(&adopted));
+    assert!(matches!(
+        session.state().history.turns(),
+        [HistoryTurn::CompactedSummary(_), HistoryTurn::Assistant(_)]
+    ));
+}
+
+#[test]
+fn history_window_raw_replacement_needs_a_new_checkpoint_and_unchanged_archive() {
+    use crate::native_embed::{NativeEmbedSessionStore, NativeEmbedSessionStoreError};
+    fn encoded(state: &DurableSessionState) -> Vec<u8> {
+        let mut bytes = String::new();
+        crate::durable_state_codec::encode_state(&mut bytes, state).expect("encode");
+        bytes.into_bytes()
+    }
+    let home = home();
+    let harness = Harness::new();
+    let raw = NativeEmbedSessionStore::new(
+        store_over(&home, OpenMode::Writable),
+        harness.clock.clone(),
+        harness.timer.clone(),
+        harness.cancel.clone(),
+        harness.tracer.clone(),
+    );
+    block_on(async {
+        let mut initial = state(TURN_COMMIT_SESSION);
+        initial
+            .history
+            .push(HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(
+                UserTurn::new("input"),
+                "answer",
+            ))));
+        initial.adopted_transcript.record(transcript_record("earlier"));
+        let revision = raw.commit_encoded(&encoded(&initial), None).await.expect("create");
+        let mut compacted = initial.clone();
+        compacted
+            .history
+            .compact(CompactedSummaryHistoryTurn::new("summary", 1, 1), None, None)
+            .expect("compact");
+        compacted.adopted_transcript = Default::default();
+        let mut cursor = initial.clone();
+        assert!(cursor.history.start_context_at(1));
+        cursor.adopted_transcript = Default::default();
+        let mut changed = compacted.clone();
+        changed.history.turns_mut()[0] =
+            HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new("edited"), "answer")));
+        let mut swapped = compacted.clone();
+        swapped.adopted_transcript.record(transcript_record("swapped"));
+        for invalid in [cursor, changed, swapped] {
+            assert_eq!(
+                raw.commit_encoded(&encoded(&invalid), Some(&revision)).await,
+                Err(NativeEmbedSessionStoreError::Malformed)
+            );
+            assert_eq!(raw.load_encoded(&initial.id).await.unwrap().unwrap().revision, revision);
+        }
+        let next = raw
+            .commit_encoded(&encoded(&compacted), Some(&revision))
+            .await
+            .expect("compaction commits");
+        let reopened = raw.load_encoded(&initial.id).await.unwrap().unwrap();
+        assert_eq!(reopened.revision, next);
+        assert_eq!(reopened.value, encoded(&compacted));
+    });
+}

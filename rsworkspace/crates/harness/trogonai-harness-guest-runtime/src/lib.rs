@@ -4,12 +4,12 @@
 
 use bindings::trogonstack::trogonai_invocation::types::Capability;
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::future::IntoFuture;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 use trogonai_harness_acp::embedding::{FastModeChoice, ModelPreferences};
 use trogonai_harness_auth::{CatalogAccess, CatalogPublicOnly};
@@ -20,7 +20,7 @@ use trogonai_harness_contracts::{
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures_util::future::Either;
-use trogonai_harness_acp::jsonrpc::{AsyncByteSource, FrameSink, Reader};
+use trogonai_harness_acp::jsonrpc::Reader;
 use trogonai_harness_acp::prompt::handle_prompt::AcpPromptHandler;
 use trogonai_harness_acp::prompt_seam::{PromptError, PromptHandler, PromptHandles, PromptRequest, TerminalOutcome};
 use trogonai_harness_acp::resolved_credential::ResolvedCredential;
@@ -66,7 +66,7 @@ use trogonai_harness_types::{
     ContentHash, ModelId, ReadCoverage, SessionId, ToolActivityKind, ToolCallId, ToolImage, ToolLinkedResource,
     ToolName, ToolOutputFragment, ToolStructuredContent, ToolUsage, UnixMillis,
 };
-use wit_bindgen::rt::async_support::{FutureReader, StreamReader, StreamResult, StreamWriter};
+use wit_bindgen::rt::async_support::{FutureReader, StreamReader, StreamResult};
 
 use bindings::trogonstack::trogonai::host_tools::{RichContent, ToolCall};
 use bindings::trogonstack::trogonai::prompt_history::HistoryError;
@@ -87,6 +87,9 @@ mod context_adapter;
 #[path = "../../../../wasm-shared/wasi_clock.rs"]
 mod wasi_clock;
 use wasi_clock::{WasiClock, WasiTimer};
+#[path = "../../../../wasm-shared/acp_stdio.rs"]
+mod acp_stdio;
+use acp_stdio::{OutputQueue, PendingOutput, QueuedOutput, WasiStdio};
 #[cfg(feature = "durable-worker")]
 mod durable_store;
 #[cfg(feature = "durable-worker")]
@@ -105,13 +108,6 @@ mod bindings;
 mod constants;
 
 type LifecycleError = bindings::exports::trogonstack::trogonai::core_lifecycle::LifecycleError;
-type OutputQueue = Arc<PendingOutput>;
-
-#[derive(Default)]
-struct PendingOutput {
-    frames: Mutex<VecDeque<String>>,
-    ready: futures_util::task::AtomicWaker,
-}
 
 thread_local! {
     static RUNTIME: RefCell<Option<ComponentRuntime>> = const { RefCell::new(None) };
@@ -171,11 +167,12 @@ async fn create_runtime_in_environment(
     let default_model = parse_default_model(configuration.as_deref())?;
     let permission_mode = configured_permission_mode(configuration.as_deref())?;
     let permission_rules = configured_permission_rules(configuration.as_deref())?;
+    let web_search = host_provider::ProviderWebSearch::default();
     #[cfg(feature = "durable-bound-worker")]
     let profile = host_provider::BoundRequestProfile::parse(configuration.as_deref())
         .map_err(|_| RuntimeError::InvalidConfiguration)?;
     #[cfg(feature = "durable-bound-worker")]
-    let stream_provider = host_provider::required_bound_provider(profile.clone())
+    let stream_provider = host_provider::required_bound_provider(profile.clone(), web_search.clone())
         .await
         .map_err(|_| RuntimeError::InvalidConfiguration)?;
     if persist_model {
@@ -220,21 +217,20 @@ async fn create_runtime_in_environment(
     for descriptor in split.provider {
         match descriptor.name() {
             trogonai_harness_tooling::ProviderToolName::WebSearch => {
-                if host_provider::supports_web_search(&default_model).await {
-                    #[allow(
-                        clippy::arc_with_non_send_sync,
-                        reason = "the component and its imported resources are driven on one guest executor"
-                    )]
-                    let search_tool = Arc::new(trogonai_harness_tools::WebSearchTool::new().searching_with(Arc::new(
-                        trogonai_harness_tooling::WebSearchRuntime::new(
-                            Arc::new(UnavailableSearchProvider::default()),
-                            Arc::clone(&tracer),
-                        ),
-                    )));
-                    tool_registry
-                        .register(search_tool)
-                        .map_err(|_| RuntimeError::InvalidConfiguration)?;
-                }
+                #[allow(
+                    clippy::arc_with_non_send_sync,
+                    reason = "the component and its imported resources are driven on one guest executor"
+                )]
+                let search_tool = Arc::new(trogonai_harness_tools::WebSearchTool::new().searching_with(Arc::new(
+                    trogonai_harness_tooling::WebSearchRuntime::new(
+                        Arc::new(UnavailableSearchProvider::default()),
+                        Arc::clone(&tracer),
+                    ),
+                )));
+                web_search.declare(&descriptor, search_tool.as_ref());
+                tool_registry
+                    .register(search_tool)
+                    .map_err(|_| RuntimeError::InvalidConfiguration)?;
             }
         }
     }
@@ -274,7 +270,7 @@ async fn create_runtime_in_environment(
     }
 
     #[cfg(not(feature = "durable-bound-worker"))]
-    let stream_provider = host_provider::provider();
+    let stream_provider = host_provider::provider(web_search);
     let mut cfg = LaunchConfig::new(
         default_model,
         MaxAgentSteps::from_count(64),
@@ -702,88 +698,6 @@ async fn write_stderr(message: &str) {
     let remaining = writer.write_all(message.as_bytes().to_vec()).await;
     drop(writer);
     let _ = (completion, remaining);
-}
-
-#[derive(Clone)]
-struct QueuedOutput(OutputQueue);
-
-impl FrameSink for QueuedOutput {
-    fn send(&mut self, frame: &str) -> Result<(), String> {
-        self.0
-            .frames
-            .lock()
-            .map_err(|_| "stdout queue poisoned".to_owned())?
-            .push_back(frame.to_owned());
-        self.0.ready.wake();
-        Ok(())
-    }
-}
-
-struct WasiStdio {
-    stdin: StreamReader<u8>,
-    stdout: StreamWriter<u8>,
-    output: OutputQueue,
-}
-
-impl WasiStdio {
-    fn new(stdin: StreamReader<u8>, stdout: StreamWriter<u8>, output: OutputQueue) -> Self {
-        Self { stdin, stdout, output }
-    }
-
-    fn by_ref(&mut self) -> WasiStdioRef<'_> {
-        WasiStdioRef(self)
-    }
-
-    async fn flush(&mut self) {
-        Self::flush_output(&mut self.stdout, &self.output).await;
-    }
-
-    async fn flush_output(stdout: &mut StreamWriter<u8>, output: &PendingOutput) {
-        loop {
-            let frame = output.frames.lock().ok().and_then(|mut queue| queue.pop_front());
-            let Some(frame) = frame else {
-                break;
-            };
-            if !stdout.write_all(frame.into_bytes()).await.is_empty() {
-                break;
-            }
-        }
-    }
-}
-
-struct WasiStdioRef<'a>(&'a mut WasiStdio);
-
-#[async_trait(?Send)]
-impl AsyncByteSource for WasiStdioRef<'_> {
-    async fn read(&mut self, destination: &mut [u8]) -> usize {
-        self.0.flush().await;
-        if destination.is_empty() {
-            return 0;
-        }
-        let WasiStdio { stdin, stdout, output } = &mut *self.0;
-        let reading = stdin.read(Vec::with_capacity(destination.len()));
-        futures_util::pin_mut!(reading);
-        loop {
-            let available = futures_util::future::poll_fn(|cx| {
-                output.ready.register(cx.waker());
-                match output.frames.lock() {
-                    Ok(frames) if frames.is_empty() => std::task::Poll::Pending,
-                    _ => std::task::Poll::Ready(()),
-                }
-            });
-            futures_util::pin_mut!(available);
-            match futures_util::future::select(reading.as_mut(), available).await {
-                futures_util::future::Either::Left(((_status, bytes), _)) => {
-                    let count = bytes.len().min(destination.len());
-                    destination[..count].copy_from_slice(&bytes[..count]);
-                    return count;
-                }
-                futures_util::future::Either::Right(((), _)) => {
-                    WasiStdio::flush_output(stdout, output).await;
-                }
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy)]

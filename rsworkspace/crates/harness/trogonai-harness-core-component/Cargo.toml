@@ -13,20 +13,47 @@ name = "trogonai_harness_core_component"
 crate-type = ["cdylib"]
 
 [dependencies]
-trogonai-harness-guest-runtime = { path = "../trogonai-harness-guest-runtime", version = "0.0.1" }
+trogonai-harness-guest-runtime = { path = "../trogonai-harness-guest-runtime", version = "0.0.1", optional = true }
+async-trait = { workspace = true, optional = true }
+bytes = { workspace = true, optional = true }
+futures-util = { workspace = true, features = ["std"], optional = true }
+trogonai-harness-acp = { workspace = true, optional = true }
+trogonai-harness-config = { workspace = true, optional = true }
+trogonai-harness-host = { workspace = true, optional = true }
+trogonai-harness-session = { workspace = true, optional = true }
+trogonai-harness-tooling = { workspace = true, optional = true }
+trogonai-harness-types = { workspace = true, optional = true }
+wit-bindgen = { workspace = true, features = ["async-spawn", "inter-task-wakeup"], optional = true }
 
 [features]
 default = ["export-entrypoints"]
-export-entrypoints = ["trogonai-harness-guest-runtime/export-entrypoints"]
+export-entrypoints = ["dep:trogonai-harness-guest-runtime", "trogonai-harness-guest-runtime/export-entrypoints"]
 embed = ["export-entrypoints", "trogonai-harness-guest-runtime/embed"]
+skills-embed = ["embed", "trogonai-harness-guest-runtime/skills-embed"]
 durable-worker = ["embed", "trogonai-harness-guest-runtime/durable-worker"]
 durable-bound-worker = ["durable-worker", "trogonai-harness-guest-runtime/durable-bound-worker"]
+# Exports the `hosted-acp` world in place of the shared runtime's worlds.
+hosted = [
+    "dep:async-trait",
+    "dep:bytes",
+    "dep:futures-util",
+    "dep:trogonai-harness-acp",
+    "dep:trogonai-harness-config",
+    "dep:trogonai-harness-host",
+    "dep:trogonai-harness-session",
+    "dep:trogonai-harness-tooling",
+    "dep:trogonai-harness-types",
+    "dep:wit-bindgen",
+    "trogonai-harness-host/memory",
+]
 
 [package.metadata.wasm-guest.artifacts]
 trogonai-core = {}
 trogonai-embed = { features = ["embed"] }
+trogonai-skills-embed = { features = ["skills-embed"] }
 trogonai-durable-embed = { features = ["durable-worker"] }
 trogonai-durable-bound-embed = { features = ["durable-bound-worker"] }
+trogonai-hosted-acp = { features = ["hosted"], no-default-features = true }
 
 [lints.rust]
 unsafe_code = "deny"

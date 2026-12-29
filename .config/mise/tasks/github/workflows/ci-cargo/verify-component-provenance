@@ -34,7 +34,7 @@ binary = Path(sys.argv[2]) if sys.argv[2] else None
 # target/components/test-fixtures and are not products.
 products = {
     "trogonai-core.wasm", "trogonai-core-builtin.wasm", "trogonai-definitions-builtin.wasm", "trogonai-term.wasm", "trogonai-embed.wasm",
-    "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm",
+    "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm", "trogonai-hosted-acp.wasm", "trogonai-skills-embed.wasm",
     "trogonai-workspace-read-tool.wasm", "trogonai-list-files-tool.wasm", "trogonai-grep-tool.wasm", "trogonai-glob-tool.wasm",
     "trogonai-write-tool.wasm", "trogonai-edit-tool.wasm", "trogonai-create-folder-tool.wasm", "trogonai-delete-tool.wasm",
     "trogonai-rename-tool.wasm", "trogonai-copy-tool.wasm", "trogonai-check-tool.wasm", "trogonai-process-tool.wasm",
@@ -85,9 +85,12 @@ require(bool(wit_lines), "WIT source tree is missing")
 require(digest(wit_lines.encode()) == provenance["wit_sha256"], "WIT digest differs from provenance")
 
 source_inputs = provenance.get("source_inputs", {})
-for named in ("trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm"):
+for named in (
+    "trogonai-durable-embed.wasm", "trogonai-durable-bound-embed.wasm",
+    "trogonai-hosted-acp.wasm", "trogonai-skills-embed.wasm",
+):
     require(isinstance(source_inputs.get(named), dict) and bool(source_inputs[named]),
-            f"missing durable component source input record: {named}")
+            f"missing component source input record: {named}")
 for named, sources in source_inputs.items():
     require(named in products and isinstance(sources, dict) and bool(sources),
             f"invalid component source input record: {named}")

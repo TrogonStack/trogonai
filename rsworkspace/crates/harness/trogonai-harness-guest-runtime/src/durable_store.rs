@@ -1,9 +1,9 @@
 use std::future::Future;
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
+use futures_util::lock::Mutex;
 use trogonai_harness_host::handoff::{
     ClaimAccess, ClaimRequest, HandoffError, HandoffStore, RecoveryLimit, RecoveryTarget, Settlement, WorkerClaim,
     WorkerId,
@@ -21,7 +21,7 @@ pub(super) struct BoundStore {
     pub(super) binding: wit::Binding,
     pub(super) session: SessionId,
     pub(super) claim: WorkerClaim,
-    started: AtomicBool,
+    started: Mutex<bool>,
 }
 
 async fn pause() {
@@ -83,7 +83,7 @@ impl BoundStore {
             binding,
             session,
             claim: WorkerClaim::confirmed(request, epoch),
-            started: AtomicBool::new(false),
+            started: Mutex::new(false),
         }))
     }
 
@@ -97,7 +97,8 @@ impl BoundStore {
     }
 
     pub(super) async fn begin(&self) -> Result<(), HandoffError> {
-        if self.started.load(Ordering::SeqCst) {
+        let mut started = self.started.lock().await;
+        if *started {
             return self.current(wit::ClaimAccess::Execution).await.map_err(authority_error);
         }
         decided(undecided_binding, || self.binding.start())
@@ -108,7 +109,7 @@ impl BoundStore {
                     HandoffError::Fenced
                 }
             })?;
-        self.started.store(true, Ordering::SeqCst);
+        *started = true;
         Ok(())
     }
 
@@ -218,12 +219,23 @@ impl JournalStore for BoundStore {
         event: &[u8],
     ) -> Result<JournalCursor, JournalStoreError> {
         self.namespace(id)?;
+        if expected.epoch != self.claim.epoch() {
+            return Err(JournalStoreError::Fenced);
+        }
+        let successor = expected.successor()?;
         let actual = self
             .binding
             .append(wire_cursor(expected), event.to_vec())
             .await
             .map_err(storage_error)?;
-        cursor(actual)
+        let actual = cursor(actual)?;
+        if actual.epoch != successor.epoch {
+            return Err(JournalStoreError::Fenced);
+        }
+        if actual != successor {
+            return Err(JournalStoreError::Invalid);
+        }
+        Ok(actual)
     }
 
     async fn checkpoint(
@@ -233,6 +245,9 @@ impl JournalStore for BoundStore {
         snapshot: &[u8],
     ) -> Result<(), JournalStoreError> {
         self.namespace(id)?;
+        if expected.epoch != self.claim.epoch() {
+            return Err(JournalStoreError::Fenced);
+        }
         self.binding
             .checkpoint(wire_cursor(expected), snapshot.to_vec())
             .await
@@ -312,11 +327,12 @@ impl HandoffStore for BoundStore {
         }
         let max_bytes = u32::try_from(bounds.bytes()).map_err(|_| JournalStoreError::TooLarge)?;
         let max_events = u32::try_from(bounds.events()).map_err(|_| JournalStoreError::TooLarge)?;
-        let value = self
-            .binding
-            .load_current(access(mode), max_bytes, max_events)
-            .await
-            .map_err(authority_error)?;
+        let value = decided(
+            |error| matches!(error, wit::AuthorityError::Unavailable),
+            || self.binding.load_current(access(mode), max_bytes, max_events),
+        )
+        .await
+        .map_err(authority_error)?;
         let position = cursor(value.cursor)?;
         if position.epoch != claim.epoch() {
             return Err(HandoffError::Fenced);
@@ -338,6 +354,9 @@ impl HandoffStore for BoundStore {
         })
     }
     async fn revoked(&self, claim: &WorkerClaim) {
+        if claim != &self.claim {
+            return;
+        }
         // The host watches its own store. A check is a durable write there, so polling
         // one here would hold the journal lock against the turn's own appends.
         loop {

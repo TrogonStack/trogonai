@@ -27,6 +27,7 @@ mod constants;
 pub mod embedded;
 pub mod gateway_pool;
 pub mod hosted;
+mod model_call_component;
 #[cfg(unix)]
 mod native_child_output;
 mod native_config;
@@ -1609,24 +1610,13 @@ impl EntryDeps {
         }
     }
 
-    fn run_acp_server(&self, options: AcpOptions, modifiers: LaunchModifiers) -> RunResult {
-        let reader = match self.machine.streams.acp_reader() {
-            Ok(reader) => reader,
-            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
-        };
-        // Held until the server returns: it keeps the journal's connection open.
-        let journal = match crate::session_journal_selection::select(
-            self.machine.environment.as_ref(),
-            self.machine.clock.clone(),
-        ) {
-            Ok(journal) => journal,
-            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
-        };
-        let backend = match self.native_session_backend(journal.as_ref().map(|journal| journal.store())) {
-            Ok(backend) => backend,
-            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
-        };
-        let credential = ResolvedCredential::unresolved();
+    fn acp_launch_config(
+        &self,
+        options: AcpOptions,
+        modifiers: LaunchModifiers,
+        credential: &ResolvedCredential,
+        model_call: Option<trogonai_harness_agent::model_call_plugin::ModelCallPlugin>,
+    ) -> LaunchConfig<NativeHttpTransport> {
         let mut cfg = self
             .launch_config(EntryConfigKind::Full, credential.clone())
             .with_context_limit_overrides(modifiers.context_limit_overrides)
@@ -1660,6 +1650,32 @@ impl EntryDeps {
         if let Some(log_file) = options.log_file {
             cfg = cfg.with_log_file(PathBuf::from(log_file));
         }
+        model_call_component::install(cfg, model_call)
+    }
+
+    fn run_acp_server(&self, options: AcpOptions, modifiers: LaunchModifiers) -> RunResult {
+        let model_call = match model_call_component::select(self.machine.environment.as_ref()) {
+            Ok(plugin) => plugin,
+            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
+        };
+        let reader = match self.machine.streams.acp_reader() {
+            Ok(reader) => reader,
+            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
+        };
+        // Held until the server returns: it keeps the journal's connection open.
+        let journal = match crate::session_journal_selection::select(
+            self.machine.environment.as_ref(),
+            self.machine.clock.clone(),
+        ) {
+            Ok(journal) => journal,
+            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
+        };
+        let backend = match self.native_session_backend(journal.as_ref().map(|journal| journal.store())) {
+            Ok(backend) => backend,
+            Err(error) => return write_failure(&format!("trogonai-agent: {error}\n")),
+        };
+        let credential = ResolvedCredential::unresolved();
+        let cfg = self.acp_launch_config(options, modifiers, &credential, model_call);
         let host = self.server_host(&credential);
         let mut state =
             ServerState::new_with_resolved_credential(cfg, self.machine.streams.acp_writer(), host, credential)
@@ -2211,15 +2227,22 @@ impl EntryDeps {
                     deps.list_sessions_page(workspace_root, scope, continuation, limit)
                 })
             },
-            run_ask: Rc::new(|args, cfg, context_registry, tool_registry| {
-                crate::ask::run::run(
-                    args,
-                    cfg,
-                    context_registry,
-                    tool_registry,
-                    Some(crate::ask::subagent_provider::AskSubagentProvider::new()),
-                )
-            }),
+            run_ask: {
+                let deps = self.clone();
+                Rc::new(move |args, cfg, context_registry, tool_registry| {
+                    let model_call = model_call_component::select(deps.machine.environment.as_ref())
+                        .map_err(io::Error::other)?
+                        .map(|plugin| plugin.hook(None));
+                    crate::ask::run::run(
+                        args,
+                        cfg,
+                        context_registry,
+                        tool_registry,
+                        Some(crate::ask::subagent_provider::AskSubagentProvider::new()),
+                        model_call,
+                    )
+                })
+            },
         }
     }
 }

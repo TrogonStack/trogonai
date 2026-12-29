@@ -77,6 +77,7 @@ pub use execution::DirectExecution;
 pub mod contract_approver;
 pub mod contract_checker;
 pub mod language_services;
+pub mod model_call_component;
 pub mod otlp_environment;
 pub mod otlp_export;
 mod process;

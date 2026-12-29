@@ -1513,8 +1513,14 @@ fn log_totals(
                 .record((**record).clone())
                 .map_err(|_| ConversationStorageError::InvalidMetadata)?;
         }
-        if let crate::conversation_event::ConversationEvent::TranscriptAdopted(record) = &envelope.event {
-            adopted_transcript.record((**record).clone());
+        match &envelope.event {
+            crate::conversation_event::ConversationEvent::TranscriptAdopted(record) => {
+                adopted_transcript.record((**record).clone());
+            }
+            crate::conversation_event::ConversationEvent::ContextCheckpoint(_) => {
+                adopted_transcript = Default::default();
+            }
+            _ => {}
         }
         if let crate::conversation_event::ConversationEvent::ReplyUsage(reply) = &envelope.event {
             let usage = reply.usage;
@@ -2557,16 +2563,6 @@ async fn write_conversation_archive_with_predecessor(
             )
             .await?;
     }
-    // A rewritten archive keeps the transcript the model was last shown, or a
-    // reload after compaction would forget what the model last saw.
-    if let Some(record) = state.adopted_transcript.current() {
-        writer
-            .append(
-                state.updated_at.as_millis(),
-                crate::conversation_event::ConversationEvent::TranscriptAdopted(Box::new(record.clone())),
-            )
-            .await?;
-    }
     let context_start = state.history.context_start();
     for (index, turn) in state.history.turns().iter().enumerate() {
         if let HistoryTurn::CompactedSummary(summary) = turn {
@@ -2609,6 +2605,15 @@ async fn write_conversation_archive_with_predecessor(
                 writer.append_history_turn(state.updated_at.as_millis(), turn).await?;
             }
         }
+    }
+    // The snapshot's adoption belongs to the current context, after its last checkpoint.
+    if let Some(record) = state.adopted_transcript.current() {
+        writer
+            .append(
+                state.updated_at.as_millis(),
+                crate::conversation_event::ConversationEvent::TranscriptAdopted(Box::new(record.clone())),
+            )
+            .await?;
     }
     let reported = state.reply_usage.total();
     if totals.input_tokens != reported.input_tokens.unwrap_or(0)

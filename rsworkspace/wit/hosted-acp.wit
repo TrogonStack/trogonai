@@ -1,0 +1,56 @@
+package trogonstack:trogonai@0.1.0;
+
+/// The one model route the host pinned before it started the guest.
+///
+/// WASI HTTP does not cover this: it lets a guest name any destination and
+/// carry its own credentials. Here the host owns the destination, the
+/// credential and the decision to send, so the guest can supply neither a URL
+/// nor a key and gets one request for each checkpoint its client approved.
+interface hosted-model {
+  use types.{field};
+
+  /// A failure after the host tried to send.
+  record transport-failure {
+    message: string,
+    /// Whether the request may already have reached the provider.
+    possibly-delivered: bool,
+  }
+
+  variant exchange-error {
+    /// The host sent nothing: no approval, or a header or body it does not admit.
+    refused(string),
+    transport(transport-failure),
+    timeout,
+    stream-stalled,
+    cancelled,
+  }
+
+  record response {
+    status: u16,
+    headers: list<field>,
+    /// Dropping this before it ends aborts the request.
+    body: stream<u8>,
+    /// Whether the body ended or was cut short.
+    completed: future<result<_, exchange-error>>,
+  }
+
+  /// Sends one POST. A credential header is refused rather than overwritten.
+  post: async func(headers: list<field>, body: list<u8>) -> result<response, exchange-error>;
+}
+
+/// One externally managed ACP turn over standard input and output.
+///
+/// It leaves out every store, tool, workspace, environment and network import
+/// of `core`. The client keeps the conversation, the tools and the approvals.
+/// `core-lifecycle.initialize` takes the provider registry, which names a
+/// credential's variable and never its value.
+world hosted-acp {
+  import wasi:cli/stdin@0.3.0;
+  import wasi:cli/stdout@0.3.0;
+  import wasi:clocks/system-clock@0.3.0;
+  import wasi:clocks/monotonic-clock@0.3.0;
+  import wasi:random/random@0.3.0;
+  import hosted-model;
+
+  export core-lifecycle;
+}

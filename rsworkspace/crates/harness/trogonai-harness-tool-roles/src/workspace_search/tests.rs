@@ -5,7 +5,7 @@ use super::*;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use trogonai_harness_host::FileDescriptorLimit as _;
 
-use crate::workspace_files::WorkspaceFileLimits;
+use crate::workspace_files::{MutationTarget, Precondition, WorkspaceChange, WorkspaceFileError, WorkspaceFileLimits};
 
 struct Temp(PathBuf);
 
@@ -83,6 +83,10 @@ fn paths(page: &SearchPageResult) -> Vec<&str> {
     page.hits.iter().map(|hit| hit.path.as_str()).collect()
 }
 
+fn candidate_input() -> SearchInput {
+    input(SearchQuery::Candidates)
+}
+
 #[tokio::test]
 async fn context_omitted_by_the_page_byte_limit_is_reported_as_incomplete() {
     let temp = Temp::new("context-byte-limit");
@@ -99,15 +103,15 @@ async fn context_omitted_by_the_page_byte_limit_is_reported_as_incomplete() {
 }
 
 #[tokio::test]
-async fn semantic_and_candidate_queries_are_refused_as_unsupported() {
+async fn semantic_queries_are_refused_as_unsupported() {
     let temp = Temp::new("unsupported");
     let files = temp.files();
-    for query in [SearchQuery::Semantic("x".to_owned()), SearchQuery::Candidates] {
-        assert_eq!(
-            run(&files, input(query)).await.unwrap_err(),
-            WorkspaceSearchError::Unsupported
-        );
-    }
+    assert_eq!(
+        run(&files, input(SearchQuery::Semantic("x".to_owned())))
+            .await
+            .unwrap_err(),
+        WorkspaceSearchError::Unsupported
+    );
     let bad = SearchQuery::Grep(GrepPattern {
         text: "(".to_owned(),
         regular_expression: true,
@@ -117,6 +121,198 @@ async fn semantic_and_candidate_queries_are_refused_as_unsupported() {
         run(&files, input(bad)).await.unwrap_err(),
         WorkspaceSearchError::Unsupported
     );
+}
+
+#[tokio::test]
+async fn candidates_list_filtered_paths_without_reading_file_contents() {
+    let temp = Temp::new("candidates");
+    temp.write("a.rs", "not read");
+    temp.write("sub/b.rs", "not read");
+    temp.write("sub/c.txt", "not read");
+    temp.write("node_modules/x/d.rs", "not read");
+    let files = temp.files();
+    let mut request = candidate_input();
+    request.glob_filter = Some("*.rs".to_owned());
+
+    let page = run(&files, request).await.expect("bounded candidates");
+
+    assert_eq!(paths(&page), ["a.rs", "sub/b.rs"]);
+    assert!(page.hits.iter().all(|hit| hit.line.is_none() && hit.excerpt.is_none()));
+    assert!(!page.truncated && !page.incomplete && page.next.is_none());
+    assert_eq!(files.open_file_count(), 0, "candidate listing reads no file contents");
+}
+
+#[tokio::test]
+async fn candidates_page_deterministically_and_refuse_a_rebound_cursor() {
+    let temp = Temp::new("candidate-pages");
+    for index in 0..5 {
+        temp.write(&format!("f{index}.txt"), "not read");
+    }
+    let files = temp.files();
+    let mut first = candidate_input();
+    first.glob_filter = Some("*.txt".to_owned());
+    first.max_entries = 2;
+
+    let first_page = run(&files, first.clone()).await.expect("first candidate page");
+    assert_eq!(paths(&first_page), ["f0.txt", "f1.txt"]);
+    assert_eq!(first_page.window, ResultWindow { start: 0, total: 5 });
+    let cursor = first_page.next.expect("more candidates remain");
+
+    let mut second = first.clone();
+    second.cursor = Some(cursor.clone());
+    let second_page = run(&files, second).await.expect("second candidate page");
+    assert_eq!(paths(&second_page), ["f2.txt", "f3.txt"]);
+    assert_eq!(second_page.window, ResultWindow { start: 2, total: 5 });
+    assert!(second_page.next.is_some());
+
+    let mut rebound = first;
+    rebound.cursor = Some(cursor);
+    rebound.glob_filter = Some("*.rs".to_owned());
+    assert_eq!(
+        run(&files, rebound).await.unwrap_err(),
+        WorkspaceSearchError::InvalidCursor
+    );
+}
+
+#[tokio::test]
+async fn candidates_stop_at_the_candidate_cap_and_disclose_the_gap() {
+    let temp = Temp::new("candidate-cap");
+    for index in 0..5 {
+        temp.write(&format!("f{index}.txt"), "not read");
+    }
+    let files = temp.files().with_search_limits(WorkspaceSearchLimits {
+        candidates: 3,
+        page_entries: 2,
+        ..WorkspaceSearchLimits::default()
+    });
+
+    let first = run(&files, candidate_input()).await.expect("first page");
+    assert_eq!(paths(&first), ["f0.txt", "f1.txt"]);
+    assert!(first.next.is_some());
+    assert!(first.incomplete, "the candidate cap must be disclosed");
+    let cursor = first.next.expect("a second page remains");
+
+    let mut second = candidate_input();
+    second.cursor = Some(cursor);
+    let second = run(&files, second).await.expect("second page");
+    assert_eq!(paths(&second), ["f2.txt"]);
+    assert_eq!(second.window, ResultWindow { start: 2, total: 3 });
+    assert!(second.incomplete && second.next.is_none());
+}
+
+#[test]
+fn a_wit_candidates_request_maps_to_the_host_and_ignores_grep_shaping() {
+    let temp = Temp::new("candidate-wit");
+    temp.write("a.rs", "not read");
+    let files = temp.files();
+    let request = wit_search::SearchRequest {
+        root: wit_types::WorkspacePath {
+            workspace_id: "main".to_owned(),
+            relative_path: String::new(),
+        },
+        query: wit_search::Query::Candidates,
+        glob_filter: Some("*.rs".to_owned()),
+        max_result_bytes: 1024,
+        page: wit_types::PageRequest {
+            cursor: None,
+            max_entries: 2,
+        },
+        grep_options: Some(wit_search::GrepOptions {
+            mode: wit_search::OutputMode::Count,
+            context_lines: 9,
+            offset: 9,
+        }),
+    };
+
+    let mapped = input_from_wit(request);
+    assert!(matches!(mapped.query, SearchQuery::Candidates));
+    assert_eq!(mapped.glob_filter.as_deref(), Some("*.rs"));
+    let prepared = files.prepare_search(mapped).expect("candidate query prepares");
+    assert!(matches!(prepared.prepared, Prepared::Candidates));
+    assert_eq!(prepared.mode, OutputMode::Matches);
+    assert_eq!(prepared.context_lines, 0);
+    assert_eq!(prepared.offset, 0);
+}
+
+fn approved_directory(path: &Path) -> trogonai_harness_contracts::permission::ApprovedReadTarget {
+    use trogonai_harness_contracts::permission::{HeldReadResource, ResolvedReadTarget};
+    use trogonai_harness_host::{Child, Directory, DirectoryTree};
+    use trogonai_harness_host_native::NativeDirectoryTree;
+
+    let canonical = fs::canonicalize(path).expect("canonical outside root");
+    let mut directory = futures_executor::block_on(NativeDirectoryTree::new().root()).expect("filesystem root");
+    for component in canonical.components().skip(1) {
+        let name = component.as_os_str().to_str().expect("utf-8 path");
+        directory = match futures_executor::block_on(directory.open_child(name)).expect("open child") {
+            Child::Directory(directory) => directory,
+            Child::SymLink => panic!("canonical path passes through a link"),
+        };
+    }
+    let directory: Arc<dyn Directory> = Arc::from(directory);
+    let identity = futures_executor::block_on(directory.identity()).expect("directory identity");
+    trogonai_harness_contracts::permission::ApprovedReadTarget::new(
+        ResolvedReadTarget {
+            canonical_path: canonical,
+            identity,
+        },
+        HeldReadResource::Directory(directory),
+    )
+}
+
+#[tokio::test]
+async fn candidates_use_only_an_approved_search_root_and_cannot_mutate_it() {
+    let temp = Temp::new("candidate-target");
+    temp.write("inside.txt", "not read");
+    let outside = temp.0.join("outside");
+    fs::create_dir_all(outside.join("below")).expect("outside root");
+    fs::write(outside.join("top.txt"), "not read").expect("outside file");
+    fs::write(outside.join("below/child.txt"), "not read").expect("outside child");
+    let mut files = temp.files();
+    files
+        .admit_search_target("external", &approved_directory(&outside))
+        .expect("search root admitted");
+
+    let mut request = candidate_input();
+    request.workspace_id = "external".to_owned();
+    request.relative_path = ".".to_owned();
+    let page = run(&files, request).await.expect("approved candidates");
+    assert_eq!(paths(&page), ["below/child.txt", "top.txt"]);
+    assert!(!paths(&page).contains(&"inside.txt"));
+
+    let mut read_only = temp.files();
+    read_only
+        .admit_target("read-only", &approved_directory(&outside))
+        .expect("read target admitted");
+    let mut denied = candidate_input();
+    denied.workspace_id = "read-only".to_owned();
+    denied.relative_path = ".".to_owned();
+    assert_eq!(
+        run(&read_only, denied).await.unwrap_err(),
+        WorkspaceSearchError::File(WorkspaceFileError::PermissionDenied)
+    );
+
+    for path in [".", "top.txt", "below/child.txt"] {
+        assert_eq!(
+            files.open("external", path).err(),
+            Some(WorkspaceFileError::EscapedRoot),
+            "{path}"
+        );
+        assert_eq!(
+            files.stat("external", path).err(),
+            Some(WorkspaceFileError::EscapedRoot),
+            "{path}"
+        );
+    }
+    assert!(files.entries("external", ".", 10).is_err());
+    let change = WorkspaceChange::Write {
+        target: MutationTarget {
+            workspace_id: "external".to_owned(),
+            relative_path: "top.txt".to_owned(),
+            expected: Precondition::Absent,
+        },
+        bytes: b"planted".to_vec(),
+    };
+    assert_eq!(files.stage(change).err(), Some(WorkspaceFileError::Denied));
 }
 
 #[tokio::test]
@@ -287,14 +483,22 @@ async fn a_file_the_users_global_excludes_file_ignores_is_not_a_candidate() {
     fs::write(home.join(".gitignore_global"), "*.swp\n").unwrap();
 
     let without_home = temp.files();
-    for query in [grep("needle"), SearchQuery::Glob("*".to_owned())] {
+    for query in [
+        grep("needle"),
+        SearchQuery::Glob("*".to_owned()),
+        SearchQuery::Candidates,
+    ] {
         let found = run(&without_home, input(query)).await.unwrap();
         assert!(paths(&found).contains(&"notes.swp"), "{found:?}");
     }
 
     let mut with_home = temp.files();
     with_home.set_search_home(Some(home));
-    for query in [grep("needle"), SearchQuery::Glob("*".to_owned())] {
+    for query in [
+        grep("needle"),
+        SearchQuery::Glob("*".to_owned()),
+        SearchQuery::Candidates,
+    ] {
         let found = run(&with_home, input(query)).await.unwrap();
         assert_eq!(paths(&found), ["kept.txt"], "{found:?}");
     }
@@ -312,7 +516,11 @@ async fn an_absolute_root_inside_the_workspace_searches_what_its_relative_path_d
     let ws = fs::canonicalize(temp.ws()).unwrap();
 
     for (absolute, relative) in [(ws.clone(), ""), (ws.join("sub"), "sub"), (ws.join("a.rs"), "a.rs")] {
-        for query in [grep("marker"), SearchQuery::Glob("**/*".to_owned())] {
+        for query in [
+            grep("marker"),
+            SearchQuery::Glob("**/*".to_owned()),
+            SearchQuery::Candidates,
+        ] {
             let mut by_relative = input(query.clone());
             by_relative.relative_path = relative.to_owned();
             let mut by_absolute = input(query);
@@ -348,7 +556,11 @@ async fn roots_and_links_that_leave_the_workspace_are_never_searched() {
     let files = temp.files();
 
     for relative in ["../secret", "/etc", "dir-link", "dir-link/key.txt", "file-link.txt"] {
-        for query in [grep("marker"), SearchQuery::Glob("**/*".to_owned())] {
+        for query in [
+            grep("marker"),
+            SearchQuery::Glob("**/*".to_owned()),
+            SearchQuery::Candidates,
+        ] {
             let mut request = input(query);
             request.relative_path = relative.to_owned();
             let error = run(&files, request).await.unwrap_err();
@@ -366,6 +578,11 @@ async fn roots_and_links_that_leave_the_workspace_are_never_searched() {
     assert_eq!(paths(&whole), ["inside.txt"]);
     let listed = run(&files, input(SearchQuery::Glob("**/*".to_owned()))).await.unwrap();
     assert!(listed.hits.iter().all(|hit| !hit.path.contains("secret")), "{listed:?}");
+    let candidates = run(&files, candidate_input()).await.unwrap();
+    assert!(
+        candidates.hits.iter().all(|hit| !hit.path.contains("secret")),
+        "{candidates:?}"
+    );
 
     let mut unknown = input(grep("marker"));
     unknown.workspace_id = "other".to_owned();
@@ -598,7 +815,7 @@ async fn a_cancelled_search_stops_with_cancelled() {
     let cancel = CancelToken::new();
     files.set_search_cancellation(cancel.clone());
     cancel.cancel();
-    for query in [grep("hit"), SearchQuery::Glob("*".to_owned())] {
+    for query in [grep("hit"), SearchQuery::Glob("*".to_owned()), SearchQuery::Candidates] {
         assert_eq!(
             run(&files, input(query)).await.unwrap_err(),
             WorkspaceSearchError::Cancelled

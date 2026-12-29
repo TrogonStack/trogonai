@@ -2192,6 +2192,7 @@ pub(crate) fn run(
     context_registry: ContextRegistry,
     mut tool_registry: ToolRegistry,
     subagent_provider: Option<Arc<super::subagent_provider::AskSubagentProvider<NativeHttpTransport>>>,
+    model_call: Option<Arc<dyn trogonai_harness_agent::model_call_hook::ModelCallHook>>,
 ) -> io::Result<u8> {
     let mut route = launch_route(&cfg.run_modifiers);
     let command_route = options::run_route(args);
@@ -2209,7 +2210,7 @@ pub(crate) fn run(
             startup.subagent_worktrees,
         );
     }
-    let deps = build_native_run_deps(
+    let mut deps = build_native_run_deps(
         context_registry,
         tool_registry,
         cfg.load_mcp_runtime.clone(),
@@ -2217,6 +2218,18 @@ pub(crate) fn run(
         true,
         subagent_provider,
     )?;
+    if let Some(hook) = model_call {
+        deps.process_queued_prompt = Rc::new(move |ctx, semantic, lifecycle, config, queued| {
+            Box::pin(crate::ask::agent_deps::process_queued_prompt_with_model_call(
+                ctx,
+                semantic,
+                lifecycle,
+                config,
+                queued,
+                Some(Arc::clone(&hook)),
+            ))
+        });
+    }
     let code = run_with_deps(args, cfg, deps);
     crate::lsp_component_selection::shutdown_session();
     headless_interrupt::redeliver_caught_signal();

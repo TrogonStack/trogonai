@@ -705,6 +705,9 @@ impl wit::HostBindingWithStore<HostState> for HasSelf<HostState> {
         let admitted = admitted(accessor, resource);
         async move {
             let admitted = admitted?;
+            let _suspension = accessor
+                .with(|mut access| access.get().persistence_resources.try_suspend())
+                .ok_or(wit::BindingError::Denied)?;
             let mut journal = admitted.journal().await?;
             let open = journal.state().open_turn().ok_or(wit::BindingError::Denied)?;
             let authority = &open.checkpoint().authority;

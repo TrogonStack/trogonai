@@ -1,0 +1,8 @@
+package trogonstack:trogonai-model-call@0.1.0;
+
+/// A per-model-call plugin. It imports nothing but this package's types: no
+/// clock, randomness, filesystem, network or credential, so its answers
+/// depend on the call it is shown.
+world model-call-plugin {
+  export plugin;
+}

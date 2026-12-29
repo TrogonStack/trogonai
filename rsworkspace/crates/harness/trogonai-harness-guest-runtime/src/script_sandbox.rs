@@ -37,6 +37,9 @@ impl ScriptSandbox for WitScriptSandbox {
         _inputs: ScriptInputs,
         cancel: CancelToken,
     ) -> Result<ScriptStep, ScriptStartError> {
+        if cancel.is_cancelled() {
+            return Ok(ScriptStep::stopped(ScriptStopError::Cancelled));
+        }
         let run = wit::start(program, limits_to_wit(limits)).map_err(start_error)?;
         Ok(step(run, None, cancel).await)
     }
@@ -61,6 +64,12 @@ impl PausedRun for WitPausedRun {
 
 /// Moves `run` one step, unless the turn is cancelled first.
 async fn step(run: wit::Run, answer: Option<wit::ToolAnswer>, cancel: CancelToken) -> ScriptStep {
+    // An answer given after the cancel would let the program run on to its next
+    // request, because the race below asks the host first.
+    if cancel.is_cancelled() {
+        run.cancel();
+        return ScriptStep::stopped(ScriptStopError::Cancelled);
+    }
     let next = {
         let moving = Box::pin(run.next(answer).fuse());
         let cancelled = Box::pin(cancel.cancelled().fuse());

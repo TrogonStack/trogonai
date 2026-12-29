@@ -749,34 +749,7 @@ impl SessionBackend for NativeSessionBackend {
         child_id: String,
     ) -> StorageFuture<'_, Result<wit::EnsureResult, wit::IndexError>> {
         Box::pin(async move {
-            let parent = SessionId::new(parent).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let target = SessionId::new(target).map_err(|_| wit::IndexError::SessionNotFound)?;
-            if self
-                .authority_root(&scope, parent)
-                .await
-                .map_err(|_| wit::IndexError::SessionNotFound)?
-                != self
-                    .authority_root(&scope, target.clone())
-                    .await
-                    .map_err(|_| wit::IndexError::SessionNotFound)?
-            {
-                return Err(wit::IndexError::SessionNotFound);
-            }
-            let child_id =
-                trogonai_harness_types::SubagentId::new(child_id).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let child_session = SessionId::new(child_id.as_str()).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let root = self
-                .authority_root(&scope, target.clone())
-                .await
-                .map_err(|_| wit::IndexError::SessionNotFound)?;
-            if self.authority_root(&scope, child_session.clone()).await.ok().as_ref() != Some(&root) {
-                self.validate_initial_child(&scope, &root, &child_session)
-                    .await
-                    .map_err(|_| wit::IndexError::SessionNotFound)?;
-                if scope.authority.child(&child_session).as_ref().map(|a| &a.parent) != Some(&target) {
-                    return Err(wit::IndexError::SessionNotFound);
-                }
-            }
+            let (target, child_id) = self.relationship_child(&scope, parent, target, child_id, true).await?;
             let index = trogonai_harness_subagent::relationship_index::RelationshipIndex::new(
                 self.sessions.session_store(),
                 &target,
@@ -800,34 +773,7 @@ impl SessionBackend for NativeSessionBackend {
         child_id: String,
     ) -> StorageFuture<'_, Result<bool, wit::IndexError>> {
         Box::pin(async move {
-            let parent = SessionId::new(parent).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let target = SessionId::new(target).map_err(|_| wit::IndexError::SessionNotFound)?;
-            if self
-                .authority_root(&scope, parent)
-                .await
-                .map_err(|_| wit::IndexError::SessionNotFound)?
-                != self
-                    .authority_root(&scope, target.clone())
-                    .await
-                    .map_err(|_| wit::IndexError::SessionNotFound)?
-            {
-                return Err(wit::IndexError::SessionNotFound);
-            }
-            let child_id =
-                trogonai_harness_types::SubagentId::new(child_id).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let child_session = SessionId::new(child_id.as_str()).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let root = self
-                .authority_root(&scope, target.clone())
-                .await
-                .map_err(|_| wit::IndexError::SessionNotFound)?;
-            if self.authority_root(&scope, child_session.clone()).await.ok().as_ref() != Some(&root) {
-                self.validate_initial_child(&scope, &root, &child_session)
-                    .await
-                    .map_err(|_| wit::IndexError::SessionNotFound)?;
-                if scope.authority.child(&child_session).as_ref().map(|a| &a.parent) != Some(&target) {
-                    return Err(wit::IndexError::SessionNotFound);
-                }
-            }
+            let (target, child_id) = self.relationship_child(&scope, parent, target, child_id, true).await?;
             let index = trogonai_harness_subagent::relationship_index::RelationshipIndex::new(
                 self.sessions.session_store(),
                 &target,
@@ -1061,33 +1007,7 @@ impl SessionBackend for NativeSessionBackend {
         child_id: String,
     ) -> StorageFuture<'_, Result<Option<wit::LookupResult>, wit::IndexError>> {
         Box::pin(async move {
-            let parent = SessionId::new(parent).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let target = SessionId::new(target).map_err(|_| wit::IndexError::SessionNotFound)?;
-            if self
-                .authority_root(&scope, parent)
-                .await
-                .map_err(|_| wit::IndexError::SessionNotFound)?
-                != self
-                    .authority_root(&scope, target.clone())
-                    .await
-                    .map_err(|_| wit::IndexError::SessionNotFound)?
-            {
-                return Err(wit::IndexError::SessionNotFound);
-            }
-            let child_id =
-                trogonai_harness_types::SubagentId::new(child_id).map_err(|_| wit::IndexError::SessionNotFound)?;
-            let child_session = SessionId::new(child_id.as_str()).map_err(|_| wit::IndexError::SessionNotFound)?;
-            if self
-                .authority_root(&scope, target.clone())
-                .await
-                .map_err(|_| wit::IndexError::SessionNotFound)?
-                != self
-                    .authority_root(&scope, child_session)
-                    .await
-                    .map_err(|_| wit::IndexError::SessionNotFound)?
-            {
-                return Err(wit::IndexError::SessionNotFound);
-            }
+            let (target, child_id) = self.relationship_child(&scope, parent, target, child_id, false).await?;
             let index = trogonai_harness_subagent::relationship_index::RelationshipIndex::new(
                 self.sessions.session_store(),
                 &target,
@@ -1731,6 +1651,48 @@ fn map_secret_write_error(_error: SecretError) -> oauth_store::OauthStoreError {
 }
 
 impl NativeSessionBackend {
+    async fn relationship_child(
+        &self,
+        scope: &StoreScope,
+        parent: String,
+        target: String,
+        child: String,
+        allow_initial: bool,
+    ) -> Result<(SessionId, trogonai_harness_types::SubagentId), wit::IndexError> {
+        let denied = wit::IndexError::SessionNotFound;
+        let parent = SessionId::new(parent).map_err(|_| denied)?;
+        let target = SessionId::new(target).map_err(|_| denied)?;
+        let child = trogonai_harness_types::SubagentId::new(child).map_err(|_| denied)?;
+        let id = SessionId::new(child.as_str()).map_err(|_| denied)?;
+        let root = self.authority_root(scope, parent).await.map_err(|_| denied)?;
+        if id == root || id == target || self.authority_root(scope, target.clone()).await.map_err(|_| denied)? != root {
+            return Err(denied);
+        }
+        self.authority_member(scope, &id).await.map_err(|_| denied)?;
+        let owner = match self.authority_bytes(&id, true).await.map_err(|_| denied)? {
+            Some(bytes) => {
+                if self.authority_root(scope, id.clone()).await.map_err(|_| denied)? != root {
+                    return Err(denied);
+                }
+                control_store::decode_transport(&bytes, &id)
+                    .map_err(|_| denied)?
+                    .parent_id
+            }
+            None if allow_initial => {
+                // The index is installed before the child's first control record.
+                self.validate_initial_child(scope, &root, &id)
+                    .await
+                    .map_err(|_| denied)?;
+                scope.authority.child(&id).map(|admission| admission.parent)
+            }
+            None => return Err(denied),
+        };
+        if owner.as_ref() != Some(&target) {
+            return Err(denied);
+        }
+        Ok((target, child))
+    }
+
     async fn validate_initial_child(
         &self,
         scope: &StoreScope,

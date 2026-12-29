@@ -1,0 +1,18 @@
+package trogonstack:trogonai-model-call@0.1.0;
+
+/// Guest export: a policy asked around each model call of a turn.
+///
+/// The host runs every invocation in a fresh instance, so an answer depends
+/// on its input alone.
+interface plugin {
+  use types.{before-call-input, call-decision, after-call-input};
+
+  /// Decides what this call goes out with. A trap, an exhausted budget or an
+  /// invalid decision stops the call before dispatch.
+  before-call: func(input: before-call-input) -> call-decision;
+
+  /// Hears what an answered call cost and may give one line for the host to
+  /// show. The line is at most 512 bytes and holds no control characters. A
+  /// trap, an exhausted budget or an invalid line shows nothing.
+  after-call: func(input: after-call-input) -> option<string>;
+}

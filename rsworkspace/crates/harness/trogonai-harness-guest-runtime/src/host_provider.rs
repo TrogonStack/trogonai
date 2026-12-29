@@ -1,34 +1,35 @@
-use std::pin::Pin;
+use std::future::Future;
 use std::sync::Arc;
-use std::task::{Context, Poll};
 use std::time::Duration;
 use trogonai_harness_types::service_tier::{PremiumLatencyCapability, ServedServiceTier, ServiceTierPreference};
 
 use async_trait::async_trait;
-use futures_channel::{mpsc, oneshot};
-use futures_util::future::{Either, select};
-use futures_util::{FutureExt, SinkExt, Stream};
-
-use crate::constants::EVENT_BACKLOG;
 use trogonai_harness_contracts::provider::{
     AttemptOwner, Delivery, DynamicFunctionTool, EventStream, NetworkFailure, NetworkFailureCause, ProviderError,
-    ProviderRequest, StreamEvent, StreamProvider, ToolChoice, VisionMode,
+    ProviderRequest, StreamEvent, StreamProvider, ToolChoice, VisionMode, refuses_for_quota,
 };
 use trogonai_harness_contracts::{PermissionTarget, ToolRisk, ToolSpec};
 use trogonai_harness_gateway::model_catalog::{
-    CatalogEntry, CatalogFailure, CatalogRequest, CatalogSource, FailureCategory,
+    CatalogEntry, CatalogFailure, CatalogRequest, CatalogSource, FailureCategory, failure_for_http_status,
 };
+use trogonai_harness_gateway::retry::settle_missing_model;
 use trogonai_harness_types::{
     Billing, FinishReason, GatewayTimestamp, GenerationId, HttpStatus, Message, ModelId, Provenance,
     ProviderCompletion, ProviderFailureCause, ProviderResultFault, ProviderUsage, ReasoningEffort, Role, ToolCall,
     ToolCallId, ToolIdentityFault, ToolName, ToolOutputFragment, ToolStatus,
 };
-use wit_bindgen::rt::async_support::{StreamReader, StreamResult, spawn_local};
 
 use crate::bindings::trogonstack::trogonai_provider::{host_provider, types as wit};
 
-#[derive(Debug, Clone, Copy)]
-pub struct HostStreamProvider;
+mod bridge;
+use bridge::bridge_provider_stream;
+mod web_search;
+pub(crate) use web_search::ProviderWebSearch;
+
+#[derive(Debug, Clone, Default)]
+pub struct HostStreamProvider {
+    web_search: ProviderWebSearch,
+}
 
 #[async_trait]
 impl StreamProvider for HostStreamProvider {
@@ -37,12 +38,11 @@ impl StreamProvider for HostStreamProvider {
         model: &ModelId,
         routing: &trogonai_harness_types::ProviderRouting,
     ) -> Result<trogonai_harness_types::service_tier::PremiumLatencyCapability, ProviderError> {
-        let entries = host_provider::model_catalog().await.map_err(error_from_wit)?;
-        Ok(premium_capability_from_catalog(&entries, model, routing))
+        premium_capability_from_host(model, routing, host_provider::model_catalog).await
     }
 
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
-        let request = request_to_wit(request)?;
+        let request = self.web_search.wire(request, host_provider::model_catalog).await?;
         let reader = host_provider::stream_turn(request).await.map_err(error_from_wit)?;
         Ok(bridge_provider_stream(reader))
     }
@@ -59,35 +59,30 @@ impl StreamProvider for HostStreamProvider {
     }
 }
 
-fn bridge_provider_stream(mut reader: StreamReader<Result<wit::StreamEvent, wit::ProviderError>>) -> EventStream {
-    let (mut sender, receiver) = mpsc::channel(EVENT_BACKLOG);
-    let (cancel_sender, cancel_receiver) = oneshot::channel();
-    spawn_local(async move {
-        let mut cancel_receiver = Box::pin(cancel_receiver.fuse());
-        loop {
-            let read = Box::pin(reader.read(Vec::with_capacity(8)).fuse());
-            let (status, items) = match select(read, cancel_receiver).await {
-                Either::Left((result, remaining_cancel)) => {
-                    cancel_receiver = remaining_cancel;
-                    result
-                }
-                Either::Right(_) => return,
-            };
-            for item in items {
-                let converted = item.map_err(error_from_wit).and_then(event_from_wit);
-                if sender.send(converted).await.is_err() {
-                    return;
-                }
-            }
-            if !matches!(status, StreamResult::Complete(_)) {
-                return;
-            }
-        }
-    });
-    Box::pin(BridgedEventStream {
-        receiver,
-        cancel: Some(cancel_sender),
-    })
+async fn premium_capability_from_host<Catalog>(
+    model: &ModelId,
+    routing: &trogonai_harness_types::ProviderRouting,
+    catalog: impl FnOnce() -> Catalog,
+) -> Result<PremiumLatencyCapability, ProviderError>
+where
+    Catalog: Future<Output = Result<Vec<wit::ModelCapabilities>, wit::ProviderError>>,
+{
+    if !premium_admitted(model, routing) {
+        return Ok(PremiumLatencyCapability::Unsupported);
+    }
+    let entries = catalog().await.map_err(error_from_wit)?;
+    Ok(premium_capability_from_catalog(&entries, model, routing))
+}
+
+fn premium_admitted(model: &ModelId, routing: &trogonai_harness_types::ProviderRouting) -> bool {
+    trogonai_harness_gateway::premium_latency::admit(
+        ServiceTierPreference::Ultrafast,
+        trogonai_harness_types::ProviderId::Gateway,
+        model.as_str(),
+        PremiumLatencyCapability::Ultrafast,
+        routing,
+    )
+    .is_ok()
 }
 
 fn premium_capability_from_catalog(
@@ -95,15 +90,7 @@ fn premium_capability_from_catalog(
     model: &ModelId,
     routing: &trogonai_harness_types::ProviderRouting,
 ) -> trogonai_harness_types::service_tier::PremiumLatencyCapability {
-    if trogonai_harness_gateway::premium_latency::admit(
-        ServiceTierPreference::Ultrafast,
-        trogonai_harness_types::ProviderId::Gateway,
-        model.as_str(),
-        PremiumLatencyCapability::Ultrafast,
-        routing,
-    )
-    .is_err()
-    {
+    if !premium_admitted(model, routing) {
         return PremiumLatencyCapability::Unsupported;
     }
     entries
@@ -116,30 +103,9 @@ fn premium_capability_from_catalog(
         })
 }
 
-struct BridgedEventStream {
-    receiver: mpsc::Receiver<Result<StreamEvent, ProviderError>>,
-    cancel: Option<oneshot::Sender<()>>,
-}
-
-impl Stream for BridgedEventStream {
-    type Item = Result<StreamEvent, ProviderError>;
-
-    fn poll_next(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        Pin::new(&mut self.receiver).poll_next(context)
-    }
-}
-
-impl Drop for BridgedEventStream {
-    fn drop(&mut self) {
-        if let Some(cancel) = self.cancel.take() {
-            let _ = cancel.send(());
-        }
-    }
-}
-
 #[cfg(not(feature = "durable-bound-worker"))]
-pub fn provider() -> Arc<dyn StreamProvider> {
-    Arc::new(HostStreamProvider)
+pub fn provider(web_search: ProviderWebSearch) -> Arc<dyn StreamProvider> {
+    Arc::new(HostStreamProvider { web_search })
 }
 
 #[cfg(any(test, feature = "durable-bound-worker"))]
@@ -233,6 +199,7 @@ impl BoundRequestProfile {
 struct BoundHostStreamProvider {
     profile: BoundRequestProfile,
     admitted: trogonai_harness_contracts::provider::HostProviderBinding,
+    web_search: ProviderWebSearch,
 }
 
 #[cfg(feature = "durable-bound-worker")]
@@ -247,11 +214,14 @@ impl StreamProvider for BoundHostStreamProvider {
         model: &ModelId,
         routing: &trogonai_harness_types::ProviderRouting,
     ) -> Result<trogonai_harness_types::service_tier::PremiumLatencyCapability, ProviderError> {
-        HostStreamProvider.premium_latency_capability(model, routing).await
+        premium_capability_from_host(model, routing, host_provider::model_catalog).await
     }
 
     async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
-        let request = request_to_wit(self.profile.project(request)?)?;
+        let request = self
+            .web_search
+            .wire(self.profile.project(request)?, host_provider::model_catalog)
+            .await?;
         let reader = crate::bindings::trogonstack::trogonai_provider::host_provider_binding::stream_bound(
             encode_binding(self.admitted),
             request,
@@ -262,13 +232,14 @@ impl StreamProvider for BoundHostStreamProvider {
     }
 
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
-        HostStreamProvider.models().await
+        HostStreamProvider::default().models().await
     }
 }
 
 #[cfg(feature = "durable-bound-worker")]
 pub(crate) async fn required_bound_provider(
     profile: BoundRequestProfile,
+    web_search: ProviderWebSearch,
 ) -> Result<Arc<dyn StreamProvider>, ProviderError> {
     let fixed = crate::bindings::trogonstack::trogonai_provider::host_provider_binding::current_binding()
         .await
@@ -277,6 +248,7 @@ pub(crate) async fn required_bound_provider(
     Ok(Arc::new(BoundHostStreamProvider {
         profile,
         admitted: decode_binding(fixed),
+        web_search,
     }))
 }
 
@@ -333,23 +305,12 @@ pub fn model_catalog() -> Arc<dyn CatalogSource> {
     Arc::new(HostModelCatalog)
 }
 
-/// Whether the embedding host declares `model` capable of provider-executed
-/// web search.
-///
-/// Reads the host's own catalog signal rather than a network gateway fetch,
-/// since the embedding host is the one that knows what its provider backend
-/// can do for a given model.
-pub(crate) async fn supports_web_search(model: &ModelId) -> bool {
-    let Ok(entries) = host_provider::model_catalog().await else {
-        return false;
-    };
-    web_search_supported_by(&entries, model)
-}
-
-fn web_search_supported_by(entries: &[wit::ModelCapabilities], model: &ModelId) -> bool {
+// The first entry for a model is the one capability lookup answers from.
+fn web_search_supported_by(entries: &[wit::ModelCapabilities], model: &str) -> bool {
     entries
         .iter()
-        .any(|entry| entry.model == model.as_str() && entry.web_search)
+        .find(|entry| entry.model == model)
+        .is_some_and(|entry| entry.web_search)
 }
 
 fn catalog_entry_from_wit(value: wit::ModelCapabilities) -> Option<CatalogEntry> {
@@ -397,12 +358,25 @@ fn catalog_failure(error: &wit::ProviderError) -> CatalogFailure {
             http_status: None,
             retryable: true,
         },
-        wit::ProviderError::Upstream(upstream) => CatalogFailure {
-            category: FailureCategory::HttpStatus,
-            http_status: Some(HttpStatus::new(upstream.status)),
-            retryable: false,
+        wit::ProviderError::Upstream(upstream) => {
+            let failure = failure_for_http_status(HttpStatus::new(upstream.status));
+            if failure.category == FailureCategory::Authentication {
+                // The host owns the credential, so there is no public catalog to fall back to.
+                return CatalogFailure::new(FailureCategory::Authentication);
+            }
+            if refuses_for_quota(upstream.status, &upstream.message) {
+                return CatalogFailure {
+                    retryable: false,
+                    ..failure
+                };
+            }
+            failure
+        }
+        wit::ProviderError::Transport(_) => CatalogFailure {
+            category: FailureCategory::Transport,
+            http_status: None,
+            retryable: true,
         },
-        wit::ProviderError::Transport(_) => CatalogFailure::new(FailureCategory::Transport),
         wit::ProviderError::BadRequest(_) | wit::ProviderError::Malformed(_) => {
             CatalogFailure::new(FailureCategory::MalformedResponse)
         }
@@ -800,7 +774,9 @@ fn error_from_wit(value: wit::ProviderError) -> ProviderError {
             retry_after: value.retry_after_millis.map(Duration::from_millis),
         },
         wit::ProviderError::BadRequest(value) => ProviderError::BadRequest(value),
-        wit::ProviderError::Upstream(value) => ProviderError::from_upstream(value.status, value.message),
+        wit::ProviderError::Upstream(value) => {
+            settle_missing_model(ProviderError::from_upstream(value.status, value.message))
+        }
         wit::ProviderError::Transport(value) => ProviderError::Transport {
             message: value.message,
             failure: NetworkFailure {

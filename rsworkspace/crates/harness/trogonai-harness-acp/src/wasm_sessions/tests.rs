@@ -1751,3 +1751,156 @@ fn the_typed_session_id_result_keeps_the_bytes_of_the_json_macro() {
     let typed = serde_json::to_value(SessionIdResult { session_id: id }).unwrap();
     assert_eq!(typed.to_string(), json!({ "sessionId": id }).to_string());
 }
+
+fn adopted_record() -> trogonai_harness_session::adopted_transcript::AdoptedTranscriptRecord {
+    trogonai_harness_session::adopted_transcript::AdoptedTranscriptRecord::new(
+        "transcript-123.txt",
+        3,
+        trogonai_harness_types::ContentHash::of(b"old"),
+        NonZeroU64::MIN,
+    )
+    .unwrap()
+}
+
+#[test]
+fn history_window_wasm_turn_writer_retires_adoption_only_after_successful_compaction() {
+    for refuse in [false, true] {
+        let sink = Collected::default();
+        let mut state = initialized_state(sink.clone());
+        let backend = WasmSessionBackend::new(MemoryStore::default());
+        let id = new_session(&backend, &mut state, &sink);
+        let active = state.active_session.clone().unwrap();
+        let mut session = active.wasm.borrow().clone().unwrap();
+        let mut writer = WasmTurnWriter::new(&mut session, backend.store());
+        let tracer = &state.host.tracer;
+        block_on(writer.append_event(SessionUpdate::TranscriptAdopted(Box::new(adopted_record())), 10, tracer))
+            .unwrap();
+        block_on(writer.append_event(
+            SessionUpdate::HistoryTurnCommitted(trogonai_harness_session::event_log::HistoryTurnCommitted {
+                turn: HistoryTurn::from(AssistantHistoryTurn::new(UserTurn::new("input"), "answer")),
+                total_input_tokens: 7,
+                total_output_tokens: 3,
+                work_id: None,
+                conversation_language: writer.state().conversation_language.clone(),
+            }),
+            11,
+            tracer,
+        ))
+        .unwrap();
+        let before = backend.store().stored(&id).unwrap();
+        assert_eq!(before.state.adopted_transcript.current(), Some(&adopted_record()));
+        assert!(
+            block_on(writer.commit_context_compaction(
+                CompactedSummaryHistoryTurn::new("wrong counts", 0, 1),
+                None,
+                None,
+                12,
+                tracer,
+            ))
+            .is_err()
+        );
+        assert_eq!(backend.store().stored(&id).unwrap(), before);
+        if refuse {
+            backend.store().refuse();
+        }
+        let result = block_on(writer.commit_context_compaction(
+            CompactedSummaryHistoryTurn::new("summary", 1, 1),
+            None,
+            None,
+            12,
+            tracer,
+        ));
+        let stored = backend.store().stored(&id).unwrap();
+        if refuse {
+            assert!(result.is_err());
+            assert_eq!(stored, before);
+        } else {
+            result.unwrap();
+            assert!(stored.state.adopted_transcript.is_empty());
+            assert_eq!(stored.state.total_input_tokens, 7);
+            assert_eq!(stored.state.total_output_tokens, 3);
+        }
+        assert_eq!(writer.state(), &stored.state);
+    }
+}
+
+#[test]
+fn history_window_wasm_runtime_retires_only_the_adoption_before_the_new_checkpoint() {
+    let sink = Collected::default();
+    let mut state = initialized_state(sink.clone());
+    let backend = WasmSessionBackend::new(MemoryStore::default());
+    let id = new_session(&backend, &mut state, &sink);
+    let active = state.active_session.clone().unwrap();
+    let mut history = DurableHistory::new(vec![HistoryTurn::from(AssistantHistoryTurn::new(
+        UserTurn::new("input"),
+        "answer",
+    ))]);
+    active
+        .runtime
+        .borrow_mut()
+        .restore_shared_history(Arc::new(history.turns().to_vec()), 0)
+        .unwrap();
+    active
+        .wasm
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .state
+        .adopted_transcript
+        .record(adopted_record());
+    block_on(commit_wasm_session(backend.store(), &active, &state.host)).expect("ordinary append");
+    assert!(
+        backend
+            .store()
+            .stored(&id)
+            .unwrap()
+            .state
+            .adopted_transcript
+            .current()
+            .is_some()
+    );
+    let before = backend.store().stored(&id).unwrap();
+    active
+        .runtime
+        .borrow_mut()
+        .restore_shared_history(Arc::new(history.turns().to_vec()), 1)
+        .unwrap();
+    assert!(matches!(
+        block_on(commit_wasm_session(backend.store(), &active, &state.host)),
+        Err(WasmCommitError::InvalidHistory)
+    ));
+    assert_eq!(backend.store().stored(&id).unwrap(), before);
+    history
+        .compact(CompactedSummaryHistoryTurn::new("summary", 1, 1), None, None)
+        .unwrap();
+    active
+        .runtime
+        .borrow_mut()
+        .restore_shared_history(Arc::new(history.turns().to_vec()), history.context_start())
+        .unwrap();
+    backend.store().refuse();
+    assert!(block_on(commit_wasm_session(backend.store(), &active, &state.host)).is_err());
+    assert_eq!(backend.store().stored(&id).unwrap(), before);
+    assert_eq!(active.wasm.borrow().as_ref().unwrap().state, before.state);
+    backend.store().refusing.set(false);
+    block_on(
+        active
+            .history_turn_committer
+            .commit_context_history(&active, &state.host),
+    )
+    .expect("compaction");
+    assert!(backend.store().stored(&id).unwrap().state.adopted_transcript.is_empty());
+    active
+        .wasm
+        .borrow_mut()
+        .as_mut()
+        .unwrap()
+        .state
+        .adopted_transcript
+        .record(adopted_record());
+    block_on(commit_wasm_session(backend.store(), &active, &state.host)).expect("new adoption");
+    assert_eq!(
+        backend.store().stored(&id).unwrap().state.adopted_transcript.current(),
+        Some(&adopted_record())
+    );
+}

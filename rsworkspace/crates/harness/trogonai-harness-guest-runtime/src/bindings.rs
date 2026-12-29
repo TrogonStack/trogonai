@@ -8,10 +8,18 @@ wit_bindgen::generate!({
     pub_export_macro: true,
 });
 
-#[cfg(all(feature = "embed", not(feature = "durable-worker")))]
+#[cfg(all(feature = "embed", not(feature = "durable-worker"), not(feature = "skills-embed")))]
 wit_bindgen::generate!({
     path: "../../../wit",
     world: "embed",
+    generate_all,
+    pub_export_macro: true,
+});
+
+#[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
+wit_bindgen::generate!({
+    path: "../../../wit",
+    world: "skills-embed",
     generate_all,
     pub_export_macro: true,
 });

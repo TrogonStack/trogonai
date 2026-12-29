@@ -544,3 +544,64 @@ async fn bounded_summary_pages_recover_every_admitted_child() -> anyhow::Result<
         .await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn relationship_changes_require_the_recorded_direct_parent() -> anyhow::Result<()> {
+    let native = support::native_session_store();
+    let root = SessionId::new("root")?;
+    native
+        .commit_encoded(&support::durable_session("root", 1).1, None)
+        .await?;
+    for (name, parent) in [("left", "root"), ("right", "root"), ("nested", "left")] {
+        let (id, bytes) = support::durable_session(name, 2);
+        native.commit_encoded(&bytes, None).await?;
+        let mut cap = native.session_store().open_subagent_control_writable(&id).await?;
+        control_store::Store::new(&mut cap, id.clone())
+            .save(&initial_control(
+                id,
+                SessionId::new(parent)?,
+                Configuration::new(SubagentName::new(name)?),
+            ))
+            .await?;
+    }
+    let scope = StoreScope::isolated(native.session_store().workspace_root().clone());
+    scope.admit_root(root)?;
+    let backend = NativeSessionBackend::new(native);
+    let ensure = |parent: &str, child: &str| {
+        backend.relationship_ensure_child(scope.clone(), "root".into(), parent.into(), child.into())
+    };
+    let lookup = |parent: &str, child: &str| {
+        backend.relationship_lookup_slot(scope.clone(), "root".into(), parent.into(), child.into())
+    };
+    let remove = |parent: &str, child: &str| {
+        backend.relationship_remove_child(scope.clone(), "root".into(), parent.into(), child.into())
+    };
+    assert!(ensure("root", "left").await.unwrap().changed);
+    let linked = ensure("left", "nested").await.unwrap();
+    assert!(linked.changed);
+    for (parent, child) in [
+        ("right", "nested"),
+        ("root", "nested"),
+        ("left", "right"),
+        ("left", "left"),
+        ("left", "root"),
+    ] {
+        assert!(matches!(
+            ensure(parent, child).await,
+            Err(rel::IndexError::SessionNotFound)
+        ));
+        assert!(matches!(
+            lookup(parent, child).await,
+            Err(rel::IndexError::SessionNotFound)
+        ));
+        assert!(matches!(
+            remove(parent, child).await,
+            Err(rel::IndexError::SessionNotFound)
+        ));
+    }
+    assert_eq!(lookup("left", "nested").await.unwrap().unwrap().slot, linked.slot);
+    assert!(!ensure("left", "nested").await.unwrap().changed);
+    assert!(remove("left", "nested").await.unwrap());
+    assert!(lookup("left", "nested").await.unwrap().is_none());
+    Ok(())
+}

@@ -1117,3 +1117,91 @@ fn a_session_whose_turn_names_its_definition_asks_its_readers_for_that_record() 
         Err(crate::session_metadata::SessionMetadataError::UnsupportedSchema)
     );
 }
+
+#[test]
+fn history_window_legacy_appends_preserve_adoption_until_a_summary_commits() {
+    let record = crate::adopted_transcript::AdoptedTranscriptRecord::new(
+        "transcript-123.txt",
+        3,
+        ContentHash::of(b"old"),
+        at(1),
+    )
+    .unwrap();
+    let mut state = started_state();
+    apply_event_to_state(
+        &mut state,
+        Event::TranscriptAdopted(Box::new(record.clone())),
+        STARTED_AT + 1,
+    )
+    .unwrap();
+    apply_event_to_state(&mut state, committing(turn("ordinary")), STARTED_AT + 2).unwrap();
+    assert_eq!(state.adopted_transcript.current(), Some(&record));
+    let summary = |text| {
+        committing(HistoryTurn::CompactedSummary(
+            trogonai_harness_types::history::CompactedSummaryHistoryTurn::new(text, 1, 1),
+        ))
+    };
+    assert!(apply_event_to_state(&mut state, summary(" "), STARTED_AT + 3).is_err());
+    assert_eq!(state.adopted_transcript.current(), Some(&record));
+    apply_event_to_state(&mut state, summary("retained"), STARTED_AT + 4).unwrap();
+    assert!(state.adopted_transcript.is_empty());
+    assert!(matches!(state.history.context(), [HistoryTurn::CompactedSummary(_)]));
+}
+
+#[test]
+fn history_window_legacy_replacement_needs_a_new_checkpoint_and_compaction_reason() {
+    let record = crate::adopted_transcript::AdoptedTranscriptRecord::new(
+        "transcript-123.txt",
+        3,
+        ContentHash::of(b"old"),
+        at(1),
+    )
+    .unwrap();
+    let prefix = log(&[
+        frame(1, STARTED_AT, session_started()),
+        frame(2, STARTED_AT + 1, committing(turn("ordinary"))),
+        frame(3, STARTED_AT + 2, Event::TranscriptAdopted(Box::new(record))),
+    ]);
+    let mut replaced = reduce_jsonl(&prefix, None).unwrap().state;
+    replaced.adopted_transcript = Default::default();
+    replaced.updated_at = UnixMillis::new(STARTED_AT + 3);
+    let reduce = |state: &DurableSessionState, reason| {
+        let mut text = prefix.clone();
+        write_state_replacement(
+            &mut text,
+            state,
+            ReplacementWriteOptions {
+                log_generation: named(0xAA),
+                first_seq: at(4),
+                replacement_id: named(0x99),
+                event_ids: &mut Counter(0x10),
+                timestamp: state.updated_at,
+                reason,
+            },
+        )
+        .unwrap();
+        reduce_jsonl(&text, None)
+    };
+    assert_eq!(
+        reduce(&replaced, ReplacementReason::Compaction),
+        Err(EventLogError::InvalidReplacement)
+    );
+    replaced
+        .history
+        .compact(
+            trogonai_harness_types::history::CompactedSummaryHistoryTurn::new("summary", 1, 1),
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        reduce(&replaced, ReplacementReason::Recovery),
+        Err(EventLogError::InvalidReplacement)
+    );
+    let committed = reduce(&replaced, ReplacementReason::Compaction).unwrap().state;
+    assert!(committed.adopted_transcript.is_empty());
+    assert!(
+        matches!(committed.history.context(), [HistoryTurn::CompactedSummary(summary)] if summary.summary == "summary")
+    );
+    assert_eq!(committed.history.turns()[0], turn("ordinary"));
+}

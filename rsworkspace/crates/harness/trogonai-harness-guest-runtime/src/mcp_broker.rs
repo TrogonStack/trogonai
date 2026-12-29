@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use futures_util::FutureExt;
 use futures_util::future::{Either, select};
 use futures_util::lock::Mutex;
+use serde_json::json;
 use trogonai_harness_acp::mcp_broker::{AcpMcpBroker, EngineRequestObserver, McpToolOrigin};
 use trogonai_harness_host::CancelToken;
 use trogonai_harness_host::SearchDetail;
@@ -30,6 +31,9 @@ use wit_bindgen::rt::async_support::{StreamResult, spawn_local, yield_async};
 
 use crate::bindings::trogonstack::trogonai_mcp::{client, types};
 
+mod pages;
+use pages::ToolPages;
+
 struct Selection {
     server: String,
     original_name: String,
@@ -50,6 +54,8 @@ struct Shared {
     floors: RefCell<BTreeMap<String, Floor>>,
     selected: RefCell<BTreeMap<String, Selection>>,
     notices: RefCell<VecDeque<String>>,
+    /// Servers whose watch ended, to be watched again at the next lookup.
+    unwatched: RefCell<BTreeSet<String>>,
 }
 
 impl Shared {
@@ -58,6 +64,20 @@ impl Shared {
             floors: RefCell::new(BTreeMap::new()),
             selected: RefCell::new(BTreeMap::new()),
             notices: RefCell::new(VecDeque::new()),
+            unwatched: RefCell::new(BTreeSet::new()),
+        }
+    }
+
+    /// Records that `server` is no longer watched. A watch the host failed may
+    /// have hidden a revocation, so what was selected under it is given up; one
+    /// it merely closed leaves the host's own check at the call.
+    fn watch_ended(&self, server: &str, failure: Option<&client::BrokerError>) {
+        self.unwatched.borrow_mut().insert(server.to_owned());
+        if let Some(error) = failure {
+            self.selected
+                .borrow_mut()
+                .retain(|_, selection| selection.server != server);
+            self.note(format!("mcp server {server} is no longer watched: {error:?}"));
         }
     }
 
@@ -163,6 +183,13 @@ impl WitMcpBroker {
         }
     }
 
+    /// Holds `tool` again unless `error` says the host no longer honours it.
+    fn hold_unless_revoked(&self, tool: client::SelectedTool, error: Option<&client::BrokerError>) {
+        if !error.is_some_and(revokes_selection) {
+            self.hold(tool);
+        }
+    }
+
     fn hold(&self, tool: client::SelectedTool) {
         let info = tool.describe();
         self.shared.selected.borrow_mut().insert(
@@ -206,13 +233,21 @@ impl WitMcpBroker {
         }
     }
 
+    fn watching(&self) -> bool {
+        self.subscribed.get() && self.shared.unwatched.borrow().is_empty()
+    }
+
     async fn ensure_subscribed(&self, broker: &client::Broker) -> Result<(), RuntimeError> {
-        if self.subscribed.get() {
+        if self.watching() {
             return Ok(());
         }
         let mut subscribed_servers = self.subscribed_servers.lock().await;
-        if self.subscribed.get() {
+        if self.watching() {
             return Ok(());
+        }
+        self.subscribed.set(false);
+        for server in std::mem::take(&mut *self.shared.unwatched.borrow_mut()) {
+            subscribed_servers.remove(&server);
         }
         let servers = broker.configured().await.map_err(broker_error)?;
         for server in servers {
@@ -245,13 +280,20 @@ impl WitMcpBroker {
                     let cancelled = Box::pin(cancel.cancelled().fuse());
                     let (status, events) = match select(read, cancelled).await {
                         Either::Left((result, _)) => result,
-                        Either::Right(_) => break,
+                        Either::Right(_) => return,
                     };
-                    for event in events.into_iter().flatten() {
-                        shared.apply(&server_id, event);
+                    for event in events {
+                        match event {
+                            Ok(event) => shared.apply(&server_id, event),
+                            Err(error) => {
+                                shared.watch_ended(&server_id, Some(&error));
+                                return;
+                            }
+                        }
                     }
                     if !matches!(status, StreamResult::Complete(_)) {
-                        break;
+                        shared.watch_ended(&server_id, None);
+                        return;
                     }
                 }
             });
@@ -294,46 +336,34 @@ impl WitMcpBroker {
             }
         };
 
+        let mut failure = None;
         for server in configured {
             if !server.capabilities.tools {
                 continue;
             }
-            let mut cursor = None;
-            loop {
-                let page = broker
-                    .list_tools(server.id.clone(), cursor)
-                    .await
-                    .map_err(broker_error)?;
-                cursor = page.next_cursor;
-                for tool in page.tools {
-                    let Some(selected) = broker
-                        .select_tool(server.id.clone(), tool.name)
-                        .await
-                        .map_err(broker_error)?
-                    else {
-                        continue;
-                    };
-                    let info = selected.describe();
-                    if info.advertised_name == name {
-                        self.hold(selected);
-                        self.retain_broker(broker);
-                        yield_async().await;
-                        if self.contains_fresh(name) {
-                            return Ok(true);
-                        }
-                        if rescanned {
-                            return Ok(false);
-                        }
-                        return Box::pin(self.ensure_selected_pass(name, true)).await;
+            match select_advertised(&broker, &server.id, name).await {
+                Ok(None) => {}
+                Ok(Some(selected)) => {
+                    self.hold(selected);
+                    self.retain_broker(broker);
+                    yield_async().await;
+                    if self.contains_fresh(name) {
+                        return Ok(true);
                     }
+                    if rescanned {
+                        return Ok(false);
+                    }
+                    return Box::pin(self.ensure_selected_pass(name, true)).await;
                 }
-                if cursor.is_none() {
-                    break;
+                Err(error) => {
+                    failure.get_or_insert(error);
                 }
             }
         }
         self.retain_broker(broker);
-        Ok(false)
+        // One server that cannot answer does not hide another's tool, but the
+        // tool is not known to be absent while any server went unasked.
+        failure.map_or(Ok(false), Err)
     }
 
     async fn selected_advertisement(&self, name: &str) -> Result<Option<ToolSchemaResult>, RuntimeError> {
@@ -342,9 +372,9 @@ impl WitMcpBroker {
         }
         let selected = self.take_fresh(name)?;
         let info = selected.describe();
-        let advertisement = selected.advertise().await.map_err(broker_error);
-        self.hold(selected);
-        let payload = advertisement_payload(advertisement?, binding(&info)?);
+        let advertisement = selected.advertise().await;
+        self.hold_unless_revoked(selected, advertisement.as_ref().err());
+        let payload = advertisement_payload(advertisement.map_err(broker_error)?, binding(&info)?);
         Ok(Some(payload))
     }
 
@@ -370,13 +400,12 @@ impl WitMcpBroker {
                     idempotency_key: meta.idempotency_key.map(str::to_owned),
                 },
             )
-            .await
-            .map_err(broker_error);
+            .await;
         let mut stream = match stream {
             Ok(stream) => stream,
             Err(error) => {
-                self.hold(selected);
-                return Err(error);
+                self.hold_unless_revoked(selected, Some(&error));
+                return Err(broker_error(error));
             }
         };
         let mut answer = None;
@@ -437,9 +466,10 @@ impl DynamicToolCatalog for WitMcpBroker {
         &self,
         query: &str,
         limit: usize,
-        _access: Access<'_>,
+        access: Access<'_>,
         cancel: Option<&CancelToken>,
     ) -> Result<SearchResult, RuntimeError> {
+        require_unscoped(access)?;
         let broker = self.take_broker().await?;
         if let Err(error) = self.ensure_subscribed(&broker).await {
             self.retain_broker(broker);
@@ -489,9 +519,10 @@ impl DynamicToolCatalog for WitMcpBroker {
     async fn schema_for(
         &self,
         name: &str,
-        _access: Access<'_>,
+        access: Access<'_>,
         cancel: Option<&CancelToken>,
     ) -> Result<Option<ToolSchemaResult>, RuntimeError> {
+        require_unscoped(access)?;
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(RuntimeError::failed("MCP selection cancelled"));
         }
@@ -502,7 +533,7 @@ impl DynamicToolCatalog for WitMcpBroker {
 #[async_trait(?Send)]
 impl DynamicToolAdmission for WitMcpBroker {
     async fn has(&self, name: &str, access: Access<'_>) -> bool {
-        !matches!(access, Access::Disabled) && self.ensure_selected(name).await.unwrap_or(false)
+        require_unscoped(access).is_ok() && self.ensure_selected(name).await.unwrap_or(false)
     }
 
     async fn validate(
@@ -511,13 +542,13 @@ impl DynamicToolAdmission for WitMcpBroker {
         arguments_json: &str,
         access: Access<'_>,
     ) -> Result<ValidationResult, RuntimeError> {
-        if matches!(access, Access::Disabled) || !self.ensure_selected(name).await? {
+        if require_unscoped(access).is_err() || !self.ensure_selected(name).await? {
             return Ok(ValidationResult::NotAvailable);
         }
         let selected = self.take_fresh(name)?;
-        let result = selected.validate(arguments_json.to_owned()).await.map_err(broker_error);
-        self.hold(selected);
-        Ok(match result? {
+        let result = selected.validate(arguments_json.to_owned()).await;
+        self.hold_unless_revoked(selected, result.as_ref().err());
+        Ok(match result.map_err(broker_error)? {
             client::Validation::Valid => ValidationResult::Valid,
             client::Validation::Invalid(reason) => ValidationResult::Invalid(reason),
             client::Validation::Unavailable => ValidationResult::NotAvailable,
@@ -595,26 +626,24 @@ impl WitMcpBroker {
     async fn list_with(&self, broker: &client::Broker, only: Option<&str>) -> Result<Vec<ListedServer>, RuntimeError> {
         self.ensure_subscribed(broker).await?;
         let mut listed = Vec::new();
+        let mut failure = None;
         for server in broker.configured().await.map_err(broker_error)? {
             if !server.capabilities.tools || only.is_some_and(|only| only != server.id.value) {
                 continue;
             }
-            let mut tools = Vec::new();
-            let mut cursor = None;
-            loop {
-                let page = broker
-                    .list_tools(server.id.clone(), cursor)
-                    .await
-                    .map_err(broker_error)?;
-                tools.extend(page.tools);
-                cursor = page.next_cursor;
-                if cursor.is_none() {
-                    break;
+            match list_every_tool(broker, &server.id).await {
+                Ok(tools) => listed.push(ListedServer { server, tools }),
+                Err(error) => {
+                    self.shared
+                        .note(format!("mcp server {} could not list its tools", server.id.value));
+                    failure.get_or_insert(error);
                 }
             }
-            listed.push(ListedServer { server, tools });
         }
-        Ok(listed)
+        match failure {
+            Some(error) if listed.is_empty() => Err(error),
+            _ => Ok(listed),
+        }
     }
 
     /// The name a program calls `tool` by, which only the host can say.
@@ -636,7 +665,8 @@ impl WitMcpBroker {
 /// does not select it again.
 #[async_trait(?Send)]
 impl DynamicToolDirectory for WitMcpBroker {
-    async fn servers(&self, _access: Access<'_>) -> Result<Vec<DirectoryServer>, RuntimeError> {
+    async fn servers(&self, access: Access<'_>) -> Result<Vec<DirectoryServer>, RuntimeError> {
+        require_unscoped(access)?;
         Ok(self
             .listed(None)
             .await?
@@ -657,8 +687,9 @@ impl DynamicToolDirectory for WitMcpBroker {
     async fn search(
         &self,
         search: DirectorySearch<'_>,
-        _access: Access<'_>,
+        access: Access<'_>,
     ) -> Result<Vec<DirectoryTool>, RuntimeError> {
+        require_unscoped(access)?;
         let listed = self.listed(search.server).await?;
         let candidates: Vec<(&ListedServer, &types::McpTool)> = listed
             .iter()
@@ -722,7 +753,8 @@ impl DynamicToolDirectory for WitMcpBroker {
         Ok(found)
     }
 
-    async fn describe(&self, name: &str, _access: Access<'_>) -> Result<Option<DirectoryTool>, RuntimeError> {
+    async fn describe(&self, name: &str, access: Access<'_>) -> Result<Option<DirectoryTool>, RuntimeError> {
+        require_unscoped(access)?;
         if !self.ensure_selected(name).await? {
             return Ok(None);
         }
@@ -735,6 +767,64 @@ impl DynamicToolDirectory for WitMcpBroker {
             description: info.definition.description,
             input_schema_json: Some(info.definition.input_schema_json),
         }))
+    }
+}
+
+/// The broker cannot check a captured view, so only unscoped access reaches it,
+/// for browsing as for calling.
+fn require_unscoped(access: Access<'_>) -> Result<(), RuntimeError> {
+    match access {
+        Access::Unrestricted => Ok(()),
+        Access::Disabled | Access::Scoped(_) => Err(RuntimeError::failed("McpAccessDenied")),
+    }
+}
+
+/// Whether the host's `error` means a retained selection will never work again.
+const fn revokes_selection(error: &client::BrokerError) -> bool {
+    matches!(error, client::BrokerError::Stale | client::BrokerError::Denied)
+}
+
+/// The tool `server` advertises as `name`, selected.
+async fn select_advertised(
+    broker: &client::Broker,
+    server: &client::ServerId,
+    name: &str,
+) -> Result<Option<client::SelectedTool>, RuntimeError> {
+    let mut pages = ToolPages::default();
+    let mut cursor = None;
+    loop {
+        let page = broker.list_tools(server.clone(), cursor).await.map_err(broker_error)?;
+        cursor = pages.turn(page.tools.len(), page.next_cursor)?;
+        for tool in page.tools {
+            let selected = broker
+                .select_tool(server.clone(), tool.name)
+                .await
+                .map_err(broker_error)?;
+            if let Some(selected) = selected.filter(|selected| selected.describe().advertised_name == name) {
+                return Ok(Some(selected));
+            }
+        }
+        if cursor.is_none() {
+            return Ok(None);
+        }
+    }
+}
+
+/// Every tool `server` lists.
+async fn list_every_tool(
+    broker: &client::Broker,
+    server: &client::ServerId,
+) -> Result<Vec<types::McpTool>, RuntimeError> {
+    let mut pages = ToolPages::default();
+    let mut tools = Vec::new();
+    let mut cursor = None;
+    loop {
+        let page = broker.list_tools(server.clone(), cursor).await.map_err(broker_error)?;
+        cursor = pages.turn(page.tools.len(), page.next_cursor)?;
+        tools.extend(page.tools);
+        if cursor.is_none() {
+            return Ok(tools);
+        }
     }
 }
 
@@ -804,14 +894,50 @@ fn call_result(result: types::ToolCallResult) -> CallResult {
                 data: trogonai_harness_text::base64::encode(&image.data),
                 mime_type: image.media_type,
             }),
-            types::ContentValue::Audio(_) | types::ContentValue::ResourceLink(_) | types::ContentValue::Embedded(_) => {
+            types::ContentValue::Audio(audio) => text.push(
+                json!({
+                    "type": "audio",
+                    "mimeType": audio.media_type,
+                    "delivery": "audio content was not sent to the model",
+                })
+                .to_string(),
+            ),
+            types::ContentValue::ResourceLink(link) => text.push(
+                json!({
+                    "type": "resource_link",
+                    "uri": link.uri,
+                    "name": link.name,
+                    "title": link.title,
+                    "description": link.description,
+                    "mimeType": link.mime_type,
+                    "size": link.size,
+                })
+                .to_string(),
+            ),
+            types::ContentValue::Embedded(resource) => {
+                let mut described = json!({"uri": resource.uri, "mimeType": resource.media_type});
+                match resource.data {
+                    types::ResourceData::Text(value) => described["text"] = value.into(),
+                    types::ResourceData::Blob(_) => {
+                        described["delivery"] = "binary resource content was not sent to the model".into();
+                    }
+                }
+                text.push(json!({"type": "resource", "resource": described}).to_string());
             }
         }
+    }
+    // A server repeats its structured result as text for clients that read only
+    // text, so it is needed only when that text is missing.
+    if text.iter().all(String::is_empty)
+        && let Some(structured) = result.structured_json
+    {
+        text.push(structured);
     }
     CallResult {
         model_output: text.join("\n"),
         images,
         status: match result.status {
+            types::CallStatus::Success if result.is_error => CallStatus::ToolFailure,
             types::CallStatus::Success => CallStatus::Success,
             types::CallStatus::ToolFailure => CallStatus::ToolFailure,
             types::CallStatus::ProtocolFailure => CallStatus::ProtocolFailure,
@@ -821,3 +947,6 @@ fn call_result(result: types::ToolCallResult) -> CallResult {
         durable_text: None,
     }
 }
+
+#[cfg(test)]
+mod tests;
