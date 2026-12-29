@@ -466,6 +466,55 @@ fn hosted_cancellation_releases_an_unanswered_checkpoint_without_network_access(
 }
 
 #[test]
+fn cancelling_after_first_output_releases_the_live_stream_without_replay() {
+    let provider = Provider::hosted(vec![Reply::PendingStream("Partial answer")]);
+    let home = tempfile::tempdir().expect("home");
+    let mut client = AcpClient::start(launch(provider.url(), home.path()));
+    let mut init = initialize(&[], 2);
+    init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"]["exportHistory"] = json!(true);
+    let id = session(&mut client, init);
+    let request = client.begin_prompt(&id, "Start");
+    let deadline = Instant::now() + FRAME_WAIT;
+    let mut text = String::new();
+    while text != "Partial answer" {
+        let frame = client
+            .frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("first text arrives while the provider is still streaming");
+        match frame["method"].as_str() {
+            Some("_libtrogonai/before_model_call") => {
+                assert_eq!(frame["params"]["call"], 1);
+                client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"messages":[]}}));
+            }
+            Some("session/update") => {
+                let update = &frame["params"]["update"];
+                if update["sessionUpdate"] == "agent_message_chunk" {
+                    text.push_str(update["content"]["text"].as_str().expect("text chunk"));
+                    assert!("Partial answer".starts_with(&text));
+                }
+            }
+            _ => panic!("unexpected frame while streaming: {frame}"),
+        }
+    }
+    client.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}}));
+    let response = finish(&mut client, request, |method, _| panic!("unexpected {method}"));
+    assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+    assert!(
+        response["result"]["_meta"]["libtrogonai"]["hosted"]
+            .get("history")
+            .is_none()
+    );
+    while !provider.stream_disconnected() {
+        assert!(
+            Instant::now() < deadline,
+            "the model connection must close before stdin does"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[test]
 fn hosted_terminal_tool_ends_without_a_follow_up_call() {
     let provider = Provider::hosted(vec![tool("sent", "dispatch", json!({}))]);
     let home = tempfile::tempdir().expect("home");
