@@ -6,8 +6,8 @@ use zeroize::Zeroizing;
 use super::error::PeerVaultError;
 
 use super::constants::{
-    CONTENT_AAD_LABEL, CONTENT_KEY_INFO, ENVELOPE_VERSION, FINGERPRINT_KEY_INFO, KEY_LEN, NONCE_LEN,
-    PRESENTATION_AAD_LABEL, PRESENTATION_KEY_INFO, SEMANTIC_LABEL,
+    CONTENT_AAD_LABEL, CONTENT_KEY_INFO, ENVELOPE_VERSION, FINGERPRINT_KEY_INFO, KEY_LEN, LOCATOR_KEY_INFO,
+    LOCATOR_LABEL, NONCE_LEN, PRESENTATION_AAD_LABEL, PRESENTATION_KEY_INFO, SEMANTIC_LABEL,
 };
 struct OutputLen;
 
@@ -21,6 +21,7 @@ impl KeyType for OutputLen {
 pub(super) struct VaultKeys {
     content: Zeroizing<[u8; KEY_LEN]>,
     fingerprint: Zeroizing<[u8; KEY_LEN]>,
+    locator: Zeroizing<[u8; KEY_LEN]>,
     presentation: Zeroizing<[u8; KEY_LEN]>,
 }
 
@@ -29,6 +30,7 @@ impl VaultKeys {
         Ok(Self {
             content: expand(master_key, CONTENT_KEY_INFO, tenant)?,
             fingerprint: expand(master_key, FINGERPRINT_KEY_INFO, tenant)?,
+            locator: expand(master_key, LOCATOR_KEY_INFO, tenant)?,
             presentation: expand(master_key, PRESENTATION_KEY_INFO, tenant)?,
         })
     }
@@ -85,6 +87,35 @@ impl VaultKeys {
         out.copy_from_slice(tag.as_ref());
         Ok(out)
     }
+
+    pub(super) fn send_locator(
+        &self,
+        tenant: &str,
+        peer: &str,
+        key: &str,
+        fingerprint: &[u8; KEY_LEN],
+    ) -> Result<[u8; KEY_LEN], PeerVaultError> {
+        let mut message = length_prefixed(LOCATOR_LABEL)?;
+        push_lp(&mut message, tenant.as_bytes())?;
+        push_lp(&mut message, peer.as_bytes())?;
+        push_lp(&mut message, key.as_bytes())?;
+        push_lp(&mut message, fingerprint)?;
+        let mac_key = hmac::Key::new(hmac::HMAC_SHA256, self.locator.as_ref());
+        let tag = hmac::sign(&mac_key, &message);
+        let mut out = [0u8; KEY_LEN];
+        out.copy_from_slice(tag.as_ref());
+        Ok(out)
+    }
+}
+
+pub(super) fn lowercase_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    out
 }
 
 fn expand(

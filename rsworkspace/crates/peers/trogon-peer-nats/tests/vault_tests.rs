@@ -3,8 +3,8 @@ use std::num::NonZeroU32;
 use trogon_decider_runtime::CommandError;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_peer::{
-    BatchId, CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, MessageError, NativeSessionId, PeerId,
-    SealedContentRef, TenantId, TrustedPeerOwner,
+    BatchId, CallerId, CollaborationRef, EnrollmentIdentity, IdempotencyKey, InstallationId, MessageError,
+    NativeSessionId, PeerId, SealedContentRef, TenantId, TrustedPeerOwner,
 };
 use trogon_peer_nats::{PeerVault, PeerVaultError};
 use trogon_peer_service::{
@@ -24,8 +24,12 @@ fn peer_id(nibble: u8) -> Result<PeerId, Box<dyn std::error::Error + Send + Sync
 }
 
 fn scope(tenant: &str) -> Result<PeerAccess, Box<dyn std::error::Error + Send + Sync>> {
+    scope_peer(tenant, 1)
+}
+
+fn scope_peer(tenant: &str, nibble: u8) -> Result<PeerAccess, Box<dyn std::error::Error + Send + Sync>> {
     let owner = TrustedPeerOwner::new(TenantId::new(tenant)?, CallerId::new("alice")?);
-    Ok(PeerAccess::new(owner, peer_id(1)?, PeerOperation::Send))
+    Ok(PeerAccess::new(owner, peer_id(nibble)?, PeerOperation::Send))
 }
 
 fn presentation_record(batch_id: &str, text: &str) -> PreparedPresentation {
@@ -249,14 +253,108 @@ async fn a_bucket_with_an_expiry_cannot_receive_claim_checks() -> TestResult {
 }
 
 #[tokio::test]
-async fn accepted_send_retries_preserve_vault_across_reopen() -> TestResult {
+async fn seal_for_send_reuses_one_keyed_candidate_under_concurrency() -> TestResult {
     let broker = JetStreamTestServer::start().await;
     let js = broker.jetstream().await;
-    let f = Fixture::new().await?;
-    let tenant = f.alice.tenant().as_str();
+    let left = open_vault(js.clone()).await?;
+    let right = open_vault(js.clone()).await?;
+    let access = scope(TENANT)?;
+    let key = IdempotencyKey::new("shared_send")?;
+    let text = MessageText::new("concurrent keyed candidate with é".into())?;
+
+    let (first, second) = tokio::join!(
+        left.seal_for_send(&access, &key, &text),
+        right.seal_for_send(&access, &key, &text),
+    );
+    let first = first?;
+    let second = second?;
+    assert!(first == second);
+    assert_eq!(vault_last_sequence(&js, TENANT).await?, 1);
+
+    let retry = left.seal_for_send(&access, &key, &text).await?;
+    assert!(retry == first);
+    assert_eq!(vault_last_sequence(&js, TENANT).await?, 1);
+
+    let reopened = open_vault(js).await?;
+    let opened = reopened
+        .open(&access, &first)
+        .await?
+        .ok_or("keyed candidate missing after reopen")?;
+    assert_eq!(opened.as_str(), text.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn seal_for_send_keys_peers_and_text_remain_distinct() -> TestResult {
+    let broker = JetStreamTestServer::start().await;
+    let js = broker.jetstream().await;
+    let vault = open_vault(js.clone()).await?;
+    let alice = scope_peer(TENANT, 1)?;
+    let bob = scope_peer(TENANT, 2)?;
+    let key = IdempotencyKey::new("base_key")?;
+    let other_key = IdempotencyKey::new("other_key")?;
+    let text = MessageText::new("base text".into())?;
+    let changed = MessageText::new("changed text".into())?;
+
+    let base = vault.seal_for_send(&alice, &key, &text).await?;
+    let by_key = vault.seal_for_send(&alice, &other_key, &text).await?;
+    let by_peer = vault.seal_for_send(&bob, &key, &text).await?;
+    let by_text = vault.seal_for_send(&alice, &key, &changed).await?;
+
+    let locators = [&base, &by_key, &by_peer, &by_text].map(|binding| binding.content().reference().as_str());
+    assert_eq!(std::collections::BTreeSet::from(locators).len(), 4);
+    assert_eq!(vault_last_sequence(&js, TENANT).await?, 4);
+
+    for (access, binding, expected) in [
+        (&alice, &base, text.as_str()),
+        (&alice, &by_key, text.as_str()),
+        (&bob, &by_peer, text.as_str()),
+        (&alice, &by_text, changed.as_str()),
+    ] {
+        let opened = vault
+            .open(access, binding)
+            .await?
+            .ok_or("distinct keyed candidate missing")?;
+        assert_eq!(opened.as_str(), expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn seal_for_send_refuses_corrupt_existing_envelope() -> TestResult {
+    let broker = JetStreamTestServer::start().await;
+    let js = broker.jetstream().await;
+    let vault = open_vault(js.clone()).await?;
+    let access = scope(TENANT)?;
+    let key = IdempotencyKey::new("corrupt_key")?;
+    let text = MessageText::new("protect this envelope".into())?;
+    let binding = vault.seal_for_send(&access, &key, &text).await?;
+
+    let bucket = js.get_key_value(&format!("PEER_VAULT_{TENANT}")).await?;
+    let storage_key = format!("content.{}", binding.content().reference().as_str());
+    let stored = bucket
+        .entry(storage_key.clone())
+        .await?
+        .ok_or("missing sealed content entry")?;
+    let mut corrupted = stored.value.to_vec();
+    corrupted[0] ^= 0xff;
+    bucket.put(storage_key.clone(), corrupted.clone().into()).await?;
+    let after_corrupt = vault_last_sequence(&js, TENANT).await?;
+
+    assert!(matches!(
+        vault.seal_for_send(&access, &key, &text).await,
+        Err(PeerPortError::Integrity)
+    ));
+    let retained = bucket.entry(storage_key).await?.ok_or("corrupt envelope was removed")?;
+    assert_eq!(retained.value, corrupted);
+    assert_eq!(vault_last_sequence(&js, TENANT).await?, after_corrupt);
+    Ok(())
+}
+
+fn sender_policy(f: &Fixture) -> Result<ManagedPeerPolicy, Box<dyn std::error::Error + Send + Sync>> {
     let alice = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
     let bob = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
-    let policy = ManagedPeerPolicy::new(
+    Ok(ManagedPeerPolicy::new(
         EnrollmentIdentity::new(
             f.alice.clone(),
             InstallationId::new("install")?,
@@ -264,7 +362,71 @@ async fn accepted_send_retries_preserve_vault_across_reopen() -> TestResult {
         ),
         CollaborationRef::new("shared")?,
         vec![alice, bob],
-    )?;
+    )?)
+}
+
+#[tokio::test]
+async fn interrupted_sends_recover_candidates_before_acceptance() -> TestResult {
+    let broker = JetStreamTestServer::start().await;
+    let js = broker.jetstream().await;
+    let f = Fixture::new().await?;
+    let tenant = f.alice.tenant().as_str();
+    let alice = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let bob = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let policy = sender_policy(&f)?;
+    let application = |vault| {
+        PeerApplication::new(
+            f.store.clone(),
+            policy.clone(),
+            f.clock.clone(),
+            vault,
+            f.cache.clone(),
+            f.ids.clone(),
+            f.catalog.clone(),
+        )
+    };
+    let direct = f.send("direct", "review this");
+    let role = proto::SendRequest {
+        recipient_peer_id: None,
+        private_role: proto::PrivateRoleTarget {
+            role_id: Some("reviewer".into()),
+            budget: Some(1),
+            required_capabilities: vec![],
+        }
+        .into(),
+        ..f.send("role", "review this")
+    };
+    // Lose both candidates before either an outbox or a pending queue append.
+    {
+        let vault = open_tenant_vault(js.clone(), tenant).await?;
+        vault
+            .seal_for_send(
+                &PeerAccess::new(f.alice.clone(), alice.clone(), PeerOperation::Send),
+                &IdempotencyKey::new("direct")?,
+                &MessageText::new("review this".into())?,
+            )
+            .await?;
+        application(vault).seal_pending_role(&f.alice, &role).await?;
+    }
+    assert_eq!(vault_last_sequence(&js, tenant).await?, 2);
+    assert!(f.history(&alice).await?.outbox.is_empty());
+    let replacement = application(open_tenant_vault(js.clone(), tenant).await?);
+    replacement.send(&f.alice, direct).await?;
+    assert_eq!(vault_last_sequence(&js, tenant).await?, 2);
+    replacement.seal_pending_role(&f.alice, &role).await?;
+    replacement.send_to_role(&f.alice, role, bob).await?;
+    assert_eq!(vault_last_sequence(&js, tenant).await?, 2);
+    assert_eq!(f.history(&alice).await?.outbox.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepted_send_retries_preserve_vault_across_reopen() -> TestResult {
+    let broker = JetStreamTestServer::start().await;
+    let js = broker.jetstream().await;
+    let f = Fixture::new().await?;
+    let tenant = f.alice.tenant().as_str();
+    let policy = sender_policy(&f)?;
     let application = |vault| {
         PeerApplication::new(
             f.store.clone(),

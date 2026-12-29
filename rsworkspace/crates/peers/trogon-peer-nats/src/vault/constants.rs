@@ -9,7 +9,9 @@ pub(super) const ENVELOPE_VERSION: u8 = 1;
 
 pub(super) const CONTENT_KEY_INFO: &[u8] = b"trogon/peer-vault/content-key/v1";
 pub(super) const FINGERPRINT_KEY_INFO: &[u8] = b"trogon/peer-vault/fingerprint-key/v1";
+pub(super) const LOCATOR_KEY_INFO: &[u8] = b"trogon/peer-vault/locator-key/v1";
 pub(super) const PRESENTATION_KEY_INFO: &[u8] = b"trogon/peer-vault/presentation-key/v1";
 pub(super) const CONTENT_AAD_LABEL: &[u8] = b"trogon/peer-vault/content/v1";
 pub(super) const PRESENTATION_AAD_LABEL: &[u8] = b"trogon/peer-vault/presentation/v1";
+pub(super) const LOCATOR_LABEL: &[u8] = b"trogon/peer-vault/locator/v1";
 pub(super) const SEMANTIC_LABEL: &[u8] = b"trogon/peer-vault/semantic/v1";
