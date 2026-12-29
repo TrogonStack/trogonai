@@ -202,11 +202,7 @@ impl RegisteredPlanDecoder {
         .map_err(|_| PlanError::Wire)
     }
 
-    pub(crate) fn require_original<M: Message + MessageName + PartialEq>(
-        &self,
-        original: &[u8],
-        expected: &M,
-    ) -> Result<(), PlanError> {
+    pub(crate) fn decode_original<M: Message + MessageName>(&self, original: &[u8]) -> Result<M, PlanError> {
         let descriptor = self
             .source_schema
             .message_by_name(M::FULL_NAME)
@@ -217,7 +213,15 @@ impl RegisteredPlanDecoder {
             WireLimits::new(131072, 32, 8192).map_err(|_| PlanError::Limit)?,
         )
         .map_err(|_| PlanError::Wire)?;
-        let value = M::decode_from_slice(original).map_err(|_| PlanError::Wire)?;
+        M::decode_from_slice(original).map_err(|_| PlanError::Wire)
+    }
+
+    pub(crate) fn require_original<M: Message + MessageName + PartialEq>(
+        &self,
+        original: &[u8],
+        expected: &M,
+    ) -> Result<(), PlanError> {
+        let value = self.decode_original::<M>(original)?;
         if &value != expected {
             return Err(PlanError::OriginalSourceMismatch);
         }

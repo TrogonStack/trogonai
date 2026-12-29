@@ -11,9 +11,10 @@ use trogon_session_plan::{
     AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter,
     AgentProvisionCommand, AgentRevisionAuthorityLease, AgentRevisionHistoryConfig, AgentRevisionPlanSource,
     AgentRevisionReader, AgentRevisionWriter, DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter,
-    ManagedPrimaryModelResolver, ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease,
-    PlanError, PlanOwnerContext, PlanOwners, RegisteredPlanDecoder, RuntimePlanInterpreter, VerifiedPlanSourceLease,
-    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
+    ManagedPrimaryResolver, ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease,
+    ModelSelectionRuntime, PlanError, PlanOwnerContext, PlanOwners, ReadyPlanOwners, RegisteredPlanDecoder,
+    RegistryReadyPlan, ScopedSessionSource, VerifiedPlanSourceLease, provision_agent_configuration_artifact_stream,
+    provision_agent_revision_history_stream,
     wire::{agent, plan},
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
@@ -184,6 +185,11 @@ pub(super) async fn managed_named(
         revision_number: 1,
         configuration: configuration.clone().into(),
     };
+    let directory: plan::WorkingDirectory = serde_json::from_value(json!({
+        "checkout":{"checkoutId":"checkout","uri":"git+ssh://example.test/project","revision":"revision"},
+        "relativePath":"", "filesystemContract":contract("fixture.Filesystem")
+    }))
+    .unwrap();
     let contract_ref = RegisteredPlanDecoder::managed_primary_contract();
     let plan: plan::SessionExecutionPlan = serde_json::from_value(json!({
         "contractVersion":1, "contract":contract_ref, "sessionId":session_id, "projectId":{"value":project},
@@ -191,20 +197,18 @@ pub(super) async fn managed_named(
         "runtimeSettings":settings, "effectiveRuntimeConfiguration":settings,
         "variables":{"values":{}}, "modelAccess":{"managed":{"primary":{"selection":selection,"route":route}}},
         "compaction":{"noPlatformCompaction":{}}, "executionContract":settings.contract.as_option().unwrap(),
-        "workingDirectory":{
-            "checkout":{"checkoutId":"checkout","uri":"git+ssh://example.test/project","revision":"revision"},
-            "relativePath":"", "filesystemContract":contract("fixture.Filesystem")
-        }
+        "workingDirectory":directory
     }))
     .unwrap();
     let plan_bytes = plan.encode_to_vec();
+    let plan_digest: [u8; 32] = Sha256::digest(&plan_bytes).into();
     let command = wire::CreateSession {
         session_id: session_id.into(),
         checkout_ref: plan.working_directory.checkout.clone(),
         execution_plan: wire::StoredSessionExecutionPlan {
             plan_digest: wire::Digest {
                 algorithm: "sha256".into(),
-                value: Sha256::digest(&plan_bytes).to_vec(),
+                value: plan_digest.to_vec(),
             }
             .into(),
             plan_bytes,
@@ -212,29 +216,34 @@ pub(super) async fn managed_named(
         .into(),
         candidate_ref: Default::default(),
     };
-    let interpreter = Interpreter {
+    let interpreter = ModelSelectionRuntime::new(
         implementation,
-        settings,
-    };
+        contract(agent::ModelSelection::FULL_NAME),
+        contract("google.protobuf.Empty"),
+        directory,
+    )
+    .unwrap();
     let deadline = Instant::now() + super::AUTHORITY_LIFETIME;
     let retained = Box::pin(provision_and_admit(
         js,
         project,
         &revision,
         &original,
-        interpreter,
+        interpreter.clone(),
         deadline,
     ))
     .await;
     let owners = Owners {
         expected_turn,
-        model_policy,
-        project: project.into(),
-        key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
-        revision,
+        inventory: Arc::new(Inventory {
+            model_policy,
+            interpreter,
+            resolver: ManagedPrimaryResolver::new(project, revision, route).unwrap(),
+            key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
+            plan_digest,
+            deadline,
+        }),
         retained: Arc::new(retained),
-        route,
-        deadline,
     };
     (Arc::new(owners), command, plan, original)
 }
@@ -245,9 +254,9 @@ async fn provision_and_admit(
     project: &str,
     revision: &agent::AgentRevisionRef,
     original: &[u8],
-    interpreter: Interpreter,
+    interpreter: ModelSelectionRuntime,
     deadline: Instant,
-) -> VerifiedPlanSourceLease<AgentRevisionAuthorityLease, Interpreter> {
+) -> VerifiedPlanSourceLease<AgentRevisionAuthorityLease, ModelSelectionRuntime> {
     let registry = registry_config();
     let artifacts = artifact_config();
     provision_agent_revision_history_stream(js, &registry).await.unwrap();
@@ -293,59 +302,30 @@ async fn provision_and_admit(
     retained
 }
 
-/// Runtime projection for the retained Agent revision. Kept separate from
-/// [`Owners`] so [`AgentRevisionPlanSource`] does not recurse through itself.
-#[derive(Clone)]
-pub(super) struct Interpreter {
-    implementation: agent::AgentImplementation,
-    settings: agent::NativeConfiguration,
-}
-
-impl RuntimePlanInterpreter for Interpreter {
-    fn implementation(&self) -> &agent::AgentImplementation {
-        &self.implementation
-    }
-    fn settings_contract(&self) -> &agent::ConfigurationContractRef {
-        &self.settings.contract
-    }
-    fn settings_type_url(&self) -> &str {
-        agent::ModelSelection::TYPE_URL
-    }
-    fn execution_contract(&self) -> &agent::ConfigurationContractRef {
-        self.settings_contract()
-    }
-    fn validate_and_project(
-        &self,
-        original: &agent::AgentConfiguration,
-        _: &plan::SessionExecutionPlan,
-    ) -> Result<agent::NativeConfiguration, PlanError> {
-        if original.settings.value.as_ref() != self.settings.configuration_bytes {
-            return Err(PlanError::OriginalSourceMismatch);
-        }
-        Ok(self.settings.clone())
-    }
-}
-
 // Keep the approved provider route and retained registry authority outside the submitted plan.
 #[derive(Clone)]
 pub(super) struct Owners {
     expected_turn: ExpectedTurn,
+    pub(super) inventory: Arc<Inventory>,
+    retained: Arc<VerifiedPlanSourceLease<AgentRevisionAuthorityLease, ModelSelectionRuntime>>,
+}
+
+pub(super) struct Inventory {
     model_policy: tokio::sync::watch::Receiver<bool>,
-    project: String,
+    interpreter: ModelSelectionRuntime,
+    resolver: ManagedPrimaryResolver,
     key: SessionKey,
-    revision: agent::AgentRevisionRef,
-    retained: Arc<VerifiedPlanSourceLease<AgentRevisionAuthorityLease, Interpreter>>,
-    route: plan::ResolvedModelRoute,
+    plan_digest: [u8; 32],
     deadline: Instant,
 }
 
 impl PlanOwners for Owners {
     type SourceLease = Self;
-    type PlanLease = ManagedVerifiedPlanSourceLease<AgentRevisionAuthorityLease, Interpreter, ApprovalLease>;
+    type PlanLease = ManagedVerifiedPlanSourceLease<AgentRevisionAuthorityLease, ModelSelectionRuntime, ApprovalLease>;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
         if (caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() && caller != &launch_owner())
-            || key != &self.key
+            || key != &self.inventory.key
         {
             return Err(PlanError::SourceUnavailable);
         }
@@ -356,8 +336,8 @@ impl PlanOwners for Owners {
     async fn admit_plan(&self, context: PlanOwnerContext<'_>) -> Result<Self::PlanLease, PlanError> {
         self.authorize_source(context.caller, context.key).await?;
         self.retained.require_live()?;
-        let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
-        ManagedVerifiedPlanSourceLease::new(self.retained.as_ref().clone(), policy, self)
+        let policy = ApprovalLease::acquire(&self.inventory.model_policy, self.inventory.deadline);
+        ManagedVerifiedPlanSourceLease::new(self.retained.as_ref().clone(), policy, &self.inventory.resolver)
     }
 
     async fn authorize_delegation(&self, _: DelegationOwnerContext<'_>) -> Result<Self, PlanError> {
@@ -442,13 +422,13 @@ impl SessionAdmissionLease for Owners {
 
     fn require_live(&self) -> Result<(), PlanError> {
         self.retained.require_live()?;
-        (Instant::now() < self.deadline)
+        (Instant::now() < self.inventory.deadline)
             .then_some(())
             .ok_or(PlanError::AuthorityWithdrawn)
     }
 
     fn deadline(&self) -> Instant {
-        self.deadline.min(self.retained.deadline())
+        self.inventory.deadline.min(self.retained.deadline())
     }
 
     async fn withdrawn(&self) {
@@ -456,22 +436,32 @@ impl SessionAdmissionLease for Owners {
     }
 }
 
-impl ManagedPrimaryModelResolver for Owners {
-    fn resolve_primary(
-        &self,
-        original: &agent::AgentConfiguration,
-        revision: &agent::AgentRevisionRef,
-        project_id: &str,
-    ) -> Result<plan::ResolvedModel, PlanError> {
-        if revision != &self.revision || project_id != self.project {
-            return Err(PlanError::OriginalSourceMismatch);
-        }
-        self.require_live()?;
-        let selection = agent::ModelSelection::decode_from_slice(original.settings.value.as_ref())
-            .map_err(|_| PlanError::OriginalSourceMismatch)?;
-        Ok(plan::ResolvedModel {
-            selection: selection.into(),
-            route: self.route.clone().into(),
-        })
+pub(super) type RecoveryOwners =
+    ReadyPlanOwners<ScopedSessionSource<ApprovalLease>, RegistryReadyPlan<ModelSelectionRuntime, ApprovalLease>>;
+
+impl Inventory {
+    // Keep only the independently provisioned runtime, project and model pins.
+    // Reopen the protected streams over the replacement service's own connection.
+    pub(super) async fn reopen(&self, js: &Context, grants: ScopedSessionSource<ApprovalLease>) -> Arc<RecoveryOwners> {
+        let configuration = AgentConfigurationArtifactReader::open(js, artifact_config())
+            .await
+            .unwrap();
+        let reader = AgentRevisionReader::open(js.clone(), registry_config())
+            .await
+            .unwrap()
+            .with_artifact_reader(configuration);
+        let source = AgentRevisionPlanSource::new(reader, self.interpreter.clone());
+        let retained = source
+            .admit(
+                self.resolver.project_id(),
+                self.resolver.revision().clone(),
+                self.deadline,
+            )
+            .await
+            .unwrap();
+        let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
+        let plans =
+            RegistryReadyPlan::new(self.key.clone(), self.plan_digest, retained, policy, &self.resolver).unwrap();
+        Arc::new(plans.with_source(grants).unwrap())
     }
 }

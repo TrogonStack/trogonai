@@ -268,10 +268,18 @@ read access to the registry. Keep writes with the Agent platform.
    authorized project, revision and deadline. The source checks the
    original provisioning parent. If the Agent has moved to another project,
    this source cannot establish access there.
-1. Pair the returned lease with an independent model policy and resolver
-   in `ManagedVerifiedPlanSourceLease::new`. Hold the lease for the
-   Session. After an archive, stream replacement or observation failure,
-   stop the worker and obtain new authorization before starting another.
+1. For managed `ModelSelection` settings, build a `ManagedPrimaryResolver`
+   from the authorized project, revision and provider route. Pass it to
+   `RegistryReadyPlan::new` with the Session key, approved plan digest,
+   retained revision and independent model policy lease. Obtain the
+   digest from the launch inventory before reading Session history.
+1. Bind the executor and each reader to separate live grants with
+   `ScopedSessionSource::new`. Call `with_source` on the registry plan.
+   The keys must match. Withdrawing one caller's grant leaves other
+   callers' grants intact. A new approval requires a new grant.
+1. After an archive, stream replacement or observation failure, stop
+   the worker. Reopen the protected stores and obtain fresh authority
+   before starting another worker.
 
 ## Enable private assignments
 

@@ -36,8 +36,10 @@ source and interpretation checks.
 the default structural contract and the managed profile. Each admission path
 rejects plans registered for the other profile.
 
-A registered extension can use one primary OpenAI Responses route with no
-provider subject. This profile refuses auxiliary models, dependencies,
+A registered extension can use one primary route with no provider subject.
+Supported protocols are OpenAI Responses and Chat Completions, Anthropic
+Messages, Gemini GenerateContent and Bedrock Converse and Model Invoke.
+This profile refuses auxiliary models, dependencies,
 delegation, platform compaction, work, candidates and platform harness plans.
 It checks the same original Session inputs, checkout and native settings on
 creation and when authorizing a Ready attempt.
@@ -53,8 +55,22 @@ Pass the verified source, a separate model policy lease and a
 The resolver receives the authenticated Agent configuration, revision and
 project. Resolve the primary model from those settings and the model owner's
 catalog and credential policy. Use the returned lease for admission. Either
-owner can withdraw it, and the earlier deadline applies. The host still
-supplies both authorities and the resolver.
+owner can withdraw it, and the earlier deadline applies.
+
+For an Agent whose settings contain a `ModelSelection`, construct
+`ManagedPrimaryResolver::new(project, revision, route)` from the model
+owner's approved route. The resolver checks the original settings bytes
+against the route digest before decoding them. It also checks the catalog
+version and definition digest. The host must authorize the connection,
+driver and credentials independently of the submitted plan.
+
+Register `ModelSelectionRuntime` with the authorized extension, the
+`ModelSelection` and `google.protobuf.Empty` contracts and an immutable
+working directory. This interpreter accepts provider defaults only. It
+checks the original selection before projecting the original bytes as
+the effective runtime configuration. It rejects variable bindings,
+dependencies and checkout substitutions. The deployment still verifies
+the checkout root and filesystem access.
 
 Implement `ManagedUserMessageWriter` for prompt submission. Its lease
 must authorize this caller to supply this user message for the current
@@ -63,7 +79,7 @@ attempt. Grant this permission independently from generation authority.
 To record a generation, implement `ManagedAssistantWriter` on the plan
 owner. Authorize the caller for the current attempt and generation, and
 return a live policy lease. The managed profile accepts only the pinned
-OpenAI model with provider defaults. Reading a Ready plan alone grants
+primary model with provider defaults. Reading a Ready plan alone grants
 no write permission.
 
 Implement `ManagedOutcomeWriter` for the trusted runtime that records
@@ -104,10 +120,19 @@ runtime registration before exposing owner-provided bytes. `CombinedLease`
 retains independent source, registry and policy leases with the earliest
 deadline and withdrawal from any member. Neither type supplies an owner.
 
-No production Agent registry/configuration, policy or runtime-interpreter client
-is included yet, so this is a checked composition API, not a deployable Broker
-authority. The owner adapters must be real transports or stores; fixture
-implementations are test-only.
+For one managed Session, call `RegistryReadyPlan::new` with its exact
+Session key, the plan digest from the authorized inventory, the retained
+Agent revision, an independent model policy lease and a resolver. Use
+`ScopedSessionSource::new` to bind one to sixteen distinct authenticated
+principals to live grants for that same key. Pass the source to
+`RegistryReadyPlan::with_source` to obtain `ReadyPlanOwners`.
+
+Each grant must retain its original decision across clones. Withdrawing the
+executor's grant leaves an independently authorized reader's grant intact.
+Reapproval requires a new grant. On recovery, reopen the registry and
+configuration readers, acquire fresh decisions and compare the recovered
+plan with the authorized digest. Never source that digest from the history
+being checked. The host owns caller authentication and current placement.
 
 `PlanSourceLease` exposes the original configuration and the exact runtime
 registration under that retained authority. `RuntimePlanInterpreter` must
@@ -194,11 +219,10 @@ configuration digest; `read_active` gates new work on ACTIVE; and
 `read_configuration` joins the exact original bytes through an independently
 opened `AgentConfigurationArtifactReader`.
 
-The artifact reader remains a content-addressed byte lookup, not revision or
-lifecycle authority. Real caller/Session source authority, current
-project/checkout/target policy, a registered `RuntimePlanInterpreter`, the
-authenticated Session fact codec, and standalone Broker composition remain
-separate owners. The parent owns the Broker wiring.
+The artifact reader only looks up bytes by content address. The registry
+owns revision history and lifecycle. The host supplies current project,
+checkout and target policy, the registered `RuntimePlanInterpreter` and the
+authenticated Session fact codec.
 
 ## Retaining an Agent revision for a Session
 
