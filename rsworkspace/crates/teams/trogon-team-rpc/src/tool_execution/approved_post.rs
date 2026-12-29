@@ -8,10 +8,9 @@ use trogon_team::{ChannelScope, IdempotencyKey};
 use trogon_team_nats::{ProvisionedToolOperation, ToolOperationInventory};
 use trogonai_proto::teams::{PostToChannelRequest, PostToChannelResponse};
 
-use super::{BoundRpcClient, ChannelRpcClient, TEAM_TOOL_PERMISSION_SERVICE_NAME, ToolPermissionRpcClient};
-use crate::ExactToolExecutionOwner;
-
-const OPERATION: &str = "post_to_channel";
+use super::ExactToolExecutionOwner;
+use crate::ChannelRpcClient;
+use crate::constants::POST_TO_CHANNEL as OPERATION;
 
 impl ChannelRpcClient {
     /// Request human review for an independently registered channel post.
@@ -33,7 +32,7 @@ impl ChannelRpcClient {
             request.encode_to_vec(),
         )
         .await?;
-        let config = self.inner.requester.config();
+        let (config, tools) = self.tool_permission_binding();
         check_post(
             owner.operation(),
             broker_account,
@@ -41,12 +40,6 @@ impl ChannelRpcClient {
             config.caller().as_str(),
             &request,
         )?;
-        let tools = ToolPermissionRpcClient {
-            inner: BoundRpcClient {
-                service: TEAM_TOOL_PERMISSION_SERVICE_NAME,
-                ..self.inner.clone()
-            },
-        };
         owner
             .execute(&tools, move |_, arguments| async move {
                 ensure!(arguments == request.encode_to_vec(), "channel arguments changed");
