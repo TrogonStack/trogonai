@@ -131,7 +131,10 @@ impl PeerVault {
                     .await
                     .map_err(|source| PeerPortError::Backend(Box::new(source)))?
                     .ok_or(PeerPortError::Unavailable)?;
-                Ok(Err(ExistingValue(entry.value.to_vec())))
+                if entry.operation != kv::Operation::Put {
+                    return Err(PeerPortError::Unavailable);
+                }
+                Ok(Err(ExistingValue(entry.value)))
             }
             Err(source) => Err(PeerPortError::Backend(Box::new(source))),
         }
@@ -145,9 +148,55 @@ impl PeerVault {
             Err(source) => Err(PeerPortError::Backend(Box::new(source))),
         }
     }
+
+    async fn seal_candidate(
+        &self,
+        locator: String,
+        text: &MessageText,
+        fingerprint: [u8; KEY_LEN],
+        reuse_matching: bool,
+    ) -> Result<ContentBinding, PeerPortError> {
+        let envelope = self
+            .inner
+            .keys
+            .seal_content(self.inner.tenant.as_str(), &locator, text.as_str().as_bytes())
+            .map_err(PeerVaultError::into_port)?;
+        let created_integrity = Sha256::digest(&envelope);
+        let storage_key = Self::content_key(&locator);
+        let integrity = match self.put_create(&storage_key, Bytes::from(envelope)).await? {
+            Ok(()) => created_integrity,
+            Err(ExistingValue(existing)) if reuse_matching => {
+                let plaintext = self
+                    .inner
+                    .keys
+                    .open_content(self.inner.tenant.as_str(), &locator, &existing)
+                    .map_err(|_| PeerPortError::Integrity)?;
+                if plaintext.as_slice() != text.as_str().as_bytes() {
+                    return Err(PeerPortError::Conflict);
+                }
+                Sha256::digest(&existing)
+            }
+            Err(_) => return Err(PeerPortError::Unavailable),
+        };
+        ContentBinding::from_port(
+            self.inner.tenant.clone(),
+            SealedContentRef::new(proto::ClaimCheck {
+                storage_ref: proto::StorageLocator { value: Some(locator) }.into(),
+                digest: proto::Digest {
+                    algorithm: Some("sha256".into()),
+                    value: Some(integrity.to_vec()),
+                }
+                .into(),
+            })
+            .map_err(|_| PeerPortError::Integrity)?,
+            u32::try_from(text.as_str().len()).map_err(|_| PeerPortError::Integrity)?,
+            fingerprint.to_vec(),
+        )
+        .map_err(|_| PeerPortError::Integrity)
+    }
 }
 
-struct ExistingValue(Vec<u8>);
+struct ExistingValue(Bytes);
 
 impl ContentSeal for PeerVault {
     fn retry_fingerprint(
@@ -166,6 +215,32 @@ impl ContentSeal for PeerVault {
             .map_err(|_| PeerPortError::Integrity)
     }
 
+    async fn seal_for_send(
+        &self,
+        scope: &PeerAccess,
+        key: &trogon_peer::IdempotencyKey,
+        text: &MessageText,
+    ) -> Result<ContentBinding, PeerPortError> {
+        self.require_vault_tenant(scope.owner().tenant())?;
+        let fingerprint = self
+            .inner
+            .keys
+            .semantic_fingerprint(self.inner.tenant.as_str(), text.as_str().as_bytes())
+            .map_err(PeerVaultError::into_port)?;
+        let digest = self
+            .inner
+            .keys
+            .send_locator(
+                self.inner.tenant.as_str(),
+                scope.peer().as_str(),
+                key.as_str(),
+                &fingerprint,
+            )
+            .map_err(PeerVaultError::into_port)?;
+        let locator = crypto::lowercase_hex(&digest);
+        self.seal_candidate(locator, text, fingerprint, true).await
+    }
+
     async fn seal(&self, scope: &PeerAccess, text: &MessageText) -> Result<ContentBinding, PeerPortError> {
         self.require_vault_tenant(scope.owner().tenant())?;
         let locator = Uuid::now_v7().to_string();
@@ -174,32 +249,7 @@ impl ContentSeal for PeerVault {
             .keys
             .semantic_fingerprint(self.inner.tenant.as_str(), text.as_str().as_bytes())
             .map_err(PeerVaultError::into_port)?;
-        let envelope = self
-            .inner
-            .keys
-            .seal_content(self.inner.tenant.as_str(), &locator, text.as_str().as_bytes())
-            .map_err(PeerVaultError::into_port)?;
-        let integrity = Sha256::digest(&envelope);
-        let key = Self::content_key(&locator);
-        match self.put_create(&key, Bytes::from(envelope)).await? {
-            Ok(()) => {}
-            Err(_) => return Err(PeerPortError::Unavailable),
-        }
-        ContentBinding::from_port(
-            self.inner.tenant.clone(),
-            SealedContentRef::new(proto::ClaimCheck {
-                storage_ref: proto::StorageLocator { value: Some(locator) }.into(),
-                digest: proto::Digest {
-                    algorithm: Some("sha256".into()),
-                    value: Some(integrity.to_vec()),
-                }
-                .into(),
-            })
-            .map_err(|_| PeerPortError::Integrity)?,
-            u32::try_from(text.as_str().len()).map_err(|_| PeerPortError::Integrity)?,
-            fingerprint.to_vec(),
-        )
-        .map_err(|_| PeerPortError::Integrity)
+        self.seal_candidate(locator, text, fingerprint, false).await
     }
 }
 

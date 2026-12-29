@@ -90,12 +90,12 @@ where
     ) -> ApplicationResult<ContentBinding, S> {
         let _private_role = Self::role_send_target(request)?;
         let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
-        let _key = IdempotencyKey::new(request.idempotency_key.clone().ok_or(PeerApplicationError::Input)?)?;
+        let key = IdempotencyKey::new(request.idempotency_key.clone().ok_or(PeerApplicationError::Input)?)?;
         let text = MessageText::new(request.text.clone().ok_or(PeerApplicationError::Input)?)?;
         let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Send)?;
         let sender = self.load(owner, reference.peer_id()).await?;
         self.live(owner, &reference, &sender)?;
-        let binding = self.content.seal(&scope, &text).await?;
+        let binding = self.content.seal_for_send(&scope, &key, &text).await?;
         Self::binding_matches_owner_text(owner, &binding, &text)?;
         let sender = self.load(owner, reference.peer_id()).await?;
         self.live(owner, &reference, &sender)?;
@@ -133,7 +133,7 @@ where
             let size = u32::try_from(text.as_str().len()).map_err(|_| PeerApplicationError::Input)?;
             (binding, Some((size, fingerprint)))
         } else {
-            let binding = self.content.seal(&scope, &text).await?;
+            let binding = self.content.seal_for_send(&scope, &key, &text).await?;
             Self::binding_matches_owner_text(owner, &binding, &text)?;
             (binding, None)
         };
