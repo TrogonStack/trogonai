@@ -9,10 +9,13 @@ fn call() -> Value {
 }
 
 #[test]
-fn only_complete_successful_output_reaches_the_observer() {
+fn only_complete_successful_output_can_supply_a_checkpoint() {
     let valid = json!({"id":"resp_1","status":"completed","store":true,"output":[call()]});
     let mut observed = None;
-    let sent = events(valid.clone(), |response| observed = Some(response.clone())).expect("complete");
+    let sent = events(valid.clone(), |response| {
+        observed = Some(response.expect("success").clone())
+    })
+    .expect("complete");
     assert_eq!(observed, Some(valid));
     let frames: Vec<Value> = sent
         .split_terminator("\n\n")
@@ -36,6 +39,9 @@ fn malformed_or_unfinished_batches_are_never_announced() {
     duplicate["id"] = json!("fc_2");
     for invalid in [
         json!({"id":"resp_1","status":"in_progress","output":[call()]}),
+        json!({"id":"resp_1","status":"failed","output":[call()]}),
+        json!({"id":"resp_1","status":"failed","error":{"code":"server_error","message":"private detail"},"output":null}),
+        json!({"id":"resp_1","status":"failed","error":{"code":"server_error","message":"private detail"},"output":[],"incomplete_details":{}}),
         json!({"id":"resp_1","status":"completed","output":[call(),duplicate]}),
         json!({"id":"resp_1","status":"completed","output":[call(),{"type":"unknown","id":"unknown"}]}),
         json!({"id":"resp_1","status":"completed","output":[call()],"error":{"message":"failed"}}),
@@ -46,13 +52,17 @@ fn malformed_or_unfinished_batches_are_never_announced() {
         assert!(events(invalid, |_| observed = true).is_none());
         assert!(!observed);
     }
-    for status in ["failed", "incomplete"] {
-        let mut observed = false;
-        let input = json!({"id":"resp_1","status":status,"output":[call()]});
-        let sent = events(input, |_| observed = true).expect("terminal");
-        assert!(!observed);
-        assert!(!sent.contains("function_call"));
-    }
+    let mut observed = false;
+    let incomplete = json!({"id":"resp_1","status":"incomplete","output":[call()]});
+    let sent = events(incomplete, |_| observed = true).expect("terminal");
+    assert!(!observed);
+    assert!(!sent.contains("function_call"));
+    let mut failure = None;
+    let failed =
+        json!({"id":"resp_1","status":"failed","output":[call()],"error":{"code":"server_error","message":"failed"}});
+    let sent = events(failed, |result| failure = result.err()).expect("terminal");
+    assert_eq!(failure, Some(ProviderFailure::ProviderError));
+    assert!(!sent.contains("function_call"));
 }
 
 struct Proxy {

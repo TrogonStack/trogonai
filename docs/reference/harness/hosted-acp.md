@@ -327,13 +327,20 @@ Hosted sessions omit runtime notices and route recovery updates. These
 diagnostics can contain provider response bodies. Assistant text and
 tool calls remain available to the host.
 
-Read the JSON-RPC error's `data.code` for `CONTEXT_CAPACITY_EXCEEDED`,
-`PROVIDER_INVALID_REQUEST`, `PROVIDER_RATE_LIMITED`, `PROVIDER_TIMEOUT`,
-`PROVIDER_CONNECTION_FAILED`, `PROVIDER_OUTCOME_UNKNOWN` and the
-[other provider failures](protocols.md). Rebuild a shorter history for a
-context overflow. Reconcile previous actions and proxy receipts before
-retrying a timeout, interrupted stream or unknown outcome.
+Read the JSON-RPC error's `data.code` before choosing a recovery action.
+The launcher omits the provider's diagnostic text.
 
+| Code | Host action |
+| --- | --- |
+| `CONTEXT_CAPACITY_EXCEEDED` | Rebuild a shorter history, keeping tool calls and their results together. This covers local overflow and a provider's explicit `context_length_exceeded`. |
+| `PROVIDER_INVALID_REQUEST` | Correct the request before another attempt. |
+| `PROVIDER_RATE_LIMITED` | Check the proxy's retry policy and wait for capacity. |
+| `PROVIDER_QUOTA_EXHAUSTED` | Check the account balance or spending limit. Waiting for the rate limit to reset cannot restore credit. |
+| `PROVIDER_TIMEOUT`, `PROVIDER_OUTCOME_UNKNOWN`, `PROVIDER_STREAM_INTERRUPTED` | Reconcile previous actions and proxy receipts before retrying. |
+
+Other [provider failures](protocols.md) include `PROVIDER_CONNECTION_FAILED`
+when the request could not reach the route. A new request still requires
+host approval.
 
 ## Dispatch receipts and usage
 

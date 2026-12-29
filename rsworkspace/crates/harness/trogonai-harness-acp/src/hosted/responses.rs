@@ -8,12 +8,14 @@ use serde_json::Value;
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport, ResponseCompletion};
 
 use super::constants::MAX_BODY_BYTES;
+use super::failure;
+use crate::jsonrpc::ProviderFailure;
 
 pub(super) async fn send<T: HttpTransport>(
     inner: &T,
     mut request: HttpRequest,
     completion: ResponseCompletion,
-    observe: impl FnOnce(&Value) + Send,
+    observe: impl FnOnce(Result<&Value, ProviderFailure>) + Send,
 ) -> Result<HttpResponse, HttpError> {
     let invalid = || HttpError::InvalidRequest("expected a hosted Responses request".into());
     let mut payload: Value =
@@ -148,7 +150,7 @@ impl ResponseEvent<'_> {
     }
 }
 
-fn events(mut response: Value, observe: impl FnOnce(&Value)) -> Option<String> {
+fn events(mut response: Value, observe: impl FnOnce(Result<&Value, ProviderFailure>)) -> Option<String> {
     identifier(&response["id"])?;
     let mut events = String::new();
     match response["status"].as_str()? {
@@ -182,10 +184,11 @@ fn events(mut response: Value, observe: impl FnOnce(&Value)) -> Option<String> {
                     }
                     .append(&mut events)?;
                 }
-                observe(&response);
+                observe(Ok(&response));
             }
         }
-        "failed" | "incomplete" => {}
+        "failed" => observe(Err(failure::reported(&response)?)),
+        "incomplete" => {}
         _ => return None,
     }
     response["output"] = Value::Array(Vec::new());

@@ -6,3 +6,6 @@ pub(super) const MAX_PICTURE_BODY_BYTES: usize = 960 * 1024;
 
 // Leave room for event framing inside the Responses reducer's 32 MiB event limit.
 pub(super) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+// The gateway stops reading a refusal at 64 KiB.
+pub(super) const MAX_REFUSAL_BYTES: usize = 64 * 1024;

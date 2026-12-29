@@ -3,6 +3,7 @@
 
 mod constants;
 mod continuation;
+mod failure;
 pub(crate) mod history;
 mod pictures;
 pub(crate) mod preflight;
@@ -331,7 +332,8 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                 "model call was not approved by the host".into(),
             ));
         }
-        let response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
+        let mut reported = None;
+        let mut response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
             Ok(()) if self.requests.json_responses.load(std::sync::atomic::Ordering::SeqCst) => {
                 match self.requests.continuation.prepare(
                     &mut request,
@@ -339,8 +341,9 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                     self.clock.now(),
                 ) {
                     Ok(candidate) => {
-                        responses::send(&self.inner, request, completion, |envelope| {
-                            self.requests.continuation.observe(candidate, envelope)
+                        responses::send(&self.inner, request, completion, |outcome| match outcome {
+                            Ok(envelope) => self.requests.continuation.observe(candidate, envelope),
+                            Err(failure) => reported = Some(failure),
                         })
                         .await
                     }
@@ -350,14 +353,9 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
             Ok(()) => self.inner.send_with_completion(request, completion).await,
             Err(error) => Err(error),
         };
-        let failure = match &response {
-            Ok(response) if response.is_success() => None,
-            Ok(response) => Some(match response.status {
-                400 | 422 => ProviderFailure::InvalidRequest,
-                408 | 504 => ProviderFailure::Timeout,
-                429 => ProviderFailure::RateLimited,
-                _ => ProviderFailure::HttpError,
-            }),
+        let failure = match &mut response {
+            Ok(response) if response.is_success() => reported,
+            Ok(response) => Some(failure::refusal(response, &self.requests)),
             Err(HttpError::Timeout | HttpError::StreamStalled) => Some(ProviderFailure::Timeout),
             Err(HttpError::Transport {
                 possibly_delivered: false,
