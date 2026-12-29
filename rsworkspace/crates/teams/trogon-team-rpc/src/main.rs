@@ -122,6 +122,99 @@ async fn open(
     Ok(Arc::new(TeamService::new(store, policy, directory)))
 }
 
+// Keep the optional stores and their startup futures out of the main
+// future. The packaged host must start on the process default stack.
+async fn open_peers(
+    options: &Options,
+    js: &jetstream::Context,
+    tenant: &TenantId,
+    project: &ProjectId,
+    registry: &AgentRevisionHistoryConfig,
+) -> Result<Arc<handoff::Host>> {
+    let host = Box::pin(handoff::Host::open(
+        js.clone(),
+        tenant.clone(),
+        project.clone(),
+        registry.clone(),
+        options.max_bytes,
+        handoff::vault_key(&SystemEnv)?,
+    ))
+    .await?;
+    let host = if options.require_runtime_inventory {
+        host.with_required_runtime_inventory().await?
+    } else if options.require_session_assignments {
+        host.with_required_session_assignments()
+    } else {
+        host
+    };
+    let host = if options.require_turn_retry_approval {
+        host.with_turn_retry_approval()
+    } else {
+        host
+    };
+    let host = if options.managed_work {
+        let artifacts = AgentConfigurationArtifactStoreConfig::new(
+            options
+                .agent_configuration_stream
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("agent configuration stream is required"))?,
+            options
+                .agent_configuration_prefix
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("agent configuration prefix is required"))?,
+            options
+                .agent_configuration_minimum_replicas
+                .ok_or_else(|| anyhow::anyhow!("agent configuration minimum replicas is required"))?,
+        )?;
+        host.with_work(
+            js.clone(),
+            registry.clone(),
+            artifacts,
+            options.max_bytes,
+            options.manage_role_grants,
+        )
+        .await?
+    } else {
+        host
+    };
+    let host = if options.require_role_policy {
+        host.with_role_policy(js.clone(), options.max_bytes).await?
+    } else {
+        host
+    };
+    let host = if options.team_work_limits {
+        host.with_work_limits(js.clone()).await?
+    } else {
+        host
+    };
+    let host = if options.team_direct_limits {
+        host.with_direct_limits()?
+    } else {
+        host
+    };
+    let host = if options.team_handoff_limits {
+        host.with_handoff_limits()?
+    } else {
+        host
+    };
+    let host = if options.automatic_private_offers {
+        host.with_private_offers(js).await?
+    } else {
+        host
+    };
+    let host = if options.session_input {
+        host.with_session_input(js.clone(), options.max_bytes).await?
+    } else {
+        host
+    };
+    let host = if options.session_tool_permissions {
+        host.with_tool_permissions(js.clone(), options.max_bytes).await?
+    } else {
+        host
+    };
+    Ok(Arc::new(host))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("check")) {
@@ -153,15 +246,15 @@ async fn main() -> Result<()> {
     ensure!(!options.project.is_empty(), "a Project is required");
     NatsToken::new(&options.tenant)?;
     let registry = AgentRevisionHistoryConfig::new(
-        options.agent_stream,
-        options.agent_prefix,
+        options.agent_stream.clone(),
+        options.agent_prefix.clone(),
         options.agent_minimum_replicas,
     )?;
     let auth = DashboardAuthentication::trusted_proxy(
         "teams",
         "trusted-proxy",
-        options.issuer,
-        options.audience,
+        options.issuer.clone(),
+        options.audience.clone(),
         options.origin.clone(),
     )?;
     let roots = match SystemEnv.var("TROGONAI_TEAM_OIDC_CA_PEM") {
@@ -170,92 +263,17 @@ async fn main() -> Result<()> {
         Err(std::env::VarError::NotUnicode(_)) => anyhow::bail!("invalid OIDC CA encoding"),
     };
     let proxy = TrustedProxy::discover_trusting(&auth, &options.tenant, &roots).await?;
-    let tenant = TenantId { value: options.tenant };
-    let project = ProjectId { value: options.project };
+    let tenant = TenantId {
+        value: options.tenant.clone(),
+    };
+    let project = ProjectId {
+        value: options.project.clone(),
+    };
     let listener = TcpListener::bind(options.listen).await?;
     let client = authenticated_client().await?;
     let js = jetstream::new(client.clone());
     let peers = if options.managed_peers {
-        let host = handoff::Host::open(
-            js.clone(),
-            tenant.clone(),
-            project.clone(),
-            registry.clone(),
-            options.max_bytes,
-            handoff::vault_key(&SystemEnv)?,
-        )
-        .await?;
-        let host = if options.require_runtime_inventory {
-            host.with_required_runtime_inventory().await?
-        } else if options.require_session_assignments {
-            host.with_required_session_assignments()
-        } else {
-            host
-        };
-        let host = if options.require_turn_retry_approval {
-            host.with_turn_retry_approval()
-        } else {
-            host
-        };
-        let host = if options.managed_work {
-            let artifacts = AgentConfigurationArtifactStoreConfig::new(
-                options
-                    .agent_configuration_stream
-                    .ok_or_else(|| anyhow::anyhow!("agent configuration stream is required"))?,
-                options
-                    .agent_configuration_prefix
-                    .ok_or_else(|| anyhow::anyhow!("agent configuration prefix is required"))?,
-                options
-                    .agent_configuration_minimum_replicas
-                    .ok_or_else(|| anyhow::anyhow!("agent configuration minimum replicas is required"))?,
-            )?;
-            host.with_work(
-                js.clone(),
-                registry.clone(),
-                artifacts,
-                options.max_bytes,
-                options.manage_role_grants,
-            )
-            .await?
-        } else {
-            host
-        };
-        let host = if options.require_role_policy {
-            host.with_role_policy(js.clone(), options.max_bytes).await?
-        } else {
-            host
-        };
-        let host = if options.team_work_limits {
-            host.with_work_limits(js.clone()).await?
-        } else {
-            host
-        };
-        let host = if options.team_direct_limits {
-            host.with_direct_limits()?
-        } else {
-            host
-        };
-        let host = if options.team_handoff_limits {
-            host.with_handoff_limits()?
-        } else {
-            host
-        };
-        let host = if options.automatic_private_offers {
-            host.with_private_offers(&js).await?
-        } else {
-            host
-        };
-        let host = if options.session_input {
-            host.with_session_input(js.clone(), options.max_bytes).await?
-        } else {
-            host
-        };
-        let host = if options.session_tool_permissions {
-            host.with_tool_permissions(js.clone(), options.max_bytes).await?
-        } else {
-            host
-        };
-        Some(Arc::new(host))
+        Some(Box::pin(open_peers(&options, &js, &tenant, &project, &registry)).await?)
     } else {
         None
     };

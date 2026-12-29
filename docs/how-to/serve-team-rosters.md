@@ -1585,14 +1585,15 @@ team-runtime-inventory --operator-nats-file "$EXECUTION_NATS_FILE" \
 If the Rust connector owns the inventory record, pass its
 `ToolOperationInventory`, the registration and both byte buffers to
 `ExactToolExecutionOwner::register`. This verifies both digests before
-writing. Keep the returned owner while the reviewer decides. Call
-`execute` with the worker’s `ToolPermissionRpcClient` and the dispatch
-callback. It consumes the owner and checks the original record and
-revision before and after consuming the approval.
+writing. Call `execute` on the returned owner with the worker’s
+`ToolPermissionRpcClient` and the dispatch callback. This opens the
+request and waits for a decision. Keep renewing the attachment while
+waiting. The owner checks the original inventory record and revision
+before and after consuming the approval.
 
 If a separate service owns the execution lease, construct
-`TrustedToolCall` from the operation
-and argument bytes that the executor will use. Call
+`TrustedToolCall` from the operation and argument bytes that the executor
+will use. Call
 `consume_one_use_tool_permission` with the live attachment and a
 `TrustedExecutionLease` that rechecks the same operation. Dispatch only
 the bytes passed to the callback. A lost reply, an expired permission
