@@ -1,5 +1,6 @@
 mod constants;
 mod operations_reader;
+mod post_digests;
 #[path = "../common/report.rs"]
 mod report;
 
@@ -7,7 +8,7 @@ use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
 use constants::{DIRECTORY_LIMIT, PAGE_SIZE};
 use serde_json::{Map, Value};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::num::NonZeroU64;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
@@ -25,10 +26,12 @@ use trogonai_proto::teams::{
 struct Options {
     #[arg(long)]
     tenant: String,
+    /// Required for every verb except `post-digests`.
     #[arg(long)]
-    caller: String,
+    caller: Option<String>,
+    /// Required for every verb except `post-digests`.
     #[arg(long)]
-    connection: String,
+    connection: Option<String>,
     #[arg(long)]
     project: String,
     #[arg(long)]
@@ -49,6 +52,14 @@ fn require_channel_unless_list(options: &Options) -> Result<()> {
             Ok(())
         }
         (Operation::List { .. }, Some(_)) => Err(anyhow!("list uses the whole team, omit --channel")),
+        (Operation::PostDigests(_), Some(channel)) => {
+            ensure!(
+                options.caller.is_none() && options.connection.is_none(),
+                "post-digests omits --caller and --connection"
+            );
+            ChannelScope::new(&options.tenant, &options.project, &options.team, channel)?;
+            Ok(())
+        }
         (_, None) => Err(anyhow!("--channel is required")),
         (Operation::RotatePreflight { successor, .. }, Some(channel)) => {
             ChannelScope::new(&options.tenant, &options.project, &options.team, channel)?;
@@ -61,6 +72,20 @@ fn require_channel_unless_list(options: &Options) -> Result<()> {
             Ok(())
         }
     }
+}
+
+fn require_broker(options: &Options) -> Result<(String, String)> {
+    ensure!(
+        !matches!(options.operation, Operation::PostDigests(_)),
+        "post-digests never opens a broker connection"
+    );
+    Ok((
+        options.caller.clone().ok_or_else(|| anyhow!("--caller is required"))?,
+        options
+            .connection
+            .clone()
+            .ok_or_else(|| anyhow!("--connection is required"))?,
+    ))
 }
 
 #[derive(Subcommand)]
@@ -110,6 +135,8 @@ enum Operation {
         #[arg(long, value_parser = nonempty_broker_account)]
         broker_account: String,
     },
+    /// Print digests for the same post bytes as `approved-post`. Never connects.
+    PostDigests(PostArgs),
     /// Read-only same-team rotation checks. Never creates, archives, joins, leaves or posts.
     ///
     /// Check directory metadata only. A Console administrator must still create the
@@ -168,6 +195,7 @@ struct PostArgs {
 
 impl PostArgs {
     fn request(self, project: String, team: String, channel_id: Option<String>) -> Result<PostToChannelRequest> {
+        trogon_team::IdempotencyKey::new(&self.request_id)?;
         Ok(PostToChannelRequest {
             project_id: ProjectId { value: project }.into(),
             team_id: TeamId { value: Some(team) }.into(),
@@ -462,6 +490,9 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
                 .await?;
             return post_receipt(response);
         }
+        Operation::PostDigests(_) => {
+            return Err(anyhow!("post-digests never opens a broker connection"));
+        }
         Operation::RotatePreflight { successor, revision } => {
             let source_id = channel_id.as_deref().ok_or_else(|| anyhow!("--channel is required"))?;
             return rotation_preflight(
@@ -486,12 +517,18 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
 async fn main() -> Result<()> {
     let options = Options::parse();
     require_channel_unless_list(&options)?;
+    if let Operation::PostDigests(post) = options.operation {
+        let request = post.request(options.project, options.team, options.channel)?;
+        writeln!(std::io::stdout().lock(), "{}", post_digests::report(&request))?;
+        return Ok(());
+    }
+    let (caller, connection) = require_broker(&options)?;
     let config = PeerRequesterConfig::new(
         PeerAccount::TenantAccount {
             tenant: PeerTenant::new(options.tenant.clone())?,
         },
-        PeerCaller::new(options.caller.clone())?,
-        PeerConnectionId::new(options.connection.clone())?,
+        PeerCaller::new(caller)?,
+        PeerConnectionId::new(connection)?,
         PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
     );
     let client = authenticated_worker(&config).await?;

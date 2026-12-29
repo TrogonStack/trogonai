@@ -149,6 +149,55 @@ fn approved_post_requires_operation_pins_and_rejects_ordinary_post_flags() -> Re
 }
 
 #[test]
+fn post_digests_reuse_post_flags_without_broker_identity() -> Result<()> {
+    let base = [
+        "team-channel",
+        "--tenant",
+        "demo",
+        "--project",
+        "shop",
+        "--team",
+        "checkout",
+        "--channel",
+        "reviews",
+    ];
+    let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
+    let digests = parse(&[
+        "post-digests",
+        "--request-id",
+        "r",
+        "--revision",
+        "2",
+        "--mention",
+        "agent:quinn",
+    ])?;
+    require_channel_unless_list(&digests)?;
+    assert!(matches!(digests.operation, Operation::PostDigests(_)));
+    assert!(require_broker(&digests).is_err());
+    assert!(parse(&["post-digests", "--request-id", "r"]).is_err());
+    assert!(parse(&["post-digests", "--revision", "2"]).is_err());
+    assert!(parse(&["post-digests", "--request-id", "r", "--revision", "0"]).is_err());
+    let with_caller = Options::try_parse_from(
+        base.iter().chain(
+            [
+                "--caller",
+                "remy",
+                "post-digests",
+                "--request-id",
+                "r",
+                "--revision",
+                "2",
+            ]
+            .iter(),
+        ),
+    )?;
+    assert!(require_channel_unless_list(&with_caller).is_err());
+    let networked = Options::try_parse_from(base.iter().chain(["read"].iter()))?;
+    assert!(require_broker(&networked).is_err());
+    Ok(())
+}
+
+#[test]
 fn approved_post_refuses_a_missing_receipt() {
     assert!(
         post_receipt(PostToChannelResponse {
