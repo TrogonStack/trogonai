@@ -877,6 +877,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       {activity?.canControl && memberIds && (
         <DirectRoutesPanel
           key={tag}
+          activity={{ entries: visibleEntries, onSelect: selectHandoff }}
           tag={tag}
           project={project}
           teamId={teamId}
