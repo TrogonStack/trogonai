@@ -5,7 +5,10 @@ use trogon_peer_context::PeerContext;
 use trogon_team_nats::TrustedTeamSessionRuntime;
 use trogonai_proto::peers::v1alpha1 as peer;
 
-use super::{TrustedPeerRun, TrustedPeerRunError, confirm_then_ack, recovery_frame, require_plain_recovery};
+use super::{
+    TrustedPeerRun, TrustedPeerRunError, confirm_then_ack, recovery_frame, require_plain_recovery,
+    take_sender_for_recovery,
+};
 use crate::acp_turn::frame_prompt;
 use crate::connector::ExpectedReply;
 
@@ -145,9 +148,63 @@ fn refuses_review_sender_pins_and_self() -> Result<(), TrustedPeerRunError> {
 }
 
 #[test]
+fn confirm_only_reattachment_requires_a_status_lookup() -> Result<(), TrustedPeerRunError> {
+    assert!(take_sender_for_recovery(&mut run()).is_err());
+    let pin = expected();
+    let mut pinned = run().with_expected_reply(pin.original, pin.reviewer)?;
+    assert!(take_sender_for_recovery(&mut pinned).is_err());
+    Ok(())
+}
+
+#[test]
+fn status_reply_must_match_the_prepared_message_id() -> Result<(), TrustedPeerRunError> {
+    let receipt = MessageId::new(REPLY).map_err(|_| TrustedPeerRunError::Run)?;
+    let different = MessageId::new(OTHER).map_err(|_| TrustedPeerRunError::Run)?;
+    let prepared = matching_prepared();
+    assert!(recovery_frame(&run(), &expected(), &attachment(), &prepared, Some(&receipt)).is_ok());
+    assert!(recovery_frame(&run(), &expected(), &attachment(), &prepared, Some(&different)).is_err());
+    Ok(())
+}
+
+#[test]
+fn confirm_only_reattachment_refuses_a_receiver_pin() -> Result<(), TrustedPeerRunError> {
+    let reviewer = TrustedTeamSessionRuntime {
+        tenant_id: "demo".into(),
+        team_id: "checkout".into(),
+        installation_id: "installation-remy".into(),
+        native_session_id: "session-remy".into(),
+        caller_id: "remy".into(),
+        collaboration_ref: "checkout".into(),
+    };
+    let mut receiver = run().with_expected_assignment(crate::ExpectedAssignment::for_session(&reviewer)?)?;
+    assert_eq!(
+        take_sender_for_recovery(&mut receiver).err(),
+        Some(TrustedPeerRunError::Assignment)
+    );
+    Ok(())
+}
+
+#[test]
+fn confirm_only_reattachment_accepts_a_direct_assignment_pin() -> Result<(), TrustedPeerRunError> {
+    let reviewer = TrustedTeamSessionRuntime {
+        tenant_id: "demo".into(),
+        team_id: "checkout".into(),
+        installation_id: "installation-remy".into(),
+        native_session_id: "session-remy".into(),
+        caller_id: "remy".into(),
+        collaboration_ref: "checkout".into(),
+    };
+    let assignment = crate::DirectAssignment::for_session(&reviewer, "review-installed", "task".into())?;
+    let mut pinned = run().with_direct_assignment(assignment)?;
+    take_sender_for_recovery(&mut pinned)?;
+    assert!(pinned.sender.is_none());
+    Ok(())
+}
+
+#[test]
 fn accepts_exact_prepared_singleton_and_frames_it() -> Result<(), TrustedPeerRunError> {
     let prepared = matching_prepared();
-    let (batch, frame) = recovery_frame(&run(), &expected(), &attachment(), &prepared)?;
+    let (batch, frame) = recovery_frame(&run(), &expected(), &attachment(), &prepared, None)?;
     assert_eq!(batch.message_ids, [REPLY]);
     let rendered = PeerContext::render(
         &peer::PeerBatch {
@@ -184,7 +241,7 @@ fn wrong_pins_never_yield_an_ackable_batch() {
         peer::PrepareBatchResponse::default(),
     ] {
         assert!(
-            recovery_frame(&run(), &pin, &attachment, &prepared).is_err(),
+            recovery_frame(&run(), &pin, &attachment, &prepared, None).is_err(),
             "{prepared:?}"
         );
     }
@@ -196,7 +253,7 @@ fn wrong_pins_never_yield_an_ackable_batch() {
         .acknowledged_at
         .get_or_insert_default();
     assert_eq!(
-        recovery_frame(&run(), &pin, &attachment, &acknowledged),
+        recovery_frame(&run(), &pin, &attachment, &acknowledged, None),
         Err(TrustedPeerRunError::Run)
     );
 }
@@ -205,7 +262,7 @@ fn wrong_pins_never_yield_an_ackable_batch() {
 async fn acknowledgment_requires_successful_confirmation_of_the_exact_frame() -> Result<(), TrustedPeerRunError> {
     for approved in [false, true] {
         let prepared = matching_prepared();
-        let (_, frame) = recovery_frame(&run(), &expected(), &attachment(), &prepared)?;
+        let (_, frame) = recovery_frame(&run(), &expected(), &attachment(), &prepared, None)?;
         let mut acknowledged = false;
         let result = confirm_then_ack(
             frame.clone(),

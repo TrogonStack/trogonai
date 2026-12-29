@@ -15,6 +15,7 @@ mod tests;
 pub use direct::DirectAssignment;
 use direct::Sender;
 pub use one_shot::{run_enrolled_once, run_enrolled_sender_once};
+pub use recovery::recover_enrolled_sender_once;
 
 use std::future::Future;
 use std::num::NonZeroU32;

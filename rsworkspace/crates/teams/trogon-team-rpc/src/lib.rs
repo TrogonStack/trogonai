@@ -37,8 +37,8 @@ pub use constants::{
     TEAM_WORK_SERVICE_NAME,
 };
 pub use enrolled::{
-    DirectAssignment, TrustedPeerRun, TrustedPeerRunError, run_enrolled_attached, run_enrolled_once,
-    run_enrolled_sender_once,
+    DirectAssignment, TrustedPeerRun, TrustedPeerRunError, recover_enrolled_sender_once, run_enrolled_attached,
+    run_enrolled_once, run_enrolled_sender_once,
 };
 pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
 pub use server::{TeamRpcServeError, serve_team_rpc};

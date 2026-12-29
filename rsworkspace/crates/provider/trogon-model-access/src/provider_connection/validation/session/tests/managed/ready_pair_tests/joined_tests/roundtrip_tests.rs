@@ -3,6 +3,7 @@
 use trogon_team_rpc::DirectAssignment;
 
 use super::*;
+use crate::provider_connection::session_rpc::PreissuedSenderRecovery;
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
@@ -32,6 +33,12 @@ async fn ready_pair_joined_rpc_two_owned_guests_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_two_owned_guests_autonomous_over_tls() {
     check(JoinedRpc::OwnedBothAutonomous).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_over_tls() {
+    check(JoinedRpc::LostSenderWorker).await;
 }
 
 impl ManagedSession {
@@ -220,7 +227,7 @@ impl ManagedSession {
                 assert_eq!(result.unwrap(), Some(()));
             };
             let lead = async {
-                if !matches!(case, JoinedRpc::LostSenderResponse) {
+                if !matches!(case, JoinedRpc::LostSenderResponse | JoinedRpc::LostSenderWorker) {
                     let result = if owned {
                         let inventory = OwnedSessionAssignment {
                             runtime: lead_runtime.clone(),
@@ -250,9 +257,121 @@ impl ManagedSession {
                 let run = launch
                     .trusted_peer_run(lead_config.acp_prefix, std::num::NonZeroU32::MIN)
                     .unwrap()
-                    .with_direct_assignment(assignment)
+                    .with_direct_assignment(assignment.clone())
                     .unwrap();
                 let revision = lead_config.revision;
+                if matches!(case, JoinedRpc::LostSenderWorker) {
+                    // Keep the launch authority and its test KMS alive. Drop the
+                    // enrolled connector without detaching or handing off its receipt.
+                    let journal_host = sender.host.clone();
+                    let assignment_revision = inventory[0].4.unwrap();
+                    let recover = async |turn_id, assignment_revision, request| {
+                        let (_grant, policy) = grants::approve(self, routes, model);
+                        let worker = turn::storage(self)
+                            .attach_approved_worker(
+                                routes.launches.clone(),
+                                policy,
+                                self.history.admission.clone(),
+                                self.history.codec.clone(),
+                                journal_host.clone(),
+                                turn::bound_guest(self.guest.as_ref().unwrap()),
+                            )
+                            .await
+                            .unwrap();
+                        let recovery = PreissuedSenderRecovery {
+                            broker: account.clone(),
+                            peer: broker.requester("quinn"),
+                            client: broker.worker_client("quinn").await,
+                            acp_prefix: "checkout_lead".into(),
+                            assignment_revision,
+                            revision,
+                            turn_id,
+                        };
+                        worker.recover_preissued_session_reply_once(js, recovery, request).await
+                    };
+                    let team = &host;
+                    let bindings = &sessions;
+                    let key = binding_key(&lead_runtime);
+                    let missing =
+                        DirectAssignment::for_session(&review_runtime, "missing-request", task.clone()).unwrap();
+                    let result = sender
+                        .run_with_owned_session_turn(
+                            &owner,
+                            js,
+                            launch,
+                            lead_config.client.clone(),
+                            |rpc, turn| async move {
+                                let (sealed, lost) = oneshot::channel();
+                                let original = trogon_team_rpc::run_enrolled_once(
+                                    &rpc,
+                                    lead_config.client,
+                                    lead_config.responder,
+                                    run,
+                                    async move |frame: String| {
+                                        let answer = turn.run(revision, lead_turn, frame).await.unwrap();
+                                        assert!(!answer.text.is_empty());
+                                        sealed.send(()).unwrap();
+                                        future::pending().await
+                                    },
+                                );
+                                tokio::select! {
+                                    outcome = original => panic!("unexpected sender exit: {outcome:?}"),
+                                    completed = lost => completed.unwrap(),
+                                }
+                                drop(rpc);
+                                let releases = custody.audit.releases().len();
+                                let before = bindings.entry(&key).await.unwrap().unwrap().revision;
+                                assert!(matches!(
+                                    recover(lead_turn, assignment_revision + 1, assignment.clone()).await,
+                                    Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                        TeamBindingError::Assignment
+                                    )))
+                                ));
+                                // A fresh connector must wait for the missing worker's lease.
+                                let rejected = tokio::time::timeout(Duration::from_secs(30), async {
+                                    loop {
+                                        let result =
+                                            recover(uuid::Uuid::new_v4(), assignment_revision, assignment.clone())
+                                                .await;
+                                        if !matches!(
+                                            result,
+                                            Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Enrollment))
+                                        ) {
+                                            break result;
+                                        }
+                                        tokio::time::sleep(Duration::from_secs(1)).await;
+                                    }
+                                })
+                                .await
+                                .unwrap();
+                                assert!(
+                                    matches!(
+                                        rejected,
+                                        Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
+                                    ),
+                                    "{rejected:?}"
+                                );
+                                // Recovery of an unknown key cannot send a second assignment.
+                                assert!(matches!(
+                                    recover(lead_turn, assignment_revision, missing).await,
+                                    Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
+                                ));
+                                let page = team.activity().await.unwrap();
+                                assert_eq!(page.entries.len(), 2);
+                                let reply = page.entries.iter().find(|entry| entry.reply_to.is_some()).unwrap();
+                                assert_eq!(reply.reserved_turns, Some(1));
+                                assert_ne!(reply.status.as_deref(), Some("acknowledged"));
+                                recover(lead_turn, assignment_revision, assignment).await.unwrap();
+                                assert_eq!(custody.audit.releases().len(), releases);
+                                assert_eq!(bindings.entry(&key).await.unwrap().unwrap().revision, before);
+                            },
+                            future::pending(),
+                        )
+                        .await
+                        .unwrap();
+                    assert_eq!(result, Some(()));
+                    return;
+                }
                 let confirm = sender.reply_confirmation(author.identity(), revision, lead_turn);
                 let mut recovered = false;
                 let observed = &mut recovered;

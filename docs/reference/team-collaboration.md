@@ -224,10 +224,11 @@ boundary.
 | Membership, routes, channels, reader cursors, work offers, claims, fencing tokens, jobs, control decisions | Same revisions from JetStream |
 | Pending private deliveries not yet prepared | Pauses and review requests survive replacement. Active requests can resume delivery |
 | Prepared private batch | Replacement connector can receive the same content. The old attachment cannot acknowledge it |
+| Sealed sender turn with a pending reply | A [replacement connector](../how-to/serve-team-rosters.md#recover-a-reply-after-losing-the-sender-connector) can acknowledge the matching reply while the version 3 binding and independent approvals remain live. It cannot restore a retired claim. |
 | Session review input | Terminal answers and request IDs survive when the input histories remain. Live grants in `TEAM_INPUT_GRANTS` are rechecked. A pending request still needs the same single-message batch and attachment proof |
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |
-| Role and Session bindings | Restore `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Version 2 bindings also require the referenced revisions in `TEAM_SESSION_ASSIGNMENTS`. The host rechecks expiry, membership, placement and lifecycle |
+| Role and Session bindings | Restore `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Version 2 and 3 bindings also require the referenced revisions in `TEAM_SESSION_ASSIGNMENTS`. The host rechecks expiry, membership, placement and lifecycle |
 | Independent role approval | Restore the protected `TEAM_ROLE_POLICY_<hex tenant>` event stream and retain `--require-role-policy` on the host. A snapshot alone cannot authorize Work. Each Agent revision permits up to 16,384 policy events per Team. |
 
 If a write times out, read the owned resource before retrying. An
