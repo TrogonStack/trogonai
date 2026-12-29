@@ -17,6 +17,12 @@ async fn ready_pair_joined_rpc_two_preissued_guests_autonomous_over_tls() {
     check(JoinedRpc::AssignedBothAutonomous).await;
 }
 
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_recovers_lost_sender_response_over_tls() {
+    check(JoinedRpc::LostSenderResponse).await;
+}
+
 impl ManagedSession {
     pub(super) async fn roundtrip(
         &self,
@@ -25,8 +31,9 @@ impl ManagedSession {
         broker: &Broker,
         custody: &SessionCustody,
         model: &str,
-        signed: bool,
+        case: JoinedRpc,
     ) {
+        let signed = matches!(case, JoinedRpc::AssignedBoth);
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
         let review = reviewer.verify(review_routes).await.unwrap();
@@ -163,9 +170,63 @@ impl ManagedSession {
             let review =
                 reviewer.run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending());
             let lead = async {
-                let lead =
-                    sender.run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending());
-                assert_eq!(lead.await.unwrap(), Some(()));
+                if !matches!(case, JoinedRpc::LostSenderResponse) {
+                    let lead =
+                        sender.run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending());
+                    assert_eq!(lead.await.unwrap(), Some(()));
+                    return;
+                }
+                let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
+                    .await
+                    .unwrap();
+                let run = launch
+                    .trusted_peer_run(lead_config.acp_prefix, std::num::NonZeroU32::MIN)
+                    .unwrap()
+                    .with_direct_assignment(assignment)
+                    .unwrap();
+                let revision = lead_config.revision;
+                let confirm = sender.reply_confirmation(author.identity(), revision, lead_turn);
+                let mut recovered = false;
+                let observed = &mut recovered;
+                let team = &host;
+                let outcome = sender
+                    .run_with_owned_session_turn(
+                        &owner,
+                        js,
+                        launch,
+                        lead_config.client.clone(),
+                        |rpc, turn| async move {
+                            trogon_team_rpc::run_enrolled_sender_once(
+                                &rpc,
+                                lead_config.client,
+                                lead_config.responder,
+                                run,
+                                async move |frame: String| {
+                                    let sealed = turn.run(revision, lead_turn, frame).await.unwrap();
+                                    assert!(!sealed.text.is_empty());
+                                    // Lose the owner answer after durable completion, before the Peer ACK.
+                                    Err(anyhow::anyhow!("lost owner response"))
+                                },
+                                async move |frame: String| {
+                                    let releases = custody.audit.releases().len();
+                                    confirm(frame).await?;
+                                    assert_eq!(custody.audit.releases().len(), releases);
+                                    let page = team.activity().await.unwrap();
+                                    let reply = page.entries.iter().find(|entry| entry.reply_to.is_some()).unwrap();
+                                    assert_eq!(reply.reserved_turns, Some(1));
+                                    assert_ne!(reply.status.as_deref(), Some("acknowledged"));
+                                    *observed = true;
+                                    Ok(())
+                                },
+                            )
+                            .await
+                        },
+                        future::pending(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(outcome, Some(Ok(())));
+                assert!(recovered);
             };
             let review = async {
                 assert_eq!(review.await.unwrap(), Some(()));

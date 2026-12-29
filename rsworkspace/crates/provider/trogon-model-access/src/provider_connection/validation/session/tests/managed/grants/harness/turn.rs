@@ -186,6 +186,15 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     assert_eq!(count().await, before);
     assert_eq!(custody.audit.releases().len(), releases);
 
+    assert!(matches!(
+        routes
+            .confirm_completed_turn(runtime, access, &actor, request, host.clone())
+            .await,
+        Err(TurnError::OutcomeUnknown)
+    ));
+    assert_eq!(count().await, before);
+    assert_eq!(custody.audit.releases().len(), releases);
+
     let upstream = async {
         if personal {
             return;
@@ -312,6 +321,39 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         .unwrap();
     assert_eq!(replay.model, route.identity().primary_model_name());
     assert_eq!(replay.text, "hi");
+    let confirmed = routes
+        .confirm_completed_turn(runtime, access, &actor, request, host.clone())
+        .await
+        .unwrap();
+    assert_eq!(confirmed.text, replay.text);
+    assert_eq!(confirmed.model, replay.model);
+    for invalid in [
+        TurnRequest {
+            text: "different",
+            ..request
+        },
+        TurnRequest {
+            revision: stale,
+            ..request
+        },
+        TurnRequest {
+            id: Uuid::new_v4(),
+            ..request
+        },
+    ] {
+        assert!(
+            routes
+                .confirm_completed_turn(runtime, access, &actor, invalid, host.clone())
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        routes
+            .confirm_completed_turn(runtime, access, &other, request, host.clone())
+            .await
+            .is_err()
+    );
     let changed = TurnRequest {
         text: "different",
         ..request

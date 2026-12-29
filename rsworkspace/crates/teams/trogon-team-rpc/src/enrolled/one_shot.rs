@@ -33,13 +33,63 @@ pub async fn run_enrolled_once(
     run: TrustedPeerRun,
     invoke: impl AsyncFnOnce(String) -> Result<String>,
 ) -> Result<(), TrustedPeerRunError> {
+    run_once(rpc, client, responder, &run, invoke, &mut None).await
+}
+
+/// Reconcile an unconfirmed sender invocation inside its existing supervisor.
+/// Only a failed owner callback can trigger recovery, after a confirmed
+/// detach. The owner must verify the exact sealed completion without invoking
+/// the model. ACP mismatches, denied acknowledgments and teardown failures
+/// never take this path.
+pub async fn run_enrolled_sender_once(
+    rpc: &PeerRpcClient,
+    client: async_nats::Client,
+    responder: async_nats::Client,
+    mut run: TrustedPeerRun,
+    invoke: impl AsyncFnOnce(String) -> Result<String>,
+    confirm: impl AsyncFnOnce(String) -> Result<(), TrustedPeerRunError>,
+) -> Result<(), TrustedPeerRunError> {
+    if run.sender.is_none() || run.review.is_some() || run.assignment.is_some() {
+        return Err(TrustedPeerRunError::Assignment);
+    }
+    let mut receipt = None;
+    let mut unconfirmed = false;
+    let result = run_once(
+        rpc,
+        client,
+        responder,
+        &run,
+        async |frame| {
+            let result = invoke(frame).await;
+            unconfirmed = result.is_err();
+            result
+        },
+        &mut receipt,
+    )
+    .await;
+    if unconfirmed && result == Err(TrustedPeerRunError::Run) {
+        let pin = receipt.ok_or(TrustedPeerRunError::Run)?;
+        run.sender = None;
+        return super::recovery::recover_enrolled_reply(rpc, run, pin, confirm).await;
+    }
+    result
+}
+
+async fn run_once(
+    rpc: &PeerRpcClient,
+    client: async_nats::Client,
+    responder: async_nats::Client,
+    run: &TrustedPeerRun,
+    invoke: impl AsyncFnOnce(String) -> Result<String>,
+    receipt: &mut Option<crate::ExpectedReply>,
+) -> Result<(), TrustedPeerRunError> {
     run.check_one_shot()?;
-    enroll_and_run(rpc, &run, async |attachment| {
-        let reply_pin = match &run.sender {
+    enroll_and_run(rpc, run, async |attachment| {
+        *receipt = match &run.sender {
             Some(sender) => Some(sender.pin(rpc, &attachment).await?),
             None => None,
         };
-        let mode = match (&reply_pin, &run.assignment) {
+        let mode = match (receipt.as_ref(), &run.assignment) {
             (Some(pin), None) => OnceMode::OwnedReply(pin),
             (None, Some(pin)) => OnceMode::ExpectedAssignment { pin },
             (None, None) => OnceMode::Unpinned,
@@ -80,14 +130,14 @@ pub async fn run_enrolled_once(
                 let owner = invoke_once(receive, reply, expires, invoke);
                 confirmed_reply(owner, turn.prompt_framed(id, frame)).await
             };
-            let (answer, stopped) = serve(&run, responder.clone(), agent, work).await?;
+            let (answer, stopped) = serve(run, responder.clone(), agent, work).await?;
             shutdown = stopped;
             Ok(answer)
         };
         run_attached_once_confirmed(rpc, &attachment, mode, prompt)
             .await
             .map_err(|_| TrustedPeerRunError::Run)?;
-        if let Some(expected) = &reply_pin {
+        if let Some(expected) = receipt.as_ref() {
             hold_sender_binding(rpc, &attachment, &expected.reviewer)
                 .await
                 .map_err(|_| TrustedPeerRunError::ReviewerShutdown)?;

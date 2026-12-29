@@ -71,7 +71,7 @@ pub async fn run_attached(
 }
 
 // None means a temporary hold. An empty response is an available, idle inbox.
-async fn prepare(
+pub(crate) async fn prepare(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
     expected: Option<&trogon_peer::MessageId>,
@@ -98,7 +98,7 @@ async fn prepare(
     Ok(Some(reply))
 }
 
-async fn heartbeat(
+pub(crate) async fn heartbeat(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
     capability: peer::DeliveryCapability,

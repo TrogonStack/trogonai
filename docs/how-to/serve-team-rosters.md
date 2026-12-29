@@ -511,6 +511,20 @@ the attempt. After a process crash, reconcile the installed Session
 outcome before authorizing another turn. A reservation cannot prove
 that the provider finished.
 
+If the sender's installed turn returns an error while the owner is
+still running, the owner can check for a lost response. After confirming
+detach, it enrolls again and reads the outstanding reply once. It checks
+the original message ID, reviewer, recipient and collaboration, then
+reconstructs the exact prompt from the batch. The Session must confirm
+the same turn ID, prompt digest, connection revision, sealed answer
+and completed history under live approvals. Only then can the sender
+acknowledge the reply. This check uses no new turn reservation, ACP
+prompt or model call.
+
+An unconfirmed completion leaves the reply pending. Keep manual retry
+controls in effect. This recovery needs the existing owner and its send
+receipt. A replacement process cannot adopt another owner's binding.
+
 ### Check worker completion
 
 The worker derives the expected Peer ID from the tenant, caller, installation

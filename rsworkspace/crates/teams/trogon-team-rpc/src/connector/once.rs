@@ -87,7 +87,7 @@ impl ExpectedReply {
     /// Accept only a dedicated, unacknowledged presentation of that reply for
     /// this attachment. Reject a mismatched or mixed batch before any prompt,
     /// turn reservation, send, or acknowledgment.
-    fn accept_prepared<'a>(
+    pub(crate) fn accept_prepared<'a>(
         &self,
         attachment: &peer::AttachmentRef,
         prepared: &'a peer::PrepareBatchResponse,
