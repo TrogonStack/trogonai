@@ -1,7 +1,7 @@
 //! Restricted JetStream grants for independent approval roles.
 //!
-//! Launch, primary, source, scheduler and exit-observer owners publish only
-//! their role subjects. The read-only identity inspects history and cannot
+//! Launch, primary, source, turn, scheduler and exit-observer owners publish
+//! only their role subjects. The read-only identity inspects history and cannot
 //! grant any role. Team grants are out of scope: these subjects never include
 //! `$KV.TEAM_*` or Team RPC surfaces.
 
@@ -18,6 +18,8 @@ pub enum ApprovalRole {
     Primary,
     /// Source owner. May publish session-source approval subjects.
     Source,
+    /// Turn owner. May publish managed-turn approval subjects.
+    Turn,
     /// Scheduler. May publish start-command approval subjects.
     Scheduler,
     /// Exit observer. May publish end-command approval subjects.
@@ -33,6 +35,7 @@ impl ApprovalRole {
             Self::Launch => "launch",
             Self::Primary => "primary",
             Self::Source => "source",
+            Self::Turn => "turn",
             Self::Scheduler => "scheduler",
             Self::ExitObserver => "exit-observer",
             Self::ReadOnly => "reader",
@@ -70,6 +73,7 @@ impl ApprovalPermissions {
             ApprovalRole::Launch
                 | ApprovalRole::Primary
                 | ApprovalRole::Source
+                | ApprovalRole::Turn
                 | ApprovalRole::Scheduler
                 | ApprovalRole::ExitObserver
         ) {

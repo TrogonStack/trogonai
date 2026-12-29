@@ -15,7 +15,7 @@ use trogonai_harness_wasmtime_host::{
 
 use super::prompt;
 
-pub(super) fn lease() -> HostProviderLease {
+pub(in crate::provider_connection::validation::session::tests::managed) fn lease() -> HostProviderLease {
     HostProviderLease::new(ProviderLeaseBinding::new(
         ProviderId::Gateway,
         LeaseGeneration::new(1),
@@ -23,7 +23,7 @@ pub(super) fn lease() -> HostProviderLease {
     ))
 }
 
-pub(super) async fn deliver(
+pub(in crate::provider_connection::validation::session::tests::managed) async fn deliver(
     backend: Arc<dyn HostProviderBackend>,
     guest: Option<&ManagedComponent>,
     lease: HostProviderLease,

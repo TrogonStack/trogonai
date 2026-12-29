@@ -37,6 +37,11 @@ pub(super) fn launch_owner() -> SubjectPrincipal {
     SubjectPrincipal::from_tokens("service", "supervisor").unwrap()
 }
 
+/// Distinct Session outcome writer. Separate from the person reader and executor.
+pub(super) fn outcome_writer() -> SubjectPrincipal {
+    SubjectPrincipal::from_tokens("service", "outcome").unwrap()
+}
+
 pub(super) fn host_artifact_ref() -> wire::ClaimCheck {
     wire::ClaimCheck {
         storage_ref: wire::StorageLocator {
@@ -324,8 +329,8 @@ impl PlanOwners for Owners {
     type PlanLease = ManagedVerifiedPlanSourceLease<AgentRevisionAuthorityLease, ModelSelectionRuntime, ApprovalLease>;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
-        if (caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() && caller != &launch_owner())
-            || key != &self.inventory.key
+        let reader = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
+        if (caller != &reader && caller != &launch_owner() && caller != &outcome_writer()) || key != &self.inventory.key
         {
             return Err(PlanError::SourceUnavailable);
         }

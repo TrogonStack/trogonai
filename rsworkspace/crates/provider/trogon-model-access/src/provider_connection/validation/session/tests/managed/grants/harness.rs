@@ -1,5 +1,5 @@
 pub(in crate::provider_connection::validation::session::tests::managed) mod disconnect;
-mod host;
+pub(in crate::provider_connection::validation::session::tests::managed) mod host;
 pub(in crate::provider_connection::validation::session::tests::managed) mod turn;
 
 use std::sync::atomic::{AtomicUsize, Ordering};

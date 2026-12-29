@@ -44,7 +44,7 @@ use super::{
 pub(super) type Store = JetStreamStore<SessionSubjectResolver>;
 pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys, InMemoryKeyManagement>>;
 pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
-const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
+pub(super) const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
 mod supervisor_loss;
 
@@ -76,7 +76,7 @@ pub(super) struct History {
     pub(super) codec: Arc<Codec>,
     pub(super) admission: Arc<ManagedPlanAdmission<Owners>>,
     pub(super) execution: SupervisedAttempt<Store, Owners, Codec>,
-    owners: Arc<Owners>,
+    pub(super) owners: Arc<Owners>,
     schedule: Schedule,
     head: StreamPosition,
     plan_digest: wire::Digest,

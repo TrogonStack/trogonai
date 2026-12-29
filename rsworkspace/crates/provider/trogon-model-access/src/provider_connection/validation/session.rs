@@ -10,6 +10,7 @@ mod grant;
 mod invocation;
 mod invocations;
 mod journal;
+mod managed_turn;
 mod native;
 pub(crate) use native::NativeTarget;
 pub use native::responses_invocation_id;
@@ -25,17 +26,18 @@ pub use team_binding::{OwnedPeerLaunch, TeamBinding, TeamBindingError};
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use authority::{
     APPROVAL_STREAM, ApprovalLease, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, ApprovedEndCommand,
-    ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedStartCommand, AttemptApprovals,
-    EndCommandPins, PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, approval_stream_config,
-    approval_subjects,
+    ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedStartCommand, ApprovedTurn, AttemptApprovals,
+    EndCommandPins, PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, TurnAccessPins,
+    approval_stream_config, approval_subjects,
 };
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
-pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};
+pub use execute::{ManagedTurnCall, TurnError, TurnHost, TurnReply, TurnRequest};
 pub use execution::{
     IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisedSession, SupervisedSessionScope,
 };
 #[cfg(test)]
 pub(crate) use grant::CompletionGate;
+use grant::RetainedPrimaryCompletionSeal;
 pub use grant::{
     AttemptConfirmationKey, DispatchError, PrimaryBackend, PrimaryGrant, PrimaryGrantAuthority, PrimaryGrantTicket,
     PrimaryHostOperation, PrimaryProof, PrimaryStream, SupervisorReady,
@@ -45,6 +47,8 @@ pub use invocations::PrimaryInvocationLedger;
 pub use journal::{PrimaryCompletionJournal, primary_completion_subjects};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use journal::{SENDER_RECOVERY_STREAM, SenderRecoveryJournal, sender_recovery_subjects};
+pub use managed_turn::{ManagedTurnDriveParts, managed_turn_pins};
+use managed_turn::{PrimaryTurnIds, compose_managed_turn_owners};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 
 use std::time::Duration;

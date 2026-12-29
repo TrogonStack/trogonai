@@ -127,6 +127,19 @@ Agent revision, an independent model policy lease and a resolver. Use
 principals to live grants for that same key. Pass the source to
 `RegistryReadyPlan::with_source` to obtain `ReadyPlanOwners`.
 
+`ManagedTurnOwners` is the production write wrapper for one authorized
+managed turn. Keep `ReadyPlanOwners` read-only. Build `ManagedTurnPins`
+from `ManagedTurnPinParts` with the reader, a distinct outcome writer,
+Session key, plan digest, Ready attempt id, Started digest, turn id, user
+and assistant message ids, and the SHA-256 of the canonical prompt text.
+Pair those pins with an independent revocable grant and a Model Access
+`SealedTurnOutcomeEvidence` implementation that verifies Complete bytes
+against the sealed completion journal. The wrapper implements
+`ManagedUserMessageWriter`, `ManagedAssistantWriter` and
+`ManagedOutcomeWriter` for that exact turn, retains the grant on every
+source lease, refuses delegation and never treats the turn grant itself as
+outcome proof.
+
 Each grant must retain its original decision across clones. Withdrawing the
 executor's grant leaves an independently authorized reader's grant intact.
 Reapproval requires a new grant. On recovery, reopen the registry and

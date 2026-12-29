@@ -36,6 +36,15 @@ impl std::fmt::Debug for DecodedPlan {
 }
 
 impl DecodedPlan {
+    #[cfg(test)]
+    pub(crate) fn test_fixture(digest: [u8; 32]) -> Self {
+        Self {
+            value: Default::default(),
+            original: Vec::new(),
+            digest,
+        }
+    }
+
     pub fn value(&self) -> &plan::SessionExecutionPlan {
         &self.value
     }

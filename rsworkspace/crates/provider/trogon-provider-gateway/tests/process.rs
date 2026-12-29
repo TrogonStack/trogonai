@@ -35,6 +35,7 @@ async fn session_approval_config_exports_one_document_without_credentials() {
         "primary",
         "reader",
         "source",
+        "turn",
         "scheduler",
         "exit-observer",
     ] {
@@ -50,7 +51,7 @@ async fn session_approval_config_exports_one_document_without_credentials() {
                 config["custom_inbox_prefix"],
                 format!("_INBOX.{tenant}.approvals.{kind}")
             );
-            if matches!(kind, "source" | "scheduler" | "exit-observer") {
+            if matches!(kind, "source" | "turn" | "scheduler" | "exit-observer") {
                 let publish = config["publish_allow"].as_array().unwrap();
                 let role_subject = format!("{tenant}.model-access.approvals.{kind}.*");
                 assert!(publish.iter().any(|subject| subject.as_str() == Some(&role_subject)));

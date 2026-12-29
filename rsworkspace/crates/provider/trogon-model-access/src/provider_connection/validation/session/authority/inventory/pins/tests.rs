@@ -9,10 +9,12 @@ use trogon_nats::NatsToken;
 use trogon_session_plan::wire::agent;
 use trogon_session_store::{SessionKey, wire};
 
+use trogon_session_plan::{ManagedTurnPinParts, ManagedTurnPins};
+
 use super::{
     EndCommandPins, GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, RecoveredExitPins, SourceAccessPins,
-    StartCommandPins, TenantAccount, end_command_digest, launch_digest, primary_digest, recovered_exit_digest,
-    source_digest, start_command_digest,
+    StartCommandPins, TenantAccount, TurnAccessPins, end_command_digest, launch_digest, primary_digest,
+    recovered_exit_digest, source_digest, start_command_digest, turn_digest,
 };
 
 fn tenant() -> TenantAccount {
@@ -82,6 +84,29 @@ fn source() -> SourceAccessPins {
         grant_id: NatsToken::new("grant-1").unwrap(),
         caller: SubjectPrincipal::from_tokens("person", "source").unwrap(),
         plan_digest: [7; 32],
+    }
+}
+
+fn turn_pins() -> ManagedTurnPins {
+    ManagedTurnPins::new(ManagedTurnPinParts {
+        caller: SubjectPrincipal::from_tokens("person", "reader").unwrap(),
+        outcome_writer: SubjectPrincipal::from_tokens("service", "writer").unwrap(),
+        key: key(),
+        plan_digest: [8; 32],
+        execution_attempt_id: "attempt".into(),
+        started_digest: [9; 32],
+        turn_id: "turn-one".into(),
+        user_message_id: "user-one".into(),
+        assistant_message_id: "assistant-one".into(),
+        prompt_text_digest: [10; 32],
+    })
+    .unwrap()
+}
+
+fn turn() -> TurnAccessPins {
+    TurnAccessPins {
+        tenant: tenant(),
+        pins: turn_pins(),
     }
 }
 
@@ -194,6 +219,125 @@ fn source_domain_stays_separated_from_primary() {
     let access = primary();
     let pins = source();
     assert_ne!(primary_digest(&access).unwrap(), source_digest(&pins).unwrap());
+}
+
+fn turn_parts(base: &ManagedTurnPins) -> ManagedTurnPinParts {
+    ManagedTurnPinParts {
+        caller: base.caller().clone(),
+        outcome_writer: base.outcome_writer().clone(),
+        key: base.key().clone(),
+        plan_digest: *base.plan_digest(),
+        execution_attempt_id: base.execution_attempt_id().into(),
+        started_digest: *base.started_digest(),
+        turn_id: base.turn_id().into(),
+        user_message_id: base.user_message_id().into(),
+        assistant_message_id: base.assistant_message_id().into(),
+        prompt_text_digest: *base.prompt_text_digest(),
+    }
+}
+
+#[test]
+fn turn_digest_binds_tenant_and_every_managed_turn_field() {
+    let original = turn();
+    let baseline = turn_digest(&original).unwrap();
+    let mut variants = Vec::new();
+
+    let mut changed = original.clone();
+    changed.tenant = tenant();
+    variants.push(changed);
+
+    let mut parts = turn_parts(&original.pins);
+    parts.key = SessionKey::new(NatsToken::new("other").unwrap(), "session").unwrap();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.key = SessionKey::new(original.pins.key().namespace().clone(), "other").unwrap();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.caller = SubjectPrincipal::from_tokens("person", "other-reader").unwrap();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.outcome_writer = SubjectPrincipal::from_tokens("service", "other-writer").unwrap();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.plan_digest[0] ^= 1;
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.execution_attempt_id = "other-attempt".into();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.started_digest[0] ^= 1;
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.turn_id = "turn-two".into();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.user_message_id = "user-two".into();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.assistant_message_id = "assistant-two".into();
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    let mut parts = turn_parts(&original.pins);
+    parts.prompt_text_digest[0] ^= 1;
+    variants.push(TurnAccessPins {
+        tenant: original.tenant.clone(),
+        pins: ManagedTurnPins::new(parts).unwrap(),
+    });
+
+    for (change, pins) in variants.iter().enumerate() {
+        assert_ne!(turn_digest(pins).unwrap(), baseline, "change {change}");
+    }
+}
+
+#[test]
+fn turn_domain_stays_separated_from_source_primary_and_launch() {
+    let turn = turn();
+    let source = source();
+    let primary = primary();
+    let launch = launch();
+    let digest = turn_digest(&turn).unwrap();
+    assert_ne!(digest, source_digest(&source).unwrap());
+    assert_ne!(digest, primary_digest(&primary).unwrap());
+    assert_ne!(digest, launch_digest(&launch).unwrap());
 }
 
 fn caller() -> SubjectPrincipal {

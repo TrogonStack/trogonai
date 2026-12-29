@@ -119,60 +119,6 @@ impl<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> PrimaryBackend<Pr
     }
 }
 
-impl<S, A: SessionAdmission, C, E, L: ReadyLaunchAuthority, P> PrimaryGrant<S, A, C, E, L, P> {
-    fn operation_digest(&self, domain: &[u8], prompt: &[u8; 32], writer: &SubjectPrincipal, turn: &str) -> [u8; 32] {
-        let grant = self;
-        // A replacement grant has a new ticket ID. Bind the stable evidence
-        // and both principals, never the ticket ID or an ephemeral lease.
-        // Preserve existing static completion keys. OAuth has no static
-        // credential version, so use a separate label in that field.
-        let version;
-        let (credential, kind): (&[u8], &[u8]) = match &grant.route.credential {
-            RouteCredential::Static(pin) => {
-                version = pin.version().get().to_be_bytes();
-                (pin.credential_digest().as_bytes(), &version)
-            }
-            RouteCredential::OAuth(digest) => (digest, b"oauth-relay.v1"),
-        };
-        let mut hash = Sha256::new();
-        for part in [
-            domain,
-            &grant.ticket.ready_digest,
-            prompt,
-            credential,
-            kind,
-            &grant.ticket.route_digest,
-            &grant.ticket.selection_digest,
-            grant.route.identity.plan_digest(),
-            grant.route.launch.attempt.as_bytes(),
-            grant.ticket.audience.as_str().as_bytes(),
-            grant.reader.to_string().as_bytes(),
-            writer.to_string().as_bytes(),
-            turn.as_bytes(),
-            grant.route.identity.primary_model_name().as_bytes(),
-        ] {
-            hash.update((part.len() as u64).to_be_bytes());
-            hash.update(part);
-        }
-        hash.finalize().into()
-    }
-
-    pub(in crate::provider_connection::validation::session) fn completion_scope(
-        &self,
-        invocation: Uuid,
-        prompt: &[u8; 32],
-        writer: &SubjectPrincipal,
-        turn: &str,
-    ) -> Scope {
-        let context = self.operation_digest(b"trogonai.primary-completion.v1", prompt, writer, turn);
-        Scope {
-            key: self.route.launch.key.clone(),
-            invocation,
-            event: trogon_decider_runtime::CommandId::derive(&invocation, &context).event_id(0),
-        }
-    }
-}
-
 fn denied() -> ProviderError {
     ProviderError::Unauthorized("managed model access denied".into())
 }

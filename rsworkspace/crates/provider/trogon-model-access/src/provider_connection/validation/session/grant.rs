@@ -1,11 +1,13 @@
 //! In-process primary grants. The model service keeps the authority leases
 //! and replay state. Only the opaque ticket goes to the trusted supervisor.
 
+mod completion_seal;
 mod dispatch;
 mod harness;
 mod proof;
 mod supervisor;
 
+pub(super) use completion_seal::RetainedPrimaryCompletionSeal;
 pub use dispatch::{DispatchError, PrimaryStream};
 #[cfg(test)]
 pub(crate) use harness::CompletionGate;

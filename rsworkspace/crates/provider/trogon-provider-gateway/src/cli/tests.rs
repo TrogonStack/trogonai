@@ -263,6 +263,7 @@ fn session_approval_config_requires_tenant_and_known_output() {
         "primary",
         "reader",
         "source",
+        "turn",
         "scheduler",
         "exit-observer",
     ] {
@@ -284,6 +285,7 @@ fn session_approval_config_requires_tenant_and_known_output() {
                 "primary" => super::SessionApprovalOutput::Primary,
                 "reader" => super::SessionApprovalOutput::Reader,
                 "source" => super::SessionApprovalOutput::Source,
+                "turn" => super::SessionApprovalOutput::Turn,
                 "scheduler" => super::SessionApprovalOutput::Scheduler,
                 "exit-observer" => super::SessionApprovalOutput::ExitObserver,
                 _ => panic!("unexpected output"),
@@ -294,6 +296,7 @@ fn session_approval_config_requires_tenant_and_known_output() {
             match output {
                 "stream" => None,
                 "source" => Some("source"),
+                "turn" => Some("turn"),
                 "scheduler" => Some("scheduler"),
                 "exit-observer" => Some("exit-observer"),
                 "launch" => Some("launch"),

@@ -57,6 +57,7 @@ fn role_grants_match_production_builders() {
         (SessionApprovalOutput::Primary, ApprovalRole::Primary),
         (SessionApprovalOutput::Reader, ApprovalRole::ReadOnly),
         (SessionApprovalOutput::Source, ApprovalRole::Source),
+        (SessionApprovalOutput::Turn, ApprovalRole::Turn),
         (SessionApprovalOutput::Scheduler, ApprovalRole::Scheduler),
         (SessionApprovalOutput::ExitObserver, ApprovalRole::ExitObserver),
     ] {

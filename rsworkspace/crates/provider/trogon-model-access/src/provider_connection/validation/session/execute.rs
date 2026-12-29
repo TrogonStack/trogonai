@@ -5,12 +5,12 @@ use crate::provider_connection::constants::MAX_TURN_PROMPT_BYTES;
 use std::sync::Arc;
 
 use buffa::Message as _;
-use sha2::{Digest as _, Sha256};
-use trogon_decider_runtime::{CommandId, StreamAppend, StreamPosition};
+use trogon_decider_runtime::{StreamAppend, StreamPosition};
 use trogon_secrets_client::ReleaseClient;
+use trogon_session_plan::{ManagedPlanSourceLease, ManagedTurnPins, PlanError, PlanOwners};
 use trogon_session_store::{
-    AssistantOutcome, AssistantOutcomeAuthority, AssistantOutcomeCommand, AssistantStartAuthority, SessionError,
-    UserMessageAuthority,
+    AssistantOutcome, AssistantOutcomeAuthority, AssistantOutcomeCommand, AssistantStartAuthority,
+    SessionAdmissionLease, SessionError, UserMessageAuthority,
 };
 use trogon_std::time::{EpochClock, SystemClock};
 use trogonai_harness_gateway::HostProviderBackend;
@@ -19,6 +19,14 @@ use zeroize::Zeroizing;
 
 use super::*;
 use crate::provider_connection::settings_rpc::Caller;
+
+fn turn_plan_error(error: PlanError) -> TurnError {
+    match error {
+        PlanError::InvalidPlan | PlanError::Wire | PlanError::Limit | PlanError::Variables => TurnError::Invalid,
+        PlanError::SourceUnavailable | PlanError::AuthorityWithdrawn => TurnError::Unavailable,
+        _ => TurnError::Denied,
+    }
+}
 
 #[derive(Clone)]
 pub struct TurnHost {
@@ -29,6 +37,15 @@ pub struct TurnHost {
     pub completions: Arc<PrimaryCompletionJournal>,
     pub supervisor: Arc<SupervisorReady>,
     pub custody: ReleaseClient<async_nats::Client, SystemClock>,
+}
+
+/// An independently approved turn. The supervised Session supplies its plan owners and storage.
+pub struct ManagedTurnCall<'a> {
+    pub access: &'a ApprovedPrimaryAccess,
+    pub approval: ApprovedTurn,
+    pub caller: &'a Caller,
+    pub request: TurnRequest<'a>,
+    pub host: TurnHost,
 }
 
 #[derive(Clone, Copy)]
@@ -80,54 +97,31 @@ impl From<SessionError> for TurnError {
     }
 }
 
-struct TurnIds {
-    turn: String,
-    user: Uuid,
-    assistant: Uuid,
-}
-
-impl TurnIds {
-    fn new(id: Uuid, actor: &Caller, key: &SessionKey) -> Self {
-        // The prompt and attempt are deliberately absent. Editing a retry or
-        // replacing an attempt cannot manufacture a fresh paid invocation.
-        let scope = format!(
-            "trogonai.session.primary-turn.v1\0{}\0{}\0{}",
-            actor.tenant, actor.person, key
-        );
-        let turn = CommandId::derive(&id, scope.as_bytes());
-        Self {
-            turn: turn.to_string(),
-            user: CommandId::derive(&turn.as_uuid(), b"user").as_uuid(),
-            assistant: CommandId::derive(&turn.as_uuid(), b"assistant").as_uuid(),
-        }
-    }
-
-    fn prompt(&self, key: &SessionKey, text: &str) -> Result<Zeroizing<Vec<u8>>, TurnError> {
-        let mut message = wire::CanonicalMessage {
-            message_id: self.user.to_string(),
-            role: wire::MessageRole::User.into(),
-            content: vec![wire::ContentBlock {
-                kind: Some(wire::content_block::Kind::Text(text.into())),
-                ..Default::default()
-            }],
+fn encode_turn_prompt(ids: &PrimaryTurnIds, key: &SessionKey, text: &str) -> Result<Zeroizing<Vec<u8>>, TurnError> {
+    let mut message = wire::CanonicalMessage {
+        message_id: ids.user.to_string(),
+        role: wire::MessageRole::User.into(),
+        content: vec![wire::ContentBlock {
+            kind: Some(wire::content_block::Kind::Text(text.into())),
             ..Default::default()
-        };
-        let now = SystemClock
-            .system_time()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| TurnError::Unavailable)?;
-        let created = message.created_at.get_or_insert_default();
-        created.seconds = i64::try_from(now.as_secs()).map_err(|_| TurnError::Unavailable)?;
-        created.nanos = now.subsec_nanos() as i32;
-        Ok(Zeroizing::new(
-            wire::RecordUserMessage {
-                session_id: key.session_id().to_owned(),
-                turn_id: self.turn.clone(),
-                message: message.into(),
-            }
-            .encode_to_vec(),
-        ))
-    }
+        }],
+        ..Default::default()
+    };
+    let now = SystemClock
+        .system_time()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|_| TurnError::Unavailable)?;
+    let created = message.created_at.get_or_insert_default();
+    created.seconds = i64::try_from(now.as_secs()).map_err(|_| TurnError::Unavailable)?;
+    created.nanos = now.subsec_nanos() as i32;
+    Ok(Zeroizing::new(
+        wire::RecordUserMessage {
+            session_id: key.session_id().to_owned(),
+            turn_id: ids.turn.clone(),
+            message: message.into(),
+        }
+        .encode_to_vec(),
+    ))
 }
 
 impl<E: ReadyEvidenceReader + 'static, L: ReadyLaunchAuthority + 'static> SessionRoutes<E, L>
@@ -317,6 +311,44 @@ where
             .await
     }
 
+    /// Drive one turn under independent [`ApprovedTurn`] pins, a retained turn
+    /// lease, authenticated Started digest, distinct outcome writer and
+    /// journal-backed completion evidence. Existing
+    /// [`Self::execute_turn`] stays available for unmanaged admission.
+    pub async fn execute_managed_turn<S, O, C, F, Fut>(
+        self: &Arc<Self>,
+        runtime: &SupervisedSession<S, O, C>,
+        call: ManagedTurnCall<'_>,
+        deliver: F,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+        C: SessionFactCodec + 'static,
+        F: FnOnce(Arc<dyn HostProviderBackend>, String) -> Fut + Send,
+        Fut: Future<Output = Result<(), TurnError>> + Send,
+    {
+        self.drive_managed_turn(runtime, call, TurnDrive::Execute(deliver))
+            .await
+    }
+
+    /// Confirm a sealed completion under the same managed turn composition as
+    /// [`Self::execute_managed_turn`], without delivering or claiming a provider
+    /// invocation.
+    pub async fn confirm_managed_turn<S, O, C>(
+        self: &Arc<Self>,
+        runtime: &SupervisedSession<S, O, C>,
+        call: ManagedTurnCall<'_>,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+        C: SessionFactCodec + 'static,
+    {
+        self.drive_managed_turn(runtime, call, TurnDrive::<NoDelivery>::Confirm)
+            .await
+    }
+
     async fn drive_turn<S, A, C, F, Fut>(
         self: &Arc<Self>,
         runtime: &Arc<SessionRuntime<S, A, C>>,
@@ -367,8 +399,8 @@ where
         if !host.supervisor.confirms(&entrance.revalidate().await?).await {
             return Err(TurnError::Denied);
         }
-        let ids = TurnIds::new(request.id, caller, key);
-        let prompt: [u8; 32] = Sha256::digest(request.text.as_bytes()).into();
+        let ids = PrimaryTurnIds::derive(request.id, caller, key);
+        let prompt = ManagedTurnPins::digest_prompt_text(request.text);
         let assistant = ids.assistant.to_string();
 
         entrance
@@ -384,7 +416,7 @@ where
                     (_, Some(_)) => {}
                     (TurnDrive::Confirm, None) => return Err(TurnError::OutcomeUnknown),
                     (TurnDrive::Execute(_), None) => {
-                        let command = ids.prompt(key, request.text)?;
+                        let command = encode_turn_prompt(&ids, key, request.text)?;
                         runtime
                             .record_user_message(reader, key, attempt, &digest, &command)
                             .await?;
@@ -488,6 +520,93 @@ where
                     input_tokens: completion.message.usage.input_tokens,
                     output_tokens: completion.message.usage.output_tokens,
                 })
+            })
+            .await?
+    }
+
+    async fn drive_managed_turn<S, O, C, F, Fut>(
+        self: &Arc<Self>,
+        runtime: &SupervisedSession<S, O, C>,
+        call: ManagedTurnCall<'_>,
+        drive: TurnDrive<F>,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+        C: SessionFactCodec + 'static,
+        F: FnOnce(Arc<dyn HostProviderBackend>, String) -> Fut + Send,
+        Fut: Future<Output = Result<(), TurnError>> + Send,
+    {
+        let ManagedTurnCall {
+            access,
+            approval,
+            caller,
+            request,
+            host,
+        } = call;
+        if request.id.is_nil() || request.text.trim().is_empty() || request.text.len() > MAX_TURN_PROMPT_BYTES {
+            return Err(TurnError::Invalid);
+        }
+        if caller.person.kind() != trogon_identity_types::PrincipalKind::Person
+            || caller.tenant != self.tenant
+            || caller.tenant != access.tenant
+            || caller.person != access.reader
+            || host.installed_driver != access.driver
+            || host.audience != access.audience
+            || !host.completions.belongs_to(&self.tenant)
+            || host.outcome_writer == caller.person
+        {
+            return Err(TurnError::Denied);
+        }
+        let reader = &caller.person;
+        let key = &access.key;
+        let attempt = &access.attempt;
+        let digest = wire::Digest {
+            algorithm: "sha256".into(),
+            value: access.plan_digest.to_vec(),
+        };
+        let reads = runtime.turn_reader(&self.tenant, key).map_err(turn_plan_error)?;
+        let entrance = self
+            .issue_primary(&reads, reader, key, attempt, &digest, access)
+            .await?;
+        entrance
+            .during_turn(async {
+                let route = entrance.revalidate().await?;
+                let pins = managed_turn_pins(ManagedTurnDriveParts {
+                    actor: caller,
+                    outcome_writer: host.outcome_writer.clone(),
+                    key: key.clone(),
+                    plan_digest: access.plan_digest,
+                    execution_attempt_id: attempt,
+                    started_digest: route.launch().start_digest,
+                    request_id: request.id,
+                    prompt_text: request.text,
+                })
+                .map_err(turn_plan_error)?;
+                let owners = compose_managed_turn_owners(
+                    runtime.turn_owners(),
+                    approval,
+                    &self.tenant,
+                    pins,
+                    host.completions.clone(),
+                    entrance.retain_completion_seal()?,
+                )
+                .map_err(|_| TurnError::Denied)?;
+                // A missing writer grant must stop even the initial provider call.
+                let writer = owners
+                    .authorize_source(&host.outcome_writer, key)
+                    .await
+                    .map_err(turn_plan_error)?;
+                let writes = runtime.turn_runtime(Arc::new(owners)).map_err(turn_plan_error)?;
+                tokio::select! {
+                    biased;
+                    () = writer.withdrawn() => Err(TurnError::Denied),
+                    () = tokio::time::sleep_until(writer.deadline().into()) => Err(TurnError::Denied),
+                    result = self.drive_turn(&writes, access, caller, request, host, drive) => {
+                        writer.require_live().map_err(|_| TurnError::Denied)?;
+                        result
+                    }
+                }
             })
             .await?
     }

@@ -3,11 +3,13 @@ mod primary;
 mod registry;
 mod runtime;
 mod scoped;
+mod turn;
 pub use managed::{ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease};
 pub use primary::ManagedPrimaryResolver;
 pub use registry::RegistryReadyPlan;
 pub use runtime::ModelSelectionRuntime;
 pub use scoped::{MAX_SCOPED_SOURCE_GRANTS, ScopedSessionSource};
+pub use turn::{ManagedTurnOwners, ManagedTurnPinParts, ManagedTurnPins, SealedTurnOutcomeEvidence};
 
 use std::{future::Future, sync::Arc, time::Instant};
 
