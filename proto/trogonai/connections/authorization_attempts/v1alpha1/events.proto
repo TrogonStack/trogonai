@@ -127,6 +127,8 @@ message AuthorizationAttemptEvent {
     timers: {
       name: "consent_window"
       within: {seconds: 600}
+      maximum_within: {seconds: 600}
+      timeout_config_key: "authorization_attempts.consent_timeout"
       covers: "AwaitingConsent"
       covers: "CallbackClaimed"
       on_deadline: "trogonai.connections.authorization_attempts.v1alpha1.ExpireAuthorization"
@@ -134,12 +136,16 @@ message AuthorizationAttemptEvent {
     timers: {
       name: "exchange_response"
       within: {seconds: 30}
+      maximum_within: {seconds: 300}
+      timeout_config_key: "authorization_attempts.exchange_timeout"
       covers: "Exchanging"
       on_deadline: "trogonai.connections.authorization_attempts.v1alpha1.RecordExchangeUnknown"
     }
     timers: {
       name: "reconciliation"
       within: {seconds: 900}
+      maximum_within: {seconds: 900}
+      timeout_config_key: "authorization_attempts.reconciliation_timeout"
       covers: "OutcomeUnknown"
       on_deadline: "trogonai.connections.authorization_attempts.v1alpha1.FailAuthorization"
     }

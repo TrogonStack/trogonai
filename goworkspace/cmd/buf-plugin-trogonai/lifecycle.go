@@ -120,10 +120,12 @@ type lifecycleGraph struct {
 
 type lifecycleTransition struct{ from, event, to string }
 type lifecycleTimer struct {
-	name     string
-	within   int64
-	covers   []string
-	deadline string
+	name          string
+	within        int64
+	maximumWithin int64
+	timeoutKey    string
+	covers        []string
+	deadline      string
 }
 
 func validateLifecycle(message protoreflect.Message, envelope protoreflect.MessageDescriptor, files []descriptor.FileDescriptor) []string {
@@ -184,19 +186,25 @@ func readLifecycle(message protoreflect.Message) (lifecycleGraph, []string) {
 	}
 	for _, timer := range repeatedMessages(message, "timers") {
 		fields := timer.Descriptor().Fields()
-		within := timer.Get(fields.ByName("within")).Message()
-		seconds := within.Get(within.Descriptor().Fields().ByName("seconds")).Int()
-		nanos := within.Get(within.Descriptor().Fields().ByName("nanos")).Int()
-		if nanos != 0 {
-			seconds++
+		readDuration := func(name protoreflect.Name) int64 {
+			duration := timer.Get(fields.ByName(name)).Message()
+			seconds := duration.Get(duration.Descriptor().Fields().ByName("seconds")).Int()
+			nanos := duration.Get(duration.Descriptor().Fields().ByName("nanos")).Int()
+			if nanos != 0 {
+				seconds++
+			}
+			return seconds
 		}
+		within := readDuration("within")
+		maximumWithin := readDuration("maximum_within")
 		covers := timer.Get(fields.ByName("covers")).List()
 		covered := make([]string, covers.Len())
 		for i := range covered {
 			covered[i] = covers.Get(i).String()
 		}
 		graph.timers = append(graph.timers, lifecycleTimer{
-			name: timer.Get(fields.ByName("name")).String(), within: seconds, covers: covered,
+			name: timer.Get(fields.ByName("name")).String(), within: within, maximumWithin: maximumWithin,
+			timeoutKey: timer.Get(fields.ByName("timeout_config_key")).String(), covers: covered,
 			deadline: timer.Get(fields.ByName("on_deadline")).String(),
 		})
 	}
@@ -272,8 +280,8 @@ func validateLifecycleShape(graph lifecycleGraph, envelope protoreflect.MessageD
 	}
 	seenTimers := map[string]bool{}
 	for _, timer := range graph.timers {
-		if timer.name == "" || timer.within <= 0 || timer.deadline == "" || len(timer.covers) == 0 {
-			problems = append(problems, fmt.Sprintf("timer %q must have a positive duration, coverage, and deadline command", timer.name))
+		if timer.name == "" || timer.within <= 0 || timer.maximumWithin <= 0 || timer.within > timer.maximumWithin || timer.timeoutKey == "" || timer.deadline == "" || len(timer.covers) == 0 {
+			problems = append(problems, fmt.Sprintf("timer %q must have a positive default timeout no greater than its maximum, coverage, deadline command, and timeout config key", timer.name))
 		}
 		for _, covered := range timer.covers {
 			if !hasState(graph, covered) {
@@ -468,7 +476,7 @@ func timerWeight(graph lifecycleGraph, state string, usedTimers map[string]bool)
 	var weight int64
 	for _, timer := range graph.timers {
 		if slices.Contains(timer.covers, state) && !usedTimers[timer.name] {
-			weight += timer.within
+			weight += timer.maximumWithin
 			usedTimers[timer.name] = true
 		}
 	}

@@ -659,6 +659,8 @@ pub struct Timer {
     /// Field 1: `name`
     #[serde(rename = "name", skip_serializing_if = "::core::option::Option::is_none")]
     pub name: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Default operational timeout. Deployments may choose a shorter value.
+    ///
     /// Field 2: `within`
     #[serde(
         rename = "within",
@@ -687,6 +689,27 @@ pub struct Timer {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub on_deadline: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Hard upper bound used by CI when proving the lifecycle budget.
+    ///
+    /// Field 5: `maximum_within`
+    #[serde(
+        rename = "maximumWithin",
+        alias = "maximum_within",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub maximum_within: ::buffa::MessageField<
+        ::buffa_types::google::protobuf::Duration,
+        ::buffa::Inline<::buffa_types::google::protobuf::Duration>,
+    >,
+    /// External configuration key for the effective timeout.
+    ///
+    /// Field 6: `timeout_config_key`
+    #[serde(
+        rename = "timeoutConfigKey",
+        alias = "timeout_config_key",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub timeout_config_key: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for Timer {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -695,6 +718,8 @@ impl ::core::fmt::Debug for Timer {
             .field("within", &self.within)
             .field("covers", &self.covers)
             .field("on_deadline", &self.on_deadline)
+            .field("maximum_within", &self.maximum_within)
+            .field("timeout_config_key", &self.timeout_config_key)
             .finish()
     }
 }
@@ -724,6 +749,16 @@ impl Timer {
         value: impl Into<::buffa::alloc::string::String>,
     ) -> Self {
         self.on_deadline = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::timeout_config_key`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_timeout_config_key(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.timeout_config_key = Some(value.into());
         self
     }
 }
@@ -764,6 +799,17 @@ impl ::buffa::Message for Timer {
         if let Some(ref v) = self.on_deadline {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.maximum_within.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.maximum_within.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.timeout_config_key {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -789,6 +835,17 @@ impl ::buffa::Message for Timer {
         }
         if let Some(ref v) = self.on_deadline {
             ::buffa::types::put_string_field(4u32, v, buf);
+        }
+        if self.maximum_within.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                5u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.maximum_within.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.timeout_config_key {
+            ::buffa::types::put_string_field(6u32, v, buf);
         }
     }
     fn merge_field(
@@ -846,6 +903,29 @@ impl ::buffa::Message for Timer {
                     buf,
                 )?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.maximum_within.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .timeout_config_key
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -857,6 +937,8 @@ impl ::buffa::Message for Timer {
         self.within = ::buffa::MessageField::none();
         self.covers.clear();
         self.on_deadline = ::core::option::Option::None;
+        self.maximum_within = ::buffa::MessageField::none();
+        self.timeout_config_key = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for Timer {

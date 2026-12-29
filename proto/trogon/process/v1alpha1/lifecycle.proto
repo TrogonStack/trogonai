@@ -38,10 +38,15 @@ message Transition {
 
 message Timer {
   string name = 1;
+  // Default operational timeout. Deployments may choose a shorter value.
   google.protobuf.Duration within = 2;
   // States in one contiguous waiting horizon. A transition within this set
   // must not restart the timer.
   repeated string covers = 3;
   // Fully-qualified command message name scheduled at the deadline.
   string on_deadline = 4;
+  // Hard upper bound used by CI when proving the lifecycle budget.
+  google.protobuf.Duration maximum_within = 5;
+  // External configuration key for the effective timeout.
+  string timeout_config_key = 6;
 }

@@ -16,8 +16,17 @@ func TestLifecyclePathsRejectBudgetOverflow(t *testing.T) {
 	graph := authorizationAttemptGraph()
 	graph.budget = 1_529
 	problems := validateLifecyclePaths(graph)
-	if !slices.Contains(problems, "longest timer path is 1530s, exceeding budget 1529s") {
+	if !slices.Contains(problems, "longest timer path is 1800s, exceeding budget 1529s") {
 		t.Fatalf("budget failure missing from %v", problems)
+	}
+}
+
+func TestLifecyclePathsUseMaximumTimeoutForBudget(t *testing.T) {
+	graph := authorizationAttemptGraph()
+	graph.budget = 1_799
+	problems := validateLifecyclePaths(graph)
+	if !slices.Contains(problems, "longest timer path is 1800s, exceeding budget 1799s") {
+		t.Fatalf("maximum timeout budget failure missing from %v", problems)
 	}
 }
 
@@ -60,9 +69,9 @@ func authorizationAttemptGraph() lifecycleGraph {
 			{from: "OutcomeUnknown", to: "Failed"},
 		},
 		timers: []lifecycleTimer{
-			{name: "consent", within: 600, covers: []string{"AwaitingConsent", "CallbackClaimed"}},
-			{name: "exchange", within: 30, covers: []string{"Exchanging"}},
-			{name: "reconcile", within: 900, covers: []string{"OutcomeUnknown"}},
+			{name: "consent", within: 600, maximumWithin: 600, timeoutKey: "consent", covers: []string{"AwaitingConsent", "CallbackClaimed"}},
+			{name: "exchange", within: 30, maximumWithin: 300, timeoutKey: "exchange", covers: []string{"Exchanging"}},
+			{name: "reconcile", within: 900, maximumWithin: 900, timeoutKey: "reconcile", covers: []string{"OutcomeUnknown"}},
 		},
 	}
 }
