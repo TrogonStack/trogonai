@@ -266,7 +266,31 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
     denied_publish(&host, &mut errors, approval_info).await;
     denied_publish(&host, &mut errors, approval_get).await;
     denied_publish(&host, &mut errors, recovery_get).await;
-    for stream in [super::APPROVAL_STREAM, "PROVIDER_SENDER_RECOVERIES"] {
+    for subject in ["fixture.team.registry.probe", "fixture.team.configurations.probe"] {
+        denied_publish(&host, &mut errors, subject).await;
+        denied_subscription(&host, &mut errors, subject).await;
+    }
+    for operation in [
+        "CREATE",
+        "UPDATE",
+        "DELETE",
+        "PURGE",
+        "RESTORE",
+        "SNAPSHOT",
+        "MSG.DELETE",
+    ] {
+        denied_publish(
+            &host,
+            &mut errors,
+            &format!("$JS.API.STREAM.{operation}.TEAM_AGENT_REGISTRY"),
+        )
+        .await;
+    }
+    for stream in [
+        super::APPROVAL_STREAM,
+        "PROVIDER_SENDER_RECOVERIES",
+        "TEAM_AGENT_CONFIG",
+    ] {
         for operation in [
             format!("STREAM.DELETE.{stream}"),
             format!("STREAM.UPDATE.{stream}"),

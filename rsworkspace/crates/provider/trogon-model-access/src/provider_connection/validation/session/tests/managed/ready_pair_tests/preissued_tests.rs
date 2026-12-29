@@ -24,6 +24,7 @@ pub(in super::super::super) enum Stop {
     Normal,
     Inventory,
     Retired,
+    Archived,
     Launch,
     Primary,
 }
@@ -56,6 +57,40 @@ async fn ready_pair_claims_preissued_inventory_over_tls() {
 #[ignore = "Bazel supplies the packaged Team host and Peer executables"]
 async fn ready_pair_preissued_inventory_revocation_stops_live_worker_over_tls() {
     check(Stop::Inventory).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_preissued_archive_stops_only_the_review_worker_over_tls() {
+    check(Stop::Archived).await;
+}
+
+async fn archive_reviewer(
+    js: &async_nats::jetstream::Context,
+    registry: &trogon_session_plan::AgentRevisionHistoryConfig,
+    agent_id: &str,
+) {
+    use trogon_decider_nats::{StreamSubject, append_stream, subject_current_position};
+    use trogon_decider_runtime::{Event, EventEncode, EventType, Headers};
+    use trogon_session_plan::{AgentRegistryEvent, AgentRevisionStreamId, wire::agent};
+    let stream = js.get_stream(registry.stream_name()).await.unwrap();
+    let id = AgentRevisionStreamId::new(agent_id).unwrap();
+    let subject = StreamSubject::new(registry.subject_for(&id)).unwrap();
+    let head = subject_current_position(&stream, &subject).await.unwrap().unwrap();
+    let archived = AgentRegistryEvent(agent::AgentEvent {
+        event: Some(agent::__buffa::oneof::agent_event::Event::AgentArchived(Box::new(
+            agent::AgentArchived {
+                agent_id: agent_id.into(),
+            },
+        ))),
+    });
+    let event = Event {
+        id: uuid::Uuid::new_v4().into(),
+        r#type: archived.event_type().unwrap().to_owned(),
+        content: archived.encode().unwrap(),
+        headers: Headers::empty(),
+    };
+    append_stream(js, subject, Some(head.as_u64()), &[event]).await.unwrap();
 }
 
 async fn check(stop: Stop) {
@@ -97,7 +132,8 @@ impl ManagedSession {
         let review_ready = reviewer.verify(&review_routes).await.unwrap();
         let sessions = js.create_key_value(bucket("TEAM_SESSIONS")).await.unwrap();
         let assignments = js.create_key_value(bucket("TEAM_SESSION_ASSIGNMENTS")).await.unwrap();
-        let (access, _) = team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
+        let (access, registry) =
+            team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
         let (_lead_grant, lead_policy) = grants::approve(self, routes, model);
 
         let remy = mapping("remy");
@@ -219,6 +255,7 @@ impl ManagedSession {
                 assert!(*review_policy.live.borrow());
                 assert!(!release.is_closed());
                 match stop {
+                    Stop::Archived => archive_reviewer(js, &registry, &reviewer.agent_revision.agent_id).await,
                     Stop::Retired => reviewer.history.terminate_attempt(broker).await,
                     Stop::Launch => issued.revoke_launch(broker).await,
                     Stop::Primary => issued.revoke_primary(broker).await,
@@ -240,6 +277,14 @@ impl ManagedSession {
                         reviewer.verify(&review_routes).await,
                         Err(SessionRouteError::Attempt)
                     ));
+                } else if stop == Stop::Archived {
+                    assert!(
+                        matches!(result, Err(TeamBindingError::Ready(SessionRouteError::Unavailable))),
+                        "{result:?}"
+                    );
+                    assert!(reviewer.verify(&review_routes).await.is_err());
+                    assert_eq!(access.resolve("quinn").await.unwrap(), sender);
+                    self.verify(routes).await.unwrap();
                 } else {
                     assert!(matches!(result, Err(TeamBindingError::Assignment)));
                 }
