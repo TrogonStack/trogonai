@@ -123,6 +123,8 @@ teamHost:
       key: vault-key-hex
     requireTurnRetryApproval: false
     sessionInput: false
+    # Log confirmed delivery and Work stages on Team host stderr.
+    traceHandoffs: false
   managedWork:
     enabled: false
     agentConfigurationStream: ""

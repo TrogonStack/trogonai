@@ -209,6 +209,15 @@ assert_manifest '
 assert_manifest '
   select(.kind == "Service") | (.spec.ports | length) == 1 and .spec.ports[0].name == "https"
 ' "${work}/team-host-rendered.yaml"
+check_console "${work}/trace-handoffs.yaml" console,relay,team-host \
+  -f "${values}" -f "${work}/team-host.yaml" --set teamHost.managedPeers.traceHandoffs=true
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+    ([.containers[] | select(.name != "team-host") | .args[]? | select(. == "--trace-handoffs")] | length) == 0 and
+    (.containers[] | select(.name == "team-host") | (
+      ([.args[] | select(. == "--trace-handoffs")] | length) == 1 and
+      ([.args[] | select(. == "--require-session-assignments")] | length) == 1)))
+' "${work}/trace-handoffs.yaml"
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
   --set-string relay.oidc.clientId=https://apps.example.com/console@v2 \
   --set-string 'relay.oidc.requiredClaim=https://claims.example.com/groups=Console Operators' \
@@ -390,6 +399,9 @@ reject_values -f "${work}/team-host.yaml" \
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.requireRolePolicy=true --set teamHost.managedWork.enabled=false
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.teamDirectLimits=true --set teamHost.managedWork.teamWorkLimits=false
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.sessionInput=true --set teamHost.managedPeers.enabled=false
+reject_values --set teamHost.managedPeers.traceHandoffs=true
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.traceHandoffs=true \
+  --set teamHost.managedPeers.enabled=false --set teamHost.managedWork.enabled=false --set teamHost.managedWork.requireRolePolicy=false
 
 preview_tag="pr-1234-${commit}"
 preview_version="0.0.0-${preview_tag}"

@@ -2,6 +2,9 @@
 {{- $direct := eq $mode "direct-oidc" -}}
 {{- $teamHost := .Values.teamHost.enabled -}}
 {{- $securityContext := dict "allowPrivilegeEscalation" false "readOnlyRootFilesystem" true "capabilities" (dict "drop" (list "ALL")) }}
+{{- if and .Values.teamHost.managedPeers.traceHandoffs (not $teamHost) -}}
+{{- fail "teamHost.managedPeers.traceHandoffs requires teamHost.enabled" -}}
+{{- end }}
 {{- if $teamHost -}}
 {{- include "trogonai-console.teamHost" . }}
 {{- end }}
@@ -226,6 +229,9 @@ spec:
             {{- end }}
             {{- if $team.managedPeers.sessionInput }}
             - --session-input
+            {{- end }}
+            {{- if $team.managedPeers.traceHandoffs }}
+            - --trace-handoffs
             {{- end }}
             {{- end }}
             {{- if $team.managedWork.enabled }}

@@ -221,7 +221,7 @@ client-certificate
 {{- if and $host.managedWork.teamHandoffLimits (not $host.managedWork.teamWorkLimits) -}}
 {{- fail "teamHost.managedWork.teamHandoffLimits requires teamHost.managedWork.teamWorkLimits" -}}
 {{- end -}}
-{{- if and (or $host.managedPeers.requireTurnRetryApproval $host.managedPeers.sessionInput) (not $host.managedPeers.enabled) -}}
+{{- if and (or $host.managedPeers.traceHandoffs $host.managedPeers.requireTurnRetryApproval $host.managedPeers.sessionInput) (not $host.managedPeers.enabled) -}}
 {{- fail "managed peer option flags require teamHost.managedPeers.enabled" -}}
 {{- end -}}
 {{- end -}}

@@ -297,6 +297,13 @@ replica with `Recreate` so two hosts never overlap on the same tenant account.
 See [Serve Team rosters](/how-to/serve-team-rosters) for broker grants and host
 flags.
 
+To diagnose delivery during a handoff, use a Team host image that supports
+`--trace-handoffs` and set `teamHost.managedPeers.traceHandoffs` to `true`.
+The `team-host` container logs [confirmed stages](/how-to/serve-team-rosters#trace-delivery-and-work-separately)
+without message text or identifiers. Tracing defaults to off. These logs
+require an enabled Team host with managed peers. Session assignment checks
+stay on when tracing is off.
+
 ## Operate and upgrade
 
 The chart runs one replica with the `Recreate` strategy, so an upgrade

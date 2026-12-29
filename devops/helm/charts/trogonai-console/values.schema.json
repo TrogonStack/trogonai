@@ -553,13 +553,17 @@
             },
             "sessionInput": {
               "type": "boolean"
+            },
+            "traceHandoffs": {
+              "type": "boolean"
             }
           },
           "required": [
             "enabled",
             "vaultKeySecret",
             "requireTurnRetryApproval",
-            "sessionInput"
+            "sessionInput",
+            "traceHandoffs"
           ]
         },
         "managedWork": {
