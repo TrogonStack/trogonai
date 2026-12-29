@@ -1,5 +1,10 @@
 //! Stdio entry point for a single externally managed turn.
+//!
+//! The turn runs in this process unless the launch names a component to run it
+//! in. A named component that cannot run ends the launch; it is never replaced
+//! by the native path.
 
+use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -19,9 +24,11 @@ use trogonai_harness_tooling::{
     Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError, WebSearchPolicy,
 };
 use trogonai_harness_types::Credential;
+use trogonai_harness_wasmtime_host::hosted::{HostedModel, run_hosted_stdio};
 
-use super::constants::HOSTED_PROXY_KEY_VARIABLE;
+use super::constants::{HOSTED_COMPONENT_VARIABLE, HOSTED_PROXY_KEY_VARIABLE};
 use super::{AcpStandardStreams, NativeAcpStreams};
+use crate::hook_component_selection;
 
 /// Runs without constructing the interactive launcher or opening a profile.
 pub fn run() -> ExitCode {
@@ -34,24 +41,41 @@ pub fn run() -> ExitCode {
     }
 }
 
-fn serve() -> Result<(), &'static str> {
+fn serve() -> Result<(), String> {
     let raw = ProcessEnvironment
         .var("TROGONAI_HOSTED_PROVIDER")
         .ok_or("missing provider")?;
     let registry = Registry::parse_json(&raw).map_err(|_| "invalid provider")?;
     let [definition] = registry.definitions.as_slice() else {
-        return Err("expected one provider");
+        return Err("expected one provider".to_owned());
     };
     if !matches!(&definition.auth, Auth::ApiKeyHeader(key) | Auth::Bearer(key) if key == HOSTED_PROXY_KEY_VARIABLE) {
-        return Err("expected dedicated proxy credential");
+        return Err("expected dedicated proxy credential".to_owned());
     }
     let transport = LoopbackTransport::new(definition.request_url())?;
     let key = ProcessEnvironment
         .var(HOSTED_PROXY_KEY_VARIABLE)
         .ok_or("missing proxy credential")?;
-    let route = HostedRoute::new(registry, Credential::new(&key).map_err(|_| "invalid proxy credential")?)?;
+    let credential = Credential::new(&key).map_err(|_| "invalid proxy credential")?;
+    if ProcessEnvironment.contains(HOSTED_COMPONENT_VARIABLE) {
+        if ProcessEnvironment.contains(hook_component_selection::hosted::HOSTED_VARIABLE) {
+            return Err("a turn in a component cannot run lifecycle hooks".to_owned());
+        }
+        let component = ProcessEnvironment
+            .var(HOSTED_COMPONENT_VARIABLE)
+            .filter(|path| Path::new(path).is_absolute())
+            .ok_or("expected an absolute component path")?;
+        let model =
+            HostedModel::new(definition, &credential, Arc::new(transport)).map_err(|error| error.to_string())?;
+        return serve_component(Path::new(&component), raw, model);
+    }
+    let hooks = hook_component_selection::hosted::select(&ProcessEnvironment)?;
+    let route = HostedRoute::new(registry, credential)?;
     let reader = NativeAcpStreams.acp_reader().map_err(|_| "could not open stdin")?;
     let mut state = route.server(transport, NativeAcpStreams.acp_writer(), host()?);
+    if let Some(hooks) = &hooks {
+        state.connection.borrow_mut().lifecycle_view = hooks.view();
+    }
     let backend = Rc::new(WasmSessionBackend::new(VolatileStore::default()));
     futures_executor::block_on(async {
         state
@@ -59,7 +83,22 @@ fn serve() -> Result<(), &'static str> {
             .await;
         state.shutdown().await;
     });
+    // Shutdown can still fire an event, so the component outlives it.
+    drop(hooks);
     Ok(())
+}
+
+fn serve_component(component: &Path, registry: String, model: HostedModel) -> Result<(), String> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .map_err(|_| "could not start the component host")?;
+    let served = runtime.block_on(run_hosted_stdio(component, registry.into_bytes(), model));
+    // A guest that ended early leaves a blocked stdin read behind, which an
+    // orderly shutdown would wait on.
+    runtime.shutdown_background();
+    served.map_err(|error| format!("component: {error:#}"))
 }
 
 fn host() -> Result<ServerHost, &'static str> {
