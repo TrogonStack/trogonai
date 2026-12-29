@@ -25,6 +25,17 @@ pub(crate) trait GenerationCustody: Sync {
     fn prepare(&self, key_ref: &DataKeyRef) -> impl Future<Output = Result<ShareWraps, Self::Error>> + Send;
 
     fn verify(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> impl Future<Output = Result<(), Self::Error>> + Send;
+
+    fn verify_for_reuse(
+        &self,
+        key_ref: &DataKeyRef,
+        wraps: &ShareWraps,
+    ) -> impl Future<Output = Result<bool, Self::Error>> + Send {
+        async move {
+            self.verify(key_ref, wraps).await?;
+            Ok(true)
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -157,9 +168,13 @@ impl AccountingStore {
             if current.key_ref().series_id() != series {
                 return Err(StoreError::Corrupt);
             }
-            verify(custody, current.key_ref(), current.wraps()).await?;
+            let reusable = custody
+                .verify_for_reuse(current.key_ref(), current.wraps())
+                .await
+                .map_err(|error| StoreError::Custody(Box::new(error)))?;
             let now = SystemTime::now();
-            let generation = if current.try_reserve(units, now)? {
+            // Check the old clock watermark even when a tier change requires rotation.
+            let generation = if current.try_reserve(units, now)? && reusable {
                 current
             } else {
                 let successor = current.successor()?;
