@@ -2,14 +2,30 @@ import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+from pathlib import Path
+from types import SimpleNamespace
 import threading
 import unittest
 from unittest.mock import patch
 
-from compare import Route, extends, matches_workload, totals, usage_total, INSTRUCTIONS
+from compare import Route, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_supervisor_requires_a_timely_exit_without_output(self):
+        args = SimpleNamespace(agent=Path("agent"), model="sample", component=None, embedded=True)
+        for elapsed, code, output, expected in [
+            (0.15, 124, b"", True), (1.2, 124, b"", False), (0.01, 124, b"", False),
+            (0.15, 0, b"", False), (0.15, 124, b"frame", False),
+        ]:
+            with (patch("compare.subprocess.Popen") as launch,
+                  patch("compare.time.monotonic", side_effect=[0, elapsed]), patch("builtins.print")):
+                process = launch.return_value.__enter__.return_value
+                process.wait.return_value = code
+                process.stdout.read.return_value = output
+                self.assertEqual(verify_supervisor(args), expected)
+                self.assertEqual(launch.call_args.kwargs["env"]["TROGONAI_HOSTED_COMPONENT"], "embedded")
+
     def test_prefix_includes_every_earlier_field(self):
         first = dict(model="same", messages=[{"role": "user", "content": "one"}])
         later = dict(first, messages=[*first["messages"], {"role": "assistant", "content": "two"}])

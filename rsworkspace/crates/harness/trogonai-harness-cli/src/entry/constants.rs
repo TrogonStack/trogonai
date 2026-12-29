@@ -34,6 +34,22 @@ pub(super) const HOSTED_PROXY_KEY_VARIABLE: &str = "TROGONAI_HOSTED_PROXY_KEY";
 /// Names the `hosted-acp` component a hosted launch runs its turn in.
 pub(super) const HOSTED_COMPONENT_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT";
 
+/// Only the release build can supply executable code to the hosted launcher.
+#[cfg(trogonai_embedded_hosted_acp)]
+#[allow(
+    unsafe_code,
+    reason = "the release precompiles the embedded guest from the same build"
+)]
+pub(super) const HOSTED_GUEST: Option<trogonai_harness_host_native::EmbeddedComponent<'static>> =
+    Some(embedded_component!(
+        "trogonai-hosted-acp",
+        include_bytes!(env!("TROGONAI_EMBEDDED_HOSTED_ACP")),
+        "trogonai-hosted-acp"
+    ));
+
+#[cfg(not(trogonai_embedded_hosted_acp))]
+pub(super) const HOSTED_GUEST: Option<trogonai_harness_host_native::EmbeddedComponent<'static>> = None;
+
 pub(super) const HOSTED_FUEL_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT_FUEL";
 pub(super) const HOSTED_TIMEOUT_VARIABLE: &str = "TROGONAI_HOSTED_COMPONENT_TIMEOUT_MS";
 

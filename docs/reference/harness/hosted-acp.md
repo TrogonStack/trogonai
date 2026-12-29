@@ -38,7 +38,8 @@ session, reap the child and reconcile outstanding operations before retrying.
 
 ## Select a turn component and lifecycle hook
 
-For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`.
+For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`
+to `embedded` for the release guest or to an absolute path for a guest file.
 To add a WebAssembly lifecycle hook to either a native turn or a guest, set
 `TROGONAI_HOSTED_HOOK_COMPONENT` to the absolute path of a trusted hook.
 Leave both unset for the default native turn. The launcher refuses invalid

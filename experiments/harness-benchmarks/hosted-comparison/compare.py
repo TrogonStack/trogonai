@@ -153,18 +153,30 @@ def hosted_environment(url, model, component):
     }})
     env["TROGONAI_HOSTED_PROXY_KEY"] = "loopback-test"
     if component:
-        env["TROGONAI_HOSTED_COMPONENT"] = str(component.resolve())
+        env["TROGONAI_HOSTED_COMPONENT"] = "embedded" if component == "embedded" else str(component.resolve())
     return env
 
 
 def verify_supervisor(args):
-    env = hosted_environment("http://127.0.0.1:1/v1", args.model, args.component)
-    env["TROGONAI_HOSTED_PROCESS_TIMEOUT_MS"] = "100"
-    with tempfile.TemporaryDirectory() as home:
-        result = subprocess.run([args.agent.resolve(), "hosted-acp"], env=dict(env, HOME=home),
-                                cwd=home, input=b"", capture_output=True, timeout=15)
-        passed = result.returncode == 124 and not result.stdout and not list(Path(home).iterdir())
-        print(json.dumps(dict(case="startup_deadline", passed=passed, exit_code=result.returncode)))
+    env = hosted_environment("http://127.0.0.1:1/v1", args.model, args.component or "embedded")
+    budget_ms = 100
+    env["TROGONAI_HOSTED_PROCESS_TIMEOUT_MS"] = str(budget_ms)
+    start = time.monotonic()
+    with tempfile.TemporaryDirectory() as home, subprocess.Popen(
+        [args.agent.resolve(), "hosted-acp"], env=dict(env, HOME=home), cwd=home,
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+    ) as process:
+        # A precompiled guest may reach its first read before the deadline.
+        try:
+            code = process.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            code = process.wait()
+        elapsed_ms = (time.monotonic() - start) * 1000
+        passed = (code == 124 and budget_ms <= elapsed_ms <= budget_ms + 400
+                  and not process.stdout.read() and not list(Path(home).iterdir()))
+        print(json.dumps(dict(case="startup_deadline", passed=passed, exit_code=code,
+                              elapsed_ms=round(elapsed_ms, 2), budget_ms=budget_ms)))
         return passed
 
 
@@ -175,8 +187,10 @@ def run_process(args, server, name, history, prompt):
     if name == "pi":
         command = [shutil.which("node"), HERE / "pi.mjs", args.pi_root.resolve()]
     else:
-        command = [args.agent.resolve(), "hosted-acp"]
-        env = hosted_environment(url, model, args.component if name == "wasm" else None)
+        agent = args.baseline_agent if name == "baseline" else args.agent
+        command = [agent.resolve(), "hosted-acp"]
+        component = {"wasm": args.component, "baseline": args.component, "embedded": "embedded"}.get(name)
+        env = hosted_environment(url, model, component)
     trial = server.trial
     start = time.monotonic()
     deadline = start + args.timeout
@@ -237,6 +251,7 @@ def run_process(args, server, name, history, prompt):
                 elif frame.get("id") == 1 and "result" in frame:
                     if frame["result"]["protocolVersion"] != 2:
                         raise ValueError("wrong protocol")
+                    trial["initialized"] = time.monotonic()
                     call(2, "session/new", cwd="/", mcpServers=[])
                     continue
                 elif frame.get("id") == 2 and "result" in frame:
@@ -288,7 +303,8 @@ def trial(args, name, case, history, prompt, initial, index):
         finally:
             server.shutdown()
             worker.join()
-    for timestamp, field in [("request_time", "request_ms"), ("first_text_time", "first_text_ms"), ("end", "exit_ms")]:
+    for timestamp, field in [("initialized", "initialize_ms"), ("request_time", "request_ms"),
+                             ("first_text_time", "first_text_ms"), ("end", "exit_ms")]:
         if timestamp in state:
             row[field] = round(1000 * (state[timestamp] - state["start"]), 2)
     row["attempts"] = state.get("attempts", 0)
@@ -331,10 +347,12 @@ def run_trials(args, names):
             previous = {}
             order = names if index % 2 == 0 else names[::-1]
             inputs = {}
+            seeds = {}
             for condition, name in enumerate(names):
                 for client in range(args.concurrency):
                     # Distinct equal-length labels keep one live client's long prefix out of another's trial.
                     seed = f"{condition} {secrets.randbelow(10**9):09d}" if args.live_port else f"{index} {client}"
+                    seeds[name, client] = seed
                     inputs[name, client] = workloads(seed) + ([] if args.live_port else faults)
             for position in range(len(inputs[names[0], 0])):
                 for name in order:
@@ -346,6 +364,7 @@ def run_trials(args, names):
                     for client, future in enumerate(futures):
                         row, request = future.result()
                         row["client"] = client
+                        row["workload_seed"] = seeds[name, client]
                         if row["case"] == "initial":
                             previous[name, client] = request
                         print(json.dumps(row), flush=True)
@@ -357,6 +376,8 @@ def main():
     parser.add_argument("agent", type=Path)
     parser.add_argument("--pi-root", type=Path, help="directory containing node_modules")
     parser.add_argument("--component", type=Path)
+    parser.add_argument("--baseline-agent", type=Path, help="another launcher for the same --component file")
+    parser.add_argument("--embedded", action="store_true", help="also run the bundled hosted guest")
     parser.add_argument("--verify-supervisor", action="store_true")
     parser.add_argument("--model", default="sample")
     parser.add_argument("--concurrency", type=int, default=1)
@@ -367,7 +388,9 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.concurrency <= 32:
         parser.error("use between 1 and 32 concurrent clients")
-    if args.verify_supervisor and not args.component:
+    if args.baseline_agent and not args.component:
+        parser.error("a baseline agent needs --component")
+    if args.verify_supervisor and not (args.component or args.embedded):
         parser.error("supervisor verification needs a guest component")
     if args.rounds < 1 or args.timeout < 1:
         parser.error("use positive rounds and timeout")
@@ -376,6 +399,11 @@ def main():
     if args.prices and (not args.live_port or any(not math.isfinite(n) or n < 0 for n in args.prices)):
         parser.error("supply nonnegative live rates per million tokens")
     names = ["native"] + (["pi"] if args.pi_root else []) + (["wasm"] if args.component else [])
+    if args.baseline_agent:
+        names.append("baseline")
+    if args.embedded:
+        names.append("embedded")
+
     def digest(path):
         with path.open("rb") as file:
             return hashlib.file_digest(file, "sha256").hexdigest()
@@ -383,6 +411,7 @@ def main():
     print(json.dumps(dict(started=datetime.now(timezone.utc).isoformat(), concurrency=args.concurrency,
                           timeout_seconds=args.timeout, platform=platform.platform(), live=bool(args.live_port), prices=args.prices,
                           model=args.model, rounds=args.rounds, agent_sha256=digest(args.agent),
+                          baseline_sha256=digest(args.baseline_agent) if args.baseline_agent else None,
                           component_sha256=digest(args.component) if args.component else None)))
     startup_ok = not args.verify_supervisor or verify_supervisor(args)
     rows = list(run_trials(args, names))

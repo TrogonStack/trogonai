@@ -17,10 +17,18 @@ python3 experiments/harness-benchmarks/hosted-comparison/compare.py \
 ```
 
 Add `--component rsworkspace/target/components/trogonai-hosted-acp.wasm`
-to include a third condition. Each launch gets an empty home and a single
-turn. Pi starts Node and loads the two packages. The native agent initializes
-ACP v2. The WASM launcher also compiles a guest. The result measures these
-whole launch paths. A long-lived worker can have a different ranking.
+to measure loading a file. Add `--embedded` to measure the bundled guest.
+A release also uses precompiled code for a byte-identical file. To measure
+compilation, add `--baseline-agent PATH` with a build that does not embed
+the guest. The driver launches both binaries with the same `--component`
+file and records their hashes. Keep the build profile and target fixed.
+`initialize_ms` measures the time until the ACP handshake completes,
+before the client creates a session or sends a prompt.
+
+Each launch gets an empty home and a single turn. Pi starts Node and loads
+the packages. The native agent initializes ACP v2. The WASM launcher also
+loads and instantiates the guest. A long-lived worker can have a different
+ranking.
 
 Each round alternates the order across harnesses. Use `--concurrency N` for
 1 to 32 simultaneous clients per condition. Each client has its own proxy
@@ -49,7 +57,7 @@ at `/v1/chat/completions`. Supply its credential through `BENCHMARK_PROXY_KEY`.
 Only the driver forwards it. Add `--live-port PORT --model MODEL` to run
 the four text cases against that proxy. Each condition makes four requests per
 client per round. Live trials vary an equal-length sample label at the start of each
-long prompt by client and round. This avoids sharing long prefixes. The short
+long prompt by client and round. Each row records it as `workload_seed`. This avoids sharing long prefixes. The short
 trimmed prompt is identical. Use isolated, equivalent cache namespaces
 when the provider shares caches between clients. Account for warm-up and
 cross-client cache hits before interpreting differences.
@@ -66,8 +74,11 @@ Use a Linux x86-64 agent, Docker and an existing `python:3.14-slim-bookworm`
 image for that platform. The runner mounts only the agent, driver and optional
 guest. It runs without root or external networking, with a read-only filesystem
 and a temporary home. Run the same seven scenarios before deploying.
-With the full hosted guest, it also checks that a 100 ms process budget
-interrupts cold startup with exit status 124 before any protocol output.
+Use `embedded` in place of the guest path to test the bundled guest.
+For either selection the runner keeps stdin open and checks that a 100 ms
+process budget ends startup or the first input wait with exit status 124
+before any protocol output. The elapsed time must be 100 to 500 ms,
+including process creation, scheduling and exit observation.
 
 ```sh
 experiments/harness-benchmarks/hosted-comparison/linux-worker \

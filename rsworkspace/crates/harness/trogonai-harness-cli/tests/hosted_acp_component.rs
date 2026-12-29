@@ -57,7 +57,7 @@ fn a_component_that_cannot_run_ends_the_launch_without_a_native_turn() {
     let files = tempfile::tempdir().expect("files");
     let garbage = files.path().join("garbage.wasm");
     std::fs::write(&garbage, b"private file").expect("write");
-    let empty = files.path().join("empty.wasm");
+    let empty = files.path().join("trogonai-hosted-acp.wasm");
     // A valid component that exports none of the hosted world.
     std::fs::write(&empty, b"\0asm\x0d\0\x01\0").expect("write");
     let proxy = TcpListener::bind("127.0.0.1:0").expect("proxy");
@@ -158,4 +158,21 @@ fn the_process_deadline_interrupts_a_blocked_component_load() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(proxy.accept().is_err());
+}
+
+#[test]
+fn embedded_requires_a_bundled_guest_and_enforces_fuel() {
+    let home = tempfile::tempdir().expect("home");
+    let output = command(Path::new("embedded"), home.path(), 9)
+        .env("TROGONAI_HOSTED_COMPONENT_FUEL", "1")
+        .output()
+        .expect("launch");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    if cfg!(trogonai_embedded_hosted_acp) {
+        assert!(error.contains("hosted guest fuel exhausted"), "{error}");
+    } else {
+        assert!(error.contains("no embedded hosted component"), "{error}");
+    }
 }

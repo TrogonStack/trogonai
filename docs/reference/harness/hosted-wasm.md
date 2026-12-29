@@ -6,7 +6,14 @@ owns the conversation, the tools and every approval.
 
 ## Turn it on
 
-Build the component, then name it by absolute path in the launch environment.
+With a release binary, select the bundled guest to skip reading a file.
+
+```sh
+export TROGONAI_HOSTED_COMPONENT=embedded
+```
+
+A build without that guest rejects `embedded`. To use a separate guest,
+build it and supply its absolute path.
 
 ```sh
 mise run harness:component-hosted-acp
@@ -29,8 +36,20 @@ The hook runs in a separate store with no multiplexer grant. It sees the
 instructions, tool arguments and assistant text for the events it handles.
 The hook cannot change tool arguments or approve a call.
 
-The launcher compiles the component on every start and keeps no cache. Allow
-for that delay before the `initialize` response.
+## Startup cost
+
+`mise run harness:release` and optimized Bazel builds carry both the portable
+guest and native code compiled with Wasmtime fuel accounting. This increases
+binary size and moves compilation to the release build. A file path uses
+the same code only when the file matches the bundled guest byte for byte.
+A different guest or incompatible native code requires compilation before
+`initialize`. The launcher never loads native code from a user-supplied file
+or writes a cache to the worker's home.
+
+Rust hosts can prepare a `HostedGuest` once and call `serve` for each
+connection. Only compiled code is shared. Each connection gets a fresh
+store, model route, approvals, fuel budget and deadline. The launcher loads
+a separately selected lifecycle hook independently.
 
 Use a component built from the same revision as the launcher. The launcher does
 not check who built the file, so give it a path only trusted users can write.
@@ -86,7 +105,7 @@ result can raise a limit. Rust hosts can pass `HostedLimits` to
 `run_hosted_with_limits` or `run_hosted_stdio_with_limits`.
 
 Fuel limits guest instructions. It does not measure the host's CPU time.
-The guest deadline starts after the host reads and compiles the component.
+The guest deadline starts after the host loads the component.
 
 The dedicated CLI starts a separate watchdog before it loads any guest or
 hook. It covers synchronous compilation, input, model waits and shutdown.
