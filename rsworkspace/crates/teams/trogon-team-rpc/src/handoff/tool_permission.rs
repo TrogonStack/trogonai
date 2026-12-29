@@ -57,12 +57,12 @@ impl Host {
         let tenant = TenantId {
             value: self.tenant.as_str().to_owned(),
         };
-        self.tools = Some(Tools {
+        self.tools = Some(Box::new(Tools {
             operations: ToolOperationInventory::open(&js).await?,
             sessions: AcpSessionInventory::open(&js).await?,
             grants: SessionToolGrants::open(&js, tenant).await?,
             history: SessionToolPermissions::open(js, self.tenant.as_str(), capacity).await?,
-        });
+        }));
         Ok(self)
     }
 

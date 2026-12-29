@@ -53,7 +53,7 @@ pub(crate) struct Host {
     require_turn_retry_approval: bool,
     routes: TeamRoutes,
     inputs: Option<session_input::Inputs>,
-    tools: Option<tool_permission::Tools>,
+    tools: Option<Box<tool_permission::Tools>>,
     coordination: Option<coordination::Coordination>,
     channels: channel::Channels,
     // One active host per tenant. Serialize operator decisions with the
