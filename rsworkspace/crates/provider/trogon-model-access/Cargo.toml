@@ -11,7 +11,7 @@ workspace = true
 
 [features]
 test-support = []
-team-sessions = ["dep:trogon-team-nats"]
+team-sessions = ["dep:trogon-team-nats", "dep:trogon-peer-nats"]
 
 [dependencies]
 async-nats = { workspace = true }
@@ -51,6 +51,7 @@ trogon-secrets-client = { workspace = true }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 trogon-session-store = { path = "../../session/trogon-session-store" }
 trogon-std = { workspace = true, features = ["signal", "tls"] }
+trogon-peer-nats = { path = "../../peers/trogon-peer-nats", optional = true }
 trogon-team-nats = { path = "../../teams/trogon-team-nats", optional = true }
 trogonai-harness-contracts = { workspace = true }
 trogonai-harness-gateway = { workspace = true }

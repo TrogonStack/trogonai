@@ -149,14 +149,23 @@ impl Broker {
         &self.agents.iter().find(|(id, _)| id == caller).expect("known Peer").1
     }
 
-    pub(super) async fn rpc(&self, caller: &str) -> PeerRpcClient {
-        let config = PeerRequesterConfig::new(
+    pub(super) fn requester(&self, caller: &str) -> PeerRequesterConfig {
+        PeerRequesterConfig::new(
             account(),
             PeerCaller::new(caller).unwrap(),
             PeerConnectionId::new("conn").unwrap(),
             PeerRequestTimeout::new(PeerRequestTimeout::MAX).unwrap(),
-        );
-        let client = self.connect(self.worker_key(caller), Some(caller)).await;
+        )
+    }
+
+    /// Restricted worker client with the same inbox partition `authenticated_worker` opens.
+    pub(super) async fn worker_client(&self, caller: &str) -> async_nats::Client {
+        self.connect(self.worker_key(caller), Some(caller)).await
+    }
+
+    pub(super) async fn rpc(&self, caller: &str) -> PeerRpcClient {
+        let config = self.requester(caller);
+        let client = self.worker_client(caller).await;
         PeerRpcClient::new(
             PeerRequester::new(client, config),
             grpc_nats_micro::ContentType::Protobuf,

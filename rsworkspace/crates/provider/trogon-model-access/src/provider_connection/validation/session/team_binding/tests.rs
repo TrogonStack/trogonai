@@ -1,12 +1,82 @@
-//! Deterministic ordering checks for [`super::TeamBinding::supervise`].
-//! Construct synthetic owners with Tokio only; no broker or JetStream.
+//! Deterministic ordering checks for [`super::TeamBinding::supervise`] and
+//! [`super::OwnedPeerLaunch`] provenance checks.
 
 use std::future;
+use std::time::Duration;
 
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use trogon_peer_nats::{
+    PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
+};
+use trogon_team_nats::TrustedTeamSessionRuntime;
 
-use super::{TeamBinding, TeamBindingError};
+use super::{OwnedPeerLaunch, TeamBinding, TeamBindingError};
+
+fn broker() -> trogon_team_nats::VerifiedBrokerAccount {
+    trogon_team_nats::VerifiedBrokerAccount::from_verified("fixture-account").unwrap()
+}
+
+fn mapping(caller: &str) -> TrustedTeamSessionRuntime {
+    TrustedTeamSessionRuntime {
+        tenant_id: "demo".into(),
+        team_id: "checkout".into(),
+        installation_id: "installation".into(),
+        native_session_id: "session".into(),
+        caller_id: caller.into(),
+        collaboration_ref: "checkout".into(),
+    }
+}
+
+fn peer(caller: &str) -> PeerRequesterConfig {
+    peer_for("demo", caller)
+}
+
+fn peer_for(tenant: &str, caller: &str) -> PeerRequesterConfig {
+    PeerRequesterConfig::new(
+        PeerAccount::TenantAccount {
+            tenant: PeerTenant::new(tenant).unwrap(),
+        },
+        PeerCaller::new(caller).unwrap(),
+        PeerConnectionId::new("conn").unwrap(),
+        PeerRequestTimeout::new(Duration::from_secs(1)).unwrap(),
+    )
+}
+
+#[test]
+fn owned_peer_launch_requires_matching_tenant_caller() {
+    assert!(OwnedPeerLaunch::new(broker(), mapping("quinn"), peer("quinn"), u64::MAX).is_ok());
+    assert!(matches!(
+        OwnedPeerLaunch::new(broker(), mapping("quinn"), peer("remy"), u64::MAX),
+        Err(TeamBindingError::Assignment)
+    ));
+    assert!(matches!(
+        OwnedPeerLaunch::new(broker(), mapping("quinn"), peer_for("other", "quinn"), u64::MAX),
+        Err(TeamBindingError::Assignment)
+    ));
+    let mut empty = mapping("quinn");
+    empty.caller_id.clear();
+    assert!(matches!(
+        OwnedPeerLaunch::new(broker(), empty, peer("quinn"), u64::MAX),
+        Err(TeamBindingError::Assignment)
+    ));
+}
+
+#[test]
+fn owned_peer_launch_refuses_fixture_peer_accounts() {
+    let fixture = PeerRequesterConfig::new(
+        PeerAccount::SharedFixture {
+            tenant: PeerTenant::new("demo").unwrap(),
+        },
+        PeerCaller::new("quinn").unwrap(),
+        PeerConnectionId::new("conn").unwrap(),
+        PeerRequestTimeout::new(Duration::from_secs(1)).unwrap(),
+    );
+    assert!(matches!(
+        OwnedPeerLaunch::new(broker(), mapping("quinn"), fixture, u64::MAX),
+        Err(TeamBindingError::Assignment)
+    ));
+}
 
 fn binding(
     ended: CancellationToken,

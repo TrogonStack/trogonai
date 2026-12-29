@@ -9,8 +9,10 @@ use std::future::Future;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
+use grpc_nats_micro::ContentType;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use trogon_peer_nats::{PeerAccount, PeerRequester, PeerRequesterConfig, PeerRpcClient};
 use trogon_session_store::SessionAdmissionLease;
 use trogon_team_nats::{
     ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher, TrustedTeamSessionRuntime,
@@ -22,6 +24,46 @@ use super::{
     ReadyPlanAuthority, SessionFactCodec, SessionKey, SessionRouteError, SessionRoutes, SessionRuntime, StreamRead,
     wire,
 };
+
+/// Opt-in Peer worker launch pinned to one authenticated Ready ownership attempt.
+///
+/// The deployment resolves [`TrustedTeamSessionRuntime`] from authenticated
+/// inventory and supplies that worker's already-restricted NATS client. Fixture
+/// Peer accounts and caller or tenant mismatches are refused here so ownership
+/// cannot start on an untrusted mapping. The PeerAccount tenant must match the
+/// assignment's logical tenant. The deployment supplies its independently
+/// verified broker account for that tenant. Ready must use the same account.
+#[derive(Debug, Clone)]
+pub struct OwnedPeerLaunch {
+    broker: VerifiedBrokerAccount,
+    assignment: TrustedTeamSessionRuntime,
+    peer: PeerRequesterConfig,
+    expires_at_ms: u64,
+}
+
+impl OwnedPeerLaunch {
+    /// Bind the trusted runtime mapping to that worker's restricted Peer client.
+    pub fn new(
+        broker: VerifiedBrokerAccount,
+        assignment: TrustedTeamSessionRuntime,
+        peer: PeerRequesterConfig,
+        expires_at_ms: u64,
+    ) -> Result<Self, TeamBindingError> {
+        assignment.validate().map_err(|_| TeamBindingError::Assignment)?;
+        let PeerAccount::TenantAccount { tenant } = peer.account() else {
+            return Err(TeamBindingError::Assignment);
+        };
+        if peer.caller().as_str() != assignment.caller_id || tenant.as_str() != assignment.tenant_id {
+            return Err(TeamBindingError::Assignment);
+        }
+        Ok(Self {
+            broker,
+            assignment,
+            peer,
+            expires_at_ms,
+        })
+    }
+}
 
 /// Dropping this handle requests teardown. Await `stop` to confirm it.
 #[must_use = "keep the binding alive until the Session stops"]
@@ -116,6 +158,45 @@ where
     {
         self.start_binding(runtime, access, js, Some((assignment, expires_at_ms)))
             .await
+    }
+
+    /// Own both Team Session records and supervise a Peer worker for one Ready
+    /// attempt. Call this from the authenticated Session owner after
+    /// [`crate::provider_connection::session_rpc::SessionStorage::attach`].
+    /// Pass that worker's already-restricted NATS client; this path never
+    /// creates credentials or accepts fixture Peer accounts. The worker closure
+    /// runs only after ownership is admitted and supervision polls it.
+    pub async fn supervise_owned_peer_worker<S, A, C, F, Fut, T>(
+        self: &Arc<Self>,
+        runtime: Arc<SessionRuntime<S, A, C>>,
+        access: &ApprovedPrimaryAccess,
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        client: async_nats::Client,
+        worker: F,
+    ) -> Result<T, TeamBindingError>
+    where
+        S: StreamRead<SessionKey> + 'static,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
+        C: SessionFactCodec + 'static,
+        F: FnOnce(PeerRpcClient) -> Fut,
+        Fut: Future<Output = T>,
+    {
+        // The logical tenant and the NATS account are different identifiers.
+        // Check the deployment's account pin before publishing. The binding
+        // independently verifies Ready and its primary approval for this account.
+        if launch.broker.as_str() != self.tenant.as_str() || access.tenant != self.tenant {
+            return Err(TeamBindingError::Assignment);
+        }
+        let peer = launch.peer;
+        let binding = self
+            .own_team_session(runtime, access, js, launch.assignment, launch.expires_at_ms)
+            .await?;
+        Box::pin(binding.supervise(async move {
+            let rpc = PeerRpcClient::new(PeerRequester::new(client, peer), ContentType::Protobuf);
+            worker(rpc).await
+        }))
+        .await
     }
 
     async fn start_binding<S, A, C>(
