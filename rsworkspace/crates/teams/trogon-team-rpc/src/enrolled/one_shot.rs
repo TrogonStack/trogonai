@@ -41,6 +41,10 @@ pub async fn run_enrolled_once(
 /// detach. The owner must verify the exact sealed completion without invoking
 /// the model. ACP mismatches, denied acknowledgments and teardown failures
 /// never take this path.
+///
+/// After a worker exits between sealed completion and acknowledgment, call
+/// [`super::recover_enrolled_sender_once`] on a fresh enrollment instead of
+/// retrying this invoke path.
 pub async fn run_enrolled_sender_once(
     rpc: &PeerRpcClient,
     client: async_nats::Client,

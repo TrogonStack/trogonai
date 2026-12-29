@@ -146,15 +146,24 @@ impl OwnedPeerLaunch {
         js: &async_nats::jetstream::Context,
         peer: PeerRequesterConfig,
     ) -> Result<Self, TeamBindingError> {
+        let assignments = TeamSessionAssignmentPublisher::open(js)
+            .await
+            .map_err(|_| TeamBindingError::Assignment)?;
+        Self::read_preissued(ready, broker, &assignments, peer).await
+    }
+
+    pub(in crate::provider_connection) async fn read_preissued(
+        ready: &super::VerifiedReadyRoute,
+        broker: VerifiedBrokerAccount,
+        assignments: &TeamSessionAssignmentPublisher,
+        peer: PeerRequesterConfig,
+    ) -> Result<Self, TeamBindingError> {
         let launch = ready.launch();
         if broker.as_str() != launch.tenant.as_str() {
             return Err(TeamBindingError::Assignment);
         }
         let attempt =
             ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)?;
-        let assignments = TeamSessionAssignmentPublisher::open(js)
-            .await
-            .map_err(|_| TeamBindingError::Assignment)?;
         let issued = assignments
             .read_nonexclusive(ready.identity(), &broker, &attempt)
             .await
@@ -167,6 +176,30 @@ impl OwnedPeerLaunch {
                 issued,
             },
         )
+    }
+
+    /// Read a live claim without obtaining its teardown handle or changing its lifetime.
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    pub(in crate::provider_connection) async fn check_claimed(
+        &self,
+        sessions: &TeamSessionPublisher,
+        assignments: &TeamSessionAssignmentPublisher,
+        ready: &super::VerifiedReadyRoute,
+        revision: u64,
+    ) -> Result<(), TeamBindingError> {
+        let WorkerInventory::Preissued { pin, issued } = &self.inventory else {
+            return Err(TeamBindingError::Assignment);
+        };
+        if !pin.matches_ready(ready) || issued.revision() != revision {
+            return Err(TeamBindingError::Assignment);
+        }
+        let launch = ready.launch();
+        let attempt =
+            ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)?;
+        sessions
+            .check_claimed_once(ready.identity(), &self.broker, &attempt, assignments, issued)
+            .await
+            .map_err(|_| TeamBindingError::Assignment)
     }
 
     /// Derive the enrolled ACP run from this launch's exact Ready mapping.

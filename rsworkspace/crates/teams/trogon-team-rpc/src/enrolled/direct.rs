@@ -74,6 +74,32 @@ impl DirectAssignment {
         }
         Ok(())
     }
+
+    /// Resolve a prior direct send from Peer status without sending again.
+    ///
+    /// Looks up the assignment key only. Never waits for enrollment or calls
+    /// `send`. Accepts only an exact direct request receipt that still has a
+    /// pending, unacknowledged managed reply.
+    pub(super) async fn recovery_pin(
+        &self,
+        rpc: &PeerRpcClient,
+        attachment: &AttachmentRef,
+    ) -> Result<(ExpectedReply, MessageId), TrustedPeerRunError> {
+        let status = rpc
+            .status(&StatusRequest {
+                attachment_ref: attachment.clone().into(),
+                idempotency_key: Some(self.key.as_str().to_owned()),
+            })
+            .await
+            .map_err(|_| TrustedPeerRunError::Run)?;
+        accept_recovery_receipt(
+            attachment,
+            &self.reviewer,
+            &self.collaboration,
+            self.text.len(),
+            &status,
+        )
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -180,7 +206,34 @@ fn accept_direct_receipt(
     })
 }
 
+/// Accept a status lookup that still has an unacked managed reply for this
+/// exact direct request. Never invents a send.
+fn accept_recovery_receipt(
+    attachment: &AttachmentRef,
+    reviewer: &PeerId,
+    collaboration: &str,
+    bytes: usize,
+    status: &StatusResponse,
+) -> Result<(ExpectedReply, MessageId), TrustedPeerRunError> {
+    let sent = SendResponse {
+        message: status.message.clone(),
+        queued_until_ms: status.queued_until_ms,
+    };
+    let pin = accept_direct_receipt(attachment, reviewer, collaboration, bytes, &sent)?;
+    let reply = require_managed_reply_progress(&sent, status)?.ok_or(TrustedPeerRunError::Run)?;
+    Ok((pin, reply))
+}
+
 fn require_pending(sent: &SendResponse, status: &StatusResponse) -> Result<(), TrustedPeerRunError> {
+    require_managed_reply_progress(sent, status).map(|_| ())
+}
+
+/// Shared status shape for a live direct request. `None` means no managed
+/// reply has been recorded yet; `Some` is a pending unacknowledged reply id.
+fn require_managed_reply_progress(
+    sent: &SendResponse,
+    status: &StatusResponse,
+) -> Result<Option<MessageId>, TrustedPeerRunError> {
     if !sent.message.is_set()
         || status.message != sent.message
         || status.queued_until_ms.is_some()
@@ -199,13 +252,11 @@ fn require_pending(sent: &SendResponse, status: &StatusResponse) -> Result<(), T
         return Err(TrustedPeerRunError::Run);
     }
     match (status.managed_reply_id.as_deref(), status.managed_reply_acknowledged) {
-        (None, None) => Ok(()),
-        (Some(id), Some(consumed)) => {
+        (None, None) => Ok(None),
+        (Some(id), Some(false)) => Ok(Some(MessageId::new(id).map_err(|_| TrustedPeerRunError::Run)?)),
+        (Some(id), Some(true)) => {
             MessageId::new(id).map_err(|_| TrustedPeerRunError::Run)?;
-            if consumed {
-                return Err(TrustedPeerRunError::ReplyAcknowledged);
-            }
-            Ok(())
+            Err(TrustedPeerRunError::ReplyAcknowledged)
         }
         _ => Err(TrustedPeerRunError::Run),
     }

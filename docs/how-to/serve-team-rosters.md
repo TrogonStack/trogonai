@@ -522,8 +522,34 @@ acknowledge the reply. This check uses no new turn reservation, ACP
 prompt or model call.
 
 An unconfirmed completion leaves the reply pending. Keep manual retry
-controls in effect. This recovery needs the existing owner and its send
-receipt. A replacement process cannot adopt another owner's binding.
+controls in effect. This automatic check needs the existing owner and
+its send receipt.
+
+### Recover a reply after losing the sender connector
+
+Use this procedure only for an existing version 3 claim on preissued
+inventory. The original assignment and binding must still be live. A
+replacement connector cannot adopt, renew or revoke either record.
+
+1. Retain the original turn ID, connection revision, inventory revision,
+   stable request key and assignment in the authorized service before
+   dispatch. Keep the sealed completion journal and its keys available.
+2. After the sender stops, let its Peer attachment expire. Attach a fresh
+   approved worker for the same Ready attempt and reader. Supply a new
+   restricted Peer connection. Recovery needs no ACP responder.
+3. Construct `PreissuedSenderRecovery` from the retained coordinates,
+   broker, requester, client and original ACP prefix. Call
+   `worker.recover_preissued_session_reply_once(&owner_js, recovery, assignment)`.
+   Use the original `DirectAssignment`. The worker looks up its key with
+   `Status` and never sends it again.
+4. Check the result before retiring the claim. Success means that the
+   exact pending reply matched the sealed turn and the Peer acknowledged
+   it. If the worker reports `ReviewerShutdown`, the acknowledgment
+   succeeded but the reviewer may still need to read the receipt.
+
+A missing request, a different turn or a withdrawn claim cannot authorize
+another model call. If the binding has expired or been removed, consult
+the operator and the Session history. Never recreate the old binding.
 
 ### Issue both assignments from the launch owners
 
@@ -2169,6 +2195,12 @@ Use `--test_arg=ready_pair_joined_rpc_two_preissued_guests` to run both
 turns on measured guests. Check that each owner retires its own binding
 and that only the issuer withdraws the two inventory records. This test
 uses a local broker, a test issuer and local provider endpoints.
+
+Use `--test_arg=ready_pair_joined_rpc_reconciles_after_sender_worker_loss`
+to drop the connector after the sender completes its turn. The test keeps
+the owner and its sealing authority live. It checks a stale assignment
+revision, a wrong turn and a missing key before the replacement connector
+acknowledges the original reply.
 
 Use `--test_arg=ready_pair_joined_rpc_two_owned_guests` to run the
 autonomous and signed cases without preissued inventory. Both assignment

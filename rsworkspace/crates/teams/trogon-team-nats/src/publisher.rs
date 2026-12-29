@@ -165,6 +165,35 @@ impl TeamSessionPublisher {
         .await
     }
 
+    /// Attest a previously claimed, still-live version 3 binding without writing or returning a receipt.
+    ///
+    /// Reconstructs the exact expected claimed binding from current non-exclusive inventory and the
+    /// issued pins. Missing, legacy, mismatched, revoked, and retained records deny. Never creates,
+    /// renews, or adopts a binding, and never returns a revocation handle.
+    pub async fn check_claimed_once(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        assignments: &TeamSessionAssignmentPublisher,
+        issued: &PreissuedTeamSessionAssignment,
+    ) -> Result<(), TeamServiceError> {
+        let (expected, _) = Self::resolve_binding(
+            plan,
+            broker,
+            launch,
+            assignments,
+            AssignedPublish::ClaimNonexclusiveAt(issued),
+        )
+        .await?;
+        let key = binding_key(&expected.tenant_id, &expected.caller_id);
+        let current = self.store.read(&key).await?.ok_or(TeamServiceError::Denied)?;
+        if SessionOwnerRecord::parse(&current.value)? != expected {
+            return Err(TeamServiceError::Denied);
+        }
+        assignments.check_binding(&expected).await
+    }
+
     async fn publish_current(
         &self,
         plan: &impl VerifiedTeamSessionPlan,
@@ -173,6 +202,27 @@ impl TeamSessionPublisher {
         assignments: &TeamSessionAssignmentPublisher,
         mode: AssignedPublish<'_>,
     ) -> Result<AssignedSessionBinding, TeamServiceError> {
+        let (desired, binding_mode) = Self::resolve_binding(plan, broker, launch, assignments, mode).await?;
+        let binding_revision = self.insert(&desired, binding_mode).await?;
+        let receipt = AssignedSessionBinding {
+            binding_revision,
+            expected: desired,
+        };
+        if let Err(error) = self.check_assigned(assignments, &receipt).await {
+            // A failed post-write read must not strand an unmonitored binding.
+            self.revoke_assigned(&receipt).await?;
+            return Err(error);
+        }
+        Ok(receipt)
+    }
+
+    async fn resolve_binding(
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        assignments: &TeamSessionAssignmentPublisher,
+        mode: AssignedPublish<'_>,
+    ) -> Result<(SessionOwnerRecord, BindingMode), TeamServiceError> {
         let (assignment_revision, assignment) = assignments.resolve(plan, broker, launch).await?;
         let (expected_revision, binding_mode, require_exclusive_assignment) = match mode {
             AssignedPublish::ConfirmNonexclusive => (None, BindingMode::ConfirmExact, false),
@@ -194,17 +244,7 @@ impl TeamSessionPublisher {
         if matches!(mode, AssignedPublish::ClaimNonexclusiveAt(_)) {
             desired.version = CLAIMED_BINDING_VERSION;
         }
-        let binding_revision = self.insert(&desired, binding_mode).await?;
-        let receipt = AssignedSessionBinding {
-            binding_revision,
-            expected: desired,
-        };
-        if let Err(error) = self.check_assigned(assignments, &receipt).await {
-            // A failed post-write read must not strand an unmonitored binding.
-            self.revoke_assigned(&receipt).await?;
-            return Err(error);
-        }
-        Ok(receipt)
+        Ok((desired, binding_mode))
     }
 
     /// Check the original binding and inventory without writing or extending either lease.

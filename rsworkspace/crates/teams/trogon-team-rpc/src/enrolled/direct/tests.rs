@@ -3,16 +3,19 @@ use std::num::NonZeroU32;
 use trogon_peer::{IdempotencyKey, MessageId, PeerId, PeerValueError};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_team_nats::TrustedTeamSessionRuntime;
-use trogonai_proto::peers::v1alpha1::{AttachmentRef, MessageMetadata, MessageStatus, SendResponse, StatusResponse};
+use trogonai_proto::peers::v1alpha1::{
+    AttachmentRef, MessageMetadata, MessageStatus, PeerBatch, PrivateWorkStatus, SendResponse, StatusResponse,
+};
 
 use super::{
-    DirectAssignment, TrustedPeerRun, TrustedPeerRunError, accept_direct_receipt, require_assignment_text,
-    require_direct_key, require_pending,
+    DirectAssignment, TrustedPeerRun, TrustedPeerRunError, accept_direct_receipt, accept_recovery_receipt,
+    require_assignment_text, require_direct_key, require_pending,
 };
 
 const SENDER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REVIEWER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const MESSAGE: &str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const REPLY: &str = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
 
 fn reviewer() -> Result<PeerId, PeerValueError> {
     PeerId::parse(REVIEWER)
@@ -58,6 +61,16 @@ fn accepted(recipient: &str, sender: &str, reply_to: Option<&str>) -> SendRespon
         }
         .into(),
         queued_until_ms: None,
+    }
+}
+
+fn pending_status() -> StatusResponse {
+    StatusResponse {
+        message: accepted(REVIEWER, SENDER, None).message,
+        status: Some(MessageStatus::MESSAGE_STATUS_APPLICATION_ACKNOWLEDGED.into()),
+        managed_reply_id: Some(REPLY.into()),
+        managed_reply_acknowledged: Some(false),
+        ..Default::default()
     }
 }
 
@@ -209,4 +222,119 @@ fn replay_of_consumed_reply_never_waits_for_another_turn() {
     status.message = sent.message.clone();
     status.status = Some(MessageStatus::MESSAGE_STATUS_CANCELLED.into());
     assert_eq!(require_pending(&sent, &status), Err(TrustedPeerRunError::Run));
+}
+
+#[test]
+fn recovery_accepts_pending_unacked_managed_reply() -> Result<(), TrustedPeerRunError> {
+    let reviewer = reviewer().map_err(|_| TrustedPeerRunError::Assignment)?;
+    let (pin, reply) = accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &pending_status())?;
+    assert_eq!(pin.original.as_str(), MESSAGE);
+    assert_eq!(pin.reviewer.as_str(), REVIEWER);
+    assert_eq!(reply.as_str(), REPLY);
+    Ok(())
+}
+
+#[test]
+fn recovery_refuses_mismatched_direct_identity() -> Result<(), TrustedPeerRunError> {
+    let reviewer = reviewer().map_err(|_| TrustedPeerRunError::Assignment)?;
+    for bad in [
+        accepted(SENDER, SENDER, None),
+        accepted(REVIEWER, REVIEWER, None),
+        accepted(REVIEWER, SENDER, Some(MESSAGE)),
+    ] {
+        let status = StatusResponse {
+            message: bad.message,
+            status: Some(MessageStatus::MESSAGE_STATUS_APPLICATION_ACKNOWLEDGED.into()),
+            managed_reply_id: Some(REPLY.into()),
+            managed_reply_acknowledged: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &status),
+            Err(TrustedPeerRunError::Run)
+        );
+    }
+    let valid = pending_status();
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "other", 4, &valid),
+        Err(TrustedPeerRunError::Run)
+    );
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 5, &valid),
+        Err(TrustedPeerRunError::Run)
+    );
+    Ok(())
+}
+
+#[test]
+fn recovery_refuses_missing_or_malformed_managed_reply() -> Result<(), TrustedPeerRunError> {
+    let reviewer = reviewer().map_err(|_| TrustedPeerRunError::Assignment)?;
+    let mut missing = pending_status();
+    missing.managed_reply_id = None;
+    missing.managed_reply_acknowledged = None;
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &missing),
+        Err(TrustedPeerRunError::Run)
+    );
+
+    let mut incomplete = pending_status();
+    incomplete.managed_reply_acknowledged = None;
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &incomplete),
+        Err(TrustedPeerRunError::Run)
+    );
+
+    let mut malformed = pending_status();
+    malformed.managed_reply_id = Some("bad id".into());
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &malformed),
+        Err(TrustedPeerRunError::Run)
+    );
+
+    let empty = StatusResponse::default();
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &empty),
+        Err(TrustedPeerRunError::Run)
+    );
+    Ok(())
+}
+
+#[test]
+fn recovery_refuses_consumed_queued_work_or_other_statuses() -> Result<(), TrustedPeerRunError> {
+    let reviewer = reviewer().map_err(|_| TrustedPeerRunError::Assignment)?;
+    let mut consumed = pending_status();
+    consumed.managed_reply_acknowledged = Some(true);
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &consumed),
+        Err(TrustedPeerRunError::ReplyAcknowledged)
+    );
+
+    let mut queued = pending_status();
+    queued.queued_until_ms = Some(1);
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &queued),
+        Err(TrustedPeerRunError::Run)
+    );
+
+    let mut work = pending_status();
+    work.work_status = Some(PrivateWorkStatus::PRIVATE_WORK_STATUS_COMPLETED.into());
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &work),
+        Err(TrustedPeerRunError::Run)
+    );
+
+    let mut batch = pending_status();
+    batch.request_batch = PeerBatch::default().into();
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &batch),
+        Err(TrustedPeerRunError::Run)
+    );
+
+    let mut cancelled = pending_status();
+    cancelled.status = Some(MessageStatus::MESSAGE_STATUS_CANCELLED.into());
+    assert_eq!(
+        accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &cancelled),
+        Err(TrustedPeerRunError::Run)
+    );
+    Ok(())
 }

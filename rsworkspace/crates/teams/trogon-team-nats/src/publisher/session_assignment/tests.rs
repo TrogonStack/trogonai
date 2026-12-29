@@ -907,3 +907,158 @@ async fn publish_assigned_once_denies_exclusive_inventory_and_stale_revision() -
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn check_claimed_once_attests_matching_v3_without_changing_revisions() -> TestResult {
+    let fixture = open_fixture().await?;
+    let assignment_revision = fixture
+        .assignments
+        .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let issued = fixture
+        .assignments
+        .read_nonexclusive(&plan(), &broker()?, &launch()?)
+        .await?;
+    let receipt = fixture
+        .sessions
+        .publish_assigned_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+        .await?;
+    let binding_key = crate::publisher::binding_key("demo", "caller-quinn");
+    let before_binding = fixture
+        .session_bucket
+        .entry(&binding_key)
+        .await?
+        .ok_or("missing binding")?;
+    let before_assignment = fixture
+        .assignment_bucket
+        .entry(key())
+        .await?
+        .ok_or("missing assignment")?;
+    assert_eq!(before_binding.revision, receipt.binding_revision);
+    assert_eq!(before_assignment.revision, assignment_revision);
+
+    fixture
+        .sessions
+        .check_claimed_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+        .await?;
+
+    let after_binding = fixture
+        .session_bucket
+        .entry(&binding_key)
+        .await?
+        .ok_or("missing binding")?;
+    let after_assignment = fixture
+        .assignment_bucket
+        .entry(key())
+        .await?
+        .ok_or("missing assignment")?;
+    assert_eq!(after_binding.revision, before_binding.revision);
+    assert_eq!(after_assignment.revision, before_assignment.revision);
+    assert_eq!(after_binding.value, before_binding.value);
+    assert_eq!(after_assignment.value, before_assignment.value);
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_claimed_once_denies_missing_legacy_stale_revoked_and_retained() -> TestResult {
+    let missing = open_fixture().await?;
+    let missing_revision = missing
+        .assignments
+        .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let missing_issued = missing
+        .assignments
+        .read_nonexclusive(&plan(), &broker()?, &launch()?)
+        .await?;
+    assert_eq!(missing_issued.revision, missing_revision);
+    assert_eq!(
+        missing
+            .sessions
+            .check_claimed_once(&plan(), &broker()?, &launch()?, &missing.assignments, &missing_issued)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let legacy = missing
+        .sessions
+        .publish_assigned(&plan(), &broker()?, &launch()?, &missing.assignments)
+        .await?;
+    assert_eq!(legacy.expected.version, 2);
+    assert_eq!(
+        missing
+            .sessions
+            .check_claimed_once(&plan(), &broker()?, &launch()?, &missing.assignments, &missing_issued)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let fixture = open_fixture().await?;
+    let assignment_revision = fixture
+        .assignments
+        .create(&plan(), &broker()?, &launch()?, &runtime(), EXPIRES_AT_MS)
+        .await?;
+    let issued = fixture
+        .assignments
+        .read_nonexclusive(&plan(), &broker()?, &launch()?)
+        .await?;
+    let receipt = fixture
+        .sessions
+        .publish_assigned_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+        .await?;
+    let binding_key = crate::publisher::binding_key("demo", "caller-quinn");
+    let mut stale = issued.clone();
+    stale.revision = assignment_revision + 1;
+    assert_eq!(
+        fixture
+            .sessions
+            .check_claimed_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &stale)
+            .await,
+        Err(TeamServiceError::Conflict)
+    );
+    stale.revision = assignment_revision;
+    stale.runtime.caller_id = "different".into();
+    assert_eq!(
+        fixture
+            .sessions
+            .check_claimed_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &stale)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let before_assignment = fixture
+        .assignment_bucket
+        .entry(key())
+        .await?
+        .ok_or("missing assignment")?;
+    let before_binding = fixture
+        .session_bucket
+        .entry(&binding_key)
+        .await?
+        .ok_or("missing binding")?;
+    fixture.sessions.revoke_assigned(&receipt).await?;
+    assert_eq!(
+        fixture
+            .sessions
+            .check_claimed_once(&plan(), &broker()?, &launch()?, &fixture.assignments, &issued)
+            .await,
+        Err(TeamServiceError::Denied)
+    );
+    let retained = fixture.session_bucket.entry(&binding_key).await?;
+    assert!(retained.is_none_or(|entry| entry.operation != kv::Operation::Put));
+    let after_assignment = fixture
+        .assignment_bucket
+        .entry(key())
+        .await?
+        .ok_or("missing assignment")?;
+    assert_eq!(after_assignment.revision, before_assignment.revision);
+    assert_eq!(after_assignment.value, before_assignment.value);
+    assert_ne!(
+        fixture
+            .session_bucket
+            .entry(&binding_key)
+            .await?
+            .map(|entry| entry.revision),
+        Some(before_binding.revision)
+    );
+    Ok(())
+}
