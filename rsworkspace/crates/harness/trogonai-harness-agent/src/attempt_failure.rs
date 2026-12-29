@@ -148,7 +148,8 @@ pub async fn settle_failed_attempt(
     seams: FailedAttemptSeams<'_, '_, '_>,
     facts: FailedAttemptFacts<'_>,
 ) -> Result<AfterFailedAttempt, FailedAttemptError> {
-    let account = FailedAttemptAccount::of(facts.failure, seams.plan.attempt as usize, seams.plan.cause);
+    let account =
+        FailedAttemptAccount::of(facts.failure, seams.plan.attempt as usize, seams.plan.cause).after(facts.progress);
     let tool = effective_recovery_tool_evidence(seams.plan.tool_evidence, None, facts.progress);
     let consumed = u32::try_from(account.consumed_attempts()).unwrap_or(u32::MAX);
     let attempts = RecoveryAttempts::new(seams.plan.attempt_limit, consumed);

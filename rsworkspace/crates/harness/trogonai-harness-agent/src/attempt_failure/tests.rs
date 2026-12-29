@@ -149,6 +149,7 @@ impl Harness {
 struct Carried {
     messages: Vec<Message>,
     source: String,
+    progress: StreamProgress,
     record: InterruptionRecord,
     line: RouteRecoveryLine,
     stop_state: CommonStopState,
@@ -162,6 +163,7 @@ impl Carried {
         Self {
             messages: Vec::new(),
             source: "as far as I got".to_owned(),
+            progress: StreamProgress::default(),
             record: InterruptionRecord::new(),
             line: RouteRecoveryLine::new(),
             stop_state: CommonStopState::default(),
@@ -252,7 +254,7 @@ fn run_failure(
         FailedAttemptFacts {
             failure: &failure,
             exhausted: None,
-            progress: StreamProgress::default(),
+            progress: carried.progress,
             assistant_source: &carried.source,
             turn_id: NonZeroU64::new(7).expect("seven"),
             user: &user,
@@ -405,4 +407,31 @@ fn a_spent_budget_returns_to_admission_without_waiting() {
     assert_eq!(carried.plan.attempt, carried.plan.attempt_limit);
     assert_eq!(harness.timer.clock().elapsed(), std::time::Duration::ZERO);
     assert_eq!(harness.screen.shown.lock().expect("nothing else holds this").len(), 0);
+}
+
+#[test]
+fn a_connection_lost_after_output_is_recorded_and_continued_as_an_interruption() {
+    let harness = Harness::new();
+    let mut carried = Carried::new();
+    carried.progress = StreamProgress {
+        text_bytes: carried.source.len(),
+        attempt_text_bytes: carried.source.len(),
+        ..StreamProgress::default()
+    };
+    let mut failure = a_transport_failure();
+    let AttemptFailureError::Provider {
+        error: ProviderError::Transport { failure: network, .. },
+        ..
+    } = &mut failure
+    else {
+        unreachable!()
+    };
+    network.cause = NetworkFailureCause::ConnectivityLost;
+
+    let next = run_failure(&harness, &mut carried, None, &CancelToken::new(), failure).expect("a failure that settles");
+
+    assert_eq!(next, AfterFailedAttempt::Retry);
+    assert_eq!(carried.plan.cause, FailureCause::TransportInterrupted);
+    assert_eq!(carried.plan.strategy, Some(Strategy::ContinueResponse));
+    assert_eq!(carried.plan.attempt, 1);
 }

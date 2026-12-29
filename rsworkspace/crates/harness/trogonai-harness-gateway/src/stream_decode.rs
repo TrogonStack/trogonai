@@ -19,6 +19,7 @@ use crate::chat_stream_types::{ChatEventStream, ChatStreamError, ConfiguredStrea
 use crate::openai_responses_error::OpenaiResponsesProtocolError;
 use crate::retry::AGENT_STREAM_STALL_TIMEOUT;
 use crate::sse::{SseError, SseReader};
+use crate::stall::after_head;
 use crate::stream_failure::StreamFailureKind;
 
 /// Masks `credential` in a provider's in-stream error detail.
@@ -447,7 +448,7 @@ pub(crate) fn decode_with(
                         state.stop(error);
                     }
                 }
-                Ok(Some(Err(error))) => state.stop(error.into()),
+                Ok(Some(Err(error))) => state.stop(after_head(error).into()),
                 Ok(None) => {
                     let incomplete = state.reducer.incomplete();
                     state.stop(incomplete);
@@ -460,3 +461,6 @@ pub(crate) fn decode_with(
         }
     }))
 }
+
+#[cfg(test)]
+mod tests;

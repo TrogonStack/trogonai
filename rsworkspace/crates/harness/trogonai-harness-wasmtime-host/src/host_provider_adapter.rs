@@ -4,7 +4,10 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::task::{Context, Poll};
 
-use trogonai_harness_contracts::provider::{EventStream, ProviderAdmission, ProviderAdmissionError, RequestData};
+use trogonai_harness_contracts::provider::{
+    EventStream, ProviderAdmission, ProviderAdmissionError, ProviderError, RequestData,
+};
+use trogonai_harness_gateway::retry::failure_after_output;
 use wasmtime::StoreContextMut;
 use wasmtime::component::{Destination, StreamProducer, StreamResult};
 
@@ -92,13 +95,24 @@ enum ProducerStep {
 /// One-item-at-a-time bridge from a native provider stream to a component stream.
 pub struct NativeEventProducer {
     stream: Option<EventStream>,
+    answered: bool,
 }
 
 impl NativeEventProducer {
     /// Wraps a native stream without reading or buffering from it.
     #[must_use]
     pub fn new(stream: EventStream) -> Self {
-        Self { stream: Some(stream) }
+        Self {
+            stream: Some(stream),
+            answered: false,
+        }
+    }
+
+    /// Lets the backend observe its own end once, then frees its lease.
+    fn release(&mut self, cx: &mut Context<'_>) {
+        if let Some(mut stream) = self.stream.take() {
+            let _ = stream.as_mut().poll_next(cx);
+        }
     }
 
     fn poll_step(&mut self, cx: &mut Context<'_>, capacity: usize, finish: bool) -> Poll<ProducerStep> {
@@ -118,10 +132,24 @@ impl NativeEventProducer {
                 self.stream.take();
                 Poll::Ready(ProducerStep::End)
             }
-            Poll::Ready(Some(Ok(event))) => Poll::Ready(ProducerStep::Item(Box::new(
-                event_to_wit(event).map_err(|error| wit::ProviderError::Malformed(error.to_string())),
-            ))),
-            Poll::Ready(Some(Err(error))) => Poll::Ready(ProducerStep::Item(Box::new(Err(error_to_wit(error))))),
+            Poll::Ready(Some(event)) => {
+                let item = match event {
+                    Ok(event) => event_to_wit(event).map_err(|error| wit::ProviderError::Malformed(error.to_string())),
+                    Err(ProviderError::Transport { message, failure }) if self.answered => {
+                        Err(error_to_wit(ProviderError::Transport {
+                            message,
+                            failure: failure_after_output(failure),
+                        }))
+                    }
+                    Err(error) => Err(error_to_wit(error)),
+                };
+                if matches!(item, Err(_) | Ok(wit::StreamEvent::Finished(_))) {
+                    self.release(cx);
+                } else {
+                    self.answered = true;
+                }
+                Poll::Ready(ProducerStep::Item(Box::new(item)))
+            }
         }
     }
 }

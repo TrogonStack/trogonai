@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
+use futures_util::future::{Either, select};
 use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::clock::{Clock, Timer};
 use trogonai_harness_host::http::{HttpError, HttpResponse, ResponseBody};
@@ -40,9 +41,9 @@ impl StallWindow {
     ) -> Result<HttpResponse, HttpError> {
         let budget = self.timer.sleep(RESPONSE_HEAD_TIMEOUT);
         futures_util::pin_mut!(send, budget);
-        match futures_util::future::select(send, budget).await {
-            futures_util::future::Either::Left((response, _)) => response,
-            futures_util::future::Either::Right(_) => Err(HttpError::Timeout),
+        match select(send, budget).await {
+            Either::Left((response, _)) => response,
+            Either::Right(_) => Err(HttpError::Timeout),
         }
     }
 
@@ -94,18 +95,40 @@ impl StreamStallWatch {
                 return Err(HttpError::StreamStalled);
             }
             let remaining = self.timeout.saturating_sub(elapsed);
-            let chunk_fut = body.next();
-            let sleep_fut = self.timer.sleep(remaining);
-            futures_util::pin_mut!(chunk_fut);
-            futures_util::pin_mut!(sleep_fut);
-            match futures_util::future::select(chunk_fut, sleep_fut).await {
-                futures_util::future::Either::Left((chunk, _)) => return Ok(chunk),
-                futures_util::future::Either::Right((_, _)) => {
-                    if self.clock.elapsed().saturating_sub(self.last_progress) >= self.timeout {
-                        return Err(HttpError::StreamStalled);
-                    }
+            let read = {
+                let chunk_fut = body.next();
+                let sleep_fut = self.timer.sleep(remaining);
+                let cancelled = self.cancel.cancelled();
+                futures_util::pin_mut!(chunk_fut, sleep_fut, cancelled);
+                match select(cancelled, select(chunk_fut, sleep_fut)).await {
+                    Either::Left(_) => return Err(HttpError::Cancelled),
+                    Either::Right((Either::Left((chunk, _)), _)) => Some(chunk),
+                    Either::Right((Either::Right(_), _)) => None,
                 }
+            };
+            if self.cancel.is_cancelled() {
+                return Err(HttpError::Cancelled);
+            }
+            if let Some(chunk) = read {
+                return Ok(chunk.map(|chunk| chunk.map_err(after_head)));
+            }
+            if self.clock.elapsed().saturating_sub(self.last_progress) >= self.timeout {
+                return Err(HttpError::StreamStalled);
             }
         }
     }
 }
+
+// A body exists only once the response head arrived, so the request was served.
+pub(crate) fn after_head(error: HttpError) -> HttpError {
+    match error {
+        HttpError::Transport { message, .. } => HttpError::Transport {
+            message,
+            possibly_delivered: true,
+        },
+        error => error,
+    }
+}
+
+#[cfg(test)]
+mod tests;
