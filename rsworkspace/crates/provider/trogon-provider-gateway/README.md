@@ -2373,14 +2373,16 @@ require a host that authenticates those records and publishes changes.
 
 For JetStream-backed approvals, use the
 [independent Session approval procedure](../../../../docs/how-to/serve-team-rosters.md#publish-independent-session-approvals).
-`AttemptApprovals` stores one digest and absolute expiry for each owner
-and attempt. The launch digest covers the execution subject, original start
+`AttemptApprovals` stores one digest and absolute expiry per decision.
+The launch digest covers the execution subject, original start
 digest, artifact measurements and both public keys. The primary digest covers
 the reader, audience, plan, model and encoded driver reference. The scheduler
 and exit observer each approve the execution service principal and exact
 command bytes under separate subjects. All four digests include
-the tenant, Session key and attempt. A new reader needs the original trusted
-inventory. The records cannot reconstruct it. The broker authenticates the
+the tenant, Session key and attempt. The source owner separately approves
+each principal for an exact tenant, Session key and plan digest under a
+unique grant ID. These grants can span attempts. A new reader needs the
+original trusted inventory. The records cannot reconstruct it. The broker authenticates the
 issuer through separate subject grants. A principal that can write a role's
 subject is trusted to issue that kind of approval.
 
@@ -2414,11 +2416,17 @@ identity with the reader permissions plus publication on
 reader.
 
 For JetStream decisions, use `session-approval-config --output scheduler`
-and `--output exit-observer` with the public tenant account. Obtain the
-start approval through `watch_start` and pass it to
-`SupervisedAttempt::from_approval`. After termination, pass the independent
-`watch_end` approval to `end_approved`. Keep the attempt handle in the
-execution service throughout its lifetime.
+and `--output exit-observer` with the public tenant account. For Session
+source grants, pass `--output source`. That identity can publish approval
+records only on `<account>.model-access.approvals.source.*`. Under the
+reader identity, call `watch_plan_sources` with the approved registry plan
+and each caller's grant. Pass the resulting owners to
+`SupervisedSessionScope::open` with the authenticated executor identity.
+Obtain the start approval through `watch_start` and pass it to
+`SupervisedSession::bind_attempt`.
+After termination, pass the independent `watch_end` approval to
+`end_approved`. Keep the attempt handle in the execution service throughout
+its lifetime.
 
 For in-process decisions, bind the scheduler's original
 `StartExecutionAttempt` bytes and its withdrawal signal and deadline with

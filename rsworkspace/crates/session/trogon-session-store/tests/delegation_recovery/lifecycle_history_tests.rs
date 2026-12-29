@@ -29,7 +29,7 @@ impl Harness {
             .unwrap();
     }
 
-    async fn append_lifecycle_fact<T: Message + MessageName>(&self, key: &SessionKey, value: &T) {
+    pub(crate) async fn append_lifecycle_fact<T: Message + MessageName>(&self, key: &SessionKey, value: &T) {
         let current = self
             .store
             .read_stream(ReadStreamRequest {
@@ -50,7 +50,7 @@ impl Harness {
     }
 }
 
-fn attempt(
+pub(crate) fn attempt(
     parent: &wire::SessionStarted,
     id: &str,
     number: u64,
@@ -73,7 +73,7 @@ fn attempt(
     }
 }
 
-fn ready(session: &str, id: &str) -> wire::ExecutionAttemptReady {
+pub(crate) fn ready(session: &str, id: &str) -> wire::ExecutionAttemptReady {
     wire::ExecutionAttemptReady {
         session_id: session.to_owned(),
         execution_attempt_id: id.to_owned(),
@@ -87,7 +87,7 @@ fn ready(session: &str, id: &str) -> wire::ExecutionAttemptReady {
     }
 }
 
-fn ended(session: &str, id: &str) -> wire::ExecutionAttemptEnded {
+pub(crate) fn ended(session: &str, id: &str) -> wire::ExecutionAttemptEnded {
     wire::ExecutionAttemptEnded {
         session_id: session.to_owned(),
         execution_attempt_id: id.to_owned(),

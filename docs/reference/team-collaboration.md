@@ -57,7 +57,7 @@ history before acknowledgment. Each journal uses its own sealing keys.
 
 | Store | Writer | Host use |
 | --- | --- | --- |
-| `PROVIDER_ATTEMPT_APPROVALS` | Execution and model owners under [separate broker grants](../how-to/serve-team-rosters.md#publish-independent-session-approvals) | The Session host checks each approval against authenticated inventory. A withdrawal permanently ends that approval. The Team host has no access. |
+| `PROVIDER_ATTEMPT_APPROVALS` | Session access owner, scheduler, execution owner, model owner and exit observer under [separate broker grants](../how-to/serve-team-rosters.md#publish-independent-session-approvals) | The Session host checks each approval against authenticated inventory. A withdrawal permanently ends that approval. The Team host has no access. |
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
 | `TEAM_SESSION_ASSIGNMENTS` | Trusted runtime via `TeamSessionAssignmentPublisher` | Pins a Ready launch, configuration and expiry to a Session. The host rechecks the exact inventory revision and contents before and after reading membership. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |

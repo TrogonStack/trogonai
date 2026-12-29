@@ -1,9 +1,9 @@
 //! Restricted JetStream grants for independent approval roles.
 //!
-//! Launch, primary, scheduler and exit-observer owners publish only their role
-//! subjects. The read-only identity inspects history and cannot grant any role.
-//! Team grants are out of scope: these subjects never include `$KV.TEAM_*` or
-//! Team RPC surfaces.
+//! Launch, primary, source, scheduler and exit-observer owners publish only
+//! their role subjects. The read-only identity inspects history and cannot
+//! grant any role. Team grants are out of scope: these subjects never include
+//! `$KV.TEAM_*` or Team RPC surfaces.
 
 use trogon_nats::MAX_SUBJECT_BYTES;
 
@@ -16,6 +16,8 @@ pub enum ApprovalRole {
     Launch,
     /// Model owner. May publish primary-role approval subjects.
     Primary,
+    /// Source owner. May publish session-source approval subjects.
+    Source,
     /// Scheduler. May publish start-command approval subjects.
     Scheduler,
     /// Exit observer. May publish end-command approval subjects.
@@ -30,6 +32,7 @@ impl ApprovalRole {
         match self {
             Self::Launch => "launch",
             Self::Primary => "primary",
+            Self::Source => "source",
             Self::Scheduler => "scheduler",
             Self::ExitObserver => "exit-observer",
             Self::ReadOnly => "reader",
@@ -64,7 +67,11 @@ impl ApprovalPermissions {
         ];
         if matches!(
             role,
-            ApprovalRole::Launch | ApprovalRole::Primary | ApprovalRole::Scheduler | ApprovalRole::ExitObserver
+            ApprovalRole::Launch
+                | ApprovalRole::Primary
+                | ApprovalRole::Source
+                | ApprovalRole::Scheduler
+                | ApprovalRole::ExitObserver
         ) {
             publish_allow.push(format!("{tenant}.model-access.approvals.{}.*", role.as_str()));
         }

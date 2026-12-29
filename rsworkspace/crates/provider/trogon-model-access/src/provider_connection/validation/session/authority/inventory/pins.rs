@@ -1,7 +1,7 @@
 //! Exact, domain-separated digests for one Ready launch, one primary model
-//! approval and one scheduler or exit-observer command. Owners hash these
-//! pins into protected attempt history; the digests never carry secrets,
-//! JSON or runtime lease state.
+//! approval, one session-source grant and one scheduler or exit-observer
+//! command. Owners hash these pins into protected attempt history; the
+//! digests never carry secrets, JSON or runtime lease state.
 
 use std::sync::OnceLock;
 
@@ -16,8 +16,8 @@ use super::super::{
 use crate::provider_connection::validation::session::GrantError;
 
 use super::constants::{
-    END_COMMAND_DOMAIN, END_PHASE, LAUNCH_DOMAIN, PRIMARY_DOMAIN, RECOVERED_EXIT_DOMAIN, START_COMMAND_DOMAIN,
-    START_PHASE,
+    END_COMMAND_DOMAIN, END_PHASE, LAUNCH_DOMAIN, PRIMARY_DOMAIN, RECOVERED_EXIT_DOMAIN, SOURCE_DOMAIN,
+    START_COMMAND_DOMAIN, START_PHASE,
 };
 
 /// Stable primary-approval pins without the live watch or deadline.
@@ -46,6 +46,17 @@ impl From<&ApprovedPrimaryAccess> for PrimaryAccessPins {
             driver: access.driver.clone(),
         }
     }
+}
+
+/// Session-source approval pins without an attempt. Recovery spans attempt
+/// boundaries, so one immutable decision binds grant id and Session only.
+#[derive(Clone)]
+pub struct SourceAccessPins {
+    pub tenant: TenantAccount,
+    pub key: SessionKey,
+    pub grant_id: NatsToken,
+    pub caller: SubjectPrincipal,
+    pub plan_digest: [u8; 32],
 }
 
 /// Exact StartExecutionAttempt bytes bound to one scheduler identity.
@@ -86,10 +97,14 @@ fn put_bytes(digest: &mut Sha256, field: &[u8]) {
     digest.update(field);
 }
 
-fn put_session(digest: &mut Sha256, tenant: &TenantAccount, key: &SessionKey, attempt: &str) {
+fn put_session_key(digest: &mut Sha256, tenant: &TenantAccount, key: &SessionKey) {
     put_str(digest, tenant.as_str());
     put_str(digest, key.namespace().as_str());
     put_str(digest, key.session_id());
+}
+
+fn put_session(digest: &mut Sha256, tenant: &TenantAccount, key: &SessionKey, attempt: &str) {
+    put_session_key(digest, tenant, key);
     put_str(digest, attempt);
 }
 
@@ -168,6 +183,17 @@ pub(super) fn primary_digest(access: &PrimaryAccessPins) -> Result<[u8; 32], Gra
     digest.update(access.plan_digest);
     put_str(&mut digest, &access.model);
     put_bytes(&mut digest, &access.driver.encode_to_vec());
+    Ok(digest.finalize().into())
+}
+
+/// Digest of one session-source grant for an exact caller and plan.
+pub(super) fn source_digest(pins: &SourceAccessPins) -> Result<[u8; 32], GrantError> {
+    let mut digest = Sha256::new();
+    digest.update(SOURCE_DOMAIN);
+    put_session_key(&mut digest, &pins.tenant, &pins.key);
+    put_str(&mut digest, pins.grant_id.as_str());
+    put_str(&mut digest, &pins.caller.to_string());
+    digest.update(pins.plan_digest);
     Ok(digest.finalize().into())
 }
 

@@ -10,8 +10,9 @@ use trogon_session_plan::wire::agent;
 use trogon_session_store::{SessionKey, wire};
 
 use super::{
-    EndCommandPins, GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, RecoveredExitPins, StartCommandPins,
-    TenantAccount, end_command_digest, launch_digest, primary_digest, recovered_exit_digest, start_command_digest,
+    EndCommandPins, GrantError, ModelDriverRef, PrimaryAccessPins, ReadyLaunch, RecoveredExitPins, SourceAccessPins,
+    StartCommandPins, TenantAccount, end_command_digest, launch_digest, primary_digest, recovered_exit_digest,
+    source_digest, start_command_digest,
 };
 
 fn tenant() -> TenantAccount {
@@ -71,6 +72,16 @@ fn primary() -> PrimaryAccessPins {
         plan_digest: [9; 32],
         model: "gpt-test".into(),
         driver: driver(),
+    }
+}
+
+fn source() -> SourceAccessPins {
+    SourceAccessPins {
+        tenant: tenant(),
+        key: key(),
+        grant_id: NatsToken::new("grant-1").unwrap(),
+        caller: SubjectPrincipal::from_tokens("person", "source").unwrap(),
+        plan_digest: [7; 32],
     }
 }
 
@@ -158,6 +169,31 @@ fn launch_and_primary_domains_stay_separated() {
     let launch = launch();
     let access = primary();
     assert_ne!(launch_digest(&launch).unwrap(), primary_digest(&access).unwrap());
+}
+
+#[test]
+fn source_digest_binds_every_field_without_an_attempt() {
+    let original = source();
+    let baseline = source_digest(&original).unwrap();
+    for change in 0..6 {
+        let mut pins = original.clone();
+        match change {
+            0 => pins.tenant = tenant(),
+            1 => pins.key = SessionKey::new(NatsToken::new("other").unwrap(), "session").unwrap(),
+            2 => pins.key = SessionKey::new(pins.key.namespace().clone(), "other").unwrap(),
+            3 => pins.grant_id = NatsToken::new("grant-2").unwrap(),
+            4 => pins.caller = SubjectPrincipal::from_tokens("person", "other").unwrap(),
+            _ => pins.plan_digest[0] ^= 1,
+        }
+        assert_ne!(source_digest(&pins).unwrap(), baseline, "change {change}");
+    }
+}
+
+#[test]
+fn source_domain_stays_separated_from_primary() {
+    let access = primary();
+    let pins = source();
+    assert_ne!(primary_digest(&access).unwrap(), source_digest(&pins).unwrap());
 }
 
 fn caller() -> SubjectPrincipal {

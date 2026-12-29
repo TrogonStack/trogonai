@@ -5,7 +5,8 @@
 mod inventory;
 pub use inventory::{
     APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, EndCommandPins,
-    PrimaryAccessPins, RecoveredExitPins, StartCommandPins, approval_stream_config, approval_subjects,
+    PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, approval_stream_config,
+    approval_subjects,
 };
 
 use std::time::Instant;
@@ -107,6 +108,41 @@ pub struct ApprovedPrimaryAccess {
     pub driver: ModelDriverRef,
     pub live: watch::Receiver<bool>,
     pub deadline: Instant,
+}
+
+/// The source owner independently approves one exact caller and plan digest
+/// for a Session. Recovery spans attempt boundaries, so pins omit attempt.
+pub(super) struct ApprovedSourceAccess {
+    pins: SourceAccessPins,
+    lease: ApprovalLease,
+}
+
+impl ApprovedSourceAccess {
+    pub(super) fn from_watch(pins: SourceAccessPins, live: watch::Receiver<bool>, deadline: Instant) -> Self {
+        Self {
+            pins,
+            lease: ApprovalLease::retain(live, deadline),
+        }
+    }
+
+    /// Consume this decision for one matching tenant, Session and plan digest.
+    /// Returns the approved caller with the original retained lease only while
+    /// the inventory decision remains live.
+    pub(super) fn into_authorized(
+        self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        plan_digest: &[u8; 32],
+    ) -> Result<(SubjectPrincipal, ApprovalLease), GrantError> {
+        if &self.pins.tenant != tenant || &self.pins.key != key || &self.pins.plan_digest != plan_digest {
+            return Err(GrantError::Denied);
+        }
+        if Instant::now() >= SessionAdmissionLease::deadline(&self.lease) {
+            return Err(GrantError::Expired);
+        }
+        self.lease.require_live().map_err(|_| GrantError::Revoked)?;
+        Ok((self.pins.caller, self.lease))
+    }
 }
 
 /// The scheduler independently approves one exact StartExecutionAttempt.

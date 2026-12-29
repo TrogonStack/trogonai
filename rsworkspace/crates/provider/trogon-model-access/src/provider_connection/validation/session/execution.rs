@@ -2,6 +2,9 @@
 //! private so this handle cannot create Sessions, delegate or write messages.
 
 mod policy;
+mod storage;
+
+pub use storage::{SupervisedSession, SupervisedSessionScope};
 
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;

@@ -29,7 +29,15 @@ async fn approval_config(tenant: &str, output: &str) -> std::process::Output {
 #[tokio::test]
 async fn session_approval_config_exports_one_document_without_credentials() {
     let tenant = KeyPair::new_account().public_key();
-    for kind in ["stream", "launch", "primary", "reader", "scheduler", "exit-observer"] {
+    for kind in [
+        "stream",
+        "launch",
+        "primary",
+        "reader",
+        "source",
+        "scheduler",
+        "exit-observer",
+    ] {
         let output = approval_config(&tenant, kind).await;
         assert!(output.status.success());
         assert!(output.stderr.is_empty());
@@ -42,7 +50,7 @@ async fn session_approval_config_exports_one_document_without_credentials() {
                 config["custom_inbox_prefix"],
                 format!("_INBOX.{tenant}.approvals.{kind}")
             );
-            if matches!(kind, "scheduler" | "exit-observer") {
+            if matches!(kind, "source" | "scheduler" | "exit-observer") {
                 let publish = config["publish_allow"].as_array().unwrap();
                 let role_subject = format!("{tenant}.model-access.approvals.{kind}.*");
                 assert!(publish.iter().any(|subject| subject.as_str() == Some(&role_subject)));
