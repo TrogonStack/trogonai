@@ -13,6 +13,10 @@ path = "src/bin/team-channel/main.rs"
 name = "team-work"
 path = "src/bin/team-work/main.rs"
 
+[[bin]]
+name = "project-lifecycle-feed"
+path = "src/bin/project-lifecycle-feed/main.rs"
+
 [lints]
 workspace = true
 
@@ -20,6 +24,7 @@ workspace = true
 a2a-auth-callout.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+toml = { workspace = true }
 opentelemetry.workspace = true
 async-trait.workspace = true
 acp-nats.workspace = true
@@ -54,6 +59,7 @@ trogon-team-service = { path = "../trogon-team-service" }
 trogonai-proto = { workspace = true, features = ["teams", "grpc-nats-micro", "peers"] }
 
 [dev-dependencies]
+trogon-std = { workspace = true, features = ["test-support"] }
 axum-server.workspace = true
 bytes.workspace = true
 rcgen.workspace = true

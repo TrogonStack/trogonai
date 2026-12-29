@@ -446,5 +446,9 @@ enum ProjectSubjectError {
     Position(#[from] StreamStoreError),
 }
 
+mod feed;
+
+pub use feed::{ApplyError, CatchUpFailure, CheckpointError, ProjectLifecycleFeed};
+
 #[cfg(test)]
 mod tests;

@@ -20,8 +20,40 @@ ID, so hosts for different Projects would receive the same requests.
    principal scoped to the issuer and account. A grant to a raw OIDC
    `sub` alone will not authorize that viewer.
 3. Connect the hierarchy owner to the native JetStream KV bucket
-   `RESOURCE_HIERARCHY`. The Team host only reads this bucket. You need a
-   separate publisher to keep it current.
+   `RESOURCE_HIERARCHY`. The Team host only reads this bucket. Run the
+   dedicated `project-lifecycle-feed` binary as that owner to publish Project
+   creation, archival and reopening. Keep write access off the Team host.
+
+Provision the protected Project events stream, snapshot bucket, and a
+checkpoint KV bucket dedicated to this feed before starting the owner.
+Give the owner read and ordered replay access to the Project history.
+Restrict writes to its checkpoint key and its tenant’s Project keys in
+`RESOURCE_HIERARCHY`. Start the owner with the provisioned resource names.
+
+```sh
+project-lifecycle-feed \
+  --operator-nats-file /etc/trogon/hierarchy-owner-nats.toml \
+  --tenant "$TENANT_ID" \
+  --events-stream "$PROJECT_EVENTS_STREAM" \
+  --snapshots-bucket "$PROJECT_SNAPSHOTS_BUCKET" \
+  --subject-prefix "$PROJECT_SUBJECT_PREFIX" \
+  --checkpoints-bucket "$PROJECT_LIFECYCLE_CHECKPOINTS" \
+  --poll-interval-ms 1000
+```
+
+Use a TOML file with a `tls://` URL and absolute file paths. Omit `ca`
+for a publicly trusted server. The owner ignores ambient credentials and
+trust roots and refuses a nonempty `NATS_TLS_DISABLED`.
+
+```toml
+url = "tls://nats.internal:4222"
+creds = "/run/secrets/hierarchy-owner.creds"
+ca = "/etc/trogon/nats-ca.pem"
+```
+
+Wait for the first successful catch-up before serving Team traffic.
+Stop Team admission if the feed exits or falls behind. Existing readers
+continue to see the last committed values during an outage.
 
 Encode each key component in lowercase hex over the UTF-8 bytes of its ID.
 Store values as UTF-8 without quotes or a trailing newline.
