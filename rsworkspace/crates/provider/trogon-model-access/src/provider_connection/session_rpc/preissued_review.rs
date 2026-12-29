@@ -20,11 +20,12 @@ use trogon_session_store::{
 use trogon_team_nats::VerifiedBrokerAccount;
 use trogon_team_rpc::{
     DirectAssignment, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once,
+    run_enrolled_sender_once,
 };
 use uuid::Uuid;
 
 use super::super::validation::session::{ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, TeamBindingError};
-use super::{SessionPeerError, SessionWorker};
+use super::{Caller, SessionPeerError, SessionWorker, TurnRequest};
 
 /// Fail-closed outcomes for one supervised preissued Session review.
 ///
@@ -163,7 +164,7 @@ where
         tokio::pin!(shutdown);
         // All operations before installation are reads. Resolve the route
         // from this worker’s approval so callers cannot swap Ready attempts.
-        let (lease, (launch, run)) = tokio::select! {
+        let (lease, (launch, run), confirm) = tokio::select! {
             biased;
             () = &mut shutdown => return Ok(None),
             assignment = async {
@@ -177,6 +178,9 @@ where
                     &self.runtime, &access.reader, &access.key, &access.attempt, &digest,
                 ).await.map_err(TeamBindingError::from)?;
                 let launch = OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?;
+                let confirm = matches!(&role, TurnRole::Sender(_)).then(|| {
+                    self.reply_confirmation(ready.identity(), revision, turn_id)
+                });
                 let assigned = match role {
                     TurnRole::Sender(assignment) => {
                         let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
@@ -201,7 +205,7 @@ where
                         (launch, run)
                     }
                 };
-                Ok::<_, PreissuedSessionReviewError>((lease, assigned))
+                Ok::<_, PreissuedSessionReviewError>((lease, assigned, confirm))
             } => assignment?,
         };
         lease.require_live().map_err(|_| TeamBindingError::Assignment)?;
@@ -213,18 +217,55 @@ where
                 client.clone(),
                 |rpc, turn| async move {
                     lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                    run_enrolled_once(&rpc, client, responder, run, async move |prompt| {
+                    let invoke = async move |prompt: String| {
                         let answer = turn
                             .run(revision, turn_id, prompt)
                             .await
                             .map_err(|_| std::io::Error::other("Session turn failed"))?;
                         Ok(answer.text)
-                    })
-                    .await
+                    };
+                    match confirm {
+                        Some(confirm) => run_enrolled_sender_once(&rpc, client, responder, run, invoke, confirm).await,
+                        None => run_enrolled_once(&rpc, client, responder, run, invoke).await,
+                    }
                 },
                 shutdown,
             )
             .await?;
         outcome.transpose().map_err(Into::into)
+    }
+
+    // Retain only the installed owner’s route and receipt coordinates. The
+    // recovery callback receives the re-rendered batch and no invocation handle.
+    pub(in crate::provider_connection) fn reply_confirmation(
+        &self,
+        identity: &ManagedReadyPlanIdentity,
+        revision: StreamPosition,
+        id: Uuid,
+    ) -> impl AsyncFnOnce(String) -> Result<(), TrustedPeerRunError> + use<S, A, C, E> {
+        let routes = self.routes.clone();
+        let runtime = self.runtime.clone();
+        let access = self.access.clone();
+        let host = self.host.clone();
+        let project = identity.project_id().value.clone();
+        let connection = identity.primary().route.connection_id.value.clone();
+        async move |frame: String| {
+            let caller = Caller {
+                tenant: access.tenant.clone(),
+                person: access.reader.clone(),
+            };
+            let request = TurnRequest {
+                project: &project,
+                connection: &connection,
+                revision,
+                id,
+                text: &frame,
+            };
+            routes
+                .confirm_completed_turn(&runtime, &access, &caller, request, host)
+                .await
+                .map(|_| ())
+                .map_err(|_| TrustedPeerRunError::Run)
+        }
     }
 }

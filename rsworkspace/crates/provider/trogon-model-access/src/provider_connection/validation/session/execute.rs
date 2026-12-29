@@ -291,6 +291,51 @@ where
         F: FnOnce(Arc<dyn HostProviderBackend>, String) -> Fut + Send,
         Fut: Future<Output = Result<(), TurnError>> + Send,
     {
+        self.drive_turn(runtime, access, caller, request, host, TurnDrive::Execute(deliver))
+            .await
+    }
+
+    /// Read an already sealed, confirmed completion without delivering, starting,
+    /// recording, appending history or claiming a provider invocation.
+    pub async fn confirm_completed_turn<S, A, C>(
+        self: &Arc<Self>,
+        runtime: &Arc<SessionRuntime<S, A, C>>,
+        access: &ApprovedPrimaryAccess,
+        caller: &Caller,
+        request: TurnRequest<'_>,
+        host: TurnHost,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        A: UserMessageAuthority<PlanIdentity = ManagedReadyPlanIdentity>
+            + AssistantStartAuthority
+            + AssistantOutcomeAuthority
+            + 'static,
+        C: SessionFactCodec + 'static,
+    {
+        self.drive_turn(runtime, access, caller, request, host, TurnDrive::<NoDelivery>::Confirm)
+            .await
+    }
+
+    async fn drive_turn<S, A, C, F, Fut>(
+        self: &Arc<Self>,
+        runtime: &Arc<SessionRuntime<S, A, C>>,
+        access: &ApprovedPrimaryAccess,
+        caller: &Caller,
+        request: TurnRequest<'_>,
+        host: TurnHost,
+        drive: TurnDrive<F>,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        A: UserMessageAuthority<PlanIdentity = ManagedReadyPlanIdentity>
+            + AssistantStartAuthority
+            + AssistantOutcomeAuthority
+            + 'static,
+        C: SessionFactCodec + 'static,
+        F: FnOnce(Arc<dyn HostProviderBackend>, String) -> Fut + Send,
+        Fut: Future<Output = Result<(), TurnError>> + Send,
+    {
         if request.id.is_nil() || request.text.trim().is_empty() || request.text.len() > MAX_TURN_PROMPT_BYTES {
             return Err(TurnError::Invalid);
         }
@@ -334,10 +379,11 @@ where
                     return Err(TurnError::Denied);
                 }
                 self.check_turn_route(&entrance.revalidate().await?, request).await?;
-                match observed.prompt_digest(&ids.turn) {
-                    Some(stored) if stored != prompt => return Err(TurnError::Denied),
-                    Some(_) => {}
-                    None => {
+                match (&drive, observed.prompt_digest(&ids.turn)) {
+                    (_, Some(stored)) if stored != prompt => return Err(TurnError::Denied),
+                    (_, Some(_)) => {}
+                    (TurnDrive::Confirm, None) => return Err(TurnError::OutcomeUnknown),
+                    (TurnDrive::Execute(_), None) => {
                         let command = ids.prompt(key, request.text)?;
                         runtime
                             .record_user_message(reader, key, attempt, &digest, &command)
@@ -349,21 +395,30 @@ where
                     return Err(TurnError::Denied);
                 }
                 let started = ready.new_turn_starts().iter().any(|start| start.turn_id == ids.turn);
-                let start = wire::StartAssistantMessage {
-                    session_id: key.session_id().into(),
-                    message_id: assistant.clone(),
-                    turn_id: ids.turn.clone(),
-                    model: model.clone(),
-                    ..Default::default()
-                };
-                self.check_turn_route(&entrance.revalidate().await?, request).await?;
-                runtime
-                    .start_assistant_message(reader, key, attempt, &digest, &start.encode_to_vec())
-                    .await?;
+                let record = matches!(&drive, TurnDrive::Execute(_));
+                if record {
+                    let start = wire::StartAssistantMessage {
+                        session_id: key.session_id().into(),
+                        message_id: assistant.clone(),
+                        turn_id: ids.turn.clone(),
+                        model: model.clone(),
+                        ..Default::default()
+                    };
+                    self.check_turn_route(&entrance.revalidate().await?, request).await?;
+                    runtime
+                        .start_assistant_message(reader, key, attempt, &digest, &start.encode_to_vec())
+                        .await?;
+                } else if ready.assistant_outcome(&assistant) != Some(AssistantOutcome::Completed)
+                    || ready.has_outcome_anomaly(&assistant)
+                {
+                    return Err(TurnError::OutcomeUnknown);
+                }
                 let grant = Arc::new(issue().await?);
                 self.check_turn_route(&grant.revalidate().await?, request).await?;
                 let scope = grant.completion_scope(ids.assistant, &prompt, &host.outcome_writer, &ids.turn);
-                if !started {
+                if let TurnDrive::Execute(deliver) = drive
+                    && !started
+                {
                     if grant.primary_invocation_id(&ids.turn)? != ids.assistant {
                         return Err(TurnError::Denied);
                     }
@@ -401,16 +456,18 @@ where
                     return Err(TurnError::OutcomeUnknown);
                 }
                 self.check_turn_route(&grant.revalidate().await?, request).await?;
-                runtime
-                    .record_assistant_outcome(
-                        &host.outcome_writer,
-                        key,
-                        attempt,
-                        &digest,
-                        AssistantOutcomeCommand::Complete(&bytes),
-                    )
-                    .await
-                    .map_err(|_| TurnError::OutcomeUnknown)?;
+                if record {
+                    runtime
+                        .record_assistant_outcome(
+                            &host.outcome_writer,
+                            key,
+                            attempt,
+                            &digest,
+                            AssistantOutcomeCommand::Complete(&bytes),
+                        )
+                        .await
+                        .map_err(|_| TurnError::OutcomeUnknown)?;
+                }
                 let confirmed = evidence().await?;
                 if confirmed.prompt_digest(&ids.turn) != Some(prompt)
                     || confirmed.assistant_outcome(&assistant) != Some(AssistantOutcome::Completed)
@@ -434,4 +491,13 @@ where
             })
             .await?
     }
+}
+
+type NoDelivery = fn(Arc<dyn HostProviderBackend>, String) -> std::future::Ready<Result<(), TurnError>>;
+
+/// Internal typed mode for [`SessionRoutes::drive_turn`]. Confirm never carries a
+/// delivery callback, so it cannot start, claim or deliver.
+enum TurnDrive<F> {
+    Execute(F),
+    Confirm,
 }
