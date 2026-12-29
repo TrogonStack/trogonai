@@ -1,3 +1,4 @@
+mod grants_tests;
 mod handoff_tests;
 
 use std::{num::NonZeroU32, sync::Arc};
