@@ -283,7 +283,7 @@
   "moduleExtensions": {
     "//.config/bazel:cargo_workspace.bzl%cargo_workspace": {
       "general": {
-        "bzlTransitiveDigest": "LZlZLCzNsUwqbaiQXFeOEkGyP/Ml0VsmAnYeqELcE78=",
+        "bzlTransitiveDigest": "63P3VWHt6mx/hrsg2sC4PA3GYQLRKtmaE536Gz3PV0s=",
         "usagesDigest": "KAhGmRw21ytZZZzeq4nm8CiJ5MIXp5VCLYpKXRWmaHc=",
         "recordedInputs": [
           "REPO_MAPPING:,mise_rust mise-bazel++mise+mise_rust"
@@ -1113,7 +1113,7 @@
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-render/Cargo.toml e5edf3f67bee7b710ffb903452729d9fd1e2497df909f809eaf7a6e41040bd7e",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-tui/Cargo.toml e13a39db63c28a926597676104488d20c4561ce4954932b197819479b956993b",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-core-component/Cargo.toml 40e5dd0a91dbe17f55aee4d4a37deb154a4538dc107b46d566dcbe4dfa02fdbf",
-          "FILE:@@//rsworkspace/crates/harness/trogonai-harness-guest-runtime/Cargo.toml f0312f89aab7fabc07377d2678395cf902491dffbb56dce29c60ddbdb3b1ee69",
+          "FILE:@@//rsworkspace/crates/harness/trogonai-harness-guest-runtime/Cargo.toml 3e79a5574d73fb84c9b93d154ef77644e6a60b1ab56c8145ab0c3bf8d11c2111",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-definitions-builtin/Cargo.toml 2fa39e40fbafd6183853f0ff7bbc2eef5672baa15f22a59b2e305ce4a1f0c8a9",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-desktop-tool/Cargo.toml f94ef6d22207accb42ca87d1cf25725a4242c4c470fb4b01550d49e38e972ea7",
           "FILE:@@//rsworkspace/crates/harness/trogonai-harness-freehand/Cargo.toml d49f45e03a396c033e808550700f6da55cffb781b7a667acc8344241237f8434",
