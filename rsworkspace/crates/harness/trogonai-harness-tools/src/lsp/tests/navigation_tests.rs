@@ -347,3 +347,43 @@ fn fields_another_operation_takes_are_refused() {
     ));
     assert!(message.contains("\"path\" is not allowed"), "{message}");
 }
+
+#[test]
+fn position_queries_forward_server_coordinates_without_resolving_a_symbol_from_source() {
+    let services = Arc::new(ScriptedLanguageServices::new().navigating(Navigation::Locations {
+        locations: Vec::new(),
+        outside_workspace: 0,
+    }));
+    let tool = LspTool::by_position(services.clone(), Duration::from_secs(1));
+    let files = MemoryFileSystem::new().with_file("/work/a.rs", "");
+    let properties = &tool.spec().input_schema["properties"];
+    assert!(properties.get("column").is_some());
+    assert!(properties.get("symbol").is_none());
+    for column in [
+        serde_json::Value::Null,
+        serde_json::json!(0),
+        serde_json::json!(u64::MAX),
+    ] {
+        assert!(
+            call(
+                &tool,
+                serde_json::json!({"operation": "definition", "path": "a.rs", "line": 2, "column": column}),
+                files.clone()
+            )
+            .is_err()
+        );
+    }
+    call(
+        &tool,
+        serde_json::json!({"operation": "definition", "path": "a.rs", "line": 2, "column": 15}),
+        files,
+    )
+    .unwrap();
+    assert_eq!(
+        services.queries(),
+        vec![Query::Definition {
+            path: PathBuf::from("/work/a.rs"),
+            position: at(2, 15)
+        }]
+    );
+}

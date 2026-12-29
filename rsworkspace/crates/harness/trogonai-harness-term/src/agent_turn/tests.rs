@@ -167,3 +167,33 @@ fn only_workspace_command_tools_are_shown_as_commands() {
     assert_eq!(kind("legacy"), ToolActivityKind::Read);
     assert_eq!(kind("nested"), ToolActivityKind::Read);
 }
+
+#[test]
+fn post_edit_diagnostics_only_visit_the_committed_workspace_path_before_cancellation() {
+    use trogonai_harness_host::DiagnosticsView;
+    use trogonai_harness_host::language_services::ScriptedLanguageServices;
+
+    let services = Arc::new(ScriptedLanguageServices::new());
+    let language = trogonai_harness_acp::server::OpenedLanguage {
+        services: services.clone(),
+        deadline: Duration::from_secs(1),
+    };
+    let session = trogonai_harness_types::SessionId::new("terminal").unwrap();
+    let cancel = CancelToken::new();
+    let check = |path: &str| {
+        mutation_diagnostics(&language, &session, "/work", path, &cancel)
+            .now_or_never()
+            .expect("scripted response")
+    };
+    assert!(check("/work/file.rs").is_none());
+    assert!(check("/outside/file.rs").is_none());
+    cancel.cancel();
+    assert!(check("/work/cancelled.rs").is_none());
+    assert_eq!(
+        services.requests(),
+        vec![(
+            vec![std::path::PathBuf::from("/work/file.rs")],
+            DiagnosticsView::Changes
+        )]
+    );
+}

@@ -19,8 +19,15 @@ launch. With `TROGONAI_HOSTED_COMPONENT` unset, the turn runs natively.
 A named component that is missing, malformed or asks for more than the
 `hosted-acp` world ends the process with a failure status and a reason on
 standard error. The launcher never retries the turn natively. An empty value and
-a relative path are failures too. So is a launch that also sets
-`TROGONAI_HOSTED_HOOK_COMPONENT`, because the guest cannot run lifecycle hooks.
+a relative path are failures too.
+
+For [lifecycle hooks](hosted-acp.md#select-a-turn-component-and-lifecycle-hook),
+also set `TROGONAI_HOSTED_HOOK_COMPONENT` to an absolute path. The launcher
+requires the guest to import the full `hosted-hooks` interface when a hook
+is selected. An older guest without that interface can still run alone.
+The hook runs in a separate store with no multiplexer grant. It sees the
+instructions, tool arguments and assistant text for the events it handles.
+The hook cannot change tool arguments or approve a call.
 
 The launcher compiles the component on every start and keeps no cache. Allow
 for that delay before the `initialize` response.
@@ -36,6 +43,7 @@ not check who built the file, so give it a path only trusted users can write.
 | `wasi:clocks/system-clock`, `wasi:clocks/monotonic-clock` | Deadlines |
 | `wasi:random/random` | Session identifiers |
 | `trogonstack:trogonai/hosted-model` | One POST to the model route the host pinned |
+| `trogonstack:trogonai/hosted-hooks` | Events handled by the launcher's hook, empty by default |
 
 The guest has no network, filesystem, environment, process, profile, store or
 native tool import. The build task refuses a component that lists any other
@@ -78,8 +86,18 @@ result can raise a limit. Rust hosts can pass `HostedLimits` to
 `run_hosted_with_limits` or `run_hosted_stdio_with_limits`.
 
 Fuel limits guest instructions. It does not measure the host's CPU time.
-Loading and compiling the component happen before the deadline. Use a process
-supervisor to bound startup and any blocking work outside the guest.
+The guest deadline starts after the host reads and compiles the component.
+
+The dedicated CLI starts a separate watchdog before it loads any guest or
+hook. It covers synchronous compilation, input, model waits and shutdown.
+The default for a component or hook launch is 1,200,000 milliseconds
+(20 minutes). Set `TROGONAI_HOSTED_PROCESS_TIMEOUT_MS` to a positive decimal
+integer to change it or to supervise a native launch. The earlier deadline
+wins. Allow enough time for compilation when setting both limits.
+
+The watchdog exits with status 124, even if the client cannot read another
+frame. It does not wait for a receipt or retry. The Rust library functions
+leave process supervision to their caller.
 
 When a limit expires, the host drops the guest and any pending model request
 without retrying the turn. An already dispatched request may have reached the
@@ -100,7 +118,7 @@ mise run github:workflows:ci-cargo:hosted-acp-tests
 ```
 
 The task checks ACP v1, ACP v2, history reuse and concurrent reads on both
-paths. It also checks launcher refusal and lifecycle hooks on the native
-path. The tests use a scripted local proxy. They check the requests the
-provider receives, including the order and contents of earlier messages.
+paths. It checks launcher refusal and hook selection on both paths.
+The tests use a scripted local proxy. They check the requests the provider
+receives, including the order and contents of earlier messages.
 Cache hits depend on the deployed provider.

@@ -24,6 +24,7 @@ use bindings::exports::trogonstack::trogonai::core_lifecycle::LifecycleError;
 
 #[path = "../../../../wasm-shared/acp_stdio.rs"]
 mod acp_stdio;
+mod hooks;
 mod model;
 #[path = "../../../../wasm-shared/wasi_clock.rs"]
 mod wasi_clock;
@@ -93,6 +94,7 @@ fn create_runtime(registry: &str) -> Option<Runtime> {
     let route = HostedRoute::new(registry, Credential::new(HOST_HELD_CREDENTIAL).ok()?).ok()?;
     let output = Arc::new(PendingOutput::default());
     let state = route.server(model, Box::new(QueuedOutput(Arc::clone(&output))), host());
+    state.connection.borrow_mut().lifecycle_view = hooks::runtime()?;
     Some(Runtime { state, output })
 }
 

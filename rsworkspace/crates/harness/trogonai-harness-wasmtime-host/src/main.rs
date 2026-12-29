@@ -2,6 +2,8 @@
 
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
+mod native_mcp;
+
 use std::env;
 use std::io::Write as _;
 use std::sync::Arc;
@@ -109,6 +111,9 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
         return Ok(Some(run_headless_world(component, arguments.collect(), export).await));
     }
     let (native, mut options) = parse_native_options(arguments)?;
+    if options.terminal_journal && world != "terminal" {
+        bail!("--terminal-journal only applies to the terminal world");
+    }
     let configuration = options.configuration.take();
     let provider_component = options.provider_component.take();
     if world != "core" && provider_component.is_some() {
@@ -136,11 +141,15 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
             )
             .await
         }
-        ("core", true) => {
-            let mut state = with_script_sandbox(
-                native_host_state(options.bootstrap).await?,
-                options.script_sandbox.as_deref(),
-            )?;
+        ("core" | "terminal", true) => {
+            options.bootstrap.terminal = world == "terminal";
+            let state = if options.terminal_journal {
+                let root = terminal_journal_root(configuration.as_deref())?;
+                trogonai_harness_wasmtime_host::native_terminal_with_journal(options.bootstrap, root).await?
+            } else {
+                native_host_state(options.bootstrap).await?
+            };
+            let mut state = with_script_sandbox(state, options.script_sandbox.as_deref())?;
             if let Some(path) = options.lsp_component {
                 let language = trogonai_harness_host_native::language_services::LspComponent::from_file(&path)
                     .with_context(|| format!("loading the language-server component {}", path.display()))?;
@@ -152,19 +161,14 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
                 provider_component,
                 configuration.as_deref(),
             )?;
-            trogonai_harness_wasmtime_host::run_core_with_state(component, state, configuration).await
-        }
-        ("terminal", true) if options.lsp_component.is_some() => {
-            bail!("--lsp-component only applies to the core world")
-        }
-        ("terminal", true) => {
-            options.bootstrap.terminal = true;
-            let state = with_script_sandbox(
-                native_host_state(options.bootstrap).await?,
-                options.script_sandbox.as_deref(),
-            )?;
-            let state = with_telemetry(state, export);
-            trogonai_harness_wasmtime_host::run_terminal_with_state(component, state, configuration).await
+            native_mcp::run(options.mcp_stdio_config.as_deref(), state, async |state| {
+                if world == "terminal" {
+                    trogonai_harness_wasmtime_host::run_terminal_with_state(component, state, configuration).await
+                } else {
+                    trogonai_harness_wasmtime_host::run_core_with_state(component, state, configuration).await
+                }
+            })
+            .await?
         }
         _ => bail!("unknown world {world:?}; expected \"core\", \"terminal\" or \"headless\""),
     }?;
@@ -183,6 +187,7 @@ async fn run_headless_world(
     let format = headless::requested_format(&arguments);
     let PreparedHeadless {
         mut run,
+        mcp_stdio_config,
         native,
         provider,
     } = match prepare_headless(arguments) {
@@ -220,7 +225,23 @@ async fn run_headless_world(
         None => state,
     };
     let state = with_telemetry(state, export);
-    let exit = headless::run_headless(component, state, run, &mut out, &mut err, stop_signal()).await;
+    let exit = match native_mcp::run(mcp_stdio_config.as_deref(), state, async |state| {
+        headless::run_headless(component, state, run, &mut out, &mut err, stop_signal()).await
+    })
+    .await
+    {
+        Ok(exit) => exit,
+        Err(error) => {
+            return headless::report_failure(
+                format,
+                "",
+                HeadlessExit::Failed,
+                &format!("native MCP startup failed: {error}"),
+                &mut out,
+                &mut err,
+            );
+        }
+    };
     if exit == HeadlessExit::Failed && !has_provider {
         let _ = writeln!(
             err,
@@ -260,6 +281,7 @@ fn fail_before_run(
 
 /// A headless run's flags, read and checked before anything is started.
 struct PreparedHeadless {
+    mcp_stdio_config: Option<std::path::PathBuf>,
     run: headless::HeadlessRun,
     /// The native bootstrap, when `--native` asked for one.
     native: Option<NativeBootstrapOptions>,
@@ -273,9 +295,12 @@ fn prepare_headless(arguments: Vec<String>) -> Result<PreparedHeadless, headless
     let usage = |message: String| headless::UsageError(message);
     let (flags, rest) = headless::options::split(arguments)?;
     let (native, mut options) = parse_native_options(rest).map_err(|error| usage(format!("{error:#}")))?;
+    if options.terminal_journal {
+        return Err(usage("--terminal-journal only applies to the terminal world".into()));
+    }
     if options.script_sandbox.is_some() || options.lsp_component.is_some() {
         return Err(usage(
-            "--script-sandbox and --lsp-component only apply to the core world".to_owned(),
+            "--script-sandbox and --lsp-component only apply to the core and terminal worlds".to_owned(),
         ));
     }
     let prompt = match flags.prompt {
@@ -312,6 +337,7 @@ fn prepare_headless(arguments: Vec<String>) -> Result<PreparedHeadless, headless
     Ok(PreparedHeadless {
         run,
         native: native.then_some(options.bootstrap),
+        mcp_stdio_config: options.mcp_stdio_config,
         provider,
     })
 }
@@ -341,6 +367,8 @@ async fn stop_signal() -> StopSignal {
 /// Everything after the world and component path.
 #[derive(Debug, Default)]
 struct RunnerOptions {
+    terminal_journal: bool,
+    mcp_stdio_config: Option<std::path::PathBuf>,
     bootstrap: NativeBootstrapOptions,
     /// Bytes for the component's `initialize` configuration, passed verbatim.
     configuration: Option<Vec<u8>>,
@@ -433,6 +461,18 @@ fn with_provider_component(
     Ok(state.with_provider_service(std::sync::Arc::new(service)))
 }
 
+fn terminal_journal_root(configuration: Option<&[u8]>) -> anyhow::Result<trogonai_harness_types::SessionId> {
+    let document = configuration
+        .map(serde_json::from_slice::<serde_json::Value>)
+        .transpose()?;
+    let id = document
+        .as_ref()
+        .and_then(|document| document.pointer("/resume/id"))
+        .and_then(serde_json::Value::as_str)
+        .context("--terminal-journal requires --configuration with an explicit resume.id")?;
+    Ok(trogonai_harness_types::SessionId::new(id.to_owned())?)
+}
+
 fn parse_native_options(arguments: impl IntoIterator<Item = String>) -> anyhow::Result<(bool, RunnerOptions)> {
     let mut native = false;
     let mut runner = RunnerOptions::default();
@@ -441,6 +481,12 @@ fn parse_native_options(arguments: impl IntoIterator<Item = String>) -> anyhow::
         let options = &mut runner.bootstrap;
         match argument.as_str() {
             "--native" => native = true,
+            "--terminal-journal" => {
+                if runner.terminal_journal {
+                    bail!("--terminal-journal may only be given once");
+                }
+                runner.terminal_journal = true;
+            }
             "--configuration" => {
                 let value = arguments
                     .next()
@@ -455,6 +501,16 @@ fn parse_native_options(arguments: impl IntoIterator<Item = String>) -> anyhow::
                     .context("--script-sandbox requires the sandbox component's path")?;
                 if runner.script_sandbox.replace(std::path::PathBuf::from(value)).is_some() {
                     bail!("--script-sandbox may only be given once");
+                }
+            }
+            "--mcp-stdio-config" => {
+                let path = std::path::PathBuf::from(
+                    arguments
+                        .next()
+                        .context("--mcp-stdio-config requires an absolute path")?,
+                );
+                if !path.is_absolute() || runner.mcp_stdio_config.replace(path).is_some() {
+                    bail!("--mcp-stdio-config requires one absolute path");
                 }
             }
             "--lsp-component" => {
@@ -546,8 +602,10 @@ fn parse_native_options(arguments: impl IntoIterator<Item = String>) -> anyhow::
     }
     let options = &runner.bootstrap;
     if !native
-        && (runner.script_sandbox.is_some()
+        && (runner.terminal_journal
+            || runner.script_sandbox.is_some()
             || runner.lsp_component.is_some()
+            || runner.mcp_stdio_config.is_some()
             || options.clipboard
             || options.workspace_execute
             || options.workspace_files

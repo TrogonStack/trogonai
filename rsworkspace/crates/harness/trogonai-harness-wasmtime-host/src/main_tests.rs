@@ -10,7 +10,9 @@ fn owned(raw: &[&str]) -> Vec<String> {
 
 #[test]
 fn a_headless_run_reads_its_rules_prompt_and_native_bootstrap() {
-    let PreparedHeadless { run, native, provider } = prepare_headless(owned(&[
+    let PreparedHeadless {
+        run, native, provider, ..
+    } = prepare_headless(owned(&[
         "--native",
         "--allow-workspace-files",
         "--allow",
@@ -491,4 +493,43 @@ fn each_store_slot_is_selected_independently() {
     assert_eq!(options.config_store, StoreSelection::Memory);
     assert_eq!(options.prompt_history, StoreSelection::None);
     assert_eq!(options.result_store, StoreSelection::None);
+}
+
+#[test]
+fn a_stdio_mcp_grant_needs_native_mode_and_one_absolute_path() {
+    for raw in [
+        &["--mcp-stdio-config", "/grant.json"][..],
+        &["--native", "--mcp-stdio-config"],
+        &["--native", "--mcp-stdio-config", "relative.json"],
+        &[
+            "--native",
+            "--mcp-stdio-config",
+            "/first",
+            "--mcp-stdio-config",
+            "/second",
+        ],
+    ] {
+        assert!(parse_native_options(owned(raw)).is_err(), "{raw:?}");
+    }
+    let prepared = prepare_headless(owned(&["--native", "--mcp-stdio-config", "/grant.json", "--", "hello"])).unwrap();
+    assert_eq!(
+        prepared.mcp_stdio_config.as_deref(),
+        Some(std::path::Path::new("/grant.json"))
+    );
+}
+
+#[test]
+fn terminal_journal_requires_a_native_host_and_one_explicit_session() {
+    assert!(parse_native_options(owned(&["--terminal-journal"])).is_err());
+    assert!(parse_native_options(owned(&["--native", "--terminal-journal", "--terminal-journal"])).is_err());
+    let (_, options) = parse_native_options(owned(&["--native", "--terminal-journal"])).expect("native grant");
+    assert!(options.terminal_journal);
+    assert!(terminal_journal_root(None).is_err());
+    assert!(terminal_journal_root(Some(br#"{"resume":"last"}"#)).is_err());
+    assert_eq!(
+        terminal_journal_root(Some(br#"{"resume":{"id":"root"}} "#))
+            .unwrap()
+            .as_str(),
+        "root"
+    );
 }

@@ -12,6 +12,7 @@
 
 mod admission;
 mod constants;
+mod hooks;
 mod limits;
 mod model;
 mod streams;
@@ -33,6 +34,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::{ResourceBudget, lifecycle_step, settle_lifecycle};
 use admission::Admission;
+pub use hooks::HostedHook;
 pub use limits::HostedLimits;
 pub use model::{HostedModel, UnusableCredentialError};
 use streams::{ClientInput, ClientOutput};
@@ -46,6 +48,7 @@ struct HostedState {
     table: ResourceTable,
     limits: StoreLimits,
     model: Arc<HostedModel>,
+    hook: Option<HostedHook>,
     admission: Arc<Admission>,
     deadline: Instant,
 }
@@ -77,13 +80,28 @@ pub async fn run_hosted_stdio_with_limits(
     model: HostedModel,
     limits: HostedLimits,
 ) -> anyhow::Result<()> {
-    run_hosted_with_limits(
+    run_hosted_stdio_with_hook(component, registry, model, limits, None).await
+}
+
+/// Serves one connection with an optional host-owned lifecycle hook.
+///
+/// # Errors
+/// Fails before serving a turn if a selected hook cannot reach the guest.
+pub async fn run_hosted_stdio_with_hook(
+    component: &Path,
+    registry: Vec<u8>,
+    model: HostedModel,
+    limits: HostedLimits,
+    hook: Option<HostedHook>,
+) -> anyhow::Result<()> {
+    run_hosted_with_hook(
         component,
         registry,
         model,
         wasmtime_wasi::cli::stdin(),
         wasmtime_wasi::cli::stdout(),
         limits,
+        hook,
     )
     .await
 }
@@ -122,6 +140,23 @@ pub async fn run_hosted_with_limits(
     output: impl AsyncWrite + Send + Sync + Unpin + 'static,
     limits: HostedLimits,
 ) -> anyhow::Result<()> {
+    run_hosted_with_hook(component, registry, model, input, output, limits, None).await
+}
+
+/// Serves an admitted guest and hook using separate Wasmtime stores.
+///
+/// # Errors
+/// Refuses guests without all hook imports when a hook is selected. Otherwise
+/// the same errors as [`run_hosted_with_limits`] apply.
+pub async fn run_hosted_with_hook(
+    component: &Path,
+    registry: Vec<u8>,
+    model: HostedModel,
+    input: impl AsyncRead + Send + Sync + Unpin + 'static,
+    output: impl AsyncWrite + Send + Sync + Unpin + 'static,
+    limits: HostedLimits,
+    hook: Option<HostedHook>,
+) -> anyhow::Result<()> {
     let engine = metered_engine()?;
     let bytes = std::fs::read(component).with_context(|| format!("reading {}", component.display()))?;
     // Wasmtime would parse anything else as text and quote it in its error.
@@ -131,6 +166,9 @@ pub async fn run_hosted_with_limits(
         component.display()
     );
     let component = load_component_bytes(&engine, &component.display().to_string(), &bytes)?;
+    if hook.is_some() {
+        hooks::require_bridge(&engine, &component)?;
+    }
     let linker = linker(&engine)?;
     let admission = Arc::new(Admission::default());
     let deadline = limits.deadline()?;
@@ -142,6 +180,7 @@ pub async fn run_hosted_with_limits(
         table: ResourceTable::new(),
         limits: ResourceBudget::default().store_limits(),
         model: Arc::new(model),
+        hook,
         admission,
         deadline,
     };
@@ -190,6 +229,9 @@ fn linker(engine: &Engine) -> anyhow::Result<Linker<HostedState>> {
     wasi::clocks::monotonic_clock::add_to_linker::<_, WasiClocks>(&mut linker, HostedState::clocks)?;
     wasi::random::random::add_to_linker::<_, WasiRandom>(&mut linker, HostedState::random)?;
     bindings::trogonstack::trogonai::hosted_model::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
+        state
+    })?;
+    bindings::trogonstack::trogonai::hosted_hooks::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
         state
     })?;
     Ok(linker)

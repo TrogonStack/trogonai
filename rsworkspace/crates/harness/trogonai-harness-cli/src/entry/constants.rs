@@ -76,3 +76,6 @@ pub(super) static INTERACTIVE_AVAILABLE: std::sync::OnceLock<bool> = std::sync::
 
 /// What an interactive run can answer an MCP server's questions with.
 pub const INTERACTIVE_ELICITATION: ElicitationCapabilities = ElicitationCapabilities { form: true, url: true };
+
+pub(super) const HOSTED_PROCESS_TIMEOUT: &str = "TROGONAI_HOSTED_PROCESS_TIMEOUT_MS";
+pub(super) const HOSTED_PROCESS_DEFAULT_MS: u64 = 20 * 60 * 1_000;

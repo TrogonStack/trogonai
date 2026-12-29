@@ -70,5 +70,78 @@ pub(crate) async fn host_git_programs(command: &str) -> Option<HostGitPrograms> 
     }
 }
 
+// A credential, UTF-8 scalar or control sequence can straddle host chunks.
+// Redact complete lines per stream before writing any bytes to the transcript.
+#[derive(Default)]
+struct Lines([Vec<u8>; 2]);
+
+impl Lines {
+    fn take(&mut self, stream: trogonai_harness_tooling::Stream, bytes: &[u8]) -> Option<String> {
+        let pending = &mut self.0[stream.index()];
+        pending.extend_from_slice(bytes);
+        let end = pending.iter().rposition(|byte| *byte == b'\n')? + 1;
+        let text = crate::rendering::feedback::redacted(&String::from_utf8_lossy(&pending[..end]));
+        pending.drain(..end);
+        Some(text)
+    }
+
+    fn finish(&mut self, stream: trogonai_harness_tooling::Stream) -> Option<String> {
+        if self.0[stream.index()].is_empty() {
+            return None;
+        }
+        self.take(stream, b"\n")
+    }
+}
+
+pub(crate) async fn run(
+    runtime: &crate::Runtime,
+    lifecycle: &trogonai_harness_types::ToolLifecycleId,
+    request: crate::WitToolCall,
+) -> Result<crate::bindings::trogonstack::trogonai::host_tools::ToolResult, crate::HostToolError> {
+    use crate::bindings::trogonstack::trogonai::terminal_host::{self, CommandEvent};
+    use trogonai_harness_tooling::Stream;
+    use wit_bindgen::rt::async_support::StreamResult;
+
+    let mut events = terminal_host::run_command(request).await?;
+    let mut lines = Lines::default();
+    let render = |stream, text: &str| {
+        runtime
+            .rendering
+            .borrow_mut()
+            .stream_command_output(lifecycle, stream, text.as_bytes())
+            .map_err(|_| crate::HostToolError::Failed)
+    };
+    loop {
+        let (status, batch) = events.read(Vec::with_capacity(1)).await;
+        for item in batch {
+            let (stream, bytes) = match item? {
+                CommandEvent::Stdout(bytes) => (Stream::Stdout, bytes),
+                CommandEvent::Stderr(bytes) => (Stream::Stderr, bytes),
+                CommandEvent::Truncated => {
+                    lines = Lines::default();
+                    render(Stream::Stderr, "[command output truncated for display]\n")?;
+                    continue;
+                }
+                CommandEvent::Finished(result) => {
+                    for stream in [Stream::Stdout, Stream::Stderr] {
+                        if let Some(text) = lines.finish(stream) {
+                            render(stream, &text)?;
+                        }
+                    }
+                    return Ok(result);
+                }
+            };
+            if let Some(text) = lines.take(stream, &bytes) {
+                render(stream, &text)?;
+            }
+        }
+        match status {
+            StreamResult::Complete(_) => {}
+            StreamResult::Dropped => return Err(crate::HostToolError::Failed),
+            StreamResult::Cancelled => return Err(crate::HostToolError::Cancelled),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

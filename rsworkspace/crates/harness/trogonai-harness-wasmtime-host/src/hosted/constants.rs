@@ -26,3 +26,15 @@ pub(super) const REQUEST_HEADERS: [&str; 5] = [
 
 /// Yield often enough to poll the deadline even if the guest never calls an import.
 pub(super) const FUEL_PER_YIELD: u64 = 1_000_000;
+
+/// A launcher-selected hook needs every event wired into its ACP guest.
+pub(super) const HOSTED_HOOKS: &str = "trogonstack:trogonai/hosted-hooks@0.1.0";
+
+pub(super) const HOOK_METHODS: [&str; 6] = [
+    "events",
+    "turn-start",
+    "prepare-request",
+    "pre-tool-use",
+    "stop",
+    "post-turn-end",
+];

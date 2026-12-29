@@ -6,8 +6,7 @@ use std::rc::Rc;
 #[cfg(feature = "durable-worker")]
 use std::sync::Arc;
 
-#[path = "embedding_journal.rs"]
-mod durable;
+use crate::embedding_journal as durable;
 #[cfg(all(feature = "skills-embed", not(feature = "durable-worker")))]
 #[path = "embedding_skills.rs"]
 mod skills;

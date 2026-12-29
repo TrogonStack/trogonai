@@ -1,4 +1,4 @@
-//! Child-only facade over the existing typed guest backend family.
+//! Terminal adapters for host-owned services and the typed child backend.
 use async_trait::async_trait;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -10,6 +10,23 @@ use trogonai_harness_acp::wasm_sessions::{
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_output::session_event::{PermissionRequestId, SessionObserver};
 use trogonai_harness_types::{ModelId, SessionId, TurnId};
+
+/// Open language services under the same host policy used for ACP.
+pub fn open_language(workspace: &str) -> Option<trogonai_harness_acp::server::OpenedLanguage> {
+    if !super::language_services::available() {
+        return None;
+    }
+    (super::language_services::opener())(&[workspace.into()])
+}
+
+/// The host binds this resource to both a session and a writer epoch.
+pub async fn open_journal(id: &SessionId) -> Result<trogonai_harness_agent::portable_journal::Journal, String> {
+    use super::embedding_journal::WasmJournalStore;
+    let store = WasmJournalStore::open(id).await.map_err(|error| error.to_string())?;
+    trogonai_harness_agent::portable_journal::Journal::open(store, WasmJournalStore::id())
+        .await
+        .map_err(|error| error.to_string())
+}
 
 // The root's only writer stays in the caller. The child family still issues
 // its own canonical child writers, scheduler transactions, and authority.

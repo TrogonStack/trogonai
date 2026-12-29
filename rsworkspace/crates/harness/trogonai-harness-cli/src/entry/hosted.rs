@@ -26,7 +26,7 @@ use trogonai_harness_tooling::{
     Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError, WebSearchPolicy,
 };
 use trogonai_harness_types::Credential;
-use trogonai_harness_wasmtime_host::hosted::{HostedLimits, HostedModel, run_hosted_stdio_with_limits};
+use trogonai_harness_wasmtime_host::hosted::{HostedLimits, HostedModel, run_hosted_stdio_with_hook};
 
 use super::constants::{
     HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_PROXY_KEY_VARIABLE, HOSTED_TIMEOUT_VARIABLE,
@@ -62,9 +62,6 @@ fn serve() -> Result<(), String> {
         .ok_or("missing proxy credential")?;
     let credential = Credential::new(&key).map_err(|_| "invalid proxy credential")?;
     if ProcessEnvironment.contains(HOSTED_COMPONENT_VARIABLE) {
-        if ProcessEnvironment.contains(hook_component_selection::hosted::HOSTED_VARIABLE) {
-            return Err("a turn in a component cannot run lifecycle hooks".to_owned());
-        }
         let component = ProcessEnvironment
             .var(HOSTED_COMPONENT_VARIABLE)
             .filter(|path| Path::new(path).is_absolute())
@@ -127,11 +124,13 @@ fn serve_component(component: &Path, registry: String, model: HostedModel) -> Re
         .enable_all()
         .build()
         .map_err(|_| "could not start the component host")?;
-    let served = runtime.block_on(run_hosted_stdio_with_limits(
+    let hook = runtime.block_on(hook_component_selection::hosted::select_for_guest(&ProcessEnvironment))?;
+    let served = runtime.block_on(run_hosted_stdio_with_hook(
         component,
         registry.into_bytes(),
         model,
         limits,
+        hook,
     ));
     // A guest that ended early leaves a blocked stdin read behind, which an
     // orderly shutdown would wait on.
