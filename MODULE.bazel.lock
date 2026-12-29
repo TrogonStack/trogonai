@@ -1055,7 +1055,7 @@
           "FILE:@@//rsworkspace/crates/platform/trogon-key-management/Cargo.toml cefd0161c0248111cba6eeb29470973b63dd246d2805ab2d16da9594cc0e5e7d",
           "FILE:@@//rsworkspace/crates/platform/trogon-key-management-openbao/Cargo.toml 8b47e9b8bc85147b7413156714abf395160d1bf27cc7bd39be0f5e44b85e39de",
           "FILE:@@//rsworkspace/crates/platform/trogon-sealing/Cargo.toml de936d560d8a9ce66b968dfb73a274df96c063b565472f4373db77b4c2179022",
-          "FILE:@@//rsworkspace/crates/session/trogon-session-plan/Cargo.toml 1bcd275663047ebf202ff270f9590c474731d82458914c92a23e367968903af9",
+          "FILE:@@//rsworkspace/crates/session/trogon-session-plan/Cargo.toml 2c114d8a35cad52dc875f303b3fb6d6b7a381429a2c043900dcbbcad1467ec93",
           "FILE:@@//rsworkspace/crates/session/trogon-session-store/Cargo.toml 6a78552f381fd6d5a9a5d816cb12173ed5c43819d32394af465e5a11d22ac8d3",
           "FILE:@@//rsworkspace/crates/credential/trogon-secrets-client/Cargo.toml 1514f7d32b6631ddea7460faa2e7a22ae849b45b9359fa807c1bc9b26d92559c",
           "FILE:@@//rsworkspace/crates/connector/trogon-github-workflows/Cargo.toml 6570477f76bb35e44c984b0c4c5a3921f5f6810dae8c3fd16481facdf2016176",

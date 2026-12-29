@@ -159,11 +159,12 @@ during operator setup. `AgentRevisionWriter::open` only opens existing storage.
 
 The registry service must verify key possession, the derived Agent ID and
 fork provenance, then authorize the caller, proposal and lifecycle transition
-before using the writer. The writer resolves the
-configuration artifact, checks the previous revision and appends under an
+before using the writer. The writer resolves the configuration artifact,
+checks the previous revision and appends under an
 exact subject sequence. It confirms the recorded event by reading history
 again. An identical retry returns the original revision even after a later
-activation. A changed payload with the same command ID conflicts.
+activation. Command IDs are scoped to one Agent. A changed payload for that
+Agent with the same command ID conflicts.
 
 The writer checks replay capacity and the protected history profile before
 append. Reopen the reader and writer after a stream replacement. The
@@ -187,6 +188,23 @@ lifecycle authority. Real caller/Session source authority, current
 project/checkout/target policy, a registered `RuntimePlanInterpreter`, the
 authenticated Session fact codec, and standalone Broker composition remain
 separate owners. The parent owns the Broker wiring.
+
+## Retaining an Agent revision for a Session
+
+Pass an independently authorized project, revision and deadline to
+`AgentRevisionPlanSource::admit`. The source checks the provisioning parent,
+ACTIVE lifecycle and original configuration in protected storage. The parent
+records creation placement. The caller must also check current placement and
+Session access. A later revision leaves an authorized older pin intact.
+Archiving the Agent withdraws its leases even after an intervening restore.
+Restoration requires new admission.
+
+Clones share up to 256 active monitors per source. Each monitor checks the
+registry and artifact after a 250 ms interval by default. A failed read,
+a closed monitor or a missed freshness deadline ends authority. The default
+read timeout is five seconds. Each lease expires at the earlier of its own
+deadline and the configured lifetime, capped at one hour. Dropping the last
+lease for a pin stops its monitor.
 
 The admission result retains the original leases across subsequent Session
 sealing, native append and reconciliation. Original deadlines never renew, and
