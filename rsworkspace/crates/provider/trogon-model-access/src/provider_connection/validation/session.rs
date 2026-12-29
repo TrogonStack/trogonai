@@ -24,8 +24,9 @@ pub use team_binding::{OwnedPeerLaunch, TeamBinding, TeamBindingError};
 
 pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaunchAuthority, ReadySignatures};
 pub use authority::{
-    APPROVAL_STREAM, ApprovalLease, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, ApprovedLaunch,
-    ApprovedPrimaryAccess, AttemptApprovals, PrimaryAccessPins, approval_stream_config, approval_subjects,
+    APPROVAL_STREAM, ApprovalLease, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, ApprovedEndCommand,
+    ApprovedLaunch, ApprovedPrimaryAccess, ApprovedStartCommand, AttemptApprovals, EndCommandPins, PrimaryAccessPins,
+    StartCommandPins, approval_stream_config, approval_subjects,
 };
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub use execute::{TurnError, TurnHost, TurnReply, TurnRequest};

@@ -1,6 +1,7 @@
-//! Separate execution and model owners publish approval digests under disjoint
-//! broker grants. The reader supplies independently authenticated inventory.
-//! No Ready object, Team binding or caller can supply these pins.
+//! Separate execution, model, scheduler and exit-observer owners publish
+//! approval digests under disjoint broker grants. The reader supplies
+//! independently authenticated inventory. No Ready object, Team binding or
+//! caller can supply these pins.
 
 mod constants;
 mod history;
@@ -17,14 +18,17 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::watch;
 use tokio::time::{sleep, sleep_until, timeout};
 
-use super::{ApprovedLaunch, ApprovedPrimaryAccess, GrantError, ReadyLaunch, SessionKey, TenantAccount};
+use super::{
+    ApprovedEndCommand, ApprovedLaunch, ApprovedPrimaryAccess, ApprovedStartCommand, GrantError, ReadyLaunch,
+    SessionKey, TenantAccount,
+};
 #[cfg(test)]
 use super::{ModelDriverRef, NatsToken, SubjectPrincipal};
 pub use constants::APPROVAL_STREAM;
 use constants::{APPROVAL_FILTER_SUFFIX, READ_TIMEOUT, REFRESH_INTERVAL};
 use history::History;
 pub use permissions::{ApprovalPermissions, ApprovalPermissionsError, ApprovalRole};
-pub use pins::PrimaryAccessPins;
+pub use pins::{EndCommandPins, PrimaryAccessPins, StartCommandPins};
 pub use stream::approval_stream_config;
 
 /// Configure one literal filter per broker account in the protected stream.
@@ -97,6 +101,25 @@ impl AttemptApprovals {
         })
     }
 
+    fn start(&self, pins: &StartCommandPins) -> Result<Approval, GrantError> {
+        Ok(Approval {
+            subject: self.subject(&pins.tenant, &pins.key, &pins.attempt, ApprovalRole::Scheduler.as_str())?,
+            digest: pins::start_command_digest(pins)?,
+        })
+    }
+
+    fn end(&self, pins: &EndCommandPins) -> Result<Approval, GrantError> {
+        Ok(Approval {
+            subject: self.subject(
+                &pins.tenant,
+                &pins.key,
+                &pins.attempt,
+                ApprovalRole::ExitObserver.as_str(),
+            )?,
+            digest: pins::end_command_digest(pins)?,
+        })
+    }
+
     /// Execution owner only. Supply an absolute Unix millisecond expiry.
     pub async fn approve_launch(&self, pins: &ReadyLaunch, expires_at_ms: u64) -> Result<u64, GrantError> {
         self.approve(self.launch(pins)?, expires_at_ms).await
@@ -105,6 +128,16 @@ impl AttemptApprovals {
     /// Model owner only. Supply an absolute Unix millisecond expiry.
     pub async fn approve_primary(&self, pins: &PrimaryAccessPins, expires_at_ms: u64) -> Result<u64, GrantError> {
         self.approve(self.primary(pins)?, expires_at_ms).await
+    }
+
+    /// Scheduler only. Supply an absolute Unix millisecond expiry.
+    pub async fn approve_start(&self, pins: &StartCommandPins, expires_at_ms: u64) -> Result<u64, GrantError> {
+        self.approve(self.start(pins)?, expires_at_ms).await
+    }
+
+    /// Exit observer only. Supply an absolute Unix millisecond expiry.
+    pub async fn approve_end(&self, pins: &EndCommandPins, expires_at_ms: u64) -> Result<u64, GrantError> {
+        self.approve(self.end(pins)?, expires_at_ms).await
     }
 
     async fn approve(&self, approval: Approval, expires_at_ms: u64) -> Result<u64, GrantError> {
@@ -133,6 +166,16 @@ impl AttemptApprovals {
     /// Withdraw only the matching model authorization.
     pub async fn revoke_primary(&self, pins: &PrimaryAccessPins, revision: u64) -> Result<(), GrantError> {
         self.revoke(self.primary(pins)?, revision).await
+    }
+
+    /// Withdraw only the matching start command. Reapproval needs a new attempt.
+    pub async fn revoke_start(&self, pins: &StartCommandPins, revision: u64) -> Result<(), GrantError> {
+        self.revoke(self.start(pins)?, revision).await
+    }
+
+    /// Withdraw only the matching end command. Reapproval needs a new attempt.
+    pub async fn revoke_end(&self, pins: &EndCommandPins, revision: u64) -> Result<(), GrantError> {
+        self.revoke(self.end(pins)?, revision).await
     }
 
     async fn revoke(&self, approval: Approval, revision: u64) -> Result<(), GrantError> {
@@ -164,6 +207,18 @@ impl AttemptApprovals {
             live,
             deadline,
         })
+    }
+
+    /// Resolve the scheduler's exact StartExecutionAttempt and monitor withdrawal.
+    pub async fn watch_start(&self, pins: StartCommandPins) -> Result<ApprovedStartCommand, GrantError> {
+        let (live, deadline) = self.watch(self.start(&pins)?).await?;
+        Ok(ApprovedStartCommand { pins, live, deadline })
+    }
+
+    /// Resolve the exit observer's exact EndExecutionAttempt and monitor withdrawal.
+    pub async fn watch_end(&self, pins: EndCommandPins) -> Result<ApprovedEndCommand, GrantError> {
+        let (live, deadline) = self.watch(self.end(&pins)?).await?;
+        Ok(ApprovedEndCommand { pins, live, deadline })
     }
 
     async fn watch(&self, approval: Approval) -> Result<(watch::Receiver<bool>, Instant), GrantError> {

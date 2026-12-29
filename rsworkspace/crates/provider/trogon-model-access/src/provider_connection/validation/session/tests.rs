@@ -429,8 +429,23 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     }))
     .unwrap();
     let provider = ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap();
-    let (mut session, mut routes) =
-        managed::ManagedSession::start(&js, &tenant, project, route.clone(), provider, guest).await;
+    let broker = match &check {
+        Check::ReadyPairJoinedRpc(broker, _) | Check::ReadyPairPreissued(broker, _) => {
+            js.create_stream(approval_stream_config(&tenant)).await.unwrap();
+            Some(*broker)
+        }
+        _ => None,
+    };
+    let (mut session, mut routes) = managed::ManagedSession::start_named(
+        &js,
+        &tenant,
+        project,
+        route.clone(),
+        provider,
+        ("session", "agent", broker),
+        guest,
+    )
+    .await;
     session.mark_ready(&routes).await;
     assert!(matches!(session.verify(&routes).await, Err(SessionRouteError::Route)));
     let pending = management.read(&tenant, &connection).await.unwrap();

@@ -1,11 +1,13 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use buffa::Message as _;
 use ed25519_dalek::SigningKey;
 use nkeys::KeyPair;
 use rand_core::OsRng;
 use sha2::{Digest as _, Sha256};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_session_plan::wire::agent;
+use trogon_session_store::wire;
 
 use super::*;
 
@@ -70,6 +72,63 @@ fn primary_for(account: &TenantAccount, launch: &ReadyLaunch) -> PrimaryAccessPi
     }
 }
 
+pub(super) fn start_bytes(session_id: &str, attempt: &str) -> Vec<u8> {
+    let mut command = wire::StartExecutionAttempt {
+        session_id: session_id.into(),
+        execution_attempt_id: attempt.into(),
+        attempt_number: 1,
+        session_execution_plan_digest: wire::Digest {
+            algorithm: "sha256".into(),
+            value: vec![6; 32],
+        }
+        .into(),
+        host_artifact_ref: wire::ClaimCheck {
+            storage_ref: wire::StorageLocator { value: "host".into() }.into(),
+            digest: wire::Digest {
+                algorithm: "sha256".into(),
+                value: vec![2; 32],
+            }
+            .into(),
+        }
+        .into(),
+        authenticated_remote_subject: Some("supervisor".into()),
+        ..Default::default()
+    };
+    command.started_at.get_or_insert_default().seconds = 1;
+    command.encode_to_vec()
+}
+
+pub(super) fn end_bytes(session_id: &str, attempt: &str) -> Vec<u8> {
+    let mut command = wire::EndExecutionAttempt {
+        session_id: session_id.into(),
+        execution_attempt_id: attempt.into(),
+        outcome: wire::AttemptOutcome::ATTEMPT_OUTCOME_TERMINATED.into(),
+        ..Default::default()
+    };
+    command.ended_at.get_or_insert_default().seconds = 2;
+    command.encode_to_vec()
+}
+
+fn start_for(account: &TenantAccount, launch: &ReadyLaunch) -> StartCommandPins {
+    StartCommandPins {
+        tenant: account.clone(),
+        key: launch.key.clone(),
+        attempt: launch.attempt.clone(),
+        caller: SubjectPrincipal::from_tokens("person", "scheduler").unwrap(),
+        original: start_bytes(launch.key.session_id(), &launch.attempt),
+    }
+}
+
+fn end_for(account: &TenantAccount, launch: &ReadyLaunch) -> EndCommandPins {
+    EndCommandPins {
+        tenant: account.clone(),
+        key: launch.key.clone(),
+        attempt: launch.attempt.clone(),
+        caller: SubjectPrincipal::from_tokens("person", "exit").unwrap(),
+        original: end_bytes(launch.key.session_id(), &launch.attempt),
+    }
+}
+
 async fn open_approvals(account: &TenantAccount) -> (JetStreamTestServer, AttemptApprovals) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
@@ -111,10 +170,28 @@ async fn mismatched_pins_are_denied_independently() {
     let (_server, approvals) = open_approvals(&account).await;
     let launch = launch_for(&account);
     let primary = primary_for(&account, &launch);
+    let start = start_for(&account, &launch);
+    let end = end_for(&account, &launch);
+    // A malformed first request must not consume either one-use subject.
+    let mut wrong_start = start.clone();
+    let mut wrong_end = end.clone();
+    std::mem::swap(&mut wrong_start.original, &mut wrong_end.original);
+    assert!(matches!(
+        approvals.approve_start(&wrong_start, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.approve_end(&wrong_end, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
     let launch_revision = approvals.approve_launch(&launch, FAR_FUTURE_MS).await.unwrap();
     let primary_revision = approvals.approve_primary(&primary, FAR_FUTURE_MS).await.unwrap();
+    let start_revision = approvals.approve_start(&start, FAR_FUTURE_MS).await.unwrap();
+    let end_revision = approvals.approve_end(&end, FAR_FUTURE_MS).await.unwrap();
     assert!(launch_revision > 0);
     assert!(primary_revision > 0);
+    assert!(start_revision > 0);
+    assert!(end_revision > 0);
 
     let mut wrong_launch = launch.clone();
     wrong_launch.attempt = "other-attempt".into();
@@ -142,8 +219,40 @@ async fn mismatched_pins_are_denied_independently() {
         Err(GrantError::Denied)
     ));
 
+    let mut mismatched_start = start.clone();
+    mismatched_start.original = start_bytes(mismatched_start.key.session_id(), "other-attempt");
+    assert!(matches!(
+        approvals.approve_start(&mismatched_start, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
+    let mut substituted = start.clone();
+    let mut command = wire::StartExecutionAttempt::decode_from_slice(&substituted.original).unwrap();
+    command.attempt_number += 1;
+    substituted.original = command.encode_to_vec();
+    assert!(matches!(
+        approvals.watch_start(substituted).await,
+        Err(GrantError::Denied)
+    ));
+
+    let mut mismatched_end = end.clone();
+    mismatched_end.original = end_bytes(mismatched_end.key.session_id(), "other-attempt");
+    assert!(matches!(
+        approvals.approve_end(&mismatched_end, FAR_FUTURE_MS).await,
+        Err(GrantError::Denied)
+    ));
+    let mut substituted_end = end.clone();
+    let mut command = wire::EndExecutionAttempt::decode_from_slice(&substituted_end.original).unwrap();
+    command.detail = Some("changed".into());
+    substituted_end.original = command.encode_to_vec();
+    assert!(matches!(
+        approvals.watch_end(substituted_end).await,
+        Err(GrantError::Denied)
+    ));
+
     approvals.watch_launch(launch).await.unwrap();
     approvals.watch_primary(primary).await.unwrap();
+    approvals.watch_start(start).await.unwrap();
+    approvals.watch_end(end).await.unwrap();
 }
 
 #[tokio::test]
@@ -248,6 +357,46 @@ async fn launch_and_primary_use_separate_live_signals() {
 
     approvals.revoke_primary(&primary, primary_revision).await.unwrap();
     wait_withdrawn(watched_primary.live.clone()).await;
+}
+
+#[tokio::test]
+async fn start_and_end_commands_use_separate_live_signals_and_revocation() {
+    let account = tenant();
+    let (_server, approvals) = open_approvals(&account).await;
+    let launch = launch_for(&account);
+    let start = start_for(&account, &launch);
+    let end = end_for(&account, &launch);
+    let start_revision = approvals.approve_start(&start, FAR_FUTURE_MS).await.unwrap();
+    let end_revision = approvals.approve_end(&end, FAR_FUTURE_MS).await.unwrap();
+    let watched_start = approvals.watch_start(start.clone()).await.unwrap();
+    let watched_end = approvals.watch_end(end.clone()).await.unwrap();
+    assert_eq!(watched_start.pins.original, start.original);
+    assert_eq!(watched_end.pins.original, end.original);
+    assert_eq!(watched_start.pins.caller, start.caller);
+    assert_eq!(watched_end.pins.caller, end.caller);
+    assert!(!watched_start.live.same_channel(&watched_end.live));
+    assert!(*watched_start.live.borrow());
+    assert!(*watched_end.live.borrow());
+
+    approvals.revoke_start(&start, start_revision).await.unwrap();
+    wait_withdrawn(watched_start.live.clone()).await;
+    assert!(*watched_end.live.borrow());
+    assert!(!watched_end.live.has_changed().unwrap_or(true));
+    assert!(matches!(
+        approvals.approve_start(&start, FAR_FUTURE_MS).await,
+        Err(GrantError::Replay | GrantError::Revoked | GrantError::Denied)
+    ));
+    assert!(matches!(
+        approvals.watch_start(start.clone()).await,
+        Err(GrantError::Revoked | GrantError::Denied)
+    ));
+
+    approvals.revoke_end(&end, end_revision).await.unwrap();
+    wait_withdrawn(watched_end.live.clone()).await;
+    assert!(matches!(
+        approvals.watch_end(end).await,
+        Err(GrantError::Revoked | GrantError::Denied)
+    ));
 }
 
 #[tokio::test]

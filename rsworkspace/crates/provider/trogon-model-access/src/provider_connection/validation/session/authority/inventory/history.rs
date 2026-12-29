@@ -91,7 +91,7 @@ impl History {
         let mut parts = rest.split('.');
         match (parts.next(), parts.next(), parts.next()) {
             (Some(role), Some(attempt), None)
-                if matches!(role, "launch" | "primary")
+                if matches!(role, "launch" | "primary" | "scheduler" | "exit-observer")
                     && attempt.len() == 64
                     && attempt.bytes().all(|b| b.is_ascii_hexdigit()) =>
             {

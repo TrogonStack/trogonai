@@ -24,6 +24,19 @@ fn expiry() -> u64 {
     .unwrap()
 }
 
+impl Broker {
+    pub(in super::super) async fn approve_attempt_launch(&self, launch: ReadyLaunch) -> (ApprovedLaunch, u64) {
+        let issuer = AttemptApprovals::open(&self.launch_issuer().await, launch.tenant.clone())
+            .await
+            .unwrap();
+        let reader = AttemptApprovals::open(&self.approval_reader().await, launch.tenant.clone())
+            .await
+            .unwrap();
+        let revision = issuer.approve_launch(&launch, expiry()).await.unwrap();
+        (reader.watch_launch(launch).await.unwrap(), revision)
+    }
+}
+
 pub(super) struct Issued {
     launch: ReadyLaunch,
     primary: PrimaryAccessPins,
@@ -34,9 +47,6 @@ pub(super) struct Issued {
 impl Issued {
     pub(super) async fn new(broker: &Broker, session: &ManagedSession, routes: &Routes, model: &str) -> Self {
         let tenant = routes.tenant.clone();
-        let execution = AttemptApprovals::open(&broker.launch_issuer().await, tenant.clone())
-            .await
-            .unwrap();
         let models = AttemptApprovals::open(&broker.primary_issuer().await, tenant.clone())
             .await
             .unwrap();
@@ -52,7 +62,7 @@ impl Issued {
             model: model.to_owned(),
             driver: session.driver.clone(),
         };
-        let execution_revision = execution.approve_launch(&launch, expires).await.unwrap();
+        let execution_revision = session.launch_revision.expect("launch approved before Ready");
         let model_revision = models.approve_primary(&primary, expires).await.unwrap();
         Self {
             launch,

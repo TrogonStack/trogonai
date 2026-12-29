@@ -215,6 +215,10 @@ pub(crate) enum SessionApprovalOutput {
     Primary,
     /// Read-only publish/subscribe allow lists and custom inbox prefix.
     Reader,
+    /// Grants to authorize an exact Session start command.
+    Scheduler,
+    /// Grants to authorize an exact Session retirement command.
+    ExitObserver,
 }
 
 impl SessionApprovalOutput {
@@ -224,6 +228,8 @@ impl SessionApprovalOutput {
             Self::Launch => Some(ApprovalRole::Launch),
             Self::Primary => Some(ApprovalRole::Primary),
             Self::Reader => Some(ApprovalRole::ReadOnly),
+            Self::Scheduler => Some(ApprovalRole::Scheduler),
+            Self::ExitObserver => Some(ApprovalRole::ExitObserver),
         }
     }
 }

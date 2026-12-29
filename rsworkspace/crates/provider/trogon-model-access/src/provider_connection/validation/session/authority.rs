@@ -4,8 +4,8 @@
 
 mod inventory;
 pub use inventory::{
-    APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, PrimaryAccessPins,
-    approval_stream_config, approval_subjects,
+    APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, EndCommandPins,
+    PrimaryAccessPins, StartCommandPins, approval_stream_config, approval_subjects,
 };
 
 use std::time::Instant;
@@ -107,6 +107,24 @@ pub struct ApprovedPrimaryAccess {
     pub driver: ModelDriverRef,
     pub live: watch::Receiver<bool>,
     pub deadline: Instant,
+}
+
+/// The scheduler independently approves one exact StartExecutionAttempt.
+/// Keep this publisher distinct from launch, primary and exit-observer roles.
+#[derive(Clone)]
+pub struct ApprovedStartCommand {
+    pub(super) pins: StartCommandPins,
+    pub(super) live: watch::Receiver<bool>,
+    pub(super) deadline: Instant,
+}
+
+/// The exit observer independently approves one exact EndExecutionAttempt.
+/// Keep this publisher distinct from launch, primary and scheduler roles.
+#[derive(Clone)]
+pub struct ApprovedEndCommand {
+    pub(super) pins: EndCommandPins,
+    pub(super) live: watch::Receiver<bool>,
+    pub(super) deadline: Instant,
 }
 
 impl PrimaryGrantAuthority for ApprovedPrimaryAccess {
