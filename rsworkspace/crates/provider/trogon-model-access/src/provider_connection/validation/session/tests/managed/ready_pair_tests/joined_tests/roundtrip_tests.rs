@@ -1,6 +1,6 @@
 //! One independently approved and installed guest on each side of the handoff.
 
-use trogon_team_rpc::ExpectedReply;
+use trogon_team_rpc::DirectAssignment;
 
 use super::*;
 
@@ -98,17 +98,21 @@ impl ManagedSession {
         let mut review_prompts = observe_prompts(&observer).await;
         let owner = broker.owner_config();
         let task = peer::assignment_text().await.unwrap();
-        let (accepted, request) = oneshot::channel();
-        let send = async {
-            let (id, target) = assigned::send_for_review(broker, &host, reviewer_id, &task)
-                .await
-                .unwrap();
-            let expected = ExpectedReply::parse(&id, &target).unwrap();
-            accepted.send(id).unwrap();
-            Ok(expected)
-        };
+        let assignment = DirectAssignment::for_session(&inventory[1].2, "review-installed", task.clone()).unwrap();
         let operate = async {
-            let id = request.await.unwrap();
+            // The signed operator observes the accepted handoff through Team
+            // activity. Neither worker supplies an ID to the operator.
+            let id = tokio::time::timeout(Duration::from_secs(40), async {
+                loop {
+                    let page = host.activity().await.unwrap();
+                    if let [entry] = page.entries.as_slice() {
+                        break entry.handoff_id.clone().unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .unwrap();
             host.answer_review(&id, "security").await.unwrap();
             let prompt = check_review_prompt(&mut review_prompts, true).await;
             ensure_assigned_prompt(&prompt, &task).unwrap();
@@ -118,15 +122,29 @@ impl ManagedSession {
                 .unwrap();
             let prompt = check_review_prompt(&mut lead_prompts, false).await;
             ensure_assigned_prompt(&prompt, &reply).unwrap();
+            let page = host.activity().await.unwrap();
+            assert_eq!(page.entries.len(), 2);
+            assert!(
+                page.entries
+                    .iter()
+                    .any(|entry| entry.handoff_id.as_ref() == Some(&id) && entry.reply_to.is_none())
+            );
+            assert!(
+                page.entries
+                    .iter()
+                    .any(|entry| entry.reply_to.as_ref() == Some(&id) && entry.reserved_turns == Some(1))
+            );
             lead_provider
                 .answer_as(lead_turn, &lead_pin, custody, &prompt, "session-quinn")
                 .await
                 .unwrap();
         };
         let run = async {
-            let lead = sender.run_preissued_session_reply_once(&owner, js, lead_config, send, future::pending());
             let review = reviewer.run_preissued_session_review_once(&owner, js, review_config, future::pending());
             let lead = async {
+                assigned::wait_for_reviewer(&host, reviewer_id).await.unwrap();
+                let lead =
+                    sender.run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending());
                 assert_eq!(lead.await.unwrap(), Some(()));
             };
             let review = async {
@@ -138,6 +156,8 @@ impl ManagedSession {
             .await
             .unwrap();
         assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());
+        // Activity is scoped to live bindings. Retirement must remove the rows.
+        assert!(host.activity().await.unwrap().entries.is_empty());
         for (ready, pin, runtime, revision) in inventory {
             issuer
                 .revoke(ready.identity(), &account, &pin, &runtime, revision)

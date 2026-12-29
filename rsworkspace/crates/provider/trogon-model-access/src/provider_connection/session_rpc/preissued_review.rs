@@ -18,7 +18,7 @@ use trogon_session_store::{
     UserMessageAuthority,
 };
 use trogon_team_nats::VerifiedBrokerAccount;
-use trogon_team_rpc::{ExpectedReply, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once};
+use trogon_team_rpc::{DirectAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_once};
 use uuid::Uuid;
 
 use super::super::validation::session::{ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, TeamBindingError};
@@ -89,23 +89,21 @@ where
         review: PreissuedSessionReview,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        self.run_preissued_turn(nats, js, review, None::<std::future::Ready<_>>, shutdown)
-            .await
+        self.run_preissued_turn(nats, js, review, None, shutdown).await
     }
 
-    /// Claim the sender's own assignment before polling the send operation.
-    /// Use the sender's restricted Peer client for discovery and send. Return the
-    /// accepted message ID and selected reviewer only after detaching that client.
-    /// The owner then enrolls the same Session to consume the correlated reply.
+    /// Claim the sender's assignment and send on the enrolled attachment.
+    /// The same attachment consumes only the reply pinned by the send receipt.
     pub async fn run_preissued_session_reply_once(
         self,
         nats: &NatsConfig,
         js: &async_nats::jetstream::Context,
         sender: PreissuedSessionReview,
-        send: impl Future<Output = Result<ExpectedReply, TrustedPeerRunError>>,
+        assignment: DirectAssignment,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        self.run_preissued_turn(nats, js, sender, Some(send), shutdown).await
+        self.run_preissued_turn(nats, js, sender, Some(assignment), shutdown)
+            .await
     }
 
     async fn run_preissued_turn(
@@ -113,7 +111,7 @@ where
         nats: &NatsConfig,
         js: &async_nats::jetstream::Context,
         review: PreissuedSessionReview,
-        send: Option<impl Future<Output = Result<ExpectedReply, TrustedPeerRunError>>>,
+        assignment: Option<DirectAssignment>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
         let PreissuedSessionReview {
@@ -143,9 +141,9 @@ where
                     &self.runtime, &access.reader, &access.key, &access.attempt, &digest,
                 ).await.map_err(TeamBindingError::from)?;
                 let launch = OwnedPeerLaunch::from_preissued(&ready, broker, js, peer).await?;
-                let assigned = if send.is_some() {
+                let assigned = if let Some(assignment) = assignment {
                     let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-                    (launch, run)
+                    (launch, run.with_direct_assignment(assignment)?)
                 } else {
                     launch.into_review_run(
                         acp_prefix,
@@ -167,13 +165,6 @@ where
                 client.clone(),
                 |rpc, turn| async move {
                     lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                    let run = if let Some(send) = send {
-                        let expected = send.await?;
-                        lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
-                        run.with_expected_reply(expected.original, expected.reviewer)?
-                    } else {
-                        run
-                    };
                     run_enrolled_once(&rpc, client, responder, run, async move |prompt| {
                         let answer = turn
                             .run(revision, turn_id, prompt)

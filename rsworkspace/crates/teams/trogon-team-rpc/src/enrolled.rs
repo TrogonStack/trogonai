@@ -5,10 +5,13 @@
 //! ID come only from [`TrustedTeamSessionRuntime`]. Peer assignment text is
 //! never consulted for identity.
 
+mod direct;
 mod one_shot;
 #[cfg(test)]
 mod tests;
 
+pub use direct::DirectAssignment;
+use direct::Sender;
 pub use one_shot::run_enrolled_once;
 
 use std::future::Future;
@@ -40,6 +43,8 @@ pub enum TrustedPeerRunError {
     Attachment,
     #[error("acp session bind failed")]
     AcpBind,
+    #[error("the managed reply was already acknowledged")]
+    ReplyAcknowledged,
     #[error("managed peer run failed")]
     Run,
     #[error("peer delivery confirmed but ACP responder shutdown was not confirmed")]
@@ -77,7 +82,7 @@ pub struct TrustedPeerRun {
     review: Option<Review>,
     /// Opt-in sender pin for [`run_enrolled_once`] only: consume the managed
     /// reply to this original from the named reviewer.
-    expected_reply: Option<ExpectedReply>,
+    sender: Option<Sender>,
 }
 
 impl TrustedPeerRun {
@@ -104,7 +109,7 @@ impl TrustedPeerRun {
                 value: Some(assignment.team_id),
             },
             review: None,
-            expected_reply: None,
+            sender: None,
         })
     }
 
@@ -116,7 +121,7 @@ impl TrustedPeerRun {
         project: ProjectId,
         strategy: ReviewPromptStrategy,
     ) -> Result<Self, TrustedPeerRunError> {
-        if self.expected_reply.is_some() {
+        if self.sender.is_some() {
             return Err(TrustedPeerRunError::Assignment);
         }
         let scope = self.review_scope(project)?;
@@ -127,15 +132,25 @@ impl TrustedPeerRun {
     /// Opt in to a sender one-turn consumer pinned to the managed reply for
     /// `original` from `reviewer`. Only [`run_enrolled_once`] honors this pin;
     /// it is incompatible with signed review and with the sender reviewing itself.
-    pub fn with_expected_reply(mut self, original: MessageId, reviewer: PeerId) -> Result<Self, TrustedPeerRunError> {
+    pub fn with_expected_reply(self, original: MessageId, reviewer: PeerId) -> Result<Self, TrustedPeerRunError> {
+        self.with_sender(Sender::Accepted(ExpectedReply { original, reviewer }))
+    }
+
+    /// Send the assignment and consume its reply on the same verified attachment.
+    pub fn with_direct_assignment(self, assignment: DirectAssignment) -> Result<Self, TrustedPeerRunError> {
+        assignment.require_scope(&self)?;
+        self.with_sender(Sender::Direct(assignment))
+    }
+
+    fn with_sender(mut self, sender: Sender) -> Result<Self, TrustedPeerRunError> {
         if self.review.is_some()
-            || self.expected_reply.is_some()
+            || self.sender.is_some()
             || self.max_turns != NonZeroU32::MIN
-            || reviewer == *self.identity.peer_id()
+            || sender.reviewer() == self.identity.peer_id()
         {
             return Err(TrustedPeerRunError::Assignment);
         }
-        self.expected_reply = Some(ExpectedReply { original, reviewer });
+        self.sender = Some(sender);
         Ok(self)
     }
 
@@ -183,7 +198,7 @@ pub async fn run_enrolled_attached(
     acp: async_nats::Client,
     run: TrustedPeerRun,
 ) -> Result<(), TrustedPeerRunError> {
-    if run.expected_reply.is_some() {
+    if run.sender.is_some() {
         return Err(TrustedPeerRunError::Assignment);
     }
     enroll_and_run(rpc, &run, async |attachment| {

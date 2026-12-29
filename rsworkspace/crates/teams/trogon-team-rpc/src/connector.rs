@@ -1,8 +1,10 @@
 //! A single consumer for one attached Session. The Peer histories, including
 //! the sender's idempotency index, are the recovery point on reconnect.
 
+mod acknowledgment;
 mod claimed;
 mod once;
+pub use acknowledgment::acknowledge;
 pub use claimed::{ClaimedAssignment, run_claimed};
 pub use once::{ExpectedReply, run_attached_reply};
 pub(crate) use once::{hold_sender_binding, run_attached_once_confirmed};
@@ -143,16 +145,6 @@ pub(crate) async fn report_presence(
     .await
     .map_err(|_| anyhow!("managed lease lost"))
     .map(|_| ())
-}
-
-async fn acknowledge(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, batch: &peer::PeerBatch) -> Result<()> {
-    rpc.acknowledge_batch(&peer::AcknowledgeBatchRequest {
-        attachment_ref: attachment.clone().into(),
-        batch_id: batch.batch_id.clone(),
-    })
-    .await
-    .map_err(|_| anyhow!("peer acknowledgment unconfirmed"))?;
-    Ok(())
 }
 
 fn reply_id(message: &peer::MessageMetadata) -> Result<Option<trogon_peer::MessageId>> {

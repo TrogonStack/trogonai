@@ -137,14 +137,7 @@ impl Cycle<'_> {
     }
 
     async fn acknowledge(&self, batch: &peer::PeerBatch) -> Result<()> {
-        self.rpc
-            .acknowledge_batch(&peer::AcknowledgeBatchRequest {
-                attachment_ref: self.attachment.clone().into(),
-                batch_id: batch.batch_id.clone(),
-            })
-            .await
-            .map_err(|_| anyhow!("review acknowledgment unconfirmed"))?;
-        Ok(())
+        trogon_team_rpc::acknowledge_managed_batch(self.rpc, self.attachment, batch).await
     }
 
     async fn forward(

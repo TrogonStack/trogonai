@@ -6,15 +6,15 @@
 #[cfg(test)]
 mod tests;
 
+use super::acknowledgment::transient_receipt_error;
 use anyhow::{Result, anyhow, ensure};
 use tokio::time::{MissedTickBehavior, interval, timeout};
 use trogon_peer::{MessageId, PeerId};
-use trogon_peer_nats::{PeerRequestError, PeerRpcClient, PeerRpcClientError};
-use trogonai_proto::google::rpc::Code;
+use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
 use trogonai_proto::peers::v1alpha1 as peer;
 
 use super::{HandoffCapacityError, acknowledge, deliver, heartbeat, prepare, report_presence};
-use crate::constants::{POLL, TURN_TIMEOUT};
+use crate::constants::{POLL, ROSTER_PAGE_BOUND, TURN_TIMEOUT};
 
 /// Sender pin for one managed reply: the original request, the reviewer who must
 /// send it, and the live attachment that must be the exact recipient.
@@ -83,7 +83,7 @@ pub async fn run_attached_reply(
         "invalid reviewer"
     );
     let expected = ExpectedReply { original, reviewer };
-    run_attached_once_confirmed(rpc, attachment, Some(&expected), prompt).await
+    run_attached_once_confirmed(rpc, attachment, Some(&expected), false, prompt).await
 }
 
 /// Process one dedicated presentation and wait for acknowledgment if it generated a reply.
@@ -91,6 +91,7 @@ pub(crate) async fn run_attached_once_confirmed<F>(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
     expected: Option<&ExpectedReply>,
+    owned_sender: bool,
     mut prompt: F,
 ) -> Result<()>
 where
@@ -130,6 +131,11 @@ where
                 .as_deref()
                 .ok_or_else(|| anyhow!("missing managed sender"))?
                 .to_owned();
+            // The reviewer may leave immediately after reading the ACK.
+            // Establish presence before spending this Session's only turn.
+            if owned_sender && let Some(pin) = expected {
+                observe_reviewer(rpc, attachment, &pin.reviewer, Visibility::Present).await?;
+            }
             let mut remaining = 1;
             let committed = match deliver(rpc, attachment, batch, message, &mut remaining, &mut prompt).await {
                 Err(error) if error.is::<HandoffCapacityError>() => continue,
@@ -182,19 +188,7 @@ async fn await_receipt(
             // run again, and a lost heartbeat still ends the outer worker.
             let saved = match read().await {
                 Ok(saved) => saved,
-                Err(PeerRpcClientError::Request(PeerRequestError::Transport(error)))
-                    if matches!(
-                        error.kind(),
-                        async_nats::RequestErrorKind::TimedOut | async_nats::RequestErrorKind::NoResponders
-                    ) =>
-                {
-                    continue;
-                }
-                Err(PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(error)))
-                    if matches!(error.code().code(), Code::UNAVAILABLE | Code::DEADLINE_EXCEEDED) =>
-                {
-                    continue;
-                }
+                Err(error) if transient_receipt_error(&error) => continue,
                 Err(_) => return Err(anyhow!("managed reply acknowledgment lost")),
             };
             if managed_reply_acknowledged(&saved, attachment, request_id, reply_id, recipient)? {
@@ -248,16 +242,33 @@ fn managed_reply_acknowledged(
     }
 }
 
-// The reviewer's final status read requires both live Session bindings. The
-// sender already acknowledged the reply. Hold its binding until the reviewer
-// leaves the live roster, without treating absence as a delivery receipt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Visibility {
+    Present,
+    Absent,
+}
+
+// The reviewer needs both live bindings to read the receipt. A roster change
+// controls only the sender lifetime. It cannot confirm delivery.
 pub(crate) async fn hold_sender_binding(
     rpc: &PeerRpcClient,
     attachment: &peer::AttachmentRef,
     reviewer: &PeerId,
 ) -> Result<()> {
     let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
-    let wait = wait_for_departure(reviewer, async |page_token| {
+    tokio::select! {
+        result = heartbeat(rpc, attachment, capability, || true, None) => result,
+        result = observe_reviewer(rpc, attachment, reviewer, Visibility::Absent) => result,
+    }
+}
+
+async fn observe_reviewer(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    reviewer: &PeerId,
+    visibility: Visibility,
+) -> Result<()> {
+    let wait = wait_for_reviewer(reviewer, visibility, async |page_token| {
         rpc.roster(&peer::RosterRequest {
             attachment_ref: attachment.clone().into(),
             page_token,
@@ -266,39 +277,49 @@ pub(crate) async fn hold_sender_binding(
         .await
         .map_err(|_| anyhow!("reviewer presence unavailable"))
     });
-    tokio::select! {
-        result = heartbeat(rpc, attachment, capability, || true, None) => result,
-        result = timeout(TURN_TIMEOUT, wait) => result?,
-    }
+    timeout(TURN_TIMEOUT, wait).await?
 }
 
-async fn wait_for_departure(
+async fn wait_for_reviewer(
     reviewer: &PeerId,
+    visibility: Visibility,
     mut roster: impl AsyncFnMut(Option<String>) -> Result<peer::RosterResponse>,
 ) -> Result<()> {
     let mut ticks = interval(POLL);
     ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
         ticks.tick().await;
-        let mut token = None;
-        loop {
-            let page = roster(token.clone()).await?;
-            if page
-                .peers
-                .iter()
-                .any(|p| p.peer_id.as_deref() == Some(reviewer.as_str()))
-            {
-                break;
-            }
-            let Some(next) = page.next_page_token.filter(|s| !s.is_empty()) else {
-                return Ok(());
-            };
-            let next = PeerId::parse(next)?;
-            ensure!(
-                token.as_deref().is_none_or(|prev| prev < next.as_str()),
-                "roster did not advance"
-            );
-            token = Some(next.to_string());
+        let present = reviewer_on_roster(reviewer, &mut roster).await?;
+        if present != (visibility == Visibility::Present) {
+            continue;
         }
+        return Ok(());
     }
+}
+
+async fn reviewer_on_roster(
+    reviewer: &PeerId,
+    mut roster: impl AsyncFnMut(Option<String>) -> Result<peer::RosterResponse>,
+) -> Result<bool> {
+    let mut token = None;
+    for _ in 0..=ROSTER_PAGE_BOUND {
+        let page = roster(token.clone()).await?;
+        if page
+            .peers
+            .iter()
+            .any(|peer| peer.peer_id.as_deref() == Some(reviewer.as_str()))
+        {
+            return Ok(true);
+        }
+        let Some(next) = page.next_page_token.filter(|s| !s.is_empty()) else {
+            return Ok(false);
+        };
+        let next = PeerId::parse(next)?;
+        ensure!(
+            token.as_deref().is_none_or(|prev| prev < next.as_str()),
+            "roster did not advance"
+        );
+        token = Some(next.to_string());
+    }
+    Err(anyhow!("roster exceeded page bound"))
 }

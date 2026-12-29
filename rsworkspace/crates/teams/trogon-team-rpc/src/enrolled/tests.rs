@@ -490,7 +490,7 @@ fn expected_reply_is_one_shot_only_and_rejects_self() -> Result<(), TrustedPeerR
     let reviewer = PeerId::parse("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
         .map_err(|_| TrustedPeerRunError::Assignment)?;
     let pinned = run().with_expected_reply(original.clone(), reviewer.clone())?;
-    assert!(pinned.expected_reply.is_some());
+    assert!(pinned.sender.is_some());
     assert!(pinned.review.is_none());
     assert_eq!(pinned.check_one_shot(), Ok(()));
 

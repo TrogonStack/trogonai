@@ -35,6 +35,10 @@ pub async fn run_enrolled_once(
 ) -> Result<(), TrustedPeerRunError> {
     run.check_one_shot()?;
     enroll_and_run(rpc, &run, async |attachment| {
+        let expected = match &run.sender {
+            Some(sender) => Some(sender.pin(rpc, &attachment).await?),
+            None => None,
+        };
         let mut invoke = Some(invoke);
         let mut shutdown = Ok(());
         let prompt = async |id: &str, text: &str| {
@@ -74,10 +78,10 @@ pub async fn run_enrolled_once(
             shutdown = stopped;
             Ok(answer)
         };
-        run_attached_once_confirmed(rpc, &attachment, run.expected_reply.as_ref(), prompt)
+        run_attached_once_confirmed(rpc, &attachment, expected.as_ref(), true, prompt)
             .await
             .map_err(|_| TrustedPeerRunError::Run)?;
-        if let Some(expected) = &run.expected_reply {
+        if let Some(expected) = &expected {
             hold_sender_binding(rpc, &attachment, &expected.reviewer)
                 .await
                 .map_err(|_| TrustedPeerRunError::ReviewerShutdown)?;
