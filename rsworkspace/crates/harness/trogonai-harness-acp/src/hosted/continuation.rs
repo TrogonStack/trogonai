@@ -58,16 +58,42 @@ fn normalize(item: &mut Value) -> Option<()> {
         let fields = item.as_object_mut()?;
         fields.remove("id");
         fields.remove("status");
+        if fields.get("phase").is_some_and(Value::is_null) {
+            fields.remove("phase");
+        }
         if let Some(parts) = fields.get_mut("content").and_then(Value::as_array_mut) {
             for part in parts {
-                if part["annotations"].as_array().is_some_and(Vec::is_empty) {
-                    part.as_object_mut()?.remove("annotations");
+                for key in ["annotations", "logprobs"] {
+                    if part[key].as_array().is_some_and(Vec::is_empty) {
+                        part.as_object_mut()?.remove(key);
+                    }
                 }
             }
         }
     }
     item.sort_all_objects();
     Some(())
+}
+
+// The gateway replays one text part per message, then the tool calls. A parent
+// with a different layout or extra provider state cannot match that prefix.
+fn replayable_message(item: &Value) -> Option<()> {
+    let [part] = item["content"].as_array()?.as_slice() else {
+        return None;
+    };
+    if let Some(phase) = item.get("phase") {
+        super::history::Phase::deserialize(phase).ok()?;
+    }
+    (item
+        .as_object()?
+        .keys()
+        .all(|key| matches!(key.as_str(), "type" | "role" | "content" | "phase"))
+        && part
+            .as_object()?
+            .keys()
+            .all(|key| matches!(key.as_str(), "type" | "text"))
+        && part["text"].as_str().is_some_and(|text| !text.is_empty()))
+    .then_some(())
 }
 
 impl Candidate {
@@ -87,13 +113,26 @@ impl Candidate {
             return None;
         }
         let id = response["id"].as_str().filter(|id| valid_response_id(id))?;
+        if self.items.iter().any(|item| item["type"] == "reasoning") {
+            return None;
+        }
+        let mut saw_call = false;
         for output in response["output"].as_array()? {
-            // Hidden reasoning has no lossless representation in a host transcript.
-            if !matches!(output["type"].as_str()?, "message" | "function_call") {
-                return None;
-            }
             let mut item = output.clone();
             normalize(&mut item)?;
+            match item["type"].as_str()? {
+                "message" if !saw_call => replayable_message(&item)?,
+                "function_call"
+                    if trogonai_harness_gateway::portable_tool_call_id(item["call_id"].as_str()?)
+                        && item
+                            .as_object()?
+                            .keys()
+                            .all(|key| matches!(key.as_str(), "type" | "call_id" | "name" | "arguments")) =>
+                {
+                    saw_call = true;
+                }
+                _ => return None,
+            }
             self.items.push(item);
         }
         let items = self.items.len();

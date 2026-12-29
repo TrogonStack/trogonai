@@ -7,7 +7,8 @@ use serde_json::{Map, Value};
 use trogonai_harness_images::{MAX_RESULT_FRAME_BYTES, MAX_TOOL_IMAGES, validate_image};
 use trogonai_harness_tooling::host_tool_runtime::MAX_NAME_BYTES;
 use trogonai_harness_types::{
-    MAX_CONVERSATION_IDENTITY_BYTES, Message, ToolCall, ToolCallId, ToolImage, ToolName, ToolResultMemory, ToolStatus,
+    MAX_CONVERSATION_IDENTITY_BYTES, Message, ProviderReplay, ProviderSelection, ToolCall, ToolCallId, ToolImage,
+    ToolName, ToolResultMemory, ToolStatus,
 };
 
 #[derive(Deserialize, Serialize)]
@@ -24,6 +25,8 @@ pub(super) enum HistoryMessage {
     Assistant {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<Phase>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tool_calls: Vec<HistoryCall>,
     },
@@ -38,6 +41,26 @@ pub(super) enum HistoryMessage {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         images: Vec<HistoryImage>,
     },
+}
+
+#[derive(Deserialize, Serialize, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Phase {
+    Commentary,
+    FinalAnswer,
+}
+
+// Only text spans cross the hosted boundary. Reasoning and provider IDs stay private.
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum ReplayPart {
+    Message {
+        offset: usize,
+        length: usize,
+        phase: Option<Phase>,
+    },
+    #[serde(other)]
+    Other,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -84,34 +107,108 @@ pub(super) struct HistoryImage {
     data: String,
 }
 
-pub(super) fn decode(history: Vec<HistoryMessage>) -> Result<Vec<Message>, ()> {
+pub(super) fn decode(
+    history: Vec<HistoryMessage>,
+    responses_route: Option<&ProviderSelection>,
+) -> Result<Vec<Message>, ()> {
     let messages = history
         .into_iter()
-        .map(HistoryMessage::into_message)
+        .map(|entry| entry.into_message(responses_route))
         .collect::<Result<Vec<_>, _>>()?;
     validate(&messages)?;
     Ok(messages)
 }
 
-pub(crate) fn encode(messages: &[Message]) -> Result<Value, ()> {
+pub(super) fn encode(messages: &[Message], responses_route: Option<&ProviderSelection>) -> Result<Value, ()> {
     validate(messages)?;
-    let history = messages
-        .iter()
-        .map(HistoryMessage::from_message)
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut history = Vec::with_capacity(messages.len());
+    for message in messages {
+        if let Some(replay) = message.provider_replay()
+            && responses_route.is_some_and(|route| replay.matches(route))
+            && let Message::Assistant {
+                content: Some(text),
+                tool_calls,
+                ..
+            } = message
+            && append_spans(&mut history, replay, text, tool_calls)?
+        {
+            continue;
+        }
+        history.push(HistoryMessage::from_message(message)?);
+    }
     serde_json::to_value(history).map_err(|_| ())
 }
 
+fn append_spans(
+    history: &mut Vec<HistoryMessage>,
+    replay: &ProviderReplay,
+    text: &str,
+    calls: &[ToolCall],
+) -> Result<bool, ()> {
+    let parts: Vec<ReplayPart> = serde_json::from_str(&replay.parts_json).map_err(|_| ())?;
+    let mut end = 0;
+    for part in parts {
+        let ReplayPart::Message { offset, length, phase } = part else {
+            continue;
+        };
+        let separator = if end == 0 {
+            ""
+        } else {
+            ProviderReplay::MESSAGE_SEPARATOR
+        };
+        if text.get(end..offset) != Some(separator) || length == 0 {
+            return Err(());
+        }
+        end = offset.checked_add(length).ok_or(())?;
+        history.push(HistoryMessage::Assistant {
+            text: Some(text.get(offset..end).ok_or(())?.to_owned()),
+            phase,
+            tool_calls: if end == text.len() {
+                calls.iter().map(HistoryCall::from_call).collect::<Result<_, _>>()?
+            } else {
+                Vec::new()
+            },
+        });
+    }
+    if end != 0 && end != text.len() {
+        return Err(());
+    }
+    Ok(end != 0)
+}
+
 impl HistoryMessage {
-    fn into_message(self) -> Result<Message, ()> {
+    fn into_message(self, responses_route: Option<&ProviderSelection>) -> Result<Message, ()> {
         match self {
             Self::User { text } => Ok(Message::user(text)),
-            Self::Assistant { text, tool_calls } => {
+            Self::Assistant {
+                text,
+                phase,
+                tool_calls,
+            } => {
                 let calls = tool_calls
                     .into_iter()
                     .map(HistoryCall::into_call)
                     .collect::<Result<_, _>>()?;
-                Ok(Message::assistant(text, calls))
+                if phase.is_some() && text.as_deref().is_none_or(str::is_empty) {
+                    return Err(());
+                }
+                let (Some(phase), Some(source), Some(content)) = (phase, responses_route, &text) else {
+                    return Ok(Message::assistant(text, calls));
+                };
+                let part = ReplayPart::Message {
+                    offset: 0,
+                    length: content.len(),
+                    phase: Some(phase),
+                };
+                Ok(Message::Assistant {
+                    content: text,
+                    tool_calls: calls,
+                    provider_replay: Some(ProviderReplay {
+                        source: source.clone(),
+                        parts_json: serde_json::to_string(&[part]).map_err(|_| ())?,
+                    }),
+                    standalone_response: false,
+                })
             }
             Self::Tool {
                 tool_call_id,
@@ -153,6 +250,7 @@ impl HistoryMessage {
                 content, tool_calls, ..
             } => Ok(Self::Assistant {
                 text: content.clone(),
+                phase: None,
                 tool_calls: tool_calls
                     .iter()
                     .map(HistoryCall::from_call)

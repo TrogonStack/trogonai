@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trogonai_harness_agent::model_call_hook::ModelCallReport;
-use trogonai_harness_types::{Message, ProviderUsage, StepId};
+use trogonai_harness_types::{Message, ProviderReplay, ProviderSelection, ProviderUsage, StepId};
 
 use super::{HostedTurn, history};
 use crate::jsonrpc::{self, RpcError, error_code};
@@ -43,15 +43,17 @@ pub(crate) struct TurnRecord {
     export: bool,
     pub(crate) track: bool,
     usage: bool,
+    responses_route: Option<ProviderSelection>,
     progress: Mutex<Progress>,
 }
 
 impl TurnRecord {
-    pub(super) fn new(export: bool, track: bool, usage: bool) -> Self {
+    pub(super) fn new(export: bool, track: bool, usage: bool, responses_route: Option<ProviderSelection>) -> Self {
         Self {
             export,
             track,
             usage,
+            responses_route,
             progress: Mutex::default(),
         }
     }
@@ -96,10 +98,20 @@ impl TurnRecord {
                 .skip_while(|message| matches!(message, Message::System { .. }))
                 .cloned()
                 .collect();
-            state.transcript.push(Message::assistant(
-                report.reply.content.clone(),
-                report.reply.tool_calls.clone(),
-            ));
+            let provider_replay = self
+                .responses_route
+                .as_ref()
+                .zip(report.reply.provider_state_json.as_ref())
+                .map(|(source, parts_json)| ProviderReplay {
+                    source: source.clone(),
+                    parts_json: parts_json.clone(),
+                });
+            state.transcript.push(Message::Assistant {
+                content: report.reply.content.clone(),
+                tool_calls: report.reply.tool_calls.clone(),
+                provider_replay,
+                standalone_response: false,
+            });
         }
         let received = std::mem::take(&mut state.pending);
         state.received.extend(received.iter().cloned());
@@ -190,9 +202,14 @@ impl HostedTurn {
             {
                 state.transcript.push(result);
             }
-            match history::encode(&state.transcript) {
+            match history::encode(&state.transcript, record.responses_route.as_ref()) {
                 Ok(history) if !state.transcript.is_empty() => meta["history"] = history,
-                _ => meta["historyUnavailable"] = Value::from("incomplete"),
+                _ => {
+                    if let Some(fields) = meta.as_object_mut() {
+                        fields.remove("responseCheckpoint");
+                    }
+                    meta["historyUnavailable"] = Value::from("incomplete");
+                }
             }
         }
         if self.protocol_version == ProtocolVersion::V2 {
@@ -229,6 +246,9 @@ pub(crate) fn bound_response(response: &mut Value) {
     }
     let meta = hosted_metadata(response);
     if meta.as_object_mut().and_then(|obj| obj.remove("history")).is_some() {
+        if let Some(fields) = meta.as_object_mut() {
+            fields.remove("responseCheckpoint");
+        }
         meta["historyUnavailable"] = Value::from("frame_limit");
     }
     if fits(response) {
