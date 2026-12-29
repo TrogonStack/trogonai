@@ -1,11 +1,12 @@
-//! Authoritative Agent revision reads over protected registry history.
+//! Authoritative Agent revision reads and trusted writes over protected
+//! registry history.
 //!
-//! No Agent registry writer or service exists in this checkout. This module
-//! therefore defines the complete storage and authority contract it needs
-//! instead of guessing a production subject layout. A real writer must adopt
-//! the same [`AgentRevisionHistoryConfig`] binding, write contract-shaped
-//! `AgentEvent` payloads through the decider runtime, and provision the
-//! protected stream. Until then, no production Agent history can be opened.
+//! [`provision_agent_revision_history_stream`] is the operator/test path that
+//! creates or validates the protected stream. [`AgentRevisionWriter`] is the
+//! runtime append capability. Opening it never provisions storage. Both the
+//! reader and writer bind the same explicit [`AgentRevisionHistoryConfig`] and
+//! `{prefix}.{hex(agent_id)}` subject layout. The writer builds contract-shaped
+//! `AgentEvent` payloads itself and appends them through the decider runtime.
 
 use std::collections::BTreeSet;
 
@@ -18,7 +19,7 @@ use trogon_decider_nats::{
 };
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamPosition, StreamRead,
+    ReadStreamRequest, ReadStreamResponse, StreamEvent, StreamPosition, StreamRead,
 };
 use trogon_nats::DottedNatsToken;
 use trogon_nats::jetstream::{is_create_stream_already_exists, is_get_stream_not_found};
@@ -27,11 +28,16 @@ use crate::artifact::{AgentConfigurationArtifactReadError, AgentConfigurationArt
 use crate::wire::{agent, agent_state};
 
 mod constants;
+mod writer;
 
 pub use constants::{
     DEFAULT_MAX_AGENT_REVISION_EVENTS, MAX_AGENT_EVENT_BYTES, MAX_AGENT_HISTORY_BYTES, MAX_AGENT_ID_BYTES,
 };
 use constants::{HISTORY_STREAM_MAX_BYTES, HISTORY_STREAM_MAX_MESSAGES};
+pub use writer::{
+    ActivateProposalCommand, ActivateRevertCommand, AgentProvisionCommand, AgentRevisionWrite, AgentRevisionWriteError,
+    AgentRevisionWriteOutcome, AgentRevisionWriter,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentRevisionHistoryConfig {
@@ -199,8 +205,7 @@ impl StreamSubjectResolver<AgentRevisionStreamId> for AgentRevisionSubjects {
         events_stream: &jetstream::stream::Stream,
         stream_id: &AgentRevisionStreamId,
     ) -> Result<SubjectState, Self::Error> {
-        let info = events_stream.get_info().await?;
-        validate_stream_config(&self.config, &info.config)?;
+        require_current_stream(events_stream, &self.config).await?;
         let subject = self.subject(stream_id)?;
         let current_position = subject_current_position(events_stream, &subject).await?;
         Ok(SubjectState {
@@ -238,6 +243,24 @@ impl AgentRevisionHistory {
     pub fn config(&self) -> &AgentRevisionHistoryConfig {
         &self.subjects.config
     }
+
+    async fn require_current_profile(&self) -> Result<(), AgentRevisionHistoryError> {
+        require_current_stream(&self.stream, &self.subjects.config).await
+    }
+}
+
+async fn require_current_stream(
+    stream: &jetstream::stream::Stream,
+    config: &AgentRevisionHistoryConfig,
+) -> Result<(), AgentRevisionHistoryError> {
+    let info = stream
+        .get_info()
+        .await
+        .map_err(|_| AgentRevisionHistoryError::Unavailable)?;
+    if info.created != stream.cached_info().created {
+        return Err(AgentRevisionHistoryError::ProfileMismatch);
+    }
+    validate_stream_config(config, &info.config)
 }
 
 impl StreamRead<AgentRevisionStreamId> for AgentRevisionHistory {
@@ -269,6 +292,7 @@ impl StreamRead<AgentRevisionStreamId> for AgentRevisionHistory {
             current_position.as_u64(),
         )
         .await?;
+        self.require_current_profile().await?;
         Ok(ReadStreamResponse {
             current_position: Some(current_position),
             events,
@@ -303,6 +327,7 @@ impl StreamRead<AgentRevisionStreamId> for AgentRevisionHistory {
             max_events,
         )
         .await?;
+        self.require_current_profile().await?;
         Ok(ReadStreamResponse {
             current_position: Some(current_position),
             events,
@@ -905,6 +930,20 @@ pub struct AgentRevisionRead {
 }
 
 impl AgentRevisionRead {
+    fn from_parts(
+        reference: agent::AgentRevisionRef,
+        revision: agent::AgentRevision,
+        configuration: agent::AgentConfigurationRef,
+        lifecycle: agent::AgentLifecycle,
+    ) -> Self {
+        Self {
+            reference,
+            revision,
+            configuration,
+            lifecycle,
+        }
+    }
+
     pub fn reference(&self) -> &agent::AgentRevisionRef {
         &self.reference
     }
@@ -1100,65 +1139,10 @@ impl AgentRevisionReader {
         stream_id: &AgentRevisionStreamId,
         revision_number: u64,
     ) -> Result<AgentRevisionRead, AgentRevisionReadError> {
-        let response = self
-            .history
-            .read_stream_bounded(
-                ReadStreamRequest {
-                    stream_id,
-                    from: ReadFrom::Beginning,
-                },
-                self.max_events.saturating_add(1),
-            )
-            .await?;
-        if response.events.len() as u64 > self.max_events {
-            return Err(AgentRevisionReadError::TooManyEvents);
-        }
-        if response.events.is_empty() {
-            return if response.current_position.is_some() {
-                Err(AgentRevisionReadError::IncompleteHistory)
-            } else {
-                Err(AgentRevisionReadError::MissingHistory)
-            };
-        }
-        let mut state = AgentRegistryState::default();
-        let mut previous: Option<StreamPosition> = None;
-        let mut event_ids = BTreeSet::new();
-        let mut total_bytes = 0usize;
-        for event in &response.events {
-            total_bytes = total_bytes.saturating_add(event.event.content.len());
-            if event.event.content.len() > MAX_AGENT_EVENT_BYTES {
-                return Err(AgentRevisionReadError::EventTooLarge);
-            }
-            if total_bytes > MAX_AGENT_HISTORY_BYTES {
-                return Err(AgentRevisionReadError::HistoryTooLarge);
-            }
-            if event.stream_id != stream_id.as_str()
-                || previous.is_some_and(|position| position >= event.stream_position)
-                || !event_ids.insert(event.event.id)
-            {
-                return Err(AgentRevisionReadError::IncompleteHistory);
-            }
-            let decoded = event
-                .decode::<AgentRegistryEvent>()
-                .map_err(|error| AgentRevisionReadError::Decode(error.to_string()))?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
-                return Err(AgentRevisionReadError::UnknownEvent(event.event.r#type.clone()));
-            };
-            state = state
-                .evolve(&decoded)
-                .map_err(|error| AgentRevisionReadError::Evolve(error.to_string()))?;
-            previous = Some(event.stream_position);
-        }
-        if previous != response.current_position {
-            return Err(AgentRevisionReadError::IncompleteHistory);
-        }
-        state
-            .validate()
-            .map_err(|error| AgentRevisionReadError::Evolve(error.to_string()))?;
-        let agent = state.present().ok_or(AgentRevisionReadError::MissingHistory)?;
-        if agent.agent_id != stream_id.as_str() {
-            return Err(AgentRevisionReadError::StreamIdentityMismatch);
-        }
+        let replayed = replay_registry(&self.history, stream_id, self.max_events).await?;
+        let Some(agent) = replayed.state.present() else {
+            return Err(AgentRevisionReadError::MissingHistory);
+        };
         let lifecycle = agent
             .lifecycle
             .as_known()
@@ -1179,11 +1163,92 @@ impl AgentRevisionReader {
             .as_option()
             .cloned()
             .ok_or(AgentRevisionReadError::RevisionNotFound)?;
-        Ok(AgentRevisionRead {
+        Ok(AgentRevisionRead::from_parts(
             reference,
             revision,
             configuration,
             lifecycle,
-        })
+        ))
     }
+}
+
+#[derive(Clone, Debug)]
+struct ReplayedAgentRegistry {
+    state: AgentRegistryState,
+    current_position: Option<StreamPosition>,
+    events: Vec<StreamEvent>,
+}
+
+async fn replay_registry(
+    history: &AgentRevisionHistory,
+    stream_id: &AgentRevisionStreamId,
+    max_events: u64,
+) -> Result<ReplayedAgentRegistry, AgentRevisionReadError> {
+    let response = history
+        .read_stream_bounded(
+            ReadStreamRequest {
+                stream_id,
+                from: ReadFrom::Beginning,
+            },
+            max_events.saturating_add(1),
+        )
+        .await?;
+    if response.events.len() as u64 > max_events {
+        return Err(AgentRevisionReadError::TooManyEvents);
+    }
+    if response.events.is_empty() {
+        return if response.current_position.is_some() {
+            Err(AgentRevisionReadError::IncompleteHistory)
+        } else {
+            Ok(ReplayedAgentRegistry {
+                state: AgentRegistryState::default(),
+                current_position: None,
+                events: Vec::new(),
+            })
+        };
+    }
+    let mut state = AgentRegistryState::default();
+    let mut previous: Option<StreamPosition> = None;
+    let mut event_ids = BTreeSet::new();
+    let mut total_bytes = 0usize;
+    for event in &response.events {
+        total_bytes = total_bytes.saturating_add(event.event.content.len());
+        if event.event.content.len() > MAX_AGENT_EVENT_BYTES {
+            return Err(AgentRevisionReadError::EventTooLarge);
+        }
+        if total_bytes > MAX_AGENT_HISTORY_BYTES {
+            return Err(AgentRevisionReadError::HistoryTooLarge);
+        }
+        if event.stream_id != stream_id.as_str()
+            || previous.is_some_and(|position| position >= event.stream_position)
+            || !event_ids.insert(event.event.id)
+        {
+            return Err(AgentRevisionReadError::IncompleteHistory);
+        }
+        let decoded = event
+            .decode::<AgentRegistryEvent>()
+            .map_err(|error| AgentRevisionReadError::Decode(error.to_string()))?;
+        let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            return Err(AgentRevisionReadError::UnknownEvent(event.event.r#type.clone()));
+        };
+        state = state
+            .evolve(&decoded)
+            .map_err(|error| AgentRevisionReadError::Evolve(error.to_string()))?;
+        previous = Some(event.stream_position);
+    }
+    if previous != response.current_position {
+        return Err(AgentRevisionReadError::IncompleteHistory);
+    }
+    state
+        .validate()
+        .map_err(|error| AgentRevisionReadError::Evolve(error.to_string()))?;
+    let agent = state.present().ok_or(AgentRevisionReadError::MissingHistory)?;
+    if agent.agent_id != stream_id.as_str() {
+        return Err(AgentRevisionReadError::StreamIdentityMismatch);
+    }
+    Ok(ReplayedAgentRegistry {
+        state,
+        current_position: response.current_position,
+        events: response.events,
+    })
 }

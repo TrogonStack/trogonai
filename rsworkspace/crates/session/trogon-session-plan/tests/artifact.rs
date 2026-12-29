@@ -300,6 +300,69 @@ async fn reader_rejects_invalid_references_and_unknown_exact_digests() {
 }
 
 #[tokio::test]
+async fn retained_reader_and_writer_refuse_a_replaced_same_name_stream_even_with_restored_bytes() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_CONFIG_REPLACED");
+    provision_agent_configuration_artifact_stream(&js, &config)
+        .await
+        .unwrap();
+    let writer = AgentConfigurationArtifactWriter::open(js.clone(), config.clone())
+        .await
+        .unwrap();
+    let reader = AgentConfigurationArtifactReader::open(&js, config.clone())
+        .await
+        .unwrap();
+
+    let configuration = agent::AgentConfiguration {
+        contract_version: 1,
+        description: "replaced stream".into(),
+        ..Default::default()
+    };
+    let mut original = configuration.encode_to_vec();
+    let version = original.windows(2).position(|window| window == [0x18, 0x01]).unwrap();
+    original.splice(version..=version + 1, [0x18, 0x81, 0x00]);
+    let artifact = stored(original.clone());
+    let reference = reference(&artifact);
+    assert_eq!(
+        writer.store_once(&artifact).await.unwrap(),
+        AgentConfigurationArtifactWriteOutcome::Created
+    );
+    assert_eq!(reader.lookup(&reference).await.unwrap().configuration_bytes, original);
+
+    js.delete_stream(config.stream_name()).await.unwrap();
+    provision_agent_configuration_artifact_stream(&js, &config)
+        .await
+        .unwrap();
+    let fresh_writer = AgentConfigurationArtifactWriter::open(js.clone(), config.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        fresh_writer.store_once(&artifact).await.unwrap(),
+        AgentConfigurationArtifactWriteOutcome::Created
+    );
+
+    assert!(matches!(
+        reader.lookup(&reference).await.err(),
+        Some(AgentConfigurationArtifactReadError::Store(
+            AgentConfigurationArtifactStoreError::IdentityMismatch
+        ))
+    ));
+    assert!(matches!(
+        writer.store_once(&artifact).await.err(),
+        Some(AgentConfigurationArtifactWriteError::Store(
+            AgentConfigurationArtifactStoreError::IdentityMismatch
+        ))
+    ));
+
+    let fresh_reader = AgentConfigurationArtifactReader::open(&js, config).await.unwrap();
+    assert_eq!(
+        fresh_reader.lookup(&reference).await.unwrap().configuration_bytes,
+        original
+    );
+}
+
+#[tokio::test]
 async fn protected_retention_is_rechecked_before_open_lookup_and_write() {
     let server = server().await;
     let js = server.jetstream().await;

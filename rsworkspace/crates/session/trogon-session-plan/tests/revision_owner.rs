@@ -6,13 +6,15 @@ use async_nats::jetstream;
 use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
-use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Evolve, Headers};
+use trogon_decider_runtime::{CommandId, Event, EventEncode, EventId, EventType, Evolve, Headers};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_session_plan::{
-    AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter,
-    AgentRegistryEvent, AgentRegistryState, AgentRevisionEvolveError, AgentRevisionHistoryConfig,
-    AgentRevisionHistoryError, AgentRevisionReadError, AgentRevisionReader, AgentRevisionStreamId,
-    provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
+    ActivateProposalCommand, ActivateRevertCommand, AgentConfigurationArtifactReader,
+    AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter, AgentProvisionCommand, AgentRegistryEvent,
+    AgentRegistryState, AgentRevisionEvolveError, AgentRevisionHistoryConfig, AgentRevisionHistoryError,
+    AgentRevisionReadError, AgentRevisionReader, AgentRevisionStreamId, AgentRevisionWriteError,
+    AgentRevisionWriteOutcome, AgentRevisionWriter, provision_agent_configuration_artifact_stream,
+    provision_agent_revision_history_stream,
     wire::{agent, agent_state},
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -156,6 +158,73 @@ async fn append_raw(
 async fn open_reader(js: &jetstream::Context, config: &AgentRevisionHistoryConfig) -> AgentRevisionReader {
     provision_agent_revision_history_stream(js, config).await.unwrap();
     AgentRevisionReader::open(js.clone(), config.clone()).await.unwrap()
+}
+
+async fn open_artifacts(
+    js: &jetstream::Context,
+    stream_name: &str,
+) -> (
+    AgentConfigurationArtifactStoreConfig,
+    AgentConfigurationArtifactWriter,
+    AgentConfigurationArtifactReader,
+) {
+    let artifact_config =
+        AgentConfigurationArtifactStoreConfig::new(stream_name, format!("test.{stream_name}.artifacts"), 1).unwrap();
+    provision_agent_configuration_artifact_stream(js, &artifact_config)
+        .await
+        .unwrap();
+    let writer = AgentConfigurationArtifactWriter::open(js.clone(), artifact_config.clone())
+        .await
+        .unwrap();
+    let reader = AgentConfigurationArtifactReader::open(js, artifact_config.clone())
+        .await
+        .unwrap();
+    (artifact_config, writer, reader)
+}
+
+async fn store_configuration(writer: &AgentConfigurationArtifactWriter, bytes: &[u8]) -> agent::AgentConfigurationRef {
+    let artifact = agent::StoredAgentConfiguration {
+        configuration_bytes: bytes.to_vec(),
+        configuration_digest: digest(bytes).into(),
+    };
+    writer.store_once(&artifact).await.unwrap();
+    agent::AgentConfigurationRef {
+        configuration_digest: artifact.configuration_digest,
+    }
+}
+
+async fn open_writer(
+    js: &jetstream::Context,
+    history_config: &AgentRevisionHistoryConfig,
+    artifacts: AgentConfigurationArtifactReader,
+) -> AgentRevisionWriter {
+    provision_agent_revision_history_stream(js, history_config)
+        .await
+        .unwrap();
+    AgentRevisionWriter::open(js.clone(), history_config.clone(), artifacts)
+        .await
+        .unwrap()
+}
+
+fn command_id(label: u128) -> CommandId {
+    CommandId::new(Uuid::from_u128(label))
+}
+
+fn provision_command(
+    command_id: CommandId,
+    agent_id: &str,
+    configuration: &agent::AgentConfigurationRef,
+) -> AgentProvisionCommand {
+    AgentProvisionCommand {
+        command_id,
+        agent_id: agent_id.into(),
+        display_name: "revision writer fixture".into(),
+        parent: "project-example".into(),
+        configuration: configuration.clone(),
+        public_identity_key: public_identity_key(),
+        provisioning_id: None,
+        fork_origin: None,
+    }
 }
 
 #[tokio::test]
@@ -499,4 +568,448 @@ async fn weakened_history_profile_is_refused() {
             _
         )))
     ));
+}
+
+#[tokio::test]
+async fn writer_open_never_provisions_storage() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_MISSING");
+    let (_, _, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_MISSING_ART").await;
+
+    let error = AgentRevisionWriter::open(js.clone(), config, artifacts).await.err();
+    assert!(matches!(
+        error,
+        Some(AgentRevisionWriteError::History(
+            AgentRevisionHistoryError::MissingStorage
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn trusted_writer_provisions_and_activates_after_independent_artifact_lookup() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_ACTIVATE");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_ACTIVATE_ART").await;
+    let writer = open_writer(&js, &config, artifacts.clone()).await;
+    let reader = AgentRevisionReader::open(js.clone(), config.clone())
+        .await
+        .unwrap()
+        .with_artifact_reader(artifacts);
+    let agent_id = "did:key:z6MkWriterActivate";
+    let first_configuration = store_configuration(&artifact_writer, b"writer first configuration").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+
+    let provisioned = writer
+        .provision(provision_command(command_id(1), agent_id, &first_configuration))
+        .await
+        .unwrap();
+    assert_eq!(provisioned.outcome(), AgentRevisionWriteOutcome::Applied);
+    assert_eq!(provisioned.revision().reference(), &first);
+    reader.read_active(&first).await.unwrap();
+
+    let second_configuration = store_configuration(&artifact_writer, b"writer second configuration").await;
+    let activated = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(2),
+            previous_revision: first.clone(),
+            configuration: second_configuration.clone(),
+            proposal_id: "proposal-writer-1".into(),
+        })
+        .await
+        .unwrap();
+    let second = revision_ref(agent_id, 2, &second_configuration);
+    assert_eq!(activated.outcome(), AgentRevisionWriteOutcome::Applied);
+    assert_eq!(activated.revision().reference(), &second);
+    assert_eq!(
+        reader.read_configuration(&second).await.unwrap().configuration_bytes(),
+        b"writer second configuration"
+    );
+}
+
+#[tokio::test]
+async fn trusted_writer_is_idempotent_for_the_same_command_id() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_IDEMPOTENT");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_IDEMPOTENT_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterIdempotent";
+    let configuration = store_configuration(&artifact_writer, b"idempotent configuration").await;
+    let command = provision_command(command_id(11), agent_id, &configuration);
+
+    let first = writer.provision(command.clone()).await.unwrap();
+    let retry = writer.provision(command).await.unwrap();
+    assert_eq!(first.outcome(), AgentRevisionWriteOutcome::Applied);
+    assert_eq!(retry.outcome(), AgentRevisionWriteOutcome::AlreadyApplied);
+    assert_eq!(first.revision().reference(), retry.revision().reference());
+    assert_eq!(first.stream_position(), retry.stream_position());
+}
+
+#[tokio::test]
+async fn inaccessible_configuration_artifact_fails_closed_before_append() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_ARTIFACT");
+    let (_, _, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_ARTIFACT_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let missing = configuration_ref(b"missing writer configuration");
+
+    let error = writer
+        .provision(provision_command(command_id(21), "did:key:z6MkWriterMissing", &missing))
+        .await
+        .err();
+    assert!(matches!(error, Some(AgentRevisionWriteError::Artifact(_))));
+    let reader = AgentRevisionReader::open(js.clone(), config).await.unwrap();
+    assert!(matches!(
+        reader.resolve("did:key:z6MkWriterMissing", 1).await,
+        Err(AgentRevisionReadError::MissingHistory)
+    ));
+}
+
+#[tokio::test]
+async fn stale_previous_revision_precondition_fails_closed() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_STALE");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_STALE_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterStale";
+    let first_configuration = store_configuration(&artifact_writer, b"stale first configuration").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    writer
+        .provision(provision_command(command_id(31), agent_id, &first_configuration))
+        .await
+        .unwrap();
+    let second_configuration = store_configuration(&artifact_writer, b"stale second configuration").await;
+    writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(32),
+            previous_revision: first.clone(),
+            configuration: second_configuration.clone(),
+            proposal_id: "proposal-stale-1".into(),
+        })
+        .await
+        .unwrap();
+
+    let third_configuration = store_configuration(&artifact_writer, b"stale third configuration").await;
+    let error = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(33),
+            previous_revision: first,
+            configuration: third_configuration,
+            proposal_id: "proposal-stale-2".into(),
+        })
+        .await
+        .err();
+    assert!(matches!(error, Some(AgentRevisionWriteError::StaleRevision)));
+}
+
+#[tokio::test]
+async fn duplicate_proposal_activation_conflicts() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_DUP_PROPOSAL");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_DUP_PROPOSAL_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterDup";
+    let first_configuration = store_configuration(&artifact_writer, b"dup first configuration").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    writer
+        .provision(provision_command(command_id(41), agent_id, &first_configuration))
+        .await
+        .unwrap();
+    let second_configuration = store_configuration(&artifact_writer, b"dup second configuration").await;
+    writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(42),
+            previous_revision: first.clone(),
+            configuration: second_configuration.clone(),
+            proposal_id: "shared-proposal".into(),
+        })
+        .await
+        .unwrap();
+    let second = revision_ref(agent_id, 2, &second_configuration);
+    let third_configuration = store_configuration(&artifact_writer, b"dup third configuration").await;
+
+    let error = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(43),
+            previous_revision: second,
+            configuration: third_configuration,
+            proposal_id: "shared-proposal".into(),
+        })
+        .await
+        .err();
+    assert!(matches!(error, Some(AgentRevisionWriteError::Conflict)));
+}
+
+#[tokio::test]
+async fn trusted_writer_can_revert_to_an_exact_retained_revision() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_REVERT");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_REVERT_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterRevert";
+    let first_configuration = store_configuration(&artifact_writer, b"revert first configuration").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    writer
+        .provision(provision_command(command_id(51), agent_id, &first_configuration))
+        .await
+        .unwrap();
+    let second_configuration = store_configuration(&artifact_writer, b"revert second configuration").await;
+    writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(52),
+            previous_revision: first.clone(),
+            configuration: second_configuration.clone(),
+            proposal_id: "proposal-revert-1".into(),
+        })
+        .await
+        .unwrap();
+    let second = revision_ref(agent_id, 2, &second_configuration);
+
+    let reverted = writer
+        .activate_revert(ActivateRevertCommand {
+            command_id: command_id(53),
+            previous_revision: second,
+            revert_of: first.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(reverted.outcome(), AgentRevisionWriteOutcome::Applied);
+    assert_eq!(reverted.revision().reference().revision_number, 3);
+    assert_eq!(
+        reverted.revision().configuration(),
+        first.configuration.as_option().unwrap()
+    );
+}
+
+#[tokio::test]
+async fn exact_command_replay_returns_original_revision_after_later_change() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_REPLAY_EXACT");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_REPLAY_EXACT_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterReplayExact";
+    let first_configuration = store_configuration(&artifact_writer, b"replay exact first").await;
+    let provision = provision_command(command_id(61), agent_id, &first_configuration);
+    let first_write = writer.provision(provision.clone()).await.unwrap();
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    let second_configuration = store_configuration(&artifact_writer, b"replay exact second").await;
+    writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(62),
+            previous_revision: first.clone(),
+            configuration: second_configuration,
+            proposal_id: "proposal-replay-exact".into(),
+        })
+        .await
+        .unwrap();
+
+    let replay = writer.provision(provision).await.unwrap();
+    assert_eq!(replay.outcome(), AgentRevisionWriteOutcome::AlreadyApplied);
+    assert_eq!(replay.revision().reference(), &first);
+    assert_eq!(replay.revision().reference().revision_number, 1);
+    assert_eq!(replay.stream_position(), first_write.stream_position());
+    assert_ne!(
+        replay.revision().reference().revision_number,
+        2,
+        "replay must not surface the newer head revision"
+    );
+}
+
+#[tokio::test]
+async fn reused_command_id_with_different_bytes_conflicts_after_later_revision() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_REUSED_ID");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_REUSED_ID_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterReusedId";
+    let first_configuration = store_configuration(&artifact_writer, b"reused id first").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    let reused = command_id(71);
+    writer
+        .provision(provision_command(reused, agent_id, &first_configuration))
+        .await
+        .unwrap();
+    let second_configuration = store_configuration(&artifact_writer, b"reused id second").await;
+    writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(72),
+            previous_revision: first.clone(),
+            configuration: second_configuration.clone(),
+            proposal_id: "proposal-reused-id-1".into(),
+        })
+        .await
+        .unwrap();
+    let second = revision_ref(agent_id, 2, &second_configuration);
+    let third_configuration = store_configuration(&artifact_writer, b"reused id third").await;
+
+    let error = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: reused,
+            previous_revision: second,
+            configuration: third_configuration,
+            proposal_id: "proposal-reused-id-2".into(),
+        })
+        .await
+        .err();
+    assert!(matches!(error, Some(AgentRevisionWriteError::Conflict)));
+}
+
+#[tokio::test]
+async fn append_is_capped_before_exhausting_replay_capacity() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_CAPACITY");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_CAPACITY_ART").await;
+    provision_agent_revision_history_stream(&js, &config).await.unwrap();
+    let writer = AgentRevisionWriter::open(js.clone(), config.clone(), artifacts)
+        .await
+        .unwrap()
+        .with_max_events(1);
+    let agent_id = "did:key:z6MkWriterCapacity";
+    let first_configuration = store_configuration(&artifact_writer, b"capacity first").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    writer
+        .provision(provision_command(command_id(81), agent_id, &first_configuration))
+        .await
+        .unwrap();
+    let second_configuration = store_configuration(&artifact_writer, b"capacity second").await;
+
+    let error = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(82),
+            previous_revision: first,
+            configuration: second_configuration,
+            proposal_id: "proposal-capacity".into(),
+        })
+        .await
+        .err();
+    assert!(matches!(
+        error,
+        Some(AgentRevisionWriteError::Read(AgentRevisionReadError::TooManyEvents))
+    ));
+}
+
+#[tokio::test]
+async fn altered_history_fails_closed_on_write() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_ALTERED");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_ALTERED_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let agent_id = "did:key:z6MkWriterAltered";
+    let first_configuration = store_configuration(&artifact_writer, b"altered first").await;
+    let first = revision_ref(agent_id, 1, &first_configuration);
+    writer
+        .provision(provision_command(command_id(91), agent_id, &first_configuration))
+        .await
+        .unwrap();
+    append_raw(&js, &config, agent_id, "example.UnknownEvent", vec![9, 9, 9]).await;
+    let second_configuration = store_configuration(&artifact_writer, b"altered second").await;
+
+    let error = writer
+        .activate_proposal(ActivateProposalCommand {
+            command_id: command_id(92),
+            previous_revision: first,
+            configuration: second_configuration,
+            proposal_id: "proposal-altered".into(),
+        })
+        .await
+        .err();
+    assert!(matches!(
+        error,
+        Some(AgentRevisionWriteError::Read(AgentRevisionReadError::UnknownEvent(_)))
+    ));
+}
+
+#[tokio::test]
+async fn weakened_history_profile_is_refused_before_write() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_REVISION_WRITER_PROFILE");
+    let (_, artifact_writer, artifacts) = open_artifacts(&js, "AGENT_REV_WRITER_PROFILE_ART").await;
+    let writer = open_writer(&js, &config, artifacts).await;
+    let stream = js.get_stream(config.stream_name()).await.unwrap();
+    let mut weakened = stream.get_info().await.unwrap().config;
+    weakened.max_age = Duration::from_secs(60);
+    weakened.duplicate_window = Duration::from_secs(60);
+    js.update_stream(weakened).await.unwrap();
+    let configuration = store_configuration(&artifact_writer, b"writer profile configuration").await;
+
+    let error = writer
+        .provision(provision_command(
+            command_id(101),
+            "did:key:z6MkWriterProfile",
+            &configuration,
+        ))
+        .await
+        .err();
+    assert!(matches!(
+        error,
+        Some(AgentRevisionWriteError::History(
+            AgentRevisionHistoryError::Unprotected(_)
+        )) | Some(AgentRevisionWriteError::Read(AgentRevisionReadError::History(
+            AgentRevisionHistoryError::Unprotected(_)
+        )))
+    ));
+}
+
+#[tokio::test]
+async fn retained_registry_handles_refuse_recreated_history() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("REGISTRY_CONTINUITY");
+    let (_, artifacts, reader) = open_artifacts(&js, "REGISTRY_CONTINUITY_ARTIFACTS").await;
+    let original = open_writer(&js, &config, reader.clone()).await;
+    let stale = open_reader(&js, &config).await;
+    let configuration = store_configuration(&artifacts, b"first configuration").await;
+    let command = provision_command(command_id(120), "agent", &configuration);
+    let first = original.provision(command.clone()).await.unwrap();
+    js.delete_stream(config.stream_name()).await.unwrap();
+    let replacement = open_writer(&js, &config, reader).await;
+    replacement.provision(command.clone()).await.unwrap();
+    assert!(matches!(
+        stale.read(first.revision().reference()).await,
+        Err(AgentRevisionReadError::History(
+            AgentRevisionHistoryError::ProfileMismatch
+        ))
+    ));
+    assert!(original.provision(command).await.is_err());
+    let current = open_reader(&js, &config).await;
+    assert_eq!(
+        current.read(first.revision().reference()).await.unwrap().reference(),
+        first.revision().reference()
+    );
+}
+
+#[tokio::test]
+async fn concurrent_provision_retries_converge_on_one_record() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_RACE");
+    let (_, artifacts, reader) = open_artifacts(&js, "AGENT_RACE_ART").await;
+    let writer = open_writer(&js, &config, reader).await;
+    let configuration = store_configuration(&artifacts, b"concurrent configuration").await;
+    let command = provision_command(command_id(121), "agent", &configuration);
+    let (left, right) = tokio::join!(writer.provision(command.clone()), writer.provision(command));
+    let (left, right) = (left.unwrap(), right.unwrap());
+    assert_eq!(left.stream_position(), right.stream_position());
+    assert_eq!(left.revision(), right.revision());
+    assert_ne!(left.outcome(), right.outcome());
+    assert_eq!(
+        js.get_stream(config.stream_name())
+            .await
+            .unwrap()
+            .cached_info()
+            .state
+            .messages,
+        1
+    );
 }
