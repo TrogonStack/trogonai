@@ -12,7 +12,7 @@ use trogon_session_store::{
     UserMessageAuthority,
 };
 use trogon_team_nats::{TeamSessionAssignmentPublisher, TeamSessionPublisher, VerifiedBrokerAccount};
-use trogon_team_rpc::{DirectAssignment, TrustedPeerRunError, recover_enrolled_sender_once};
+use trogon_team_rpc::{DirectRecovery, TrustedPeerRunError, recover_enrolled_sender_once};
 use uuid::Uuid;
 
 use super::super::validation::session::{ApprovedLaunch, OwnedPeerLaunch, ReadyEvidenceReader, TeamBindingError};
@@ -48,7 +48,7 @@ where
         self,
         js: &async_nats::jetstream::Context,
         recovery: PreissuedSenderRecovery,
-        assignment: DirectAssignment,
+        request: DirectRecovery,
     ) -> Result<(), PreissuedSessionReviewError> {
         let PreissuedSenderRecovery {
             broker,
@@ -91,9 +91,7 @@ where
             .await
             .map_err(|_| TeamBindingError::Assignment)?;
         let launch = OwnedPeerLaunch::read_preissued(&ready, broker, &assignments, peer.clone()).await?;
-        let run = launch
-            .trusted_peer_run(acp_prefix, NonZeroU32::MIN)?
-            .with_direct_assignment(assignment)?;
+        let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
         let check = async || {
             launch
                 .check_claimed(&sessions, &assignments, &ready, assignment_revision)
@@ -103,7 +101,7 @@ where
         lease.require_live().map_err(|_| TeamBindingError::Assignment)?;
         let confirm = self.reply_confirmation(ready.identity(), revision, turn_id);
         let rpc = PeerRpcClient::new(PeerRequester::new(client, peer), ContentType::Protobuf);
-        let recover = recover_enrolled_sender_once(&rpc, run, async |frame| {
+        let recover = recover_enrolled_sender_once(&rpc, run, request, async |frame| {
             confirm(frame).await?;
             check().await.map_err(|_| TrustedPeerRunError::Assignment)?;
             lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)

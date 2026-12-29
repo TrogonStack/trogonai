@@ -6,8 +6,8 @@ use trogon_team_nats::TrustedTeamSessionRuntime;
 use trogonai_proto::peers::v1alpha1 as peer;
 
 use super::{
-    TrustedPeerRun, TrustedPeerRunError, confirm_then_ack, recovery_frame, require_plain_recovery,
-    take_sender_for_recovery,
+    TrustedPeerRun, TrustedPeerRunError, confirm_then_ack, recovery_frame, require_direct_recovery,
+    require_plain_recovery,
 };
 use crate::acp_turn::frame_prompt;
 use crate::connector::ExpectedReply;
@@ -118,14 +118,14 @@ fn matching_prepared() -> peer::PrepareBatchResponse {
 #[test]
 fn refuses_review_sender_pins_and_self() -> Result<(), TrustedPeerRunError> {
     let pin = expected();
-    assert_eq!(require_plain_recovery(&run(), &pin), Ok(()));
+    assert_eq!(require_plain_recovery(&run(), &pin.reviewer), Ok(()));
 
     let self_pin = ExpectedReply {
         original: pin.original.clone(),
         reviewer: run().identity.peer_id().clone(),
     };
     assert_eq!(
-        require_plain_recovery(&run(), &self_pin),
+        require_plain_recovery(&run(), &self_pin.reviewer),
         Err(TrustedPeerRunError::Assignment)
     );
 
@@ -135,24 +135,15 @@ fn refuses_review_sender_pins_and_self() -> Result<(), TrustedPeerRunError> {
         NonZeroU32::new(2).ok_or(TrustedPeerRunError::Assignment)?,
     )?;
     assert_eq!(
-        require_plain_recovery(&multi, &pin),
+        require_plain_recovery(&multi, &pin.reviewer),
         Err(TrustedPeerRunError::Assignment)
     );
 
     let pinned = run().with_expected_reply(pin.original.clone(), pin.reviewer.clone())?;
     assert_eq!(
-        require_plain_recovery(&pinned, &pin),
+        require_plain_recovery(&pinned, &pin.reviewer),
         Err(TrustedPeerRunError::Assignment)
     );
-    Ok(())
-}
-
-#[test]
-fn confirm_only_reattachment_requires_a_status_lookup() -> Result<(), TrustedPeerRunError> {
-    assert!(take_sender_for_recovery(&mut run()).is_err());
-    let pin = expected();
-    let mut pinned = run().with_expected_reply(pin.original, pin.reviewer)?;
-    assert!(take_sender_for_recovery(&mut pinned).is_err());
     Ok(())
 }
 
@@ -167,37 +158,40 @@ fn status_reply_must_match_the_prepared_message_id() -> Result<(), TrustedPeerRu
 }
 
 #[test]
-fn confirm_only_reattachment_refuses_a_receiver_pin() -> Result<(), TrustedPeerRunError> {
+fn recovery_coordinates_require_a_plain_run_in_the_original_scope() -> Result<(), TrustedPeerRunError> {
     let reviewer = TrustedTeamSessionRuntime {
-        tenant_id: "demo".into(),
-        team_id: "checkout".into(),
         installation_id: "installation-remy".into(),
         native_session_id: "session-remy".into(),
         caller_id: "remy".into(),
-        collaboration_ref: "checkout".into(),
+        ..mapping()
     };
-    let mut receiver = run().with_expected_assignment(crate::ExpectedAssignment::for_session(&reviewer)?)?;
-    assert_eq!(
-        take_sender_for_recovery(&mut receiver).err(),
-        Some(TrustedPeerRunError::Assignment)
-    );
-    Ok(())
-}
-
-#[test]
-fn confirm_only_reattachment_accepts_a_direct_assignment_pin() -> Result<(), TrustedPeerRunError> {
-    let reviewer = TrustedTeamSessionRuntime {
-        tenant_id: "demo".into(),
-        team_id: "checkout".into(),
-        installation_id: "installation-remy".into(),
-        native_session_id: "session-remy".into(),
-        caller_id: "remy".into(),
-        collaboration_ref: "checkout".into(),
-    };
-    let assignment = crate::DirectAssignment::for_session(&reviewer, "review-installed", "task".into())?;
-    let mut pinned = run().with_direct_assignment(assignment)?;
-    take_sender_for_recovery(&mut pinned)?;
-    assert!(pinned.sender.is_none());
+    let request = crate::DirectRecovery::for_session(&reviewer, "review-installed", TEXT.len())?;
+    require_direct_recovery(&run(), &request)?;
+    let pin = expected();
+    let cases = [
+        run().with_expected_assignment(crate::ExpectedAssignment::for_session(&reviewer)?)?,
+        run().with_expected_reply(pin.original, pin.reviewer)?,
+        run().with_direct_assignment(crate::DirectAssignment::for_session(&reviewer, "other", TEXT.into())?)?,
+    ];
+    for pinned in cases {
+        assert_eq!(
+            require_direct_recovery(&pinned, &request),
+            Err(TrustedPeerRunError::Assignment)
+        );
+    }
+    for invalid in [
+        mapping(),
+        TrustedTeamSessionRuntime {
+            team_id: "other".into(),
+            ..reviewer
+        },
+    ] {
+        let wrong = crate::DirectRecovery::for_session(&invalid, "review-installed", TEXT.len())?;
+        assert_eq!(
+            require_direct_recovery(&run(), &wrong),
+            Err(TrustedPeerRunError::Assignment)
+        );
+    }
     Ok(())
 }
 

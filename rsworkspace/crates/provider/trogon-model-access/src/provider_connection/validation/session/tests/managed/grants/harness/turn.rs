@@ -1,11 +1,24 @@
 mod client;
 use grpc_nats_micro::{ContentType, status_codec::decode_reply};
+use trogon_key_management::test_support::InMemoryKeyManagement;
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_session::layout::WorkspaceRoot;
 use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
 
 use super::*;
 use crate::provider_connection::session_rpc::{self, BoundHost, Caller, SessionWorker};
+
+use super::super::super::super::history::JournalKeys;
+
+/// Shared test sealing authority for a Primary completions journal handle.
+pub(in crate::provider_connection::validation::session::tests::managed) type CompletionsAuthority =
+    Arc<trogon_sealing::KeyManagementSealing<JournalKeys, InMemoryKeyManagement>>;
+
+pub(in crate::provider_connection::validation::session::tests::managed) fn completions_authority(
+    tenant: &TenantAccount,
+) -> CompletionsAuthority {
+    Arc::new(sealing_authority(tenant, PRIMARY_COMPLETIONS_STREAM))
+}
 
 pub(super) async fn no_dispatch(_: Arc<dyn HostProviderBackend>, _: String) -> Result<(), TurnError> {
     panic!("a denied or repeated Session turn reached the host")
@@ -73,7 +86,18 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     access: &Policy,
     custody: &SessionCustody,
 ) -> TurnHost {
-    let authority = Arc::new(sealing_authority(&routes.tenant, PRIMARY_COMPLETIONS_STREAM));
+    turn_host_with(session, routes, access, custody, completions_authority(&routes.tenant)).await
+}
+
+/// Open a fresh PrimaryCompletionJournal with the supplied sealing authority.
+/// Keeps the Session's live supervisor; never clones another worker's host.
+pub(in crate::provider_connection::validation::session::tests::managed) async fn turn_host_with(
+    session: &ManagedSession,
+    routes: &Routes,
+    access: &Policy,
+    custody: &SessionCustody,
+    authority: CompletionsAuthority,
+) -> TurnHost {
     TurnHost {
         outcome_writer: session.history.caller.clone(),
         installed_driver: access.driver.clone(),
