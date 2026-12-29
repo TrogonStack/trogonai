@@ -27,6 +27,7 @@ type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 pub(super) struct ManagedSession {
     expected_turn: plan::ExpectedTurn,
     launch_owner: watch::Sender<bool>,
+    model_policy: watch::Sender<bool>,
     launch_revision: Option<u64>,
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
@@ -63,8 +64,9 @@ impl ManagedSession {
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
         let expected_turn = plan::ExpectedTurn::default();
+        let (model_policy, policy) = watch::channel(true);
         let (owners, command, plan, original_configuration) =
-            plan::managed_named(project, route, session_id, agent_id, expected_turn.clone());
+            plan::managed_named(project, route, session_id, agent_id, expected_turn.clone(), policy);
         let mut history = History::create(js, tenant, owners, &command, broker).await;
         let start_digest = history.start().await;
         let namespace = history.key.namespace().clone();
@@ -184,6 +186,7 @@ impl ManagedSession {
         (
             Self {
                 launch_owner,
+                model_policy,
                 launch_revision,
                 relay_key,
                 guest,
@@ -242,6 +245,10 @@ impl ManagedSession {
             routes.launches.launch.confirmation_key
         );
         assert!(!verified.confirmation_thumbprint().is_empty());
+        self.model_policy.send_replace(false);
+        assert!(self.verify(routes).await.is_err());
+        self.model_policy.send_replace(true);
+        self.verify(routes).await.unwrap();
         self.history.set_sealing_admission(TestAdmission::Paused);
         assert!(matches!(self.verify(routes).await, Err(SessionRouteError::Unavailable)));
         self.history.set_sealing_admission(TestAdmission::Enabled);

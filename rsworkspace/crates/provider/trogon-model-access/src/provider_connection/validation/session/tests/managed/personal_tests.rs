@@ -307,7 +307,15 @@ async fn run(guest: Option<Arc<ManagedComponent>>, protocol: PersonalProtocol, s
     reconnect.lifecycle = ConnectionLifecycle::Revoked.into();
     assert!(personal.bind(&reader, &reconnect, &mut replacement).is_err());
     let provider = ProviderConnectionHistory::new(js.get_stream(stream).await.unwrap(), prefix).unwrap();
-    let (_, _, plan) = plan::managed(project, route.clone());
+    let (_policy, live) = tokio::sync::watch::channel(true);
+    let (_, _, plan, _) = plan::managed_named(
+        project,
+        route.clone(),
+        "session",
+        "agent",
+        plan::ExpectedTurn::default(),
+        live,
+    );
     let (mut session, routes) = ManagedSession::start(&js, &tenant, project, route, provider, guest).await;
     session.mark_ready(&routes).await;
     let expiry = SystemTime::now() + AUTHORITY_LIFETIME;

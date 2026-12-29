@@ -1,3 +1,6 @@
+mod managed;
+pub use managed::{ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease};
+
 use std::{future::Future, sync::Arc, time::Instant};
 
 use buffa::Message as _;

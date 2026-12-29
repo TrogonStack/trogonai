@@ -22,8 +22,9 @@ pub use artifact::{
     provision_agent_configuration_artifact_stream,
 };
 pub use composition::{
-    CombinedLease, DelegationAuthority, PlanOwnerConfigError, PlanOwnerSet, ReadyPlanOwners, ReadyPlanSource,
-    SessionSourceAuthority, VerifiedPlanSourceLease,
+    CombinedLease, DelegationAuthority, ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease,
+    PlanOwnerConfigError, PlanOwnerSet, ReadyPlanOwners, ReadyPlanSource, SessionSourceAuthority,
+    VerifiedPlanSourceLease,
 };
 pub use decoder::{DecodedPlan, RegisteredPlanDecoder};
 pub use error::PlanError;

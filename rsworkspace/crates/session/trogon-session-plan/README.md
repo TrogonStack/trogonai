@@ -48,6 +48,14 @@ and resolve the route independently against the approved catalog, driver,
 connection and credential binding. The lease must cover that policy and those
 sources until the operation completes. The plan must match the entire result.
 
+Pass the verified source, a separate model policy lease and a
+`ManagedPrimaryModelResolver` to `ManagedVerifiedPlanSourceLease::new`.
+The resolver receives the authenticated Agent configuration, revision and
+project. Resolve the primary model from those settings and the model owner's
+catalog and credential policy. Use the returned lease for admission. Either
+owner can withdraw it, and the earlier deadline applies. The host still
+supplies both authorities and the resolver.
+
 Implement `ManagedUserMessageWriter` for prompt submission. Its lease
 must authorize this caller to supply this user message for the current
 attempt. Grant this permission independently from generation authority.

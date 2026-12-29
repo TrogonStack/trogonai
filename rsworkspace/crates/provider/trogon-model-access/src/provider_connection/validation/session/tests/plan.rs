@@ -6,14 +6,14 @@ use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::{
-    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanSourceLease,
-    ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease,
-    RegisteredPlanDecoder, RuntimePlanInterpreter,
+    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPrimaryModelResolver,
+    ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease, PlanError, PlanOwnerContext,
+    PlanOwners, RegisteredPlanDecoder, RuntimePlanInterpreter, VerifiedPlanSourceLease,
     wire::{agent, plan},
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
 
-use super::super::ProviderProtocol;
+use super::super::{ApprovalLease, ProviderProtocol};
 
 pub(super) const ATTEMPT_ID: &str = "attempt";
 pub(super) const REMOTE_SUBJECT: &str = "supervisor";
@@ -96,14 +96,6 @@ pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDrive
     named_driver(driver_name(route.protocol.and_then(|value| value.as_known()).unwrap()))
 }
 
-pub(super) fn managed(
-    project: &str,
-    route: plan::ResolvedModelRoute,
-) -> (Arc<Owners>, wire::CreateSession, plan::SessionExecutionPlan) {
-    let (admission, command, plan, _) = managed_named(project, route, "session", "agent", ExpectedTurn::default());
-    (admission, command, plan)
-}
-
 /// Only the matching Session may complete a dynamic model turn.
 pub(super) type ExpectedTurn = Arc<std::sync::OnceLock<(uuid::Uuid, String)>>;
 
@@ -113,6 +105,7 @@ pub(super) fn managed_named(
     session_id: &str,
     agent_id: &str,
     expected_turn: ExpectedTurn,
+    model_policy: tokio::sync::watch::Receiver<bool>,
 ) -> (Arc<Owners>, wire::CreateSession, plan::SessionExecutionPlan, Vec<u8>) {
     let selection = agent::ModelSelection {
         version_ref: route.catalog_pin.version_ref.clone(),
@@ -193,6 +186,7 @@ pub(super) fn managed_named(
     };
     let owners = Owners {
         expected_turn,
+        model_policy,
         project: project.into(),
         key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
         revision,
@@ -209,6 +203,7 @@ pub(super) fn managed_named(
 #[derive(Clone)]
 pub(super) struct Owners {
     expected_turn: ExpectedTurn,
+    model_policy: tokio::sync::watch::Receiver<bool>,
     project: String,
     key: SessionKey,
     revision: agent::AgentRevisionRef,
@@ -221,7 +216,7 @@ pub(super) struct Owners {
 
 impl PlanOwners for Owners {
     type SourceLease = Self;
-    type PlanLease = Self;
+    type PlanLease = ManagedVerifiedPlanSourceLease<Self, Self, ApprovalLease>;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
         if (caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() && caller != &launch_owner())
@@ -233,8 +228,18 @@ impl PlanOwners for Owners {
         Ok(self.clone())
     }
 
-    async fn admit_plan(&self, context: PlanOwnerContext<'_>) -> Result<Self, PlanError> {
-        self.authorize_source(context.caller, context.key).await
+    async fn admit_plan(&self, context: PlanOwnerContext<'_>) -> Result<Self::PlanLease, PlanError> {
+        let authority = self.authorize_source(context.caller, context.key).await?;
+        let source = VerifiedPlanSourceLease::new(
+            authority,
+            self.revision.clone(),
+            self.original.clone(),
+            None,
+            self.project.clone(),
+            self.clone(),
+        )?;
+        let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
+        ManagedVerifiedPlanSourceLease::new(source, policy, self)
     }
 
     async fn authorize_delegation(&self, _: DelegationOwnerContext<'_>) -> Result<Self, PlanError> {
@@ -332,25 +337,6 @@ impl SessionAdmissionLease for Owners {
     }
 }
 
-impl PlanSourceLease for Owners {
-    fn revision(&self) -> &agent::AgentRevisionRef {
-        &self.revision
-    }
-    fn original_configuration(&self) -> Result<&[u8], PlanError> {
-        self.require_live()?;
-        Ok(&self.original)
-    }
-    fn candidate(&self) -> Option<&wire::CandidateRef> {
-        None
-    }
-    fn project_id(&self) -> &str {
-        &self.project
-    }
-    fn interpreter(&self) -> &dyn RuntimePlanInterpreter {
-        self
-    }
-}
-
 impl RuntimePlanInterpreter for Owners {
     fn implementation(&self) -> &agent::AgentImplementation {
         &self.implementation
@@ -376,8 +362,16 @@ impl RuntimePlanInterpreter for Owners {
     }
 }
 
-impl ManagedPlanSourceLease for Owners {
-    fn primary_model(&self, original: &agent::AgentConfiguration) -> Result<plan::ResolvedModel, PlanError> {
+impl ManagedPrimaryModelResolver for Owners {
+    fn resolve_primary(
+        &self,
+        original: &agent::AgentConfiguration,
+        revision: &agent::AgentRevisionRef,
+        project_id: &str,
+    ) -> Result<plan::ResolvedModel, PlanError> {
+        if revision != &self.revision || project_id != self.project {
+            return Err(PlanError::OriginalSourceMismatch);
+        }
         self.require_live()?;
         let selection = agent::ModelSelection::decode_from_slice(original.settings.value.as_ref())
             .map_err(|_| PlanError::OriginalSourceMismatch)?;
