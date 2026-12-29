@@ -72,6 +72,34 @@ impl SendMessage {
         self.retry_fingerprint = Some((size, fingerprint));
         self
     }
+
+    /// Check a new message against the sender's current limits before sealing.
+    /// The decision checks them again after any concurrent writes.
+    pub fn check_sender_limits(state: &PeerState, submitted_size: u32, now: DateTime<Utc>) -> Result<(), MessageError> {
+        let mut bytes = u64::from(submitted_size);
+        let mut pending = 0;
+        for entry in state.outbox.iter().filter(|entry| !entry.settlement.is_set()) {
+            pending += 1;
+            bytes += u64::from(entry.message.content_size_bytes.unwrap_or(0));
+        }
+        if pending >= 16 || bytes > 32768 {
+            return Err(MessageError::SenderCapacity);
+        }
+        let mut recent = 0;
+        for entry in &state.outbox {
+            let accepted = state::read_time(entry.message.accepted_at.as_option(), "accepted_at")?;
+            if accepted > now {
+                return Err(MessageError::Guard(super::HeartbeatError::ClockRegression));
+            }
+            if now - accepted < chrono::Duration::seconds(60) {
+                recent += 1;
+            }
+        }
+        if recent >= 10 {
+            return Err(MessageError::RateLimited);
+        }
+        Ok(())
+    }
 }
 impl Decider for SendMessage {
     type StreamId = PeerId;
@@ -144,27 +172,7 @@ impl Decider for SendMessage {
         {
             return Err(MessageError::Conflict);
         }
-        let pending: Vec<_> = state.outbox.iter().filter(|entry| !entry.settlement.is_set()).collect();
-        let bytes: u64 = pending
-            .iter()
-            .map(|entry| u64::from(entry.message.content_size_bytes.unwrap_or(0)))
-            .sum();
-        if pending.len() >= 16 || bytes + u64::from(command.content.size) > 32768 {
-            return Err(MessageError::SenderCapacity);
-        }
-        let mut recent = 0;
-        for entry in &state.outbox {
-            let accepted = state::read_time(entry.message.accepted_at.as_option(), "accepted_at")?;
-            if accepted > command.now {
-                return Err(MessageError::Guard(super::HeartbeatError::ClockRegression));
-            }
-            if command.now - accepted < chrono::Duration::seconds(60) {
-                recent += 1;
-            }
-        }
-        if recent >= 10 {
-            return Err(MessageError::RateLimited);
-        }
+        Self::check_sender_limits(state, command.content.size, command.now)?;
         Ok(Decision::event(PeerEvent {
             event: Some(
                 trogonai_proto::peers::v1alpha1::PeerMessageAccepted {

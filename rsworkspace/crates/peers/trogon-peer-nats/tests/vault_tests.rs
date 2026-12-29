@@ -284,7 +284,7 @@ async fn accepted_send_retries_preserve_vault_across_reopen() -> TestResult {
     assert_eq!(after_accept, 1);
 
     let reopened = application(open_tenant_vault(js.clone(), tenant).await?);
-    assert_eq!(reopened.send(&f.alice, request).await?, accepted);
+    assert_eq!(reopened.send(&f.alice, request.clone()).await?, accepted);
     for text in ["modified text", "short"] {
         assert!(matches!(
             reopened.send(&f.alice, f.send("retry_key", text)).await,
@@ -294,5 +294,20 @@ async fn accepted_send_retries_preserve_vault_across_reopen() -> TestResult {
         ));
     }
     assert_eq!(vault_last_sequence(&js, tenant).await?, after_accept);
+
+    for i in 1..10 {
+        reopened
+            .send(&f.alice, f.send(&format!("fresh-{i}"), "new text"))
+            .await?;
+    }
+    assert_eq!(vault_last_sequence(&js, tenant).await?, 10);
+    assert!(matches!(
+        reopened.send(&f.alice, f.send("over-limit", "extra text")).await,
+        Err(PeerApplicationError::Message(CommandError::Decide(
+            MessageError::RateLimited
+        )))
+    ));
+    assert_eq!(reopened.send(&f.alice, request).await?, accepted);
+    assert_eq!(vault_last_sequence(&js, tenant).await?, 10);
     Ok(())
 }
