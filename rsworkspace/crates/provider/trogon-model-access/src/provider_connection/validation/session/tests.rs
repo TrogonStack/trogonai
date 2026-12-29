@@ -310,13 +310,22 @@ fn session_route_refuses_unreviewed_google_protocols_before_grant_issuance() {
 #[tokio::test]
 #[ignore = "requires the official durable-bound-embed component and its provenance"]
 async fn managed_session_delivers_through_bound_guest() {
-    let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm");
-    let engine = trogonai_harness_wasmtime_host::engine().unwrap();
-    let bytes = std::fs::read(path).unwrap();
-    assert!(ManagedComponent::compile(&engine, &bytes, ContentHash::of(b"other release")).is_err());
-    let guest = Arc::new(ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap());
+    let guest = measured_guest();
     managed_session(Some(guest.clone()), Endpoint::BedrockEast).await;
     managed_session(Some(guest), Endpoint::OpenAi).await;
+}
+
+fn measured_guest() -> Arc<ManagedComponent> {
+    // Share only the immutable compiled release. Each attempt creates its
+    // own store, admission leases and signed launch.
+    static GUEST: std::sync::LazyLock<Arc<ManagedComponent>> = std::sync::LazyLock::new(|| {
+        let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm");
+        let engine = trogonai_harness_wasmtime_host::engine().unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        assert!(ManagedComponent::compile(&engine, &bytes, ContentHash::of(b"other release")).is_err());
+        Arc::new(ManagedComponent::compile(&engine, &bytes, ContentHash::of(&bytes)).unwrap())
+    });
+    GUEST.clone()
 }
 
 /// What happens in an activated Session before its connection is revoked for good.
@@ -325,6 +334,7 @@ enum Check<'a> {
     ReadyOwner(managed::ReadyOwner),
     ReadyPair(Option<&'a managed::Broker>),
     ReadyPairOwnedPeer(&'a managed::Broker),
+    ReadyPairJoinedRpc(&'a managed::Broker, managed::JoinedRpc),
     TeamPublication,
     Lifecycle,
     DisconnectDuringReply,
@@ -342,17 +352,22 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
     let row = provider_wire::ProviderWire(endpoint);
     let (model, host) = (row.model(), row.host());
     let server;
-    let (js, custody_client) = match &check {
-        Check::ReadyPair(Some(broker)) | Check::ReadyPairOwnedPeer(broker) => (
+    let (js, custody_client, account_id) = match &check {
+        Check::ReadyPair(Some(broker)) | Check::ReadyPairOwnedPeer(broker) | Check::ReadyPairJoinedRpc(broker, _) => (
             async_nats::jetstream::new(broker.service().await),
             broker.service().await,
+            broker.account_id.clone(),
         ),
         _ => {
             server = JetStreamTestServer::start_with_atomic_batches().await;
-            (server.jetstream().await, server.client().await)
+            (
+                server.jetstream().await,
+                server.client().await,
+                KeyPair::new_account().public_key(),
+            )
         }
     };
-    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).unwrap();
+    let tenant = TenantAccount::parse(&account_id).unwrap();
     let stream = "MANAGED_SESSION_ROUTE";
     let prefix = "model-access.events.provider-connections";
     for (name, subject) in [
@@ -548,6 +563,10 @@ async fn run_managed_session(guest: Option<Arc<ManagedComponent>>, endpoint: End
         }
         Check::ReadyPairOwnedPeer(broker) => {
             Box::pin(session.check_ready_pair_owned_peer(&routes, model, route, broker)).await;
+            revoke.await;
+        }
+        Check::ReadyPairJoinedRpc(broker, case) => {
+            Box::pin(session.check_ready_pair_joined_rpc(&routes, &custody, model, route, broker, case)).await;
             revoke.await;
         }
         Check::ReadyOwner(case) => {

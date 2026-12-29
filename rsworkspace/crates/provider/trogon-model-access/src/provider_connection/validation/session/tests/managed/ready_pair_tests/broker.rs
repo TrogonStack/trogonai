@@ -1,16 +1,24 @@
 use nkeys::KeyPair;
 use serde_json::json;
-use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
+use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerPermissions, PeerPrincipal, PeerRequestTimeout, PeerRequester,
     PeerRequesterConfig, PeerRpcClient, PeerTenant,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+mod owner_tests;
+
+/// Ready Session person token used by managed Session fixtures (`History::create`).
+const READY_PERSON: &str = "person.fixture";
+
 /// TLS JetStream broker for verified Ready Session to packaged Peer handoff tests.
 pub(crate) struct Broker {
     server: TlsTestServer,
+    pub(crate) account_id: String,
     service: KeyPair,
+    /// Least-privilege Session RPC service identity for the approved Ready person.
+    owner: KeyPair,
     host: KeyPair,
     agents: Vec<(String, KeyPair)>,
 }
@@ -41,6 +49,17 @@ fn host_denied_kv_writes() -> Vec<&'static str> {
     ]
 }
 
+/// Serve one Ready person's Session RPC surface and reply only on that inbox.
+fn owner_permissions(account_id: &str) -> serde_json::Value {
+    json!({
+        "publish": [format!("_INBOX.{account_id}.{READY_PERSON}.>")],
+        "subscribe": [
+            format!("{account_id}.model_access.v1.{READY_PERSON}.ProviderSessionService.RunSessionTurn"),
+            "$SRV.>",
+        ],
+    })
+}
+
 fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<String>) {
     let prefix = acp_prefix(caller);
     if caller == "remy" {
@@ -66,6 +85,8 @@ fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<
 impl Broker {
     pub(crate) async fn start() -> Self {
         let service = KeyPair::new_user();
+        let owner = KeyPair::new_user();
+        let account_id = KeyPair::new_account().public_key();
         let host = KeyPair::new_user();
         let agents: Vec<_> = ["quinn", "remy"]
             .into_iter()
@@ -76,6 +97,10 @@ impl Broker {
             json!({
                 "nkey": service.public_key(),
                 "permissions": {"publish": [">"], "subscribe": [">"]}
+            }),
+            json!({
+                "nkey": owner.public_key(),
+                "permissions": owner_permissions(&account_id),
             }),
             json!({
                 "nkey": host.public_key(),
@@ -119,7 +144,9 @@ impl Broker {
         let server = TlsTestServer::start_with_configuration(&configuration).await;
         Self {
             server,
+            account_id,
             service,
+            owner,
             host,
             agents,
         }
@@ -161,6 +188,18 @@ impl Broker {
     /// Restricted worker client with the same inbox partition `authenticated_worker` opens.
     pub(super) async fn worker_client(&self, caller: &str) -> async_nats::Client {
         self.connect(self.worker_key(caller), Some(caller)).await
+    }
+
+    /// Least-privilege NATS config for the Session RPC surface on this TLS broker.
+    ///
+    /// Serves `ProviderSessionService.RunSessionTurn` for the approved Ready person and
+    /// replies only on that principal's inbox. Distinct from the broad `service` identity.
+    pub(super) fn owner_config(&self) -> NatsConfig {
+        let seed = NKeySeed::parse(&self.owner.seed().expect("nkey seed")).expect("nkey seed");
+        NatsConfig::new(vec![self.server.address().to_owned()], NatsAuth::NKey(seed)).with_tls(NatsTls::Enabled {
+            ca: Some(Location::Path(self.server.ca())),
+            client_cert: None,
+        })
     }
 
     pub(super) async fn rpc(&self, caller: &str) -> PeerRpcClient {
