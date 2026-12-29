@@ -100,6 +100,9 @@ message ReadChannelRequest {
   TeamId team_id = 2 [(buf.validate.field).required = true];
   string channel_id = 3 [(buf.validate.field).string.min_len = 1];
   uint32 limit = 4;
+  // Exclusive revision for the next unread page. Omitting this starts from the
+  // durable reader cursor. A read never advances that cursor.
+  uint64 after_revision = 5;
 }
 
 message ChannelPost {

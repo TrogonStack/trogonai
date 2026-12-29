@@ -67,6 +67,9 @@ enum Operation {
     Read {
         #[arg(long, default_value = "32", value_parser = clap::value_parser!(u32).range(1..=128))]
         limit: u32,
+        /// Exclusive revision for the next unread page. Omitting this starts from the durable cursor.
+        #[arg(long)]
+        after_revision: Option<u64>,
     },
     Join {
         #[arg(long)]
@@ -195,13 +198,14 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
                 .await?;
             return summaries(response, page_size, after_channel_id.as_deref());
         }
-        Operation::Read { limit } => {
+        Operation::Read { limit, after_revision } => {
             let response = rpc
                 .read_channel(&ReadChannelRequest {
                     project_id,
                     team_id,
                     channel_id,
                     limit: Some(limit),
+                    after_revision,
                 })
                 .await?;
             return Ok(page(response));

@@ -1,3 +1,5 @@
+/// Maximum durable events for one channel stream. Writes that would exceed it fail.
+/// Ordinary activity dynamically reserves exits, catch-up advances, and an archive slot.
 pub const CHANNEL_HISTORY_LIMIT: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(4095);
 pub(super) const CREATED: &str = "trogonai.teams.channel.v1.ChannelCreated";
 pub(super) const JOINED: &str = "trogonai.teams.channel.v1.MemberJoined";

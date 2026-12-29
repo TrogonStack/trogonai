@@ -4,6 +4,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::domain::{ChannelPrincipal, ChannelStreamId, IdempotencyKey, MessageId, SealedPayloadRef};
 use super::events::{ChannelEvent, MessagePosted};
+use super::state::HistoryAdmission;
 use super::{ChannelError, ChannelState};
 
 /// Appends an immutable sealed payload reference from a stable sender.
@@ -74,6 +75,18 @@ impl PostToChannel {
     pub fn expected_revision(&self) -> NonZeroU64 {
         self.expected_revision
     }
+
+    /// Shared history-capacity decision for a prospective post.
+    ///
+    /// Hosts call this before sealing durable plaintext so a known reserve breach
+    /// never writes vault content. [`Decider::decide`] uses the same check on commit.
+    pub fn admit(
+        state: &ChannelState,
+        channel: &ChannelStreamId,
+        expected_revision: NonZeroU64,
+    ) -> Result<u64, ChannelError> {
+        state.next_revision(channel, expected_revision, HistoryAdmission::Post)
+    }
 }
 
 impl Decider for PostToChannel {
@@ -98,7 +111,7 @@ impl Decider for PostToChannel {
             command.reply_to.as_ref(),
             &command.mentions,
         )?;
-        let revision = state.next_revision(&command.channel, command.expected_revision)?;
+        let revision = Self::admit(state, &command.channel, command.expected_revision)?;
         Ok(Decision::event(ChannelEvent::Posted(MessagePosted {
             scope: command.channel.scope().clone(),
             revision,

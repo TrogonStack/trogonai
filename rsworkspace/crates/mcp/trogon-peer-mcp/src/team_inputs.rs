@@ -25,6 +25,11 @@ pub(crate) struct ChannelReadInput {
         description = "Optional unread page size; defaults to 32 and must stay within 1..=128."
     )]
     pub(crate) limit: Option<u32>,
+    #[schemars(
+        range(min = 1),
+        description = "Last post revision from the previous unread page. Reading does not mark posts read."
+    )]
+    pub(crate) after_revision: Option<u64>,
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

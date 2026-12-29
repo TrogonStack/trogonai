@@ -2331,6 +2331,17 @@ pub struct ReadChannelRequest {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub limit: ::core::option::Option<u32>,
+    /// Exclusive revision for the next unread page. Omitting this starts from the
+    /// durable reader cursor. A read never advances that cursor.
+    ///
+    /// Field 5: `after_revision`
+    #[serde(
+        rename = "afterRevision",
+        alias = "after_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub after_revision: ::core::option::Option<u64>,
 }
 impl ::core::fmt::Debug for ReadChannelRequest {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -2339,6 +2350,7 @@ impl ::core::fmt::Debug for ReadChannelRequest {
             .field("team_id", &self.team_id)
             .field("channel_id", &self.channel_id)
             .field("limit", &self.limit)
+            .field("after_revision", &self.after_revision)
             .finish()
     }
 }
@@ -2365,6 +2377,13 @@ impl ReadChannelRequest {
     ///Sets [`Self::limit`] to `Some(value)`, consuming and returning `self`.
     pub fn with_limit(mut self, value: u32) -> Self {
         self.limit = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::after_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_after_revision(mut self, value: u64) -> Self {
+        self.after_revision = Some(value);
         self
     }
 }
@@ -2410,6 +2429,9 @@ impl ::buffa::Message for ReadChannelRequest {
         if let Some(v) = self.limit {
             size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
         }
+        if let Some(v) = self.after_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -2440,6 +2462,9 @@ impl ::buffa::Message for ReadChannelRequest {
         }
         if let Some(v) = self.limit {
             ::buffa::types::put_uint32_field(4u32, v, buf);
+        }
+        if let Some(v) = self.after_revision {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -2496,6 +2521,15 @@ impl ::buffa::Message for ReadChannelRequest {
                     ::buffa::types::decode_uint32(buf)?,
                 );
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.after_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -2507,6 +2541,7 @@ impl ::buffa::Message for ReadChannelRequest {
         self.team_id = ::buffa::MessageField::none();
         self.channel_id = ::core::option::Option::None;
         self.limit = ::core::option::Option::None;
+        self.after_revision = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReadChannelRequest {

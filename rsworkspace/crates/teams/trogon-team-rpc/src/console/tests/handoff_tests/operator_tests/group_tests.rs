@@ -16,6 +16,7 @@ fn read_channel() -> ReadChannelRequest {
         team_id: setup::team().into(),
         channel_id: channel_id(),
         limit: Some(8),
+        after_revision: None,
     }
 }
 

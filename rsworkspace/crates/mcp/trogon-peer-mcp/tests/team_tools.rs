@@ -1156,9 +1156,29 @@ async fn channel_read_does_not_advance_cursor() {
         .invoke(request("team_channel_read", json!({"channel":"reviews"})))
         .await
         .expect("read");
+    adapter
+        .invoke(request(
+            "team_channel_read",
+            json!({"channel":"reviews","after_revision":2,"limit":1}),
+        ))
+        .await
+        .expect("continue");
+    let invalid = adapter
+        .invoke(request(
+            "team_channel_read",
+            json!({"channel":"reviews","after_revision":0}),
+        ))
+        .await
+        .expect_err("invalid position");
+    assert_eq!(invalid.code(), PeerMcpErrorCode::InvalidArguments);
     let recorded = calls.lock().expect("calls");
-    assert!(matches!(recorded.as_slice(), [ChannelCall::Read(_)]));
-    assert!(!recorded.iter().any(|call| matches!(call, ChannelCall::MarkRead(_))));
+    let [ChannelCall::Read(first), ChannelCall::Read(next)] = recorded.as_slice() else {
+        panic!("expected only two reads");
+    };
+    assert_eq!(first.after_revision, None);
+    assert_eq!(next.after_revision, Some(2));
+    assert_eq!(next.limit, Some(1));
+    assert_eq!(next.channel_id, first.channel_id);
 }
 
 #[tokio::test]

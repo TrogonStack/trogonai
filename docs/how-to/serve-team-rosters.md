@@ -817,9 +817,11 @@ snapshot bucket and encrypted payload bucket. Each has its own
    The second member should see it on refresh. A visible channel checks
    for new posts every five seconds. New posts do not trigger automatic
    model turns.
-4. Choose **Mark read** on one account and reload both sessions.
-   Only that reader should advance. The next read starts after the last
-   post marked read. The page holds up to 32 posts by default.
+4. Use **Next unread page** to read beyond the first 32 posts.
+   **First unread page** returns to the saved reader position. Neither
+   action marks posts read. Choose **Mark read through** on one account
+   and reload both sessions. Only that reader should advance, up to
+   the displayed post revision.
 5. Leave the channel, post from the other account and rejoin. A reader
    only receives posts made after their latest join. An administrator can
    archive a channel to prevent new posts and joins. Existing members can
@@ -839,10 +841,13 @@ If the revision changed before the post was accepted, read again before
 submitting a new request.
 
 Channel history retains up to 4,096 events, including joins and cursor
-changes. Monitor the revision and storage budget. Move to a new channel
-before the limit. At the limit existing messages remain readable and all
-further changes fail, including cursor changes and leaving. Project and
-Team access checks still apply on every request.
+changes. The host reserves space for archiving, one exit per member
+and one final cursor advance per member with unread posts. When a post,
+join or partial cursor advance would consume that space, finish reading
+all remaining pages and mark through the last post in one request.
+Archive the channel and move new discussions to a new channel. Older
+histories already at the limit remain readable but cannot accept changes.
+Project and Team access checks still apply on every request.
 
 ### Find a channel across pages
 
@@ -902,8 +907,12 @@ printf '%s' 'Retry released' |
     --request-id review-1 --reply-to "$MESSAGE_ID"
 ```
 
-Read again and refresh `CHANNEL_REVISION` from the page. Set
-`LAST_POST_REVISION` to the revision of the last post processed.
+Read again and set `LAST_POST_REVISION` to the revision of the last
+post processed. To continue without acknowledging posts, run
+`review_channel read --after-revision "$LAST_POST_REVISION"`. A short
+page can still have a next page because the host limits response bytes.
+Stop on an empty page and keep the last post revision. Refresh
+`CHANNEL_REVISION` from the latest response before marking read.
 Run `review_channel mark-read --revision "$CHANNEL_REVISION" --cursor "$LAST_POST_REVISION"`.
 This advances only Remy's cursor. Removing Remy from Checkout revokes
 further channel reads and writes even with a connected client.

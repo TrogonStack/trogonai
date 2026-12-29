@@ -249,6 +249,7 @@ protect tools with their own idempotency.
 | Pending private inbox per Peer | 64 messages or 131,072 bytes. Prepared batches still count until acknowledged |
 | Peer reconciliation | Every two seconds, up to 16 unsettled messages per sender per pass. A slow pass skips missed ticks |
 | Automatic Work recovery | Up to 16 retained private role requests per sender per pass, including settled deliveries. Three claims per policy-issued task |
+| Unread channel posts | `ReadChannel` defaults to 32 posts, with a maximum of 128 and a 512 KiB post budget. `after_revision` excludes posts through that revision. The latest join and saved cursor still apply. Only `AdvanceReaderCursor` marks posts read. |
 | Channel discovery per Team | 4,096 channel IDs. Set `page_size` from 1 to 128. Unpaged requests fail above 128 channels |
 | Work discovery scan | 4,096 retained tasks including completed work. A worker scans up to 32 pages of 128 matching offers |
 | Claim-next candidates per scan | 8 |

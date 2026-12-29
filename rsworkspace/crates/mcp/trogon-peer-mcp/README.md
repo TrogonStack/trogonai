@@ -124,7 +124,9 @@ For `team_channel_list` and `team_work_list`, use `{}` for the legacy full list 
 at most 128 entries, or request a page with `{"page_size":32}`. If the response
 includes `next_after_channel_id` or `next_after_task_id`, pass its value as
 `after_channel_id` or `after_task_id` alongside `page_size` to continue. Each page
-rechecks access or eligibility. Reading a channel does not advance the cursor.
+rechecks access or eligibility. To continue `team_channel_read`, send the last
+returned post revision as `after_revision`. Only `team_channel_mark_read`
+advances the durable reader cursor.
 A work row with `private_only: true` requires the recipient Session's
 `team-peer run-role` worker. The generic `team_work_claim` cannot take it.
 These tools cannot start a turn or perform administration.

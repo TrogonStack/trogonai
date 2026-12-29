@@ -5,8 +5,22 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::{Evolve, StateSnapshot};
 
 use super::ChannelError;
+use super::constants::CHANNEL_HISTORY_LIMIT;
 use super::domain::{ChannelPrincipal, ChannelScope, ChannelStreamId, IdempotencyKey, MessageId, SealedPayloadRef};
 use super::events::{ChannelEvent, MessagePosted};
+
+/// Prospective append and the exit capacity it must leave free after it lands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum HistoryAdmission<'a> {
+    Post,
+    Join,
+    Archive,
+    Cursor {
+        principal: &'a ChannelPrincipal,
+        cursor: u64,
+    },
+    Leave,
+}
 
 /// Persisted replay of one channel history. Default is no history.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -123,14 +137,76 @@ impl ChannelState {
         self.0.revision.ok_or(ChannelError::InvalidSnapshot)
     }
 
-    pub(super) fn next_revision(&self, stream: &ChannelStreamId, expected: NonZeroU64) -> Result<u64, ChannelError> {
-        if self.revision(stream.scope())? != expected.get() {
+    pub(super) fn next_revision(
+        &self,
+        stream: &ChannelStreamId,
+        expected: NonZeroU64,
+        admission: HistoryAdmission<'_>,
+    ) -> Result<u64, ChannelError> {
+        let current = self.revision(stream.scope())?;
+        if current != expected.get() {
             return Err(ChannelError::StaleRevision);
         }
-        if expected >= super::CHANNEL_HISTORY_LIMIT {
+        let next = current.checked_add(1).ok_or(ChannelError::InvalidRevision)?;
+        let reserved_after = self.reserved_after(admission, next);
+        let max_next = CHANNEL_HISTORY_LIMIT.get().saturating_sub(reserved_after);
+        if next > max_next {
             return Err(ChannelError::HistoryLimit);
         }
-        Ok(expected.get() + 1)
+        Ok(next)
+    }
+
+    /// Slots that must remain after `next` so every remaining member can catch up and leave,
+    /// and an open channel can still archive. Leave itself uses zero so histories already inside
+    /// the reserve can still exit up to the hard ceiling.
+    fn reserved_after(&self, admission: HistoryAdmission<'_>, next: u64) -> u64 {
+        match admission {
+            HistoryAdmission::Leave => 0,
+            HistoryAdmission::Archive => {
+                self.exit_reserve(self.0.members.len() as u64, self.latest_post_revision(), None, true)
+            }
+            HistoryAdmission::Post => self.exit_reserve(self.0.members.len() as u64, Some(next), None, self.0.archived),
+            HistoryAdmission::Join => {
+                let members = (self.0.members.len() as u64).saturating_add(1);
+                self.exit_reserve(members, self.latest_post_revision(), None, self.0.archived)
+            }
+            HistoryAdmission::Cursor { principal, cursor } => self.exit_reserve(
+                self.0.members.len() as u64,
+                self.latest_post_revision(),
+                Some((principal, cursor)),
+                self.0.archived,
+            ),
+        }
+    }
+
+    fn exit_reserve(
+        &self,
+        member_count: u64,
+        latest_post: Option<u64>,
+        cursor_override: Option<(&ChannelPrincipal, u64)>,
+        archived: bool,
+    ) -> u64 {
+        let catchups = self
+            .0
+            .members
+            .iter()
+            .filter(|entry| {
+                let principal = entry.0;
+                let joined_at = *entry.1;
+                let cursor = cursor_override
+                    .filter(|(who, _)| *who == principal)
+                    .map(|(_, cursor)| cursor)
+                    .or_else(|| self.0.cursors.get(principal).copied())
+                    .unwrap_or(joined_at);
+                latest_post.is_some_and(|post| post > joined_at && post > cursor)
+            })
+            .count() as u64;
+        let archive_slot = u64::from(!archived);
+        member_count.saturating_add(catchups).saturating_add(archive_slot)
+    }
+
+    fn latest_post_revision(&self) -> Option<u64> {
+        self.0.posts.values().map(|post| post.revision).max()
     }
 
     fn require_next(&self, scope: &ChannelScope, revision: u64) -> Result<(), ChannelError> {
@@ -138,7 +214,7 @@ impl ChannelState {
             .revision(scope)?
             .checked_add(1)
             .ok_or(ChannelError::InvalidRevision)?;
-        if revision > super::CHANNEL_HISTORY_LIMIT.get() {
+        if revision > CHANNEL_HISTORY_LIMIT.get() {
             return Err(ChannelError::HistoryLimit);
         }
         if revision != next {

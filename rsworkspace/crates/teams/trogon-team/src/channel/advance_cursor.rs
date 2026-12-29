@@ -4,6 +4,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::domain::{ChannelPrincipal, ChannelStreamId};
 use super::events::{ChannelEvent, ReaderCursorAdvanced};
+use super::state::HistoryAdmission;
 use super::{ChannelError, ChannelState};
 
 /// Persists a reader's durable catch-up position within their visible window.
@@ -65,7 +66,14 @@ impl Decider for AdvanceReaderCursor {
         if scope != command.channel.scope() {
             return Err(ChannelError::WrongStream);
         }
-        let revision = state.next_revision(&command.channel, command.expected_revision)?;
+        let revision = state.next_revision(
+            &command.channel,
+            command.expected_revision,
+            HistoryAdmission::Cursor {
+                principal: &command.principal,
+                cursor: command.cursor,
+            },
+        )?;
         state.validate_cursor(&command.principal, command.cursor)?;
         Ok(Decision::event(ChannelEvent::CursorAdvanced(ReaderCursorAdvanced {
             scope: command.channel.scope().clone(),

@@ -4,6 +4,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 
 use super::domain::{ChannelPrincipal, ChannelStreamId};
 use super::events::{ChannelEvent, MemberJoined};
+use super::state::HistoryAdmission;
 use super::{ChannelError, ChannelState};
 
 /// Adds a trusted host principal to the channel membership.
@@ -50,7 +51,7 @@ impl Decider for JoinChannel {
 
     fn decide(state: &ChannelState, command: &Self) -> Result<Decision<Self>, ChannelError> {
         state.require_open(&command.channel)?;
-        let revision = state.next_revision(&command.channel, command.expected_revision)?;
+        let revision = state.next_revision(&command.channel, command.expected_revision, HistoryAdmission::Join)?;
         state.require_absent_member(&command.principal)?;
         Ok(Decision::event(ChannelEvent::Joined(MemberJoined {
             scope: command.channel.scope().clone(),

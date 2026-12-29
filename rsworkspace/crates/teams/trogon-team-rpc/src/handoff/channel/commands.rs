@@ -132,7 +132,10 @@ impl Channels {
                 AdvanceReaderCursorResponse,
                 AdvanceReaderCursor::new(stream, expected, actor.member.clone(), cursor)
             ),
-            Action::Read(limit) => self.read(&stream, &actor.member, limit).await?.encode_to_vec(),
+            Action::Read(limit, after_revision) => self
+                .read(&stream, &actor.member, limit, after_revision)
+                .await?
+                .encode_to_vec(),
             Action::Post(expected, request) => self.post(actor, stream, expected, *request).await?.encode_to_vec(),
         })
     }
@@ -195,6 +198,7 @@ impl Channels {
         stream: &ChannelStreamId,
         member: &ChannelPrincipal,
         limit: usize,
+        after_revision: Option<u64>,
     ) -> Result<wire::ReadChannelResponse, Error> {
         let (state, events) = self.store.history(stream).await.map_err(unavailable)?;
         let revision = state.snapshot().revision.ok_or(Error::NotFound)?;
@@ -210,8 +214,9 @@ impl Channels {
         }
         // Keep even mention-heavy pages below the default broker payload
         // limit. The reader advances only through the last post returned.
+        // after_revision continues a catch-up page without mutating the cursor.
         let mut remaining = 512 * 1024u32;
-        for post in filter_visible_events(&state, member, &events, None, limit).map_err(rejected)? {
+        for post in filter_visible_events(&state, member, &events, after_revision, limit).map_err(rejected)? {
             let text = self
                 .vault
                 .read(stream, &post.sender, &post.message_id, &post.payload)
@@ -290,9 +295,7 @@ impl Channels {
         if state.snapshot().archived || current != expected.get() {
             return Err(Error::Conflict);
         }
-        if expected >= CHANNEL_HISTORY_LIMIT {
-            return Err(Error::HistoryLimit);
-        }
+        PostToChannel::admit(&state, &stream, expected).map_err(rejected)?;
         state
             .validate_references(member, reply.as_ref(), &mentions)
             .map_err(rejected)?;
