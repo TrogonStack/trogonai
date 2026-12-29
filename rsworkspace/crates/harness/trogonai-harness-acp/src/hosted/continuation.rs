@@ -9,7 +9,7 @@ use std::fmt::Write;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use trogonai_harness_host::http::{HttpError, HttpRequest};
 
@@ -188,6 +188,6 @@ impl Continuation {
     }
 
     pub(crate) fn checkpoint(&self) -> Option<Value> {
-        self.confirmed.lock().ok()?.as_ref().map(|parent| json!(parent))
+        serde_json::to_value(self.confirmed.lock().ok()?.as_ref()?).ok()
     }
 }

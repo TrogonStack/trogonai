@@ -11,8 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use trogonai_harness_host::http::{HttpError, HttpRequest};
 
-// Reserve 64 KiB for translation under the gateway's 1 MiB request limit.
-mod constants;
+use super::constants::MAX_PICTURE_BODY_BYTES;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -116,7 +115,7 @@ fn place_pictures(payload: &mut Value, pictures: Vec<Picture>) -> Result<(), Htt
             + encoded(&label)?.len()
             + encoded(&picture.image)?.len()
             + 2;
-        if next <= constants::MAX_PICTURE_BODY_BYTES {
+        if next <= MAX_PICTURE_BODY_BYTES {
             bytes = next;
             *slot = pointer;
             accepted.push((picture.message, label, picture.image));

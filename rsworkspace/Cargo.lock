@@ -17547,7 +17547,6 @@ dependencies = [
  "async-trait",
  "flate2",
  "futures-executor",
- "rustix 1.1.6",
  "ruzstd",
  "serde",
  "serde_json",

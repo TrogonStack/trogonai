@@ -6,6 +6,8 @@
     )
 )]
 
+use std::io::Write;
+
 use super::*;
 
 fn reconciled(steps: usize) -> Value {

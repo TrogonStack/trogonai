@@ -10,10 +10,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use trogonai_harness_agent::model_call_hook::ModelCallReport;
-use trogonai_harness_types::Message;
+use trogonai_harness_types::{Message, ProviderUsage, StepId};
 
 use super::{HostedTurn, history};
 use crate::jsonrpc::{self, RpcError, error_code};
@@ -25,6 +25,16 @@ use crate::wire::{self, ProtocolVersion, StopReason};
 struct Correction {
     id: String,
     text: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CallUsage {
+    step: StepId,
+    call: u64,
+    attempt: u32,
+    elapsed_ms: u128,
+    usage: ProviderUsage,
 }
 
 #[derive(Default)]
@@ -101,11 +111,16 @@ impl TurnRecord {
         let received = std::mem::take(&mut state.pending);
         state.received.extend(received.iter().cloned());
         if self.usage {
-            state.calls.push(json!({
-                "step":report.call.step.get(), "call":report.call.call.get(),
-                "attempt":report.call.attempt.get(), "elapsedMs": report.elapsed.as_millis(),
-                "usage":report.usage,
-            }));
+            state.calls.push(
+                serde_json::to_value(CallUsage {
+                    step: report.call.step,
+                    call: report.call.call.get(),
+                    attempt: report.call.attempt.get(),
+                    elapsed_ms: report.elapsed.as_millis(),
+                    usage: report.usage,
+                })
+                .ok()?,
+            );
         }
         Some(received)
     }
@@ -152,13 +167,13 @@ impl HostedTurn {
                 "hosted turn state unavailable",
             ));
         };
-        let mut meta = json!({});
+        let mut meta = Value::Object(Default::default());
         if let Some(tools) = &self.tool_state {
             meta["toolBatches"] = tools.batches();
         }
         if record.track {
-            meta["receivedMessageIds"] = json!(state.received);
-            meta["pendingMessageIds"] = json!(state.pending);
+            meta["receivedMessageIds"] = Value::from(state.received.clone());
+            meta["pendingMessageIds"] = Value::from(state.pending.clone());
         }
         if record.usage {
             meta["calls"] = Value::Array(std::mem::take(&mut state.calls));
@@ -187,7 +202,7 @@ impl HostedTurn {
             }
             match history::encode(&state.transcript) {
                 Ok(history) if !state.transcript.is_empty() => meta["history"] = history,
-                _ => meta["historyUnavailable"] = json!("incomplete"),
+                _ => meta["historyUnavailable"] = Value::from("incomplete"),
             }
         }
         response["_meta"]["libtrogonai"]["hosted"] = meta;
@@ -206,12 +221,12 @@ fn bound_response(response: &mut Value) {
     }
     let meta = &mut response["_meta"]["libtrogonai"]["hosted"];
     if meta.as_object_mut().and_then(|obj| obj.remove("history")).is_some() {
-        meta["historyUnavailable"] = json!("frame_limit");
+        meta["historyUnavailable"] = Value::from("frame_limit");
     }
     if fits(response) {
         return;
     }
-    response["_meta"]["libtrogonai"]["hosted"]["metadataUnavailable"] = json!("frame_limit");
+    response["_meta"]["libtrogonai"]["hosted"]["metadataUnavailable"] = Value::from("frame_limit");
     for keys in [
         &["calls"][..],
         &["receivedMessageIds", "pendingMessageIds"],
