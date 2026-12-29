@@ -2,6 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
+use trogonai_harness_host::language_services::ScriptedLanguageServices;
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 
 use super::*;
@@ -170,9 +171,6 @@ fn only_workspace_command_tools_are_shown_as_commands() {
 
 #[test]
 fn post_edit_diagnostics_only_visit_the_committed_workspace_path_before_cancellation() {
-    use trogonai_harness_host::DiagnosticsView;
-    use trogonai_harness_host::language_services::ScriptedLanguageServices;
-
     let services = Arc::new(ScriptedLanguageServices::new());
     let language = trogonai_harness_acp::server::OpenedLanguage {
         services: services.clone(),

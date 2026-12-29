@@ -11,6 +11,8 @@ use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_output::session_event::{PermissionRequestId, SessionObserver};
 use trogonai_harness_types::{ModelId, SessionId, TurnId};
 
+use super::embedding_journal::WasmJournalStore;
+
 /// Open language services under the same host policy used for ACP.
 pub fn open_language(workspace: &str) -> Option<trogonai_harness_acp::server::OpenedLanguage> {
     if !super::language_services::available() {
@@ -21,7 +23,6 @@ pub fn open_language(workspace: &str) -> Option<trogonai_harness_acp::server::Op
 
 /// The host binds this resource to both a session and a writer epoch.
 pub async fn open_journal(id: &SessionId) -> Result<trogonai_harness_agent::portable_journal::Journal, String> {
-    use super::embedding_journal::WasmJournalStore;
     let store = WasmJournalStore::open(id).await.map_err(|error| error.to_string())?;
     trogonai_harness_agent::portable_journal::Journal::open(store, WasmJournalStore::id())
         .await

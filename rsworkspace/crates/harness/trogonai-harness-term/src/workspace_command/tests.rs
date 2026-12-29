@@ -104,8 +104,6 @@ fn a_workspace_command_the_host_cannot_speak_for_is_shown_alone() {
 
 #[test]
 fn command_lines_preserve_split_scalars_and_keep_streams_separate() {
-    use trogonai_harness_tooling::Stream;
-
     let mut lines = Lines::default();
     assert!(lines.take(Stream::Stdout, b"\xe2\x82").is_none());
     assert_eq!(lines.take(Stream::Stderr, b"error\n").as_deref(), Some("error\n"));
@@ -114,8 +112,6 @@ fn command_lines_preserve_split_scalars_and_keep_streams_separate() {
 
 #[test]
 fn command_lines_redact_split_assignments_before_display() {
-    use trogonai_harness_tooling::Stream;
-
     let mut lines = Lines::default();
     assert!(lines.take(Stream::Stdout, b"passw").is_none());
     let shown = lines.take(Stream::Stdout, b"ord=fixture\n").unwrap();
@@ -125,11 +121,10 @@ fn command_lines_redact_split_assignments_before_display() {
 
 #[test]
 fn finishing_a_command_flushes_unterminated_output_once_and_leaves_empty_streams_alone() {
-    use trogonai_harness_tooling::Stream;
     let mut lines = Lines::default();
-    assert_eq!(lines.take(Stream::Stdout, b"first\nsec").as_deref(), Some("first\n"));
-    assert!(lines.take(Stream::Stdout, b"ond").is_none());
-    assert_eq!(lines.finish(Stream::Stdout).as_deref(), Some("second\n"));
+    assert_eq!(lines.take(Stream::Stdout, b"first\nnext ").as_deref(), Some("first\n"));
+    assert!(lines.take(Stream::Stdout, b"line").is_none());
+    assert_eq!(lines.finish(Stream::Stdout).as_deref(), Some("next line\n"));
     assert!(lines.finish(Stream::Stdout).is_none());
     assert!(lines.finish(Stream::Stderr).is_none());
 }

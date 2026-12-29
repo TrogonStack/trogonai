@@ -8,6 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, bail};
 use futures_util::StreamExt;
 use trogonai_harness_config::{OpenMode as ConfigOpenMode, PrimaryLoad, SettingsLayer, SettingsReader, StoreHost};
+use trogonai_harness_host::journal::JournalId;
+use trogonai_harness_host::private_state::LeafName;
 use trogonai_harness_host::{
     CancelToken, Capabilities, Clipboard, Command, Environment, ExitStatus, Host, LauncherUrlOpener, NoSecretStore,
     NoUrlOpener, Pipeline, PipelineEvent, PipelineSpawn, PipelineStream, PrivateStore, ProcessError, ProcessSpawn,
@@ -24,7 +26,7 @@ use trogonai_harness_session::root::SessionsRoot;
 use trogonai_harness_session::{
     DurableSessionPreferences, NativeEmbedSessionStore, PromptHistoryStore, SessionStore, WorkspaceRoot,
 };
-use trogonai_harness_types::{ModelId, ProviderId};
+use trogonai_harness_types::{ContentHash, ModelId, ProviderId};
 
 use crate::core::trogonstack::trogonai::{url_opener, workspace};
 use crate::desktop_service::DesktopAdmission;
@@ -464,10 +466,6 @@ async fn native_host_state_with_tool_code(
     }
     let mut state = HostState::native(stores, capabilities).with_available_capabilities(store_capabilities);
     if let Some(root) = journal_root {
-        use trogonai_harness_host::journal::JournalId;
-        use trogonai_harness_host::private_state::LeafName;
-        use trogonai_harness_types::ContentHash;
-
         state.admit_session_root(root.clone())?;
         let directory = home_store
             .child(&home_store.profile_directory())

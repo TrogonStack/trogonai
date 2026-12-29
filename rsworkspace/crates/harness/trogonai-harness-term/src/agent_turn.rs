@@ -35,13 +35,17 @@ use trogonai_harness_contracts::{
 use trogonai_harness_gateway::{Capabilities, CapabilityResolver, ChatUrl};
 use trogonai_harness_host::workspace_directories::WorkspaceDirectories;
 use trogonai_harness_host::workspace_root_files::WorkspaceRootFiles;
-use trogonai_harness_host::{CancelToken, Host, NoSecretStore, NoUrlOpener, TraceContext, Tracer};
+use trogonai_harness_host::{
+    CancelToken, DiagnosticsRequest, DiagnosticsView, Host, NoSecretStore, NoUrlOpener, TraceContext, Tracer,
+};
+use trogonai_harness_mcp::runtime::{DynamicToolAdmission, DynamicToolCaller, DynamicToolDirectory};
 use trogonai_harness_permissions::auto_review::ReviewTiming;
 use trogonai_harness_permissions::{FileTargetPreparer, SessionGrants, WorkspaceTargets};
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::{
     AutomaticReview, CallJudgement, CommandHost, HookRuntimeView, HostSandboxDefault, OutputLimit, Registry,
 };
+use trogonai_harness_tools::lsp::{ReportStyle, render_report};
 use trogonai_harness_types::{
     Disposition, FinishedPrompt, HistoryTurn, Message, ModelId, ProviderAuthorization, ProviderUsage, ToolCall,
     ToolCallId, ToolLifecycleEvent, ToolName, TurnId, TurnPresentationOutcome,
@@ -645,7 +649,6 @@ impl AgentTurn<'_> {
     }
 
     async fn execute_shared(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
-        use trogonai_harness_mcp::runtime::{DynamicToolAdmission, DynamicToolCaller, DynamicToolDirectory};
         let broker = self.runtime.mcp.as_deref();
         let rules = trogonai_harness_permissions::gate::RuleGate::new(self.rules.clone())
             .with_resolved_read_projection()
@@ -993,9 +996,6 @@ async fn mutation_diagnostics(
     path: &str,
     cancel: &CancelToken,
 ) -> Option<String> {
-    use trogonai_harness_host::{DiagnosticsRequest, DiagnosticsView};
-    use trogonai_harness_tools::lsp::{ReportStyle, render_report};
-
     let root = WorkspaceRoot::new(workspace).ok()?;
     let paths = [std::path::PathBuf::from(path)];
     if !root.contains(&paths[0]) || cancel.is_cancelled() {

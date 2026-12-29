@@ -4,6 +4,8 @@
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
@@ -132,8 +134,6 @@ fn invalid_process_deadlines_fail_before_loading_the_guest() {
 #[cfg(unix)]
 #[test]
 fn the_process_deadline_interrupts_a_blocked_component_load() {
-    use std::time::{Duration, Instant};
-
     let home = tempfile::tempdir().expect("home");
     let pipe = home.path().join("guest.wasm");
     assert!(Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());

@@ -6,8 +6,11 @@
 
 use trogonai_harness_contracts::{PermissionTarget, Tool};
 use trogonai_harness_permissions::PermissionRequest;
+use trogonai_harness_tooling::Stream;
 use trogonai_harness_types::ToolCall;
+use wit_bindgen::rt::async_support::StreamResult;
 
+use crate::bindings::trogonstack::trogonai::terminal_host::{self, CommandEvent};
 use crate::bindings::trogonstack::trogonai::workspace::{self, WorkspaceError};
 
 /// What the host says a command would make git run.
@@ -76,7 +79,7 @@ pub(crate) async fn host_git_programs(command: &str) -> Option<HostGitPrograms> 
 struct Lines([Vec<u8>; 2]);
 
 impl Lines {
-    fn take(&mut self, stream: trogonai_harness_tooling::Stream, bytes: &[u8]) -> Option<String> {
+    fn take(&mut self, stream: Stream, bytes: &[u8]) -> Option<String> {
         let pending = &mut self.0[stream.index()];
         pending.extend_from_slice(bytes);
         let end = pending.iter().rposition(|byte| *byte == b'\n')? + 1;
@@ -85,7 +88,7 @@ impl Lines {
         Some(text)
     }
 
-    fn finish(&mut self, stream: trogonai_harness_tooling::Stream) -> Option<String> {
+    fn finish(&mut self, stream: Stream) -> Option<String> {
         if self.0[stream.index()].is_empty() {
             return None;
         }
@@ -98,10 +101,6 @@ pub(crate) async fn run(
     lifecycle: &trogonai_harness_types::ToolLifecycleId,
     request: crate::WitToolCall,
 ) -> Result<crate::bindings::trogonstack::trogonai::host_tools::ToolResult, crate::HostToolError> {
-    use crate::bindings::trogonstack::trogonai::terminal_host::{self, CommandEvent};
-    use trogonai_harness_tooling::Stream;
-    use wit_bindgen::rt::async_support::StreamResult;
-
     let mut events = terminal_host::run_command(request).await?;
     let mut lines = Lines::default();
     let render = |stream, text: &str| {
