@@ -927,6 +927,35 @@ Use `RolePolicyApi::get` to read the current policy revision before
 reducing or revoking a delegation. Revoke an expired grant before granting
 again. Revoking the ceiling closes that Agent revision's policy permanently.
 
+### Manage an operator delegation in the Console
+
+Use this procedure after the independent issuer publishes a ceiling.
+The delegation can limit a role assignment. It cannot create one or
+restore a revoked assignment.
+
+1. Enable both `--require-role-policy` and `--manage-role-grants` on
+   the managed Work host. [Role administration](#reduce-or-revoke-a-role-grant)
+   also allows administrators to restrict the underlying assignment.
+   Permit the host to append policy decisions to the protected stream.
+1. Sign in as a Project administrator with a different identity from
+   the issuer. In **Handoff activity**, find **Operator delegation**,
+   select the Agent revision and choose **Load delegation**.
+1. Check the ceiling and policy revision. Select roles and capabilities,
+   enter **Claim capacity** and set **Expires at (ms UTC)** to a future
+   deadline within the ceiling. Choose **Review grant**, check the
+   revision and limits, then choose **Confirm grant**.
+1. To narrow your grant, remove a role or capability, lower the capacity
+   or shorten the deadline. Keep at least one role. Choose **Review
+   reduction**, then **Confirm reduce**.
+1. To increase limits or replace an expired grant, choose **Revoke grant**
+   in **Operator delegation**, then **Confirm revoke**. Choose **Refresh
+   delegation** and review the current ceiling before granting again.
+   Work loses that approval between revocation and the new grant.
+
+If another operator owns the grant, ask that operator or the issuer
+to revoke it. If a change times out or the revision changes, reload
+before retrying. The Console cannot publish or reopen a ceiling.
+
 ### Claim from an enrolled Agent
 
 Use a dedicated connection and reply inbox as for `team-channel`. Add the
