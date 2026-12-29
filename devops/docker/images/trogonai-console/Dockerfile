@@ -60,7 +60,7 @@ WORKDIR /app
 COPY --from=web /build/apps/console/package.json /build/apps/console/dashboard.toml ./
 COPY --from=web /build/apps/console/node_modules/smol-toml/ node_modules/smol-toml/
 COPY --from=web /build/apps/console/dist dist
-COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts src/lib/
+COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts /build/apps/console/src/lib/service-bridge.ts src/lib/
 COPY --from=web /build/apps/console/src/server src/server
 COPY --from=web /build/apps/console/server/dist server/dist
 
