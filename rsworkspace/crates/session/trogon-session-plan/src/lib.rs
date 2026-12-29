@@ -27,9 +27,9 @@ pub use authority::{
     DEFAULT_REVISION_SOURCE_OBSERVE_INTERVAL, DEFAULT_REVISION_SOURCE_READ_TIMEOUT, MAX_REVISION_SOURCE_LEASE_TTL,
 };
 pub use composition::{
-    CombinedLease, DelegationAuthority, ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease,
-    PlanOwnerConfigError, PlanOwnerSet, ReadyPlanOwners, ReadyPlanSource, SessionSourceAuthority,
-    VerifiedPlanSourceLease,
+    CombinedLease, DelegationAuthority, MAX_SCOPED_SOURCE_GRANTS, ManagedPrimaryModelResolver, ManagedPrimaryResolver,
+    ManagedVerifiedPlanSourceLease, ModelSelectionRuntime, PlanOwnerConfigError, PlanOwnerSet, ReadyPlanOwners,
+    ReadyPlanSource, RegistryReadyPlan, ScopedSessionSource, SessionSourceAuthority, VerifiedPlanSourceLease,
 };
 pub use decoder::{DecodedPlan, RegisteredPlanDecoder};
 pub use error::PlanError;

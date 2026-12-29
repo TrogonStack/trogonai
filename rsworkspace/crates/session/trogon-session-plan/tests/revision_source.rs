@@ -582,3 +582,86 @@ async fn restore_between_observations_does_not_revive_an_old_lease() {
     assert_eq!(previous.require_live(), Err(PlanError::AuthorityWithdrawn));
     fresh.require_live().unwrap();
 }
+
+#[tokio::test]
+async fn registry_plan_retains_the_authorized_bytes_and_rechecks_the_original_lease() {
+    use trogon_identity_types::SubjectPrincipal;
+    use trogon_nats::NatsToken;
+    use trogon_session_plan::{
+        ManagedPrimaryModelResolver, PlanOwnerContext, PlanOwners, RegisteredPlanDecoder, RegistryReadyPlan,
+        ScopedSessionSource,
+    };
+    use trogon_session_store::SessionKey;
+
+    // The registry binding is under test. Managed admission separately checks
+    // the contents of the primary route against the original settings.
+    struct Resolver(std::sync::atomic::AtomicUsize);
+
+    impl ManagedPrimaryModelResolver for Resolver {
+        fn resolve_primary(
+            &self,
+            _: &agent::AgentConfiguration,
+            _: &agent::AgentRevisionRef,
+            _: &str,
+        ) -> Result<plan::ResolvedModel, PlanError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(plan::ResolvedModel::default())
+        }
+    }
+
+    let server = server().await;
+    let js = server.jetstream().await;
+    let original = configuration_bytes(&interpreter());
+    let (source, history) = open_source(&js, "READY_PLAN", "READY_PLAN_BYTES", &original).await;
+    let id = "did:key:z6MkReady";
+    let project = "project-example";
+    append_event(&js, &history, id, &provisioned(id, project, &original)).await;
+    let revision = revision_ref(id, &original);
+    let retained = source
+        .admit(project, revision.clone(), Instant::now() + Duration::from_secs(15))
+        .await
+        .unwrap();
+    let mut value = support::valid_plan();
+    value.effective_configuration = revision.configuration.clone();
+    value.agent_revision = revision.into();
+    let decoder = RegisteredPlanDecoder::new(support::contract()).unwrap();
+    let decode = |v: &plan::SessionExecutionPlan| decoder.decode(&support::stored_bytes(v.encode_to_vec())).unwrap();
+    let plan = decode(&value);
+    let key = SessionKey::new(NatsToken::new("scope").unwrap(), value.session_id.as_deref().unwrap()).unwrap();
+    let caller = SubjectPrincipal::from_tokens("service", "reader").unwrap();
+    let resolver = Resolver(std::sync::atomic::AtomicUsize::new(0));
+    let bind = || {
+        RegistryReadyPlan::new(
+            key.clone(),
+            *plan.digest(),
+            retained.clone(),
+            retained.clone(),
+            &resolver,
+        )
+        .unwrap()
+    };
+    let grants = |key| ScopedSessionSource::new(key, [(caller.clone(), retained.clone())]).unwrap();
+    let other = SessionKey::new(key.namespace().clone(), "another").unwrap();
+    assert!(matches!(
+        bind().with_source(grants(other)),
+        Err(PlanError::OriginalSourceMismatch)
+    ));
+    let owners = bind().with_source(grants(key.clone())).unwrap();
+    let read = |plan| {
+        owners.admit_plan(PlanOwnerContext {
+            caller: &caller,
+            key: &key,
+            plan,
+        })
+    };
+    let lease = read(&plan).await.unwrap();
+    value.working_directory.get_or_insert_default().relative_path = Some("different".into());
+    let changed = decode(&value);
+    assert!(matches!(read(&changed).await, Err(PlanError::OriginalSourceMismatch)));
+    append_event(&js, &history, id, &archived(id)).await;
+    tokio::time::timeout(Duration::from_secs(3), lease.withdrawn())
+        .await
+        .unwrap();
+    assert!(matches!(read(&plan).await, Err(PlanError::AuthorityWithdrawn)));
+    assert_eq!(resolver.0.load(std::sync::atomic::Ordering::Relaxed), 2);
+}

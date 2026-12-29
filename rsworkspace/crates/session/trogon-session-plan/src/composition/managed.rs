@@ -72,11 +72,7 @@ where
         let leases = CombinedLease::new(source, policy);
         leases.require_live()?;
         // Apply the same ambiguity checks as admission before invoking the model owner.
-        static DECODER: OnceLock<Result<RegisteredPlanDecoder, PlanError>> = OnceLock::new();
-        let decoder = DECODER
-            .get_or_init(|| RegisteredPlanDecoder::managed(RegisteredPlanDecoder::managed_primary_contract()))
-            .as_ref()
-            .map_err(Clone::clone)?;
+        let decoder = managed_decoder()?;
         let source = &leases.first;
         let original = decoder.decode_agent_configuration(source.original_configuration()?)?;
         let primary = resolver.resolve_primary(&original, source.revision(), source.project_id())?;
@@ -155,4 +151,12 @@ where
         }
         Ok(self.inner.primary.clone())
     }
+}
+
+pub(super) fn managed_decoder() -> Result<&'static RegisteredPlanDecoder, PlanError> {
+    static DECODER: OnceLock<Result<RegisteredPlanDecoder, PlanError>> = OnceLock::new();
+    DECODER
+        .get_or_init(|| RegisteredPlanDecoder::managed(RegisteredPlanDecoder::managed_primary_contract()))
+        .as_ref()
+        .map_err(Clone::clone)
 }

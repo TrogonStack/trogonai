@@ -1,5 +1,13 @@
 mod managed;
+mod primary;
+mod registry;
+mod runtime;
+mod scoped;
 pub use managed::{ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease};
+pub use primary::ManagedPrimaryResolver;
+pub use registry::RegistryReadyPlan;
+pub use runtime::ModelSelectionRuntime;
+pub use scoped::{MAX_SCOPED_SOURCE_GRANTS, ScopedSessionSource};
 
 use std::{future::Future, sync::Arc, time::Instant};
 
@@ -232,8 +240,7 @@ where
     }
 }
 
-fn verify_plan_lease<L: PlanSourceLease>(key: &SessionKey, plan: &DecodedPlan, lease: &L) -> Result<(), PlanError> {
-    crate::source::live(lease)?;
+fn verify_plan_identity<L: PlanSourceLease>(key: &SessionKey, plan: &DecodedPlan, lease: &L) -> Result<(), PlanError> {
     let value = plan.value();
     if value.candidate.is_set() {
         return Err(PlanError::UnsupportedRuntime);
@@ -253,6 +260,13 @@ fn verify_plan_lease<L: PlanSourceLease>(key: &SessionKey, plan: &DecodedPlan, l
     if value.effective_configuration.as_option() != Some(configuration) {
         return Err(PlanError::OriginalSourceMismatch);
     }
+    Ok(())
+}
+
+fn verify_plan_lease<L: PlanSourceLease>(key: &SessionKey, plan: &DecodedPlan, lease: &L) -> Result<(), PlanError> {
+    crate::source::live(lease)?;
+    verify_plan_identity(key, plan, lease)?;
+    let configuration = &lease.revision().configuration;
     let digest = configuration
         .configuration_digest
         .as_option()

@@ -142,7 +142,10 @@ pub(crate) fn plan(value: &plan::SessionExecutionPlan) -> Result<(), PlanError> 
     }
     let variables = value.variables.as_option().ok_or(PlanError::InvalidPlan)?;
     crate::variables::shape(variables)?;
-    let directory = value.working_directory.as_option().ok_or(PlanError::InvalidPlan)?;
+    working_directory(value.working_directory.as_option().ok_or(PlanError::InvalidPlan)?)
+}
+
+pub(crate) fn working_directory(directory: &plan::WorkingDirectory) -> Result<(), PlanError> {
     let checkout = directory.checkout.as_option().ok_or(PlanError::InvalidPlan)?;
     bounded(&checkout.checkout_id, 128)?;
     if checkout.uri.len() > 2048 || checkout.revision.as_ref().is_some_and(|revision| revision.len() > 512) {
