@@ -26,7 +26,7 @@ trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-team = { path = "../trogon-team" }
 trogon-team-service = { path = "../trogon-team-service" }
-trogonai-proto = { workspace = true, features = ["teams-runtime"] }
+trogonai-proto = { workspace = true, features = ["teams-runtime", "project-memberships"] }
 uuid = { workspace = true }
 zeroize = { workspace = true }
 

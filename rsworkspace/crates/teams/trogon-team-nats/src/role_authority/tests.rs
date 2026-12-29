@@ -551,9 +551,25 @@ async fn missing_pinned_artifact_denies_only_the_candidate_while_store_loss_stop
 
     provision_agent_configuration_artifact_stream(&fixture.js, config).await?;
     store_configuration(&fixture.js, config, "kit").await?;
+    assert_eq!(resolve().await, Err(TeamServiceError::Unavailable));
+    assert_eq!(
+        fixture.access.resolve("checkout", "kit", 1_000).await,
+        Err(TeamServiceError::Unavailable)
+    );
+
+    let reopened = ManagedRoleAccess::open(
+        fixture.js.clone(),
+        tenant(),
+        project(),
+        fixture.registry.clone(),
+        config.clone(),
+        capacity(),
+    )
+    .await?;
+    let resolve = || reopened.resolve("checkout", "sol", 1_000);
     assert_eq!(resolve().await, Err(TeamServiceError::Denied));
     assert_eq!(
-        fixture.access.resolve("checkout", "kit", 1_000).await?.capabilities,
+        reopened.resolve("checkout", "kit", 1_000).await?.capabilities,
         grant.capabilities
     );
     store_configuration(&fixture.js, config, "sol").await?;

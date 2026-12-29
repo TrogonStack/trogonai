@@ -1150,7 +1150,7 @@
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-service/Cargo.toml 527d7fbada39bbd06080d698d4f1ffb14eeae0f98c4a91a0343076e1e369cc3c",
           "FILE:@@//rsworkspace/crates/teams/trogon-team-rpc/Cargo.toml c7ebf429c4fb7658e71015e2ceef18095f33ec8b5f24b7bd408b68ada5b1611c",
           "FILE:@@//rsworkspace/crates/teams/trogon-team/Cargo.toml 001f3ad792076b74bfbeb093b427996f82267acb3a4cdade51ef81fe8e8dc5dd",
-          "FILE:@@//rsworkspace/crates/teams/trogon-team-nats/Cargo.toml 374fe36a82dc2f12f7ba78da1afedd70df30b1b487677adbe7cddf31a10bc3ed",
+          "FILE:@@//rsworkspace/crates/teams/trogon-team-nats/Cargo.toml b242d6ef5e58cd95c36cba3b03ee554a30a0a7150d3abe4ce520f1e04b35c402",
           "FILE:@@//rsworkspace/crates/teams/trogon-team-service/Cargo.toml d9261571438084a893074d4cb7aa07afb93519cdc40e55c322d68a5615363181",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-broker/Cargo.toml c07c892ed5efae74c762e9a9c8b23be6da0361f77b33881b9a2cd2f2dcef0fa3",
           "FILE:@@//rsworkspace/crates/sandbox/trogon-sandbox-auth/Cargo.toml fbcee49e7a07745d2d496e32e55308752dfad9fe67fa9a9d7eff4b61d1a20981",
