@@ -224,3 +224,6 @@ fn navigation_in(navigation: wit::Navigation) -> Navigation {
         wit::Navigation::Unavailable(reason) => Navigation::Unavailable(unavailable_in(reason)),
     }
 }
+
+#[cfg(test)]
+mod tests;

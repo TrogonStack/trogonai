@@ -1,8 +1,7 @@
 package trogonstack:trogonai-context@0.2.0;
 
-/// Contract only. Active core and terminal worlds do not import this until a
-/// native adapter can preserve the Rust provider's semantics without exposing
-/// filesystem authority.
+/// The core and terminal worlds import this same host service. The host owns
+/// the filesystem grant and returns context for the admitted workspace.
 world context-client {
   import workspace-context;
 }

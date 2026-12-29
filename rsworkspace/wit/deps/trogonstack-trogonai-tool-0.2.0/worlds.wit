@@ -1,10 +1,6 @@
 package trogonstack:trogonai-tool@0.2.0;
 
-/// Tool role worlds. `workspace-read-tool`, `workspace-mutation-tool`,
-/// `search-tool`, `process-tool`, `check-tool`, `pty-tool`, `http-tool`, and `desktop-tool` have production guests and a host loader; the other worlds remain contract-only until they
-/// receive the same.
-
-/// No extra imports: compute, parse, format, or other pure work.
+/// The tool loader grants invocation context only for pure work.
 world pure-tool {
   import trogonstack:trogonai-invocation/invocation-context@0.1.0;
   export tool;

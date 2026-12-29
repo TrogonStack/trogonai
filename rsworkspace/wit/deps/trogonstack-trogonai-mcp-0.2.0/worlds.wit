@@ -7,7 +7,7 @@ world mcp-server {
   export mcp;
 }
 
-/// Contract-only configured-client broker. No active trogonai world imports it yet.
+/// The core and terminal worlds import this configured-client broker.
 world mcp-client {
   import client;
 }
