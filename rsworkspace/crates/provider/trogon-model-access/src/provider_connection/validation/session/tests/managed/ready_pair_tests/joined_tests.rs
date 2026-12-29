@@ -11,7 +11,7 @@ use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
 use trogon_peer_nats::PeerRpcClientError;
 use trogon_team_nats::{ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount};
-use trogon_team_rpc::{ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_attached};
+use trogon_team_rpc::{ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_attached};
 use trogon_team_service::TeamServiceError;
 use trogonai_proto::model_access::provider_management::v1alpha1::RunSessionTurnResponse;
 
@@ -28,7 +28,10 @@ use super::super::{
 use super::guest_handoff::{self, PinnedSessionTurn, Upstream};
 use super::{Broker, Host, attach_reviewer, mapping, peer};
 use crate::provider_connection::{
-    session_rpc::{PreissuedSessionReview, PreissuedSessionReviewError, SessionPeerError, SessionWorker},
+    session_rpc::{
+        OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError,
+        SessionPeerError, SessionWorker,
+    },
     settings_rpc::SettingsError,
     transport::tests::custody_tests::SessionCustody,
 };
@@ -47,6 +50,8 @@ pub(in super::super::super) enum JoinedRpc {
     AssignedBoth,
     AssignedBothAutonomous,
     LostSenderResponse,
+    OwnedBoth,
+    OwnedBothAutonomous,
     AssignedReviewWithdrawn,
     AssignedDecline,
     OwnedGuestReview,
@@ -77,6 +82,7 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::GuestReview
             | JoinedRpc::AssignedReview
             | JoinedRpc::AssignedBoth
+            | JoinedRpc::OwnedBoth
             | JoinedRpc::AssignedReviewWithdrawn
             | JoinedRpc::AssignedDecline
             | JoinedRpc::OwnedGuestReview
@@ -246,7 +252,11 @@ impl ManagedSession {
         let person = reviewer.history.caller.to_string();
         let endpoint = || probe(&client, routes.tenant.as_str(), &person);
         match case {
-            JoinedRpc::AssignedBoth | JoinedRpc::AssignedBothAutonomous | JoinedRpc::LostSenderResponse => {
+            JoinedRpc::AssignedBoth
+            | JoinedRpc::AssignedBothAutonomous
+            | JoinedRpc::LostSenderResponse
+            | JoinedRpc::OwnedBoth
+            | JoinedRpc::OwnedBothAutonomous => {
                 self.roundtrip(routes, (&reviewer, &review_routes), broker, custody, model, case)
                     .await;
                 for caller in ["quinn", "remy"] {
@@ -456,10 +466,6 @@ impl ManagedSession {
                 let attempt = review_ready.launch();
                 let pin = ReadyAttemptPin::new(&attempt.attempt, attempt.start_digest).unwrap();
                 let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
-                let inventory_revision = issuer
-                    .create(review_ready.identity(), &account, &pin, &remy, u64::MAX)
-                    .await
-                    .unwrap();
                 let revision = turn::revision(&review_routes, &review_ready).await;
                 let turn_id = uuid::Uuid::new_v4();
                 let pinned = PinnedSessionTurn {
@@ -486,6 +492,53 @@ impl ManagedSession {
                     revision,
                     turn_id,
                 };
+                let refuse_owner = async |review, expires_at_ms| {
+                    let inventory = OwnedSessionAssignment {
+                        runtime: remy.clone(),
+                        expires_at_ms,
+                    };
+                    let sender = ExpectedAssignment::for_session(&mapping("quinn")).unwrap();
+                    let result = worker()
+                        .run_owned_session_assignment_once(
+                            &owner,
+                            js,
+                            review,
+                            inventory,
+                            PreissuedAssignment::SignedReview(sender),
+                            future::pending(),
+                        )
+                        .await;
+                    assert!(
+                        matches!(
+                            result,
+                            Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                TeamBindingError::Assignment
+                            )))
+                        ),
+                        "{result:?}"
+                    );
+                    assert!(sessions.entry(&session_key).await.unwrap().is_none());
+                };
+                if matches!(case, JoinedRpc::AssignedReview) {
+                    refuse_owner(config("remy"), 0).await;
+                    refuse_owner(config("remy"), 1).await;
+                    refuse_owner(config("quinn"), u64::MAX).await;
+                    let mut foreign = config("remy");
+                    foreign.broker = VerifiedBrokerAccount::from_verified("another-account").unwrap();
+                    refuse_owner(foreign, u64::MAX).await;
+                    assert!(assignments.entry(&inventory_key).await.unwrap().is_none());
+                }
+                let inventory_revision = issuer
+                    .create(review_ready.identity(), &account, &pin, &remy, u64::MAX)
+                    .await
+                    .unwrap();
+                // Exclusive issuance cannot adopt or retire the live issuer's
+                // record. The original preissued worker must still claim it.
+                if matches!(case, JoinedRpc::AssignedReview) {
+                    refuse_owner(config("remy"), u64::MAX).await;
+                    let retained = assignments.entry(&inventory_key).await.unwrap().unwrap();
+                    assert_eq!(retained.revision, inventory_revision);
+                }
                 // A single publisher must not attest both execution and model access.
                 let mut shared = worker();
                 Arc::make_mut(&mut shared.access).live = review_routes.launches.live.clone();

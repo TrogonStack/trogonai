@@ -525,6 +525,32 @@ An unconfirmed completion leaves the reply pending. Keep manual retry
 controls in effect. This recovery needs the existing owner and its send
 receipt. A replacement process cannot adopt another owner's binding.
 
+### Issue both assignments from the launch owners
+
+Use this path only when each trusted Session owner can write both
+`TEAM_SESSION_ASSIGNMENTS` and `TEAM_SESSIONS`. Keep the Team host,
+Console and Peer clients on their existing restricted grants. With a
+separate assignment issuer, use the preissued calls above.
+
+1. Attach each approved worker as above. From authenticated execution
+   inventory, resolve a separate `TrustedTeamSessionRuntime` for each
+   attempt. Pin the sender and reviewer to each other before launch.
+2. For each worker, construct `OwnedSessionAssignment` with its own
+   `runtime` and a short absolute `expires_at_ms` in Unix milliseconds.
+   The owner caps the lifetime at the earliest approval deadline.
+3. Start the reviewer with `run_owned_session_assignment_once` and
+   the sender with `run_owned_session_reply_once`. Pass the owner's
+   assignment immediately after its `PreissuedSessionReview` connection
+   settings. Use `when_enrolled()` for concurrent startup.
+4. Await both results. Each owner creates an exclusive assignment and
+   holds its binding through delivery. On shutdown it removes the binding
+   and then its own assignment by revision. Confirm both removals before
+   scheduling another attempt.
+
+An existing assignment or retained deletion marker prevents another
+owner from taking over that attempt. If startup fails, inspect the
+original owner and its receipts. Never switch issuance modes on failure.
+
 ### Check worker completion
 
 The worker derives the expected Peer ID from the tenant, caller, installation
@@ -2143,6 +2169,11 @@ Use `--test_arg=ready_pair_joined_rpc_two_preissued_guests` to run both
 turns on measured guests. Check that each owner retires its own binding
 and that only the issuer withdraws the two inventory records. This test
 uses a local broker, a test issuer and local provider endpoints.
+
+Use `--test_arg=ready_pair_joined_rpc_two_owned_guests` to run the
+autonomous and signed cases without preissued inventory. Both assignment
+keys and both binding keys start empty. After delivery, verify a deletion
+marker at each key.
 
 The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host

@@ -1,9 +1,8 @@
 //! One independently approved and installed guest on each side of the handoff.
 
-use trogon_team_rpc::{DirectAssignment, ExpectedAssignment};
+use trogon_team_rpc::DirectAssignment;
 
 use super::*;
-use crate::provider_connection::session_rpc::PreissuedAssignment;
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
@@ -23,6 +22,18 @@ async fn ready_pair_joined_rpc_recovers_lost_sender_response_over_tls() {
     check(JoinedRpc::LostSenderResponse).await;
 }
 
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_owned_guests_over_tls() {
+    check(JoinedRpc::OwnedBoth).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_owned_guests_autonomous_over_tls() {
+    check(JoinedRpc::OwnedBothAutonomous).await;
+}
+
 impl ManagedSession {
     pub(super) async fn roundtrip(
         &self,
@@ -33,7 +44,8 @@ impl ManagedSession {
         model: &str,
         case: JoinedRpc,
     ) {
-        let signed = matches!(case, JoinedRpc::AssignedBoth);
+        let owned = matches!(case, JoinedRpc::OwnedBoth | JoinedRpc::OwnedBothAutonomous);
+        let signed = matches!(case, JoinedRpc::AssignedBoth | JoinedRpc::OwnedBoth);
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
         let review = reviewer.verify(review_routes).await.unwrap();
@@ -48,17 +60,34 @@ impl ManagedSession {
         }
 
         let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
+        let lead_runtime = mapping("quinn");
+        let review_runtime = mapping("remy");
+        let sessions = js.get_key_value("TEAM_SESSIONS").await.unwrap();
+        let assignments = js.get_key_value("TEAM_SESSION_ASSIGNMENTS").await.unwrap();
         let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
         let mut inventory = Vec::new();
-        for (ready, caller) in [(&author, "quinn"), (&review, "remy")] {
+        for (ready, runtime) in [(&author, &lead_runtime), (&review, &review_runtime)] {
             let launch = ready.launch();
             let pin = ReadyAttemptPin::new(&launch.attempt, launch.start_digest).unwrap();
-            let runtime = mapping(caller);
-            let revision = issuer
-                .create(ready.identity(), &account, &pin, &runtime, u64::MAX)
-                .await
-                .unwrap();
-            inventory.push((ready, pin, runtime, revision));
+            let key = assignment_key(
+                account.as_str(),
+                launch.key.namespace().as_str(),
+                launch.key.session_id(),
+                &launch.attempt,
+            );
+            assert!(sessions.entry(&binding_key(runtime)).await.unwrap().is_none());
+            assert!(assignments.entry(&key).await.unwrap().is_none());
+            let issued = if owned {
+                None
+            } else {
+                Some(
+                    issuer
+                        .create(ready.identity(), &account, &pin, runtime, u64::MAX)
+                        .await
+                        .unwrap(),
+                )
+            };
+            inventory.push((ready, pin, runtime, key, issued));
         }
         let prepare = async |session: &ManagedSession, routes: &Arc<Routes>, caller: &str, prefix: &str| {
             let ready = session.verify(routes).await.unwrap();
@@ -114,10 +143,10 @@ impl ManagedSession {
         let mut review_prompts = observe_prompts(&observer).await;
         let owner = broker.owner_config();
         let task = peer::assignment_text().await.unwrap();
-        let assignment = DirectAssignment::for_session(&inventory[1].2, "review-installed", task.clone())
+        let assignment = DirectAssignment::for_session(&review_runtime, "review-installed", task.clone())
             .unwrap()
             .when_enrolled();
-        let expected = ExpectedAssignment::for_session(&inventory[0].2).unwrap();
+        let expected = ExpectedAssignment::for_session(&lead_runtime).unwrap();
         let mode = if signed {
             PreissuedAssignment::SignedReview(expected)
         } else {
@@ -167,13 +196,52 @@ impl ManagedSession {
                 .unwrap();
         };
         let run = async {
-            let review =
-                reviewer.run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending());
+            let review = async {
+                let result = if owned {
+                    let inventory = OwnedSessionAssignment {
+                        runtime: review_runtime.clone(),
+                        expires_at_ms: u64::MAX,
+                    };
+                    reviewer
+                        .run_owned_session_assignment_once(
+                            &owner,
+                            js,
+                            review_config,
+                            inventory,
+                            mode,
+                            future::pending(),
+                        )
+                        .await
+                } else {
+                    reviewer
+                        .run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending())
+                        .await
+                };
+                assert_eq!(result.unwrap(), Some(()));
+            };
             let lead = async {
                 if !matches!(case, JoinedRpc::LostSenderResponse) {
-                    let lead =
-                        sender.run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending());
-                    assert_eq!(lead.await.unwrap(), Some(()));
+                    let result = if owned {
+                        let inventory = OwnedSessionAssignment {
+                            runtime: lead_runtime.clone(),
+                            expires_at_ms: u64::MAX,
+                        };
+                        sender
+                            .run_owned_session_reply_once(
+                                &owner,
+                                js,
+                                lead_config,
+                                inventory,
+                                assignment,
+                                future::pending(),
+                            )
+                            .await
+                    } else {
+                        sender
+                            .run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending())
+                            .await
+                    };
+                    assert_eq!(result.unwrap(), Some(()));
                     return;
                 }
                 let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
@@ -228,9 +296,6 @@ impl ManagedSession {
                 assert_eq!(outcome, Some(Ok(())));
                 assert!(recovered);
             };
-            let review = async {
-                assert_eq!(review.await.unwrap(), Some(()));
-            };
             tokio::join!(Box::pin(lead), Box::pin(review), Box::pin(operate));
         };
         tokio::time::timeout(Duration::from_secs(240), Box::pin(run))
@@ -239,11 +304,15 @@ impl ManagedSession {
         assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());
         // Activity is scoped to live bindings. Retirement must remove the rows.
         assert!(host.activity().await.unwrap().entries.is_empty());
-        for (ready, pin, runtime, revision) in inventory {
-            issuer
-                .revoke(ready.identity(), &account, &pin, &runtime, revision)
-                .await
-                .unwrap();
+        for (ready, pin, runtime, key, issued) in inventory {
+            assert!(tombstoned(sessions.entry(&binding_key(runtime)).await.unwrap()));
+            if let Some(revision) = issued {
+                issuer
+                    .revoke(ready.identity(), &account, &pin, runtime, revision)
+                    .await
+                    .unwrap();
+            }
+            assert!(tombstoned(assignments.entry(&key).await.unwrap()));
         }
         host.stop().await.unwrap();
     }
