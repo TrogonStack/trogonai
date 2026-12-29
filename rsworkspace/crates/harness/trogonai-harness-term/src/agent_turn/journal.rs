@@ -46,6 +46,18 @@ async fn prepare(journal: &mut Journal, history: &[HistoryTurn]) -> Result<(), S
             .await
             .map_err(|error| error.to_string())?;
     }
+    // The session save can succeed just before a journal append fails.
+    if history.len() > journal.state().history().len()
+        && let Some(missing) = history.strip_prefix(journal.state().history())
+    {
+        for turn in missing {
+            journal
+                .append(JournalEvent::TurnCommitted(turn.clone()))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
+        journal.snapshot().await.map_err(|error| error.to_string())?;
+    }
     if journal.state().history() != history {
         return Err("journal and terminal session history disagree".into());
     }
@@ -67,55 +79,4 @@ async fn record(journal: &mut Journal, history: &[HistoryTurn]) -> Result<(), St
 }
 
 #[cfg(test)]
-mod tests {
-    use std::sync::Arc;
-
-    use futures_util::FutureExt;
-    use trogonai_harness_host::journal::JournalId;
-    use trogonai_harness_host::memory::MemoryJournalStore;
-    use trogonai_harness_types::UserTurn;
-    use trogonai_harness_types::history::{AssistantHistoryTurn, InterruptedHistoryTurn};
-
-    use super::*;
-
-    fn completed() -> HistoryTurn {
-        HistoryTurn::Assistant(Box::new(AssistantHistoryTurn::new(UserTurn::new("hello"), "hi")))
-    }
-
-    #[test]
-    fn a_granted_journal_preserves_resumed_and_interrupted_turns_and_rejects_divergence() {
-        async {
-            let store = Arc::new(MemoryJournalStore::default());
-            let id = JournalId::new("terminal").unwrap();
-            let mut journal = Journal::open(store.clone(), id.clone()).await.unwrap();
-            let mut turns = vec![completed()];
-            prepare(&mut journal, &turns).await.unwrap();
-            turns.push(HistoryTurn::Interrupted(Box::new(InterruptedHistoryTurn::cancelled(
-                UserTurn::new("stop"),
-            ))));
-            record(&mut journal, &turns).await.unwrap();
-            let mut reopened = Journal::open(store, id).await.unwrap();
-            assert_eq!(reopened.state().history(), turns);
-            prepare(&mut reopened, &turns).await.unwrap();
-            assert!(prepare(&mut reopened, &turns[..1]).await.is_err());
-            assert!(record(&mut reopened, &turns[..1]).await.is_err());
-            assert_eq!(reopened.state().history(), turns);
-        }
-        .now_or_never()
-        .unwrap();
-    }
-
-    #[test]
-    fn a_fenced_terminal_cannot_publish_a_turn() {
-        async {
-            let store = Arc::new(MemoryJournalStore::default());
-            let id = JournalId::new("terminal").unwrap();
-            let mut journal = Journal::open(store.clone(), id.clone()).await.unwrap();
-            store.takeover(&id).unwrap();
-            assert!(record(&mut journal, &[completed()]).await.is_err());
-            assert!(Journal::open(store, id).await.unwrap().state().history().is_empty());
-        }
-        .now_or_never()
-        .unwrap();
-    }
-}
+mod tests;

@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use serde_json::json;
 use trogonai_harness_wasmtime_host::mcp_broker::SelectionId;
 use trogonai_harness_wasmtime_host::mcp_events::{OperationIdentity, RequestIdentity, ServerIdentity};
 
@@ -30,6 +31,8 @@ for line in sys.stdin:
     message = json.loads(line)
     method = message['method']
     if method == 'initialize':
+        assert message['params']['capabilities'] == {}
+        assert message['params']['clientInfo']['name'] == 'trogonai'
         result = {'protocolVersion':message['params']['protocolVersion'],
                   'capabilities':{'tools':{'listChanged':True}},
                   'serverInfo':{'name':'fixture', 'version':'1'}}
@@ -38,12 +41,16 @@ for line in sys.stdin:
         continue
     elif method == 'tools/list':
         assert ready
+        if message['params'] == {}:
+            emit({'id':message['id'],'result':{'tools':[], 'nextCursor':'remaining'}})
+            continue
+        assert message['params'] == {'cursor':'remaining'}
         result = {'tools':[{'name':'echo', 'description':'Echo text',
                   'inputSchema':{'type':'object', 'properties':{'text':{'type':'string'}}, 'required':['text']}}]}
     elif method == 'tools/call':
         params = message['params']
         assert params['name'] == 'echo'
-        assert params['_meta']['live.trogon/idempotencyKey'] == 'fixture-call'
+        assert params['_meta'] == {'live.trogon/idempotencyKey':'fixture-call', 'traceparent':'fixture-parent'}
         text = params['arguments']['text']
         changed()
         if text == 'block':
@@ -88,7 +95,7 @@ fn operation(request: u64) -> OperationIdentity {
 
 fn meta() -> client::CallMeta {
     client::CallMeta {
-        traceparent: None,
+        traceparent: Some("fixture-parent".into()),
         idempotency_key: Some("fixture-call".into()),
     }
 }

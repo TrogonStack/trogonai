@@ -10,6 +10,8 @@ use trogonai_harness_tooling::Stream;
 use trogonai_harness_types::ToolCall;
 use wit_bindgen::rt::async_support::StreamResult;
 
+use crate::HostToolError;
+use crate::bindings::trogonstack::trogonai::host_tools::ToolResult;
 use crate::bindings::trogonstack::trogonai::terminal_host::{self, CommandEvent};
 use crate::bindings::trogonstack::trogonai::workspace::{self, WorkspaceError};
 
@@ -94,13 +96,30 @@ impl Lines {
         }
         self.take(stream, b"\n")
     }
+
+    fn complete(
+        mut self,
+        result: Result<ToolResult, HostToolError>,
+        mut render: impl FnMut(Stream, &str) -> Result<(), HostToolError>,
+    ) -> Result<ToolResult, HostToolError> {
+        let mut flushed = Ok(());
+        for stream in [Stream::Stdout, Stream::Stderr] {
+            if let Some(text) = self.finish(stream) {
+                flushed = flushed.and(render(stream, &text));
+            }
+        }
+        // A display failure must not hide the command's original error.
+        let value = result?;
+        flushed?;
+        Ok(value)
+    }
 }
 
 pub(crate) async fn run(
     runtime: &crate::Runtime,
     lifecycle: &trogonai_harness_types::ToolLifecycleId,
     request: crate::WitToolCall,
-) -> Result<crate::bindings::trogonstack::trogonai::host_tools::ToolResult, crate::HostToolError> {
+) -> Result<ToolResult, HostToolError> {
     let mut events = terminal_host::run_command(request).await?;
     let mut lines = Lines::default();
     let render = |stream, text: &str| {
@@ -108,12 +127,16 @@ pub(crate) async fn run(
             .rendering
             .borrow_mut()
             .stream_command_output(lifecycle, stream, text.as_bytes())
-            .map_err(|_| crate::HostToolError::Failed)
+            .map_err(|_| HostToolError::Failed)
     };
-    loop {
+    let result = 'read: loop {
         let (status, batch) = events.read(Vec::with_capacity(1)).await;
         for item in batch {
-            let (stream, bytes) = match item? {
+            let event = match item {
+                Ok(event) => event,
+                Err(error) => break 'read Err(error),
+            };
+            let (stream, bytes) = match event {
                 CommandEvent::Stdout(bytes) => (Stream::Stdout, bytes),
                 CommandEvent::Stderr(bytes) => (Stream::Stderr, bytes),
                 CommandEvent::Truncated => {
@@ -121,14 +144,7 @@ pub(crate) async fn run(
                     render(Stream::Stderr, "[command output truncated for display]\n")?;
                     continue;
                 }
-                CommandEvent::Finished(result) => {
-                    for stream in [Stream::Stdout, Stream::Stderr] {
-                        if let Some(text) = lines.finish(stream) {
-                            render(stream, &text)?;
-                        }
-                    }
-                    return Ok(result);
-                }
+                CommandEvent::Finished(result) => break 'read Ok(result),
             };
             if let Some(text) = lines.take(stream, &bytes) {
                 render(stream, &text)?;
@@ -136,10 +152,11 @@ pub(crate) async fn run(
         }
         match status {
             StreamResult::Complete(_) => {}
-            StreamResult::Dropped => return Err(crate::HostToolError::Failed),
-            StreamResult::Cancelled => return Err(crate::HostToolError::Cancelled),
+            StreamResult::Dropped => break Err(HostToolError::Failed),
+            StreamResult::Cancelled => break Err(HostToolError::Cancelled),
         }
-    }
+    };
+    lines.complete(result, render)
 }
 
 #[cfg(test)]

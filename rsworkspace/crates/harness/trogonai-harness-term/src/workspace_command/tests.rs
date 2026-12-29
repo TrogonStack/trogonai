@@ -128,3 +128,22 @@ fn finishing_a_command_flushes_unterminated_output_once_and_leaves_empty_streams
     assert!(lines.finish(Stream::Stdout).is_none());
     assert!(lines.finish(Stream::Stderr).is_none());
 }
+
+#[test]
+fn a_deadline_flushes_both_redacted_streams_and_preserves_the_original_error() {
+    let mut lines = Lines::default();
+    assert!(lines.take(Stream::Stdout, b"progress").is_none());
+    assert!(lines.take(Stream::Stderr, b"passw").is_none());
+    assert!(lines.take(Stream::Stderr, b"ord=fixture").is_none());
+    let mut output = Vec::new();
+    let result = lines.complete(Err(HostToolError::Deadline), |stream, text| {
+        output.push((stream, text.to_owned()));
+        Err(HostToolError::Failed)
+    });
+    assert!(matches!(result, Err(HostToolError::Deadline)));
+    assert_eq!(output.len(), 2);
+    assert_eq!(output[0], (Stream::Stdout, "progress\n".to_owned()));
+    assert_eq!(output[1].0, Stream::Stderr);
+    assert!(output[1].1.contains("[redacted]"));
+    assert!(!output[1].1.contains("fixture"));
+}

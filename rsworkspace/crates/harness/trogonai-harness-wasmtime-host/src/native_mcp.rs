@@ -14,15 +14,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, ensure};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 use trogonai_harness_host::{Environment as _, process::Command};
 use trogonai_harness_host_native::{BlockingTimer, NativeProcessAttach, ProcessEnvironment, SystemClock};
 use trogonai_harness_mcp::config_file::{is_valid_env_name, is_valid_server_name};
 use trogonai_harness_mcp::features::tools;
 use trogonai_harness_mcp::protocol_negotiation::{
-    LegacyInitializeObservation, LegacyStdioVersion, classify_legacy_initialize_response,
+    LegacyInitializeObservation, LegacyStdioVersion, Protocol, classify_legacy_initialize_response,
 };
-use trogonai_harness_mcp::server_runtime::{handshake, limits};
+use trogonai_harness_mcp::runtime::CallMeta;
+use trogonai_harness_mcp::server_runtime::{handshake, limits, requests};
 use trogonai_harness_mcp::stdio_dispatcher::{Dispatcher, DispatcherSeams, RequestOptions, Routes};
 use trogonai_harness_mcp::{NotificationSink, schema};
 use trogonai_harness_wasmtime_host::HostState;
@@ -172,13 +173,12 @@ impl Server {
 
     async fn request(
         &self,
-        method: &str,
-        params: Value,
         limit: usize,
         cancelled: Option<&AtomicBool>,
+        build: impl FnOnce(u64) -> String,
     ) -> Result<String, Error> {
         let id = self.dispatcher.reserve_request_id().map_err(|_| Error::Unavailable)?;
-        let body = json!({"jsonrpc":"2.0","id":id,"method":method,"params":params}).to_string();
+        let body = build(id);
         let mut options = RequestOptions::new(id, &body, limit);
         options.routes = self.routes();
         options.control.cancel_flag = cancelled;
@@ -191,15 +191,15 @@ impl Server {
     async fn initialize(&self) -> anyhow::Result<client::ConfiguredServer> {
         let version = LegacyStdioVersion::V20251125;
         let answer = self
-            .request(
-                "initialize",
-                json!({
-                    "protocolVersion":version.string(), "capabilities":{},
-                    "clientInfo":{"name":"trogonai","version":env!("CARGO_PKG_VERSION")}
-                }),
-                DISCOVERY_BYTES,
-                None,
-            )
+            .request(DISCOVERY_BYTES, None, |id| {
+                requests::build_legacy_initialize_request(
+                    id,
+                    version.string(),
+                    version.wire(),
+                    Default::default(),
+                    env!("CARGO_PKG_VERSION"),
+                )
+            })
             .await
             .map_err(|_| anyhow::anyhow!("MCP initialization failed"))?;
         let response: Value = serde_json::from_str(&answer)?;
@@ -323,14 +323,25 @@ impl Server {
             if !matches!(validate(tool, &arguments), client::Validation::Valid) {
                 return Err(Error::Denied);
             }
-            let mut params = json!({"name":tool.original_name, "arguments":serde_json::from_str::<Value>(&arguments).map_err(|_| Error::Denied)?});
-            if let Some(parent) = meta.traceparent {
-                params["_meta"]["traceparent"] = json!(parent);
-            }
-            if let Some(key) = meta.idempotency_key {
-                params["_meta"]["live.trogon/idempotencyKey"] = json!(key);
-            }
-            let answer = self.request("tools/call", params, CALL_BYTES, Some(&flag)).await?;
+            let arguments = serde_json::from_str::<Value>(&arguments)
+                .map_err(|_| Error::Denied)?
+                .to_string();
+            let answer = self
+                .request(CALL_BYTES, Some(&flag), |request_id| {
+                    requests::build_tool_call_request(&requests::ToolCallRequest {
+                        request_id,
+                        original_name: &tool.original_name,
+                        arguments_json: &arguments,
+                        protocol: Protocol::Legacy,
+                        app_version: env!("CARGO_PKG_VERSION"),
+                        meta: CallMeta {
+                            traceparent: meta.traceparent.as_deref(),
+                            idempotency_key: meta.idempotency_key.as_deref(),
+                        },
+                        ..Default::default()
+                    })
+                })
+                .await?;
             let outcome = tools::parse_call_outcome(
                 &answer,
                 tools::Protocol::Legacy,

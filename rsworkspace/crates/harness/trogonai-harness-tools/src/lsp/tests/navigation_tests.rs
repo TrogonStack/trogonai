@@ -113,7 +113,30 @@ fn references_are_listed_with_their_line_text_and_capped() {
 }
 
 #[test]
-fn workspace_symbols_need_no_path() {
+fn document_symbols_include_the_position_for_navigation() {
+    let services = Arc::new(ScriptedLanguageServices::new().navigating(Navigation::Symbols {
+        symbols: vec![Symbol {
+            name: "parse".to_owned(),
+            kind: "function".to_owned(),
+            location: Location {
+                path: PathBuf::from("/work/src/p.rs"),
+                start: at(1, 8),
+                end: at(1, 13),
+            },
+            container: None,
+        }],
+        outside_workspace: 0,
+    }));
+    let body = text(call(
+        &tool(&services),
+        serde_json::json!({"operation": "document_symbols", "path": "src/p.rs"}),
+        MemoryFileSystem::new().with_file("/work/src/p.rs", "pub fn parse() {}\n"),
+    ));
+    assert_eq!(body, "1 symbol in src/p.rs:\n  function parse  line 1, column 8");
+}
+
+#[test]
+fn workspace_symbols_include_the_position_without_a_path_argument() {
     let services = Arc::new(ScriptedLanguageServices::new().navigating(Navigation::Symbols {
         symbols: vec![Symbol {
             name: "parse".to_owned(),
@@ -136,7 +159,7 @@ fn workspace_symbols_need_no_path() {
 
     assert_eq!(
         body,
-        "1 symbol matching \"parse\":\n  function parse (in parser)  src/p.rs:3"
+        "1 symbol matching \"parse\":\n  function parse (in parser)  src/p.rs:3:8"
     );
     assert_eq!(
         services.queries(),

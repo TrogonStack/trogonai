@@ -225,6 +225,7 @@ async fn run_headless_world(
         None => state,
     };
     let state = with_telemetry(state, export);
+    let model = run.model.clone();
     let exit = match native_mcp::run(mcp_stdio_config.as_deref(), state, async |state| {
         headless::run_headless(component, state, run, &mut out, &mut err, stop_signal()).await
     })
@@ -234,7 +235,7 @@ async fn run_headless_world(
         Err(error) => {
             return headless::report_failure(
                 format,
-                "",
+                &model,
                 HeadlessExit::Failed,
                 &format!("native MCP startup failed: {error}"),
                 &mut out,

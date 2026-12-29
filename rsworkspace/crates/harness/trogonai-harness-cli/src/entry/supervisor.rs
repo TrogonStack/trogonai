@@ -32,7 +32,7 @@ pub fn run() -> ExitCode {
     let Some(deadline) = Instant::now().checked_add(Duration::from_millis(millis)) else {
         return invalid_timeout();
     };
-    let (running, stopped) = mpsc::channel::<()>();
+    let (running, stopped) = mpsc::sync_channel::<()>(0);
     let watchdog = std::thread::Builder::new()
         .name("hosted-supervisor".into())
         .spawn(move || {

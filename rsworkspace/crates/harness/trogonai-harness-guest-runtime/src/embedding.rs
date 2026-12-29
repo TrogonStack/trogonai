@@ -29,8 +29,6 @@ use super::bindings::trogonstack::trogonai::artifacts;
 use super::{WasiHttpTransport, WasmSessionBackend, WitPromptHistoryHandler, WitSessionStore};
 
 #[cfg(feature = "durable-worker")]
-use super::durable_worker::Ownership;
-#[cfg(feature = "durable-worker")]
 type JournalBinding = Arc<super::durable_store::BoundStore>;
 #[cfg(feature = "durable-worker")]
 type LiveRuntime = Rc<SessionRuntime<WasiHttpTransport>>;
@@ -142,6 +140,16 @@ impl SessionObserver for Journal {
         }
         self.wake();
     }
+}
+
+#[cfg(feature = "durable-worker")]
+pub(super) enum Ownership {
+    Unbound,
+    Attaching,
+    Attached(JournalBinding),
+    Activated(JournalBinding, trogonai_harness_types::OperationId),
+    Restored(JournalBinding),
+    Suspended,
 }
 
 pub struct Session {

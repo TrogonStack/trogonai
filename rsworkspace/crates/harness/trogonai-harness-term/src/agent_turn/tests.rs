@@ -5,6 +5,8 @@ use std::time::Duration;
 use trogonai_harness_host::language_services::ScriptedLanguageServices;
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
 
+use trogonai_harness_types::ToolActivityKind;
+
 use super::*;
 
 /// A tool that never returns, even once it is cancelled.
@@ -140,7 +142,6 @@ pub(super) fn host_definition(
 
 #[test]
 fn only_workspace_command_tools_are_shown_as_commands() {
-    use trogonai_harness_types::ToolActivityKind;
     let registry = registry(
         &[
             host_definition(

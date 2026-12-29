@@ -766,12 +766,13 @@ fn symbol_line(symbol: &Symbol, path: Option<String>) -> String {
     if let Some(container) = &symbol.container {
         let _ = write!(line, " (in {container})");
     }
+    let start = &symbol.location.start;
     match path {
         Some(path) => {
-            let _ = write!(line, "  {path}:{}", symbol.location.start.line);
+            let _ = write!(line, "  {path}:{}:{}", start.line, start.column);
         }
         None => {
-            let _ = write!(line, "  line {}", symbol.location.start.line);
+            let _ = write!(line, "  line {}, column {}", start.line, start.column);
         }
     }
     line

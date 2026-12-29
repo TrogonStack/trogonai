@@ -3,7 +3,6 @@
 
 use std::sync::atomic::AtomicBool;
 
-use serde_json::json;
 use trogonai_harness_host::Tracer;
 use trogonai_harness_mcp::McpTransport;
 use trogonai_harness_mcp::protocol_negotiation::Protocol;
@@ -13,6 +12,7 @@ use trogonai_harness_mcp::server_runtime::digest::digest_tool_binding_definition
 use trogonai_harness_mcp::server_runtime::published_tools::{
     NoReservedToolNames, ToolPublication, build_protocol_tools, tool_matches_query,
 };
+use trogonai_harness_mcp::server_runtime::requests::build_tools_list_request;
 use trogonai_harness_mcp::server_runtime::tool_rendering::{ContextBound, tool_metadata_json};
 use trogonai_harness_types::McpToolBinding;
 use trogonai_harness_wasmtime_host::mcp_broker::{OwnerSearchResult, OwnerSelectedTool, SelectionId};
@@ -41,17 +41,25 @@ impl Catalog {
 
         let limits = tools::Limits::default();
         let mut builder = tools::CatalogBuilder::new(tools::Protocol::Legacy);
-        let mut params = json!({});
         let mut remaining = DISCOVERY_BYTES;
         loop {
-            let raw = server.request("tools/list", params, DISCOVERY_BYTES, cancelled).await?;
+            let raw = server
+                .request(DISCOVERY_BYTES, cancelled, |id| {
+                    build_tools_list_request(
+                        id,
+                        Protocol::Legacy,
+                        builder.next_cursor.as_deref(),
+                        env!("CARGO_PKG_VERSION"),
+                    )
+                })
+                .await?;
             remaining = remaining.checked_sub(raw.len()).ok_or(Error::Overflow)?;
-            let page =
-                tools::parse_list_page(&raw, tools::Protocol::Legacy, &limits).map_err(|_| Error::Unavailable)?;
-            let cursor = page.next_cursor.clone();
-            builder.append_page(page, 0, &limits).map_err(|_| Error::Unavailable)?;
-            let Some(next) = cursor else { break };
-            params = json!({"cursor":next});
+            if builder
+                .append_response(&raw, 0, &limits)
+                .map_err(|_| Error::Unavailable)?
+            {
+                break;
+            }
         }
         if server.catalog_generation.get() != generation {
             return Err(Error::Stale);
