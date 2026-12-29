@@ -11,5 +11,6 @@ workspace_crate(
         "channel": {"tags": ["requires-network"]},
         "work": {"tags": ["requires-network"]},
         "workflow": {"tags": ["requires-network"]},
+        "role_policy": {"tags": ["requires-network"]},
     },
 )

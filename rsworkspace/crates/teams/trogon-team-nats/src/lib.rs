@@ -18,6 +18,7 @@ mod private_offer_policies;
 mod profile;
 mod publisher;
 mod role_authority;
+mod role_policy;
 mod routes;
 mod store;
 mod subjects;
@@ -50,6 +51,10 @@ pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTea
 pub use role_authority::{
     ManagedRoleAccess, ReduceRoleGrant, RevokeRoleGrant, RoleAssignment, RoleGrantView, TeamRoleGrantApi,
     TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
+};
+pub use role_policy::{
+    RolePolicyApi, RolePolicyDispatchError, RolePolicyJetStreamStore, RolePolicyStoreConfig, RolePolicyStoreError,
+    RolePolicySubjectError, RolePolicyView,
 };
 pub use routes::{RouteCommand, RouteError, RouteState, TeamRoutes};
 pub use store::TeamJetStreamStore;
