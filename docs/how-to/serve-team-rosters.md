@@ -489,7 +489,11 @@ another turn. Acknowledgment of the original request alone does not
 prove that its reply was consumed.
 
 The same attachment accepts only a reply from that reviewer to the
-accepted message. It confirms reviewer presence before reserving a turn.
+accepted message. The sender waits up to 120 seconds for a reply batch.
+Empty polls and capacity retries share this deadline. If it expires,
+check the receipt before trying again. The deadline does not interrupt
+delivery, a model turn or acknowledgment once started.
+The sender confirms reviewer presence before reserving a turn.
 It passes the review text to the sender as untrusted
 input without forwarding the reviewer's signed instructions. The sender
 acknowledges the reply after its own turn finishes and sends no further
@@ -826,7 +830,9 @@ first fresh snapshot. Presence alone never authorizes a send.
        --reply-to "$ASSIGNMENT_ID"
    ```
 
-   Use a dedicated inbox. If a different message or a mixed batch is
+   Use a dedicated inbox. The command waits up to 120 seconds for a
+   reply batch. On timeout, check activity before retrying with the same
+   assignment ID. If a different message or a mixed batch is
    pending, the command exits without reserving a turn, prompting or
    acknowledging the batch. Check the assignment ID and the reviewer's
    Peer ID before retrying. A matching reply starts one turn and sends

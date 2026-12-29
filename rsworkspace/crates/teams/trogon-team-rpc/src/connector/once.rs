@@ -8,7 +8,7 @@ mod tests;
 
 use super::acknowledgment::transient_receipt_error;
 use anyhow::{Result, anyhow, ensure};
-use tokio::time::{MissedTickBehavior, interval, timeout};
+use tokio::time::{Instant, Interval, MissedTickBehavior, interval, timeout, timeout_at};
 use trogon_peer::{MessageId, PeerId};
 use trogon_peer_nats::{PeerRpcClient, PeerRpcClientError};
 use trogonai_proto::peers::v1alpha1 as peer;
@@ -142,6 +142,43 @@ impl OnceMode<'_> {
             Self::ExpectedAssignment { pin } => pin.accept_prepared(attachment, prepared),
         }
     }
+
+    /// Reply modes share one monotonic presentation deadline. Unpinned and
+    /// expected-assignment workers keep waiting for an original.
+    fn presentation_deadline(self) -> Option<Instant> {
+        match self {
+            Self::CliReply(_) | Self::OwnedReply(_) => Some(Instant::now() + TURN_TIMEOUT),
+            Self::Unpinned | Self::ExpectedAssignment { .. } => None,
+        }
+    }
+}
+
+// Keep the same tick cadence and absolute deadline across capacity
+// deferrals. Once delivery starts it must finish under its own guards.
+async fn wait_for_presentation(
+    ticks: &mut Interval,
+    deadline: Option<Instant>,
+    mut poll: impl AsyncFnMut() -> Result<Option<peer::PrepareBatchResponse>>,
+) -> Result<peer::PrepareBatchResponse> {
+    let wait = async {
+        loop {
+            ticks.tick().await;
+            if let Some(prepared) = poll().await?
+                && prepared.batch.is_set()
+            {
+                return Ok(prepared);
+            }
+        }
+    };
+    if let Some(end) = deadline {
+        ensure!(Instant::now() < end, "expected reply timed out");
+        let result = timeout_at(end, wait)
+            .await
+            .map_err(|_| anyhow!("expected reply timed out"))?;
+        ensure!(Instant::now() < end, "expected reply timed out");
+        return result;
+    }
+    wait.await
 }
 
 /// Wait for a single reply to the sender's original request. A different
@@ -174,17 +211,13 @@ where
 {
     let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
     report_presence(rpc, attachment, capability, true, None).await?;
+    let deadline = mode.presentation_deadline();
     let consume = async {
         let mut ticks = interval(POLL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
-            ticks.tick().await;
-            let Some(prepared) = prepare(rpc, attachment, None).await? else {
-                continue;
-            };
-            if !prepared.batch.is_set() {
-                continue;
-            };
+            let prepared =
+                wait_for_presentation(&mut ticks, deadline, async || prepare(rpc, attachment, None).await).await?;
             let (batch, message) = mode.accept_prepared(attachment, &prepared)?;
             let request_id = message
                 .metadata

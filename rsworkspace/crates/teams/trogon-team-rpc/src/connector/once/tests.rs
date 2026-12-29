@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use buffa::Enumeration as _;
 use grpc_nats_micro::{
     ContentType, ServiceFault,
@@ -444,5 +446,80 @@ async fn roster_scan_rejects_an_unbounded_page_walk() -> Result<()> {
     .ok_or_else(|| anyhow!("expected page bound rejection"))?;
     assert!(error.to_string().contains("roster exceeded page bound"));
     assert_eq!(page_index, ROSTER_PAGE_BOUND as u128 + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn reply_modes_expire_without_a_matching_presentation() -> Result<()> {
+    let pin = ExpectedReply::parse(REQUEST, REVIEWER)?;
+    for mode in [OnceMode::CliReply(&pin), OnceMode::OwnedReply(&pin)] {
+        let started = Instant::now();
+        let end = mode
+            .presentation_deadline()
+            .ok_or_else(|| anyhow!("missing deadline"))?;
+        assert!(end >= started + TURN_TIMEOUT && end <= Instant::now() + TURN_TIMEOUT);
+        let mut ticks = interval(Duration::from_millis(1));
+        let deadline = Some(Instant::now() + Duration::from_millis(20));
+        let wait = wait_for_presentation(&mut ticks, deadline, async || Ok(None));
+        let result = timeout(Duration::from_secs(2), wait).await?;
+        assert!(matches!(result, Err(error) if error.to_string() == "expected reply timed out"));
+
+        // Even an immediately available batch cannot start a turn on a
+        // capacity retry that has already exhausted the original deadline.
+        let retry = wait_for_presentation(&mut ticks, deadline, async || {
+            Ok(Some(prepared_response(vec![matching_reply(
+                Some(REQUEST),
+                REPLY,
+                REVIEWER,
+                LEAD,
+            )])))
+        })
+        .await;
+        assert!(matches!(retry, Err(error) if error.to_string() == "expected reply timed out"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn reply_wait_bounds_an_unresponsive_prepare() -> Result<()> {
+    let mut ticks = interval(POLL);
+    let deadline = Some(Instant::now() + Duration::from_millis(20));
+    let wait = wait_for_presentation(&mut ticks, deadline, async || std::future::pending().await);
+    let result = timeout(Duration::from_secs(2), wait).await?;
+    assert!(matches!(result, Err(error) if error.to_string() == "expected reply timed out"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reply_wait_skips_empty_polls_and_returns_the_first_batch_for_validation() -> Result<()> {
+    let pin = ExpectedReply::parse(REQUEST, REVIEWER)?;
+    let mode = OnceMode::CliReply(&pin);
+    let mut polls = 0;
+    let mut ticks = interval(Duration::from_millis(1));
+    let prepared = wait_for_presentation(&mut ticks, mode.presentation_deadline(), async || {
+        polls += 1;
+        match polls {
+            1 => Ok(None),
+            2 => Ok(Some(peer::PrepareBatchResponse::default())),
+            _ => Ok(Some(prepared_response(vec![matching_reply(
+                Some(REQUEST),
+                REPLY,
+                REVIEWER,
+                LEAD,
+            )]))),
+        }
+    })
+    .await?;
+    assert_eq!(polls, 3);
+    let (batch, _) = mode.accept_prepared(&sender_attachment(), &prepared)?;
+    assert_eq!(batch.message_ids, [REPLY]);
+    Ok(())
+}
+
+#[test]
+fn original_assignment_workers_have_no_presentation_deadline() -> Result<()> {
+    let pin = expected_assignment()?;
+    assert_eq!(OnceMode::Unpinned.presentation_deadline(), None);
+    assert_eq!(OnceMode::ExpectedAssignment { pin: &pin }.presentation_deadline(), None);
     Ok(())
 }
