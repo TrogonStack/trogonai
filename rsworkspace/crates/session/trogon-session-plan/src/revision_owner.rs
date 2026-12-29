@@ -35,8 +35,8 @@ pub use constants::{
 };
 use constants::{HISTORY_STREAM_MAX_BYTES, HISTORY_STREAM_MAX_MESSAGES};
 pub use writer::{
-    ActivateProposalCommand, ActivateRevertCommand, AgentProvisionCommand, AgentRevisionWrite, AgentRevisionWriteError,
-    AgentRevisionWriteOutcome, AgentRevisionWriter,
+    ActivateProposalCommand, ActivateRevertCommand, AgentLifecycleCommand, AgentLifecycleWrite, AgentProvisionCommand,
+    AgentRevisionWrite, AgentRevisionWriteError, AgentRevisionWriteOutcome, AgentRevisionWriter,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1072,6 +1072,28 @@ impl AgentRevisionReader {
         }
         let stream_id = AgentRevisionStreamId::new(agent_id)?;
         self.read_revision(&stream_id, revision_number).await
+    }
+
+    /// Reads the latest revision, current lifecycle and stream position in
+    /// one replay, even for an archived Agent. Use the position as
+    /// [`AgentLifecycleCommand::expected_position`] for a new command.
+    pub async fn head(&self, agent_id: &str) -> Result<(AgentRevisionRead, StreamPosition), AgentRevisionReadError> {
+        let stream_id = AgentRevisionStreamId::new(agent_id)?;
+        let replayed = replay_registry(&self.history, &stream_id, self.max_events).await?;
+        let Some(agent) = replayed.state.present() else {
+            return Err(AgentRevisionReadError::MissingHistory);
+        };
+        let latest_number = agent
+            .revisions
+            .keys()
+            .copied()
+            .max()
+            .ok_or(AgentRevisionReadError::MissingHistory)?;
+        let read = replayed.revision(latest_number)?;
+        let position = replayed
+            .current_position
+            .ok_or(AgentRevisionReadError::MissingHistory)?;
+        Ok((read, position))
     }
 
     /// Verifies that the complete reference, including its exact
