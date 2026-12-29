@@ -2,7 +2,7 @@ import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { teamCollaboration, teamRole, teamWork } from '@trogonai/proto';
+import { teamCollaboration, teamInput, teamRole, teamWork } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type {
@@ -15,6 +15,7 @@ import type {
   HandoffHistory,
 } from './activity-client';
 import { activityRefresh, HandoffActivityPanel } from './handoff-activity';
+import { sessionInputQuestion } from './session-input-display';
 
 const pollMs = 30;
 
@@ -23,9 +24,11 @@ const teamId = 'checkout.*';
 const activityRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity';
 const controlRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/ControlHandoff';
 const roleGrantRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamRoleService/GetRoleGrant';
+const sessionInputRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamInputService/GetSessionInput';
 const agentRevision = 9007199254740993n;
 const grantRevision = 9007199254740993n;
 const grantExpiresAtMs = 4_102_444_800_000n;
+const sessionInputExpiresAtMs = 4_102_444_800_000n;
 
 function entry({
   handoffId = 'handoff-1',
@@ -98,6 +101,35 @@ function preparedInputEntry() {
     reservedTurns: 1,
     turnLimit: 3,
   };
+}
+
+function sessionInputReply({
+  requestId = 'req-1',
+  handoffId = 'handoff-prepared',
+  revision = 3n,
+  state = 'pending',
+  choice,
+}: {
+  requestId?: string;
+  handoffId?: string;
+  revision?: bigint;
+  state?: 'pending' | 'answered' | 'declined' | 'expired' | 'withdrawn';
+  choice?: 'correctness' | 'security' | 'performance';
+} = {}) {
+  const body = toBinary(
+    teamInput.GetSessionInputResponseSchema,
+    create(teamInput.GetSessionInputResponseSchema, {
+      input: {
+        requestId,
+        handoffId,
+        revision,
+        expiresAtMs: sessionInputExpiresAtMs,
+        state,
+        ...(choice ? { choice } : {}),
+      },
+    }),
+  );
+  return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
 }
 
 function roleGrantReply({
@@ -1124,6 +1156,72 @@ it('shows review choice only while the signed host enables session input', async
   await waitFor(() => expect(screen.queryByText('Review choice')).toBeNull());
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(await screen.findByText('Review choice')).toBeVisible();
+});
+
+it('keeps a loaded review choice through a brief activity refresh', async () => {
+  const entries = [preparedInputEntry()];
+  let finishRefresh!: (value: Response) => void;
+  const request = vi.fn<typeof fetch>(async (input) => {
+    const url = String(input);
+    if (url === sessionInputRoute) return sessionInputReply();
+    if (url !== activityRoute) throw new Error(`unexpected ${url}`);
+    if (request.mock.calls.filter(([value]) => String(value) === activityRoute).length === 1) {
+      return activityReply({ entries, sessionInputEnabled: true });
+    }
+    return new Promise<Response>((resolve) => {
+      finishRefresh = resolve;
+    });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Review choice')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-prepared' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  expect(screen.getByText('req-1')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByText('Loading handoff activity…')).toBeVisible();
+  expect(screen.getByText('req-1')).not.toBeVisible();
+  expect(screen.getByText('Security')).toBeDisabled();
+  await act(async () => {
+    finishRefresh(activityReply({ entries, sessionInputEnabled: true }));
+  });
+  expect(await screen.findByRole('list', { name: 'Handoff activity' })).toBeVisible();
+  expect(screen.getByText('req-1')).toBeVisible();
+  expect(screen.getByText(sessionInputQuestion)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Security' })).toBeEnabled();
+  expect(request.mock.calls.filter(([value]) => String(value) === sessionInputRoute)).toHaveLength(1);
+});
+
+it('clears a loaded review choice once a committed reply lands after refresh', async () => {
+  const original = preparedInputEntry();
+  const reply = entry({
+    handoffId: 'handoff-reply',
+    replyTo: original.handoffId,
+    senderAgentId: original.recipientAgentId,
+    recipientAgentId: original.senderAgentId,
+    status: 'queued',
+  });
+  const request = vi.fn<typeof fetch>(async (input) => {
+    const url = String(input);
+    if (url === sessionInputRoute) return sessionInputReply();
+    if (url !== activityRoute) throw new Error(`unexpected ${url}`);
+    if (request.mock.calls.filter(([value]) => String(value) === activityRoute).length === 1) {
+      return activityReply({ entries: [original], sessionInputEnabled: true });
+    }
+    return activityReply({ entries: [original, reply], sessionInputEnabled: true });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page());
+  fireEvent.change(await screen.findByLabelText('Eligible handoff'), {
+    target: { value: 'handoff-prepared' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText('req-1')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Review choice')).toBeNull());
+  expect(screen.queryByText('req-1')).toBeNull();
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
 });
 
 it('shows role grant administration only while the signed host allows work and role management', async () => {

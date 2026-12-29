@@ -1,6 +1,6 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { HandoffEntry } from './activity-client';
@@ -386,6 +386,99 @@ it('drops cached request data when the signed context changes', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
   expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
   expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+});
+
+it('does not leak a loaded review choice across project or team changes', async () => {
+  let release!: (value: SessionInputView) => void;
+  const pending = new Promise<SessionInputView>((resolve) => {
+    release = resolve;
+  });
+  const client = mockClient({
+    getSessionInput: vi.fn(async (request) => {
+      if (request.projectId === 'project-a' || request.teamId === 'team-a') return pending;
+      return input({
+        requestId: 'req-b',
+        handoffId: request.handoffId,
+        revision: 5n,
+      });
+    }),
+  });
+  const queries = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <SessionInputPanel
+        project="project-a"
+        teamId="team-a"
+        tag="current"
+        entries={[entry()]}
+        onUnauthenticated={vi.fn()}
+        client={client}
+      />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText('Loading review choice…')).toBeVisible();
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <SessionInputPanel
+        project="project-b"
+        teamId="team-b"
+        tag="current"
+        entries={[entry()]}
+        onUnauthenticated={vi.fn()}
+        client={client}
+      />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByText('Loading review choice…')).toBeNull();
+  expect(screen.getByLabelText('Eligible handoff')).toHaveValue('');
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText('req-b')).toBeVisible();
+  expect(screen.getByText(sessionInputQuestion)).toBeVisible();
+  await act(async () => {
+    release(input({ requestId: 'req-a-stale', handoffId: 'handoff-1' }));
+  });
+  expect(screen.queryByText('req-a-stale')).toBeNull();
+  expect(screen.getByText('req-b')).toBeVisible();
+});
+
+it('answers the replacement request id after a stale pending request conflicts', async () => {
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input({ requestId: 'req-old', revision: 3n }))
+      .mockResolvedValueOnce(input({ requestId: 'req-new', revision: 1n }))
+      .mockResolvedValueOnce(input({ requestId: 'req-new', revision: 2n, state: 'answered', choice: 'security' })),
+    answerSessionInput: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('conflict', Code.Aborted))
+      .mockResolvedValueOnce(input({ requestId: 'req-new', revision: 2n, state: 'answered', choice: 'security' })),
+  });
+  await loadHandoff(client);
+  expect(screen.getByText('req-old')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('review choice changed');
+  expect(client.answerSessionInput).toHaveBeenCalledWith(
+    expect.objectContaining({ requestId: 'req-old', expectedRevision: 3n, decision: 'security' }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh request' }));
+  expect(await screen.findByText('req-new')).toBeVisible();
+  expect(screen.getByText(sessionInputQuestion)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(2));
+  expect(client.answerSessionInput).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      projectId,
+      teamId,
+      handoffId: 'handoff-1',
+      requestId: 'req-new',
+      expectedRevision: 1n,
+      decision: 'security',
+    }),
+  );
+  expect(await screen.findByText('Answered with Security.')).toBeVisible();
 });
 
 it('hides stale request data during a mutation race until a fresh read finishes', async () => {
