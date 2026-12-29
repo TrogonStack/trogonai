@@ -7,11 +7,12 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
 use trogonai_harness_contracts::provider::{
-    Delivery, DynamicFunctionTool, NetworkFailureCause, ToolChoice, VisionMode,
+    Delivery, DynamicFunctionTool, NetworkFailure, NetworkFailureCause, ToolChoice, VisionMode,
 };
 use trogonai_harness_contracts::tool::ToolSpec;
 use trogonai_harness_contracts::{ProviderError, ProviderRequest, StreamEvent, StreamProvider};
 use trogonai_harness_gateway::capabilities::Capabilities;
+use trogonai_harness_gateway::retry::{failure_after_output, names_missing_model, settle_missing_model};
 use trogonai_harness_gateway::{CallOrigin, HttpStatus, TracedNetworkCall};
 use trogonai_harness_host::{CancelToken, Clock};
 use trogonai_harness_text::boundary::prefix_by_bytes;
@@ -25,6 +26,7 @@ use crate::checkpoint::{
 use crate::failure_diagnostic::{http_failure_diagnostic, provider_completion_diagnostic};
 use crate::finalization::PromptOutcome;
 use crate::observation::{ModelEnd, ModelPurpose, Observation};
+use crate::provider_stream_failure::is_oversized_request;
 use crate::recovery::{
     AttemptState, Decision, Delivery as RecoveryDelivery, Evidence, FailureCause, OutputEvidence, Progress,
     RetryPacing, Strategy, ToolEvidence, decide,
@@ -246,6 +248,7 @@ pub async fn stream_gateway_completion(
     };
     let outcome = drive(provider, request, step.cancel, step.interrupt, &mut timed)
         .await
+        .map_err(settled_refusal)
         .and_then(quota_refused_in_stream);
     let first_output_at = timed.at;
     let error = match outcome {
@@ -303,6 +306,17 @@ pub(crate) fn quota_refused_in_stream(completion: ProviderCompletion) -> Result<
     }
 }
 
+/// Gives every provider's refusal the shape the turn's recovery reads.
+fn settled_refusal(error: ProviderError) -> ProviderError {
+    match settle_missing_model(error) {
+        ProviderError::BadRequest(message) if is_oversized_request(&message) => ProviderError::Upstream {
+            status: PAYLOAD_TOO_LARGE.code(),
+            message,
+        },
+        error => error,
+    }
+}
+
 /// Drives one provider stream to its settled completion.
 ///
 /// A stream that ends without saying it finished is a truncated response, not an
@@ -322,6 +336,7 @@ async fn drive(
         Either::Left((result, _)) => result?,
         Either::Right(((), _)) => return Err(ProviderError::Cancelled),
     };
+    let mut answered = false;
     loop {
         if cancel.is_cancelled() || interrupt.is_some_and(CancelToken::is_cancelled) {
             return Err(ProviderError::Cancelled);
@@ -337,9 +352,19 @@ async fn drive(
         let Some(event) = event else {
             break;
         };
-        match event? {
-            StreamEvent::Finished(completion) => return Ok(*completion),
-            other => observe.observe(other).await,
+        match event {
+            Ok(StreamEvent::Finished(completion)) => return Ok(*completion),
+            Ok(other) => {
+                answered = true;
+                observe.observe(other).await;
+            }
+            Err(ProviderError::Transport { message, failure }) if answered => {
+                return Err(ProviderError::Transport {
+                    message,
+                    failure: failure_after_output(failure),
+                });
+            }
+            Err(error) => return Err(error),
         }
     }
     Err(ProviderError::Malformed(
@@ -893,7 +918,16 @@ pub struct FailedAttemptAccount {
     cause: FailureCause,
     diagnostic: ModelFailureDiagnostic,
     delivery: Delivery,
-    transport_diagnosed: bool,
+    network: Option<NetworkFailure>,
+}
+
+const fn network_cause(cause: NetworkFailureCause) -> FailureCause {
+    match cause {
+        NetworkFailureCause::TransportInterrupted => FailureCause::TransportInterrupted,
+        NetworkFailureCause::SystemResumed => FailureCause::SystemResumed,
+        NetworkFailureCause::ConnectivityLost => FailureCause::ConnectivityLost,
+        NetworkFailureCause::StreamStalled => FailureCause::ProviderStreamTimeout,
+    }
 }
 
 /// How far an attempt's request got: an answer reached the model, and of the failures only an
@@ -937,16 +971,27 @@ impl FailedAttemptAccount {
         let delivery = attempt_delivery(failure);
         Self {
             consumed_attempts: spent + usize::from(asked),
-            cause: network.map_or(carried, |evidence| match evidence.cause {
-                NetworkFailureCause::TransportInterrupted => FailureCause::TransportInterrupted,
-                NetworkFailureCause::SystemResumed => FailureCause::SystemResumed,
-                NetworkFailureCause::ConnectivityLost => FailureCause::ConnectivityLost,
-                NetworkFailureCause::StreamStalled => FailureCause::ProviderStreamTimeout,
-            }),
+            cause: network.map_or(carried, |evidence| network_cause(evidence.cause)),
             diagnostic: ModelFailureDiagnostic::new(attempt_failure_label(failure)),
             delivery,
-            transport_diagnosed: network.is_some(),
+            network,
         }
+    }
+
+    /// The same account, corrected by what this attempt was seen to stream.
+    #[must_use]
+    pub fn after(mut self, progress: StreamProgress) -> Self {
+        if let Some(served) = self.served(progress) {
+            self.cause = network_cause(served.cause);
+            self.delivery = served.delivery;
+            self.network = Some(served);
+        }
+        self
+    }
+
+    fn served(&self, progress: StreamProgress) -> Option<NetworkFailure> {
+        let streamed = !progress.is_attempt_replay_safe() || progress.saw_provider_tool_start;
+        self.network.filter(|_| streamed).map(failure_after_output)
     }
 
     /// How many attempts the turn has now spent.
@@ -980,7 +1025,7 @@ impl FailedAttemptAccount {
     /// at all.
     #[must_use]
     pub const fn transport_diagnosed(&self) -> bool {
-        self.transport_diagnosed
+        self.network.is_some()
     }
 }
 
@@ -1030,17 +1075,21 @@ impl AttemptRecovery {
                 replay_safe: false,
             };
         }
-        if !account.transport_diagnosed() {
+        let Some(network) = account.network else {
             return Self {
                 decision: Decision::stopping(),
                 replay_safe: false,
             };
-        }
-        let delivery = match account.delivery() {
-            Delivery::DefinitelyUnsent => RecoveryDelivery::DefinitelyUnsent,
-            Delivery::PossiblySent => RecoveryDelivery::PossiblySent,
         };
-        let mut evidence = Evidence::new(account.cause(), delivery, input.attempts)
+        let network = account.served(input.progress).unwrap_or(network);
+        // Output and tool evidence carried from an earlier attempt still
+        // decide how the next request goes out when this one never left.
+        let carried = !input.progress.is_replay_safe() || input.tool != ToolEvidence::None;
+        let delivery = match network.delivery {
+            Delivery::DefinitelyUnsent if !carried => RecoveryDelivery::DefinitelyUnsent,
+            Delivery::DefinitelyUnsent | Delivery::PossiblySent => RecoveryDelivery::PossiblySent,
+        };
+        let mut evidence = Evidence::new(network_cause(network.cause), delivery, input.attempts)
             .with_output(if input.progress.text_bytes > 0 {
                 OutputEvidence::Partial
             } else {
@@ -1055,8 +1104,13 @@ impl AttemptRecovery {
         if input.cancelled {
             evidence = evidence.cancelled();
         }
+        let mut decision = decide(evidence);
+        // Waiting for connectivity would send the next request with tools enabled.
+        if input.tool == ToolEvidence::Uncertain && decision.strategy == Strategy::WaitForConnectivity {
+            decision.strategy = Strategy::ReconcileTool;
+        }
         Self {
-            decision: decide(evidence),
+            decision,
             replay_safe: input.progress.is_replay_safe(),
         }
     }
@@ -1319,7 +1373,7 @@ impl RefusedAttempt {
             ProviderError::Upstream { status, message } => (HttpStatus::new(*status), message.as_str(), None),
             _ => return None,
         };
-        if !is_retryable_model_status(status) {
+        if !is_retryable_model_status(status) || names_missing_model(detail) {
             return None;
         }
         let cause = if status.code() == 429 {

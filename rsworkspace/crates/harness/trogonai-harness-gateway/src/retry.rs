@@ -8,6 +8,8 @@ use trogonai_harness_host::HttpError;
 
 use trogonai_harness_types::HttpStatus;
 
+pub use crate::stream_failure::{names_missing_model, names_oversized_request, settle_missing_model};
+
 mod constants;
 use constants::EPOCH_MILLIS_THRESHOLD;
 pub use constants::{
@@ -122,6 +124,22 @@ pub fn network_failure_evidence(interruption: &Interruption, delivery: Delivery)
     Some(NetworkFailure { cause, delivery })
 }
 
+/// What a transport failure that followed output from the same stream proved.
+///
+/// Output is proof the request was served, so the failure can no longer claim
+/// it never left or that no server was reached. Recovery then weighs the
+/// output and tools already seen instead of sending the request again as new.
+#[must_use]
+pub const fn failure_after_output(failure: NetworkFailure) -> NetworkFailure {
+    NetworkFailure {
+        cause: match failure.cause {
+            NetworkFailureCause::ConnectivityLost => NetworkFailureCause::TransportInterrupted,
+            cause => cause,
+        },
+        delivery: Delivery::PossiblySent,
+    }
+}
+
 /// How one attempt at opening the connection ended.
 #[derive(Debug)]
 pub enum SetupOutcome {
@@ -210,7 +228,7 @@ pub struct SetupSnapshot {
 /// a request a retry can be billed for twice.
 #[must_use]
 pub fn decide_setup(snapshot: SetupSnapshot) -> SetupAction {
-    if snapshot.cancelled {
+    if snapshot.cancelled || matches!(snapshot.outcome, SetupOutcome::Failed(HttpError::Cancelled)) {
         return SetupAction::Cancelled;
     }
     if snapshot.now >= snapshot.deadline {
@@ -221,6 +239,7 @@ pub fn decide_setup(snapshot: SetupSnapshot) -> SetupAction {
         SetupOutcome::Succeeded => SetupAction::Succeed,
         SetupOutcome::Failed(error) => {
             if is_setup_retryable(&error)
+                && error.is_retry_safe()
                 && snapshot.delivery == Delivery::DefinitelyUnsent
                 && snapshot.attempt < snapshot.attempt_limit
             {

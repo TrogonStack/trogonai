@@ -1,12 +1,15 @@
 //! Unit tests.
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::Context;
 
 use futures_util::task::noop_waker_ref;
 use futures_util::{Stream, stream};
-use trogonai_harness_contracts::provider::{ProviderAdmission, ProviderError, StreamEvent};
+use trogonai_harness_contracts::provider::{
+    Delivery, NetworkFailure, NetworkFailureCause, ProviderAdmission, ProviderError, StreamEvent,
+};
 use trogonai_harness_gateway::primary_text_stream;
 use wasmtime::Store;
 use wasmtime::component::StreamReader;
@@ -70,9 +73,96 @@ fn producer_delivers_one_item_per_poll_and_keeps_midstream_errors_typed() {
     ));
     assert!(matches!(
         producer.poll_step(&mut cx, 1, false),
-        Poll::Ready(ProducerStep::Item(item))
-            if matches!(&*item, Ok(wit::StreamEvent::Content(value)) if value == "three")
+        Poll::Ready(ProducerStep::End)
     ));
+}
+
+struct ThenSilent {
+    events: VecDeque<Result<StreamEvent, ProviderError>>,
+    dropped: Arc<AtomicBool>,
+}
+
+impl Stream for ThenSilent {
+    type Item = Result<StreamEvent, ProviderError>;
+
+    fn poll_next(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        self.events
+            .pop_front()
+            .map_or(Poll::Pending, |event| Poll::Ready(Some(event)))
+    }
+}
+
+impl Drop for ThenSilent {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_terminal_event_releases_the_native_stream_before_the_next_read() {
+    let terminals = [
+        Ok(StreamEvent::Finished(Box::default())),
+        Err(ProviderError::Cancelled),
+        Err(ProviderError::OutcomeUnknown("lost".to_owned())),
+    ];
+    for terminal in terminals {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let native: EventStream = Box::pin(ThenSilent {
+            events: [Ok(StreamEvent::Content("one".to_owned())), terminal].into(),
+            dropped: Arc::clone(&dropped),
+        });
+        let mut producer = NativeEventProducer::new(native);
+        let mut cx = Context::from_waker(noop_waker_ref());
+
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::Item(_))
+        ));
+        assert!(!dropped.load(Ordering::SeqCst));
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::Item(_))
+        ));
+        assert!(dropped.load(Ordering::SeqCst));
+        assert!(matches!(
+            producer.poll_step(&mut cx, 1, false),
+            Poll::Ready(ProducerStep::End)
+        ));
+    }
+}
+
+#[test]
+fn a_transport_failure_after_output_crosses_as_possibly_sent() {
+    let unsent = || ProviderError::Transport {
+        message: "no route".to_owned(),
+        failure: NetworkFailure {
+            cause: NetworkFailureCause::ConnectivityLost,
+            delivery: Delivery::DefinitelyUnsent,
+        },
+    };
+    let failure = |events: Vec<Result<StreamEvent, ProviderError>>| {
+        let mut producer = NativeEventProducer::new(Box::pin(stream::iter(events)));
+        let mut cx = Context::from_waker(noop_waker_ref());
+        loop {
+            let Poll::Ready(ProducerStep::Item(item)) = producer.poll_step(&mut cx, 1, false) else {
+                panic!("expected the failure");
+            };
+            if let Err(error) = *item {
+                let ProviderError::Transport { failure, .. } = error_from_wit(error) else {
+                    panic!("expected a transport failure");
+                };
+                return failure;
+            }
+        }
+    };
+
+    let before = failure(vec![Err(unsent())]);
+    assert_eq!(before.delivery, Delivery::DefinitelyUnsent);
+    assert_eq!(before.cause, NetworkFailureCause::ConnectivityLost);
+
+    let after = failure(vec![Ok(StreamEvent::Content("one".to_owned())), Err(unsent())]);
+    assert_eq!(after.delivery, Delivery::PossiblySent);
+    assert_eq!(after.cause, NetworkFailureCause::TransportInterrupted);
 }
 
 #[test]

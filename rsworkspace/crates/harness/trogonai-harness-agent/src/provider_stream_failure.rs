@@ -1,5 +1,6 @@
 //! How a provider stream failure is classified for retry and compaction.
 
+use trogonai_harness_gateway::retry::{names_missing_model, names_oversized_request};
 use trogonai_harness_text::ascii::contains_ignore_case;
 use trogonai_harness_types::HttpStatus;
 
@@ -85,9 +86,28 @@ pub fn is_context_overflow_failure(kind: ProviderStreamFailureKind, detail: Opti
     let Some(detail) = detail else {
         return false;
     };
+    if names_missing_model(detail) {
+        return false;
+    }
+    if is_oversized_request(detail) {
+        return true;
+    }
     CONTEXT_OVERFLOW_NEEDLES
         .iter()
         .any(|needle| contains_ignore_case(detail, needle))
+}
+
+/// Whether a bad request is how a configured or direct provider reports a `413`.
+pub(crate) fn is_oversized_request(detail: &str) -> bool {
+    if names_missing_model(detail) {
+        return false;
+    }
+    names_oversized_request(detail)
+        || detail
+            .strip_prefix("API request failed · ")
+            .unwrap_or(detail)
+            .strip_prefix("HTTP 413")
+            .is_some_and(|after| after.is_empty() || after.starts_with(": ") || after.starts_with(" · "))
 }
 
 /// Whether an overflow should trigger the typed compaction recovery path.
