@@ -44,10 +44,16 @@ impl ClientHandler for RecordingClient {
             ));
         }
         let SessionUpdate::AgentMessageChunk(chunk) = args.update else {
-            panic!("expected agent text chunk");
+            return Err(agent_client_protocol::Error::new(
+                ErrorCode::INVALID_PARAMS,
+                "expected agent text chunk",
+            ));
         };
         let ContentBlock::Text(text) = chunk.content else {
-            panic!("expected text content");
+            return Err(agent_client_protocol::Error::new(
+                ErrorCode::INVALID_PARAMS,
+                "expected text content",
+            ));
         };
         assert_eq!(args.session_id.to_string(), SESSION);
         self.chunks.lock().unwrap().push(text.text);

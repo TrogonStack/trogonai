@@ -8,7 +8,8 @@ mod tests;
 
 use anyhow::{Result, anyhow, ensure};
 use tokio::time::{MissedTickBehavior, interval, timeout};
-use trogon_peer_nats::PeerRpcClient;
+use trogon_peer_nats::{PeerRequestError, PeerRpcClient, PeerRpcClientError};
+use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1 as peer;
 
 use super::{HandoffCapacityError, acknowledge, deliver, heartbeat, prepare, report_presence};
@@ -80,19 +81,47 @@ async fn wait_for_managed_reply_ack(
     reply_id: &str,
     recipient: &str,
 ) -> Result<()> {
-    let key = format!("managed-reply-{request_id}");
+    let request = peer::StatusRequest {
+        attachment_ref: attachment.clone().into(),
+        idempotency_key: Some(format!("managed-reply-{request_id}")),
+    };
+    await_receipt(attachment, request_id, reply_id, recipient, async || {
+        rpc.status(&request).await
+    })
+    .await
+}
+
+async fn await_receipt(
+    attachment: &peer::AttachmentRef,
+    request_id: &str,
+    reply_id: &str,
+    recipient: &str,
+    mut read: impl AsyncFnMut() -> Result<peer::StatusResponse, PeerRpcClientError>,
+) -> Result<()> {
     let wait = async {
         let mut ticks = interval(POLL);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
-            let saved = rpc
-                .status(&peer::StatusRequest {
-                    attachment_ref: attachment.clone().into(),
-                    idempotency_key: Some(key.clone()),
-                })
-                .await
-                .map_err(|_| anyhow!("managed reply acknowledgment lost"))?;
+            // Retry only this read. Neither the send nor the model turn can
+            // run again, and a lost heartbeat still ends the outer worker.
+            let saved = match read().await {
+                Ok(saved) => saved,
+                Err(PeerRpcClientError::Request(PeerRequestError::Transport(error)))
+                    if matches!(
+                        error.kind(),
+                        async_nats::RequestErrorKind::TimedOut | async_nats::RequestErrorKind::NoResponders
+                    ) =>
+                {
+                    continue;
+                }
+                Err(PeerRpcClientError::Reply(grpc_nats_micro::ReplyError::Service(error)))
+                    if matches!(error.code().code(), Code::UNAVAILABLE | Code::DEADLINE_EXCEEDED) =>
+                {
+                    continue;
+                }
+                Err(_) => return Err(anyhow!("managed reply acknowledgment lost")),
+            };
             if managed_reply_acknowledged(&saved, attachment, request_id, reply_id, recipient)? {
                 return Ok(());
             }

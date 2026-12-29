@@ -35,6 +35,7 @@ pub async fn run_enrolled_once(
     run.check_one_shot()?;
     enroll_and_run(rpc, &run, async |attachment| {
         let mut invoke = Some(invoke);
+        let mut shutdown = Ok(());
         run_attached_once_confirmed(rpc, &attachment, async |id, text| {
             let (frame, expires) = if let Some(review) = &run.review {
                 match await_review_choice(&review.input, &review.scope, &attachment, id).await? {
@@ -68,10 +69,13 @@ pub async fn run_enrolled_once(
                 let owner = invoke_once(receive, reply, expires, invoke);
                 confirmed_reply(owner, turn.prompt_framed(id, frame)).await
             };
-            serve(&run, responder.clone(), agent, work).await
+            let (answer, stopped) = serve(&run, responder.clone(), agent, work).await?;
+            shutdown = stopped;
+            Ok(answer)
         })
         .await
-        .map_err(|_| TrustedPeerRunError::Run)
+        .map_err(|_| TrustedPeerRunError::Run)?;
+        shutdown
     })
     .await
 }
@@ -111,7 +115,7 @@ async fn serve(
     responder: async_nats::Client,
     agent: ManagedPromptAgent,
     work: impl Future<Output = Result<String>>,
-) -> Result<String> {
+) -> Result<(String, Result<(), TrustedPeerRunError>)> {
     let (stop, shutdown) = oneshot::channel::<()>();
     let (ready, started) = oneshot::channel();
     let (_connection, serving) = AgentSideNatsConnection::with_jetstream_gated_until_ready(
@@ -140,14 +144,27 @@ async fn serve(
                 } => result,
             };
             let _ = stop.send(());
-            timeout(Duration::from_secs(5), async {
+            finish_responder(result, async {
                 serving.await.map_err(|_| anyhow!("ACP responder shutdown failed"))?;
                 responder.flush().await.map_err(|_| anyhow!("ACP flush failed"))
             })
-            .await??;
-            result
+            .await
         })
         .await
+}
+
+// Once the client has verified the terminal response against the sealed
+// answer, a failed flush cannot invalidate that answer. Report cleanup
+// separately after Peer delivery so it never triggers another model turn.
+async fn finish_responder(
+    result: Result<String>,
+    stop: impl Future<Output = Result<()>>,
+) -> Result<(String, Result<(), TrustedPeerRunError>)> {
+    let mut stopped = Ok(());
+    if !matches!(timeout(Duration::from_secs(5), stop).await, Ok(Ok(()))) {
+        stopped = Err(TrustedPeerRunError::ResponderShutdown);
+    }
+    Ok((result?, stopped))
 }
 
 #[cfg(test)]

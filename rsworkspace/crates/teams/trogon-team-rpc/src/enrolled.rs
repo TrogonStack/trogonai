@@ -41,6 +41,8 @@ pub enum TrustedPeerRunError {
     AcpBind,
     #[error("managed peer run failed")]
     Run,
+    #[error("peer delivery confirmed but ACP responder shutdown was not confirmed")]
+    ResponderShutdown,
     #[error("cannot detach managed peer")]
     Detach,
 }

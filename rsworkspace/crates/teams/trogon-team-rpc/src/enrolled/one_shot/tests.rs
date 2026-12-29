@@ -54,3 +54,16 @@ async fn cancellation_drops_an_in_flight_owner_turn() {
     assert!(outcome.is_err());
     assert!(dropped.await.is_err());
 }
+
+#[tokio::test]
+async fn one_shot_delivery_separates_responder_cleanup_from_confirmed_answers() -> anyhow::Result<()> {
+    let failed_flush = async || Err(anyhow::anyhow!("flush failed"));
+    let (answer, shutdown) = super::finish_responder(Ok("sealed".to_owned()), failed_flush()).await?;
+    assert_eq!(answer, "sealed");
+    assert_eq!(shutdown, Err(super::TrustedPeerRunError::ResponderShutdown));
+    for flush in [Ok(()), failed_flush().await] {
+        let mismatch = Err(anyhow::anyhow!("unconfirmed"));
+        assert!(super::finish_responder(mismatch, async { flush }).await.is_err());
+    }
+    Ok(())
+}

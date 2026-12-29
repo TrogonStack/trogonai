@@ -134,3 +134,39 @@ fn missing_message_or_status_never_confirms_delivery() {
     saved.status = None;
     assert!(managed_reply_acknowledged(&saved, &attachment(), REQUEST, REPLY, LEAD).is_err());
 }
+
+fn status_error(code: Code) -> Result<PeerRpcClientError> {
+    use buffa::Enumeration as _;
+    use grpc_nats_micro::{
+        ContentType, ServiceFault,
+        status_codec::{Outcome, decode_reply, encode_reply},
+    };
+    let fault = ServiceFault::new(trogonai_proto::google::rpc::Status {
+        code: code.to_i32(),
+        ..Default::default()
+    })?;
+    let wire = encode_reply(Outcome::Error(fault), ContentType::Protobuf)?;
+    let error = decode_reply::<peer::StatusResponse>(Some(&wire.headers), &wire.body, ContentType::Protobuf)
+        .err()
+        .ok_or_else(|| anyhow!("expected service error"))?;
+    Ok(error.into())
+}
+
+#[tokio::test]
+async fn one_shot_delivery_retries_transient_receipt_loss_but_never_denial() -> Result<()> {
+    for (code, success, expected) in [(Code::UNAVAILABLE, true, 2), (Code::PERMISSION_DENIED, false, 1)] {
+        let mut attempts = 0;
+        let mut fault = Some(status_error(code)?);
+        let result = await_receipt(&attachment(), REQUEST, REPLY, LEAD, async || {
+            attempts += 1;
+            match fault.take() {
+                Some(error) => Err(error),
+                None => Ok(acknowledged()),
+            }
+        })
+        .await;
+        assert_eq!(result.is_ok(), success);
+        assert_eq!(attempts, expected);
+    }
+    Ok(())
+}
