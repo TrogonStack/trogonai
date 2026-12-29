@@ -4,6 +4,7 @@ mod managed;
 mod plan;
 mod provider_wire;
 mod rows_tests;
+mod sender_journal_tests;
 
 use std::sync::Arc;
 

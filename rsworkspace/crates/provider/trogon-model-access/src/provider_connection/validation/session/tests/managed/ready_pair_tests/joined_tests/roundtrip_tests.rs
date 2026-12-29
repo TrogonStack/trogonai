@@ -1,9 +1,17 @@
 //! One independently approved and installed guest on each side of the handoff.
 
+use trogon_sealing::{
+    DataKeyRef, LeaseForOpen, LeaseForSeal, OpenLease, SealLease, SealingUnits, SeriesId, ShareWraps,
+};
 use trogon_team_rpc::{DirectAssignment, DirectRecovery};
 
 use super::*;
-use crate::provider_connection::session_rpc::PreissuedSenderRecovery;
+use crate::provider_connection::{
+    session_rpc::{PreissuedSenderRecovery, SenderReconnect},
+    validation::session::{
+        SENDER_RECOVERY_STREAM, SenderRecoveryJournal, sender_recovery_subjects, tests::history::sealing_authority,
+    },
+};
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
@@ -45,6 +53,31 @@ async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_over_tls() {
     check(JoinedRpc::LostSenderWorkerHostReplace).await;
+}
+
+// Withdraw and immediately restore model approval during a successful
+// decrypt. An operation that reacquires its lease after the read would
+// incorrectly accept this record.
+struct ChangeDuringOpen {
+    keys: turn::CompletionsAuthority,
+    approval: tokio::sync::watch::Sender<bool>,
+}
+
+impl LeaseForSeal for ChangeDuringOpen {
+    type Error = <turn::CompletionsAuthority as LeaseForSeal>::Error;
+    async fn lease_for_seal(&self, series: &SeriesId, units: SealingUnits) -> Result<SealLease, Self::Error> {
+        self.keys.lease_for_seal(series, units).await
+    }
+}
+
+impl LeaseForOpen for ChangeDuringOpen {
+    type Error = <turn::CompletionsAuthority as LeaseForOpen>::Error;
+    async fn lease_for_open(&self, key: &DataKeyRef, wraps: &ShareWraps) -> Result<OpenLease, Self::Error> {
+        let lease = self.keys.lease_for_open(key, wraps).await?;
+        self.approval.send(false).unwrap();
+        self.approval.send(true).unwrap();
+        Ok(lease)
+    }
 }
 
 async fn pending_reply(host: &Host) -> trogonai_proto::teams::HandoffActivity {
@@ -117,6 +150,21 @@ impl ManagedSession {
             };
             inventory.push((ready, pin, runtime, key, issued));
         }
+        let recovery_keys = Arc::new(sealing_authority(&routes.tenant, SENDER_RECOVERY_STREAM));
+        let sender_stream = js
+            .create_stream(async_nats::jetstream::stream::Config {
+                name: SENDER_RECOVERY_STREAM.into(),
+                subjects: vec![sender_recovery_subjects(&routes.tenant)],
+                deny_delete: true,
+                deny_purge: true,
+                allow_atomic_publish: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let journal = SenderRecoveryJournal::open(js, routes.tenant.clone(), recovery_keys.clone())
+            .await
+            .unwrap();
         let lead_sealing = turn::completions_authority(&routes.tenant);
         let prepare = async |session: &ManagedSession,
                              routes: &Arc<Routes>,
@@ -279,6 +327,17 @@ impl ManagedSession {
                                 future::pending(),
                             )
                             .await
+                    } else if signed {
+                        sender
+                            .run_journaled_session_reply_once(
+                                &owner,
+                                js,
+                                lead_config,
+                                assignment,
+                                &journal,
+                                future::pending(),
+                            )
+                            .await
                     } else {
                         sender
                             .run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending())
@@ -304,21 +363,27 @@ impl ManagedSession {
                     let sealing = lead_sealing;
                     let wrong_sealing = turn::completions_authority(&routes.tenant);
                     let assignment_revision = inventory[0].4.unwrap();
+                    let access = sender.access.clone();
+                    let inventory_revision = launch.preissued_revision().unwrap();
+                    let attach_replacement = async |authority| {
+                        let (grant, policy) = grants::approve(self, routes, model);
+                        let host = turn::turn_host_with(self, routes, &policy, custody, authority).await;
+                        let worker = turn::storage(self)
+                            .attach_approved_worker(
+                                routes.launches.clone(),
+                                policy,
+                                self.history.admission.clone(),
+                                self.history.codec.clone(),
+                                host,
+                                turn::bound_guest(self.guest.as_ref().unwrap()),
+                            )
+                            .await
+                            .unwrap();
+                        (grant, worker)
+                    };
                     let recover =
                         async |turn_id, assignment_revision, request, authority: turn::CompletionsAuthority| {
-                            let (_grant, policy) = grants::approve(self, routes, model);
-                            let host = turn::turn_host_with(self, routes, &policy, custody, authority).await;
-                            let worker = turn::storage(self)
-                                .attach_approved_worker(
-                                    routes.launches.clone(),
-                                    policy,
-                                    self.history.admission.clone(),
-                                    self.history.codec.clone(),
-                                    host,
-                                    turn::bound_guest(self.guest.as_ref().unwrap()),
-                                )
-                                .await
-                                .unwrap();
+                            let (_grant, worker) = attach_replacement(authority).await;
                             let recovery = PreissuedSenderRecovery {
                                 broker: account.clone(),
                                 peer: broker.requester("quinn"),
@@ -330,6 +395,35 @@ impl ManagedSession {
                             };
                             worker.recover_preissued_session_reply_once(js, recovery, request).await
                         };
+                    let reconnect = async |reviewer, authority, change_approval: bool| {
+                        let (grant, worker) = attach_replacement(authority).await;
+                        let journal = if change_approval {
+                            SenderRecoveryJournal::open(
+                                js,
+                                routes.tenant.clone(),
+                                Arc::new(ChangeDuringOpen {
+                                    keys: recovery_keys.clone(),
+                                    approval: grant.clone(),
+                                }),
+                            )
+                            .await
+                            .unwrap()
+                        } else {
+                            SenderRecoveryJournal::open(js, routes.tenant.clone(), recovery_keys.clone())
+                                .await
+                                .unwrap()
+                        };
+                        let connection = SenderReconnect {
+                            broker: account.clone(),
+                            peer: broker.requester("quinn"),
+                            client: broker.worker_client("quinn").await,
+                            acp_prefix: "checkout_lead".into(),
+                            reviewer,
+                        };
+                        worker
+                            .recover_journaled_session_reply_once(js, &journal, connection)
+                            .await
+                    };
                     let replace_host = matches!(case, JoinedRpc::LostSenderWorkerHostReplace);
                     let bindings = &sessions;
                     let key = binding_key(&lead_runtime);
@@ -341,6 +435,17 @@ impl ManagedSession {
                             launch,
                             lead_config.client.clone(),
                             |rpc, turn| async move {
+                                journal
+                                    .remember(&access, inventory_revision, revision, lead_turn, &request)
+                                    .await
+                                    .unwrap();
+                                assert!(
+                                    journal
+                                        .remember(&access, inventory_revision, revision, uuid::Uuid::new_v4(), &request)
+                                        .await
+                                        .is_err()
+                                );
+                                drop(journal);
                                 let (sealed, lost) = oneshot::channel();
                                 let original = trogon_team_rpc::run_enrolled_once(
                                     &rpc,
@@ -416,7 +521,20 @@ impl ManagedSession {
                                 ));
                                 assert_eq!(pending_reply(&team).await, pending);
                                 assert_eq!(custody.audit.releases().len(), releases);
-                                recover(lead_turn, assignment_revision, request, sealing).await.unwrap();
+                                drop(request);
+                                assert!(matches!(
+                                    reconnect(mapping("wrong-reviewer"), sealing.clone(), false).await,
+                                    Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Assignment))
+                                ));
+                                assert_eq!(pending_reply(&team).await, pending);
+                                assert!(matches!(
+                                    reconnect(mapping("remy"), sealing.clone(), true).await,
+                                    Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                        TeamBindingError::Assignment
+                                    )))
+                                ));
+                                assert_eq!(pending_reply(&team).await, pending);
+                                reconnect(mapping("remy"), sealing, false).await.unwrap();
                                 assert_eq!(custody.audit.releases().len(), releases);
                                 assert_eq!(bindings.entry(&key).await.unwrap().unwrap().revision, before);
                                 team
@@ -473,6 +591,10 @@ impl ManagedSession {
         let host = tokio::time::timeout(Duration::from_secs(240), Box::pin(run))
             .await
             .unwrap();
+        assert_eq!(
+            sender_stream.get_info().await.unwrap().state.messages,
+            u64::from(lost_worker || matches!(case, JoinedRpc::AssignedBoth))
+        );
         assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());
         // Activity is scoped to live bindings. Retirement must remove the rows.
         assert!(host.activity().await.unwrap().entries.is_empty());

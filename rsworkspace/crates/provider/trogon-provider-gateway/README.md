@@ -2492,6 +2492,18 @@ message ID and concrete command type. It stores the original encrypted
 `CompleteAssistantMessage` before the Session write. Only the Session
 writer can confirm the outcome.
 
+### Provision sender recovery for a preissued Team Session
+
+For the journaled sender, provision `PROVIDER_SENDER_RECOVERIES` with
+the completion stream’s protection settings and the literal tenant
+filter `<tenant>.model_access.v1.sender_recovery.*.*`. Use the separate
+key series `<tenant>.PROVIDER_SENDER_RECOVERIES`. Grant only the trusted
+Session owner stream INFO, lookup and tenant-scoped publish access.
+The journal retains one sealed record per Session and Ready attempt.
+Keep both journals and their key generations available after replacing
+a connector. A recovery record cannot issue a new assignment or restore
+a retired binding.
+
 ### Record the user prompt and generation
 
 After Ready, call `SessionRuntime::record_user_message` with the

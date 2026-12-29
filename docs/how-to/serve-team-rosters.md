@@ -535,24 +535,42 @@ Use this procedure only for an existing version 3 claim on preissued
 inventory. The original assignment and binding must still be live. A
 replacement connector cannot adopt, renew or revoke either record.
 
-1. Retain the original turn ID, connection revision, inventory revision,
-   authenticated reviewer mapping, stable request key and UTF-8 byte
-   count in the authorized service before dispatch. Keep the sealed
-   completion journal and its keys available. Recovery needs no copy of
-   the private assignment text.
-2. After the sender stops, let its Peer attachment expire. Attach a fresh
-   approved worker for the same Ready attempt and reader. Supply a new
-   restricted Peer connection. Recovery needs no ACP responder.
-3. Construct `PreissuedSenderRecovery` from the retained coordinates,
-   broker, requester, client and original ACP prefix. Use the
-   `DirectRecovery` returned by `assignment.recovery()` before sending,
-   or reconstruct it with `DirectRecovery::for_session(&reviewer, key, bytes)`.
-   Call `worker.recover_preissued_session_reply_once(&owner_js, recovery, request)`.
-   The worker looks up the key with `Status` and never sends it again.
+1. Before dispatch, provision the protected JetStream stream
+   `PROVIDER_SENDER_RECOVERIES` with the filter returned by
+   `sender_recovery_subjects(&tenant)`. Use synchronous file storage,
+   acknowledged atomic publishing and limits retention. Deny deletion
+   and purge. Disable expiry, rollups, subject transforms, mirroring
+   and republishing. If you set a byte limit, reject new writes when
+   full. Keep read and write grants and sealing keys with the Session owner.
+   Neither the Team host nor either Peer needs access.
+2. Open `SenderRecoveryJournal` with that tenant and its key authority.
+   Call `worker.run_journaled_session_reply_once` with the journal and
+   the preissued sender configuration. Before sending, the owner seals
+   the reader, plan digest, turn ID, connection and inventory revisions,
+   reviewer Peer ID, request key and UTF-8 byte count. The first record
+   for a Session and Ready attempt wins. A conflicting record stops
+   dispatch. Use an opaque request key that contains no private text.
+3. After connector loss, wait for the old attachment to expire. Reopen
+   the journal and the separate completion journal with their original
+   key authorities. Attach an approved worker for the same live attempt
+   and reader. Supply `SenderReconnect` with the verified broker, fresh
+   restricted Peer client, requester, ACP prefix and the independently
+   authenticated reviewer mapping. Call
+   `worker.recover_journaled_session_reply_once(&owner_js, &journal, connection)`.
+   The worker reads the original request with `Status`. It cannot resend
+   the assignment and needs no ACP responder.
 4. Check the result before retiring the claim. Success means that the
    exact pending reply matched the sealed turn and the Peer acknowledged
    it. If the worker reports `ReviewerShutdown`, the acknowledgment
    succeeded but the reviewer may still need to read the receipt.
+
+If the owner already retains these coordinates in protected service
+storage, it can use `run_preissued_session_reply_once` instead. Retain
+`assignment.recovery()` before dispatch or reconstruct it with
+`DirectRecovery::for_session(&reviewer, key, bytes)`. Supply that value
+and the original `PreissuedSenderRecovery` coordinates to
+`recover_preissued_session_reply_once`. Both paths require the live
+claim and the sealed completion. Neither path restores a retired owner.
 
 A missing request, a different turn or a withdrawn claim cannot authorize
 another model call. If the binding has expired or been removed, consult

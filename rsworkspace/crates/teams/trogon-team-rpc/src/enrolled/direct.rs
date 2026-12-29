@@ -60,7 +60,18 @@ impl DirectRecovery {
         })
     }
 
-    pub(super) fn reviewer(&self) -> &PeerId {
+    /// Original request key for protected owner storage. Never log this value.
+    pub fn request_key(&self) -> &str {
+        self.key.as_str()
+    }
+
+    /// UTF-8 length to check against the original receipt.
+    pub fn content_size_bytes(&self) -> usize {
+        self.content_size_bytes
+    }
+
+    /// Peer identity derived from the authenticated reviewer mapping.
+    pub fn reviewer(&self) -> &PeerId {
         &self.reviewer
     }
 

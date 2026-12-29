@@ -34,6 +34,8 @@ pub use grant::{
 pub use invocation::PrimaryInvocation;
 pub use invocations::PrimaryInvocationLedger;
 pub use journal::{PrimaryCompletionJournal, primary_completion_subjects};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use journal::{SENDER_RECOVERY_STREAM, SenderRecoveryJournal, sender_recovery_subjects};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};
 
 use std::time::Duration;
