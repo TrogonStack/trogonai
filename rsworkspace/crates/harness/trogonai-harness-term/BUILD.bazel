@@ -9,5 +9,19 @@ cargo_build_script(
 
 workspace_crate(
     build_script = ":trogonai-harness-term_bs",
-    compile_data = ["//rsworkspace:wasm_shared", "//rsworkspace:wit"],
+    compile_data = [
+        "//rsworkspace:wasm_shared",
+        "//rsworkspace:wit",
+    ],
+    guest_components = {
+        "trogonai-term": {
+            "forbid": [
+                "import trogonstack:trogonai-provider/host-provider-binding@0.1.0",
+                "import trogonstack:trogonai/durable-journal-v1@0.1.0",
+                "import trogonstack:trogonai/host-skills@0.1.0",
+                "export trogonstack:trogonai/agent@0.1.0",
+            ],
+            "require": ["export trogonstack:trogonai/terminal-lifecycle@0.1.0"],
+        },
+    },
 )

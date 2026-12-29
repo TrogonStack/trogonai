@@ -1,6 +1,7 @@
 {
   "kind": "rust",
   "binaries": [
-    "trogon-provider-gateway:trogon-provider-gateway"
+    "trogon-provider-gateway:trogon-provider-gateway",
+    "trogon-console-nats-backend:trogon-console-nats-backend"
   ]
 }

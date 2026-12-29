@@ -1,5 +1,9 @@
 //! The host authorizes provider storage separately for each request. A prior
 //! response may replace only the same prefix on the same scoped route.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(serde_json_macro, reason = "The checkpoint is a dynamic provider response value.")
+)]
 
 use std::fmt::Write;
 use std::sync::Mutex;

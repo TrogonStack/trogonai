@@ -3,7 +3,7 @@ use std::time::Duration;
 use axum::{Router, http::StatusCode};
 use tokio::{net::TcpListener, sync::oneshot, time::timeout};
 
-use super::{restrict_proxy_peers, serve_console};
+use super::{authentication::restrict_proxy_peers, serve_console};
 use trogon_oidc::TrustedProxyNetworks;
 
 #[tokio::test]

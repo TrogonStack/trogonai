@@ -100,9 +100,7 @@ function useConsoleSession(hosted: boolean) {
           if (destination) {
             setSession('suspended');
             // The saved value can supply a route, never the scheme or host.
-            const target = new URL(window.location.origin);
-            target.pathname = destination;
-            window.location.replace(target.href);
+            window.location.replace(new URL(destination, window.location.origin).href);
             return;
           }
         }

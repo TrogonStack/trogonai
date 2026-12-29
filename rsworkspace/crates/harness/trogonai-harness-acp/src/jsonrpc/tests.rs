@@ -1,3 +1,8 @@
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(serde_json_macro, reason = "The tests build exact JSON-RPC frame shapes.")
+)]
+
 use futures_executor::block_on;
 use serde_json::json;
 

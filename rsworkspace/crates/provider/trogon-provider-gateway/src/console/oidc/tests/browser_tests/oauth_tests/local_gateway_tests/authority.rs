@@ -6,8 +6,8 @@ use trogon_connector_control::{
     runtime::ConnectorRuntime,
 };
 use trogon_connector_relay::{
-    ConnectionPermitSource, LiveConnection, LiveConnectionSource,
-    execution::{IngressAdmissionError, LiveHttpAuthentication},
+    ConnectionPermitSource, LiveConnection, LiveConnectionSource, execution::IngressAdmissionError,
+    execution::ingress_admission::LiveHttpAuthentication,
 };
 use trogonai_proto::connections::{
     catalog::v1alpha1::ConnectorReleaseStanding,

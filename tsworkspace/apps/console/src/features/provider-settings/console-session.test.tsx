@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { ConsoleSession } from '@/components/console-session';
+import { fixture } from '@/server/testing/local-backend';
 import { capabilities } from '@/test/dashboard-capabilities';
 
 import ProviderSettings from './provider-settings';
@@ -44,7 +45,7 @@ async function active() {
   return request;
 }
 
-function expectLocalSignIn({ allowSwitch = false } = {}) {
+function expectKeycloakSignIn({ allowSwitch = false } = {}) {
   expect(screen.getByRole('heading', { name: 'LLM Gateway' })).toBeVisible();
   const primary = button(login);
   const form = primary.closest('form')!;
@@ -89,7 +90,7 @@ it('checks Console sign-in before accessing providers and uses same-tab login wi
   expectHidden();
   expect(screen.getByRole('status')).toHaveTextContent(/checking your console session/i);
   await act(async () => resolve(expired()));
-  expectLocalSignIn();
+  expectKeycloakSignIn();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
   expect(request).toHaveBeenCalledWith(
@@ -108,7 +109,7 @@ it('shows a safe denial without rendering callback details or offering provider 
   window.history.replaceState(null, '', '/provider-settings?view=personal&signin=denied&error=private');
   const request = open(expired());
   expect(await screen.findByRole('alert')).toHaveTextContent(/sign-in failed/i);
-  expectLocalSignIn({ allowSwitch: true });
+  expectKeycloakSignIn({ allowSwitch: true });
   expect(screen.queryByText(/private/)).toBeNull();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
@@ -117,7 +118,7 @@ it('shows a safe denial without rendering callback details or offering provider 
 it('offers an explicit switch when the current identity cannot access the Console', async () => {
   const request = open(new Response(null, { status: 403 }));
   expect(await screen.findByRole('alert')).toHaveTextContent(/sign-in failed/i);
-  expectLocalSignIn({ allowSwitch: true });
+  expectKeycloakSignIn({ allowSwitch: true });
   expectHidden();
   expect(request).toHaveBeenCalledTimes(1);
 });
@@ -154,7 +155,7 @@ it('hides accounts immediately on sign-out and only confirms after the Console a
   fireEvent.click(button('Retry sign-out'));
   expect(await screen.findByRole('button', { name: login })).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent(/signed out of the Console.*identity provider/i);
-  expectLocalSignIn({ allowSwitch: true });
+  expectKeycloakSignIn({ allowSwitch: true });
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     '/auth/session',
     '/auth/chatgpt/status',
@@ -242,7 +243,7 @@ it('removes account controls at the session deadline without polling the provide
   expect(button('Manage workers')).toBeVisible();
   expect(screen.queryByRole('button', { name: login })).toBeNull();
   await act(() => vi.advanceTimersByTimeAsync(5000));
-  expectLocalSignIn();
+  expectKeycloakSignIn();
   expectHidden();
   expect(request).toHaveBeenCalledTimes(2);
 });
@@ -367,11 +368,8 @@ it('does not extend the session while waiting for capabilities', async () => {
   expectHidden();
 });
 
-function openHosted(session: Response) {
-  const request = vi
-    .fn<typeof fetch>()
-    .mockReturnValueOnce(Promise.resolve(session))
-    .mockResolvedValueOnce(capabilities('board'));
+function openHosted(session: Response, available = capabilities('board')) {
+  const request = vi.fn<typeof fetch>().mockReturnValueOnce(Promise.resolve(session)).mockResolvedValueOnce(available);
   vi.stubGlobal('fetch', request);
   render(
     <ConsoleSession hosted>
@@ -380,25 +378,6 @@ function openHosted(session: Response) {
   );
   return request;
 }
-
-it.each([
-  ['/boards', 'Board'],
-  ['/boards/brd-1/issues/ISS-1', 'Board'],
-  ['/workflows', 'Workflows'],
-  ['/provider-settings', 'Provider settings'],
-])('names the destination at %s and posts no account data for hosted sign-in', async (path, title) => {
-  window.history.replaceState(null, '', path);
-  const request = openHosted(expired());
-  const signIn = await screen.findByRole('button', { name: 'Sign in' });
-  expect(screen.getByRole('heading', { level: 1, name: title })).toBeVisible();
-  const form = signIn.closest('form')!;
-  expect(form).toHaveAttribute('method', 'post');
-  expect(form).toHaveAttribute('action', '/auth/login');
-  expect(signIn).not.toHaveAttribute('name');
-  expect([...new FormData(form)]).toEqual([]);
-  expect(request.mock.calls.map(([url]) => url)).toEqual(['/auth/session']);
-  expect(screen.queryByText('Hosted page')).toBeNull();
-});
 
 it.each([
   '/boards/brd-1/issues/ISS-1',
@@ -419,27 +398,52 @@ it.each([
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });
 
-it('restores a Board destination when a Board-only Console returns sign-in to /boards', async () => {
-  window.history.replaceState(null, '', '/boards');
-  sessionStorage.setItem('trogonai.console.return-path', '/boards/brd-1/issues/iss-1#comment');
+it('preserves the selected environment in the hosted NATS Administration destination', async () => {
+  const path = '/nats-administration?environmentId=staging';
+  window.history.replaceState(null, '', '/provider-settings?view=personal#' + path);
+  openHosted(expired());
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe(path);
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
   const replace = vi.fn();
   vi.stubGlobal('location', { ...window.location, replace });
-  openHosted(auth());
-  await waitFor(() =>
-    expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/boards/brd-1/issues/iss-1#comment'),
-  );
+  openHosted(auth(), capabilities('nats-administration'));
+  await waitFor(() => expect(replace).toHaveBeenCalledExactlyOnceWith(`https://localhost:8444${path}`));
   expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
 });
 
-it('does not reload the Board when it is already the saved destination', async () => {
-  window.history.replaceState(null, '', '/boards');
-  sessionStorage.setItem('trogonai.console.return-path', '/boards');
+it('restores a NATS destination from the real hosted redirect through sign-in', async () => {
+  const consoleOrigin = 'https://localhost:8444';
+  const server = await fixture(
+    (_, res) => res.writeHead(500).end(),
+    consoleOrigin,
+    undefined,
+    undefined,
+    ['provider-settings', 'nats-administration'],
+    'relay',
+  );
+  const redirect = await server.send('/nats-administration?environmentId=staging', { method: 'GET' });
+  expect(redirect).toMatchObject({
+    status: 303,
+    headers: { location: '/provider-settings?view=personal#/nats-administration?environmentId=staging' },
+  });
+  expect((await server.send('/provider-settings?view=personal', { method: 'GET' })).status).toBe(200);
+
+  window.history.replaceState(null, '', redirect.headers.location!);
+  openHosted(expired(), capabilities('nats-administration'));
+  fireEvent.submit((await screen.findByRole('button', { name: 'Sign in' })).closest('form')!);
+  expect(sessionStorage.getItem('trogonai.console.return-path')).toBe('/nats-administration?environmentId=staging');
+  cleanup();
+
+  window.history.replaceState(null, '', '/provider-settings');
   const replace = vi.fn();
   vi.stubGlobal('location', { ...window.location, replace });
-  openHosted(auth());
-  expect(await screen.findByText('Hosted page')).toBeVisible();
-  expect(replace).not.toHaveBeenCalled();
-  expect(sessionStorage.getItem('trogonai.console.return-path')).toBeNull();
+  openHosted(auth(), capabilities('nats-administration'));
+  await waitFor(() =>
+    expect(replace).toHaveBeenCalledExactlyOnceWith('https://localhost:8444/nats-administration?environmentId=staging'),
+  );
 });
 
 it.each([

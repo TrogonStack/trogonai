@@ -7,6 +7,7 @@ const modules = [
   'gateway',
   'worker-access',
   'request-history',
+  'nats-administration',
   'setup',
   'sample-dashboard',
 ] as const;
@@ -50,6 +51,7 @@ export function dashboardFeature(path: string): DashboardFeature | undefined {
   if (isBoardPath(path)) return 'board';
   if (!isDashboardPath(path)) return;
   if (path === '/gateway' || path === '/gateway/') return 'gateway';
+  if (path === '/nats-administration' || path === '/nats-administration/') return 'nats-administration';
   if (path === '/setup' || path === '/setup/') return 'setup';
   return 'sample-dashboard';
 }

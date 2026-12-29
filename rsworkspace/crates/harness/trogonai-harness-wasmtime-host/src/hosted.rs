@@ -12,6 +12,7 @@
 
 mod admission;
 mod constants;
+mod limits;
 mod model;
 mod streams;
 
@@ -20,17 +21,19 @@ use std::sync::Arc;
 
 use anyhow::Context as _;
 use tokio::io::{AsyncRead, AsyncWrite};
-use trogonai_harness_tool_roles::load_component_bytes;
+use tokio::time::Instant;
+use trogonai_harness_tool_roles::{load_component_bytes, metered_engine};
 use wasmtime::component::{HasSelf, Linker, ResourceTable};
-use wasmtime::{Engine, Store, StoreLimits, UpdateDeadline};
+use wasmtime::{Engine, Store, StoreLimits};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView};
 use wasmtime_wasi::clocks::{WasiClocks, WasiClocksView};
 use wasmtime_wasi::p3::bindings as wasi;
 use wasmtime_wasi::random::{WasiRandom, WasiRandomView};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-use crate::{EPOCH_TICK, EpochTicker, ResourceBudget, engine, lifecycle_step, settle_lifecycle};
+use crate::{ResourceBudget, lifecycle_step, settle_lifecycle};
 use admission::Admission;
+pub use limits::HostedLimits;
 pub use model::{HostedModel, UnusableCredentialError};
 use streams::{ClientInput, ClientOutput};
 
@@ -44,6 +47,7 @@ struct HostedState {
     limits: StoreLimits,
     model: Arc<HostedModel>,
     admission: Arc<Admission>,
+    deadline: Instant,
 }
 
 impl WasiView for HostedState {
@@ -60,12 +64,26 @@ impl WasiView for HostedState {
 /// # Errors
 /// Returns why the guest could not be loaded, started or run to completion.
 pub async fn run_hosted_stdio(component: &Path, registry: Vec<u8>, model: HostedModel) -> anyhow::Result<()> {
-    run_hosted(
+    run_hosted_stdio_with_limits(component, registry, model, HostedLimits::default()).await
+}
+
+/// Serves one ACP connection on standard streams with host-selected budgets.
+///
+/// # Errors
+/// Returns a loading, execution or budget error without restarting the guest.
+pub async fn run_hosted_stdio_with_limits(
+    component: &Path,
+    registry: Vec<u8>,
+    model: HostedModel,
+    limits: HostedLimits,
+) -> anyhow::Result<()> {
+    run_hosted_with_limits(
         component,
         registry,
         model,
         wasmtime_wasi::cli::stdin(),
         wasmtime_wasi::cli::stdout(),
+        limits,
     )
     .await
 }
@@ -85,7 +103,26 @@ pub async fn run_hosted(
     input: impl AsyncRead + Send + Sync + Unpin + 'static,
     output: impl AsyncWrite + Send + Sync + Unpin + 'static,
 ) -> anyhow::Result<()> {
-    let engine = engine()?;
+    run_hosted_with_limits(component, registry, model, input, output, HostedLimits::default()).await
+}
+
+/// Serves one ACP connection with a single budget across all guest calls.
+///
+/// Requires a Tokio runtime with time enabled. Reading and compiling the
+/// component precede the deadline. Expiration drops the store and pending
+/// host requests. A request already sent may have reached its destination.
+///
+/// # Errors
+/// Returns a loading, execution or budget error without restarting the guest.
+pub async fn run_hosted_with_limits(
+    component: &Path,
+    registry: Vec<u8>,
+    model: HostedModel,
+    input: impl AsyncRead + Send + Sync + Unpin + 'static,
+    output: impl AsyncWrite + Send + Sync + Unpin + 'static,
+    limits: HostedLimits,
+) -> anyhow::Result<()> {
+    let engine = metered_engine()?;
     let bytes = std::fs::read(component).with_context(|| format!("reading {}", component.display()))?;
     // Wasmtime would parse anything else as text and quote it in its error.
     anyhow::ensure!(
@@ -96,6 +133,7 @@ pub async fn run_hosted(
     let component = load_component_bytes(&engine, &component.display().to_string(), &bytes)?;
     let linker = linker(&engine)?;
     let admission = Arc::new(Admission::default());
+    let deadline = limits.deadline()?;
     let state = HostedState {
         wasi: WasiCtxBuilder::new()
             .stdin(ClientInput::new(input, Arc::clone(&admission)))
@@ -105,40 +143,40 @@ pub async fn run_hosted(
         limits: ResourceBudget::default().store_limits(),
         model: Arc::new(model),
         admission,
+        deadline,
     };
     let mut store = Store::new(&engine, state);
     store.limiter(|state| &mut state.limits);
-    store.set_epoch_deadline(1);
-    // Yields a busy guest, so host futures on this executor keep moving.
-    store.epoch_deadline_callback(|_| Ok(UpdateDeadline::Yield(1)));
-    let _ticker = EpochTicker::start(&engine, EPOCH_TICK);
-
-    let instance = bindings::HostedAcp::instantiate_async(&mut store, &component, &linker).await?;
-    let lifecycle = instance.trogonstack_trogonai_core_lifecycle();
-    let options = bindings::exports::trogonstack::trogonai::core_lifecycle::Initialization {
-        configuration: Some(registry),
-    };
-    lifecycle_step(
-        store
-            .run_concurrent(async |accessor| lifecycle.call_initialize(accessor, options).await)
-            .await,
-        "hosted initialize",
-    )?;
-    let ran = store
-        .run_concurrent(async |accessor| lifecycle.call_run(accessor).await)
-        .await;
-    let trapped = matches!(&ran, Err(_) | Ok(Err(_)));
-    let ran = lifecycle_step(ran, "hosted run");
-    if trapped {
-        return ran;
-    }
-    let shut_down = lifecycle_step(
-        store
-            .run_concurrent(async |accessor| lifecycle.call_shutdown(accessor).await)
-            .await,
-        "hosted shutdown",
-    );
-    settle_lifecycle(ran, shut_down)
+    limits.configure(&mut store)?;
+    limits::drive(deadline, async {
+        let instance = bindings::HostedAcp::instantiate_async(&mut store, &component, &linker).await?;
+        let lifecycle = instance.trogonstack_trogonai_core_lifecycle();
+        let options = bindings::exports::trogonstack::trogonai::core_lifecycle::Initialization {
+            configuration: Some(registry),
+        };
+        lifecycle_step(
+            store
+                .run_concurrent(async |accessor| lifecycle.call_initialize(accessor, options).await)
+                .await,
+            "hosted initialize",
+        )?;
+        let ran = store
+            .run_concurrent(async |accessor| lifecycle.call_run(accessor).await)
+            .await;
+        let trapped = matches!(&ran, Err(_) | Ok(Err(_)));
+        let ran = lifecycle_step(ran, "hosted run");
+        if trapped {
+            return ran;
+        }
+        let shut_down = lifecycle_step(
+            store
+                .run_concurrent(async |accessor| lifecycle.call_shutdown(accessor).await)
+                .await,
+            "hosted shutdown",
+        );
+        settle_lifecycle(ran, shut_down)
+    })
+    .await
 }
 
 /// Links the `hosted-acp` world and nothing else, so a component that asks for

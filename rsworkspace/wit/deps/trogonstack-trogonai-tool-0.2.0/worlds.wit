@@ -22,8 +22,8 @@ world workspace-mutation-tool {
   export tool;
 }
 
-/// Glob/grep over host-admitted workspace paths. The host serves `glob` and
-/// `grep`; `semantic` and `candidates` are refused as `unsupported`.
+/// The host serves `glob`, `grep` and `candidates` on admitted paths.
+/// A `semantic` query returns `unsupported`.
 world search-tool {
   import trogonstack:trogonai-invocation/invocation-context@0.1.0;
   import workspace-search;

@@ -25,6 +25,8 @@ schedules = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"
 # the trogon.nats.micro.v1alpha1 options, and the echo conformance fixture. Deliberately
 # excludes the decider/scheduler domain deps so the binding does not couple to them.
 grpc-nats-micro = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
+# Generated types for the read-only NATS Administration inventory service.
+nats-administration = ["grpc-nats-micro"]
 # Generated types for the Rex adapter contract (trogonai.rex.v1). Types only:
 # the Rex WebSocket and NATS runtime live in the rex-nats crate.
 rex = ["dep:buffa", "dep:buffa-types", "dep:buffa-descriptor", "dep:serde"]
