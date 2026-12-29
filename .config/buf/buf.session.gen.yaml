@@ -16,6 +16,9 @@ inputs:
       - proto/trogonai/session/sessions/v1alpha1/session_closed.proto
       - proto/trogonai/session/sessions/v1alpha1/session_cancelled.proto
       - proto/trogonai/session/sessions/v1alpha1/session_failed.proto
+      - proto/trogonai/session/sessions/v1alpha1/start_execution_attempt.proto
+      - proto/trogonai/session/sessions/v1alpha1/mark_execution_attempt_ready.proto
+      - proto/trogonai/session/sessions/v1alpha1/end_execution_attempt.proto
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_started.proto
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_ready.proto
       - proto/trogonai/session/sessions/v1alpha1/execution_attempt_ended.proto

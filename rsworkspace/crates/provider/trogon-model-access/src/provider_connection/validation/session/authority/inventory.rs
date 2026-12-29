@@ -4,7 +4,9 @@
 
 mod constants;
 mod history;
+mod permissions;
 mod pins;
+mod stream;
 #[cfg(test)]
 mod tests;
 
@@ -21,7 +23,9 @@ use super::{ModelDriverRef, NatsToken, SubjectPrincipal};
 pub use constants::APPROVAL_STREAM;
 use constants::{APPROVAL_FILTER_SUFFIX, READ_TIMEOUT, REFRESH_INTERVAL};
 use history::History;
+pub use permissions::{ApprovalPermissions, ApprovalPermissionsError, ApprovalRole};
 pub use pins::PrimaryAccessPins;
+pub use stream::approval_stream_config;
 
 /// Configure one literal filter per broker account in the protected stream.
 pub fn approval_subjects(tenant: &TenantAccount) -> String {

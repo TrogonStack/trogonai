@@ -9,7 +9,7 @@ use trogon_team_rpc::{ReviewPromptStrategy, TrustedPeerRunError};
 use trogon_team_service::TeamServiceError;
 
 use super::super::super::{
-    Check, Endpoint, OwnedPeerLaunch, ResolvedModelRoute, TeamBindingError, run_managed_session,
+    Check, Endpoint, OwnedPeerLaunch, ResolvedModelRoute, SessionRouteError, TeamBindingError, run_managed_session,
 };
 use super::super::{
     ManagedSession, Routes, grants,
@@ -23,8 +23,15 @@ use super::{Broker, Host, approvals, attach_reviewer, mapping};
 pub(in super::super::super) enum Stop {
     Normal,
     Inventory,
+    Retired,
     Launch,
     Primary,
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the packaged Team host and Peer executables"]
+async fn ready_pair_preissued_attempt_retirement_stops_live_worker_over_tls() {
+    check(Stop::Retired).await;
 }
 
 #[tokio::test]
@@ -213,6 +220,7 @@ impl ManagedSession {
                 assert!(*review_policy.live.borrow());
                 assert!(!release.is_closed());
                 match stop {
+                    Stop::Retired => reviewer.history.terminate_attempt().await,
                     Stop::Launch => issued.revoke_launch(broker).await,
                     Stop::Primary => issued.revoke_primary(broker).await,
                     Stop::Inventory => inventory
@@ -221,12 +229,21 @@ impl ManagedSession {
                         .unwrap(),
                     Stop::Normal => unreachable!(),
                 }
-                assert!(matches!(
-                    tokio::time::timeout(Duration::from_secs(20), &mut supervised)
-                        .await
-                        .expect("authority revocation must stop the claimed worker"),
-                    Err(TeamBindingError::Assignment)
-                ));
+                let result = tokio::time::timeout(Duration::from_secs(20), &mut supervised)
+                    .await
+                    .expect("authority revocation must stop the claimed worker");
+                if stop == Stop::Retired {
+                    assert!(
+                        matches!(result, Err(TeamBindingError::Ready(SessionRouteError::Attempt))),
+                        "{result:?}"
+                    );
+                    assert!(matches!(
+                        reviewer.verify(&review_routes).await,
+                        Err(SessionRouteError::Attempt)
+                    ));
+                } else {
+                    assert!(matches!(result, Err(TeamBindingError::Assignment)));
+                }
                 assert!(release.is_closed());
                 assert_eq!(*review_policy.live.borrow(), stop != Stop::Primary);
                 assert_eq!(*review_routes.launches.live.borrow(), stop != Stop::Launch);

@@ -62,10 +62,10 @@ impl ManagedSession {
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
         let expected_turn = plan::ExpectedTurn::default();
-        let (admission, command, plan, original_configuration) =
+        let (owners, command, plan, original_configuration) =
             plan::managed_named(project, route, session_id, agent_id, expected_turn.clone());
-        let mut history = History::create(js, tenant, admission, &command).await;
-        let started = history.start().await;
+        let mut history = History::create(js, tenant, owners, &command).await;
+        let start_digest = history.start().await;
         let namespace = history.key.namespace().clone();
         if js.get_object_store("READY").await.is_err() {
             js.create_object_store(Config {
@@ -85,10 +85,10 @@ impl ManagedSession {
         let launch = ReadyLaunch {
             tenant: tenant.clone(),
             key: history.key.clone(),
-            attempt: "attempt".into(),
-            execution_subject: "supervisor".into(),
-            start_digest: Sha256::digest(started).into(),
-            host_artifact_digest: Sha256::digest(b"host").into(),
+            attempt: plan::ATTEMPT_ID.into(),
+            execution_subject: plan::REMOTE_SUBJECT.into(),
+            start_digest,
+            host_artifact_digest: Sha256::digest(plan::HOST_BYTES).into(),
             supervisor_artifact_digest: Sha256::digest(b"supervisor").into(),
             product_artifact_digest: *guest
                 .as_deref()
@@ -136,6 +136,24 @@ impl ManagedSession {
             .unwrap();
         let signature = signer.sign(&supervisor.supervisor_message());
         let (launch_owner, live) = watch::channel(true);
+        // Even a matching supervisor cannot register another attempt using
+        // this start digest. A rejected registration must leave the slot free.
+        let mismatched_key = AttemptConfirmationKey::generate().unwrap();
+        let mut other = launch.clone();
+        other.attempt.push_str("-other");
+        other.confirmation_key = mismatched_key.public_key();
+        let mismatched = mismatched_key
+            .prepare(other.clone(), configuration(), writer().await.unwrap())
+            .unwrap();
+        let approval = ApprovedLaunch {
+            launch: other,
+            live: live.clone(),
+            deadline: Instant::now() + AUTHORITY_LIFETIME,
+        };
+        assert!(matches!(
+            history.execution.register_ready(approval, Arc::new(mismatched)),
+            Err(trogon_session_plan::PlanError::OriginalSourceMismatch)
+        ));
         let routes = SessionRoutes::new(
             tenant.clone(),
             namespace,
@@ -186,7 +204,9 @@ impl ManagedSession {
             self.supervisor.publish(invalid).await,
             Err(SessionRouteError::Attestation)
         ));
-        self.history.ready(claim).await;
+        self.history
+            .ready(claim, routes.launches.clone(), self.supervisor.clone())
+            .await;
     }
 
     pub(super) async fn verify(&self, routes: &Routes) -> Result<VerifiedReadyRoute, SessionRouteError> {
@@ -195,7 +215,7 @@ impl ManagedSession {
                 &self.history.runtime,
                 &self.history.caller,
                 &self.history.key,
-                "attempt",
+                plan::ATTEMPT_ID,
                 &self.digest,
             )
             .await
@@ -222,7 +242,7 @@ impl ManagedSession {
                     &self.history.runtime,
                     &other,
                     &self.history.key,
-                    "attempt",
+                    plan::ATTEMPT_ID,
                     &self.digest
                 )
                 .await
@@ -316,7 +336,7 @@ impl ManagedSession {
             &ClaimBucket::new("READY").unwrap(),
             &routes.tenant,
             &self.history.key,
-            "attempt",
+            plan::ATTEMPT_ID,
             &claim.storage_ref,
         )
         .unwrap();

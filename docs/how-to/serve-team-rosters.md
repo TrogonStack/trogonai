@@ -162,19 +162,36 @@ Use this procedure when the launch and model owners keep their
 approvals in JetStream. The deployment must authenticate the execution
 inventory, reader and model release independently of the Ready object.
 
-1. Provision `PROVIDER_ATTEMPT_APPROVALS` with the filter returned by
-   `approval_subjects(&tenant)` for each broker account. Use protected
-   file storage, synchronous persistence, acknowledged atomic publication
+1. Set `TENANT_ACCOUNT` to the tenant's public NATS account key. Export
+   the stream configuration and each role's grants as separate JSON documents.
+   These commands run offline and make no broker changes.
+
+   ```sh
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output stream
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output launch
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output primary
+   trogon-provider-gateway session-approval-config --tenant "$TENANT_ACCOUNT" --output reader
+   ```
+
+1. As the operator, use the stream output from `approval_stream_config(&tenant)`
+   to provision `PROVIDER_ATTEMPT_APPROVALS` in the tenant's broker account.
+   Message get can read the whole stream. Verify that the stream has exactly
+   the exported tenant filter before issuing credentials. Admission rejects
+   additional filters and existing watches stop if the filter changes.
+   Use protected file storage, synchronous persistence, acknowledged atomic publication
    and limits retention. Reject new writes when full. Disable expiry,
    deletion, purge, rollups, transforms, sources, mirrors and republishing.
-1. Give each issuer and the Session reader access to stream info,
-   message get and its own reply inbox. Restrict publication to
+1. Install the `publish_allow` and `subscribe_allow` lists from each role's
+   output on separate identities. Set each client's `custom_inbox_prefix` to
+   the value in its own document. These grants come from
+   `ApprovalPermissions::for_role`. They allow stream info, message get
+   and replies in the role's inbox. Restrict publication to
    `<account>.model-access.approvals.launch.*` for the execution owner
    and `<account>.model-access.approvals.primary.*` for the model owner.
    Give the reader neither publication grant. Keep all three identities
    separate from the Team host and Peer workers. Deny those workloads
    access to the approval subjects, reply inboxes, stream administration,
-   direct reads and consumer APIs. Give each identity its own inbox prefix.
+   direct reads and consumer APIs.
 1. Open `AttemptApprovals` under each identity. The execution owner calls
    `approve_launch` with its measured `ReadyLaunch`. The model owner calls
    `approve_primary` with its own `PrimaryAccessPins`. Choose short absolute
@@ -2277,6 +2294,11 @@ case also replaces the packaged Team host. Both cases reopen the journal
 and reject a stale assignment revision, a wrong turn, a missing request
 and a different sealing authority before acknowledging the original reply.
 The original Session supervisor and its test key service remain live.
+The reviewer must stay attached until the recovered sender acknowledges
+the reply. Once the reply is committed, an unanswered heartbeat with
+no broker subscriber can retry for up to six seconds. The host checks
+the original attachment and its expiry on every renewal. A timeout,
+denial or expired lease stops the reviewer.
 
 Use `--test_arg=ready_pair_joined_rpc_two_owned_guests` to run the
 autonomous and signed cases without preissued inventory. Both assignment

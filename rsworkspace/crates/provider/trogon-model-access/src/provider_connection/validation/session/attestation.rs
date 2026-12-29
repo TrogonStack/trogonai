@@ -30,7 +30,7 @@ pub trait ReadyLaunchAuthority: Send + Sync {
 
 /// Measured by the supervisor. Independently reconstructed by Model Access
 /// from the authorized launch. All artifact and configuration hashes are SHA-256.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReadyLaunch {
     pub tenant: TenantAccount,
     pub key: SessionKey,
@@ -55,6 +55,27 @@ pub struct ReadyConfiguration<'a> {
     pub effective_runtime_digest: &'a [u8; 32],
 }
 
+impl<'a> ReadyConfiguration<'a> {
+    pub(super) fn from_plan(plan: &'a ManagedReadyPlanIdentity) -> Result<Self, SessionRouteError> {
+        let implementation = plan.implementation();
+        let Some(Implementation::RegisteredExtension(extension)) = &implementation.implementation else {
+            return Err(Attestation);
+        };
+        let definition = &implementation.definition_digest;
+        if definition.algorithm != "sha256" {
+            return Err(Attestation);
+        }
+        Ok(Self {
+            plan_digest: plan.plan_digest(),
+            extension_id: &extension.extension_id,
+            version: &extension.version,
+            definition_digest: definition.value.as_slice().try_into().map_err(|_| Attestation)?,
+            configuration_digest: plan.configuration_digest(),
+            effective_runtime_digest: plan.effective_runtime_digest(),
+        })
+    }
+}
+
 impl ReadyLaunch {
     pub(super) fn for_attempt(
         &self,
@@ -76,22 +97,7 @@ impl ReadyLaunch {
         {
             return Err(Attestation);
         }
-        let implementation = plan.implementation();
-        let Some(Implementation::RegisteredExtension(extension)) = &implementation.implementation else {
-            return Err(Attestation);
-        };
-        let definition = &implementation.definition_digest;
-        if definition.algorithm != "sha256" {
-            return Err(Attestation);
-        }
-        self.challenge(ReadyConfiguration {
-            plan_digest: plan.plan_digest(),
-            extension_id: &extension.extension_id,
-            version: &extension.version,
-            definition_digest: definition.value.as_slice().try_into().map_err(|_| Attestation)?,
-            configuration_digest: plan.configuration_digest(),
-            effective_runtime_digest: plan.effective_runtime_digest(),
-        })
+        self.challenge(ReadyConfiguration::from_plan(plan)?)
     }
 
     /// Sign the two distinct messages outside Model Access. Both commit to

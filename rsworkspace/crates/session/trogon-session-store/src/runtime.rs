@@ -1,3 +1,4 @@
+mod attempts;
 mod messages;
 pub use crate::history::messages::AssistantOutcome;
 
@@ -135,7 +136,7 @@ impl<I> ReadyAttemptEvidence<I> {
     }
 }
 
-struct ReadyAttemptHistory<L> {
+struct AuthorizedHistory<L> {
     history: History,
     source: L,
     deadline: Instant,
@@ -177,7 +178,19 @@ where
         key: &SessionKey,
         execution_attempt_id: &str,
         plan_digest: &wire::Digest,
-    ) -> Result<Option<ReadyAttemptHistory<A::Lease>>, SessionError> {
+    ) -> Result<Option<AuthorizedHistory<A::Lease>>, SessionError> {
+        Ok(self
+            .read_authorized_history(caller, key, &Wire::new()?)
+            .await?
+            .filter(|state| state.history.is_ready(execution_attempt_id, plan_digest)))
+    }
+
+    async fn read_authorized_history(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        wire: &Wire,
+    ) -> Result<Option<AuthorizedHistory<A::Lease>>, SessionError> {
         let deadline = Instant::now() + Duration::from_secs(15);
         let source = guarded::<A::Lease, _>(&[], deadline, async {
             self.admission
@@ -186,24 +199,21 @@ where
                 .map_err(|error| SessionError::Admission(Box::new(error)))
         })
         .await?;
-        let wire = Wire::new()?;
         let history = history::load(
             self.store.as_ref(),
             self.codec.as_ref(),
-            &wire,
+            wire,
             key,
             &[&source],
             deadline,
         )
         .await?;
         require_live(&[&source], deadline)?;
-        Ok(history
-            .filter(|history| history.is_ready(execution_attempt_id, plan_digest))
-            .map(|history| ReadyAttemptHistory {
-                history,
-                source,
-                deadline,
-            }))
+        Ok(history.map(|history| AuthorizedHistory {
+            history,
+            source,
+            deadline,
+        }))
     }
 }
 
@@ -217,7 +227,7 @@ where
         &self,
         caller: &SubjectPrincipal,
         key: &SessionKey,
-        ready: &ReadyAttemptHistory<A::Lease>,
+        ready: &AuthorizedHistory<A::Lease>,
     ) -> Result<(A::PlanIdentity, A::Lease), SessionError> {
         guarded(&[&ready.source], ready.deadline, async {
             self.admission

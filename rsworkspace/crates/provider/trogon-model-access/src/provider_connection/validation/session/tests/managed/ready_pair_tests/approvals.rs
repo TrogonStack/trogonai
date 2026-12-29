@@ -2,25 +2,16 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use async_nats::jetstream::{Context, stream::Config};
+use async_nats::jetstream::Context;
 
 use super::{Broker, ManagedSession, Routes};
 use crate::provider_connection::validation::session::{
-    APPROVAL_STREAM, ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, PrimaryAccessPins, ReadyLaunch,
-    TenantAccount, approval_subjects, tests::AUTHORITY_LIFETIME,
+    ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, PrimaryAccessPins, ReadyLaunch, TenantAccount,
+    approval_stream_config, tests::AUTHORITY_LIFETIME,
 };
 
 pub(super) async fn provision(js: &Context, tenant: &TenantAccount) {
-    js.create_stream(Config {
-        name: APPROVAL_STREAM.into(),
-        subjects: vec![approval_subjects(tenant)],
-        allow_atomic_publish: true,
-        deny_delete: true,
-        deny_purge: true,
-        ..Default::default()
-    })
-    .await
-    .unwrap();
+    js.create_stream(approval_stream_config(tenant)).await.unwrap();
 }
 
 fn expiry() -> u64 {

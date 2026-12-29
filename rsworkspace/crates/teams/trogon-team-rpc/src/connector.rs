@@ -123,11 +123,23 @@ pub(crate) async fn report_presence(
     busy: bool,
     private_role: Option<(&str, NonZeroU64)>,
 ) -> Result<()> {
+    rpc.heartbeat(&presence_request(attachment, capability, busy, private_role))
+        .await
+        .map_err(|_| anyhow!("managed lease lost"))
+        .map(|_| ())
+}
+
+fn presence_request(
+    attachment: &peer::AttachmentRef,
+    capability: peer::DeliveryCapability,
+    busy: bool,
+    private_role: Option<(&str, NonZeroU64)>,
+) -> peer::HeartbeatRequest {
     let (private_role_id, private_max_budget) = match private_role {
         Some((role, budget)) if !busy => (Some(role.to_owned()), Some(budget.get())),
         _ => (None, None),
     };
-    rpc.heartbeat(&peer::HeartbeatRequest {
+    peer::HeartbeatRequest {
         attachment_ref: attachment.clone().into(),
         delivery_capability: Some(capability.into()),
         availability: Some(
@@ -141,10 +153,7 @@ pub(crate) async fn report_presence(
         private_role_id,
         private_max_budget,
         ..Default::default()
-    })
-    .await
-    .map_err(|_| anyhow!("managed lease lost"))
-    .map(|_| ())
+    }
 }
 
 fn reply_id(message: &peer::MessageMetadata) -> Result<Option<trogon_peer::MessageId>> {

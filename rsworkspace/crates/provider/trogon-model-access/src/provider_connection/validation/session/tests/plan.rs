@@ -6,7 +6,7 @@ use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::{
-    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
+    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanSourceLease,
     ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease,
     RegisteredPlanDecoder, RuntimePlanInterpreter,
     wire::{agent, plan},
@@ -14,6 +14,29 @@ use trogon_session_plan::{
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
 
 use super::super::ProviderProtocol;
+
+pub(super) const ATTEMPT_ID: &str = "attempt";
+pub(super) const REMOTE_SUBJECT: &str = "supervisor";
+const HOST_STORAGE: &str = "fixture-host";
+pub(super) const HOST_BYTES: &[u8] = b"host";
+
+pub(super) fn launch_owner() -> SubjectPrincipal {
+    SubjectPrincipal::from_tokens("service", "supervisor").unwrap()
+}
+
+pub(super) fn host_artifact_ref() -> wire::ClaimCheck {
+    wire::ClaimCheck {
+        storage_ref: wire::StorageLocator {
+            value: HOST_STORAGE.into(),
+        }
+        .into(),
+        digest: wire::Digest {
+            algorithm: "sha256".into(),
+            value: Sha256::digest(HOST_BYTES).to_vec(),
+        }
+        .into(),
+    }
+}
 
 fn digest(bytes: &[u8]) -> agent::Digest {
     agent::Digest {
@@ -76,11 +99,7 @@ pub(super) fn route_driver(route: &plan::ResolvedModelRoute) -> plan::ModelDrive
 pub(super) fn managed(
     project: &str,
     route: plan::ResolvedModelRoute,
-) -> (
-    ManagedPlanAdmission<Owners>,
-    wire::CreateSession,
-    plan::SessionExecutionPlan,
-) {
+) -> (Arc<Owners>, wire::CreateSession, plan::SessionExecutionPlan) {
     let (admission, command, plan, _) = managed_named(project, route, "session", "agent", ExpectedTurn::default());
     (admission, command, plan)
 }
@@ -94,12 +113,7 @@ pub(super) fn managed_named(
     session_id: &str,
     agent_id: &str,
     expected_turn: ExpectedTurn,
-) -> (
-    ManagedPlanAdmission<Owners>,
-    wire::CreateSession,
-    plan::SessionExecutionPlan,
-    Vec<u8>,
-) {
+) -> (Arc<Owners>, wire::CreateSession, plan::SessionExecutionPlan, Vec<u8>) {
     let selection = agent::ModelSelection {
         version_ref: route.catalog_pin.version_ref.clone(),
         definition_digest: route.catalog_pin.definition_digest.clone(),
@@ -188,12 +202,7 @@ pub(super) fn managed_named(
         route,
         deadline: Instant::now() + super::AUTHORITY_LIFETIME,
     };
-    (
-        ManagedPlanAdmission::new(contract_ref, Arc::new(owners)).unwrap(),
-        command,
-        plan,
-        original,
-    )
+    (Arc::new(owners), command, plan, original)
 }
 
 // Keep the approved provider route and the original native settings outside the submitted plan.
@@ -215,7 +224,9 @@ impl PlanOwners for Owners {
     type PlanLease = Self;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
-        if caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() || key != &self.key {
+        if (caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() && caller != &launch_owner())
+            || key != &self.key
+        {
             return Err(PlanError::SourceUnavailable);
         }
         self.require_live()?;
@@ -236,7 +247,7 @@ impl ManagedOutcomeWriter for Owners {
         &self,
         material: trogon_session_store::AssistantOutcomeAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self, PlanError> {
-        if material.attempt.started.execution_attempt_id != "attempt" {
+        if material.caller == &launch_owner() || material.attempt.started.execution_attempt_id != ATTEMPT_ID {
             return Err(PlanError::SourceUnavailable);
         }
         match material.command {
@@ -278,7 +289,10 @@ impl ManagedUserMessageWriter for Owners {
         &self,
         material: trogon_session_store::UserMessageAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self, PlanError> {
-        if material.attempt.started.execution_attempt_id != "attempt" || material.command.turn_id == "no-input" {
+        if material.caller == &launch_owner()
+            || material.attempt.started.execution_attempt_id != ATTEMPT_ID
+            || material.command.turn_id == "no-input"
+        {
             return Err(PlanError::SourceUnavailable);
         }
         self.authorize_source(material.caller, material.key).await
@@ -290,7 +304,10 @@ impl ManagedAssistantWriter for Owners {
         &self,
         material: trogon_session_store::AssistantStartAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self, PlanError> {
-        if material.attempt.started.execution_attempt_id != "attempt" || material.command.turn_id == "denied" {
+        if material.caller == &launch_owner()
+            || material.attempt.started.execution_attempt_id != ATTEMPT_ID
+            || material.command.turn_id == "denied"
+        {
             return Err(PlanError::SourceUnavailable);
         }
         self.authorize_source(material.caller, material.key).await

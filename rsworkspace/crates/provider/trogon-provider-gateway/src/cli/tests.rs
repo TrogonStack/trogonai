@@ -248,3 +248,59 @@ fn activation_writer_requires_an_explicit_policy_file() {
         Some(super::Command::ServeProviderActivations { access }) if access == Path::new("activations.toml")
     ));
 }
+
+#[test]
+fn session_approval_config_requires_tenant_and_known_output() {
+    let prefix = ["trogon-provider-gateway", "session-approval-config"];
+    assert!(Cli::try_parse_from(prefix).is_err());
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(["--tenant", "account"])).is_err());
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(["--output", "stream"])).is_err());
+    assert!(Cli::try_parse_from(prefix.into_iter().chain(["--tenant", "account", "--output", "unknown"])).is_err());
+
+    for output in ["stream", "launch", "primary", "reader"] {
+        let cli = Cli::try_parse_from(
+            prefix
+                .into_iter()
+                .chain(["--tenant", "ACCOUNTpublic", "--output", output]),
+        )
+        .unwrap();
+        let Some(super::Command::SessionApprovalConfig { tenant, output: parsed }) = cli.command else {
+            panic!("expected session-approval-config");
+        };
+        assert_eq!(tenant, "ACCOUNTpublic");
+        assert_eq!(
+            parsed,
+            match output {
+                "stream" => super::SessionApprovalOutput::Stream,
+                "launch" => super::SessionApprovalOutput::Launch,
+                "primary" => super::SessionApprovalOutput::Primary,
+                "reader" => super::SessionApprovalOutput::Reader,
+                _ => panic!("unexpected output"),
+            }
+        );
+        assert_eq!(
+            parsed.role().map(|role| role.as_str()),
+            match output {
+                "stream" => None,
+                "launch" => Some("launch"),
+                "primary" => Some("primary"),
+                "reader" => Some("reader"),
+                _ => panic!("unexpected output"),
+            }
+        );
+    }
+
+    assert!(
+        Cli::try_parse_from([
+            "trogon-provider-gateway",
+            "--port",
+            "8317",
+            "session-approval-config",
+            "--tenant",
+            "account",
+            "--output",
+            "stream",
+        ])
+        .is_err()
+    );
+}

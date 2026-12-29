@@ -2411,7 +2411,17 @@ identity with the reader permissions plus publication on
 `$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the Model Access
 reader.
 
-For each execution attempt, the supervisor performs these steps.
+In the execution service, bind the scheduler's original
+`StartExecutionAttempt` bytes and its withdrawal signal and deadline with
+`IssuedExecutionCommand::bind`. Use one signal per decision. A change or
+closed channel invalidates that decision permanently. Build `IssuedLaunch`
+from the authenticated tenant, Session key, service principal and command.
+Keep the Session store, codec and plan owner scoped to that same tenant.
+Never accept a launch decision from the Session reader.
+
+Create a `SupervisedAttempt` with those dependencies. Call `start` and use
+the returned digest of the recorded Started fact in `ReadyLaunch`. Keep
+the handle for retries. The supervisor then performs these steps.
 
 1. Generate an `AttemptConfirmationKey`. Register its `public_key()` with
    the launch authority through the authenticated launch channel. Keep the
@@ -2425,14 +2435,21 @@ For each execution attempt, the supervisor performs these steps.
    supervisor's Ed25519 signer. Pass that signature to
    `SupervisorReady::publish`. It adds the confirmation signature, verifies
    both signatures and reads back the stored object before returning a claim.
-4. Record that claim in `ready_attestation_ref`. Retain the same
+4. Call `SupervisedAttempt::register_ready` once with the execution
+   owner's independently approved launch and the original supervisor.
+   Record the claim in `ready_attestation_ref` and pass the original
+   `MarkExecutionAttemptReady` bytes to `mark_ready`. The writer checks
+   the admitted plan, launch and confirmed publication before appending.
+   Retain the same
    `SupervisorReady` handle for the life of the attempt. Concurrent retries
    reuse the confirmed claim and recheck its bytes. A missing or changed
    object fails the retry. A failed initial write can leave an unreferenced
    object. Never announce readiness without a confirmed claim.
 
-If the supervisor exits, end the attempt. A replacement starts with a fresh
-key and a new launch record.
+If the supervisor exits, bind the exit observer's independently authorized
+`EndExecutionAttempt` bytes and call `SupervisedAttempt::end`. The exit
+decision can survive withdrawal of the start decision. A replacement starts
+with a fresh attempt ID, key and launch record.
 
 In the Session host, bind `JetStreamReadyEvidenceReader::bind` to the same
 bucket, tenant and Session namespace. Give both the reader and the launch

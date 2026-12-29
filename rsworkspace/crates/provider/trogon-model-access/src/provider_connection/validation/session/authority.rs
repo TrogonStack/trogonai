@@ -3,7 +3,10 @@
 //! Neither approval may be constructed from a caller's proposed plan or Ready object.
 
 mod inventory;
-pub use inventory::{APPROVAL_STREAM, AttemptApprovals, PrimaryAccessPins, approval_subjects};
+pub use inventory::{
+    APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, PrimaryAccessPins,
+    approval_stream_config, approval_subjects,
+};
 
 use std::time::Instant;
 
@@ -20,12 +23,17 @@ use super::{
 
 /// One revision of a deployment approval. Changing or dropping the publisher
 /// permanently invalidates outstanding leases, including on rapid reapproval.
+#[derive(Clone)]
 pub struct ApprovalLease {
     live: watch::Receiver<bool>,
     deadline: Instant,
 }
 
 impl ApprovalLease {
+    pub(super) fn retain(live: watch::Receiver<bool>, deadline: Instant) -> Self {
+        Self { live, deadline }
+    }
+
     pub(crate) fn acquire(signal: &watch::Receiver<bool>, deadline: Instant) -> Self {
         let mut live = signal.clone();
         live.mark_unchanged();

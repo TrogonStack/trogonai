@@ -1,6 +1,6 @@
-# Session creation, delegation and turn messages
+# Session creation, execution attempts, delegation and turn messages
 
-This crate records Session creation, child delegation, user messages and
+This crate records Session creation, execution attempts, child delegation, user messages and
 assistant starts and outcomes using the canonical Session protobuf facts
 and decider stream traits. The caller owns launch and child scheduling.
 
@@ -45,6 +45,36 @@ Original source and admission leases remain live across sealing, persistence
 and reconciliation. Their original deadlines and withdrawal futures remain in
 force. Reauthorization cannot extend an already-held lease or the operation's
 15-second deadline.
+
+## Record an execution attempt
+
+Give the execution service its own authenticated principal. A plan reader
+cannot start a runner. Implement `ExecutionAttemptAuthority` for launch and
+Ready, and `AttemptEndAuthority` for retirement. The managed plan adapter
+delegates these decisions to `ManagedAttemptWriter` and
+`ManagedAttemptEndWriter`. Each decision needs a live lease in addition to
+the Session source and plan leases.
+
+1. Call `start_execution_attempt` with the original `StartExecutionAttempt`
+   bytes. Check the caller, host claim and launch measurements against the
+   execution inventory in the admission owner. The result includes the
+   SHA-256 digest of the recorded `ExecutionAttemptStarted` plaintext.
+   Use that digest for supervisor attestation. The command and event use
+   different field numbers for the host evidence.
+2. After verifying the supervisor's publication against the exact start,
+   call `mark_execution_attempt_ready` with the original
+   `MarkExecutionAttemptReady` bytes. The Ready owner receives the original
+   start bytes and must authenticate the claim independently.
+3. On failure, cancellation or termination, call `end_execution_attempt`
+   with the original `EndExecutionAttempt` bytes. A successor must use a
+   fresh ID, the next number and the retired attempt's ID as predecessor.
+
+Each transition writes at the observed stream position and reads back the
+sealed history under the original leases. A receipt reports the observed
+head. Retry an uncertain write with the same original bytes and authority.
+Start and Ready retries require the same active attempt. An end retry
+requires the same retired attempt with no successor. Retiring an attempt
+does not close the Session or authorize any retry of a model request.
 
 ## Source and lifecycle limits
 

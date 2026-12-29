@@ -324,6 +324,49 @@ fn status_error(code: Code) -> Result<PeerRpcClientError> {
 }
 
 #[tokio::test]
+async fn one_shot_renewal_retries_only_undelivered_committed_replies() -> Result<()> {
+    let transport =
+        |kind| PeerRpcClientError::Request(PeerRequestError::Transport(async_nats::RequestError::new(kind)));
+    let absent = || transport(async_nats::RequestErrorKind::NoResponders);
+    for (committed, fault, expected) in [
+        (false, absent(), 1),
+        (true, transport(async_nats::RequestErrorKind::TimedOut), 1),
+        (true, status_error(Code::PERMISSION_DENIED)?, 1),
+        (true, status_error(Code::UNAVAILABLE)?, 1),
+        (true, absent(), 2),
+    ] {
+        let mut fault = Some(fault);
+        let mut calls = 0;
+        let result = renew_once(&AtomicBool::new(committed), async || {
+            calls += 1;
+            match fault.take() {
+                Some(error) => Err(error),
+                None => Ok(peer::HeartbeatResponse::default()),
+            }
+        })
+        .await;
+        assert_eq!(calls, expected);
+        assert_eq!(result.is_ok(), expected == 2);
+    }
+    let mut calls = 0;
+    let committed = AtomicBool::new(false);
+    renew_once(&committed, async || {
+        calls += 1;
+        committed.store(true, Ordering::Relaxed);
+        if calls < 3 {
+            Err(absent())
+        } else {
+            Ok(peer::HeartbeatResponse::default())
+        }
+    })
+    .await?;
+    assert_eq!(calls, 3);
+    let result = timeout(3 * HEARTBEAT, renew_once(&committed, async || Err(absent()))).await?;
+    assert!(result.is_err());
+    Ok(())
+}
+
+#[tokio::test]
 async fn one_shot_delivery_retries_transient_receipt_loss_but_never_denial() -> Result<()> {
     for (code, success, expected) in [(Code::UNAVAILABLE, true, 2), (Code::PERMISSION_DENIED, false, 1)] {
         let mut attempts = 0;
