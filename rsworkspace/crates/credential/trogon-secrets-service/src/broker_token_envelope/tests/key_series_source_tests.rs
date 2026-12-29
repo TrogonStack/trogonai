@@ -539,6 +539,119 @@ async fn current_key_failures_keep_their_classification() {
     );
 }
 
+#[tokio::test]
+async fn authorize_current_keys_returns_the_platform_share() {
+    let (source, history, tiers, admission) = source();
+    let platform = key("platform");
+    history.lock().push(historical(1, &platform));
+    tiers.insert(&platform, TenantKeyTier::Platform);
+    admission.insert(key_binding(&platform, KeyState::Active));
+
+    let keys = source
+        .authorize_current_keys(&tenant())
+        .await
+        .expect("platform current keys");
+    assert_eq!(keys, vec![platform]);
+}
+
+#[tokio::test]
+async fn authorize_current_keys_orders_platform_then_customer_share() {
+    let (source, history, tiers, admission) = source();
+    let platform = key("platform");
+    let customer = key("customer");
+    history
+        .lock()
+        .extend([historical(1, &platform), historical(2, &customer)]);
+    tiers.insert(&platform, TenantKeyTier::Platform);
+    tiers.insert(&customer, TenantKeyTier::CustomerManaged);
+    admission.insert(key_binding(&platform, KeyState::Active));
+    admission.insert(key_binding(&customer, KeyState::Active));
+
+    let keys = source
+        .authorize_current_keys(&tenant())
+        .await
+        .expect("customer-managed current keys");
+    assert_eq!(keys, vec![platform, customer]);
+}
+
+#[tokio::test]
+async fn authorize_current_keys_denies_a_paused_current_key() {
+    let (source, history, tiers, admission) = source();
+    let platform = key("platform");
+    history.lock().push(historical(1, &platform));
+    tiers.insert(&platform, TenantKeyTier::Platform);
+    admission.insert(key_binding(&platform, KeyState::Active));
+    admission.pause(&platform);
+
+    assert_eq!(
+        source
+            .authorize_current_keys(&tenant())
+            .await
+            .expect_err("paused current key"),
+        TokenSetKeySelectionError::Denied
+    );
+}
+
+#[tokio::test]
+async fn authorize_current_keys_is_unavailable_without_history() {
+    let (source, _, _, _) = source();
+    assert_eq!(
+        source
+            .authorize_current_keys(&tenant())
+            .await
+            .expect_err("empty history"),
+        TokenSetKeySelectionError::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn authorize_current_keys_fails_closed_without_platform_history() {
+    let (source, history, tiers, admission) = source();
+    let customer = key("customer");
+    history.lock().push(historical(1, &customer));
+    tiers.insert(&customer, TenantKeyTier::CustomerManaged);
+    admission.insert(key_binding(&customer, KeyState::Active));
+
+    assert_eq!(
+        source
+            .authorize_current_keys(&tenant())
+            .await
+            .expect_err("no platform share"),
+        TokenSetKeySelectionError::Unavailable
+    );
+}
+
+#[tokio::test]
+async fn authorize_current_keys_keeps_current_key_failure_classification() {
+    let denied = KeyCustodyTokenSetKeySeries::new(
+        FailingCurrent(CurrentKeyError::Denied),
+        FakeHistory::default(),
+        FakeTiers::default(),
+        FixtureAdmission::default(),
+    );
+    assert_eq!(
+        denied
+            .authorize_current_keys(&tenant())
+            .await
+            .expect_err("denied current key"),
+        TokenSetKeySelectionError::Denied
+    );
+
+    let unavailable = KeyCustodyTokenSetKeySeries::new(
+        FailingCurrent(CurrentKeyError::Unavailable),
+        FakeHistory::default(),
+        FakeTiers::default(),
+        FixtureAdmission::default(),
+    );
+    assert_eq!(
+        unavailable
+            .authorize_current_keys(&tenant())
+            .await
+            .expect_err("unavailable current key"),
+        TokenSetKeySelectionError::Unavailable
+    );
+}
+
 fn default_key_event(tenant: &str, purpose: &str, key_ref: &str, position: u64) -> StreamEvent {
     let event = DefaultKeyEvent::from_event(pb::default_key_event::Event::DefaultKeySet(Box::new(
         pb::DefaultKeySet {

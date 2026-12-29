@@ -22,7 +22,8 @@ pub use context::SealingContext;
 pub use derive::{DeriveKeysError, derive_data_key, derive_keys};
 pub use envelope::{EnvelopeDecodeError, EnvelopeError, SealedEnvelope};
 pub use key_management::{
-    KeyManagementSealing, KeyManagementSealingError, SealingKeySet, SealingKeySetError, SealingKeySource,
+    ConfirmedSealReservation, KeyManagementSealing, KeyManagementSealingError, SealingKeySet, SealingKeySetError,
+    SealingKeySource,
 };
 pub use lease::{
     LeaseForOpen, LeaseForSeal, LeasedOpenError, LeasedOpener, LeasedSealError, LeasedSealer, OpenLease, SealLease,

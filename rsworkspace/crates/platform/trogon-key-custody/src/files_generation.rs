@@ -1,26 +1,18 @@
 //! Durable Files generation accounting for the secrets lease authority.
 
-use std::{error::Error, num::NonZeroU64, time::SystemTime};
+use std::{error::Error, num::NonZeroU64};
 
-use async_nats::jetstream::{Context, context, kv};
-use trogon_nats::{
-    NatsToken,
-    jetstream::{
-        NativeKvCasError, NativeKvExpectation, NativeKvKey, NativeKvReadError, NativeKvScope, NativeKvUpdate,
-        StrictNativeKvStore, conditional_native_kv_update,
-    },
-};
-use trogon_sealing::{DataKeyRef, Generation, SealingUnits, SeriesId, ShareWraps, StoreName};
+use async_nats::jetstream::context;
+use trogon_nats::jetstream::{NativeKvCasError, NativeKvKey, NativeKvReadError};
+use trogon_sealing::{DataKeyRef, SealingUnits, SeriesId, ShareWraps};
 
-mod constants;
-mod profile;
 mod record;
 
-pub use constants::SEALING_DATA_KEYS_BUCKET;
+pub use crate::generation_accounting::SEALING_DATA_KEYS_BUCKET;
 pub use record::FilesGeneration;
 
-use constants::{MAX_CAS_ATTEMPTS, MINIMUM_REPLICAS, READ_TIMEOUT, RECORD_LIMIT};
-use profile::RegistryProfile;
+use crate::generation_accounting::{AccountingStore, GenerationCustody as SharedCustody, files_series_key};
+use record::{decode_entry, encode_entry};
 
 /// Supplied by the secrets authority using its tenant registrations and Key Management data plane.
 pub trait FilesGenerationCustody: Sync {
@@ -32,6 +24,20 @@ pub trait FilesGenerationCustody: Sync {
     /// Proves that every required wrap matches the authoritative ordered key set and opens
     /// under the exact tenant, purpose, series and generation binding.
     fn verify(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> impl Future<Output = Result<(), Self::Error>> + Send;
+}
+
+struct FilesCustody<'a, C: FilesGenerationCustody>(&'a C);
+
+impl<C: FilesGenerationCustody> SharedCustody for FilesCustody<'_, C> {
+    type Error = C::Error;
+
+    fn prepare(&self, key_ref: &DataKeyRef) -> impl Future<Output = Result<ShareWraps, Self::Error>> + Send {
+        self.0.prepare(key_ref)
+    }
+
+    fn verify(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> impl Future<Output = Result<(), Self::Error>> + Send {
+        self.0.verify(key_ref, wraps)
+    }
 }
 
 /// An acknowledged debit against one generation. The service still owns lease issuance.
@@ -94,28 +100,24 @@ pub enum FilesGenerationError {
 
 #[derive(Clone)]
 pub struct FilesGenerationRegistry {
-    context: Context,
-    store: StrictNativeKvStore,
-    scope: NativeKvScope,
-    profile: RegistryProfile,
+    store: AccountingStore,
 }
 
 impl FilesGenerationRegistry {
     /// Binds an existing protected KV stream. Provisioning owns its creation.
-    pub async fn bind(context: Context) -> Result<Self, FilesGenerationError> {
-        Self::bind_with_replicas(context, MINIMUM_REPLICAS).await
+    pub async fn bind(context: async_nats::jetstream::Context) -> Result<Self, FilesGenerationError> {
+        Ok(Self {
+            store: AccountingStore::bind(context).await?,
+        })
     }
 
-    async fn bind_with_replicas(context: Context, replicas: usize) -> Result<Self, FilesGenerationError> {
-        let bucket = NatsToken::new(SEALING_DATA_KEYS_BUCKET).map_err(|_| FilesGenerationError::Configuration)?;
-        let scope = NativeKvScope::new(bucket)?;
-        let profile = RegistryProfile::bind(&context, &scope, replicas).await?;
-        let store = StrictNativeKvStore::new(context.clone(), scope.clone(), RECORD_LIMIT, READ_TIMEOUT).await?;
+    #[cfg(test)]
+    pub(crate) async fn bind_with_replicas(
+        context: async_nats::jetstream::Context,
+        replicas: usize,
+    ) -> Result<Self, FilesGenerationError> {
         Ok(Self {
-            context,
-            store,
-            scope,
-            profile,
+            store: AccountingStore::bind_with_replicas(context, replicas).await?,
         })
     }
 
@@ -126,26 +128,23 @@ impl FilesGenerationRegistry {
         custody: &impl FilesGenerationCustody,
     ) -> Result<(), FilesGenerationError> {
         let key = files_key(series)?;
-        retry_on_conflict(async || {
-            if self.read(series, &key).await?.is_some() {
-                return Err(FilesGenerationError::AlreadyInitialized);
-            }
-            let first = Generation::new(1).map_err(|_| FilesGenerationError::GenerationExhausted)?;
-            let created_at = SystemTime::now();
-            let entry = prepare(series, first, SealingUnits::ZERO, created_at, custody).await?;
-            self.commit(&key, 0, &entry).await?;
-            Ok(())
-        })
-        .await
+        Ok(self
+            .store
+            .initialize(series, &key, &FilesCustody(custody), encode_entry, |bytes| {
+                decode_entry(series, bytes)
+            })
+            .await?)
     }
 
     /// Reads current accounting metadata. For an open lease, the service owns verification
     /// of both current and historical envelope references and the corresponding wraps.
     pub async fn current(&self, series: &SeriesId) -> Result<FilesGeneration, FilesGenerationError> {
         let key = files_key(series)?;
-        let (_, current) = self.read(series, &key).await?.ok_or(FilesGenerationError::Missing)?;
-        self.profile.inspect(&self.context, &self.scope).await?;
-        Ok(current)
+        let entry = self
+            .store
+            .current(series, &key, |bytes| decode_entry(series, bytes))
+            .await?;
+        Ok(FilesGeneration::from_entry(entry))
     }
 
     /// Charges units on the exact verified current generation, installing a verified successor
@@ -157,102 +156,45 @@ impl FilesGenerationRegistry {
         custody: &impl FilesGenerationCustody,
     ) -> Result<FilesGenerationReservation, FilesGenerationError> {
         let key = files_key(series)?;
-        if units == SealingUnits::ZERO || units > SealingUnits::SEAL_CAP {
-            return Err(FilesGenerationError::Units);
-        }
-        retry_on_conflict(async || {
-            let (revision, mut current) = self.read(series, &key).await?.ok_or(FilesGenerationError::Missing)?;
-            verify(custody, current.key_ref(), current.wraps()).await?;
-            let now = SystemTime::now();
-            let generation = if current.try_reserve(units, now)? {
-                current
-            } else {
-                let successor = current.successor()?;
-                prepare(series, successor, units, now, custody).await?
-            };
-            let revision = self.commit(&key, revision.get(), &generation).await?;
-            Ok(FilesGenerationReservation {
-                generation,
-                units,
-                revision,
+        let (generation, units, revision) = self
+            .store
+            .reserve(series, &key, units, &FilesCustody(custody), encode_entry, |bytes| {
+                decode_entry(series, bytes)
             })
+            .await?;
+        Ok(FilesGenerationReservation {
+            generation: FilesGeneration::from_entry(generation),
+            units,
+            revision,
         })
-        .await
     }
 
+    #[cfg(test)]
     async fn read(
         &self,
         series: &SeriesId,
         key: &NativeKvKey,
     ) -> Result<Option<(NonZeroU64, FilesGeneration)>, FilesGenerationError> {
-        let Some(entry) = self.store.read_entry(key.as_str()).await? else {
-            return Ok(None);
-        };
-        if entry.operation != kv::Operation::Put {
-            return Err(FilesGenerationError::Tombstone);
-        }
-        let revision = NonZeroU64::new(entry.revision).ok_or(FilesGenerationError::Corrupt)?;
-        Ok(Some((revision, FilesGeneration::decode(series, &entry.value)?)))
+        Ok(self
+            .store
+            .read_decoded(key, &|bytes| decode_entry(series, bytes))
+            .await?
+            .map(|(revision, entry)| (revision, FilesGeneration::from_entry(entry))))
     }
 
+    #[cfg(test)]
     async fn commit(
         &self,
         key: &NativeKvKey,
         revision: u64,
         entry: &FilesGeneration,
     ) -> Result<NonZeroU64, FilesGenerationError> {
-        let head = self.profile.inspect(&self.context, &self.scope).await?;
-        let expected = NativeKvExpectation::from_sequences(revision, head)?;
-        let update = NativeKvUpdate::new(&self.scope, key, entry.encode(), expected, RECORD_LIMIT);
-        Ok(conditional_native_kv_update(&self.context, update).await?)
+        Ok(self.store.commit(key, revision, &entry.encode()).await?)
     }
 }
 
 fn files_key(series: &SeriesId) -> Result<NativeKvKey, FilesGenerationError> {
-    if !matches!(series.store(), StoreName::Object(store) if store.bucket().as_str() == "files") {
-        return Err(FilesGenerationError::Series);
-    }
-    Ok(NativeKvKey::new(series.to_string())?)
-}
-
-async fn prepare(
-    series: &SeriesId,
-    generation: Generation,
-    units: SealingUnits,
-    created_at: SystemTime,
-    custody: &impl FilesGenerationCustody,
-) -> Result<FilesGeneration, FilesGenerationError> {
-    let key_ref = DataKeyRef::new(series.clone(), generation);
-    let wraps = custody
-        .prepare(&key_ref)
-        .await
-        .map_err(|error| FilesGenerationError::Custody(Box::new(error)))?;
-    record::validate_wraps(&wraps)?;
-    verify(custody, &key_ref, &wraps).await?;
-    FilesGeneration::new(key_ref, wraps, created_at, units, SystemTime::now())
-}
-
-async fn verify(
-    custody: &impl FilesGenerationCustody,
-    key_ref: &DataKeyRef,
-    wraps: &ShareWraps,
-) -> Result<(), FilesGenerationError> {
-    custody
-        .verify(key_ref, wraps)
-        .await
-        .map_err(|error| FilesGenerationError::Custody(Box::new(error)))
-}
-
-async fn retry_on_conflict<T>(
-    mut attempt: impl AsyncFnMut() -> Result<T, FilesGenerationError>,
-) -> Result<T, FilesGenerationError> {
-    for _ in 0..MAX_CAS_ATTEMPTS {
-        match attempt().await {
-            Err(FilesGenerationError::Write(NativeKvCasError::Conflict)) => continue,
-            result => return result,
-        }
-    }
-    Err(FilesGenerationError::Contended)
+    Ok(files_series_key(series)?)
 }
 
 #[cfg(test)]

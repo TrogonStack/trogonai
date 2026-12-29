@@ -19,6 +19,7 @@ pub mod data_plane;
 pub mod default_key;
 mod event_codec;
 pub mod files_generation;
+mod generation_accounting;
 pub mod openbao_binding_validation;
 pub mod openbao_key_state;
 pub mod process;
@@ -28,6 +29,7 @@ pub mod reconciliation;
 pub mod registration_dispatch;
 mod repository;
 pub mod routing;
+pub mod session_generation;
 mod state;
 mod subject;
 #[cfg(any(test, feature = "test-support"))]

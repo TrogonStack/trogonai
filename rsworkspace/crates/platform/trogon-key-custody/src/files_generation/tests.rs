@@ -9,11 +9,17 @@ use async_nats::{
 };
 use buffa::Message as _;
 use tokio::sync::Barrier;
-use trogon_nats::test_support::JetStreamTestServer;
-use trogon_sealing::{KekRef, ShareWrap, WrappedDek, WrappingAlgorithm};
+use trogon_nats::{NatsToken, jetstream::NativeKvScope, test_support::JetStreamTestServer};
+use trogon_sealing::{Generation, KekRef, ShareWrap, WrappedDek, WrappingAlgorithm};
 use trogonai_proto::sealing::v1::{FilesGenerationRecord, files_generation_record};
 
 use super::*;
+use crate::generation_accounting::{MAX_CAS_ATTEMPTS, RECORD_LIMIT, StoreError, retry_on_conflict};
+use crate::session_generation::{SessionGenerationCustody, SessionGenerationError, SessionGenerationRegistry};
+
+mod profile {
+    pub(super) use crate::generation_accounting::is_durable;
+}
 
 struct Custody {
     first_generation_barrier: Option<Barrier>,
@@ -174,21 +180,24 @@ async fn retries_only_explicit_conflicts_with_a_fixed_budget() {
     let mut calls = 0;
     let conflict = retry_on_conflict(async || {
         calls += 1;
-        Err::<(), _>(NativeKvCasError::Conflict.into())
+        Err::<(), _>(StoreError::Write(NativeKvCasError::Conflict))
     })
     .await;
-    assert!(matches!(conflict, Err(FilesGenerationError::Contended)));
+    assert!(matches!(
+        FilesGenerationError::from(conflict.unwrap_err()),
+        FilesGenerationError::Contended
+    ));
     assert_eq!(calls, MAX_CAS_ATTEMPTS);
 
     calls = 0;
     let uncertain = retry_on_conflict(async || {
         calls += 1;
-        Err::<(), _>(NativeKvCasError::InvalidAcknowledgement.into())
+        Err::<(), _>(StoreError::Write(NativeKvCasError::InvalidAcknowledgement))
     })
     .await;
     assert!(matches!(
-        uncertain,
-        Err(FilesGenerationError::Write(NativeKvCasError::InvalidAcknowledgement))
+        FilesGenerationError::from(uncertain.unwrap_err()),
+        FilesGenerationError::Write(NativeKvCasError::InvalidAcknowledgement)
     ));
     assert_eq!(calls, 1);
 }
@@ -204,6 +213,11 @@ async fn native_conditional_initialization_and_exact_reservation_are_durable() {
     let other_store = format!("{}.KV_files", series.tenant()).parse().unwrap();
     assert!(matches!(
         registry.initialize(&other_store, &CUSTODY).await,
+        Err(FilesGenerationError::Series)
+    ));
+    let session_series = format!("{}.SESSION_EVENTS", series.tenant()).parse().unwrap();
+    assert!(matches!(
+        registry.initialize(&session_series, &CUSTODY).await,
         Err(FilesGenerationError::Series)
     ));
     let (one, two) = tokio::join!(
@@ -242,7 +256,7 @@ async fn native_conditional_initialization_and_exact_reservation_are_durable() {
         Err(FilesGenerationError::Write(NativeKvCasError::Conflict))
     ));
 
-    let reopened = FilesGenerationRegistry::bind_with_replicas(registry.context, 1)
+    let reopened = FilesGenerationRegistry::bind_with_replicas(registry.store.context.clone(), 1)
         .await
         .unwrap();
     assert_eq!(&reopened.current(&series).await.unwrap(), reservation.generation());
@@ -293,7 +307,7 @@ async fn native_racing_replicas_install_one_successor_and_keep_both_debits() {
     assert_eq!(filled.generation().key_ref().generation().get(), 1);
     assert_eq!(filled.generation().reserved(), SealingUnits::GENERATION_CAP);
 
-    let replica = FilesGenerationRegistry::bind_with_replicas(registry.context.clone(), 1)
+    let replica = FilesGenerationRegistry::bind_with_replicas(registry.store.context.clone(), 1)
         .await
         .unwrap();
     let custody = Custody {
@@ -324,9 +338,10 @@ async fn native_tombstone_and_corruption_never_reinitialize_or_reserve() {
     let wrong_series = other_series();
     let mut headers = HeaderMap::new();
     headers.insert("KV-Operation", "DEL");
-    let subject = registry.scope.subject(&files_key(&series).unwrap());
+    let subject = registry.store.scope.subject(&files_key(&series).unwrap());
     let valid = entry(&series, 1, units(7), SystemTime::now()).encode();
     registry
+        .store
         .context
         .publish_with_headers(subject.clone(), headers, valid)
         .await
@@ -347,7 +362,14 @@ async fn native_tombstone_and_corruption_never_reinitialize_or_reserve() {
     ));
 
     let corrupt = entry(&wrong_series, 1, units(7), SystemTime::now()).encode();
-    registry.context.publish(subject, corrupt).await.unwrap().await.unwrap();
+    registry
+        .store
+        .context
+        .publish(subject, corrupt)
+        .await
+        .unwrap()
+        .await
+        .unwrap();
     assert!(matches!(
         registry.current(&series).await,
         Err(FilesGenerationError::Corrupt)
@@ -366,7 +388,7 @@ async fn native_tombstone_and_corruption_never_reinitialize_or_reserve() {
 async fn native_registry_refuses_unknown_fields_in_nested_timestamps() {
     let (_server, registry) = registry().await;
     let series = series();
-    let subject = registry.scope.subject(&files_key(&series).unwrap());
+    let subject = registry.store.scope.subject(&files_key(&series).unwrap());
     let at = SystemTime::UNIX_EPOCH + Duration::new(1, 1);
     let expected = entry(&series, 1, units(7), at);
     let encoded = expected.encode();
@@ -375,6 +397,7 @@ async fn native_registry_refuses_unknown_fields_in_nested_timestamps() {
     let timestamp = buffa_types::google::protobuf::Timestamp::decode_from_slice(&[8, 1, 16, 1, 24, 1]).unwrap();
     assert_eq!(timestamp.encode_to_vec(), [8, 1, 16, 1, 24, 1]);
     registry
+        .store
         .context
         .publish(subject.clone(), encoded)
         .await
@@ -393,6 +416,7 @@ async fn native_registry_refuses_unknown_fields_in_nested_timestamps() {
         },
     ] {
         registry
+            .store
             .context
             .publish(subject.clone(), record.encode_to_vec().into())
             .await
@@ -411,13 +435,13 @@ async fn native_registry_rechecks_durability_before_charging() {
     let (_server, registry) = registry().await;
     let series = series();
     assert!(matches!(
-        FilesGenerationRegistry::bind(registry.context.clone()).await,
+        FilesGenerationRegistry::bind(registry.store.context.clone()).await,
         Err(FilesGenerationError::Configuration)
     ));
     registry.initialize(&series, &CUSTODY).await.unwrap();
     let mut config = stream_config();
     config.max_age = Duration::from_secs(3600);
-    registry.context.update_stream(config).await.unwrap();
+    registry.store.context.update_stream(config).await.unwrap();
     assert!(matches!(
         registry.reserve(&series, units(1), &CUSTODY).await,
         Err(FilesGenerationError::Configuration)
@@ -506,4 +530,62 @@ fn durable_profile_requires_room_for_the_largest_generation_record() {
             3
         ));
     }
+}
+
+impl SessionGenerationCustody for Custody {
+    type Error = io::Error;
+
+    async fn prepare(&self, key_ref: &DataKeyRef) -> Result<ShareWraps, Self::Error> {
+        FilesGenerationCustody::prepare(self, key_ref).await
+    }
+
+    async fn verify(&self, key_ref: &DataKeyRef, stored: &ShareWraps) -> Result<(), Self::Error> {
+        FilesGenerationCustody::verify(self, key_ref, stored).await
+    }
+}
+
+#[tokio::test]
+async fn native_files_and_session_registries_reject_each_others_series() {
+    let server = JetStreamTestServer::start().await;
+    let context = server.jetstream().await;
+    context.create_stream(stream_config()).await.unwrap();
+    let files = FilesGenerationRegistry::bind_with_replicas(context.clone(), 1)
+        .await
+        .unwrap();
+    let sessions = SessionGenerationRegistry::bind_with_replicas(context, 1).await.unwrap();
+    let files_series = series();
+    let session_series = format!("{}.SESSION_EVENTS", files_series.tenant()).parse().unwrap();
+    let wrong_session = format!("{}.OTHER_EVENTS", files_series.tenant()).parse().unwrap();
+
+    assert!(matches!(
+        files.initialize(&session_series, &CUSTODY).await,
+        Err(FilesGenerationError::Series)
+    ));
+    assert!(matches!(
+        sessions.initialize(&files_series, &CUSTODY).await,
+        Err(SessionGenerationError::Series)
+    ));
+    assert!(matches!(
+        sessions.initialize(&wrong_session, &CUSTODY).await,
+        Err(SessionGenerationError::Series)
+    ));
+
+    files.initialize(&files_series, &CUSTODY).await.unwrap();
+    sessions.initialize(&session_series, &CUSTODY).await.unwrap();
+    assert!(matches!(
+        files.reserve(&session_series, units(1), &CUSTODY).await,
+        Err(FilesGenerationError::Series)
+    ));
+    assert!(matches!(
+        sessions.reserve(&files_series, units(1), &CUSTODY).await,
+        Err(SessionGenerationError::Series)
+    ));
+    assert_eq!(
+        files.current(&files_series).await.unwrap().reserved(),
+        SealingUnits::ZERO
+    );
+    assert_eq!(
+        sessions.current(&session_series).await.unwrap().reserved(),
+        SealingUnits::ZERO
+    );
 }
