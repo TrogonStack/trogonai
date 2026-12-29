@@ -8,6 +8,8 @@
 
 mod constants;
 
+#[path = "../common/hierarchy_names.rs"]
+mod hierarchy_names;
 #[path = "../common/operator_nats.rs"]
 mod operator_nats;
 
@@ -23,7 +25,8 @@ use trogon_team_nats::{ProjectHistoryConfig, ProjectLifecycleFeed};
 use trogonai_proto::teams::TenantId;
 
 use constants::{DEFAULT_POLL_INTERVAL_MS, MAX_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS, NATS_CONNECT_TIMEOUT};
-use operator_nats::{ensure_resource_name, ensure_subject_prefix, exact_id, load_operator_nats};
+use hierarchy_names::{ensure_resource_name, ensure_subject_prefix};
+use operator_nats::{exact_id, load_operator_nats};
 
 /// Drive Project history into `RESOURCE_HIERARCHY` for one tenant.
 ///

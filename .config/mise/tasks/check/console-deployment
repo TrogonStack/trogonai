@@ -216,8 +216,18 @@ assert_manifest '
     ([.containers[] | select(.name != "team-host") | .args[]? | select(. == "--trace-handoffs")] | length) == 0 and
     (.containers[] | select(.name == "team-host") | (
       ([.args[] | select(. == "--trace-handoffs")] | length) == 1 and
-      ([.args[] | select(. == "--require-session-assignments")] | length) == 1)))
+      ([.args[] | select(. == "--require-session-assignments")] | length) == 1 and
+      ([.args[] | select(. == "--require-runtime-inventory")] | length) == 0)))
 ' "${work}/trace-handoffs.yaml"
+check_console "${work}/runtime-inventory.yaml" console,relay,team-host \
+  -f "${values}" -f "${work}/team-host.yaml" --set teamHost.managedPeers.requireRuntimeInventory=true
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+    ([.containers[] | select(.name != "team-host") | .args[]? | select(. == "--require-runtime-inventory")] | length) == 0 and
+    (.containers[] | select(.name == "team-host") | (
+      ([.args[] | select(. == "--require-runtime-inventory")] | length) == 1 and
+      ([.args[] | select(. == "--require-session-assignments")] | length) == 1)))
+' "${work}/runtime-inventory.yaml"
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
   --set-string relay.oidc.clientId=https://apps.example.com/console@v2 \
   --set-string 'relay.oidc.requiredClaim=https://claims.example.com/groups=Console Operators' \
@@ -401,6 +411,9 @@ reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.teamDirectL
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.sessionInput=true --set teamHost.managedPeers.enabled=false
 reject_values --set teamHost.managedPeers.traceHandoffs=true
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.traceHandoffs=true \
+  --set teamHost.managedPeers.enabled=false --set teamHost.managedWork.enabled=false --set teamHost.managedWork.requireRolePolicy=false
+reject_values --set teamHost.managedPeers.requireRuntimeInventory=true
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.requireRuntimeInventory=true \
   --set teamHost.managedPeers.enabled=false --set teamHost.managedWork.enabled=false --set teamHost.managedWork.requireRolePolicy=false
 
 preview_tag="pr-1234-${commit}"

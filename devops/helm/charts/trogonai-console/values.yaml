@@ -123,6 +123,8 @@ teamHost:
       key: vault-key-hex
     requireTurnRetryApproval: false
     sessionInput: false
+    # Require live TEAM_DIRECTORY and TEAM_ACP_SESSIONS reads. Defaults off.
+    requireRuntimeInventory: false
     # Log confirmed delivery and Work stages on Team host stderr.
     traceHandoffs: false
   managedWork:

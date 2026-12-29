@@ -1,4 +1,5 @@
 //! A review choice is independent from both delivery controls and tool access.
+mod detach;
 mod live;
 mod view;
 

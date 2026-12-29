@@ -291,10 +291,14 @@ host with `--manage-team-membership`. Project administrators can then create
 Teams and add or remove registered Agents through the signed Console.
 
 Managed peers always pass `--require-session-assignments` and need a vault key
-Secret for `TROGONAI_PEER_VAULT_KEY_HEX`. Managed work is optional and requires
-the Agent configuration stream, prefix and minimum replica settings. Keep one
-replica with `Recreate` so two hosts never overlap on the same tenant account.
-See [Serve Team rosters](/how-to/serve-team-rosters) for broker grants and host
+Secret for `TROGONAI_PEER_VAULT_KEY_HEX`. Leave
+`teamHost.managedPeers.requireRuntimeInventory` false unless the Team host
+image supports `--require-runtime-inventory`. When true, the host reads live
+`TEAM_DIRECTORY` and `TEAM_ACP_SESSIONS` entries. Separate authenticated
+provisioners own those writes. Managed work is optional and requires the Agent
+configuration stream, prefix and minimum replica settings. Keep one replica
+with `Recreate` so two hosts never overlap on the same tenant account. See
+[Serve Team rosters](/how-to/serve-team-rosters) for broker grants and host
 flags.
 
 To diagnose delivery during a handoff, use a Team host image that supports
@@ -302,7 +306,8 @@ To diagnose delivery during a handoff, use a Team host image that supports
 The `team-host` container logs [confirmed stages](/how-to/serve-team-rosters#trace-delivery-and-work-separately)
 without message text or identifiers. Tracing defaults to off. These logs
 require an enabled Team host with managed peers. Session assignment checks
-stay on when tracing is off.
+stay on when tracing is off. Runtime inventory checks stay off unless you
+opt in.
 
 ## Operate and upgrade
 

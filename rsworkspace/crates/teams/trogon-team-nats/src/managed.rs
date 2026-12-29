@@ -45,6 +45,7 @@ pub struct ManagedTeamAccess {
     revisions: AgentRevisionReader,
     require_session_assignments: bool,
     inventory: OnceLock<TeamSessionAssignmentPublisher>,
+    runtime: Option<crate::TeamRuntimeInventory>,
 }
 
 impl ManagedTeamAccess {
@@ -76,6 +77,7 @@ impl ManagedTeamAccess {
             js,
             require_session_assignments: false,
             inventory: OnceLock::new(),
+            runtime: None,
         })
     }
 
@@ -83,6 +85,15 @@ impl ManagedTeamAccess {
     pub fn with_required_session_assignments(mut self) -> Self {
         self.require_session_assignments = true;
         self
+    }
+
+    /// Require both the assignment and the independent ACP and Team records.
+    /// A deployment opting in must provision all three stores before startup.
+    pub async fn with_required_runtime_inventory(mut self) -> Result<Self, TeamServiceError> {
+        self.require_session_assignments = true;
+        self.inventory().await?;
+        self.runtime = Some(crate::TeamRuntimeInventory::open(&self.js).await?);
+        Ok(self)
     }
 
     // Legacy deployments may not have an inventory. Pin the bucket on first
@@ -123,6 +134,10 @@ impl ManagedTeamAccess {
             Some(inventory)
         } else {
             None
+        };
+        let observed = match &self.runtime {
+            Some(runtime) => Some((runtime, runtime.check_binding(&owner).await?)),
+            None => None,
         };
         if !self.hierarchy.project_is_live(&self.tenant, &self.project).await? {
             return Err(TeamServiceError::Denied);
@@ -167,6 +182,11 @@ impl ManagedTeamAccess {
         }
         if let Some(inventory) = assignments {
             inventory.check_binding(&owner).await?;
+        }
+        if let Some((runtime, before)) = observed
+            && runtime.check_binding(&owner).await? != before
+        {
+            return Err(TeamServiceError::Denied);
         }
         Ok(ManagedSession {
             tenant_id: owner.tenant_id,

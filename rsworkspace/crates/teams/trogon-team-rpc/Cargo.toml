@@ -25,6 +25,10 @@ path = "src/bin/project-lifecycle-feed/main.rs"
 name = "agent-placement"
 path = "src/bin/agent-placement/main.rs"
 
+[[bin]]
+name = "team-runtime-inventory"
+path = "src/bin/team-runtime-inventory/main.rs"
+
 [lints]
 workspace = true
 

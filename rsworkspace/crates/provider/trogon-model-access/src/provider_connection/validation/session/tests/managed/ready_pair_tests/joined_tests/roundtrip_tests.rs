@@ -1,5 +1,7 @@
 //! One independently approved and installed guest on each side of the handoff.
 
+mod inventory;
+
 use trogon_sealing::{
     DataKeyRef, LeaseForOpen, LeaseForSeal, OpenLease, SealLease, SealingUnits, SeriesId, ShareWraps,
 };
@@ -254,16 +256,16 @@ impl ManagedSession {
         let review = reviewer.verify(review_routes).await.unwrap();
         let reviewer_id = &review.identity().agent_revision().agent_id;
         let project = &author.identity().project_id().value;
-        let mut host = Host::start(broker.host(), js, project).await.unwrap();
+        let (lead_runtime, review_runtime) =
+            inventory::provision(js, &broker.account_id, author.identity(), review.identity()).await;
+        let mut host = Host::start(inventory::host(broker), js, project).await.unwrap();
         if signed {
             host.grant_review(js, reviewer_id).await.unwrap();
-            let mut replacement = broker.host();
+            let mut replacement = inventory::host(broker);
             replacement.arg("--session-input");
             host = host.replace(replacement).await.unwrap();
         }
         let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
-        let lead_runtime = mapping("quinn");
-        let review_runtime = mapping("remy");
         let sessions = js.get_key_value("TEAM_SESSIONS").await.unwrap();
         let assignments = js.get_key_value("TEAM_SESSION_ASSIGNMENTS").await.unwrap();
         let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
@@ -410,6 +412,12 @@ impl ManagedSession {
             turn::completions_authority(&review_routes.tenant),
         )
         .await;
+        let sources = trogon_team_nats::TeamRuntimeInventory::open(js).await.unwrap();
+        assert!(
+            OwnedSessionAssignment::from_inventory(&author, &review_config, &sources, u64::MAX)
+                .await
+                .is_err()
+        );
         let lead_turn = lead_config.turn_id;
         let review_turn = review_config.turn_id;
         let observer = broker.service().await;
@@ -513,10 +521,9 @@ impl ManagedSession {
         let run = async {
             let review = async {
                 let result = with_worker!(review_worker, |reviewer| if owned {
-                    let inventory = OwnedSessionAssignment {
-                        runtime: review_runtime.clone(),
-                        expires_at_ms: u64::MAX,
-                    };
+                    let inventory = OwnedSessionAssignment::from_inventory(&review, &review_config, &sources, u64::MAX)
+                        .await
+                        .unwrap();
                     reviewer
                         .run_owned_session_assignment_once(
                             &owner,
@@ -556,10 +563,10 @@ impl ManagedSession {
                     )
                 {
                     let result = with_worker!(sender, |sender| if owned {
-                        let inventory = OwnedSessionAssignment {
-                            runtime: lead_runtime.clone(),
-                            expires_at_ms: u64::MAX,
-                        };
+                        let inventory =
+                            OwnedSessionAssignment::from_inventory(&author, &lead_config, &sources, u64::MAX)
+                                .await
+                                .unwrap();
                         sender
                             .run_owned_session_reply_once(
                                 &owner,
@@ -673,6 +680,7 @@ impl ManagedSession {
                     let key = binding_key(&lead_runtime);
                     let missing = DirectRecovery::for_session(&review_runtime, "missing-request", task.len()).unwrap();
                     let client = lead_config.client.clone();
+                    let reconnect_runtime = review_runtime.clone();
                     let lose_worker =
                         |rpc: trogon_peer_nats::PeerRpcClient,
                          turn: crate::provider_connection::session_rpc::OwnedSessionTurn| {
@@ -709,7 +717,7 @@ impl ManagedSession {
                                 let mut team = take_host.await.unwrap();
                                 let pending = pending_reply(&team).await;
                                 if replace_host {
-                                    let mut replacement = broker.host();
+                                    let mut replacement = inventory::host(broker);
                                     replacement.arg("--session-input");
                                     team = team.replace(replacement).await.unwrap();
                                     assert_eq!(pending_reply(&team).await, pending);
@@ -770,13 +778,13 @@ impl ManagedSession {
                                 ));
                                 assert_eq!(pending_reply(&team).await, pending);
                                 assert!(matches!(
-                                    reconnect(mapping("remy"), sealing.clone(), true).await,
+                                    reconnect(reconnect_runtime.clone(), sealing.clone(), true).await,
                                     Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
                                         TeamBindingError::Assignment
                                     )))
                                 ));
                                 assert_eq!(pending_reply(&team).await, pending);
-                                reconnect(mapping("remy"), sealing, false).await.unwrap();
+                                reconnect(reconnect_runtime.clone(), sealing, false).await.unwrap();
                                 assert_eq!(custody.audit.releases().len(), releases);
                                 assert_eq!(bindings.entry(&key).await.unwrap().unwrap().revision, before);
                                 team

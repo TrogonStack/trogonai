@@ -111,6 +111,11 @@ impl Host {
         self
     }
 
+    pub(crate) async fn with_required_runtime_inventory(mut self) -> anyhow::Result<Self> {
+        self.access = self.access.with_required_runtime_inventory().await?;
+        Ok(self)
+    }
+
     pub(crate) async fn register(
         self: &Arc<Self>,
         client: &async_nats::Client,

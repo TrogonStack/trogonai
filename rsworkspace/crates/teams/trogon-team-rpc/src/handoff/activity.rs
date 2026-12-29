@@ -1,7 +1,7 @@
 mod cycle;
 mod forwards;
 mod page;
-pub(super) mod retirement;
+mod retirement;
 mod retry;
 
 use page::{Page, Selection};
@@ -203,12 +203,7 @@ impl Host {
             .history(&self.project.value, team, id, before_revision)
             .await
             .map_err(|_| Error::Unavailable)?;
-        if let Some(event) = retirement::participants(&directory, id)?
-            .1
-            .history
-            .state()
-            .retirement(id)
-        {
+        if let Some(event) = directory.participants(id)?.1.history.state().retirement(id) {
             page = page
                 .with_retirement(retirement::decision(event)?, before_revision)
                 .map_err(|_| Error::InvalidHistory)?;
@@ -243,7 +238,7 @@ impl Host {
         let directory = self.directory(Some(team)).await?;
         let mut entry = self.handoff(team, &id, &directory).await?;
         if request.action.as_deref() == Some("retire") {
-            let participants = retirement::participants(&directory, &id)?;
+            let participants = directory.participants(&id)?;
             self.retire(caller, scope, participants, &mut entry, request).await?;
             return Ok(ControlHandoffResponse { entry: entry.into() });
         }

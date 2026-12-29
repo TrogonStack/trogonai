@@ -97,6 +97,28 @@ impl Member {
 pub(super) struct Directory(pub Vec<Member>);
 
 impl Directory {
+    pub(super) fn participants(&self, id: &str) -> Result<(&Member, &Member), Error> {
+        let mut matches = self
+            .0
+            .iter()
+            .flat_map(|sender| &sender.history.state().outbox)
+            .filter(|entry| entry.message.message_id.as_deref() == Some(id));
+        let entry = matches.next().ok_or(Error::NotFound)?;
+        if matches.next().is_some() {
+            return Err(Error::InvalidHistory);
+        }
+        let sender = entry.message.sender_peer_id.as_deref().ok_or(Error::InvalidHistory)?;
+        let recipient = entry
+            .message
+            .recipient_peer_id
+            .as_deref()
+            .ok_or(Error::InvalidHistory)?;
+        Ok((
+            self.target(sender).ok_or(Error::NotFound)?,
+            self.target(recipient).ok_or(Error::NotFound)?,
+        ))
+    }
+
     pub fn target(&self, peer: &str) -> Option<&Member> {
         self.0.iter().find(|m| m.id().as_str() == peer)
     }

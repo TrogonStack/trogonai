@@ -554,6 +554,9 @@
             "sessionInput": {
               "type": "boolean"
             },
+            "requireRuntimeInventory": {
+              "type": "boolean"
+            },
             "traceHandoffs": {
               "type": "boolean"
             }
@@ -563,6 +566,7 @@
             "vaultKeySecret",
             "requireTurnRetryApproval",
             "sessionInput",
+            "requireRuntimeInventory",
             "traceHandoffs"
           ]
         },

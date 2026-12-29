@@ -1,5 +1,6 @@
 //! Tenant-bound JetStream storage for Team membership histories.
 
+mod acp_inventory;
 mod agent_directory;
 mod authority;
 mod channel;
@@ -7,9 +8,11 @@ mod channel_vault;
 mod config;
 mod constants;
 mod control;
+mod directory;
 mod error;
 mod hierarchy;
 mod input;
+mod inventory_id;
 mod input_grant;
 mod managed;
 mod pending_role;
@@ -20,12 +23,14 @@ mod publisher;
 mod role_authority;
 mod role_policy;
 mod routes;
+mod runtime_inventory;
 mod store;
 mod subjects;
 pub mod work;
 mod work_limits;
 pub mod workflow;
 
+pub use acp_inventory::{AcpSessionInventory, ProvisionedAcpSession};
 pub use agent_directory::ProjectAgentDirectory;
 pub use channel::{
     ChannelJetStreamStore, ChannelListError, ChannelReadError, ChannelStoreConfig, ChannelStoreError,
@@ -34,6 +39,7 @@ pub use channel::{
 pub use channel_vault::{ChannelVault, ChannelVaultError};
 pub use config::TeamStoreConfig;
 pub use control::{ControlCommand, ControlDecision, ControlError, ControlHistoryPage, ControlState, HandoffControls};
+pub use directory::TeamDirectory;
 pub use error::TeamStoreError;
 pub use hierarchy::{
     AgentPlacementFeed, AgentPlacementOwner, AgentPlacementProjection, ApplyError, CatchUpFailure, CheckpointError,
@@ -66,6 +72,7 @@ pub use role_policy::{
     RolePolicySubjectError, RolePolicyView,
 };
 pub use routes::{RouteCommand, RouteError, RouteState, TeamRoutes};
+pub use runtime_inventory::TeamRuntimeInventory;
 pub use store::TeamJetStreamStore;
 pub use subjects::TeamSubjectError;
 pub use work::{

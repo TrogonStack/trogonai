@@ -26,7 +26,7 @@ token instead.
 | Job | `TEAM_WORKFLOW_<hex-tenant>` | `TEAM_WORKFLOW_SNAPSHOTS_<hex-tenant>` | 16,384 events per job | Open plan, step activation, step results, reviews, panel satisfaction and cancel before completion. |
 | Direct routes | `TEAM_ROUTE_<hex-tenant>` | `TEAM_ROUTE_SNAPSHOTS_<hex-tenant>` | 4,096 changes per Team | Mesh versus supervisor routing for private discovery and delivery. Independent of membership revision. |
 | Human handoff control | `HANDOFF_CONTROL_<hex-tenant>` | `HANDOFF_CONTROL_SNAPSHOTS_<hex-tenant>` | 4,096 decisions per handoff | Pause, resume, request review, approve delivery or cancel. Each decision records the administrator, reason and handoff revision. Newest-first pages return 20 decisions. |
-| Session review input | `TEAM_INPUT_<hex-tenant>` with `--session-input` | `TEAM_INPUT_SNAPSHOTS_<hex-tenant>` | 2 events per request | One `RequestSessionInput` plus one terminal Person decision. Snapshots never authorize. Expiry is derived on read. |
+| Session review input | `TEAM_INPUT_<hex-tenant>` with `--session-input` | `TEAM_INPUT_SNAPSHOTS_<hex-tenant>` | 2 events per request | One `RequestSessionInput` followed by a Person decision or withdrawal on verified detach. Snapshots never authorize. Expiry is derived on read. |
 
 Each Team, channel, task, job, Peer, handoff and Session-input request
 keeps its own subject within the tenant stream. Equal IDs in different
@@ -58,6 +58,8 @@ history before acknowledgment. Each journal uses its own sealing keys.
 | Store | Writer | Host use |
 | --- | --- | --- |
 | `PROVIDER_ATTEMPT_APPROVALS` | Session access owner, scheduler, execution owner, model owner and exit observer under [separate broker grants](../how-to/serve-team-rosters.md#publish-independent-session-approvals) | The Session host checks each approval against authenticated inventory. A withdrawal permanently ends that approval. The Team host has no access. |
+| `TEAM_DIRECTORY` | Directory service through `TeamDirectory` | Resolves one Team for a logical tenant, Project and collaboration reference when runtime inventory is required. |
+| `TEAM_ACP_SESSIONS` | ACP provisioner through `AcpSessionInventory` | Binds one caller to a native Session and a provider Session until expiry or revocation. |
 | `TEAM_SESSIONS` | Trusted Session owner via `TeamSessionPublisher` | Binds caller to Team, Agent revision pin, installation and native Session. Rechecked on delivery. |
 | `TEAM_SESSION_ASSIGNMENTS` | Trusted runtime via `TeamSessionAssignmentPublisher` | Pins a Ready launch, configuration and expiry to a Session. The host rechecks the exact inventory revision and contents before and after reading membership. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
