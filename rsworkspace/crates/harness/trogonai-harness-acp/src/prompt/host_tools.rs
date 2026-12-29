@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use async_trait::async_trait;
+use futures_util::future::{Either, select};
 use trogonai_harness_contracts::{ToolError, ToolOutcome};
 use trogonai_harness_tooling::host_tool_runtime::{
     HostToolExecutor, HostToolInvocation, HostToolRuntime, ParseError, bind_result_to_call,
@@ -437,7 +438,6 @@ struct BatchEntry<'a> {
 
 impl OutboundHostToolExecutor {
     async fn until_cancelled<T>(&self, pending: impl Future<Output = T>) -> Result<T, ToolError> {
-        use futures_util::future::{Either, select};
         let pending = std::pin::pin!(pending);
         let cancelled = std::pin::pin!(self.cancel_token.cancelled());
         match select(pending, cancelled).await {

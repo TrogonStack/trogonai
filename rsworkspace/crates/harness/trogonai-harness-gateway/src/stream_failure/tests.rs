@@ -1,5 +1,8 @@
+use trogonai_harness_contracts::provider::ProviderError;
+
 use super::*;
 use crate::direct_responses_stream::provider_error_for_response;
+use crate::retry::settle_missing_model;
 use crate::{error_message, recovery_diagnostic};
 
 #[test]

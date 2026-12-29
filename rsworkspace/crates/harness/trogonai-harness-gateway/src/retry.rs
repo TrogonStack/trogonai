@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use trogonai_harness_contracts::provider::{Delivery, NetworkFailure, NetworkFailureCause};
+use trogonai_harness_contracts::provider::{Delivery, NetworkFailure, NetworkFailureCause, ProviderError};
 use trogonai_harness_host::HttpError;
 
 use trogonai_harness_types::HttpStatus;
 
-pub use crate::stream_failure::{names_missing_model, names_oversized_request, settle_missing_model};
+pub use crate::stream_failure::{names_missing_model, names_oversized_request};
 
 mod constants;
 use constants::EPOCH_MILLIS_THRESHOLD;
@@ -260,6 +260,20 @@ pub fn decide_setup(snapshot: SetupSnapshot) -> SetupAction {
 #[must_use]
 pub fn is_retryable_status(status: HttpStatus) -> bool {
     matches!(status.code(), 429 | 500 | 502 | 503 | 504)
+}
+
+/// Turns a retryable upstream refusal that names a missing model into the
+/// bad request it is, so nothing spends another attempt on it.
+#[must_use]
+pub fn settle_missing_model(error: ProviderError) -> ProviderError {
+    match error {
+        ProviderError::Upstream { status, message }
+            if is_retryable_status(HttpStatus::new(status)) && names_missing_model(&message) =>
+        {
+            ProviderError::BadRequest(message)
+        }
+        error => error,
+    }
 }
 
 /// The status a gateway JSON fetch failed on, if it failed.
