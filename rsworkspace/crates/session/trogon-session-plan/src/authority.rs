@@ -58,7 +58,7 @@ impl AgentRevisionSourceLimits {
             || self.max_lease_ttl.is_zero()
             || self.max_lease_ttl > MAX_REVISION_SOURCE_LEASE_TTL
             || self.read_timeout > self.max_lease_ttl
-            || self.observe_interval > self.max_lease_ttl
+            || self.observe_interval >= self.max_lease_ttl
         {
             return Err(PlanError::Limit);
         }
@@ -370,6 +370,18 @@ fn map_read_error(error: AgentRevisionReadError) -> PlanError {
 #[cfg(test)]
 mod limits_tests {
     use super::*;
+
+    #[test]
+    fn lease_must_allow_observation_before_expiry() {
+        assert_eq!(
+            AgentRevisionSourceLimits {
+                observe_interval: MAX_REVISION_SOURCE_LEASE_TTL,
+                ..AgentRevisionSourceLimits::default()
+            }
+            .validated(),
+            Err(PlanError::Limit)
+        );
+    }
 
     #[test]
     fn zero_or_oversized_limits_are_rejected() {

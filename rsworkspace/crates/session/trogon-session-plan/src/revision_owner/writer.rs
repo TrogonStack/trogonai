@@ -317,6 +317,9 @@ impl AgentRevisionWriter {
             Option<StreamPosition>,
         ) -> Result<StreamWritePrecondition, AgentRevisionWriteError>,
     ) -> Result<AgentRevisionWrite, AgentRevisionWriteError> {
+        // JetStream deduplicates across the stream. Scope the delivery ID
+        // to the same Agent whose history resolves retries after that window.
+        let command_id = CommandId::derive(&command_id.as_uuid(), stream_id.as_str().as_bytes());
         let envelope = encode_command_event(command_id, &event)?;
         let replayed = replay_registry(&self.history, stream_id, self.max_events).await?;
         if let Some(existing) = find_committed_event(&replayed.events, &envelope)? {

@@ -163,7 +163,8 @@ before using the writer. The writer resolves the configuration artifact,
 checks the previous revision and appends under an
 exact subject sequence. It confirms the recorded event by reading history
 again. An identical retry returns the original revision even after a later
-activation. A changed payload with the same command ID conflicts.
+activation. Command IDs are scoped to one Agent. A changed payload for that
+Agent with the same command ID conflicts.
 
 The writer checks replay capacity and the protected history profile before
 append. Reopen the reader and writer after a stream replacement. The

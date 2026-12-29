@@ -1013,3 +1013,32 @@ async fn concurrent_provision_retries_converge_on_one_record() {
         1
     );
 }
+
+#[tokio::test]
+async fn command_ids_on_different_agents_do_not_collide_in_the_shared_stream() {
+    let server = server().await;
+    let js = server.jetstream().await;
+    let config = config("AGENT_SCOPE");
+    let (_, artifacts, reader) = open_artifacts(&js, "AGENT_SCOPE_ART").await;
+    let writer = open_writer(&js, &config, reader).await;
+    let configuration = store_configuration(&artifacts, b"shared configuration").await;
+    for agent in ["author", "reviewer"] {
+        let command = provision_command(command_id(122), agent, &configuration);
+        let written = writer.provision(command.clone()).await.unwrap();
+        assert_eq!(written.revision().reference().agent_id, agent);
+        assert_eq!(written.outcome(), AgentRevisionWriteOutcome::Applied);
+        assert_eq!(
+            writer.provision(command).await.unwrap().outcome(),
+            AgentRevisionWriteOutcome::AlreadyApplied
+        );
+    }
+    assert_eq!(
+        js.get_stream(config.stream_name())
+            .await
+            .unwrap()
+            .cached_info()
+            .state
+            .messages,
+        2
+    );
+}
