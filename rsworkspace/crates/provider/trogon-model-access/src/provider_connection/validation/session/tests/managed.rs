@@ -26,6 +26,7 @@ type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 
 pub(super) struct ManagedSession {
     expected_turn: plan::ExpectedTurn,
+    published: plan::PublishedClaim,
     launch_owner: watch::Sender<bool>,
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
@@ -62,10 +63,17 @@ impl ManagedSession {
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
         let expected_turn = plan::ExpectedTurn::default();
-        let (admission, command, plan, original_configuration) =
-            plan::managed_named(project, route, session_id, agent_id, expected_turn.clone());
+        let published = plan::PublishedClaim::default();
+        let (admission, command, plan, original_configuration) = plan::managed_named(
+            project,
+            route,
+            session_id,
+            agent_id,
+            expected_turn.clone(),
+            published.clone(),
+        );
         let mut history = History::create(js, tenant, admission, &command).await;
-        let started = history.start().await;
+        let start_digest = history.start().await;
         let namespace = history.key.namespace().clone();
         if js.get_object_store("READY").await.is_err() {
             js.create_object_store(Config {
@@ -85,10 +93,10 @@ impl ManagedSession {
         let launch = ReadyLaunch {
             tenant: tenant.clone(),
             key: history.key.clone(),
-            attempt: "attempt".into(),
-            execution_subject: "supervisor".into(),
-            start_digest: Sha256::digest(started).into(),
-            host_artifact_digest: Sha256::digest(b"host").into(),
+            attempt: plan::ATTEMPT_ID.into(),
+            execution_subject: plan::REMOTE_SUBJECT.into(),
+            start_digest,
+            host_artifact_digest: Sha256::digest(plan::HOST_BYTES).into(),
             supervisor_artifact_digest: Sha256::digest(b"supervisor").into(),
             product_artifact_digest: *guest
                 .as_deref()
@@ -163,6 +171,7 @@ impl ManagedSession {
                 digest,
                 original_configuration,
                 expected_turn,
+                published,
                 supervisor: Arc::new(supervisor),
                 signature,
             },
@@ -186,6 +195,7 @@ impl ManagedSession {
             self.supervisor.publish(invalid).await,
             Err(SessionRouteError::Attestation)
         ));
+        assert_eq!(self.published.get_or_init(|| claim.clone()), &claim);
         self.history.ready(claim).await;
     }
 
@@ -195,7 +205,7 @@ impl ManagedSession {
                 &self.history.runtime,
                 &self.history.caller,
                 &self.history.key,
-                "attempt",
+                plan::ATTEMPT_ID,
                 &self.digest,
             )
             .await
@@ -222,7 +232,7 @@ impl ManagedSession {
                     &self.history.runtime,
                     &other,
                     &self.history.key,
-                    "attempt",
+                    plan::ATTEMPT_ID,
                     &self.digest
                 )
                 .await
@@ -316,7 +326,7 @@ impl ManagedSession {
             &ClaimBucket::new("READY").unwrap(),
             &routes.tenant,
             &self.history.key,
-            "attempt",
+            plan::ATTEMPT_ID,
             &claim.storage_ref,
         )
         .unwrap();

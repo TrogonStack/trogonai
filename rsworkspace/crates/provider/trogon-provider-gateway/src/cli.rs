@@ -3,6 +3,7 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use trogon_decider_runtime::CommandId;
+use trogon_model_access::provider_connection::validation::session::ApprovalRole;
 use trogon_oidc::{AuthConfig, TokenHeader};
 use trogon_provider_gateway::console_identity::{RequiredClaim, SignInRequirements};
 
@@ -193,6 +194,38 @@ pub(crate) enum Command {
         #[command(subcommand)]
         operation: ProviderConnectionOperation,
     },
+    /// Print offline JetStream approval stream config or one role's grants.
+    SessionApprovalConfig {
+        /// Tenant NATS account public key.
+        #[arg(long)]
+        tenant: String,
+        /// Stream config, or publish/subscribe grants for one approval role.
+        #[arg(long, value_enum)]
+        output: SessionApprovalOutput,
+    },
+}
+
+#[derive(Clone, Copy, Debug, clap::ValueEnum, PartialEq, Eq)]
+pub(crate) enum SessionApprovalOutput {
+    /// JetStream stream JSON compatible with `nats stream add --config`.
+    Stream,
+    /// Launch-owner publish/subscribe allow lists and custom inbox prefix.
+    Launch,
+    /// Primary-owner publish/subscribe allow lists and custom inbox prefix.
+    Primary,
+    /// Read-only publish/subscribe allow lists and custom inbox prefix.
+    Reader,
+}
+
+impl SessionApprovalOutput {
+    pub(crate) fn role(self) -> Option<ApprovalRole> {
+        match self {
+            Self::Stream => None,
+            Self::Launch => Some(ApprovalRole::Launch),
+            Self::Primary => Some(ApprovalRole::Primary),
+            Self::Reader => Some(ApprovalRole::ReadOnly),
+        }
+    }
 }
 
 #[derive(clap::Subcommand, Debug)]

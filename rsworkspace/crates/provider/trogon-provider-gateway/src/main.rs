@@ -19,6 +19,7 @@ mod provider_connection_cli;
 mod registration;
 mod revocation;
 mod server;
+mod session_approval_config;
 mod settings_rpc;
 mod telemetry;
 #[cfg(test)]
@@ -35,12 +36,17 @@ async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
     if let Some(command) = cli.command {
         if !matches!(
-            command,
-            cli::Command::ServeClaude { .. } | cli::Command::ServeLlm { .. }
+            &command,
+            cli::Command::SessionApprovalConfig { .. }
+                | cli::Command::ServeClaude { .. }
+                | cli::Command::ServeLlm { .. }
         ) {
             init_runtime();
         }
         let result: Result<(), error::Error> = match command {
+            cli::Command::SessionApprovalConfig { tenant, output } => {
+                return session_approval_config::run(&tenant, output).map_err(Into::into);
+            }
             cli::Command::ServeLlm { settings } => {
                 return trogon_provider_gateway::llm::serve(&settings).await.map_err(Into::into);
             }

@@ -2411,7 +2411,10 @@ identity with the reader permissions plus publication on
 `$O.<bucket>.C.*` and `$O.<bucket>.M.*`. Keep write access off the Model Access
 reader.
 
-For each execution attempt, the supervisor performs these steps.
+The execution service submits the original `StartExecutionAttempt` bytes to
+`SessionRuntime::start_execution_attempt` under a separate launch policy.
+Use the returned plaintext digest in `ReadyLaunch`. The supervisor then
+performs these steps.
 
 1. Generate an `AttemptConfirmationKey`. Register its `public_key()` with
    the launch authority through the authenticated launch channel. Keep the
@@ -2425,14 +2428,18 @@ For each execution attempt, the supervisor performs these steps.
    supervisor's Ed25519 signer. Pass that signature to
    `SupervisorReady::publish`. It adds the confirmation signature, verifies
    both signatures and reads back the stored object before returning a claim.
-4. Record that claim in `ready_attestation_ref`. Retain the same
+4. Record that claim in `ready_attestation_ref` through
+   `SessionRuntime::mark_execution_attempt_ready`. The authenticated
+   Ready owner checks it against the supervisor publication and original
+   start before allowing the write. Retain the same
    `SupervisorReady` handle for the life of the attempt. Concurrent retries
    reuse the confirmed claim and recheck its bytes. A missing or changed
    object fails the retry. A failed initial write can leave an unreferenced
    object. Never announce readiness without a confirmed claim.
 
-If the supervisor exits, end the attempt. A replacement starts with a fresh
-key and a new launch record.
+If the supervisor exits, have the authorized owner call
+`SessionRuntime::end_execution_attempt`. A replacement starts with a fresh
+attempt ID, key and launch record.
 
 In the Session host, bind `JetStreamReadyEvidenceReader::bind` to the same
 bucket, tenant and Session namespace. Give both the reader and the launch

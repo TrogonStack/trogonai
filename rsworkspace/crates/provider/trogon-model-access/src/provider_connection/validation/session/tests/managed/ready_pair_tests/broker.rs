@@ -9,14 +9,14 @@ use trogon_peer_nats::{
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+use crate::provider_connection::validation::session::{
+    APPROVAL_STREAM, ApprovalPermissions, ApprovalRole, TenantAccount,
+};
+
 mod owner_tests;
 
 /// Ready Session person token used by managed Session fixtures (`History::create`).
 const READY_PERSON: &str = "person.fixture";
-
-/// Protected attempt-approval history stream. Deployment provisions it; fixtures
-/// grant role-scoped writes and shared JetStream reads only.
-const APPROVAL_STREAM: &str = "PROVIDER_ATTEMPT_APPROVALS";
 
 /// TLS JetStream broker for verified Ready Session to packaged Peer handoff tests.
 pub(crate) struct Broker {
@@ -85,25 +85,17 @@ fn host_denied_publishes() -> Vec<String> {
     deny
 }
 
-fn approval_stream_reads() -> Vec<String> {
-    vec![
-        format!("$JS.API.STREAM.INFO.{APPROVAL_STREAM}"),
-        format!("$JS.API.STREAM.MSG.GET.{APPROVAL_STREAM}"),
-    ]
+fn approval_grants(account: &TenantAccount, role: ApprovalRole) -> ApprovalPermissions {
+    ApprovalPermissions::for_role(account, role).expect("fixture approval grants")
 }
 
-fn approval_inbox(account: &str, role: &str) -> String {
-    format!("_INBOX.{account}.approvals.{role}")
-}
-
-fn approval_permissions(account: &str, role: &str) -> serde_json::Value {
-    let mut publish = approval_stream_reads();
-    if matches!(role, "launch" | "primary") {
-        publish.push(format!("{account}.model-access.approvals.{role}.*"));
-    }
+fn approval_user(key: &KeyPair, grants: &ApprovalPermissions) -> serde_json::Value {
     json!({
-        "publish": publish,
-        "subscribe": [format!("{}.>", approval_inbox(account, role))],
+        "nkey": key.public_key(),
+        "permissions": {
+            "publish": grants.publish_allow(),
+            "subscribe": grants.subscribe_allow(),
+        }
     })
 }
 
@@ -144,6 +136,10 @@ impl Broker {
         let launch_issuer = KeyPair::new_user();
         let primary_issuer = KeyPair::new_user();
         let approval_reader = KeyPair::new_user();
+        let tenant = TenantAccount::parse(&account_id).expect("fixture broker tenant");
+        let launch_grants = approval_grants(&tenant, ApprovalRole::Launch);
+        let primary_grants = approval_grants(&tenant, ApprovalRole::Primary);
+        let reader_grants = approval_grants(&tenant, ApprovalRole::ReadOnly);
         let agents: Vec<_> = ["quinn", "remy"]
             .into_iter()
             .map(|name| (name.to_owned(), KeyPair::new_user()))
@@ -189,18 +185,9 @@ impl Broker {
                     },
                 }
             }),
-            json!({
-                "nkey": launch_issuer.public_key(),
-                "permissions": approval_permissions(&account_id, "launch"),
-            }),
-            json!({
-                "nkey": primary_issuer.public_key(),
-                "permissions": approval_permissions(&account_id, "primary"),
-            }),
-            json!({
-                "nkey": approval_reader.public_key(),
-                "permissions": approval_permissions(&account_id, "reader"),
-            }),
+            approval_user(&launch_issuer, &launch_grants),
+            approval_user(&primary_issuer, &primary_grants),
+            approval_user(&approval_reader, &reader_grants),
         ];
 
         for (caller, key) in &agents {
@@ -267,28 +254,32 @@ impl Broker {
         self.connect(&self.service, None).await
     }
 
+    fn approval_tenant(&self) -> TenantAccount {
+        TenantAccount::parse(&self.account_id).expect("fixture broker tenant")
+    }
+
     /// Least-privilege JetStream client that may grant launch-role attempt approvals.
     pub(super) async fn launch_issuer(&self) -> async_nats::jetstream::Context {
-        async_nats::jetstream::new(
-            self.connect(&self.launch_issuer, Some(approval_inbox(&self.account_id, "launch")))
-                .await,
-        )
+        let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::Launch)
+            .inbox_prefix()
+            .to_owned();
+        async_nats::jetstream::new(self.connect(&self.launch_issuer, Some(inbox)).await)
     }
 
     /// Least-privilege JetStream client that may grant primary-role attempt approvals.
     pub(super) async fn primary_issuer(&self) -> async_nats::jetstream::Context {
-        async_nats::jetstream::new(
-            self.connect(&self.primary_issuer, Some(approval_inbox(&self.account_id, "primary")))
-                .await,
-        )
+        let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::Primary)
+            .inbox_prefix()
+            .to_owned();
+        async_nats::jetstream::new(self.connect(&self.primary_issuer, Some(inbox)).await)
     }
 
     /// Least-privilege JetStream client that may inspect attempt-approval history only.
     pub(super) async fn approval_reader(&self) -> async_nats::jetstream::Context {
-        async_nats::jetstream::new(
-            self.connect(&self.approval_reader, Some(approval_inbox(&self.account_id, "reader")))
-                .await,
-        )
+        let inbox = approval_grants(&self.approval_tenant(), ApprovalRole::ReadOnly)
+            .inbox_prefix()
+            .to_owned();
+        async_nats::jetstream::new(self.connect(&self.approval_reader, Some(inbox)).await)
     }
 
     async fn connect(&self, key: &KeyPair, inbox: Option<String>) -> async_nats::Client {

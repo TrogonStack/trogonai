@@ -3,7 +3,10 @@
 //! Neither approval may be constructed from a caller's proposed plan or Ready object.
 
 mod inventory;
-pub use inventory::{APPROVAL_STREAM, AttemptApprovals, PrimaryAccessPins, approval_subjects};
+pub use inventory::{
+    APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, PrimaryAccessPins,
+    approval_stream_config, approval_subjects,
+};
 
 use std::time::Instant;
 

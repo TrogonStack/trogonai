@@ -245,6 +245,8 @@ impl ManagedSession {
         // After observing the original exchange, the operator hands the
         // process to the recovery check. Only that check may replace it.
         let (give_host, take_host) = oneshot::channel();
+        let replace_host = matches!(case, JoinedRpc::LostSenderWorkerHostReplace);
+        let (detached, reviewer_detached) = oneshot::channel();
         let operate = async {
             // The operator observes the accepted handoff through Team activity.
             // Neither worker supplies an ID to the operator. Wait for the live
@@ -312,6 +314,9 @@ impl ManagedSession {
                         .await
                 };
                 assert_eq!(result.unwrap(), Some(()));
+                if replace_host {
+                    detached.send(()).unwrap();
+                }
             };
             let lead = async {
                 if !lost_worker && !matches!(case, JoinedRpc::LostSenderResponse) {
@@ -433,7 +438,6 @@ impl ManagedSession {
                             .recover_journaled_session_reply_once(js, &journal, connection)
                             .await
                     };
-                    let replace_host = matches!(case, JoinedRpc::LostSenderWorkerHostReplace);
                     let bindings = &sessions;
                     let key = binding_key(&lead_runtime);
                     let missing = DirectRecovery::for_session(&review_runtime, "missing-request", task.len()).unwrap();
@@ -476,6 +480,9 @@ impl ManagedSession {
                                 let mut team = take_host.await.unwrap();
                                 let pending = pending_reply(&team).await;
                                 if replace_host {
+                                    // Only the sender is lost. The reviewer still needs
+                                    // the original host to acknowledge its detach RPC.
+                                    reviewer_detached.await.unwrap();
                                     let mut replacement = broker.host();
                                     replacement.arg("--session-input");
                                     team = team.replace(replacement).await.unwrap();

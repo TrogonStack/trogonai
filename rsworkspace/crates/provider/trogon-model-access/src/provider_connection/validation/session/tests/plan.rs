@@ -6,14 +6,39 @@ use sha2::{Digest as _, Sha256};
 use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::{
-    DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter, ManagedPlanAdmission, ManagedPlanSourceLease,
-    ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease,
-    RegisteredPlanDecoder, RuntimePlanInterpreter,
+    DelegationOwnerContext, ManagedAssistantWriter, ManagedAttemptWriter, ManagedOutcomeWriter, ManagedPlanAdmission,
+    ManagedPlanSourceLease, ManagedReadyPlanIdentity, ManagedUserMessageWriter, PlanError, PlanOwnerContext,
+    PlanOwners, PlanSourceLease, RegisteredPlanDecoder, RuntimePlanInterpreter,
     wire::{agent, plan},
 };
-use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
+use trogon_session_store::{AttemptReadyAdmission, AttemptStartAdmission, SessionAdmissionLease, SessionKey, wire};
 
 use super::super::ProviderProtocol;
+
+pub(super) const ATTEMPT_ID: &str = "attempt";
+pub(super) const REMOTE_SUBJECT: &str = "supervisor";
+const HOST_STORAGE: &str = "fixture-host";
+pub(super) const HOST_BYTES: &[u8] = b"host";
+
+pub(super) fn launch_owner() -> SubjectPrincipal {
+    SubjectPrincipal::from_tokens("service", "supervisor").unwrap()
+}
+
+pub(super) type PublishedClaim = Arc<std::sync::OnceLock<wire::ClaimCheck>>;
+
+pub(super) fn host_artifact_ref() -> wire::ClaimCheck {
+    wire::ClaimCheck {
+        storage_ref: wire::StorageLocator {
+            value: HOST_STORAGE.into(),
+        }
+        .into(),
+        digest: wire::Digest {
+            algorithm: "sha256".into(),
+            value: Sha256::digest(HOST_BYTES).to_vec(),
+        }
+        .into(),
+    }
+}
 
 fn digest(bytes: &[u8]) -> agent::Digest {
     agent::Digest {
@@ -81,7 +106,14 @@ pub(super) fn managed(
     wire::CreateSession,
     plan::SessionExecutionPlan,
 ) {
-    let (admission, command, plan, _) = managed_named(project, route, "session", "agent", ExpectedTurn::default());
+    let (admission, command, plan, _) = managed_named(
+        project,
+        route,
+        "session",
+        "agent",
+        ExpectedTurn::default(),
+        PublishedClaim::default(),
+    );
     (admission, command, plan)
 }
 
@@ -94,6 +126,7 @@ pub(super) fn managed_named(
     session_id: &str,
     agent_id: &str,
     expected_turn: ExpectedTurn,
+    published: PublishedClaim,
 ) -> (
     ManagedPlanAdmission<Owners>,
     wire::CreateSession,
@@ -179,6 +212,7 @@ pub(super) fn managed_named(
     };
     let owners = Owners {
         expected_turn,
+        published,
         project: project.into(),
         key: SessionKey::new(NatsToken::new("workspace").unwrap(), session_id).unwrap(),
         revision,
@@ -200,6 +234,7 @@ pub(super) fn managed_named(
 #[derive(Clone)]
 pub(super) struct Owners {
     expected_turn: ExpectedTurn,
+    published: PublishedClaim,
     project: String,
     key: SessionKey,
     revision: agent::AgentRevisionRef,
@@ -215,7 +250,9 @@ impl PlanOwners for Owners {
     type PlanLease = Self;
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
-        if caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() || key != &self.key {
+        if (caller != &SubjectPrincipal::from_tokens("person", "fixture").unwrap() && caller != &launch_owner())
+            || key != &self.key
+        {
             return Err(PlanError::SourceUnavailable);
         }
         self.require_live()?;
@@ -231,12 +268,71 @@ impl PlanOwners for Owners {
     }
 }
 
+impl ManagedAttemptWriter for Owners {
+    async fn authorize_attempt_start(
+        &self,
+        material: AttemptStartAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> Result<Self, PlanError> {
+        // Reading a Ready plan never authorizes starting an attempt. Only the
+        // fixture launch owner may claim the exact host evidence and subject.
+        let expected_host = host_artifact_ref();
+        if material.caller != &launch_owner()
+            || material.command.execution_attempt_id != ATTEMPT_ID
+            || material.command.attempt_number != 1
+            || material.command.previous_attempt_id.is_some()
+            || material.command.restored_checkpoint.is_set()
+            || material.command.isolation_placement.is_some()
+            || material.command.authenticated_remote_subject.as_deref() != Some(REMOTE_SUBJECT)
+            || material.command.session_execution_plan_digest.value.as_slice() != material.identity.plan_digest()
+            || material.command.host_artifact_ref.as_option() != Some(&expected_host)
+        {
+            return Err(PlanError::SourceUnavailable);
+        }
+        self.authorize_source(material.caller, material.key).await
+    }
+
+    async fn authorize_attempt_ready(
+        &self,
+        material: AttemptReadyAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> Result<Self, PlanError> {
+        let expected_host = host_artifact_ref();
+        if material.caller != &launch_owner()
+            || material.command.execution_attempt_id != ATTEMPT_ID
+            || material.attempt.started.execution_attempt_id != ATTEMPT_ID
+            || material.attempt.started.authenticated_remote_subject.as_deref() != Some(REMOTE_SUBJECT)
+            || material.attempt.started.host_artifact_ref.as_option() != Some(&expected_host)
+            || material.command.ready_attestation_ref.as_option() != self.published.get()
+            || !material.command.ready_attestation_ref.is_set()
+        {
+            return Err(PlanError::SourceUnavailable);
+        }
+        self.authorize_source(material.caller, material.key).await
+    }
+}
+
+impl trogon_session_plan::ManagedAttemptEndWriter for Owners {
+    async fn authorize_attempt_end(
+        &self,
+        material: trogon_session_store::AttemptEndAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> Result<Self, PlanError> {
+        if material.caller != &launch_owner()
+            || material.command.execution_attempt_id != ATTEMPT_ID
+            || material.attempt.started.host_artifact_ref.as_option() != Some(&host_artifact_ref())
+            || material.attempt.started.authenticated_remote_subject.as_deref() != Some(REMOTE_SUBJECT)
+            || material.command.outcome.as_known() != Some(wire::AttemptOutcome::ATTEMPT_OUTCOME_TERMINATED)
+        {
+            return Err(PlanError::SourceUnavailable);
+        }
+        self.authorize_source(material.caller, material.key).await
+    }
+}
+
 impl ManagedOutcomeWriter for Owners {
     async fn authorize_outcome(
         &self,
         material: trogon_session_store::AssistantOutcomeAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self, PlanError> {
-        if material.attempt.started.execution_attempt_id != "attempt" {
+        if material.caller == &launch_owner() || material.attempt.started.execution_attempt_id != ATTEMPT_ID {
             return Err(PlanError::SourceUnavailable);
         }
         match material.command {
@@ -278,7 +374,10 @@ impl ManagedUserMessageWriter for Owners {
         &self,
         material: trogon_session_store::UserMessageAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self, PlanError> {
-        if material.attempt.started.execution_attempt_id != "attempt" || material.command.turn_id == "no-input" {
+        if material.caller == &launch_owner()
+            || material.attempt.started.execution_attempt_id != ATTEMPT_ID
+            || material.command.turn_id == "no-input"
+        {
             return Err(PlanError::SourceUnavailable);
         }
         self.authorize_source(material.caller, material.key).await
@@ -290,7 +389,10 @@ impl ManagedAssistantWriter for Owners {
         &self,
         material: trogon_session_store::AssistantStartAdmission<'_, ManagedReadyPlanIdentity>,
     ) -> Result<Self, PlanError> {
-        if material.attempt.started.execution_attempt_id != "attempt" || material.command.turn_id == "denied" {
+        if material.caller == &launch_owner()
+            || material.attempt.started.execution_attempt_id != ATTEMPT_ID
+            || material.command.turn_id == "denied"
+        {
             return Err(PlanError::SourceUnavailable);
         }
         self.authorize_source(material.caller, material.key).await

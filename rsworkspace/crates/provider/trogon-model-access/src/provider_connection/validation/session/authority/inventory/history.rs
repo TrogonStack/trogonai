@@ -20,7 +20,6 @@ use trogon_nats::jetstream::{PublishOutcome, publish_event};
 use self::constants::{GRANT_BYTES, RECORD_VERSION, REVOKED};
 use super::super::super::constants::ACK_TIMEOUT;
 use super::super::super::invocations::check_history;
-use super::constants::APPROVAL_FILTER_SUFFIX;
 use super::{APPROVAL_STREAM, GrantError, TenantAccount, approval_subjects};
 use futures_util::StreamExt as _;
 
@@ -34,12 +33,8 @@ pub(super) struct History {
 
 fn check(info: &Info, tenant: &TenantAccount) -> Result<(), GrantError> {
     check_history(info, APPROVAL_STREAM, |subjects| {
-        subjects.contains(&approval_subjects(tenant))
-            && subjects.iter().all(|subject| {
-                subject
-                    .strip_suffix(APPROVAL_FILTER_SUFFIX)
-                    .is_some_and(|account| TenantAccount::parse(account).is_ok())
-            })
+        // STREAM.MSG.GET grants access to every message in this stream.
+        subjects == [approval_subjects(tenant)]
     })
 }
 

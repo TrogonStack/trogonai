@@ -6,6 +6,8 @@ mod assistant_outcome_tests;
 mod assistant_starts_tests;
 #[path = "delegation_recovery/assistant_writer_tests.rs"]
 mod assistant_writer_tests;
+#[path = "delegation_recovery/attempt_writer_tests.rs"]
+mod attempt_writer_tests;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
 #[path = "delegation_recovery/user_writer_tests.rs"]
@@ -86,6 +88,12 @@ struct FixtureAdmission {
     expired_source: AtomicBool,
     block_child: AtomicBool,
     child_entered: Notify,
+    deny_start: AtomicBool,
+    deny_ready: AtomicBool,
+    block_start: AtomicBool,
+    block_ready: AtomicBool,
+    start_entered: Notify,
+    ready_entered: Notify,
     withdrawn: watch::Sender<bool>,
 }
 
@@ -97,6 +105,12 @@ impl Default for FixtureAdmission {
             expired_source: AtomicBool::new(false),
             block_child: AtomicBool::new(false),
             child_entered: Notify::new(),
+            deny_start: AtomicBool::new(false),
+            deny_ready: AtomicBool::new(false),
+            block_start: AtomicBool::new(false),
+            block_ready: AtomicBool::new(false),
+            start_entered: Notify::new(),
+            ready_entered: Notify::new(),
             withdrawn: watch::channel(false).0,
         }
     }
@@ -465,15 +479,63 @@ impl Harness {
         dispatch
     }
 
-    async fn child_events(&self) -> Vec<trogon_decider_runtime::StreamEvent> {
+    async fn seed_session(
+        &self,
+        key: &SessionKey,
+        session: &wire::SessionStarted,
+    ) -> trogon_decider_runtime::StreamPosition {
+        self.store
+            .append_stream(AppendStreamRequest {
+                stream_id: key,
+                stream_write_precondition: StreamWritePrecondition::NoStream,
+                events: vec![self.fact(key, command_id(), 0, session).await],
+            })
+            .await
+            .unwrap()
+            .stream_position
+    }
+
+    async fn append_at(
+        &self,
+        key: &SessionKey,
+        precondition: StreamWritePrecondition,
+        events: Vec<Event>,
+    ) -> trogon_decider_runtime::StreamPosition {
+        self.store
+            .append_stream(AppendStreamRequest {
+                stream_id: key,
+                stream_write_precondition: precondition,
+                events,
+            })
+            .await
+            .unwrap()
+            .stream_position
+    }
+
+    async fn events(&self, key: &SessionKey) -> Vec<trogon_decider_runtime::StreamEvent> {
         self.store
             .read_stream(ReadStreamRequest {
-                stream_id: &key("child"),
+                stream_id: key,
                 from: ReadFrom::Beginning,
             })
             .await
             .unwrap()
             .events
+    }
+
+    async fn open_last(&self, key: &SessionKey) -> (String, Vec<u8>) {
+        let events = self.events(key).await;
+        let last = events.last().unwrap();
+        let plaintext = self
+            .codec
+            .open(key, last.event.id, &last.event.r#type, &last.event.content)
+            .await
+            .unwrap();
+        (last.event.r#type.clone(), plaintext)
+    }
+
+    async fn child_events(&self) -> Vec<trogon_decider_runtime::StreamEvent> {
+        self.events(&key("child")).await
     }
 }
 

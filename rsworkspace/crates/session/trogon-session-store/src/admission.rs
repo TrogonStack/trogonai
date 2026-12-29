@@ -157,3 +157,55 @@ pub trait AssistantOutcomeAuthority: ReadyPlanAuthority {
         material: AssistantOutcomeAdmission<'_, Self::PlanIdentity>,
     ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
 }
+
+/// An execution owner must authenticate the caller and bind this exact
+/// launch to its independently measured host and current plan.
+pub struct AttemptStartAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::StartExecutionAttempt,
+    pub original_command: &'a [u8],
+}
+
+/// The owner verifies the supervisor evidence against the recorded start.
+/// A caller-supplied claim check by itself cannot establish readiness.
+pub struct AttemptReadyAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::MarkExecutionAttemptReady,
+    pub original_command: &'a [u8],
+    pub attempt: AttemptSource<'a>,
+}
+
+/// Plan readers must opt into each execution write under a separate live lease.
+pub trait ExecutionAttemptAuthority: ReadyPlanAuthority {
+    fn authorize_attempt_start(
+        &self,
+        material: AttemptStartAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+
+    fn authorize_attempt_ready(
+        &self,
+        material: AttemptReadyAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}
+
+/// The execution owner independently authenticates a non-success outcome.
+/// An exact retry supplies the retired attempt until its successor starts.
+pub struct AttemptEndAdmission<'a, I> {
+    pub caller: &'a SubjectPrincipal,
+    pub key: &'a SessionKey,
+    pub identity: &'a I,
+    pub command: &'a wire::EndExecutionAttempt,
+    pub original_command: &'a [u8],
+    pub attempt: AttemptSource<'a>,
+}
+
+pub trait AttemptEndAuthority: ReadyPlanAuthority {
+    fn authorize_attempt_end(
+        &self,
+        material: AttemptEndAdmission<'_, Self::PlanIdentity>,
+    ) -> impl Future<Output = Result<Self::Lease, Self::Error>> + Send;
+}

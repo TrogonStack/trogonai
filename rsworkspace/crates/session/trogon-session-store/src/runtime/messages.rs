@@ -159,7 +159,7 @@ where
     async fn record_message(
         &self,
         write: MessageWrite<'_>,
-        ready: &ReadyAttemptHistory<A::Lease>,
+        ready: &AuthorizedHistory<A::Lease>,
         plan: &A::Lease,
         writer: &A::Lease,
         recorded: impl Fn(&History) -> Result<bool, SessionError> + Send,

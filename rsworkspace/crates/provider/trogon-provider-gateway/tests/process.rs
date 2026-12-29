@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use nkeys::KeyPair;
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -15,6 +16,44 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 const DEADLINE: Duration = Duration::from_secs(15);
+
+async fn approval_config(tenant: &str, output: &str) -> std::process::Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-provider-gateway"));
+    command
+        .env_clear()
+        .args(["session-approval-config", "--tenant", tenant, "--output", output])
+        .kill_on_drop(true);
+    timeout(DEADLINE, command.output()).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+async fn session_approval_config_exports_one_document_without_credentials() {
+    let tenant = KeyPair::new_account().public_key();
+    for kind in ["stream", "launch", "primary", "reader"] {
+        let output = approval_config(&tenant, kind).await;
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        let config: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if kind == "stream" {
+            assert_eq!(config["name"], "PROVIDER_ATTEMPT_APPROVALS");
+            assert_eq!(config["subjects"][0], format!("{tenant}.model-access.approvals.*.*"));
+        } else {
+            assert_eq!(
+                config["custom_inbox_prefix"],
+                format!("_INBOX.{tenant}.approvals.{kind}")
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn session_approval_config_rejects_invalid_account_without_echoing_it() {
+    let invalid = "invalid-account-sentinel";
+    let output = approval_config(invalid, "reader").await;
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(invalid));
+}
 
 fn command(log_dir: &Path) -> Command {
     gateway_command(env!("CARGO_BIN_EXE_trogon-provider-gateway"), log_dir)

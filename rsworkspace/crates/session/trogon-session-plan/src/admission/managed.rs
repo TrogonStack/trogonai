@@ -4,8 +4,9 @@ use buffa::MessageName;
 use trogon_identity_types::SubjectPrincipal;
 use trogon_session_store::{
     AssistantOutcomeAdmission, AssistantOutcomeAuthority, AssistantStartAdmission, AssistantStartAuthority,
-    ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission,
-    SessionKey, UserMessageAdmission, UserMessageAuthority,
+    AttemptEndAdmission, AttemptEndAuthority, AttemptReadyAdmission, AttemptStartAdmission, ChildAdmission,
+    CreateAdmission, DispatchAdmission, ExecutionAttemptAuthority, ReadyPlanAdmission, ReadyPlanAuthority,
+    SessionAdmission, SessionKey, UserMessageAdmission, UserMessageAuthority,
 };
 use trogonai_proto::session_contracts::trogonai::{
     model_access::provider_connections::v1alpha1::ProviderProtocol, projects::projects::v1alpha1::ProjectId,
@@ -313,4 +314,66 @@ fn primary_route(plan: &plan::SessionExecutionPlan) -> Result<(&plan::ResolvedMo
         shape::digest(&digest.algorithm, &digest.value)?;
     }
     Ok((primary, format!("{provider}/{}", route.provider_model.value)))
+}
+
+/// Privileged launch policy, independent of plan reads and model requests.
+/// Check the caller and the original command against the execution inventory.
+/// Ready additionally requires independently verified supervisor evidence
+/// for the exact authenticated start. Retain those decisions through append.
+pub trait ManagedAttemptWriter: PlanOwners {
+    fn authorize_attempt_start(
+        &self,
+        material: AttemptStartAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> impl std::future::Future<Output = Result<Self::SourceLease, PlanError>> + Send;
+
+    fn authorize_attempt_ready(
+        &self,
+        material: AttemptReadyAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> impl std::future::Future<Output = Result<Self::SourceLease, PlanError>> + Send;
+}
+
+impl<O: ManagedAttemptWriter<PlanLease: ManagedPlanSourceLease>> ExecutionAttemptAuthority for ManagedPlanAdmission<O> {
+    async fn authorize_attempt_start(
+        &self,
+        material: AttemptStartAdmission<'_, Self::PlanIdentity>,
+    ) -> Result<Self::Lease, PlanError> {
+        self.inner
+            .owners
+            .authorize_attempt_start(material)
+            .await
+            .map(PlanAdmissionLease::source)
+    }
+
+    async fn authorize_attempt_ready(
+        &self,
+        material: AttemptReadyAdmission<'_, Self::PlanIdentity>,
+    ) -> Result<Self::Lease, PlanError> {
+        self.inner
+            .owners
+            .authorize_attempt_ready(material)
+            .await
+            .map(PlanAdmissionLease::source)
+    }
+}
+
+/// A supervisor may retire an observed failed or terminated attempt without
+/// receiving permission to start its successor.
+pub trait ManagedAttemptEndWriter: PlanOwners {
+    fn authorize_attempt_end(
+        &self,
+        material: AttemptEndAdmission<'_, ManagedReadyPlanIdentity>,
+    ) -> impl std::future::Future<Output = Result<Self::SourceLease, PlanError>> + Send;
+}
+
+impl<O: ManagedAttemptEndWriter<PlanLease: ManagedPlanSourceLease>> AttemptEndAuthority for ManagedPlanAdmission<O> {
+    async fn authorize_attempt_end(
+        &self,
+        material: AttemptEndAdmission<'_, Self::PlanIdentity>,
+    ) -> Result<Self::Lease, PlanError> {
+        self.inner
+            .owners
+            .authorize_attempt_end(material)
+            .await
+            .map(PlanAdmissionLease::source)
+    }
 }

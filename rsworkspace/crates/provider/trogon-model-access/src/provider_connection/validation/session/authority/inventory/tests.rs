@@ -1,6 +1,5 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use async_nats::jetstream::stream::Config;
 use ed25519_dalek::SigningKey;
 use nkeys::KeyPair;
 use rand_core::OsRng;
@@ -71,21 +70,10 @@ fn primary_for(account: &TenantAccount, launch: &ReadyLaunch) -> PrimaryAccessPi
     }
 }
 
-fn protected_stream(account: &TenantAccount) -> Config {
-    Config {
-        name: APPROVAL_STREAM.into(),
-        subjects: vec![approval_subjects(account)],
-        allow_atomic_publish: true,
-        deny_delete: true,
-        deny_purge: true,
-        ..Default::default()
-    }
-}
-
 async fn open_approvals(account: &TenantAccount) -> (JetStreamTestServer, AttemptApprovals) {
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
-    js.create_stream(protected_stream(account)).await.unwrap();
+    js.create_stream(approval_stream_config(account)).await.unwrap();
     let approvals = AttemptApprovals::open(&js, account.clone()).await.unwrap();
     (server, approvals)
 }
@@ -159,21 +147,32 @@ async fn mismatched_pins_are_denied_independently() {
 }
 
 #[tokio::test]
+async fn shared_approval_stream_denies_open_and_stops_existing_watch() {
+    let owner = tenant();
+    let (server, approvals) = open_approvals(&owner).await;
+    let js = server.jetstream().await;
+    let launch = launch_for(&owner);
+    approvals.approve_launch(&launch, FAR_FUTURE_MS).await.unwrap();
+    let watched = approvals.watch_launch(launch).await.unwrap();
+    assert!(*watched.live.borrow());
+
+    let mut shared = approval_stream_config(&owner);
+    shared.subjects.push(approval_subjects(&tenant()));
+    js.update_stream(shared).await.unwrap();
+    assert!(matches!(
+        AttemptApprovals::open(&js, owner).await,
+        Err(GrantError::Unavailable)
+    ));
+    wait_withdrawn(watched.live.clone()).await;
+}
+
+#[tokio::test]
 async fn wrong_tenant_cannot_open_or_reuse_another_accounts_history() {
     let owner = tenant();
     let foreign = tenant();
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
-    js.create_stream(Config {
-        name: APPROVAL_STREAM.into(),
-        subjects: vec![approval_subjects(&owner)],
-        allow_atomic_publish: true,
-        deny_delete: true,
-        deny_purge: true,
-        ..Default::default()
-    })
-    .await
-    .unwrap();
+    js.create_stream(approval_stream_config(&owner)).await.unwrap();
     assert!(matches!(
         AttemptApprovals::open(&js, foreign.clone()).await,
         Err(GrantError::Unavailable)
@@ -338,7 +337,7 @@ async fn stream_loss_or_replacement_fails_closed_with_a_bounded_live_timeout() {
     let account = tenant();
     let server = JetStreamTestServer::start_with_atomic_batches().await;
     let js = server.jetstream().await;
-    js.create_stream(protected_stream(&account)).await.unwrap();
+    js.create_stream(approval_stream_config(&account)).await.unwrap();
     let approvals = AttemptApprovals::open(&js, account.clone()).await.unwrap();
     let launch = launch_for(&account);
     let primary = primary_for(&account, &launch);
@@ -350,7 +349,7 @@ async fn stream_loss_or_replacement_fails_closed_with_a_bounded_live_timeout() {
     assert!(*watched_primary.live.borrow());
 
     js.delete_stream(APPROVAL_STREAM).await.unwrap();
-    let replacement = js.create_stream(protected_stream(&account)).await.unwrap();
+    let replacement = js.create_stream(approval_stream_config(&account)).await.unwrap();
     assert!(matches!(
         approvals.revoke_launch(&launch, launch_revision).await,
         Err(GrantError::Unavailable | GrantError::Denied | GrantError::Revoked)

@@ -13,8 +13,10 @@ pub mod wire;
 
 pub use admission::{
     AssistantOutcomeAdmission, AssistantOutcomeAuthority, AssistantOutcomeCommand, AssistantStartAdmission,
-    AssistantStartAuthority, AttemptSource, ChildAdmission, CreateAdmission, DispatchAdmission, ReadyPlanAdmission,
-    ReadyPlanAuthority, SessionAdmission, SessionAdmissionLease, UserMessageAdmission, UserMessageAuthority,
+    AssistantStartAuthority, AttemptEndAdmission, AttemptEndAuthority, AttemptReadyAdmission, AttemptSource,
+    AttemptStartAdmission, ChildAdmission, CreateAdmission, DispatchAdmission, ExecutionAttemptAuthority,
+    ReadyPlanAdmission, ReadyPlanAuthority, SessionAdmission, SessionAdmissionLease, UserMessageAdmission,
+    UserMessageAuthority,
 };
 pub use codec::SessionFactCodec;
 pub use error::SessionError;

@@ -1,3 +1,4 @@
+pub(crate) mod attempts;
 mod constants;
 pub(crate) mod messages;
 
@@ -20,6 +21,8 @@ pub(crate) struct OriginalFact<T> {
 }
 
 pub(crate) struct History {
+    attempts: attempts::Attempts,
+    pub retired: Option<attempts::Retired>,
     pub started: OriginalFact<wire::SessionStarted>,
     pub dispatches: BTreeMap<String, OriginalFact<wire::DelegationDispatched>>,
     pub position: StreamPosition,
@@ -111,9 +114,8 @@ where
     let mut linked = false;
     let mut attempt: Option<OriginalFact<wire::ExecutionAttemptStarted>> = None;
     let mut ready: Option<OriginalFact<wire::ExecutionAttemptReady>> = None;
-    let mut attempts = BTreeSet::new();
-    let mut last_attempt_id = None;
-    let mut last_attempt_number = 0u64;
+    let mut attempts = attempts::Attempts::default();
+    let mut retired = None;
     let mut reservations = BTreeSet::new();
     let mut outcomes = Outcomes::default();
     let mut assistant_starts = Vec::new();
@@ -222,31 +224,16 @@ where
             }
             wire::ExecutionAttemptStarted::FULL_NAME if started.is_some() => {
                 let value: wire::ExecutionAttemptStarted = wire.decode(&original)?;
-                if attempt.is_some()
-                    || value.session_id != key.session_id()
-                    || !valid_id(&value.execution_attempt_id)
-                    || value.session_execution_plan_digest
-                        != started
-                            .as_ref()
-                            .ok_or(SessionError::UnsupportedHistory)?
-                            .value
-                            .execution_plan
-                            .plan_digest
-                    || value.attempt_number != last_attempt_number.checked_add(1).ok_or(SessionError::Limit)?
-                    || value.previous_attempt_id.as_deref().unwrap_or("") != last_attempt_id.as_deref().unwrap_or("")
-                    || value.restored_checkpoint.is_set()
-                    || !value.started_at.is_set()
-                    || !value.host_artifact_ref.is_set()
-                    || !attempts.insert(value.execution_attempt_id.clone())
-                {
+                if attempt.is_some() {
                     return Err(SessionError::UnsupportedHistory);
                 }
-                validate_claim(&value.host_artifact_ref)?;
-                if !(0..1_000_000_000).contains(&value.started_at.nanos) {
-                    return Err(SessionError::UnsupportedHistory);
-                }
-                last_attempt_id = Some(value.execution_attempt_id.clone());
-                last_attempt_number = value.attempt_number;
+                attempts.validate_start(
+                    key,
+                    &started.as_ref().ok_or(SessionError::UnsupportedHistory)?.value,
+                    &value,
+                )?;
+                retired = None;
+                attempts.observe(&value.execution_attempt_id);
                 attempt = Some(OriginalFact {
                     value,
                     original: original.clone(),
@@ -256,23 +243,14 @@ where
             }
             wire::ExecutionAttemptReady::FULL_NAME if attempt.is_some() => {
                 let value: wire::ExecutionAttemptReady = wire.decode(&original)?;
-                if ready.is_some()
-                    || value.session_id != key.session_id()
-                    || value.execution_attempt_id
-                        != attempt
-                            .as_ref()
-                            .ok_or(SessionError::UnsupportedHistory)?
-                            .value
-                            .execution_attempt_id
-                    || !value.ready_at.is_set()
-                    || !value.ready_attestation_ref.is_set()
-                {
+                if ready.is_some() {
                     return Err(SessionError::UnsupportedHistory);
                 }
-                validate_claim(&value.ready_attestation_ref)?;
-                if !(0..1_000_000_000).contains(&value.ready_at.nanos) {
-                    return Err(SessionError::UnsupportedHistory);
-                }
+                attempts::validate_ready(
+                    key,
+                    &attempt.as_ref().ok_or(SessionError::UnsupportedHistory)?.value,
+                    &value,
+                )?;
                 ready_attempts.insert(value.execution_attempt_id.clone());
                 ready = Some(OriginalFact {
                     value,
@@ -356,26 +334,18 @@ where
             }
             wire::ExecutionAttemptEnded::FULL_NAME if attempt.is_some() => {
                 let value: wire::ExecutionAttemptEnded = wire.decode(&original)?;
-                if value.session_id != key.session_id()
-                    || value.execution_attempt_id
-                        != attempt
-                            .as_ref()
-                            .ok_or(SessionError::UnsupportedHistory)?
-                            .value
-                            .execution_attempt_id
-                    || value
-                        .outcome
-                        .as_known()
-                        .is_none_or(|outcome| outcome == wire::AttemptOutcome::ATTEMPT_OUTCOME_UNSPECIFIED)
-                    || !value.ended_at.is_set()
-                {
-                    return Err(SessionError::UnsupportedHistory);
-                }
-                if !(0..1_000_000_000).contains(&value.ended_at.nanos) {
-                    return Err(SessionError::UnsupportedHistory);
-                }
-                attempt = None;
-                ready = None;
+                let active = attempt.take().ok_or(SessionError::UnsupportedHistory)?;
+                attempts::validate_end(key, &active.value, &value)?;
+                retired = Some(attempts::Retired {
+                    start: active,
+                    ready: ready.take(),
+                    end: OriginalFact {
+                        value,
+                        original: original.clone(),
+                        event: source.event.clone(),
+                        ordinal,
+                    },
+                });
                 previous_turns.extend(assistant_starts.drain(..).map(|start| start.turn_id));
                 unbound_turns.clear();
                 for prompt in prompts.values_mut() {
@@ -434,6 +404,8 @@ where
         return Err(SessionError::UnsupportedHistory);
     }
     Ok(Some(History {
+        attempts,
+        retired,
         started: started.ok_or(SessionError::UnsupportedHistory)?,
         dispatches,
         position: previous.ok_or(SessionError::UnsupportedHistory)?,
