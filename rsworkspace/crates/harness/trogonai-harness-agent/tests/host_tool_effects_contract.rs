@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use async_trait::async_trait;
 use futures_executor::block_on;
 use trogonai_harness_agent::parallel_execution::{
-    ParallelAdmission, ParallelToolRunner, StepConditions, ToolRunError, leading_parallel_group,
+    GroupKind, ParallelAdmission, ParallelToolRunner, StepConditions, ToolRunError, leading_parallel_group,
     run_bounded_read_only_calls,
 };
 use trogonai_harness_agent::tool_contracts::ToolExecutionResult;
@@ -628,13 +628,22 @@ fn host_read_groups_keep_captured_permission_and_authority_constraints() {
         call("second", "read", serde_json::json!({})),
     ];
     let group = leading_parallel_group(harness.dispatcher.registry(), &calls);
+    assert_eq!(group.kind, GroupKind::BoundedRead);
+    let asking = StepConditions {
+        awaiting_vision: false,
+        context_delta: false,
+        permission_mode: PermissionMode::Ask,
+        live_authority: false,
+    };
+    assert_eq!(
+        ParallelAdmission::of(asking, group.kind).run_length(group.len),
+        calls.len()
+    );
+    assert_eq!(
+        ParallelAdmission::of(asking, GroupKind::ReadOnly).run_length(group.len),
+        0
+    );
     for conditions in [
-        StepConditions {
-            awaiting_vision: false,
-            context_delta: false,
-            permission_mode: PermissionMode::Ask,
-            live_authority: false,
-        },
         StepConditions {
             awaiting_vision: false,
             context_delta: false,

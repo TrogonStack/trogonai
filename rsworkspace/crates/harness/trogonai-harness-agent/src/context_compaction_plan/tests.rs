@@ -1,4 +1,5 @@
 use std::num::NonZeroU32;
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
 use trogonai_harness_types::execution::{ToolExecutionStep, UserTurn};
 use trogonai_harness_types::history::AssistantHistoryTurn;
 use trogonai_harness_types::persisted_result::{PersistedToolResult, PersistedToolStatus};
@@ -121,8 +122,6 @@ fn only_a_carried_summary_opens_the_source_as_a_prior_handoff() {
 
 #[test]
 fn history_window_rebases_notes_without_replaying_trimmed_tool_state() {
-    use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
-
     let mut turn = AssistantHistoryTurn::new(UserTurn::new("inspect"), "complete");
     for (index, name) in ["expired", "current"].into_iter().enumerate() {
         let id = ToolCallId::new(name).expect("call id");
