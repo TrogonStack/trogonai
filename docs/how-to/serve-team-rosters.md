@@ -2624,6 +2624,15 @@ without repeating the turn. Expect four passes and twelve adapter completions.
 mise run teams:live-handoff --apple --host-replacement
 ```
 
+Add `--decline` to verify that a signed refusal stops Remy before the
+reviewer receives a prompt. Quinn receives the refusal as a reply to the
+original request. The extra case calls the assignment author and Quinn
+once each. With both options, expect five passes and fourteen completions.
+
+```sh
+mise run teams:live-handoff --apple --host-replacement --decline
+```
+
 The issuer and TLS provider endpoints are local test participants.
 These checks cover delivery and operator control. They do not assess
 answer quality or exercise a deployed identity provider.

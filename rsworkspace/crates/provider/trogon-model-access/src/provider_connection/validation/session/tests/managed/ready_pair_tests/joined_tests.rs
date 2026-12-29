@@ -51,6 +51,7 @@ pub(in super::super::super) enum JoinedRpc {
     AssignedBothAutonomous,
     ManagedAssignedBoth,
     ManagedAssignedBothAutonomous,
+    ManagedAssignedDecline,
     ManagedOwnedBoth,
     ManagedOwnedBothAutonomous,
     LostSenderResponse,
@@ -91,6 +92,7 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::AssignedReview
             | JoinedRpc::AssignedBoth
             | JoinedRpc::ManagedAssignedBoth
+            | JoinedRpc::ManagedAssignedDecline
             | JoinedRpc::ManagedOwnedBoth
             | JoinedRpc::OwnedBoth
             | JoinedRpc::LostSenderWorkerHostReplace
@@ -268,6 +270,7 @@ impl ManagedSession {
             | JoinedRpc::AssignedBothAutonomous
             | JoinedRpc::ManagedAssignedBoth
             | JoinedRpc::ManagedAssignedBothAutonomous
+            | JoinedRpc::ManagedAssignedDecline
             | JoinedRpc::ManagedOwnedBoth
             | JoinedRpc::ManagedOwnedBothAutonomous
             | JoinedRpc::LostSenderResponse

@@ -20,6 +20,7 @@ FILTERS = [
     "ready_pair_joined_rpc_two_preissued_guests_managed_over_tls",
     "ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls",
 ]
+DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
 HOST_REPLACEMENT_FILTER = (
     "ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls"
 )
@@ -45,6 +46,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "TMPDIR": str(self.root / "tmp"),
             "usage_apple": "false",
+            "usage_decline": "false",
             "usage_host_replacement": "false",
         }
         self.env.pop("DOCKER_HOST", None)
@@ -107,7 +109,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "roles = ('author', 'session-remy', 'session-quinn')\n"
             "cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
             "count = len(cases)\n"
-            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced'):\n"
+            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review', 'missing-lead'):\n"
             "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
             "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
@@ -115,6 +117,9 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "        if mode == 'duplicate' or (mode == 'misplaced' and i == 0):\n"
             "            print('Local test agent author completed with 42 bytes')\n"
             "        for role in roles:\n"
+            "            if case.endswith('_managed_decline_over_tls'):\n"
+            "                if role == 'session-remy' and mode != 'unexpected-review': continue\n"
+            "                if role == 'session-quinn' and mode == 'missing-lead': continue\n"
             "            if mode == 'misplaced' and i == 1 and role == 'author': continue\n"
             "            print(f'Local test agent {role} completed with 42 bytes')\n"
             "    print(f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
@@ -249,6 +254,27 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("missing real-model completions", result.stderr)
         self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
+
+    def test_decline_requires_sender_receipt_and_no_reviewer_turn(self):
+        env = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_decline": "true"}
+        result = self.run_task(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"--test_arg={DECLINE_FILTER}", self.bazel_call()["argv"])
+        self.assertIn("Passed all 4 handoffs with 11 local adapter completions", result.stdout)
+        for mode in ("unexpected-review", "missing-lead"):
+            with self.subTest(mode=mode):
+                result = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": mode})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(DECLINE_FILTER, result.stderr)
+
+    def test_decline_and_host_replacement_can_run_together(self):
+        result = self.run_task(extra_env={
+            "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+            "usage_decline": "true",
+            "usage_host_replacement": "true",
+        })
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Passed all 5 handoffs with 14 local adapter completions", result.stdout)
 
     def test_honors_provided_docker_host(self):
         path = self.agent()

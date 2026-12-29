@@ -43,6 +43,12 @@ async fn ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls(
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls() {
+    check(JoinedRpc::ManagedAssignedDecline).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_recovers_lost_sender_response_over_tls() {
     check(JoinedRpc::LostSenderResponse).await;
 }
@@ -204,6 +210,7 @@ impl ManagedSession {
             JoinedRpc::ManagedLostSenderResponse
                 | JoinedRpc::ManagedAssignedBoth
                 | JoinedRpc::ManagedAssignedBothAutonomous
+                | JoinedRpc::ManagedAssignedDecline
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::ManagedOwnedBothAutonomous
                 | JoinedRpc::ManagedLostSenderWorkerHostReplace
@@ -216,10 +223,12 @@ impl ManagedSession {
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::ManagedOwnedBothAutonomous
         );
+        let decline = matches!(case, JoinedRpc::ManagedAssignedDecline);
         let signed = matches!(
             case,
             JoinedRpc::AssignedBoth
                 | JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedAssignedDecline
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::OwnedBoth
                 | JoinedRpc::LostSenderWorkerHostReplace
@@ -427,21 +436,29 @@ impl ManagedSession {
             .await
             .unwrap();
             if signed {
-                host.answer_review(&id, "security").await.unwrap();
+                host.answer_review(&id, if decline { "decline" } else { "security" })
+                    .await
+                    .unwrap();
             }
-            let prompt = check_review_prompt(&mut review_prompts, signed).await;
-            ensure_assigned_prompt(&prompt, &task).unwrap();
-            if managed {
-                let relay = broker.relay().await;
-                assert_relay_busy(&relay, &review_pin).await;
-                assert_relay_busy(&relay, &lead_pin).await;
-                assert_eq!(custody.audit.releases().len(), releases);
-                approve_exact_turn(broker, reviewer, review_routes, &review, review_turn, &prompt).await;
-            }
-            let reply = review_provider
-                .answer(review_turn, &review_pin, custody, &prompt)
-                .await
-                .unwrap();
+            let reply = if decline {
+                // Decline skips the reviewer ACP client and Session turn. The
+                // correlated Peer reply is the fixed text, not a model answer.
+                "No review ran because the signed review choice was declined or expired.".to_owned()
+            } else {
+                let prompt = check_review_prompt(&mut review_prompts, signed).await;
+                ensure_assigned_prompt(&prompt, &task).unwrap();
+                if managed {
+                    let relay = broker.relay().await;
+                    assert_relay_busy(&relay, &review_pin).await;
+                    assert_relay_busy(&relay, &lead_pin).await;
+                    assert_eq!(custody.audit.releases().len(), releases);
+                    approve_exact_turn(broker, reviewer, review_routes, &review, review_turn, &prompt).await;
+                }
+                review_provider
+                    .answer(review_turn, &review_pin, custody, &prompt)
+                    .await
+                    .unwrap()
+            };
             let prompt = check_review_prompt(&mut lead_prompts, false).await;
             ensure_assigned_prompt(&prompt, &reply).unwrap();
             let page = host.activity().await.unwrap();
@@ -457,7 +474,7 @@ impl ManagedSession {
                     .any(|entry| entry.reply_to.as_ref() == Some(&id) && entry.reserved_turns == Some(1))
             );
             if managed {
-                assert_eq!(custody.audit.releases().len(), releases + 1);
+                assert_eq!(custody.audit.releases().len(), releases + if decline { 0 } else { 1 });
                 approve_exact_turn(broker, self, routes, &author, lead_turn, &prompt).await;
             }
             lead_provider
@@ -783,9 +800,20 @@ impl ManagedSession {
             u64::from(lost_worker || (signed && !owned))
         );
         if managed {
-            assert_eq!(custody.audit.releases().len(), releases + 2);
+            assert_eq!(custody.audit.releases().len(), releases + if decline { 1 } else { 2 });
         }
-        assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());
+        assert!(lead_pin.expected.get().is_some());
+        if decline {
+            // Same zero-ACP and no-invocation checks as AssignedDecline: the
+            // preissued reviewer stream stays empty and never spends its turn.
+            let prefix = acp_nats::AcpPrefix::new("checkout_reviewer").unwrap();
+            let name = acp_nats::nats::AcpStream::Commands.stream_name(&prefix);
+            let mut stream = js.get_stream(name).await.unwrap();
+            assert_eq!(stream.info().await.unwrap().state.last_sequence, 0);
+            assert!(review_pin.expected.get().is_none());
+        } else {
+            assert!(review_pin.expected.get().is_some());
+        }
         // Activity is scoped to live bindings. Retirement must remove the rows.
         assert!(host.activity().await.unwrap().entries.is_empty());
         for (ready, pin, runtime, key, issued) in inventory {
