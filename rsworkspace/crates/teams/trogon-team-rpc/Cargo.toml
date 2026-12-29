@@ -17,6 +17,10 @@ path = "src/bin/team-work/main.rs"
 name = "project-lifecycle-feed"
 path = "src/bin/project-lifecycle-feed/main.rs"
 
+[[bin]]
+name = "agent-placement"
+path = "src/bin/agent-placement/main.rs"
+
 [lints]
 workspace = true
 

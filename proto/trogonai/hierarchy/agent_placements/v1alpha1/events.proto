@@ -1,0 +1,21 @@
+edition = "2024";
+
+package trogonai.hierarchy.agent_placements.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/hierarchy/agent_placements/v1alpha1/agent_moved.proto";
+import "trogonai/hierarchy/agent_placements/v1alpha1/agent_placed.proto";
+import "trogonai/hierarchy/agent_placements/v1alpha1/agent_removed.proto";
+
+// AgentPlacementEvent is the placement stream's event union. An unset or
+// unknown event rejects replay; skipping a move or removal could leave Team
+// readers with a stale Project for the Agent.
+message AgentPlacementEvent {
+  oneof event {
+    option (buf.validate.oneof).required = true;
+
+    AgentPlaced agent_placed = 1;
+    AgentMoved agent_moved = 2;
+    AgentRemoved agent_removed = 3;
+  }
+}

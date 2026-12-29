@@ -1,0 +1,59 @@
+edition = "2024";
+
+package trogonai.hierarchy.agent_placements.v1alpha1;
+
+import "trogon/error/v1alpha1/options.proto";
+
+// Schema-only rejection templates for the hierarchy.agent_placements module's
+// DeciderService error channel. These messages are never encoded. Live Project
+// checks, Team reads, and policy membership keep their own failure contracts;
+// this fold owns only placement identity and revisioned mutations.
+message AgentPlacementCommandInvalidError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "hierarchy.agent_placements"
+    reason: "AGENT_PLACEMENT_COMMAND_INVALID"
+    message: "The command violates the Agent placement contract."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message AgentAlreadyPlacedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "hierarchy.agent_placements"
+    reason: "AGENT_ALREADY_PLACED"
+    message: "The Agent already has a hierarchy placement; use MoveAgent to change Project."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message AgentNotPlacedError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "hierarchy.agent_placements"
+    reason: "AGENT_NOT_PLACED"
+    message: "The Agent has no hierarchy placement to move or remove."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message AgentPlacementSourceMismatchError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "hierarchy.agent_placements"
+    reason: "AGENT_PLACEMENT_SOURCE_MISMATCH"
+    message: "The explicit source Project does not match the Agent's current placement."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}
+
+message AgentPlacementIdentityMismatchError {
+  option (trogon.error.v1alpha1.message).template = {
+    domain: "hierarchy.agent_placements"
+    reason: "AGENT_PLACEMENT_IDENTITY_MISMATCH"
+    message: "The command names a different tenant or Agent from this placement history."
+    code: FAILED_PRECONDITION
+    visibility: VISIBILITY_PUBLIC
+  };
+}

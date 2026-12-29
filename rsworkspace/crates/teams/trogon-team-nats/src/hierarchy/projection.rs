@@ -1,13 +1,8 @@
 //! Owner-side JetStream projection for `RESOURCE_HIERARCHY`.
 //!
-//! # Upstream gap
-//!
-//! This repository has no production hierarchy Decider stream or owner event
-//! feed that could drive these writes. [`ResourceHierarchyProjection`] is only
-//! the tenant-scoped adapter the trusted hierarchy owner calls once it already
-//! holds authoritative placement facts. It does not invent hierarchy authority,
-//! create or recreate the bucket, or grant Team consumers write access. Team
-//! hosts continue to read only through [`super::LiveTeamHierarchy`].
+//! The hierarchy owner publishes committed Project and Agent history through
+//! [`super::ProjectLifecycleFeed`] and [`super::AgentPlacementFeed`]. The owner
+//! opens existing resources. Team hosts read through [`super::LiveTeamHierarchy`].
 //!
 //! # Key contract
 //!
@@ -192,6 +187,31 @@ impl ResourceHierarchyProjection {
         #[cfg(test)]
         self.pause_after_observation().await;
         self.commit_agent(&key, Bytes::copy_from_slice(payload), expected_revision, head)
+            .await
+    }
+
+    /// A committed re-placement can replace only the observed deletion.
+    pub(super) async fn reinstate_agent(
+        &self,
+        agent: &AgentId,
+        project: &ProjectId,
+        revision: u64,
+    ) -> Result<u64, TeamServiceError> {
+        if !exact_id(&agent.value) || !exact_id(&project.value) || revision == 0 {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        let head = self.store.stream_head().await?;
+        self.require_live_project(project).await?;
+        let key = agent_key(&self.tenant, agent);
+        let current = self
+            .store
+            .read_revision(&key)
+            .await?
+            .ok_or(TeamServiceError::Conflict)?;
+        if current.operation != kv::Operation::Delete || current.revision != revision {
+            return Err(TeamServiceError::Conflict);
+        }
+        self.commit_agent(&key, Bytes::copy_from_slice(project.value.as_bytes()), revision, head)
             .await
     }
 

@@ -551,7 +551,7 @@ async fn refuse_checkpoint_past_tail_and_deleted_checkpoint() -> TestResult {
     let checkpoint = &fixture.feed.checkpoint;
     let key = checkpoint.key.clone();
     bucket
-        .put(&key, checkpoint.record(super::CheckpointSequence::new(2)).encode())
+        .put(&key, checkpoint.encode_record(super::CheckpointSequence::new(2)))
         .await?;
     assert!(matches!(
         fixture.feed.catch_up().await,

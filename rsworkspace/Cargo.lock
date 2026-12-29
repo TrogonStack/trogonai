@@ -12628,6 +12628,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "trogon-agent-placement-domain"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "buffa-types",
+ "serde",
+ "thiserror 2.0.21",
+ "trogon-decider",
+ "trogonai-proto",
+]
+
+[[package]]
 name = "trogon-agent-vault-domain"
 version = "0.1.0"
 dependencies = [
@@ -16097,6 +16109,8 @@ dependencies = [
  "sha2 0.11.3",
  "thiserror 2.0.21",
  "tokio",
+ "trogon-agent-placement-domain",
+ "trogon-decider",
  "trogon-decider-nats",
  "trogon-decider-runtime",
  "trogon-nats",

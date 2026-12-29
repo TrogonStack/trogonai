@@ -1,0 +1,31 @@
+edition = "2024";
+
+package trogonai.hierarchy.agent_placements.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogon/hierarchy/v1alpha1/node.proto";
+import "trogonai/agents/agents/v1alpha1/identity.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+
+// Relocates a placed Agent to another live Project in the same tenant.
+// Dispatch requires a nonempty Decider command_id and the original positive
+// expected_revision (StreamUnchanged); retries preserve both. source_project_id
+// must match the folded current placement; birth parent and membership never
+// substitute for that source. Destination liveness is an admission check.
+// When source_project_id already equals project_id, the concurrency check
+// succeeds without an event. A changed destination emits AgentMoved. The
+// authenticated actor is envelope provenance, not a field here.
+message MoveAgent {
+  option (buf.validate.message).cel = {
+    id: "move_agent.exact_ids"
+    message: "tenant, agent, and project ids must be exact and unambiguous"
+    expression: "this.tenant.value.trim() == this.tenant.value && size(bytes(this.tenant.value)) > 0 && size(bytes(this.tenant.value)) <= 128 && !this.tenant.value.contains('*') && !this.tenant.value.contains('>') && !this.tenant.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*') && this.agent_id.value.trim() == this.agent_id.value && size(bytes(this.agent_id.value)) > 0 && size(bytes(this.agent_id.value)) <= 128 && !this.agent_id.value.contains('*') && !this.agent_id.value.contains('>') && !this.agent_id.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*') && this.source_project_id.value.trim() == this.source_project_id.value && size(bytes(this.source_project_id.value)) > 0 && size(bytes(this.source_project_id.value)) <= 128 && !this.source_project_id.value.contains('*') && !this.source_project_id.value.contains('>') && !this.source_project_id.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*') && this.project_id.value.trim() == this.project_id.value && size(bytes(this.project_id.value)) > 0 && size(bytes(this.project_id.value)) <= 128 && !this.project_id.value.contains('*') && !this.project_id.value.contains('>') && !this.project_id.value.matches('.*[\\x00-\\x1f\\x7f-\\x9f].*')"
+  };
+
+  trogon.hierarchy.v1alpha1.NodeId tenant = 1 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 2 [features.field_presence = LEGACY_REQUIRED];
+  // Explicit current placement; fold refuses a mismatched source.
+  trogonai.projects.projects.v1alpha1.ProjectId source_project_id = 3 [features.field_presence = LEGACY_REQUIRED];
+  // Destination Project after the move.
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 4 [features.field_presence = LEGACY_REQUIRED];
+}

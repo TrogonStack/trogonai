@@ -9,6 +9,7 @@ publish = false
 workspace = true
 
 [dependencies]
+trogon-agent-placement-domain = { workspace = true }
 trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 async-nats = { workspace = true, features = ["jetstream", "kv", "server_2_12"] }
@@ -21,12 +22,13 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
+trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-team = { path = "../trogon-team" }
 trogon-team-service = { path = "../trogon-team-service" }
-trogonai-proto = { workspace = true, features = ["teams-runtime", "project-memberships"] }
+trogonai-proto = { workspace = true, features = ["teams-runtime", "project-memberships", "hierarchy-agent-placements"] }
 uuid = { workspace = true }
 zeroize = { workspace = true }
 
