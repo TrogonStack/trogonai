@@ -108,6 +108,8 @@ world terminal {
   import clipboard;
   import url-opener;
   import terminal-host;
+  import language-sessions;
+  import guest-journal;
   import artifacts;
   import images;
   import trogonstack:trogonai-mcp/client@0.2.0;

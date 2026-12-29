@@ -2,8 +2,11 @@ use std::fs;
 use std::task::Poll;
 
 use super::*;
+use trogonai_harness_contracts::permission::HeldReadResource;
+use trogonai_harness_host::DirectoryTree;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use trogonai_harness_host::FileDescriptorLimit as _;
+use trogonai_harness_host_native::NativeDirectoryTree;
 
 use crate::workspace_files::{MutationTarget, Precondition, WorkspaceChange, WorkspaceFileError, WorkspaceFileLimits};
 
@@ -235,10 +238,6 @@ fn a_wit_candidates_request_maps_to_the_host_and_ignores_grep_shaping() {
 }
 
 fn approved_directory(path: &Path) -> trogonai_harness_contracts::permission::ApprovedReadTarget {
-    use trogonai_harness_contracts::permission::{HeldReadResource, ResolvedReadTarget};
-    use trogonai_harness_host::{Child, Directory, DirectoryTree};
-    use trogonai_harness_host_native::NativeDirectoryTree;
-
     let canonical = fs::canonicalize(path).expect("canonical outside root");
     let mut directory = futures_executor::block_on(NativeDirectoryTree::new().root()).expect("filesystem root");
     for component in canonical.components().skip(1) {

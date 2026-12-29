@@ -96,7 +96,10 @@ harness_component_directory(
 # same components the release embeds, so the binary can trust it as its own.
 harness_precompiled_components(
     name = "release_precompiled_tool_components",
-    components = ":release_tool_components",
+    components = [
+        ":release_tool_components",
+        "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-hosted-acp_component",
+    ],
     visibility = ["//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__"],
 )
 

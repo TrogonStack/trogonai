@@ -168,7 +168,7 @@ impl HookComponent {
         self.name.as_str()
     }
 
-    fn handles(&self, event: HookEvent) -> bool {
+    pub(crate) fn handles(&self, event: HookEvent) -> bool {
         self.events.contains(&event)
     }
 

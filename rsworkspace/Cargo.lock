@@ -16695,6 +16695,7 @@ dependencies = [
  "futures-util",
  "trogonai-harness-acp",
  "trogonai-harness-config",
+ "trogonai-harness-contracts",
  "trogonai-harness-guest-runtime",
  "trogonai-harness-host",
  "trogonai-harness-session",

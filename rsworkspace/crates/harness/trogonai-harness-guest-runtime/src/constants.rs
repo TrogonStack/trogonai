@@ -39,3 +39,10 @@ pub(crate) const UNDECIDED_ATTEMPTS: usize = 3;
 /// The pause before asking again when the host's store could not decide. A closing store
 /// stays undecided until its session is gone, so asking at once would spin.
 pub(crate) const UNDECIDED_PAUSE: std::time::Duration = std::time::Duration::from_millis(20);
+
+pub(crate) const DEFAULT_WINDOW_LIMIT: usize = 4096;
+pub(crate) const DEFAULT_WINDOW_NANOS: u64 = 10_000_000_000;
+pub(crate) const DEFAULT_DEDUPE_CAPACITY: usize = 4096;
+pub(crate) const MAX_IDENTIFIER_BYTES: usize = 128;
+pub(crate) const MAX_SHORT_LABEL_BYTES: usize = 64;
+pub(crate) const MAX_CONTEXT_PATH_BYTES: usize = 256;

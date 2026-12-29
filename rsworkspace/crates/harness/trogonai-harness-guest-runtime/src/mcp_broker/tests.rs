@@ -146,9 +146,34 @@ fn a_tool_result_says_what_it_carried_that_is_not_text() {
         .map(|line| serde_json::from_str(line).expect("each block is JSON"))
         .collect();
     assert_eq!(parsed[0]["uri"], "file:///a.md");
+    assert_eq!(parsed[0].get("title"), Some(&Value::Null));
+    assert_eq!(parsed[0]["size"], 3);
     assert_eq!(parsed[1]["resource"]["text"], "inside");
     assert_eq!(parsed[2]["mimeType"], "audio/wav");
+    assert_eq!(parsed[2]["delivery"], "audio content was not sent to the model");
     assert_eq!(parsed.len(), 3, "the structured copy is not repeated");
+}
+
+#[test]
+fn a_binary_resource_describes_delivery_without_sending_its_bytes() {
+    let resource = types::EmbeddedResource {
+        uri: "file:///a.bin".to_owned(),
+        media_type: Some("application/octet-stream".to_owned()),
+        annotations_json: None,
+        metadata_json: None,
+        data: types::ResourceData::Blob(vec![1, 2, 3]),
+    };
+    let read = call_result(result(vec![types::ContentValue::Embedded(resource)], None));
+    let parsed: Value = serde_json::from_str(&read.model_output).expect("resource block");
+    assert_eq!(parsed["type"], "resource");
+    let description = &parsed["resource"];
+    assert_eq!(description["uri"], "file:///a.bin");
+    assert_eq!(description["mimeType"], "application/octet-stream");
+    assert_eq!(
+        description["delivery"],
+        "binary resource content was not sent to the model"
+    );
+    assert_eq!(description.as_object().expect("resource description").len(), 3);
 }
 
 #[test]

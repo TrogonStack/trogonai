@@ -1,4 +1,4 @@
-//! Typed conversions for the contract-only configured MCP client role.
+//! Typed conversions for the configured MCP client role.
 
 use serde_json::{Map, Value};
 use trogonai_harness_mcp::call_result::{InputRequired, LegacyUrlPhase};

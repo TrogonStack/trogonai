@@ -78,7 +78,7 @@ pub use invocation::{
     ByteBudget, Invocation, InvocationError, InvocationInfo, InvocationInput, InvocationRegistry, WorkspaceScopeId,
 };
 pub use native_tool_roles::{CompiledToolRoles, EmptyToolComponentPathError, NativeToolRoles, ToolComponentPath};
-pub use precompiled::precompile_component;
+pub use precompiled::{load_embedded_component, precompile_component, precompile_metered_component};
 pub use trogonai_harness_host_native::EmbeddedComponent;
 use trogonai_harness_host_native::component_engine_config as engine_config;
 
@@ -365,9 +365,13 @@ pub fn engine() -> anyhow::Result<Engine> {
 /// Set fuel before instantiating any guest. This engine uses fuel yields in
 /// place of epoch ticks, so a busy guest needs no separate timer thread.
 pub fn metered_engine() -> anyhow::Result<Engine> {
+    pooled_engine(metered_engine_config())
+}
+
+fn metered_engine_config() -> Config {
     let mut config = engine_config();
     config.epoch_interruption(false).consume_fuel(true);
-    pooled_engine(config)
+    config
 }
 
 /// [`engine`], keeping compiled code in the `cache` directory, so a component

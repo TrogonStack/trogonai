@@ -2,9 +2,8 @@
 //!
 //! The tool answers in the terms the model already uses for files: a path
 //! relative to the workspace, a one-based line, and the symbol's name as it is
-//! written on that line. It never asks the model for a column, because a model
-//! counting characters miscounts; it finds the name on the line, and asks which
-//! one when the name is there twice.
+//! written on that line. A guest without file access instead supplies the
+//! character column returned by the language server.
 //!
 //! The same rendering serves two readers: the step that just changed files,
 //! which is told only what it introduced and what it fixed, and a model that
@@ -163,6 +162,13 @@ pub struct LspTool {
     spec: ToolSpec,
     services: Arc<dyn LanguageServices>,
     deadline: Duration,
+    addressing: Addressing,
+}
+
+#[derive(Clone, Copy)]
+enum Addressing {
+    NamedSymbol,
+    Position,
 }
 
 impl std::fmt::Debug for LspTool {
@@ -179,41 +185,67 @@ impl LspTool {
     /// Never in practice: the shipped name is a valid tool name.
     #[must_use]
     pub fn new(services: Arc<dyn LanguageServices>, deadline: Duration) -> Self {
+        Self::with_addressing(services, deadline, Addressing::NamedSymbol)
+    }
+
+    /// The guest cannot read source to find a symbol on a line. Accept
+    /// positions from document and workspace symbol results directly.
+    #[must_use]
+    pub fn by_position(services: Arc<dyn LanguageServices>, deadline: Duration) -> Self {
+        Self::with_addressing(services, deadline, Addressing::Position)
+    }
+
+    fn with_addressing(services: Arc<dyn LanguageServices>, deadline: Duration, addressing: Addressing) -> Self {
+        let mut properties = vec![
+            ("operation", Property::bare_string().variants(&OPERATIONS)),
+            (
+                "path",
+                Property::string(
+                    "The file to ask about, relative to the workspace root. Required for every operation except workspace_symbols.",
+                ),
+            ),
+            (
+                "line",
+                Property::integer("The one-based line the symbol is on. For definition, references and hover.")
+                    .minimum(1),
+            ),
+        ];
+        let description = match addressing {
+            Addressing::NamedSymbol => {
+                properties.extend([
+                    ("symbol", Property::string("The symbol's name exactly as written on that line. For definition, references and hover.")),
+                    ("occurrence", Property::integer("Which appearance of the name on the line, counting from 1, when it appears more than once.").minimum(1)),
+                ]);
+                DESCRIPTION
+            }
+            Addressing::Position => {
+                properties.push((
+                    "column",
+                    Property::integer("The one-based character column. For definition, references and hover.")
+                        .minimum(1),
+                ));
+                "Ask the configured language server about code. Use diagnostics or document_symbols with a path, or workspace_symbols with a query. For definition, references and hover, pass the path, line and column from a symbol or location."
+            }
+        };
+        properties.extend([
+            (
+                "query",
+                Property::string("The name, or part of it, to search for. For workspace_symbols."),
+            ),
+            (
+                "format",
+                Property::string(
+                    "text (the default) to read; json for a program to filter, as code mode's lsp.* calls use.",
+                )
+                .variants(&["text", "json"]),
+            ),
+        ]);
         Self {
+            addressing,
             spec: ToolSpec {
                 name: shipped_name("lsp"),
-                description: DESCRIPTION.into(),
-                input_schema: ObjectSchema::closed(
-                    vec![
-                        ("operation", Property::bare_string().variants(&OPERATIONS)),
-                        (
-                            "path",
-                            Property::string("The file to ask about, relative to the workspace root. Required for every operation except workspace_symbols."),
-                        ),
-                        (
-                            "line",
-                            Property::integer("The one-based line the symbol is on. For definition, references and hover.").minimum(1),
-                        ),
-                        (
-                            "symbol",
-                            Property::string("The symbol's name exactly as written on that line. For definition, references and hover."),
-                        ),
-                        (
-                            "occurrence",
-                            Property::integer("Which appearance of the name on the line, counting from 1, when it appears more than once.").minimum(1),
-                        ),
-                        (
-                            "query",
-                            Property::string("The name, or part of it, to search for. For workspace_symbols."),
-                        ),
-                        (
-                            "format",
-                            Property::string("text (the default) to read; json for a program to filter, as code mode's lsp.* calls use.").variants(&["text", "json"]),
-                        ),
-                    ],
-                    vec!["operation"],
-                )
-                .to_value(),
+                description: description.into(),
+                input_schema: ObjectSchema::closed(properties, vec!["operation"]).to_value(),
                 risk: ToolRisk::ReadOnly,
                 // A path when the operation names one, the workspace when it
                 // searches the whole of it.
@@ -289,27 +321,39 @@ impl LspTool {
                 (Query::DocumentSymbols { path }, subject)
             }
             _ => {
-                fields.only(
-                    &["operation", "path", "line", "symbol", "occurrence", "format"],
-                    UnknownField::NotAllowed,
-                )?;
+                let allowed: &[&str] = match self.addressing {
+                    Addressing::NamedSymbol => &["operation", "path", "line", "symbol", "occurrence", "format"],
+                    Addressing::Position => &["operation", "path", "line", "column", "format"],
+                };
+                fields.only(allowed, UnknownField::NotAllowed)?;
                 let resolved = resolve(&fields.required_string("path")?, &root, context).await?;
                 let line = required_line(fields)?;
-                let symbol = fields.required_string("symbol")?;
-                let occurrence = fields.optional_integer("occurrence", 1, "positive")?;
                 let path = resolved.as_path().to_path_buf();
-                let text = context
-                    .host
-                    .file_system()
-                    .read_to_string(&path)
-                    .await
-                    .map_err(|error| {
-                        ToolError::Denied(format!("{} could not be read: {error}", shown(&resolved, &root)))
-                    })?;
                 let shown_path = shown(&resolved, &root);
-                let column = find_symbol(&text, &shown_path, line, &symbol, occurrence)?;
+                let (column, subject) = match self.addressing {
+                    Addressing::NamedSymbol => {
+                        let symbol = fields.required_string("symbol")?;
+                        let occurrence = fields.optional_integer("occurrence", 1, "positive")?;
+                        let text = context
+                            .host
+                            .file_system()
+                            .read_to_string(&path)
+                            .await
+                            .map_err(|error| ToolError::Denied(format!("{shown_path} could not be read: {error}")))?;
+                        let column = find_symbol(&text, &shown_path, line, &symbol, occurrence)?;
+                        (column, format!("`{symbol}` at {shown_path}:{line}:{column}"))
+                    }
+                    Addressing::Position => {
+                        let column = fields
+                            .optional_integer("column", 1, "positive")?
+                            .and_then(|column| u32::try_from(column).ok())
+                            .ok_or_else(|| {
+                                ToolError::InvalidArguments("lsp requires a positive 32-bit column".into())
+                            })?;
+                        (column, format!("{shown_path}:{line}:{column}"))
+                    }
+                };
                 let position = Position { line, column };
-                let subject = format!("`{symbol}` at {shown_path}:{line}:{column}");
                 let query = match operation {
                     "definition" => Query::Definition { path, position },
                     "references" => Query::References {
@@ -722,12 +766,13 @@ fn symbol_line(symbol: &Symbol, path: Option<String>) -> String {
     if let Some(container) = &symbol.container {
         let _ = write!(line, " (in {container})");
     }
+    let start = &symbol.location.start;
     match path {
         Some(path) => {
-            let _ = write!(line, "  {path}:{}", symbol.location.start.line);
+            let _ = write!(line, "  {path}:{}:{}", start.line, start.column);
         }
         None => {
-            let _ = write!(line, "  line {}", symbol.location.start.line);
+            let _ = write!(line, "  line {}, column {}", start.line, start.column);
         }
     }
     line

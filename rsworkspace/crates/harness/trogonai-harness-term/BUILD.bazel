@@ -21,7 +21,11 @@ workspace_crate(
                 "import trogonstack:trogonai/host-skills@0.1.0",
                 "export trogonstack:trogonai/agent@0.1.0",
             ],
-            "require": ["export trogonstack:trogonai/terminal-lifecycle@0.1.0"],
+            "require": [
+                "export trogonstack:trogonai/terminal-lifecycle@0.1.0",
+                "import trogonstack:trogonai/language-sessions@0.1.0",
+                "import trogonstack:trogonai/guest-journal@0.1.0",
+            ],
         },
     },
 )
