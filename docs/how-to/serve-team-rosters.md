@@ -457,6 +457,41 @@ read access to the registry. Keep writes with the Agent platform.
    the worker. Reopen the protected stores and obtain fresh authority
    before starting another worker.
 
+## Generate client permissions for a tenant account
+
+Run `team-grants` offline for each client connection. Use the same
+tenant, caller and connection ID that the client will use. For example,
+a dedicated channel reader and writer needs only the channel grant.
+
+```sh
+team-grants --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CHANNEL_CONNECTION_ID" --grant channel
+```
+
+Review the JSON and apply it as the NATS user's `permissions` block
+inside that tenant's account. The command does not issue credentials,
+change a broker or enroll a Session. Publish subjects identify the
+caller. The tenant account provides isolation between tenants. Never
+reuse this block in a shared account.
+
+Repeat `--grant` for each service the connection needs. For example,
+a private role worker uses `--grant peer --grant private-role` plus
+the separate ACP permissions for its assigned Session. The only
+subscription in the generated block is the connection's reply inbox.
+
+| Grant | Permitted requests |
+| --- | --- |
+| `peer` | Enrollment, heartbeat, detach, roster, send, status, batch preparation and acknowledgment |
+| `channel` | List, join, leave, read, post and advance a reader cursor |
+| `work` | List, get, claim, renew and complete ordinary work |
+| `private-role` | List, get, claim private work and complete it |
+| `job` | Get a job, submit a step result and submit a review |
+| `input` | Request and read a review choice. Only a signed person can answer. |
+
+The command rejects duplicate grants and combining `work` with
+`private-role`. Use separate connections for those workers. The host
+still checks the current assignment, membership and operation policy.
+
 ## Enable private assignments
 
 Use one active Team host for a tenant account. Stop the old host before
@@ -563,7 +598,8 @@ launch authority and dedicated ACP Sessions.
 1. Grant each worker only its own Peer methods on
    `peer.v1.<caller>.PeerService.<method>` and replies under
    `_INBOX.<tenant>.<caller>.<connection>.>`. Generate the exact grants with
-   `PeerPermissions::for_connection`. A running worker also needs its own
+   [`team-grants --grant peer`](#generate-client-permissions-for-a-tenant-account)
+   or `PeerPermissions::for_connection`. A running worker also needs its own
    ACP bridge permissions. Dedicate one prefix and its streams to each
    Session. The worker subscribes to `<prefix>.v1.session.*.client.>`
    and publishes `agent.prompt` and `agent.cancel` only for its native
@@ -1705,9 +1741,11 @@ before retrying. The Console cannot publish or reopen a ceiling.
 
 ### Claim from an enrolled Agent
 
-Use a dedicated connection and reply inbox as for `team-channel`. Add the
-required publish subjects from `trogon_team_rpc::work_publish_subjects` to
-the worker's permissions. Use `job_publish_subjects` for job participants.
+Use a dedicated connection and reply inbox as for `team-channel`. Use
+`team-grants` with `--grant work` for ordinary claims or
+`--grant private-role` for private assignments. The full
+`trogon_team_rpc::work_publish_subjects` set includes both claim methods.
+Use `--grant job` for job participants.
 Grant these independently. Neither set includes the administrator methods.
 
 In a tenant account the subject is

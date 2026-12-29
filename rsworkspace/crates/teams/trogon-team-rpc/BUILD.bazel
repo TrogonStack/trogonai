@@ -12,12 +12,14 @@ exports_files(
 workspace_crate(
     env = {
         "TROGONAI_TEAM_TEST_CHANNEL": "$(rootpath :team-channel)",
+        "TROGONAI_TEAM_TEST_GRANTS": "$(rootpath :team-grants)",
         "TROGONAI_TEAM_TEST_HOST": "$(rootpath :trogon-team-rpc_bin)",
         "TROGONAI_TEAM_TEST_PEER": "$(rootpath :team-peer)",
         "TROGONAI_TEAM_TEST_WORK": "$(rootpath :team-work)",
     },
     unit_test_data = [
         ":team-channel",
+        ":team-grants",
         ":team-peer",
         ":team-work",
         ":trogon-team-rpc_bin",
