@@ -2588,38 +2588,36 @@ standard output within 90 seconds. A failed invocation fails the test.
 
 Use a Mac with macOS 26 or later, the macOS 27 SDK or later, Docker
 and a working Apple Intelligence on-device model. From the repository
-root, compile the [local adapter](../../rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift)
-and run both managed handoffs. The subshell removes the executable on exit.
+root, run the three managed handoff checks.
 
 ```sh
-(
-  set -eu
-  scratch=$(mktemp -d)
-  trap 'rm -f "$scratch/team-local-model" && rmdir "$scratch"' EXIT
-  TROGONAI_TEAM_TEST_AGENT="$(cd "$scratch" && pwd)/team-local-model"
-  xcrun swiftc -warnings-as-errors \
-    rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift \
-    -o "$TROGONAI_TEAM_TEST_AGENT"
-  DOCKER_HOST=$(docker context inspect --format '{{.Endpoints.docker.Host}}')
-  export DOCKER_HOST TROGONAI_TEAM_TEST_AGENT
-  mise exec -- bazel test --config=ci --strategy=TestRunner=local \
-    --test_env=DOCKER_HOST --test_env=TROGONAI_TEAM_TEST_AGENT \
-    --test_env=RUST_MIN_STACK=67108864 --test_arg=--test-threads=1 \
-    --test_arg=ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls \
-    --test_arg=ready_pair_joined_rpc_two_preissued_guests_managed_over_tls \
-    --test_arg=--nocapture --nocache_test_results --test_output=all --test_timeout=1200 \
-    //rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test
-)
+mise run teams:live-handoff --apple
 ```
 
-Expect two passes, zero ignored tests and a completion byte count for
-`author`, `session-remy` and `session-quinn` in each test. An unavailable
-model fails the run. Both tests check that Remy receives Quinn's exact
-request and Quinn receives Remy's exact reply. The autonomous case
-omits operator input. The signed case submits a security choice through
-the Team host and checks that it reaches Remy before the untrusted
-message. The issuer and TLS provider endpoints are local test participants.
-This checks message delivery and operator control. It does not evaluate
+The task compiles the [local adapter](../../rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift)
+in a temporary directory and removes it on exit. To use another trusted
+local adapter, set `TROGONAI_TEAM_TEST_AGENT` to its absolute executable
+path and run `mise run teams:live-handoff` without `--apple`. The task
+refuses to run without an adapter. It uses `DOCKER_HOST` when set and
+otherwise reads the active Docker context.
+
+Each check sends Quinn’s request to Remy and verifies the exact reply
+back at Quinn. The checks use separate Sessions and a disposable TLS broker.
+
+1. Remy answers without operator input.
+2. The Team host passes a signed review choice to Remy before the untrusted
+   assignment text.
+3. The sender loses the response and recovers the recorded result without
+   repeating the model turn.
+
+Expect three passes, no ignored tests and nine adapter completions.
+Each case must record one completion for each of `author`, `session-remy`
+and `session-quinn`. The task suppresses raw test output because a failed
+assertion can contain message text. A failed check, missing response or
+duplicate invocation fails the run.
+
+The issuer and TLS provider endpoints are local test participants.
+These checks cover delivery and operator control. They do not assess
 answer quality or exercise a deployed identity provider.
 
 ### Check worker recovery and Session ownership

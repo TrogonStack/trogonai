@@ -1,0 +1,324 @@
+"""Exercise the local teams:live-handoff mise task with isolated stubs."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+TASK = ROOT / ".config/mise/tasks/teams/live-handoff"
+SWIFT_REL = Path("rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift")
+TARGET = "//rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test"
+FILTERS = [
+    "ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls",
+    "ready_pair_joined_rpc_two_preissued_guests_managed_over_tls",
+    "ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls",
+]
+
+
+def write_executable(path: Path, content: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return path
+
+
+class TeamsLiveHandoffTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(prefix="teams-live-handoff-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+        self.calls = self.root / "calls.jsonl"
+        self.env = {
+            **os.environ,
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "TMPDIR": str(self.root / "tmp"),
+            "usage_apple": "false",
+        }
+        self.env.pop("DOCKER_HOST", None)
+        self.env.pop("TROGONAI_TEAM_TEST_AGENT", None)
+        (self.root / "tmp").mkdir()
+        self.task_root = self.root / "repo"
+        self.install_task_tree()
+        self.write_default_tools()
+
+    def install_task_tree(self):
+        task = self.task_root / ".config/mise/tasks/teams/live-handoff"
+        task.parent.mkdir(parents=True)
+        shutil.copyfile(TASK, task)
+        task.chmod(0o755)
+        swift = self.task_root / SWIFT_REL
+        swift.parent.mkdir(parents=True)
+        swift.write_text("// stub adapter\n", encoding="utf-8")
+        self.env["MISE_PROJECT_ROOT"] = str(self.task_root)
+
+    def write_default_tools(self):
+        write_executable(
+            self.bin / "docker",
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "log = os.environ['FAKE_CALL_LOG']\n"
+            "with open(log, 'a', encoding='utf-8') as handle:\n"
+            "    handle.write(json.dumps({'tool': 'docker', 'argv': sys.argv[1:]}) + '\\n')\n"
+            "if sys.argv[1:3] == ['context', 'inspect']:\n"
+            "    print(os.environ.get('FAKE_DOCKER_HOST', 'unix:///var/run/docker.sock'))\n"
+            "    raise SystemExit(0)\n"
+            "raise SystemExit('unexpected docker invocation')\n",
+        )
+        write_executable(
+            self.bin / "xcrun",
+            "#!/usr/bin/env python3\n"
+            "import json, os, pathlib, sys\n"
+            "log = os.environ['FAKE_CALL_LOG']\n"
+            "with open(log, 'a', encoding='utf-8') as handle:\n"
+            "    handle.write(json.dumps({'tool': 'xcrun', 'argv': sys.argv[1:]}) + '\\n')\n"
+            "if sys.argv[1:3] != ['swiftc', '-warnings-as-errors']:\n"
+            "    raise SystemExit('unexpected xcrun invocation')\n"
+            "out = pathlib.Path(sys.argv[sys.argv.index('-o') + 1])\n"
+            "out.write_text('#!/bin/sh\\necho ok\\n', encoding='utf-8')\n"
+            "out.chmod(0o755)\n",
+        )
+        write_executable(
+            self.bin / "bazel",
+            "#!/usr/bin/env python3\n"
+            "import json, os, sys\n"
+            "log = os.environ['FAKE_CALL_LOG']\n"
+            "mode = os.environ.get('FAKE_BAZEL_MODE', 'pass')\n"
+            "with open(log, 'a', encoding='utf-8') as handle:\n"
+            "    handle.write(json.dumps({\n"
+            "        'tool': 'bazel',\n"
+            "        'argv': sys.argv[1:],\n"
+            "        'cwd': os.getcwd(),\n"
+            "        'docker_host': os.environ.get('DOCKER_HOST'),\n"
+            "        'agent': os.environ.get('TROGONAI_TEAM_TEST_AGENT'),\n"
+            "    }) + '\\n')\n"
+            "roles = ('author', 'session-remy', 'session-quinn')\n"
+            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced'):\n"
+            "    print('running 3 tests')\n"
+            "    cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
+            "    for i, case in enumerate(cases):\n"
+            "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
+            "        print(f'test session::tests::{case} ... ', end='')\n"
+            "        if mode == 'duplicate' or (mode == 'misplaced' and i == 0):\n"
+            "            print('Local test agent author completed with 42 bytes')\n"
+            "        for role in roles:\n"
+            "            if mode == 'misplaced' and i == 1 and role == 'author': continue\n"
+            "            print(f'Local test agent {role} completed with 42 bytes')\n"
+            "    print('test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    raise SystemExit(0)\n"
+            "if mode == 'zero':\n"
+            "    print('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s')\n"
+            "    raise SystemExit(0)\n"
+            "if mode == 'ignored':\n"
+            "    print('Local test agent author completed with 42 bytes')\n"
+            "    print('Local test agent session-remy completed with 42 bytes')\n"
+            "    print('Local test agent session-quinn completed with 42 bytes')\n"
+            "    print('test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    raise SystemExit(0)\n"
+            "if mode == 'no-completions':\n"
+            "    print('test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    raise SystemExit(0)\n"
+            "if mode == 'prompt-leak':\n"
+            "    print('untrusted synthetic prompt')\n"
+            "    print('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s')\n"
+            "    raise SystemExit(0)\n"
+            "print('test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "raise SystemExit(101)\n",
+        )
+        self.env["FAKE_CALL_LOG"] = str(self.calls)
+
+    def agent(self, *, executable: bool = True) -> Path:
+        path = self.root / "agents" / "team-local-model"
+        write_executable(path, "#!/bin/sh\necho ok\n")
+        if not executable:
+            path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+        return path
+
+    def run_task(self, *args: str, extra_env: dict[str, str] | None = None):
+        env = {**self.env, **(extra_env or {})}
+        return subprocess.run(
+            ["bash", str(self.task_root / ".config/mise/tasks/teams/live-handoff"), *args],
+            env=env,
+            capture_output=True,
+            text=True,
+            cwd=self.task_root,
+        )
+
+    def bazel_call(self) -> dict:
+        calls = [json.loads(line) for line in self.calls.read_text(encoding="utf-8").splitlines()]
+        bazel = [call for call in calls if call["tool"] == "bazel"]
+        self.assertEqual(len(bazel), 1, calls)
+        return bazel[0]
+
+    def test_refuses_fixture_fallback_without_agent(self):
+        result = self.run_task()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("fixture fallback is refused", result.stderr)
+        self.assertFalse(self.calls.exists())
+
+    def test_refuses_relative_agent_path(self):
+        result = self.run_task(extra_env={"TROGONAI_TEAM_TEST_AGENT": "relative/agent"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("absolute executable path", result.stderr)
+
+    def test_refuses_missing_agent(self):
+        missing = self.root / "missing-agent"
+        result = self.run_task(extra_env={"TROGONAI_TEAM_TEST_AGENT": str(missing)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not exist", result.stderr)
+
+    def test_refuses_non_executable_agent(self):
+        path = self.agent(executable=False)
+        result = self.run_task(extra_env={"TROGONAI_TEAM_TEST_AGENT": str(path)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("must be executable", result.stderr)
+
+    def test_uses_verified_agent_and_expected_bazel_invocation(self):
+        path = self.agent()
+        result = self.run_task(extra_env={"TROGONAI_TEAM_TEST_AGENT": str(path)})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.bazel_call()
+        self.assertEqual(Path(call["cwd"]), self.task_root)
+        self.assertEqual(call["agent"], str(path))
+        self.assertEqual(call["docker_host"], "unix:///var/run/docker.sock")
+        argv = call["argv"]
+        self.assertEqual(argv[0], "test")
+        self.assertIn("--config=ci", argv)
+        self.assertIn("--lockfile_mode=error", argv)
+        self.assertIn("--strategy=TestRunner=local", argv)
+        self.assertIn("--nocache_test_results", argv)
+        self.assertIn("--jobs=2", argv)
+        self.assertIn("--test_env=DOCKER_HOST", argv)
+        self.assertIn("--test_env=TROGONAI_TEAM_TEST_AGENT", argv)
+        self.assertIn("--test_env=RUST_MIN_STACK=67108864", argv)
+        self.assertIn("--test_arg=--test-threads=1", argv)
+        self.assertIn("--test_arg=--nocapture", argv)
+        self.assertIn("--test_output=all", argv)
+        self.assertIn("--test_timeout=1200", argv)
+        for name in FILTERS:
+            self.assertIn(f"--test_arg={name}", argv)
+        self.assertEqual(argv[-1], TARGET)
+        docker_calls = [
+            json.loads(line)
+            for line in self.calls.read_text(encoding="utf-8").splitlines()
+            if '"tool": "docker"' in line
+        ]
+        self.assertEqual(len(docker_calls), 1)
+
+    def test_honors_provided_docker_host(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(path),
+                "DOCKER_HOST": "unix:///custom/docker.sock",
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.bazel_call()
+        self.assertEqual(call["docker_host"], "unix:///custom/docker.sock")
+        docker_calls = [
+            json.loads(line)
+            for line in self.calls.read_text(encoding="utf-8").splitlines()
+            if '"tool": "docker"' in line
+        ]
+        self.assertEqual(docker_calls, [])
+
+    def test_apple_compiles_into_private_temp_and_cleans_up(self):
+        result = self.run_task(extra_env={"usage_apple": "true"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.bazel_call()
+        agent = Path(call["agent"])
+        self.assertTrue(str(agent).startswith(str(self.root / "tmp")))
+        self.assertEqual(agent.name, "team-local-model")
+        self.assertFalse(agent.exists())
+        self.assertFalse(agent.parent.exists())
+        xcrun_calls = [
+            json.loads(line)
+            for line in self.calls.read_text(encoding="utf-8").splitlines()
+            if '"tool": "xcrun"' in line
+        ]
+        self.assertEqual(len(xcrun_calls), 1)
+        self.assertEqual(
+            xcrun_calls[0]["argv"][:3],
+            ["swiftc", "-warnings-as-errors", str(SWIFT_REL)],
+        )
+
+    def test_apple_overrides_environment_agent(self):
+        env_agent = self.agent()
+        result = self.run_task(
+            extra_env={
+                "usage_apple": "true",
+                "TROGONAI_TEAM_TEST_AGENT": str(env_agent),
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        call = self.bazel_call()
+        self.assertNotEqual(call["agent"], str(env_agent))
+        self.assertTrue(call["agent"].endswith("/team-local-model"))
+
+    def test_fails_when_no_tests_pass(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={"TROGONAI_TEAM_TEST_AGENT": str(path), "FAKE_BAZEL_MODE": "zero"}
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("zero passing tests", result.stderr)
+
+    def test_fails_when_tests_are_ignored(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={"TROGONAI_TEAM_TEST_AGENT": str(path), "FAKE_BAZEL_MODE": "ignored"}
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ignored tests", result.stderr)
+
+    def test_fails_without_real_model_completions(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(path),
+                "FAKE_BAZEL_MODE": "no-completions",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("missing real-model completions", result.stderr)
+
+    def test_failure_messages_avoid_prompt_material(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(path),
+                "FAKE_BAZEL_MODE": "prompt-leak",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
+        self.assertIn("zero passing tests", result.stderr)
+
+    def test_rejects_missing_cases_and_duplicate_or_misplaced_calls(self):
+        for mode in ("duplicate", "wrong-case", "misplaced"):
+            with self.subTest(mode=mode):
+                result = self.run_task(extra_env={
+                    "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                    "FAKE_BAZEL_MODE": mode,
+                })
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_propagates_bazel_failure(self):
+        path = self.agent()
+        result = self.run_task(
+            extra_env={"TROGONAI_TEAM_TEST_AGENT": str(path), "FAKE_BAZEL_MODE": "fail"}
+        )
+        self.assertEqual(result.returncode, 101)
+
+
+if __name__ == "__main__":
+    unittest.main()

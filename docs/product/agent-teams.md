@@ -162,16 +162,18 @@ show why Kit’s answer was rejected and which result the team kept.
 
 ## From the preview to a real local handoff
 
-To run Quinn and Remy against a disposable TLS broker, follow
-[Verify the handoff with a local model](../how-to/serve-team-rosters.md#verify-the-handoff-with-a-local-model).
-Set `TROGONAI_TEAM_TEST_AGENT` to a trusted executable for inference.
-Leaving it unset selects fixed replies.
+On a Mac with Apple Intelligence and Docker,
+[run the two-agent review](../how-to/serve-team-rosters.md#run-a-two-agent-review-with-apple-foundation-models)
+from the repository root.
 
-On a Mac with Apple Intelligence, [run a two-agent review](../how-to/serve-team-rosters.md#run-a-two-agent-review-with-apple-foundation-models).
-One test lets Remy reply autonomously. The other checks that Remy receives
-a signed review choice before processing the assignment. Both verify delivery of
-the exact request and reply. They use local test authorities and do not
-assess answer quality.
+```sh
+mise run teams:live-handoff --apple
+```
+
+Quinn sends Remy an assignment through a disposable TLS broker.
+The checks cover an autonomous reply, a signed review choice and recovery
+after a lost response. They verify the exact request and reply using
+local test authorities. You can also [use another local model](../how-to/serve-team-rosters.md#verify-the-handoff-with-a-local-model).
 
 For a hosted Team, check the [deployment requirements](../reference/team-collaboration.md#deployment-requirements).
 For a direct assignment that needs a person to choose a review focus,
