@@ -304,6 +304,20 @@ fn canonicalising_distinguishes_a_non_directory_from_a_missing_path() {
 
 #[cfg(unix)]
 #[test]
+fn canonicalising_rejects_a_step_up_from_a_file_inside_a_symlink_target() {
+    let tree = TempTree::new("fs-canonical-link-parent");
+    fs::write(tree.path("file"), b"contents").expect("writable");
+    let link = tree.path("link");
+    std::os::unix::fs::symlink("file/../file", &link).expect("linkable");
+
+    assert!(matches!(
+        block_on(NativeFileSystem.canonicalize(&link)),
+        Err(FsError::WrongKind(path)) if path == link
+    ));
+}
+
+#[cfg(unix)]
+#[test]
 fn canonicalising_a_symlink_loop_does_not_report_a_missing_path() {
     let tree = TempTree::new("fs-canonical-loop");
     std::os::unix::fs::symlink("loop", tree.path("loop")).expect("linkable");

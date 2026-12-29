@@ -421,6 +421,10 @@ impl FileSystem for NativeFileSystem {
     }
 
     async fn canonicalize(&self, path: &Path) -> Result<PathBuf, FsError> {
+        // Darwin realpath can collapse file/.. even inside a symlink target.
+        // Ask the kernel to traverse the original name before accepting that resolution.
+        #[cfg(target_os = "macos")]
+        fs::metadata(path).map_err(|error| translate(path, &error))?;
         fs::canonicalize(path).map_err(|error| translate(path, &error))
     }
 
