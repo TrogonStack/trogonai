@@ -215,6 +215,9 @@ spec:
             - {{ $team.audience | replace "$" "$$" | quote }}
             - --origin
             - {{ include "trogonai-console.publicUrl" . | quote }}
+            {{- if $team.manageMembership }}
+            - --manage-team-membership
+            {{- end }}
             {{- if $team.managedPeers.enabled }}
             - --managed-peers
             - --require-session-assignments

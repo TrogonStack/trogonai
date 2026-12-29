@@ -1,8 +1,9 @@
 # Serve Team rosters in the hosted Console
 
 Use this guide to let Project members inspect an existing Team. The hosted
-Console exposes `GetTeam` by default. Administrators create teams and change
-membership through the [NATS service](../adr/0116-team-membership-and-agent-identity.md#serving-a-roster).
+Console exposes `GetTeam` by default. Project administrators can change
+membership through the [NATS service](../adr/0116-team-membership-and-agent-identity.md#serving-a-roster)
+or enable the signed Console controls below.
 [Team collaboration ownership](../reference/team-collaboration.md) lists
 the JetStream histories and vaults to retain during a host replacement.
 
@@ -120,6 +121,29 @@ enabled = ["teams"]
 Set `TROGONAI_TEAMS_UPSTREAM_URL=http://127.0.0.1:8187` on the Console
 server and restart it. Without both settings the server returns 404 for
 the page and the RPC. No membership data goes in the dashboard configuration.
+
+While the tab is visible, the Console reads the selected roster every five
+seconds. A revision change closes reviews based on earlier membership,
+including when an Agent left and rejoined between reads. Losing read
+access hides the roster, handoffs and channels.
+
+### Allow Project administrators to change membership
+
+Start the Team host with `--manage-team-membership` and enable both
+`teams` and `team-membership` in the hosted Console. With the Helm chart,
+set `teamHost.manageMembership: true` on the enabled Team host instead.
+These controls work independently of managed Peer delivery. The host
+checks the signed person's Project administrator role on each write.
+
+1. Open `/teams`, enter the Project and Team IDs and choose **View roster**.
+   If the Team is missing, choose **Review create team** and confirm the
+   IDs to create an empty Team at revision 1.
+2. Enter a registered Agent ID and choose **Review add**, or choose
+   **Review remove** beside an existing member. Check the Agent, Team and
+   displayed revision before confirming.
+3. Verify the new roster. After a conflict or lost reply, read the current
+   revision before deciding whether to submit another change. The Console
+   never automatically retries a write against a newer revision.
 
 ## Verify roster access and recovery
 

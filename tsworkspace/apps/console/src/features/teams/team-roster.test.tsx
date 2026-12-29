@@ -54,9 +54,9 @@ function fetchRoster(request: ReturnType<typeof vi.fn<typeof fetch>>) {
   });
 }
 
-function page(tag?: string) {
+function page(tag?: string, manage = false) {
   return (
-    <DashboardCapabilities value={new Set(['teams'])}>
+    <DashboardCapabilities value={new Set(manage ? ['teams', 'team-membership'] : ['teams'])}>
       <ConsoleSessionTag value={tag}>
         <TeamRoster />
       </ConsoleSessionTag>
@@ -448,4 +448,54 @@ it('clears member-scoped direct-route drafts when membership changes on poll', a
   expect(screen.queryByText('agent:quinn')).toBeNull();
   expect(screen.getByRole('radio', { name: /Mesh/ })).toBeChecked();
   expect(screen.queryByLabelText('Supervisor Agent')).toBeNull();
+});
+
+it('only offers creation for an opted-in missing team and rereads after the signed change', async () => {
+  const createRoute = route.replace('GetTeam', 'CreateTeam');
+  const upstream = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ code: 'not_found' }, { status: 404 }))
+    .mockResolvedValueOnce(reply({ revision: 1n, members: [] }))
+    .mockResolvedValueOnce(reply({ revision: 2n, members: ['agent:sol'] }));
+  vi.stubGlobal('fetch', fetchRoster(upstream));
+  render(page('admin', true));
+  submit();
+  fireEvent.click(await screen.findByRole('button', { name: 'Review create team' }));
+  const review = within(await screen.findByRole('dialog'));
+  expect(upstream).toHaveBeenCalledOnce();
+  fireEvent.click(review.getByRole('button', { name: 'Confirm create' }));
+  expect(await screen.findByText('Revision 2')).toBeVisible();
+  expect(screen.getByText('agent:sol')).toBeVisible();
+  expect(screen.getAllByRole('list', { name: 'Team members' })).toHaveLength(1);
+  expect(upstream.mock.calls.map(([url]) => url)).toEqual([route, createRoute, route]);
+  expect(new Headers(upstream.mock.calls[1]?.[1]?.headers).get('trogonai-session')).toBe('admin');
+});
+
+it.each([
+  [false, 404, 'not_found'],
+  [true, 403, 'permission_denied'],
+  [true, 503, 'unavailable'],
+] as const)('withholds membership edits with capability %s and response %s', async (manage, status, code) => {
+  vi.stubGlobal('fetch', fetchRoster(vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ code }, { status }))));
+  render(page('viewer', manage));
+  submit();
+  await screen.findByRole('alert');
+  expect(screen.queryByText('Team membership')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Review create team' })).toBeNull();
+});
+
+it('closes a removal review after a rejoin even when the member list is identical', async () => {
+  rosterRefresh.intervalMs = pollMs;
+  let rejoined = false;
+  const upstream = vi.fn<typeof fetch>(async () => reply({ revision: rejoined ? 9n : 7n }));
+  vi.stubGlobal('fetch', fetchRoster(upstream));
+  render(page('admin', true));
+  submit();
+  fireEvent.click(await screen.findByRole('button', { name: 'Review remove' }));
+  await screen.findByRole('dialog');
+  rejoined = true;
+  expect(await screen.findByText('Revision 9')).toBeVisible();
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(screen.getByText(/previous draft was discarded/)).toBeVisible();
+  expect(upstream.mock.calls.every(([url]) => url === route)).toBe(true);
 });

@@ -13,10 +13,11 @@ use axum::{
 use buffa::Message;
 use trogon_dashboard_auth::proxy::TrustedProxy;
 use trogon_decider_runtime::{CommandPrincipal, PrincipalKind};
+use trogon_team::TeamError;
 use trogon_team_service::{TeamCaller, TeamServiceError};
 use trogonai_proto::teams::{
-    ControlHandoffRequest, GetActivityRequest, GetHandoffHistoryRequest, GetReviewCycleRequest, GetTeamRequest,
-    TenantId,
+    AddMemberRequest, ControlHandoffRequest, CreateTeamRequest, GetActivityRequest, GetHandoffHistoryRequest,
+    GetReviewCycleRequest, GetTeamRequest, RemoveMemberRequest, TenantId,
 };
 
 use crate::{Membership, handoff::Host};
@@ -33,6 +34,7 @@ struct Gateway {
     origin: String,
     tenant: TenantId,
     peers: Option<Arc<Host>>,
+    manage_team_membership: bool,
 }
 
 pub(super) fn status_routes() -> Router {
@@ -45,8 +47,14 @@ pub(super) fn router(
     origin: String,
     tenant: TenantId,
     peers: Option<Arc<Host>>,
+    manage_team_membership: bool,
 ) -> Router {
     let mut routes = Router::new().route(constants::GET_TEAM, post(handle));
+    if manage_team_membership {
+        for method in constants::MEMBERSHIP_METHODS {
+            routes = routes.route(method, post(handle));
+        }
+    }
     if peers.is_some() {
         routes = routes
             .route(constants::ACTIVITY, post(handle))
@@ -102,6 +110,7 @@ pub(super) fn router(
                 origin,
                 tenant,
                 peers,
+                manage_team_membership,
             })),
     )
 }
@@ -118,12 +127,26 @@ fn error(status: StatusCode, code: &'static str) -> Response {
 fn refused(reason: TeamServiceError) -> Response {
     match reason {
         TeamServiceError::Denied => error(StatusCode::FORBIDDEN, "permission_denied"),
-        TeamServiceError::InvalidInput => error(StatusCode::BAD_REQUEST, "invalid_argument"),
-        TeamServiceError::Conflict => error(StatusCode::CONFLICT, "aborted"),
-        TeamServiceError::NotFound => error(StatusCode::NOT_FOUND, "not_found"),
+        TeamServiceError::InvalidInput
+        | TeamServiceError::Membership(
+            TeamError::InvalidRevision | TeamError::InvalidScope | TeamError::InvalidMember,
+        ) => error(StatusCode::BAD_REQUEST, "invalid_argument"),
+        TeamServiceError::AgentUnavailable => error(StatusCode::BAD_REQUEST, "failed_precondition"),
+        TeamServiceError::Conflict | TeamServiceError::Membership(TeamError::StaleRevision) => {
+            error(StatusCode::CONFLICT, "aborted")
+        }
+        TeamServiceError::NotFound | TeamServiceError::Membership(TeamError::MissingTeam | TeamError::NotMember) => {
+            error(StatusCode::NOT_FOUND, "not_found")
+        }
+        TeamServiceError::Membership(TeamError::AlreadyCreated | TeamError::AlreadyMember) => {
+            error(StatusCode::CONFLICT, "already_exists")
+        }
         TeamServiceError::Unavailable => error(StatusCode::SERVICE_UNAVAILABLE, "unavailable"),
         TeamServiceError::HistoryLimit => error(StatusCode::TOO_MANY_REQUESTS, "resource_exhausted"),
-        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "internal"),
+        TeamServiceError::InvalidHistory
+        | TeamServiceError::Membership(TeamError::MissingEvent | TeamError::InvalidSnapshot | TeamError::WrongStream) => {
+            error(StatusCode::INTERNAL_SERVER_ERROR, "internal")
+        }
     }
 }
 
@@ -174,6 +197,23 @@ impl Gateway {
         if path == constants::GET_TEAM {
             let request = GetTeamRequest::decode_from_slice(body).map_err(invalid)?;
             return Ok(self.service.get_team(caller, request).await?.encode_to_vec());
+        }
+        if self.manage_team_membership {
+            match path {
+                constants::CREATE_TEAM => {
+                    let request = CreateTeamRequest::decode_from_slice(body).map_err(invalid)?;
+                    return Ok(self.service.create_team(caller, request).await?.encode_to_vec());
+                }
+                constants::ADD_MEMBER => {
+                    let request = AddMemberRequest::decode_from_slice(body).map_err(invalid)?;
+                    return Ok(self.service.add_member(caller, request).await?.encode_to_vec());
+                }
+                constants::REMOVE_MEMBER => {
+                    let request = RemoveMemberRequest::decode_from_slice(body).map_err(invalid)?;
+                    return Ok(self.service.remove_member(caller, request).await?.encode_to_vec());
+                }
+                _ => {}
+            }
         }
         let peers = self.peers.as_ref().ok_or(TeamServiceError::NotFound)?;
         if let Some(method) = path

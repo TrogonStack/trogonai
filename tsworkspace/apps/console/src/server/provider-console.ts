@@ -460,6 +460,7 @@ export function providerConsole(
       target,
       features.has('workflows') ? workflow : undefined,
       features.has('teams') ? teams : undefined,
+      features.has('teams') && features.has('team-membership') ? teams : undefined,
     );
     if (!local && upstream) {
       if (!sameOrigin(req as IncomingMessage)) return res.writeHead(403).end();
