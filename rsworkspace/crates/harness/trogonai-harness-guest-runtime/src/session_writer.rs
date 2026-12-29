@@ -16,6 +16,7 @@ use trogonai_harness_agent::subagent_execution::{
 use trogonai_harness_host::trace::Tracer;
 use trogonai_harness_session::{durable_state::DurableSessionState, loaded_writable::SessionUpdate};
 use trogonai_harness_session::{start::StartError, writable::SessionStartError};
+use trogonai_harness_subagent::ChildIsolation;
 use trogonai_harness_subagent::scheduler_persistence::{ControlScope, LedgerScope};
 use trogonai_harness_types::history::ContextHistoryCut;
 use trogonai_harness_types::{
@@ -25,7 +26,7 @@ use trogonai_harness_types::{
 
 /// A writer and the control/ledger resources issued for its ordinary runner.
 pub struct WasmOrdinarySessionResource {
-    writer: PortableWriter,
+    writer: PortableWriter<crate::WitSessionStore>,
     control: Box<dyn ControlScope>,
     ledger: Box<dyn LedgerScope>,
 }
@@ -37,6 +38,9 @@ impl WasmOrdinarySessionResource {
         control: Box<dyn ControlScope>,
         ledger: Box<dyn LedgerScope>,
     ) -> Result<Self, StoreError> {
+        if id == parent {
+            return Err(StoreError::InvalidSessionId);
+        }
         let resource = crate::bindings::trogonstack::trogonai::session_writers::open(
             parent.as_str().to_owned(),
             id.as_str().to_owned(),
@@ -82,13 +86,14 @@ impl OrdinarySessionResource for WasmOrdinarySessionResource {
         )
     }
 }
-struct PortableWriter {
+struct PortableWriter<S> {
     session: WasmSession,
-    store: crate::WitSessionStore,
+    store: S,
+    // Dropping a pending host commit loses the acknowledgement, so this writer must stay fenced.
     failed: bool,
 }
 #[async_trait::async_trait(?Send)]
-impl TurnWriter for PortableWriter {
+impl<S: WasmSessionStore> TurnWriter for PortableWriter<S> {
     fn state(&self) -> &DurableSessionState {
         &self.session.state
     }
@@ -109,10 +114,11 @@ impl TurnWriter for PortableWriter {
         if self.failed {
             return Err(TurnWriteError::Unavailable);
         }
+        self.failed = true;
         let result = WasmTurnWriter::new(&mut self.session, &self.store)
             .append_event(update, timestamp_ms, tracer)
             .await;
-        self.failed |= result.is_err();
+        self.failed = result.is_err();
         result
     }
     async fn commit_context_compaction(
@@ -126,10 +132,11 @@ impl TurnWriter for PortableWriter {
         if self.failed {
             return Err(TurnWriteError::Unavailable);
         }
+        self.failed = true;
         let result = WasmTurnWriter::new(&mut self.session, &self.store)
             .commit_context_compaction(summary, prefix, cut, timestamp_ms, tracer)
             .await;
-        self.failed |= result.is_err();
+        self.failed = result.is_err();
         result
     }
 }
@@ -176,7 +183,10 @@ impl trogonai_harness_agent::subagent_execution::tool_host_runtime::runtime::Chi
         // The session writer starts a child only in its parent's root, so a
         // child that was given a worktree is refused rather than started in
         // the checkout it was isolated from.
-        if workspace_root.is_some() {
+        if child_id == self.parent
+            || create.configuration.isolation != ChildIsolation::Shared
+            || workspace_root.is_some()
+        {
             return Err(refused());
         }
         let effort = create
@@ -202,5 +212,74 @@ impl trogonai_harness_agent::subagent_execution::tool_host_runtime::runtime::Chi
             Some(resource) => ChildStartupOutcome::Created(Box::new(FreshChild(resource))),
             None => ChildStartupOutcome::AlreadyExists,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+    use futures_util::FutureExt;
+    use trogonai_harness_acp::wasm_sessions::{SessionEntry, StoredSession};
+    use trogonai_harness_session::{WorkspaceRoot, durable_state::DurableSessionPreferences};
+    use trogonai_harness_types::{ModelId, UnixMillis};
+
+    struct LostAcknowledgement(Cell<usize>);
+
+    #[async_trait::async_trait(?Send)]
+    impl WasmSessionStore for LostAcknowledgement {
+        async fn load(&self, _: &SessionId) -> Result<Option<StoredSession>, StoreError> {
+            Err(StoreError::Unavailable)
+        }
+
+        async fn commit(&self, state: &DurableSessionState, expected: Option<&str>) -> Result<String, StoreError> {
+            assert_eq!(expected, Some("original"));
+            assert_eq!(state.id.as_str(), "child");
+            self.0.set(self.0.get() + 1);
+            std::future::pending().await
+        }
+
+        async fn list(&self) -> Result<Vec<SessionEntry>, StoreError> {
+            Err(StoreError::Unavailable)
+        }
+
+        async fn remove(&self, _: &SessionId) -> Result<(), StoreError> {
+            Err(StoreError::Unavailable)
+        }
+    }
+
+    #[test]
+    fn cancelled_child_commit_fences_the_writer_until_reopen() {
+        let state = DurableSessionState::new(
+            SessionId::new("child").unwrap(),
+            WorkspaceRoot::new("/workspace").unwrap(),
+            UnixMillis::new(1),
+            DurableSessionPreferences::new(ModelId::new("rust/test1").unwrap()),
+        );
+        let mut writer = PortableWriter {
+            session: WasmSession {
+                state,
+                revision: Some("original".into()),
+            },
+            store: LostAcknowledgement(Cell::new(0)),
+            failed: false,
+        };
+        let tracer = Tracer::disabled();
+        assert!(
+            writer
+                .append_event(SessionUpdate::RecoveryCheckpointCleared, 2, &tracer)
+                .now_or_never()
+                .is_none()
+        );
+        assert!(matches!(
+            writer
+                .append_event(SessionUpdate::RecoveryCheckpointCleared, 3, &tracer)
+                .now_or_never(),
+            Some(Err(TurnWriteError::Unavailable))
+        ));
+        assert_eq!(writer.store.0.get(), 1);
+        assert_eq!(writer.state().updated_at, UnixMillis::new(1));
+        assert_eq!(writer.session.revision.as_deref(), Some("original"));
     }
 }

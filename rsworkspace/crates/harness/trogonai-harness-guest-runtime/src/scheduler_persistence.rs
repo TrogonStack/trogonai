@@ -52,6 +52,10 @@ impl WeakTransaction {
         })
     }
 }
+fn prepared_child(parent: &SessionId, id: String) -> Option<SessionId> {
+    SessionId::new(id).ok().filter(|child| child != parent)
+}
+
 fn child(error: TransactionError) -> ChildStoreError {
     match error {
         TransactionError::PathUnsafe => ChildStoreError::PathUnsafe,
@@ -105,11 +109,13 @@ impl ControlRecords for WasmTransaction {
             .ok_or(control_store::LoadError::NotFound)
     }
     async fn save(&mut self, record: &control_store::Record) -> Result<(), control_store::SaveError> {
+        let bytes = control_store::encode_transport(record, &self.id)?;
         if let Some(operation) = record.operations.last()
             && operation.code == trogonai_harness_subagent::operation::OutcomeCode::Configured
             && operation.generation == record.generation
         {
-            self.resource
+            let prepared = self
+                .resource
                 .prepare_operation(
                     RecordKind::Control,
                     operation.id.as_str().to_owned(),
@@ -118,8 +124,10 @@ impl ControlRecords for WasmTransaction {
                 )
                 .await
                 .map_err(|e| control_store::SaveError::Child(child(e)))?;
+            if prepared != self.id.as_str() {
+                return Err(control_store::SaveError::IdentityMismatch);
+            }
         }
-        let bytes = control_store::encode_transport(record, &self.id)?;
         self.resource
             .save(RecordKind::Control, bytes)
             .await
@@ -266,6 +274,9 @@ impl create_store::persistence::ReservationTransaction for WasmTransaction {
         entry: &create_store::Entry,
         timestamp: trogonai_harness_types::UnixMillis,
     ) -> Result<SessionId, create_store::SaveError> {
+        if entry.child_id == self.id {
+            return Err(create_store::SaveError::IdentityMismatch);
+        }
         self.resource
             .prepare_operation(
                 RecordKind::Reservation,
@@ -275,7 +286,7 @@ impl create_store::persistence::ReservationTransaction for WasmTransaction {
             )
             .await
             .map_err(|e| create_store::SaveError::Child(child(e)))
-            .and_then(|id| SessionId::new(id).map_err(|_| create_store::SaveError::IdentityMismatch))
+            .and_then(|id| prepared_child(&self.id, id).ok_or(create_store::SaveError::IdentityMismatch))
     }
     async fn load_optional(&mut self) -> Result<Option<create_store::Record>, create_store::LoadError> {
         self.bytes(RecordKind::Reservation)
@@ -495,6 +506,9 @@ impl trogonai_harness_subagent::scheduler_persistence::ManagedRecords for WasmTr
         child_id: &SessionId,
         timestamp: trogonai_harness_types::UnixMillis,
     ) -> Result<SessionId, trogonai_harness_subagent::child_state::StoreSaveError> {
+        if child_id == &self.id {
+            return Err(StoreSaveError::IdentityMismatch);
+        }
         self.resource
             .prepare_operation(
                 RecordKind::Managed,
@@ -504,9 +518,7 @@ impl trogonai_harness_subagent::scheduler_persistence::ManagedRecords for WasmTr
             )
             .await
             .map_err(|e| trogonai_harness_subagent::child_state::StoreSaveError::Child(child(e)))
-            .and_then(|id| {
-                SessionId::new(id).map_err(|_| trogonai_harness_subagent::child_state::StoreSaveError::IdentityMismatch)
-            })
+            .and_then(|id| prepared_child(&self.id, id).ok_or(StoreSaveError::IdentityMismatch))
     }
     fn parent_id(&self) -> &SessionId {
         &self.id
