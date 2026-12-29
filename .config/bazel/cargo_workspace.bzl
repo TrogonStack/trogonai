@@ -186,6 +186,16 @@ def _applies_to_wasm(dep):
         return True
     fail("unsupported target cfg {} on dependency {}".format(target, dep["name"]))
 
+def _dependency_features(dep, target, closure):
+    key = _dep_key(dep)
+    features = list(dep["features"])
+    if dep["uses_default_features"] and "default" in target["features"]:
+        features.append("default")
+    for request_key, feature, weak in closure.requests:
+        if request_key == key and (not weak or not dep["optional"] or key in closure.activated):
+            features.append(feature)
+    return features
+
 def _wasm_features(packages, by_name, by_dir):
     """The features each crate gets when Cargo builds the wasm components.
 
@@ -193,7 +203,8 @@ def _wasm_features(packages, by_name, by_dir):
     `[package.metadata.component]`, or a harness guest. Cargo builds it for wasm32 on its own, so only the normal dependencies it
     reaches count, with the features they ask for. Proc macros run on the host
     and keep their workspace build. A guest asks for the union of its
-    artifacts' features, which is what its dependencies are built with.
+    artifacts' features for shared dependencies. Direct runtime libraries
+    marked per-artifact are specialized separately in _wasm_crate.
     """
     wanted = {}
     for package in packages:
@@ -220,12 +231,7 @@ def _wasm_features(packages, by_name, by_dir):
                 target = by_dir[dep["path"]]
                 if _is_proc_macro(target):
                     continue
-                features = list(dep["features"])
-                if dep["uses_default_features"] and "default" in target["features"]:
-                    features.append("default")
-                for request_key, feature, weak in closure.requests:
-                    if request_key == key and (not weak or not dep["optional"] or key in closure.activated):
-                        features.append(feature)
+                features = _dependency_features(dep, target, closure)
                 if target["name"] not in wanted:
                     wanted[target["name"]] = {}
                     changed = True
@@ -237,7 +243,7 @@ def _wasm_features(packages, by_name, by_dir):
             return wanted
     fail("wasm feature resolution did not converge")
 
-def _wasm_crate(package, features, workspace_package, workspace_root, by_dir):
+def _wasm_crate(package, features, workspace_package, workspace_root, by_dir, artifact = None, runtimes = None):
     """What the wasm build of a crate needs: its features and dependencies.
 
     Workspace dependencies point at their own wasm build, external ones at the
@@ -260,6 +266,12 @@ def _wasm_crate(package, features, workspace_package, workspace_root, by_dir):
                 proc_macro_deps.append(label)
                 continue
             label = label + "_wasm"
+            if artifact and (member.get("metadata") or {}).get("wasm-guest", {}).get("per-artifact"):
+                # A runtime selects its WIT world from the features forwarded
+                # by this entry point. Sibling worlds must not add imports.
+                suffix = "_" + artifact
+                label += suffix
+                runtimes.setdefault(member["name"], {})[suffix] = _as_set(_dependency_features(dep, member, closure))
         else:
             label = "@crates_wasm//:" + dep["name"]
             if dep["name"] in _EXTERNAL_PROC_MACROS:
@@ -285,7 +297,7 @@ def _relative(path, root):
 def _dirname(path):
     return path.rpartition("/")[0]
 
-def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked):
+def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked, runtimes):
     manifest_dir = _dirname(package["manifest_path"])
     bazel_package = workspace_package + "/" + _relative(manifest_dir, workspace_root)
 
@@ -378,7 +390,7 @@ def _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, lo
         "proc_macro_deps": deps["proc_macro"],
         "version": package["version"],
         "guest_artifacts": {
-            name: _wasm_crate(package, _as_set(_artifact_features(package, artifact)), workspace_package, workspace_root, by_dir)
+            name: _wasm_crate(package, _as_set(_artifact_features(package, artifact)), workspace_package, workspace_root, by_dir, name, runtimes)
             for name, artifact in _guest_artifacts(package).items()
         },
         "wasm": _wasm_crate(package, wasm[package["name"]], workspace_package, workspace_root, by_dir) if package["name"] in wasm else None,
@@ -425,6 +437,7 @@ def _cargo_workspace_impl(rctx):
     locked = _locked_versions(rctx.read(rctx.attr.lockfile))
 
     crates = {}
+    runtimes = {}
     watched_dirs = {}
     for package in packages:
         rctx.watch(package["manifest_path"])
@@ -440,8 +453,16 @@ def _cargo_workspace_impl(rctx):
         for target_dir in _TARGET_DIRS:
             watched_dirs[manifest_dir + "/" + target_dir] = True
 
-        bazel_package, crate = _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked)
+        bazel_package, crate = _crate(package, workspace_package, workspace_root, by_dir, unified, wasm, locked, runtimes)
         crates[bazel_package] = crate
+
+    for crate in crates.values():
+        name = crate["name"]
+        if name in runtimes:
+            crate["wasm_variants"] = {
+                suffix: _wasm_crate(by_name[name], features, workspace_package, workspace_root, by_dir)
+                for suffix, features in runtimes[name].items()
+            }
 
     for directory in sorted(watched_dirs.keys()):
         for entry in _watch_dir(rctx.path(directory)):

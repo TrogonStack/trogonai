@@ -1,4 +1,11 @@
 //! A model seeing a correction is distinct from the host delivering an answer to it.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Hosted metadata is assembled dynamically from runtime state."
+    )
+)]
 
 use std::collections::HashMap;
 use std::sync::Mutex;

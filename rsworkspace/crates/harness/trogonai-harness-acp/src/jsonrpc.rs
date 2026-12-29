@@ -1,4 +1,11 @@
 //! The framing an editor and the runtime exchange: one JSON-RPC object per line.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "Error data combines dynamic hosted metadata with protocol fields."
+    )
+)]
 //!
 //! Two things about this transport shape drive the whole module. A frame is
 //! delimited by a newline, so a frame is read by scanning for one rather than

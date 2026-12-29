@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use tokio::sync::oneshot;
+use tokio::time::Instant;
 use trogonai_harness_config::{Auth, Definition};
 use trogonai_harness_host::http::{HttpError, HttpRequest, HttpResponse, HttpTransport, ResponseBody};
 use trogonai_harness_types::Credential;
@@ -70,8 +71,13 @@ impl HostedModel {
         Ok(request.header(*name, value))
     }
 
-    async fn post(&self, headers: Vec<Field>, body: Vec<u8>) -> Result<HttpResponse, HttpError> {
-        self.transport.send(self.request(headers, body)?).await
+    async fn post(&self, headers: Vec<Field>, body: Vec<u8>, deadline: Instant) -> Result<HttpResponse, HttpError> {
+        let request = self.request(headers, body)?;
+        // An already-polled guest can reach this import before the timer polls again.
+        if Instant::now() >= deadline {
+            return Err(HttpError::Timeout);
+        }
+        self.transport.send(request).await
     }
 }
 
@@ -101,12 +107,15 @@ impl HostWithStore<HostedState> for HasSelf<HostedState> {
     ) -> impl Future<Output = Result<Response, ExchangeError>> + Send {
         let admitted = accessor.with(|mut access| {
             let state = access.get();
-            state.admission.spend().then(|| Arc::clone(&state.model))
+            state
+                .admission
+                .spend()
+                .then(|| (Arc::clone(&state.model), state.deadline))
         });
         async move {
-            let model = admitted
+            let (model, deadline) = admitted
                 .ok_or_else(|| ExchangeError::Refused("model call was not approved by the client".to_owned()))?;
-            let response = model.post(headers, body).await.map_err(exchange_error)?;
+            let response = model.post(headers, body, deadline).await.map_err(exchange_error)?;
             let (verdict, completed) = oneshot::channel();
             accessor
                 .with(|mut access| {
@@ -168,19 +177,24 @@ impl<D: 'static> StreamProducer<D> for BodyProducer {
         if destination.remaining(&mut store)? == Some(0) {
             return Poll::Ready(Ok(StreamResult::Completed));
         }
-        loop {
-            return Poll::Ready(Ok(match self.body.as_mut().poll_next(cx) {
-                Poll::Pending if finish => StreamResult::Cancelled,
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Some(Ok(chunk))) if chunk.is_empty() => continue,
-                Poll::Ready(Some(Ok(chunk))) => {
-                    destination.set_buffer(chunk.to_vec().into());
-                    StreamResult::Completed
+        Poll::Ready(Ok(match self.body.as_mut().poll_next(cx) {
+            Poll::Pending if finish => StreamResult::Cancelled,
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Some(Ok(chunk))) if chunk.is_empty() => {
+                // An endless stream of empty chunks must still give the deadline a poll.
+                if finish {
+                    return Poll::Ready(Ok(StreamResult::Cancelled));
                 }
-                Poll::Ready(Some(Err(error))) => self.end(Err(exchange_error(error))),
-                Poll::Ready(None) => self.end(Ok(())),
-            }));
-        }
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            Poll::Ready(Some(Ok(chunk))) => {
+                destination.set_buffer(chunk.to_vec().into());
+                StreamResult::Completed
+            }
+            Poll::Ready(Some(Err(error))) => self.end(Err(exchange_error(error))),
+            Poll::Ready(None) => self.end(Ok(())),
+        }))
     }
 }
 
