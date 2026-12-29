@@ -11,8 +11,9 @@ use super::*;
 use crate::provider_connection::{
     session_rpc::{ManagedSessionWorker, PreissuedSenderRecovery, SenderReconnect},
     validation::session::{
-        AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM, SenderRecoveryJournal, SupervisedSessionScope,
-        TurnAccessPins, managed_turn_pins, sender_recovery_subjects, tests::history::sealing_authority,
+        ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM,
+        SenderRecoveryJournal, SupervisedSessionScope, TurnAccessPins, managed_turn_pins, sender_recovery_subjects,
+        tests::history::sealing_authority,
     },
 };
 
@@ -44,6 +45,12 @@ async fn ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls(
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_recovers_lost_sender_response_over_tls() {
     check(JoinedRpc::LostSenderResponse).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls() {
+    check(JoinedRpc::ManagedLostSenderResponse).await;
 }
 
 #[tokio::test]
@@ -80,6 +87,12 @@ async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_over_tls() {
     check(JoinedRpc::LostSenderWorkerHostReplace).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls() {
+    check(JoinedRpc::ManagedLostSenderWorkerHostReplace).await;
 }
 
 // Withdraw and immediately restore model approval during a successful
@@ -188,10 +201,12 @@ impl ManagedSession {
     ) {
         let managed = matches!(
             case,
-            JoinedRpc::ManagedAssignedBoth
+            JoinedRpc::ManagedLostSenderResponse
+                | JoinedRpc::ManagedAssignedBoth
                 | JoinedRpc::ManagedAssignedBothAutonomous
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::ManagedOwnedBothAutonomous
+                | JoinedRpc::ManagedLostSenderWorkerHostReplace
         );
         let releases = custody.audit.releases().len();
         let owned = matches!(
@@ -208,10 +223,13 @@ impl ManagedSession {
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::OwnedBoth
                 | JoinedRpc::LostSenderWorkerHostReplace
+                | JoinedRpc::ManagedLostSenderWorkerHostReplace
         );
         let lost_worker = matches!(
             case,
-            JoinedRpc::LostSenderWorker | JoinedRpc::LostSenderWorkerHostReplace
+            JoinedRpc::LostSenderWorker
+                | JoinedRpc::LostSenderWorkerHostReplace
+                | JoinedRpc::ManagedLostSenderWorkerHostReplace
         );
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
@@ -271,19 +289,15 @@ impl ManagedSession {
             .await
             .unwrap();
         let lead_sealing = turn::completions_authority(&routes.tenant);
-        let prepare = async |session: &ManagedSession,
-                             routes: &Arc<Routes>,
-                             caller: &str,
-                             prefix: &str,
-                             authority: turn::CompletionsAuthority| {
-            let ready = session.verify(routes).await.unwrap();
-            let issued = approvals::Issued::new(broker, session, routes, model).await;
-            let (launch, policy) = issued.read(broker).await;
-            let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
+        let attach_worker = async |session: &ManagedSession,
+                                   routes: &Arc<Routes>,
+                                   launch: ApprovedLaunch,
+                                   policy: ApprovedPrimaryAccess,
+                                   authority: turn::CompletionsAuthority| {
             let mut host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
             let mut shared = policy.clone();
             shared.live = launch.live.clone();
-            let (worker, attached) = if managed {
+            if managed {
                 let storage = turn::storage(session);
                 host.outcome_writer = plan::outcome_writer();
                 let runtime = SupervisedSessionScope {
@@ -334,7 +348,18 @@ impl ManagedSession {
                 let worker = attach(policy).await.unwrap();
                 let attached = worker.routes.clone();
                 (InstalledPeer::Standard(Box::new(worker)), attached)
-            };
+            }
+        };
+        let prepare = async |session: &ManagedSession,
+                             routes: &Arc<Routes>,
+                             caller: &str,
+                             prefix: &str,
+                             authority: turn::CompletionsAuthority| {
+            let ready = session.verify(routes).await.unwrap();
+            let issued = approvals::Issued::new(broker, session, routes, model).await;
+            let (launch, policy) = issued.read(broker).await;
+            let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
+            let (worker, attached) = attach_worker(session, routes, launch, policy, authority).await;
             let upstream = Upstream::install(&attached, row).await.unwrap();
             let revision = turn::revision(routes, &ready).await;
             let pinned = PinnedSessionTurn {
@@ -466,7 +491,12 @@ impl ManagedSession {
                 assert_eq!(result.unwrap(), Some(()));
             };
             let lead = async {
-                if !lost_worker && !matches!(case, JoinedRpc::LostSenderResponse) {
+                if !lost_worker
+                    && !matches!(
+                        case,
+                        JoinedRpc::LostSenderResponse | JoinedRpc::ManagedLostSenderResponse
+                    )
+                {
                     let result = with_worker!(sender, |sender| if owned {
                         let inventory = OwnedSessionAssignment {
                             runtime: lead_runtime.clone(),
@@ -501,9 +531,6 @@ impl ManagedSession {
                     assert_eq!(result.unwrap(), Some(()));
                     return take_host.await.unwrap();
                 }
-                let InstalledPeer::Standard(sender) = sender else {
-                    panic!("expected standard recovery worker");
-                };
                 let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
                     .await
                     .unwrap();
@@ -521,7 +548,7 @@ impl ManagedSession {
                     let sealing = lead_sealing;
                     let wrong_sealing = turn::completions_authority(&routes.tenant);
                     let assignment_revision = inventory[0].4.unwrap();
-                    let access = sender.access.clone();
+                    let access = with_worker!(&sender, |worker| worker.access.clone());
                     let inventory_revision = launch.preissued_revision().unwrap();
                     let attach_replacement = async |authority, change_approval: bool| {
                         let (launch, mut policy) = sender_approvals.read(broker).await;
@@ -531,18 +558,7 @@ impl ManagedSession {
                             policy.live = signal;
                             owner
                         });
-                        let host = turn::turn_host_with(self, routes, &policy, custody, authority).await;
-                        let worker = turn::storage(self)
-                            .attach_approved_worker(
-                                launch,
-                                policy,
-                                self.history.admission.clone(),
-                                self.history.codec.clone(),
-                                host,
-                                turn::bound_guest(self.guest.as_ref().unwrap()),
-                            )
-                            .await
-                            .unwrap();
+                        let (worker, _) = Box::pin(attach_worker(self, routes, launch, policy, authority)).await;
                         (grant, worker)
                     };
                     let recover =
@@ -557,7 +573,10 @@ impl ManagedSession {
                                 revision,
                                 turn_id,
                             };
-                            worker.recover_preissued_session_reply_once(js, recovery, request).await
+                            with_worker!(worker, |worker| Box::pin(
+                                worker.recover_preissued_session_reply_once(js, recovery, request)
+                            )
+                            .await)
                         };
                     let reconnect = async |reviewer, authority, change_approval: bool| {
                         let (grant, worker) = attach_replacement(authority, change_approval).await;
@@ -584,21 +603,23 @@ impl ManagedSession {
                             acp_prefix: "checkout_lead".into(),
                             reviewer,
                         };
-                        worker
-                            .recover_journaled_session_reply_once(js, &journal, connection)
-                            .await
+                        with_worker!(worker, |worker| Box::pin(
+                            worker.recover_journaled_session_reply_once(js, &journal, connection)
+                        )
+                        .await)
                     };
-                    let replace_host = matches!(case, JoinedRpc::LostSenderWorkerHostReplace);
+                    let replace_host = matches!(
+                        case,
+                        JoinedRpc::LostSenderWorkerHostReplace | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                    );
                     let bindings = &sessions;
                     let key = binding_key(&lead_runtime);
                     let missing = DirectRecovery::for_session(&review_runtime, "missing-request", task.len()).unwrap();
-                    let result = sender
-                        .run_with_owned_session_turn(
-                            &owner,
-                            js,
-                            launch,
-                            lead_config.client.clone(),
-                            |rpc, turn| async move {
+                    let client = lead_config.client.clone();
+                    let lose_worker =
+                        |rpc: trogon_peer_nats::PeerRpcClient,
+                         turn: crate::provider_connection::session_rpc::OwnedSessionTurn| {
+                            Box::pin(async move {
                                 journal
                                     .remember(&access, inventory_revision, revision, lead_turn, &request)
                                     .await
@@ -702,50 +723,52 @@ impl ManagedSession {
                                 assert_eq!(custody.audit.releases().len(), releases);
                                 assert_eq!(bindings.entry(&key).await.unwrap().unwrap().revision, before);
                                 team
+                            })
+                        };
+                    let result = with_worker!(sender, |sender| sender
+                        .run_with_owned_session_turn(&owner, js, launch, client, lose_worker, future::pending(),)
+                        .await);
+                    return result.unwrap().unwrap();
+                }
+                let mut team = None;
+                let inspected = &mut team;
+                let outcome = with_worker!(sender, |sender| {
+                    let confirm = sender.reply_confirmation(author.identity(), revision, lead_turn);
+                    sender
+                        .run_with_owned_session_turn(
+                            &owner,
+                            js,
+                            launch,
+                            lead_config.client.clone(),
+                            |rpc, turn| async move {
+                                trogon_team_rpc::run_enrolled_sender_once(
+                                    &rpc,
+                                    lead_config.client,
+                                    lead_config.responder,
+                                    run,
+                                    async move |frame: String| {
+                                        let sealed = turn.run(revision, lead_turn, frame).await.unwrap();
+                                        assert!(!sealed.text.is_empty());
+                                        // Lose the owner answer after durable completion, before the Peer ACK.
+                                        Err(anyhow::anyhow!("lost owner response"))
+                                    },
+                                    async move |frame: String| {
+                                        let releases = custody.audit.releases().len();
+                                        confirm(frame).await?;
+                                        assert_eq!(custody.audit.releases().len(), releases);
+                                        let host = take_host.await.unwrap();
+                                        pending_reply(&host).await;
+                                        *inspected = Some(host);
+                                        Ok(())
+                                    },
+                                )
+                                .await
                             },
                             future::pending(),
                         )
                         .await
-                        .unwrap();
-                    return result.unwrap();
-                }
-                let confirm = sender.reply_confirmation(author.identity(), revision, lead_turn);
-                let mut team = None;
-                let inspected = &mut team;
-                let outcome = sender
-                    .run_with_owned_session_turn(
-                        &owner,
-                        js,
-                        launch,
-                        lead_config.client.clone(),
-                        |rpc, turn| async move {
-                            trogon_team_rpc::run_enrolled_sender_once(
-                                &rpc,
-                                lead_config.client,
-                                lead_config.responder,
-                                run,
-                                async move |frame: String| {
-                                    let sealed = turn.run(revision, lead_turn, frame).await.unwrap();
-                                    assert!(!sealed.text.is_empty());
-                                    // Lose the owner answer after durable completion, before the Peer ACK.
-                                    Err(anyhow::anyhow!("lost owner response"))
-                                },
-                                async move |frame: String| {
-                                    let releases = custody.audit.releases().len();
-                                    confirm(frame).await?;
-                                    assert_eq!(custody.audit.releases().len(), releases);
-                                    let host = take_host.await.unwrap();
-                                    pending_reply(&host).await;
-                                    *inspected = Some(host);
-                                    Ok(())
-                                },
-                            )
-                            .await
-                        },
-                        future::pending(),
-                    )
-                    .await
-                    .unwrap();
+                        .unwrap()
+                });
                 assert_eq!(outcome, Some(Ok(())));
                 team.expect("the owner must confirm the completed turn")
             };
