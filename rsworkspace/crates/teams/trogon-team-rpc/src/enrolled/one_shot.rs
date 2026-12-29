@@ -13,7 +13,7 @@ use super::{TrustedPeerRun, TrustedPeerRunError, enroll_and_run};
 use crate::{
     AcpTurn,
     acp_turn::{frame_prompt, frame_prompt_with_review},
-    connector::run_attached_once_confirmed,
+    connector::{hold_sender_binding, run_attached_once_confirmed},
     constants::NO_REVIEW_REPLY,
     managed_prompt::ManagedPromptAgent,
     review_input::{ReviewDecision, await_review_choice, now_ms},
@@ -77,6 +77,11 @@ pub async fn run_enrolled_once(
         run_attached_once_confirmed(rpc, &attachment, run.expected_reply.as_ref(), prompt)
             .await
             .map_err(|_| TrustedPeerRunError::Run)?;
+        if let Some(expected) = &run.expected_reply {
+            hold_sender_binding(rpc, &attachment, &expected.reviewer)
+                .await
+                .map_err(|_| TrustedPeerRunError::ReviewerShutdown)?;
+        }
         shutdown
     })
     .await

@@ -247,3 +247,58 @@ fn managed_reply_acknowledged(
         _ => Err(anyhow!("managed reply status unavailable")),
     }
 }
+
+// The reviewer's final status read requires both live Session bindings. The
+// sender already acknowledged the reply. Hold its binding until the reviewer
+// leaves the live roster, without treating absence as a delivery receipt.
+pub(crate) async fn hold_sender_binding(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    reviewer: &PeerId,
+) -> Result<()> {
+    let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
+    let wait = wait_for_departure(reviewer, async |page_token| {
+        rpc.roster(&peer::RosterRequest {
+            attachment_ref: attachment.clone().into(),
+            page_token,
+            page_size: None,
+        })
+        .await
+        .map_err(|_| anyhow!("reviewer presence unavailable"))
+    });
+    tokio::select! {
+        result = heartbeat(rpc, attachment, capability, || true, None) => result,
+        result = timeout(TURN_TIMEOUT, wait) => result?,
+    }
+}
+
+async fn wait_for_departure(
+    reviewer: &PeerId,
+    mut roster: impl AsyncFnMut(Option<String>) -> Result<peer::RosterResponse>,
+) -> Result<()> {
+    let mut ticks = interval(POLL);
+    ticks.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        ticks.tick().await;
+        let mut token = None;
+        loop {
+            let page = roster(token.clone()).await?;
+            if page
+                .peers
+                .iter()
+                .any(|p| p.peer_id.as_deref() == Some(reviewer.as_str()))
+            {
+                break;
+            }
+            let Some(next) = page.next_page_token.filter(|s| !s.is_empty()) else {
+                return Ok(());
+            };
+            let next = PeerId::parse(next)?;
+            ensure!(
+                token.as_deref().is_none_or(|prev| prev < next.as_str()),
+                "roster did not advance"
+            );
+            token = Some(next.to_string());
+        }
+    }
+}

@@ -1,0 +1,149 @@
+//! One independently approved and installed guest on each side of the handoff.
+
+use trogon_team_rpc::ExpectedReply;
+
+use super::*;
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_over_tls() {
+    check(JoinedRpc::AssignedBoth).await;
+}
+
+impl ManagedSession {
+    pub(super) async fn roundtrip(
+        &self,
+        routes: &Arc<Routes>,
+        reviewer: &ManagedSession,
+        review_routes: &Arc<Routes>,
+        broker: &Broker,
+        custody: &SessionCustody,
+        model: &str,
+    ) {
+        let js = &self.js;
+        let author = self.verify(routes).await.unwrap();
+        let review = reviewer.verify(review_routes).await.unwrap();
+        let reviewer_id = &review.identity().agent_revision().agent_id;
+        let project = &author.identity().project_id().value;
+        let host = Host::start(broker.host(), js, project).await.unwrap();
+        host.grant_review(js, reviewer_id).await.unwrap();
+        let mut replacement = broker.host();
+        replacement.arg("--session-input");
+        let host = host.replace(replacement).await.unwrap();
+
+        let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
+        let issuer = TeamSessionAssignmentPublisher::open(js).await.unwrap();
+        let mut inventory = Vec::new();
+        for (ready, caller) in [(&author, "quinn"), (&review, "remy")] {
+            let launch = ready.launch();
+            let pin = ReadyAttemptPin::new(&launch.attempt, launch.start_digest).unwrap();
+            let runtime = mapping(caller);
+            let revision = issuer
+                .create(ready.identity(), &account, &pin, &runtime, u64::MAX)
+                .await
+                .unwrap();
+            inventory.push((ready, pin, runtime, revision));
+        }
+        let prepare = async |session: &ManagedSession, routes: &Arc<Routes>, caller: &str, prefix: &str| {
+            let ready = session.verify(routes).await.unwrap();
+            let (grant, policy) = grants::approve(session, routes, model);
+            let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
+            let host = turn::turn_host(session, routes, &policy, custody).await;
+            let attach = async |access| {
+                turn::storage(session)
+                    .attach_approved_worker(
+                        routes.launches.clone(),
+                        access,
+                        session.history.admission.clone(),
+                        session.history.codec.clone(),
+                        host.clone(),
+                        turn::bound_guest(session.guest.as_ref().unwrap()),
+                    )
+                    .await
+            };
+            let mut shared = policy.clone();
+            shared.live = routes.launches.live.clone();
+            assert!(matches!(attach(shared).await, Err(SettingsError::Policy)));
+            let worker = attach(policy).await.unwrap();
+            let upstream = Upstream::install(&worker.routes, row).await.unwrap();
+            let revision = turn::revision(routes, &ready).await;
+            let pinned = PinnedSessionTurn {
+                expected: session.expected_turn.clone(),
+                key: session.history.key.clone(),
+                tenant: routes.tenant.to_string(),
+                person: session.history.caller.to_string(),
+                project: ready.identity().project_id().value.clone(),
+                connection: ready.identity().primary().route.connection_id.value.clone(),
+                revision: revision.as_u64(),
+            };
+            let config = PreissuedSessionReview {
+                broker: account.clone(),
+                peer: broker.requester(caller),
+                client: broker.worker_client(caller).await,
+                responder: broker.agent_client(caller).await,
+                acp_prefix: prefix.to_owned(),
+                revision,
+                turn_id: uuid::Uuid::new_v4(),
+            };
+            (grant, worker, config, upstream, pinned)
+        };
+        let (_sender_grant, sender, lead_config, lead_provider, lead_pin) =
+            prepare(self, routes, "quinn", "checkout_lead").await;
+        let (_review_grant, reviewer, review_config, review_provider, review_pin) =
+            prepare(reviewer, review_routes, "remy", "checkout_reviewer").await;
+        let lead_turn = lead_config.turn_id;
+        let review_turn = review_config.turn_id;
+        let observer = broker.service().await;
+        let mut lead_prompts = observe_session_prompts(&observer, "checkout_lead", "session-quinn").await;
+        let mut review_prompts = observe_prompts(&observer).await;
+        let owner = broker.owner_config();
+        let task = peer::assignment_text().await.unwrap();
+        let (accepted, request) = oneshot::channel();
+        let send = async {
+            let (id, target) = assigned::send_for_review(broker, &host, reviewer_id, &task)
+                .await
+                .unwrap();
+            let expected = ExpectedReply::parse(&id, &target).unwrap();
+            accepted.send(id).unwrap();
+            Ok(expected)
+        };
+        let operate = async {
+            let id = request.await.unwrap();
+            host.answer_review(&id, "security").await.unwrap();
+            let prompt = check_review_prompt(&mut review_prompts, true).await;
+            ensure_assigned_prompt(&prompt, &task).unwrap();
+            let reply = review_provider
+                .answer(review_turn, &review_pin, custody, &prompt)
+                .await
+                .unwrap();
+            let prompt = check_review_prompt(&mut lead_prompts, false).await;
+            ensure_assigned_prompt(&prompt, &reply).unwrap();
+            lead_provider
+                .answer_as(lead_turn, &lead_pin, custody, &prompt, "session-quinn")
+                .await
+                .unwrap();
+        };
+        let run = async {
+            let lead = sender.run_preissued_session_reply_once(&owner, js, lead_config, send, future::pending());
+            let review = reviewer.run_preissued_session_review_once(&owner, js, review_config, future::pending());
+            let lead = async {
+                assert_eq!(lead.await.unwrap(), Some(()));
+            };
+            let review = async {
+                assert_eq!(review.await.unwrap(), Some(()));
+            };
+            tokio::join!(Box::pin(lead), Box::pin(review), Box::pin(operate));
+        };
+        tokio::time::timeout(Duration::from_secs(240), Box::pin(run))
+            .await
+            .unwrap();
+        assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());
+        for (ready, pin, runtime, revision) in inventory {
+            issuer
+                .revoke(ready.identity(), &account, &pin, &runtime, revision)
+                .await
+                .unwrap();
+        }
+        host.stop().await.unwrap();
+    }
+}

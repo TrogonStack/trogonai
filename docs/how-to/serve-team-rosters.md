@@ -437,6 +437,39 @@ starting another one. Do not repeat the model turn.
 Await the worker inside its supervisor. Stopping the owner cancels any
 in-flight invocation. It cannot undo a provider call that already ran.
 
+### Deliver the reply to the sender's installed Session
+
+Give each Session its own assignment, restricted Peer client, ACP
+responder and prefix. The launch owner can attach both workers to
+existing storage with `SessionStorage::attach_approved_worker`. Pass
+the authenticated launch and model approvals, admission policy, codec,
+turn host and measured guest for that Session. The owner checks the
+guest digest and the live approvals before returning the worker. A
+single watch channel cannot supply both approvals.
+
+Start the reviewer as described above. On the sender, call
+`SessionWorker::run_preissued_session_reply_once` with the sender's
+`PreissuedSessionReview` configuration, a send future and a shutdown
+signal. Put discovery and sending inside the future. The worker polls
+it only after claiming the sender's assignment. Use the sender's Peer
+credentials to discover the reviewer, send the request and detach.
+Return `ExpectedReply::parse(&message_id, &reviewer_peer_id)` using
+the accepted message ID and the Peer you selected. Propagate an
+unconfirmed send as an error.
+
+The worker enrolls the sender again and accepts only that reply. It
+passes the review text to the sender as untrusted input without
+forwarding the reviewer's signed instructions. The sender acknowledges
+the reply after its own turn finishes and sends no further message.
+
+Keep the sender's binding active while the reviewer reads the final
+receipt. The sender checks the live roster for up to 120 seconds after
+acknowledgment, then detaches when the one-turn reviewer leaves.
+Roster absence only controls teardown. The reviewer still checks the
+application acknowledgment itself. If the sender reports
+`ReviewerShutdown`, check the reviewer and the receipt before restarting.
+The sender has already acknowledged the reply.
+
 ### Check worker completion
 
 The worker derives the expected Peer ID from the tenant, caller, installation
@@ -683,7 +716,9 @@ first fresh snapshot. Presence alone never authorizes a send.
    no further message. If interrupted, check activity before retrying.
    A reservation records an attempt. It cannot prove that the Session
    finished its turn. Replaying an unacknowledged reply can run the turn
-   again and consumes another attempt from the same budget.
+   again and consumes another attempt from the same budget. Use
+   [signed retry approval](#recover-an-uncertain-turn) if a person
+   must authorize each retry.
 1. Remove Remy through the Team API. Try the send again with a fresh
    request ID. The service must refuse the new assignment.
 
@@ -2036,6 +2071,11 @@ must arrive before the guest receives a prompt. With
 paths. A decline returns a fixed reply. Withdrawal of the assignment
 while input is pending must retire the binding without a reply. Neither
 path may publish an ACP prompt.
+
+Use `--test_arg=ready_pair_joined_rpc_two_preissued_guests` to run both
+turns on measured guests. Check that each owner retires its own binding
+and that only the issuer withdraws the two inventory records. This test
+uses a local broker, a test issuer and local provider endpoints.
 
 The packaged handoff test uses
 `SessionRoutes::own_team_session` for both Agents and starts the host

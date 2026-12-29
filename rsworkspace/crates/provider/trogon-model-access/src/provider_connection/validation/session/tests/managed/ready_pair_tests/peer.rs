@@ -79,8 +79,8 @@ pub(super) async fn served_turn_with_relay(
     .await
 }
 
-pub(super) async fn review_model(prompt: &str) -> Result<String> {
-    model::respond("session-remy", prompt).await
+pub(super) async fn session_model(role: &str, prompt: &str) -> Result<String> {
+    model::respond(role, prompt).await
 }
 
 pub(super) async fn turn(agent: Client, mut worker: Command, caller: &str, expected: String) -> Result<String> {

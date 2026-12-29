@@ -6,8 +6,14 @@ use std::sync::Arc;
 use async_nats::jetstream::Context;
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_nats::jetstream::ClaimBucket;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use trogon_session_plan::ManagedReadyPlanIdentity;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use trogon_session_store::{ReadyPlanAuthority, SessionAdmissionLease};
 use trogon_session_store::{SessionFactCodec, SessionKey, SessionRuntime, SessionStreamProfile};
 
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use super::{BoundHost, SessionWorker};
 use crate::provider_connection::custody_inventory::ProviderCustodyInventory;
 use crate::provider_connection::history::ProviderConnectionHistory;
 use crate::provider_connection::settings_rpc::SettingsError;
@@ -15,6 +21,8 @@ use crate::provider_connection::validation::ProviderValidationReceipts;
 use crate::provider_connection::validation::session::{
     ApprovedLaunch, JetStreamReadyEvidenceReader, PrimaryInvocationLedger, SessionProviderStores, SessionRoutes,
 };
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use crate::provider_connection::validation::session::{ApprovedPrimaryAccess, TurnHost};
 
 /// Workload identities stay with their respective owners. The relay needs
 /// no access to either JetStream context.
@@ -61,6 +69,50 @@ impl SessionStorage {
         SettingsError,
     > {
         self.attach_routes(launch, admission, codec, Some(oauth)).await
+    }
+
+    /// Assemble a ready-to-run Session owner from independently supplied approvals.
+    ///
+    /// Attaches existing storage, pins both approval generations with
+    /// `review_lease`, then reuses the Ready and primary checks used at install
+    /// time. Does not mint approvals, credentials or Team assignments.
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    pub async fn attach_approved_worker<A, C>(
+        self,
+        launch: ApprovedLaunch,
+        access: ApprovedPrimaryAccess,
+        admission: Arc<A>,
+        codec: Arc<C>,
+        host: TurnHost,
+        guest: BoundHost,
+    ) -> Result<
+        SessionWorker<
+            impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+            A,
+            C,
+            JetStreamReadyEvidenceReader,
+            ApprovedLaunch,
+        >,
+        SettingsError,
+    >
+    where
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
+        C: SessionFactCodec + 'static,
+    {
+        let (routes, runtime) = self.attach(launch, admission, codec).await?;
+        let lease = routes.review_lease(&access).map_err(|_| SettingsError::Policy)?;
+        routes
+            .authorize_worker(&runtime, &access, &host, guest.component.digest().as_bytes())
+            .await
+            .map_err(|_| SettingsError::Policy)?;
+        lease.require_live().map_err(|_| SettingsError::Policy)?;
+        Ok(SessionWorker {
+            routes,
+            runtime,
+            access: Arc::new(access),
+            host,
+            guest,
+        })
     }
 
     pub(crate) async fn attach_routes<A, C: SessionFactCodec>(

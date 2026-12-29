@@ -140,6 +140,17 @@ impl Upstream {
         custody: &SessionCustody,
         prompt: &str,
     ) -> Result<String> {
+        self.answer_as(turn, pinned, custody, prompt, "session-remy").await
+    }
+
+    pub(super) async fn answer_as(
+        self,
+        turn: Uuid,
+        pinned: &PinnedSessionTurn,
+        custody: &SessionCustody,
+        prompt: &str,
+        role: &str,
+    ) -> Result<String> {
         let Self {
             listener,
             acceptor,
@@ -149,7 +160,7 @@ impl Upstream {
         let mut tls = acceptor.accept(socket).await?;
         let (headers, body) = read_request(&mut tls, row.body(prompt).len()).await;
         row.assert_request(&headers, &body, prompt, custody);
-        let text = peer::review_model(prompt).await?;
+        let text = peer::session_model(role, prompt).await?;
         ensure!(!text.trim().is_empty(), "empty model output");
         // The Session journal scopes the caller's RPC UUID to the owner
         // and Session. Pin that identity separately from the wire reply.

@@ -254,3 +254,30 @@ async fn one_shot_delivery_retries_transient_receipt_loss_but_never_denial() -> 
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn sender_keeps_binding_through_reviewers_final_receipt_read() -> Result<()> {
+    let reviewer = PeerId::parse(REVIEWER)?;
+    let mut pages = vec![
+        peer::RosterResponse::default(),
+        peer::RosterResponse {
+            peers: vec![peer::PeerPresence {
+                peer_id: Some(REVIEWER.into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+        peer::RosterResponse {
+            next_page_token: Some("1".repeat(64)),
+            ..Default::default()
+        },
+    ];
+    let mut seen = Vec::new();
+    wait_for_departure(&reviewer, async |token| {
+        seen.push(token);
+        pages.pop().ok_or_else(|| anyhow!("extra roster read"))
+    })
+    .await?;
+    assert_eq!(seen, [None, Some("1".repeat(64)), None]);
+    Ok(())
+}

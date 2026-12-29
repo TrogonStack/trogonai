@@ -1,6 +1,7 @@
 //! Exercise the signed Session endpoint and restricted Peer as one lifetime.
 
 mod assigned;
+mod roundtrip_tests;
 
 use std::{future, num::NonZeroU32, sync::Arc, time::Duration};
 
@@ -43,6 +44,7 @@ pub(in super::super::super) enum JoinedRpc {
     SignedReview,
     GuestReview,
     AssignedReview,
+    AssignedBoth,
     AssignedReviewWithdrawn,
     AssignedDecline,
     OwnedGuestReview,
@@ -72,6 +74,7 @@ async fn check(case: JoinedRpc) {
         JoinedRpc::SignedReview
             | JoinedRpc::GuestReview
             | JoinedRpc::AssignedReview
+            | JoinedRpc::AssignedBoth
             | JoinedRpc::AssignedReviewWithdrawn
             | JoinedRpc::AssignedDecline
             | JoinedRpc::OwnedGuestReview
@@ -241,6 +244,16 @@ impl ManagedSession {
         let person = reviewer.history.caller.to_string();
         let endpoint = || probe(&client, routes.tenant.as_str(), &person);
         match case {
+            JoinedRpc::AssignedBoth => {
+                self.roundtrip(routes, &reviewer, &review_routes, broker, custody, model)
+                    .await;
+                for caller in ["quinn", "remy"] {
+                    assert!(tombstoned(
+                        sessions.entry(&binding_key(&mapping(caller))).await.unwrap()
+                    ));
+                    assert_eq!(access.resolve(caller).await, Err(TeamServiceError::Denied));
+                }
+            }
             JoinedRpc::FailedStartup => {
                 let mut anonymous = owner.clone();
                 anonymous.auth = trogon_nats::NatsAuth::None;
@@ -949,10 +962,14 @@ async fn observe_unread_reply(host: &Host, id: &str) -> anyhow::Result<()> {
 }
 
 async fn observe_prompts(observer: &async_nats::Client) -> async_nats::Subscriber {
+    observe_session_prompts(observer, "checkout_reviewer", "session-remy").await
+}
+
+async fn observe_session_prompts(observer: &async_nats::Client, prefix: &str, session: &str) -> async_nats::Subscriber {
     let prompts = observer
         .subscribe(acp_nats::nats::commands::PromptSubject::new(
-            &acp_nats::AcpPrefix::new("checkout_reviewer").unwrap(),
-            &acp_nats::AcpSessionId::new("session-remy").unwrap(),
+            &acp_nats::AcpPrefix::new(prefix).unwrap(),
+            &acp_nats::AcpSessionId::new(session).unwrap(),
         ))
         .await
         .unwrap();
