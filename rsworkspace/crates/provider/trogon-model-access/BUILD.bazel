@@ -10,6 +10,7 @@ workspace_crate(
         "src/provider_connection/commands/configuration-descriptor.json",
         "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:tests/support/artifacts.rs",
         "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/agent/model.rs",
+        "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/agent/server.rs",
         "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/issuer.rs",
     ],
     rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},

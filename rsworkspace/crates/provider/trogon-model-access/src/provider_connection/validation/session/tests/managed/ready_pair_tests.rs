@@ -318,6 +318,14 @@ impl ManagedSession {
 }
 
 async fn handoff(broker: &Broker, host: &Host, author: &str, reviewer: &str) -> anyhow::Result<()> {
+    let (id, task) = paused_assignment(broker, host).await?;
+    host.control(&id, "resume", 2).await?;
+
+    let reply = peer::turn(broker.service().await, broker.peer("remy"), "remy", task).await?;
+    finish_handoff(broker, host, author, reviewer, id, reply).await
+}
+
+async fn paused_assignment(broker: &Broker, host: &Host) -> anyhow::Result<(String, String)> {
     let mut enroll = broker.peer("remy");
     enroll.arg("enroll");
     let target = peer::invoke(enroll, None).await?;
@@ -342,9 +350,17 @@ async fn handoff(broker: &Broker, host: &Host, author: &str, reviewer: &str) -> 
         attachment_ref: prepare.attachment_ref,
     })
     .await?;
-    host.control(&id, "resume", 2).await?;
+    Ok((id, task))
+}
 
-    let reply = peer::turn(broker.service().await, broker.peer("remy"), "remy", task).await?;
+async fn finish_handoff(
+    broker: &Broker,
+    host: &Host,
+    author: &str,
+    reviewer: &str,
+    id: String,
+    reply: String,
+) -> anyhow::Result<()> {
     peer::turn(broker.service().await, broker.peer("quinn"), "quinn", reply).await?;
     let activity = host.activity().await?;
     assert_eq!(activity.entries.len(), 2);

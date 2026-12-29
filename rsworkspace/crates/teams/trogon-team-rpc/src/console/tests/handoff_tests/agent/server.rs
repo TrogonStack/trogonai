@@ -15,11 +15,8 @@ use std::{
 };
 
 use acp_nats::{
-    AcpPrefix, AcpSessionId, AgentHandler, ClientHandler, NatsClientProxy, NatsJetStreamClient, ReqId, ResponseSubject,
-    constants::SESSION_ID_HEADER,
-    jetstream::provision::provision_streams,
-    nats::{AcpStream, commands::PromptSubject},
-    wire::encode_request,
+    AcpPrefix, AcpSessionId, AgentHandler, ClientHandler, NatsClientProxy, NatsJetStreamClient,
+    jetstream::provision::provision_streams, nats::AcpStream,
 };
 use acp_nats_agent::{AdmitAll, AgentSideNatsConnection};
 use agent_client_protocol::v1::schema::{
@@ -29,8 +26,6 @@ use agent_client_protocol::v1::schema::{
 };
 use anyhow::{Result, anyhow, ensure};
 use async_nats::{Client, jetstream};
-use futures::StreamExt;
-use jsonrpc_nats::RequestId;
 use tokio::{
     sync::{Mutex, oneshot},
     task::LocalSet,
@@ -156,45 +151,6 @@ impl SessionServer {
     }
 }
 
-/// Publish a prompt whose body names another Session than the subject. The
-/// production server must refuse it before the handler runs.
-pub(super) async fn reject_wrong_session(
-    nats: &Client,
-    namespace: &str,
-    subject_session: &str,
-    body_session: &str,
-) -> Result<()> {
-    let reply = publish_prompt(nats, namespace, subject_session, body_session).await?;
-    let code = error_code(&reply)?;
-    ensure!(
-        code == "-32602",
-        "expected invalid params for wrong Session, got {code}"
-    );
-    let body = String::from_utf8_lossy(&reply.payload);
-    ensure!(
-        body.contains("does not match subject session id"),
-        "missing Session selector refusal"
-    );
-    Ok(())
-}
-
-/// Publish a well-formed prompt for `other` on `namespace`. The Session-bound
-/// gate must refuse it before the model runs.
-pub(super) async fn reject_unbound_session(nats: &Client, namespace: &str, other: &str) -> Result<()> {
-    let reply = publish_prompt(nats, namespace, other, other).await?;
-    let code = error_code(&reply)?;
-    ensure!(
-        code == "-32602",
-        "expected invalid params for unbound Session, got {code}"
-    );
-    let body = String::from_utf8_lossy(&reply.payload);
-    ensure!(
-        body.contains("is not admitted on this agent"),
-        "missing Session admission refusal"
-    );
-    Ok(())
-}
-
 /// Run `work` on a [`LocalSet`] so the agent connection can spawn `!Send` tasks.
 pub(super) async fn on_local_set<T>(work: impl Future<Output = Result<T>>) -> Result<T> {
     LocalSet::new().run_until(work).await
@@ -284,43 +240,6 @@ fn prompt_text(prompt: &PromptRequest) -> Result<&str> {
             _ => None,
         })
         .ok_or_else(|| anyhow!("missing assignment"))
-}
-
-async fn publish_prompt(
-    nats: &Client,
-    namespace: &str,
-    subject_session: &str,
-    body_session: &str,
-) -> Result<async_nats::Message> {
-    let prefix = AcpPrefix::new(namespace)?;
-    let session = AcpSessionId::new(subject_session)?;
-    let js = jetstream::new(nats.clone());
-    let mut replies = nats.subscribe(ResponseSubject::new(&prefix, &session)).await?;
-    nats.flush().await?;
-    let req_id = ReqId::new();
-    let request = PromptRequest::new(body_session.to_owned(), Vec::new());
-    let encoded = encode_request(
-        "session/prompt",
-        RequestId::String(req_id.as_str().to_owned()),
-        &request,
-    )?;
-    let mut headers = encoded.headers;
-    headers.insert(SESSION_ID_HEADER, session.as_str());
-    js.publish_with_headers(PromptSubject::new(&prefix, &session), headers, encoded.body)
-        .await?
-        .await?;
-    timeout(WAIT, replies.next())
-        .await?
-        .ok_or_else(|| anyhow!("missing Session refusal"))
-}
-
-fn error_code(reply: &async_nats::Message) -> Result<String> {
-    reply
-        .headers
-        .as_ref()
-        .and_then(|headers| headers.get("Jsonrpc-Error-Code"))
-        .map(|value| value.as_str().to_owned())
-        .ok_or_else(|| anyhow!("missing JSON-RPC error code"))
 }
 
 async fn wait_for_commands_consumer(js: &jetstream::Context, prefix: &AcpPrefix) -> Result<()> {

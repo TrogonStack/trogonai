@@ -1,0 +1,210 @@
+//! Trusted Ready Session owner adapter for enrolled ACP Peer runs.
+//!
+//! Call [`run_enrolled_attached`] from the worker future passed to
+//! `SessionWorker::supervise_owned_peer`. Enrollment fields and the ACP Session
+//! ID come only from [`TrustedTeamSessionRuntime`]. Peer assignment text is
+//! never consulted for identity.
+
+#[cfg(test)]
+mod tests;
+
+use std::future::Future;
+use std::num::NonZeroU32;
+
+use acp_nats::{AcpPrefix, AcpSessionId};
+use async_trait::async_trait;
+use trogon_peer::{
+    CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, NativeSessionId, PeerDisplayName, PeerId,
+    PeerValueError, TenantId, TrustedPeerOwner,
+};
+use trogon_peer_nats::PeerRpcClient;
+use trogon_team_nats::TrustedTeamSessionRuntime;
+use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollRequest, EnrollResponse};
+use uuid::Uuid;
+
+use crate::AcpTurn;
+use crate::run_attached;
+
+/// Fail-closed outcomes for a trusted enrolled Peer run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum TrustedPeerRunError {
+    #[error("invalid trusted team session or ACP target")]
+    Assignment,
+    #[error("managed enrollment denied or unavailable")]
+    Enrollment,
+    #[error("managed attachment missing or inconsistent")]
+    Attachment,
+    #[error("acp session bind failed")]
+    AcpBind,
+    #[error("managed peer run failed")]
+    Run,
+    #[error("cannot detach managed peer")]
+    Detach,
+}
+
+/// One enrolled ACP Peer run under a trusted Ready Session mapping.
+#[derive(Debug, Clone)]
+pub struct TrustedPeerRun {
+    identity: EnrollmentIdentity,
+    collaboration: CollaborationRef,
+    acp_prefix: AcpPrefix,
+    session_id: AcpSessionId,
+    max_turns: NonZeroU32,
+}
+
+impl TrustedPeerRun {
+    /// Validate the trusted mapping and ACP bind targets before any network I/O.
+    pub fn new(
+        assignment: TrustedTeamSessionRuntime,
+        acp_prefix: impl Into<String>,
+        max_turns: NonZeroU32,
+    ) -> Result<Self, TrustedPeerRunError> {
+        assignment.validate().map_err(|_| TrustedPeerRunError::Assignment)?;
+        let identity = enrollment_identity(&assignment).map_err(|_| TrustedPeerRunError::Assignment)?;
+        let collaboration =
+            CollaborationRef::new(assignment.collaboration_ref).map_err(|_| TrustedPeerRunError::Assignment)?;
+        let acp_prefix = AcpPrefix::new(acp_prefix).map_err(|_| TrustedPeerRunError::Assignment)?;
+        let session_id =
+            AcpSessionId::new(&assignment.native_session_id).map_err(|_| TrustedPeerRunError::Assignment)?;
+        Ok(Self {
+            identity,
+            collaboration,
+            acp_prefix,
+            session_id,
+            max_turns,
+        })
+    }
+}
+
+/// Enroll from the trusted mapping, bind ACP, run attached turns, then detach.
+///
+/// Dropping this future (for example when `TeamBinding::supervise` withdraws
+/// ownership) drops the local ACP client proxy via `AbortOnDrop` and does not
+/// confirm Peer detach. Ordinary completion always attempts detach before
+/// returning, and a detach failure takes precedence over the run outcome. Do not
+/// `tokio::spawn` this future or the enclosed ACP work: a detached task can
+/// outlive the Session owner.
+///
+/// Use this inside the `PeerRpcClient` callback from
+/// `SessionWorker::supervise_owned_peer` with a deployment-supplied authenticated
+/// ACP client. Keep the owner's storage credentials out of that callback.
+pub async fn run_enrolled_attached(
+    rpc: &PeerRpcClient,
+    acp: async_nats::Client,
+    run: TrustedPeerRun,
+) -> Result<(), TrustedPeerRunError> {
+    enroll_and_run(rpc, &run, async |attachment| {
+        let mut turn = AcpTurn::connect(acp, run.acp_prefix.as_str(), run.session_id.as_str())
+            .await
+            .map_err(|_| TrustedPeerRunError::AcpBind)?;
+        run_attached(rpc, &attachment, run.max_turns, async |id, prompt| {
+            turn.prompt(id, prompt).await
+        })
+        .await
+        .map_err(|_| TrustedPeerRunError::Run)
+    })
+    .await
+}
+
+fn enrollment_identity(assignment: &TrustedTeamSessionRuntime) -> Result<EnrollmentIdentity, PeerValueError> {
+    let tenant = TenantId::new(&assignment.tenant_id)?;
+    let caller = CallerId::new(&assignment.caller_id)?;
+    PeerDisplayName::new(caller.as_str())?;
+    Ok(EnrollmentIdentity::new(
+        TrustedPeerOwner::new(tenant, caller),
+        InstallationId::new(&assignment.installation_id)?,
+        NativeSessionId::new(&assignment.native_session_id)?,
+    ))
+}
+
+fn enroll_request(run: &TrustedPeerRun) -> EnrollRequest {
+    EnrollRequest {
+        installation_id: Some(run.identity.installation().as_str().to_owned()),
+        native_session_id: Some(run.identity.native_session().as_str().to_owned()),
+        collaboration_ref: Some(run.collaboration.as_str().to_owned()),
+        connector_id: Some(Uuid::new_v4().simple().to_string()),
+        display_name: Some(run.identity.owner().caller().as_str().to_owned()),
+    }
+}
+
+fn require_attachment(
+    expected_peer: &PeerId,
+    request: &EnrollRequest,
+    enrollment: &EnrollResponse,
+) -> Result<AttachmentRef, TrustedPeerRunError> {
+    let expected_connector = request
+        .connector_id
+        .as_deref()
+        .filter(|id| !id.is_empty())
+        .ok_or(TrustedPeerRunError::Attachment)?;
+    let attachment = enrollment
+        .attachment
+        .attachment_ref
+        .as_option()
+        .ok_or(TrustedPeerRunError::Attachment)?;
+    if attachment.peer_id.as_deref() != Some(expected_peer.as_str()) || enrollment.peer_id != attachment.peer_id {
+        return Err(TrustedPeerRunError::Attachment);
+    }
+    if attachment.connector_id.as_deref() != Some(expected_connector) {
+        return Err(TrustedPeerRunError::Attachment);
+    }
+    if !attachment.generation.is_some_and(|generation| generation > 0) {
+        return Err(TrustedPeerRunError::Attachment);
+    }
+    Ok(attachment.clone())
+}
+
+fn finish(
+    run: Result<(), TrustedPeerRunError>,
+    detach: Result<(), TrustedPeerRunError>,
+) -> Result<(), TrustedPeerRunError> {
+    match (run, detach) {
+        (Ok(()), Ok(())) => Ok(()),
+        (_, Err(error)) => Err(error),
+        (Err(error), Ok(())) => Err(error),
+    }
+}
+
+#[async_trait]
+trait PeerAttachmentRpc: Send + Sync {
+    async fn enroll(&self, request: &EnrollRequest) -> Result<EnrollResponse, TrustedPeerRunError>;
+
+    async fn detach(&self, attachment: &AttachmentRef) -> Result<(), TrustedPeerRunError>;
+}
+
+#[async_trait]
+impl PeerAttachmentRpc for PeerRpcClient {
+    async fn enroll(&self, request: &EnrollRequest) -> Result<EnrollResponse, TrustedPeerRunError> {
+        PeerRpcClient::enroll(self, request)
+            .await
+            .map_err(|_| TrustedPeerRunError::Enrollment)
+    }
+
+    async fn detach(&self, attachment: &AttachmentRef) -> Result<(), TrustedPeerRunError> {
+        // PeerRpcClient::detach surfaces negative gRPC replies as Err via
+        // decode_reply; DetachResponse itself carries no success flag.
+        PeerRpcClient::detach(
+            self,
+            &DetachRequest {
+                attachment_ref: attachment.clone().into(),
+            },
+        )
+        .await
+        .map_err(|_| TrustedPeerRunError::Detach)
+        .map(|_| ())
+    }
+}
+
+async fn enroll_and_run<R, F, Fut>(rpc: &R, run: &TrustedPeerRun, work: F) -> Result<(), TrustedPeerRunError>
+where
+    R: PeerAttachmentRpc,
+    F: FnOnce(AttachmentRef) -> Fut,
+    Fut: Future<Output = Result<(), TrustedPeerRunError>>,
+{
+    let request = enroll_request(run);
+    let enrollment = rpc.enroll(&request).await?;
+    let attachment = require_attachment(run.identity.peer_id(), &request, &enrollment)?;
+    let outcome = work(attachment.clone()).await;
+    let detach = rpc.detach(&attachment).await;
+    finish(outcome, detach)
+}
