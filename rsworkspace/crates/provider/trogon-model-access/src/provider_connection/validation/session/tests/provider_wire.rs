@@ -188,11 +188,15 @@ impl ProviderWire {
 
     /// A complete reply that starts with `hi`, reports 3 input tokens and `tokens` output tokens.
     pub(super) fn reply(self, suffix: &str, tokens: u32) -> Vec<u8> {
+        self.reply_with_text("hi", suffix, tokens)
+    }
+
+    pub(super) fn reply_with_text(self, first: &str, suffix: &str, tokens: u32) -> Vec<u8> {
         let model = self.model();
         let body = match self.0 {
             Endpoint::OpenAi => {
                 let delta = |text: &str| json!({"type":"response.output_text.delta","delta":text});
-                let mut events = vec![delta("hi")];
+                let mut events = vec![delta(first)];
                 events.extend((!suffix.is_empty()).then(|| delta(suffix)));
                 events.push(json!({
                     "type":"response.completed",
@@ -203,7 +207,7 @@ impl ProviderWire {
             Endpoint::OpenAiChatCompletions => {
                 let chunk = |choices: Value| json!({"id":"chatcmpl-fixture","object":"chat.completion.chunk","model":model,"choices":choices});
                 let delta = |text: &str| chunk(json!([{"index":0,"delta":{"content":text},"finish_reason":null}]));
-                let mut events = vec![delta("hi")];
+                let mut events = vec![delta(first)];
                 events.extend((!suffix.is_empty()).then(|| delta(suffix)));
                 events.push(chunk(json!([{"index":0,"delta":{},"finish_reason":"stop"}])));
                 let mut usage = chunk(json!([]));
@@ -221,7 +225,7 @@ impl ProviderWire {
                         "usage":{"input_tokens":1,"output_tokens":1,"cache_creation_input_tokens":1,"cache_read_input_tokens":1}
                     }}),
                     json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
-                    delta("hi"),
+                    delta(first),
                 ];
                 events.extend((!suffix.is_empty()).then(|| delta(suffix)));
                 events.extend([
@@ -239,13 +243,13 @@ impl ProviderWire {
             }
             Endpoint::GoogleGemini => json!({
                 "candidates":[{
-                    "content":{"role":"model","parts":[{"text":format!("hi{suffix}")}]},"finishReason":"STOP"
+                    "content":{"role":"model","parts":[{"text":format!("{first}{suffix}")}]},"finishReason":"STOP"
                 }],
                 "usageMetadata":{"promptTokenCount":3,"candidatesTokenCount":tokens,"totalTokenCount":tokens + 3}
             })
             .to_string(),
             Endpoint::BedrockEast | Endpoint::BedrockEastInvokeModel => json!({
-                "output":{"message":{"role":"assistant","content":[{"text":format!("hi{suffix}")}]}},
+                "output":{"message":{"role":"assistant","content":[{"text":format!("{first}{suffix}")}]}},
                 "stopReason":"end_turn","usage":{"inputTokens":3,"outputTokens":tokens,"totalTokens":tokens + 3}
             })
             .to_string(),

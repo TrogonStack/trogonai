@@ -12,8 +12,8 @@ use super::{Broker, READY_PERSON};
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-async fn owner_with_errors(broker: &Broker) -> (async_nats::Client, Receiver<ServerError>) {
-    let seed = NKeySeed::parse(&broker.owner.seed().expect("owner seed")).expect("owner seed");
+async fn client_with_errors(broker: &Broker, key: &KeyPair) -> (async_nats::Client, Receiver<ServerError>) {
+    let seed = NKeySeed::parse(&key.seed().expect("test identity")).expect("test identity");
     let (send, errors) = mpsc::channel(8);
     let client = broker
         .server
@@ -30,7 +30,7 @@ async fn owner_with_errors(broker: &Broker) -> (async_nats::Client, Receiver<Ser
         })
         .connect(broker.server.address())
         .await
-        .expect("owner connect");
+        .expect("TLS connect");
     assert!(client.server_info().tls_required);
     (client, errors)
 }
@@ -43,7 +43,7 @@ async fn denied_publish(client: &async_nats::Client, errors: &mut Receiver<Serve
     client.flush().await.expect("flush");
     let error = tokio::time::timeout(PROBE_TIMEOUT, errors.recv())
         .await
-        .expect("owner publish denial")
+        .expect("publish denial")
         .expect("broker denial");
     assert_eq!(
         error,
@@ -56,7 +56,7 @@ async fn denied_subscription(client: &async_nats::Client, errors: &mut Receiver<
     client.flush().await.expect("flush");
     let error = tokio::time::timeout(PROBE_TIMEOUT, errors.recv())
         .await
-        .expect("owner subscribe denial")
+        .expect("subscribe denial")
         .expect("broker denial");
     assert_eq!(
         error,
@@ -67,7 +67,7 @@ async fn denied_subscription(client: &async_nats::Client, errors: &mut Receiver<
 async fn allowed(client: &async_nats::Client, errors: &mut Receiver<ServerError>) {
     client.flush().await.expect("flush");
     tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(errors.try_recv().is_err(), "owner must keep its Ready grants");
+    assert!(errors.try_recv().is_err(), "expected an authorized operation");
 }
 
 #[tokio::test]
@@ -92,7 +92,7 @@ async fn owner_config_serves_ready_person_and_denies_storage_and_cross_principal
     let other_turn = format!("{tenant}.model_access.v1.person.other.ProviderSessionService.RunSessionTurn");
     let other_inbox = format!("_INBOX.{tenant}.person.other.connection.owner-probe");
 
-    let (owner, mut errors) = owner_with_errors(&broker).await;
+    let (owner, mut errors) = client_with_errors(&broker, &broker.owner).await;
     let service = broker.service().await;
 
     let mut requests = owner.subscribe(turn.clone()).await.expect("Ready turn subscribe");
@@ -136,4 +136,62 @@ async fn owner_config_serves_ready_person_and_denies_storage_and_cross_principal
     drop(owner);
     drop(service);
     drop(broker);
+}
+
+#[tokio::test]
+async fn guest_relay_cannot_impersonate_the_owner_or_another_person() {
+    let broker = Broker::start().await;
+    let tenant = &broker.account_id;
+    let (relay, mut errors) = client_with_errors(&broker, &broker.relay).await;
+    let turn = format!("{tenant}.model_access.v1.{READY_PERSON}.ProviderSessionService.RunSessionTurn");
+    let inbox = format!("_INBOX.{tenant}.{READY_PERSON}.guest-handoff.reply");
+    denied_subscription(&relay, &mut errors, &turn).await;
+    denied_publish(&relay, &mut errors, &turn.replace(READY_PERSON, "person.other")).await;
+    denied_publish(&relay, &mut errors, &inbox).await;
+    denied_subscription(&relay, &mut errors, &inbox.replace("guest-handoff", "connection")).await;
+    denied_subscription(&relay, &mut errors, &inbox.replace(READY_PERSON, "person.other")).await;
+    denied_publish(&relay, &mut errors, "$KV.TEAM_SESSIONS.relay-probe").await;
+}
+
+#[tokio::test]
+async fn agent_clients_keep_assigned_sessions_and_deny_cross_session_use() {
+    let broker = Broker::start().await;
+    for (caller, other) in [("quinn", "remy"), ("remy", "quinn")] {
+        let (key, grants) = broker.responder(caller);
+        let (other_key, other_grants) = broker.responder(other);
+        assert_ne!(grants.inbox_prefix(), other_grants.inbox_prefix());
+        for separate in [
+            other_key,
+            &broker.service,
+            &broker.owner,
+            &broker.relay,
+            broker.worker_key(caller),
+        ] {
+            assert_ne!(key.public_key(), separate.public_key());
+        }
+        let prefix = super::acp_prefix(caller);
+        let foreign = super::acp_prefix(other);
+        let (agent, mut errors) = client_with_errors(&broker, key).await;
+        let reply = format!("{prefix}.v1.session.session-{caller}.agent.response");
+        agent.publish(reply.clone(), vec![3].into()).await.unwrap();
+        allowed(&agent, &mut errors).await;
+        denied_publish(&agent, &mut errors, &reply.replace(caller, other)).await;
+        denied_publish(
+            &agent,
+            &mut errors,
+            &format!("{foreign}.v1.session.session-{other}.agent.response"),
+        )
+        .await;
+        denied_subscription(&agent, &mut errors, &format!("{foreign}.v1.global.agent.>")).await;
+        denied_subscription(&agent, &mut errors, &format!("{}.>", other_grants.inbox_prefix())).await;
+        denied_publish(&agent, &mut errors, "$KV.TEAM_SESSIONS.agent-probe").await;
+        denied_publish(&agent, &mut errors, "$KV.TEAM_SESSION_ASSIGNMENTS.agent-probe").await;
+        denied_publish(&agent, &mut errors, &format!("_INBOX.demo.{caller}.conn.cross")).await;
+        let turn = format!(
+            "{}.model_access.v1.{READY_PERSON}.ProviderSessionService.RunSessionTurn",
+            broker.account_id
+        );
+        denied_subscription(&agent, &mut errors, &turn).await;
+        denied_publish(&agent, &mut errors, &turn).await;
+    }
 }

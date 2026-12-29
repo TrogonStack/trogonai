@@ -25,6 +25,7 @@ use super::{history::History, plan, *};
 type Routes = SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>;
 
 pub(super) struct ManagedSession {
+    expected_turn: plan::ExpectedTurn,
     launch_owner: watch::Sender<bool>,
     guest: Option<Arc<ManagedComponent>>,
     js: Context,
@@ -60,8 +61,9 @@ impl ManagedSession {
         guest: Option<Arc<ManagedComponent>>,
     ) -> (Self, Routes) {
         let driver = plan::route_driver(&route);
+        let expected_turn = plan::ExpectedTurn::default();
         let (admission, command, plan, original_configuration) =
-            plan::managed_named(project, route, session_id, agent_id);
+            plan::managed_named(project, route, session_id, agent_id, expected_turn.clone());
         let mut history = History::create(js, tenant, admission, &command).await;
         let started = history.start().await;
         let namespace = history.key.namespace().clone();
@@ -160,6 +162,7 @@ impl ManagedSession {
                 driver,
                 digest,
                 original_configuration,
+                expected_turn,
                 supervisor: Arc::new(supervisor),
                 signature,
             },

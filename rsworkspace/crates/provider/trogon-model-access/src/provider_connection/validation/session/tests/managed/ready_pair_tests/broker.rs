@@ -1,3 +1,5 @@
+use acp_nats::{AcpPrefix, AcpSessionId, NatsJetStreamClient, jetstream::provision::provision_streams};
+use acp_nats_agent::AgentPermissions;
 use nkeys::KeyPair;
 use serde_json::json;
 use trogon_nats::{Location, NKeySeed, NatsAuth, NatsConfig, NatsTls, test_support::TlsTestServer};
@@ -20,7 +22,9 @@ pub(crate) struct Broker {
     /// Least-privilege Session RPC service identity for the approved Ready person.
     owner: KeyPair,
     host: KeyPair,
+    relay: KeyPair,
     agents: Vec<(String, KeyPair)>,
+    responders: Vec<(String, KeyPair, AgentPermissions)>,
 }
 
 fn account() -> PeerAccount {
@@ -92,9 +96,21 @@ impl Broker {
         let owner = KeyPair::new_user();
         let account_id = KeyPair::new_account().public_key();
         let host = KeyPair::new_user();
+        let relay = KeyPair::new_user();
         let agents: Vec<_> = ["quinn", "remy"]
             .into_iter()
             .map(|name| (name.to_owned(), KeyPair::new_user()))
+            .collect();
+
+        let responders: Vec<_> = agents
+            .iter()
+            .map(|(caller, _)| {
+                let prefix = AcpPrefix::new(acp_prefix(caller)).unwrap();
+                let session = AcpSessionId::new(format!("session-{caller}")).unwrap();
+                let inbox = format!("_INBOX.demo.acp.{}", prefix.as_str());
+                let grants = AgentPermissions::for_assigned_session(&prefix, &session, &inbox).unwrap();
+                (caller.clone(), KeyPair::new_user(), grants)
+            })
             .collect();
 
         let mut users = vec![
@@ -105,6 +121,13 @@ impl Broker {
             json!({
                 "nkey": owner.public_key(),
                 "permissions": owner_permissions(&account_id),
+            }),
+            json!({
+                "nkey": relay.public_key(),
+                "permissions": {
+                    "publish": [format!("{account_id}.model_access.v1.{READY_PERSON}.ProviderSessionService.RunSessionTurn")],
+                    "subscribe": [format!("_INBOX.{account_id}.{READY_PERSON}.guest-handoff.*")],
+                }
             }),
             json!({
                 "nkey": host.public_key(),
@@ -144,6 +167,16 @@ impl Broker {
             }));
         }
 
+        for (_, key, grants) in &responders {
+            users.push(json!({
+                "nkey": key.public_key(),
+                "permissions": {
+                    "publish": grants.publish_allow(),
+                    "subscribe": grants.subscribe_allow(),
+                }
+            }));
+        }
+
         let configuration = format!(
             "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {}}}",
             serde_json::to_string(&users).expect("broker authorization")
@@ -155,23 +188,29 @@ impl Broker {
             service,
             owner,
             host,
+            relay,
             agents,
+            responders,
         }
+    }
+
+    pub(super) async fn relay(&self) -> async_nats::Client {
+        self.connect(&self.relay, None).await
     }
 
     pub(crate) async fn service(&self) -> async_nats::Client {
         self.connect(&self.service, None).await
     }
 
-    async fn connect(&self, key: &KeyPair, caller: Option<&str>) -> async_nats::Client {
+    async fn connect(&self, key: &KeyPair, inbox: Option<String>) -> async_nats::Client {
         let seed = NKeySeed::parse(&key.seed().expect("nkey seed")).expect("nkey seed");
         let options = self
             .server
             .connect_options(NatsAuth::NKey(seed))
             .await
             .expect("TLS setup");
-        let options = match caller {
-            Some(caller) => options.custom_inbox_prefix(format!("_INBOX.demo.{caller}.conn")),
+        let options = match inbox {
+            Some(prefix) => options.custom_inbox_prefix(prefix),
             None => options,
         };
         let client = options.connect(self.server.address()).await.expect("broker connect");
@@ -194,7 +233,26 @@ impl Broker {
 
     /// Restricted worker client with the same inbox partition `authenticated_worker` opens.
     pub(super) async fn worker_client(&self, caller: &str) -> async_nats::Client {
-        self.connect(self.worker_key(caller), Some(caller)).await
+        self.connect(self.worker_key(caller), Some(format!("_INBOX.demo.{caller}.conn")))
+            .await
+    }
+
+    fn responder(&self, caller: &str) -> (&KeyPair, &AgentPermissions) {
+        let (_, key, grants) = self
+            .responders
+            .iter()
+            .find(|(name, _, _)| name == caller)
+            .expect("known ACP responder");
+        (key, grants)
+    }
+
+    /// Provision as the operator before opening the Session-scoped responder.
+    pub(super) async fn agent_client(&self, caller: &str) -> async_nats::Client {
+        let (key, grants) = self.responder(caller);
+        let prefix = AcpPrefix::new(acp_prefix(caller)).unwrap();
+        let operator = NatsJetStreamClient::new(async_nats::jetstream::new(self.service().await));
+        provision_streams(&operator, &prefix).await.unwrap();
+        self.connect(key, Some(grants.inbox_prefix().to_owned())).await
     }
 
     /// Least-privilege NATS config for the Session RPC surface on this TLS broker.

@@ -34,6 +34,10 @@ async fn packaged_handoff_uses_acp_nats_agent_session_prompt_over_tls() -> Resul
         let rpc = host.register(&service).await?;
         setup.js.query_account().await?;
 
+        let operator = acp_nats::NatsJetStreamClient::new(setup.js.clone());
+        for namespace in ["checkout_lead", "checkout_reviewer"] {
+            acp_nats::jetstream::provision::provision_streams(&operator, &AcpPrefix::new(namespace)?).await?;
+        }
         let reviewer = SessionServer::new("session-remy");
         let lead = SessionServer::new("session-quinn");
         let (ready_reviewer, ready_reviewer_rx) = oneshot::channel();

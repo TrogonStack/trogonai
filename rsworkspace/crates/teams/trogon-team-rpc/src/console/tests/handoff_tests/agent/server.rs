@@ -15,8 +15,7 @@ use std::{
 };
 
 use acp_nats::{
-    AcpPrefix, AcpSessionId, AgentHandler, ClientHandler, NatsClientProxy, NatsJetStreamClient,
-    jetstream::provision::provision_streams, nats::AcpStream,
+    AcpPrefix, AcpSessionId, AgentHandler, ClientHandler, NatsClientProxy, NatsJetStreamClient, nats::AcpStream,
 };
 use acp_nats_agent::{AdmitAll, AgentSideNatsConnection};
 use agent_client_protocol::v1::schema::{
@@ -63,9 +62,13 @@ impl SessionGate {
     }
 }
 
+/// One request to a test-owned provider relay, scoped to one server.
+pub(super) type Relay = tokio::sync::mpsc::Sender<(String, oneshot::Sender<String>)>;
+
 /// One authenticated ACP Session served by production agent-side NATS handling.
 #[derive(Clone)]
 pub(super) struct SessionServer {
+    pub(super) relay: Option<Relay>,
     gate: SessionGate,
     prompts: Arc<AtomicUsize>,
     models: Arc<AtomicUsize>,
@@ -76,6 +79,7 @@ pub(super) struct SessionServer {
 impl SessionServer {
     pub(super) fn new(session: &'static str) -> Self {
         Self {
+            relay: None,
             gate: SessionGate::new(session),
             prompts: Arc::new(AtomicUsize::new(0)),
             models: Arc::new(AtomicUsize::new(0)),
@@ -117,10 +121,10 @@ impl SessionServer {
     ) -> Result<()> {
         let prefix = AcpPrefix::new(namespace)?;
         let js = jetstream::new(nats.clone());
-        provision_streams(&NatsJetStreamClient::new(js.clone()), &prefix).await?;
         let agent = HandoffAgent {
             nats: nats.clone(),
             prefix: prefix.clone(),
+            relay: self.relay,
             gate: self.gate,
             prompts: self.prompts,
             models: self.models,
@@ -157,6 +161,7 @@ pub(super) async fn on_local_set<T>(work: impl Future<Output = Result<T>>) -> Re
 }
 
 struct HandoffAgent {
+    relay: Option<Relay>,
     nats: Client,
     prefix: AcpPrefix,
     gate: SessionGate,
@@ -213,7 +218,16 @@ async fn answer(agent: &HandoffAgent, prompt: PromptRequest) -> Result<()> {
         "unexpected peer text"
     );
     agent.models.fetch_add(1, Ordering::SeqCst);
-    let reply = model::respond(agent.gate.session(), text).await?;
+    let reply = if let Some(relay) = &agent.relay {
+        let (send, receive) = oneshot::channel();
+        relay
+            .send((text.to_owned(), send))
+            .await
+            .map_err(|_| anyhow!("Session relay closed"))?;
+        receive.await?
+    } else {
+        model::respond(agent.gate.session(), text).await?
+    };
     let session = AcpSessionId::new(agent.gate.session())?;
     let proxy = NatsClientProxy::new(
         agent.nats.clone(),
