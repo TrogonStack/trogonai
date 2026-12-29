@@ -13,7 +13,7 @@ use trogon_peer_context::PeerContext;
 use trogon_peer_nats::PeerRpcClient;
 use trogonai_proto::peers::v1alpha1 as peer;
 
-use super::direct::Sender;
+use super::DirectRecovery;
 use super::{TrustedPeerRun, TrustedPeerRunError, enroll_and_run};
 use crate::acp_turn::frame_prompt;
 use crate::connector::{ExpectedReply, acknowledge, heartbeat, hold_sender_binding, prepare, report_presence};
@@ -21,18 +21,19 @@ use crate::connector::{ExpectedReply, acknowledge, heartbeat, hold_sender_bindin
 /// Confirm-only reattachment after a sender worker exits between sealed
 /// completion and reply acknowledgment.
 ///
+/// Pass an unpinned one-turn run and the original request coordinates.
 /// Resolve the original direct assignment by its stable key using Status.
 /// Require its pending reply ID and confirm the sealed Session frame before
 /// acknowledgment. Missing history cannot create a new assignment.
 pub async fn recover_enrolled_sender_once(
     rpc: &PeerRpcClient,
-    mut run: TrustedPeerRun,
+    run: TrustedPeerRun,
+    request: DirectRecovery,
     confirm: impl AsyncFnOnce(String) -> Result<(), TrustedPeerRunError>,
 ) -> Result<(), TrustedPeerRunError> {
-    let request = take_sender_for_recovery(&mut run)?;
+    require_direct_recovery(&run, &request)?;
     enroll_and_run(rpc, &run, async |attachment| {
         let (expected, reply) = request.recovery_pin(rpc, &attachment).await?;
-        require_plain_recovery(&run, &expected)?;
         recover_attached(rpc, &run, &attachment, &expected, Some(&reply), confirm).await
     })
     .await
@@ -49,33 +50,26 @@ pub(super) async fn recover_enrolled_reply(
     expected: ExpectedReply,
     confirm: impl AsyncFnOnce(String) -> Result<(), TrustedPeerRunError>,
 ) -> Result<(), TrustedPeerRunError> {
-    require_plain_recovery(&run, &expected)?;
+    require_plain_recovery(&run, &expected.reviewer)?;
     enroll_and_run(rpc, &run, async |attachment| {
         recover_attached(rpc, &run, &attachment, &expected, None, confirm).await
     })
     .await
 }
 
-fn take_sender_for_recovery(run: &mut TrustedPeerRun) -> Result<super::DirectAssignment, TrustedPeerRunError> {
+fn require_direct_recovery(run: &TrustedPeerRun, request: &DirectRecovery) -> Result<(), TrustedPeerRunError> {
     run.check_one_shot()?;
-    if run.review.is_some() || run.assignment.is_some() {
-        return Err(TrustedPeerRunError::Assignment);
-    }
-    let sender = run.sender.take().ok_or(TrustedPeerRunError::Assignment)?;
-    if sender.reviewer() == run.identity.peer_id() {
-        return Err(TrustedPeerRunError::Assignment);
-    }
-    let Sender::Direct(request) = sender else {
-        return Err(TrustedPeerRunError::Assignment);
-    };
-    Ok(request)
+    request.require_scope(run)?;
+    require_plain_recovery(run, request.reviewer())
 }
 
-fn require_plain_recovery(run: &TrustedPeerRun, expected: &ExpectedReply) -> Result<(), TrustedPeerRunError> {
-    if run.max_turns != NonZeroU32::MIN || run.review.is_some() || run.sender.is_some() || run.assignment.is_some() {
-        return Err(TrustedPeerRunError::Assignment);
-    }
-    if &expected.reviewer == run.identity.peer_id() {
+fn require_plain_recovery(run: &TrustedPeerRun, reviewer: &trogon_peer::PeerId) -> Result<(), TrustedPeerRunError> {
+    if run.max_turns != NonZeroU32::MIN
+        || run.review.is_some()
+        || run.sender.is_some()
+        || run.assignment.is_some()
+        || reviewer == run.identity.peer_id()
+    {
         return Err(TrustedPeerRunError::Assignment);
     }
     Ok(())

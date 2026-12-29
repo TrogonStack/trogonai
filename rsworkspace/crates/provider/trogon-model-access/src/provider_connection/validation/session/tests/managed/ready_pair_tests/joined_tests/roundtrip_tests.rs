@@ -1,6 +1,6 @@
 //! One independently approved and installed guest on each side of the handoff.
 
-use trogon_team_rpc::DirectAssignment;
+use trogon_team_rpc::{DirectAssignment, DirectRecovery};
 
 use super::*;
 use crate::provider_connection::session_rpc::PreissuedSenderRecovery;
@@ -41,6 +41,21 @@ async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_over_tls() {
     check(JoinedRpc::LostSenderWorker).await;
 }
 
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_over_tls() {
+    check(JoinedRpc::LostSenderWorkerHostReplace).await;
+}
+
+async fn pending_reply(host: &Host) -> trogonai_proto::teams::HandoffActivity {
+    let page = host.activity().await.unwrap();
+    assert_eq!(page.entries.len(), 2);
+    let reply = page.entries.into_iter().find(|entry| entry.reply_to.is_some()).unwrap();
+    assert_eq!(reply.reserved_turns, Some(1));
+    assert_eq!(reply.status.as_deref(), Some("prepared"));
+    reply
+}
+
 impl ManagedSession {
     pub(super) async fn roundtrip(
         &self,
@@ -52,7 +67,14 @@ impl ManagedSession {
         case: JoinedRpc,
     ) {
         let owned = matches!(case, JoinedRpc::OwnedBoth | JoinedRpc::OwnedBothAutonomous);
-        let signed = matches!(case, JoinedRpc::AssignedBoth | JoinedRpc::OwnedBoth);
+        let signed = matches!(
+            case,
+            JoinedRpc::AssignedBoth | JoinedRpc::OwnedBoth | JoinedRpc::LostSenderWorkerHostReplace
+        );
+        let lost_worker = matches!(
+            case,
+            JoinedRpc::LostSenderWorker | JoinedRpc::LostSenderWorkerHostReplace
+        );
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
         let review = reviewer.verify(review_routes).await.unwrap();
@@ -65,7 +87,6 @@ impl ManagedSession {
             replacement.arg("--session-input");
             host = host.replace(replacement).await.unwrap();
         }
-
         let account = VerifiedBrokerAccount::from_verified(routes.tenant.as_str()).unwrap();
         let lead_runtime = mapping("quinn");
         let review_runtime = mapping("remy");
@@ -96,11 +117,16 @@ impl ManagedSession {
             };
             inventory.push((ready, pin, runtime, key, issued));
         }
-        let prepare = async |session: &ManagedSession, routes: &Arc<Routes>, caller: &str, prefix: &str| {
+        let lead_sealing = turn::completions_authority(&routes.tenant);
+        let prepare = async |session: &ManagedSession,
+                             routes: &Arc<Routes>,
+                             caller: &str,
+                             prefix: &str,
+                             authority: turn::CompletionsAuthority| {
             let ready = session.verify(routes).await.unwrap();
             let (grant, policy) = grants::approve(session, routes, model);
             let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
-            let host = turn::turn_host(session, routes, &policy, custody).await;
+            let host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
             let attach = async |access| {
                 turn::storage(session)
                     .attach_approved_worker(
@@ -140,9 +166,15 @@ impl ManagedSession {
             (grant, worker, config, upstream, pinned)
         };
         let (_sender_grant, sender, lead_config, lead_provider, lead_pin) =
-            prepare(self, routes, "quinn", "checkout_lead").await;
-        let (_review_grant, reviewer, review_config, review_provider, review_pin) =
-            prepare(reviewer, review_routes, "remy", "checkout_reviewer").await;
+            prepare(self, routes, "quinn", "checkout_lead", lead_sealing.clone()).await;
+        let (_review_grant, reviewer, review_config, review_provider, review_pin) = prepare(
+            reviewer,
+            review_routes,
+            "remy",
+            "checkout_reviewer",
+            turn::completions_authority(&review_routes.tenant),
+        )
+        .await;
         let lead_turn = lead_config.turn_id;
         let review_turn = review_config.turn_id;
         let observer = broker.service().await;
@@ -159,6 +191,9 @@ impl ManagedSession {
         } else {
             PreissuedAssignment::Autonomous(expected)
         };
+        // After observing the original exchange, the operator hands the
+        // process to the recovery check. Only that check may replace it.
+        let (give_host, take_host) = oneshot::channel();
         let operate = async {
             // The operator observes the accepted handoff through Team activity.
             // Neither worker supplies an ID to the operator. Wait for the live
@@ -201,6 +236,7 @@ impl ManagedSession {
                 .answer_as(lead_turn, &lead_pin, custody, &prompt, "session-quinn")
                 .await
                 .unwrap();
+            assert!(give_host.send(host).is_ok());
         };
         let run = async {
             let review = async {
@@ -227,7 +263,7 @@ impl ManagedSession {
                 assert_eq!(result.unwrap(), Some(()));
             };
             let lead = async {
-                if !matches!(case, JoinedRpc::LostSenderResponse | JoinedRpc::LostSenderWorker) {
+                if !lost_worker && !matches!(case, JoinedRpc::LostSenderResponse) {
                     let result = if owned {
                         let inventory = OwnedSessionAssignment {
                             runtime: lead_runtime.clone(),
@@ -249,51 +285,55 @@ impl ManagedSession {
                             .await
                     };
                     assert_eq!(result.unwrap(), Some(()));
-                    return;
+                    return take_host.await.unwrap();
                 }
                 let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
                     .await
                     .unwrap();
+                let request = assignment.recovery();
                 let run = launch
                     .trusted_peer_run(lead_config.acp_prefix, std::num::NonZeroU32::MIN)
                     .unwrap()
-                    .with_direct_assignment(assignment.clone())
+                    .with_direct_assignment(assignment)
                     .unwrap();
                 let revision = lead_config.revision;
-                if matches!(case, JoinedRpc::LostSenderWorker) {
-                    // Keep the launch authority and its test KMS alive. Drop the
-                    // enrolled connector without detaching or handing off its receipt.
-                    let journal_host = sender.host.clone();
+                if lost_worker {
+                    // Keep the original supervisor and sealing authority alive.
+                    // Drop the enrolled connector without detaching or handing off
+                    // its receipt, then reopen a new journal handle for recovery.
+                    let sealing = lead_sealing;
+                    let wrong_sealing = turn::completions_authority(&routes.tenant);
                     let assignment_revision = inventory[0].4.unwrap();
-                    let recover = async |turn_id, assignment_revision, request| {
-                        let (_grant, policy) = grants::approve(self, routes, model);
-                        let worker = turn::storage(self)
-                            .attach_approved_worker(
-                                routes.launches.clone(),
-                                policy,
-                                self.history.admission.clone(),
-                                self.history.codec.clone(),
-                                journal_host.clone(),
-                                turn::bound_guest(self.guest.as_ref().unwrap()),
-                            )
-                            .await
-                            .unwrap();
-                        let recovery = PreissuedSenderRecovery {
-                            broker: account.clone(),
-                            peer: broker.requester("quinn"),
-                            client: broker.worker_client("quinn").await,
-                            acp_prefix: "checkout_lead".into(),
-                            assignment_revision,
-                            revision,
-                            turn_id,
+                    let recover =
+                        async |turn_id, assignment_revision, request, authority: turn::CompletionsAuthority| {
+                            let (_grant, policy) = grants::approve(self, routes, model);
+                            let host = turn::turn_host_with(self, routes, &policy, custody, authority).await;
+                            let worker = turn::storage(self)
+                                .attach_approved_worker(
+                                    routes.launches.clone(),
+                                    policy,
+                                    self.history.admission.clone(),
+                                    self.history.codec.clone(),
+                                    host,
+                                    turn::bound_guest(self.guest.as_ref().unwrap()),
+                                )
+                                .await
+                                .unwrap();
+                            let recovery = PreissuedSenderRecovery {
+                                broker: account.clone(),
+                                peer: broker.requester("quinn"),
+                                client: broker.worker_client("quinn").await,
+                                acp_prefix: "checkout_lead".into(),
+                                assignment_revision,
+                                revision,
+                                turn_id,
+                            };
+                            worker.recover_preissued_session_reply_once(js, recovery, request).await
                         };
-                        worker.recover_preissued_session_reply_once(js, recovery, request).await
-                    };
-                    let team = &host;
+                    let replace_host = matches!(case, JoinedRpc::LostSenderWorkerHostReplace);
                     let bindings = &sessions;
                     let key = binding_key(&lead_runtime);
-                    let missing =
-                        DirectAssignment::for_session(&review_runtime, "missing-request", task.clone()).unwrap();
+                    let missing = DirectRecovery::for_session(&review_runtime, "missing-request", task.len()).unwrap();
                     let result = sender
                         .run_with_owned_session_turn(
                             &owner,
@@ -319,10 +359,18 @@ impl ManagedSession {
                                     completed = lost => completed.unwrap(),
                                 }
                                 drop(rpc);
+                                let mut team = take_host.await.unwrap();
+                                let pending = pending_reply(&team).await;
+                                if replace_host {
+                                    let mut replacement = broker.host();
+                                    replacement.arg("--session-input");
+                                    team = team.replace(replacement).await.unwrap();
+                                    assert_eq!(pending_reply(&team).await, pending);
+                                }
                                 let releases = custody.audit.releases().len();
                                 let before = bindings.entry(&key).await.unwrap().unwrap().revision;
                                 assert!(matches!(
-                                    recover(lead_turn, assignment_revision + 1, assignment.clone()).await,
+                                    recover(lead_turn, assignment_revision + 1, request.clone(), sealing.clone()).await,
                                     Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
                                         TeamBindingError::Assignment
                                     )))
@@ -330,9 +378,13 @@ impl ManagedSession {
                                 // A fresh connector must wait for the missing worker's lease.
                                 let rejected = tokio::time::timeout(Duration::from_secs(30), async {
                                     loop {
-                                        let result =
-                                            recover(uuid::Uuid::new_v4(), assignment_revision, assignment.clone())
-                                                .await;
+                                        let result = recover(
+                                            uuid::Uuid::new_v4(),
+                                            assignment_revision,
+                                            request.clone(),
+                                            sealing.clone(),
+                                        )
+                                        .await;
                                         if !matches!(
                                             result,
                                             Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Enrollment))
@@ -353,29 +405,31 @@ impl ManagedSession {
                                 );
                                 // Recovery of an unknown key cannot send a second assignment.
                                 assert!(matches!(
-                                    recover(lead_turn, assignment_revision, missing).await,
+                                    recover(lead_turn, assignment_revision, missing, sealing.clone()).await,
                                     Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
                                 ));
-                                let page = team.activity().await.unwrap();
-                                assert_eq!(page.entries.len(), 2);
-                                let reply = page.entries.iter().find(|entry| entry.reply_to.is_some()).unwrap();
-                                assert_eq!(reply.reserved_turns, Some(1));
-                                assert_ne!(reply.status.as_deref(), Some("acknowledged"));
-                                recover(lead_turn, assignment_revision, assignment).await.unwrap();
+                                assert_eq!(pending_reply(&team).await, pending);
+                                // Wrong sealing authority cannot open the sealed completion.
+                                assert!(matches!(
+                                    recover(lead_turn, assignment_revision, request.clone(), wrong_sealing).await,
+                                    Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
+                                ));
+                                assert_eq!(pending_reply(&team).await, pending);
+                                assert_eq!(custody.audit.releases().len(), releases);
+                                recover(lead_turn, assignment_revision, request, sealing).await.unwrap();
                                 assert_eq!(custody.audit.releases().len(), releases);
                                 assert_eq!(bindings.entry(&key).await.unwrap().unwrap().revision, before);
+                                team
                             },
                             future::pending(),
                         )
                         .await
                         .unwrap();
-                    assert_eq!(result, Some(()));
-                    return;
+                    return result.unwrap();
                 }
                 let confirm = sender.reply_confirmation(author.identity(), revision, lead_turn);
-                let mut recovered = false;
-                let observed = &mut recovered;
-                let team = &host;
+                let mut team = None;
+                let inspected = &mut team;
                 let outcome = sender
                     .run_with_owned_session_turn(
                         &owner,
@@ -398,11 +452,9 @@ impl ManagedSession {
                                     let releases = custody.audit.releases().len();
                                     confirm(frame).await?;
                                     assert_eq!(custody.audit.releases().len(), releases);
-                                    let page = team.activity().await.unwrap();
-                                    let reply = page.entries.iter().find(|entry| entry.reply_to.is_some()).unwrap();
-                                    assert_eq!(reply.reserved_turns, Some(1));
-                                    assert_ne!(reply.status.as_deref(), Some("acknowledged"));
-                                    *observed = true;
+                                    let host = take_host.await.unwrap();
+                                    pending_reply(&host).await;
+                                    *inspected = Some(host);
                                     Ok(())
                                 },
                             )
@@ -413,11 +465,12 @@ impl ManagedSession {
                     .await
                     .unwrap();
                 assert_eq!(outcome, Some(Ok(())));
-                assert!(recovered);
+                team.expect("the owner must confirm the completed turn")
             };
-            tokio::join!(Box::pin(lead), Box::pin(review), Box::pin(operate));
+            let (host, (), ()) = tokio::join!(Box::pin(lead), Box::pin(review), Box::pin(operate));
+            host
         };
-        tokio::time::timeout(Duration::from_secs(240), Box::pin(run))
+        let host = tokio::time::timeout(Duration::from_secs(240), Box::pin(run))
             .await
             .unwrap();
         assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());

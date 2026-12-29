@@ -8,8 +8,8 @@ use trogonai_proto::peers::v1alpha1::{
 };
 
 use super::{
-    DirectAssignment, TrustedPeerRun, TrustedPeerRunError, accept_direct_receipt, accept_recovery_receipt,
-    require_assignment_text, require_direct_key, require_pending,
+    DirectAssignment, DirectRecovery, TrustedPeerRun, TrustedPeerRunError, accept_direct_receipt,
+    accept_recovery_receipt, require_assignment_text, require_direct_key, require_pending,
 };
 
 const SENDER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -120,7 +120,7 @@ fn refuses_self_reviewer_and_conflicting_run_modes() -> Result<(), TrustedPeerRu
         Some(TrustedPeerRunError::Assignment)
     );
     let original = MessageId::new(MESSAGE).map_err(|_| TrustedPeerRunError::Assignment)?;
-    let pinned = run()?.with_expected_reply(original, request.reviewer.clone())?;
+    let pinned = run()?.with_expected_reply(original, request.recovery().reviewer().clone())?;
     assert_eq!(
         pinned.with_direct_assignment(request).err(),
         Some(TrustedPeerRunError::Assignment)
@@ -336,5 +336,69 @@ fn recovery_refuses_consumed_queued_work_or_other_statuses() -> Result<(), Trust
         accept_recovery_receipt(&attachment(), &reviewer, "checkout", 4, &cancelled),
         Err(TrustedPeerRunError::Run)
     );
+    Ok(())
+}
+
+fn recovery_target() -> TrustedTeamSessionRuntime {
+    let mut target = mapping();
+    target.caller_id = "remy".into();
+    target.native_session_id = "session-remy".into();
+    target
+}
+
+#[test]
+fn direct_recovery_refuses_out_of_scope_runs() -> Result<(), TrustedPeerRunError> {
+    let pin = DirectRecovery::for_session(&recovery_target(), "review-installed", 4)?;
+    assert_eq!(pin.require_scope(&run()?), Ok(()));
+    for field in ["team", "collaboration", "tenant"] {
+        let mut other = recovery_target();
+        match field {
+            "team" => other.team_id = "other".into(),
+            "collaboration" => other.collaboration_ref = "other".into(),
+            _ => other.tenant_id = "other".into(),
+        }
+        let other_pin = DirectRecovery::for_session(&other, "review-installed", 4)?;
+        assert_eq!(other_pin.require_scope(&run()?), Err(TrustedPeerRunError::Assignment));
+    }
+    Ok(())
+}
+
+#[test]
+fn direct_recovery_enforces_content_size_bounds() {
+    assert_eq!(
+        DirectRecovery::for_session(&recovery_target(), "review-installed", 0).err(),
+        Some(TrustedPeerRunError::Assignment)
+    );
+    assert_eq!(
+        DirectRecovery::for_session(&recovery_target(), "review-installed", MAX_MESSAGE_BYTES + 1).err(),
+        Some(TrustedPeerRunError::Assignment)
+    );
+    assert!(DirectRecovery::for_session(&recovery_target(), "review-installed", 1).is_ok());
+    assert!(DirectRecovery::for_session(&recovery_target(), "review-installed", MAX_MESSAGE_BYTES).is_ok());
+}
+
+#[test]
+fn direct_recovery_refuses_managed_reply_keys() {
+    assert_eq!(
+        DirectRecovery::for_session(&recovery_target(), "managed-reply-parent", 4).err(),
+        Some(TrustedPeerRunError::Assignment)
+    );
+    assert_eq!(
+        DirectRecovery::for_session(&recovery_target(), "managed-reply-", 4).err(),
+        Some(TrustedPeerRunError::Assignment)
+    );
+    assert!(DirectRecovery::for_session(&recovery_target(), "review-installed", 4).is_ok());
+}
+
+#[test]
+fn direct_recovery_debug_redacts_coordinates() -> Result<(), TrustedPeerRunError> {
+    let text = "révision";
+    let assignment = DirectAssignment::for_session(&recovery_target(), "review-installed", text.into())?;
+    let pin = assignment.recovery();
+    assert_eq!(format!("{pin:?}"), "DirectRecovery { .. }");
+    assert_eq!(pin.content_size_bytes, text.len());
+    let restored = DirectRecovery::for_session(&recovery_target(), "review-installed", text.len())?;
+    assert_eq!(pin.reviewer(), restored.reviewer());
+    assert_eq!(pin.key, restored.key);
     Ok(())
 }

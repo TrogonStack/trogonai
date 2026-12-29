@@ -532,16 +532,19 @@ inventory. The original assignment and binding must still be live. A
 replacement connector cannot adopt, renew or revoke either record.
 
 1. Retain the original turn ID, connection revision, inventory revision,
-   stable request key and assignment in the authorized service before
-   dispatch. Keep the sealed completion journal and its keys available.
+   authenticated reviewer mapping, stable request key and UTF-8 byte
+   count in the authorized service before dispatch. Keep the sealed
+   completion journal and its keys available. Recovery needs no copy of
+   the private assignment text.
 2. After the sender stops, let its Peer attachment expire. Attach a fresh
    approved worker for the same Ready attempt and reader. Supply a new
    restricted Peer connection. Recovery needs no ACP responder.
 3. Construct `PreissuedSenderRecovery` from the retained coordinates,
-   broker, requester, client and original ACP prefix. Call
-   `worker.recover_preissued_session_reply_once(&owner_js, recovery, assignment)`.
-   Use the original `DirectAssignment`. The worker looks up its key with
-   `Status` and never sends it again.
+   broker, requester, client and original ACP prefix. Use the
+   `DirectRecovery` returned by `assignment.recovery()` before sending,
+   or reconstruct it with `DirectRecovery::for_session(&reviewer, key, bytes)`.
+   Call `worker.recover_preissued_session_reply_once(&owner_js, recovery, request)`.
+   The worker looks up the key with `Status` and never sends it again.
 4. Check the result before retiring the claim. Success means that the
    exact pending reply matched the sealed turn and the Peer acknowledged
    it. If the worker reports `ReviewerShutdown`, the acknowledgment
@@ -2204,10 +2207,11 @@ and that only the issuer withdraws the two inventory records. This test
 uses a local broker, a test issuer and local provider endpoints.
 
 Use `--test_arg=ready_pair_joined_rpc_reconciles_after_sender_worker_loss`
-to drop the connector after the sender completes its turn. The test keeps
-the owner and its sealing authority live. It checks a stale assignment
-revision, a wrong turn and a missing key before the replacement connector
-acknowledges the original reply.
+to drop the connector after the sender completes its turn. The signed
+case also replaces the packaged Team host. Both cases reopen the journal
+and reject a stale assignment revision, a wrong turn, a missing request
+and a different sealing authority before acknowledging the original reply.
+The original Session supervisor and its test key service remain live.
 
 Use `--test_arg=ready_pair_joined_rpc_two_owned_guests` to run the
 autonomous and signed cases without preissued inventory. Both assignment

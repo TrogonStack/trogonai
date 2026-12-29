@@ -14,33 +14,38 @@ use trogonai_proto::peers::v1alpha1::{
 use super::{TrustedPeerRun, TrustedPeerRunError, enrollment_identity};
 use crate::connector::ExpectedReply;
 
-/// One directed request to an independently assigned reviewer. Only the
-/// owner resolves the mapping. Never use a display name or an inbound prompt.
+/// Identify a prior direct send without retaining its private text.
+///
+/// Carries the reviewer binding, request key and exact content size only.
+/// Never holds assignment text.
 #[derive(Clone)]
-pub struct DirectAssignment {
+pub struct DirectRecovery {
     reviewer: PeerId,
     tenant: String,
     team: String,
     collaboration: String,
     key: IdempotencyKey,
-    wait_for_enrollment: bool,
-    text: String,
+    content_size_bytes: usize,
 }
 
-impl std::fmt::Debug for DirectAssignment {
+impl std::fmt::Debug for DirectRecovery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DirectAssignment").finish_non_exhaustive()
+        f.debug_struct("DirectRecovery").finish_non_exhaustive()
     }
 }
 
-impl DirectAssignment {
-    /// Use the reviewer's authenticated runtime assignment. The Team service
-    /// checks both live bindings and current authorization at send time.
+impl DirectRecovery {
+    /// Use the reviewer's authenticated runtime assignment without assignment
+    /// text. The Team service checks both live bindings and current
+    /// authorization when status is resolved.
     pub fn for_session(
         target: &TrustedTeamSessionRuntime,
         request_key: &str,
-        text: String,
+        content_size_bytes: usize,
     ) -> Result<Self, TrustedPeerRunError> {
+        if !(1..=MAX_MESSAGE_BYTES).contains(&content_size_bytes) {
+            return Err(TrustedPeerRunError::Assignment);
+        }
         target.validate().map_err(|_| TrustedPeerRunError::Assignment)?;
         let identity = enrollment_identity(target).map_err(|_| TrustedPeerRunError::Assignment)?;
         let key = IdempotencyKey::new(request_key).map_err(|_| TrustedPeerRunError::Assignment)?;
@@ -51,18 +56,12 @@ impl DirectAssignment {
             team: target.team_id.clone(),
             collaboration: target.collaboration_ref.clone(),
             key,
-            wait_for_enrollment: false,
-            text: require_assignment_text(text)?,
+            content_size_bytes,
         })
     }
 
-    /// Start the sender concurrently with a fresh receiver. Poll only the
-    /// exact enrolled Peer until it advertises autonomous delivery. The send
-    /// still requires current service authorization.
-    #[must_use]
-    pub fn when_enrolled(mut self) -> Self {
-        self.wait_for_enrollment = true;
-        self
+    pub(super) fn reviewer(&self) -> &PeerId {
+        &self.reviewer
     }
 
     pub(super) fn require_scope(&self, run: &TrustedPeerRun) -> Result<(), TrustedPeerRunError> {
@@ -96,9 +95,60 @@ impl DirectAssignment {
             attachment,
             &self.reviewer,
             &self.collaboration,
-            self.text.len(),
+            self.content_size_bytes,
             &status,
         )
+    }
+}
+
+/// One directed request to an independently assigned reviewer. Only the
+/// owner resolves the mapping. Never use a display name or an inbound prompt.
+#[derive(Clone)]
+pub struct DirectAssignment {
+    recovery: DirectRecovery,
+    wait_for_enrollment: bool,
+    text: String,
+}
+
+impl std::fmt::Debug for DirectAssignment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DirectAssignment").finish_non_exhaustive()
+    }
+}
+
+impl DirectAssignment {
+    /// Use the reviewer's authenticated runtime assignment. The Team service
+    /// checks both live bindings and current authorization at send time.
+    pub fn for_session(
+        target: &TrustedTeamSessionRuntime,
+        request_key: &str,
+        text: String,
+    ) -> Result<Self, TrustedPeerRunError> {
+        let text = require_assignment_text(text)?;
+        Ok(Self {
+            recovery: DirectRecovery::for_session(target, request_key, text.len())?,
+            wait_for_enrollment: false,
+            text,
+        })
+    }
+
+    /// Retain the request coordinates before sending this assignment.
+    #[must_use]
+    pub fn recovery(&self) -> DirectRecovery {
+        self.recovery.clone()
+    }
+
+    /// Start the sender concurrently with a fresh receiver. Poll only the
+    /// exact enrolled Peer until it advertises autonomous delivery. The send
+    /// still requires current service authorization.
+    #[must_use]
+    pub fn when_enrolled(mut self) -> Self {
+        self.wait_for_enrollment = true;
+        self
+    }
+
+    pub(super) fn require_scope(&self, run: &TrustedPeerRun) -> Result<(), TrustedPeerRunError> {
+        self.recovery.require_scope(run)
     }
 }
 
@@ -112,7 +162,7 @@ impl Sender {
     pub(super) fn reviewer(&self) -> &PeerId {
         match self {
             Self::Accepted(pin) => &pin.reviewer,
-            Self::Direct(assignment) => &assignment.reviewer,
+            Self::Direct(assignment) => assignment.recovery.reviewer(),
         }
     }
 
@@ -126,22 +176,22 @@ impl Sender {
             Self::Direct(request) => request,
         };
         if request.wait_for_enrollment {
-            crate::connector::await_receiver(rpc, attachment, &request.reviewer)
+            crate::connector::await_receiver(rpc, attachment, request.recovery.reviewer())
                 .await
                 .map_err(|_| TrustedPeerRunError::Run)?;
         }
         let wire = SendRequest {
             attachment_ref: attachment.clone().into(),
-            recipient_peer_id: Some(request.reviewer.as_str().to_owned()),
-            idempotency_key: Some(request.key.as_str().to_owned()),
+            recipient_peer_id: Some(request.recovery.reviewer.as_str().to_owned()),
+            idempotency_key: Some(request.recovery.key.as_str().to_owned()),
             text: Some(request.text.clone()),
             ..Default::default()
         };
         let response = rpc.send(&wire).await.map_err(|_| TrustedPeerRunError::Run)?;
         let pin = accept_direct_receipt(
             attachment,
-            &request.reviewer,
-            &request.collaboration,
+            request.recovery.reviewer(),
+            &request.recovery.collaboration,
             request.text.len(),
             &response,
         )?;

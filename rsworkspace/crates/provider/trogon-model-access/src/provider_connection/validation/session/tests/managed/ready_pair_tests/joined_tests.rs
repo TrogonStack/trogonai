@@ -51,6 +51,7 @@ pub(in super::super::super) enum JoinedRpc {
     AssignedBothAutonomous,
     LostSenderResponse,
     LostSenderWorker,
+    LostSenderWorkerHostReplace,
     OwnedBoth,
     OwnedBothAutonomous,
     AssignedReviewWithdrawn,
@@ -84,6 +85,7 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::AssignedReview
             | JoinedRpc::AssignedBoth
             | JoinedRpc::OwnedBoth
+            | JoinedRpc::LostSenderWorkerHostReplace
             | JoinedRpc::AssignedReviewWithdrawn
             | JoinedRpc::AssignedDecline
             | JoinedRpc::OwnedGuestReview
@@ -257,6 +259,7 @@ impl ManagedSession {
             | JoinedRpc::AssignedBothAutonomous
             | JoinedRpc::LostSenderResponse
             | JoinedRpc::LostSenderWorker
+            | JoinedRpc::LostSenderWorkerHostReplace
             | JoinedRpc::OwnedBoth
             | JoinedRpc::OwnedBothAutonomous => {
                 self.roundtrip(routes, (&reviewer, &review_routes), broker, custody, model, case)
