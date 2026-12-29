@@ -1,3 +1,5 @@
+mod packaged_tests;
+
 use super::*;
 use crate::console::constants::CHANNEL;
 use anyhow::{anyhow, ensure};
@@ -114,51 +116,7 @@ async fn signed_approval_dispatches_one_encoded_channel_post_over_tls() -> Resul
         tokio::pin!(waiting);
 
         // Wait until the owner has opened a pending permission, then prove no post yet.
-        let review = async {
-            let pending = loop {
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let probe = host
-                    .worker_tool_permission(
-                        &handoff.owner,
-                        "GetSessionToolPermission",
-                        &GetSessionToolPermissionRequest {
-                            peer_id: handoff.peer_id.clone(),
-                            connector_id: handoff.connector_id.clone(),
-                            generation: handoff.generation,
-                            ..get(&handoff.id, &handoff.operation_id)
-                        }
-                        .encode_to_vec(),
-                    )
-                    .await;
-                match probe {
-                    Err(TeamServiceError::NotFound) => continue,
-                    Err(error) => return Err(error.into()),
-                    Ok(bytes) => break GetSessionToolPermissionResponse::decode_from_slice(&bytes)?.permission,
-                }
-            };
-            assert_eq!(pending.state.as_deref(), Some("pending"));
-            assert_eq!(pending.operation_name.as_deref(), Some(OPERATION_NAME));
-            assert!(pending.decision.is_none());
-            let empty = quinn_channels.read_channel(&read_channel()).await?;
-            assert!(empty.posts.is_empty(), "pending approval must not post");
-
-            let _receipt = issue_grant(&grants, &handoff.operation, &operator).await?;
-            let approved = DecideSessionToolPermissionResponse::decode_from_slice(
-                &invoke(
-                    &app,
-                    &operator,
-                    DECIDE,
-                    &decide(&pending, "approve_once"),
-                    StatusCode::OK,
-                )
-                .await?,
-            )?
-            .permission;
-            assert_eq!(approved.state.as_deref(), Some("approved"));
-            assert_eq!(approved.decision.as_deref(), Some("approve_once"));
-
-            Ok::<(), anyhow::Error>(())
-        };
+        let review = review_post(&host, &handoff, &quinn_channels, &grants, &operator, &app);
         let (_, posted) = tokio::try_join!(review, &mut waiting)?;
         assert_eq!(posted.revision, Some(4));
 
@@ -198,5 +156,51 @@ async fn signed_approval_dispatches_one_encoded_channel_post_over_tls() -> Resul
     tool_server.stop().await.map_err(|_| anyhow!("stop tool permissions"))?;
     channels.stop().await.map_err(|_| anyhow!("stop channels"))?;
     server.stop().await.map_err(|_| anyhow!("stop peer"))?;
+    Ok(())
+}
+
+async fn review_post(
+    host: &Host,
+    handoff: &ReservedHandoff,
+    quinn_channels: &trogon_team_rpc::ChannelRpcClient,
+    grants: &SessionToolGrantPublisher,
+    operator: &Operator,
+    app: &Router,
+) -> Result<()> {
+    let pending = loop {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let probe = host
+            .worker_tool_permission(
+                &handoff.owner,
+                "GetSessionToolPermission",
+                &GetSessionToolPermissionRequest {
+                    peer_id: handoff.peer_id.clone(),
+                    connector_id: handoff.connector_id.clone(),
+                    generation: handoff.generation,
+                    ..get(&handoff.id, &handoff.operation_id)
+                }
+                .encode_to_vec(),
+            )
+            .await;
+        match probe {
+            Err(TeamServiceError::NotFound) => continue,
+            Err(error) => return Err(error.into()),
+            Ok(bytes) => break GetSessionToolPermissionResponse::decode_from_slice(&bytes)?.permission,
+        }
+    };
+    assert_eq!(pending.state.as_deref(), Some("pending"));
+    assert_eq!(pending.operation_name.as_deref(), Some(OPERATION_NAME));
+    assert!(pending.decision.is_none());
+    let empty = quinn_channels.read_channel(&read_channel()).await?;
+    assert!(empty.posts.is_empty(), "pending approval must not post");
+
+    let _receipt = issue_grant(grants, &handoff.operation, operator).await?;
+    let approved = DecideSessionToolPermissionResponse::decode_from_slice(
+        &invoke(app, operator, DECIDE, &decide(&pending, "approve_once"), StatusCode::OK).await?,
+    )?
+    .permission;
+    assert_eq!(approved.state.as_deref(), Some("approved"));
+    assert_eq!(approved.decision.as_deref(), Some("approve_once"));
+
     Ok(())
 }

@@ -88,6 +88,99 @@ fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sende
 }
 
 #[test]
+fn approved_post_requires_operation_pins_and_rejects_ordinary_post_flags() -> Result<()> {
+    let base = [
+        "team-channel",
+        "--tenant",
+        "demo",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--project",
+        "shop",
+        "--team",
+        "checkout",
+        "--channel",
+        "reviews",
+    ];
+    let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
+    let operation_id = "a".repeat(64);
+    let pins = [
+        "approved-post",
+        "--request-id",
+        "r",
+        "--revision",
+        "2",
+        "--operation-id",
+        operation_id.as_str(),
+        "--operation-revision",
+        "3",
+        "--broker-account",
+        "demo-broker",
+    ];
+    let approved = parse(&pins)?;
+    require_channel_unless_list(&approved)?;
+    assert!(matches!(
+        approved.operation,
+        Operation::ApprovedPost {
+            operation_revision,
+            broker_account,
+            ..
+        } if operation_revision.get() == 3 && broker_account == "demo-broker"
+    ));
+    for index in [5, 7, 9] {
+        let mut missing = pins.to_vec();
+        missing.drain(index..index + 2);
+        assert!(parse(&missing).is_err());
+    }
+    for (index, bad) in [
+        (6, "A".repeat(64)),
+        (6, "a".repeat(63)),
+        (8, "0".into()),
+        (10, " ".into()),
+        (0, "post".into()),
+    ] {
+        let mut invalid = pins;
+        invalid[index] = &bad;
+        assert!(parse(&invalid).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn approved_post_refuses_a_missing_receipt() {
+    assert!(
+        post_receipt(PostToChannelResponse {
+            revision: None,
+            message_id: Some("msg-1".into()),
+        })
+        .is_err()
+    );
+    assert!(
+        post_receipt(PostToChannelResponse {
+            revision: Some(4),
+            message_id: None,
+        })
+        .is_err()
+    );
+    assert!(
+        post_receipt(PostToChannelResponse {
+            revision: Some(4),
+            message_id: Some(String::new()),
+        })
+        .is_err()
+    );
+    let receipt = post_receipt(PostToChannelResponse {
+        revision: Some(4),
+        message_id: Some("msg-1".into()),
+    })
+    .expect("complete receipt");
+    assert_eq!(receipt["revision"], 4);
+    assert_eq!(receipt["message_id"], "msg-1");
+}
+
+#[test]
 fn list_discovers_channels_without_requiring_a_channel_id() -> anyhow::Result<()> {
     let shared = [
         "team-channel",

@@ -1600,6 +1600,46 @@ the bytes passed to the callback. A lost reply, an expired permission
 or a failed lease check prevents dispatch. Reconcile the operation with
 the executor before issuing a new request.
 
+### Post a registered channel message after approval
+
+Run `team-channel approved-post` in the trusted executor. Keep the Peer
+connector renewing its reservation throughout the review. The execution
+owner registers the UTF-8 operation name `post_to_channel` and hashes that
+name without a newline. The argument digest covers the protobuf encoding
+of the complete `PostToChannelRequest`, including the exact standard input
+text, channel revision, request ID, mentions in order and optional reply ID.
+
+Use the same worker connection for the tool permission RPCs and
+`PostToChannel`. The worker needs its own publish subjects for both and its
+restricted reply inbox. Keep those credentials away from the guest. An
+ordinary channel grant allows direct posts independently of tool approval.
+
+Give the executor a separate reader for the operations bucket. Set
+`TEAM_OPERATIONS_NATS_URL`, an optional absolute `TEAM_OPERATIONS_NATS_CA`
+path and exactly one of `TEAM_OPERATIONS_NATS_CREDS` or
+`TEAM_OPERATIONS_NATS_NKEY`. Use absolute paths for credential files.
+Allow the reader to publish only to `$JS.API.INFO`,
+`$JS.API.STREAM.INFO.KV_TEAM_TOOL_OPERATIONS` and
+`$JS.API.STREAM.MSG.GET.KV_TEAM_TOOL_OPERATIONS`. Allow subscriptions to
+`_INBOX.team_tool_reader.>`. These stream reads cover the whole bucket.
+Use this identity only within the trusted execution service.
+
+Pass the operation ID and revision from the owner's registration receipt.
+The channel revision is separate. Pipe the exact registered text to this command.
+
+```sh
+team-channel --tenant "$TENANT" --caller "$CALLER" --connection "$CONNECTION" \
+  --project "$PROJECT" --team "$TEAM" --channel "$CHANNEL" approved-post \
+  --broker-account "$BROKER_ACCOUNT" --operation-id "$OPERATION_ID" \
+  --operation-revision "$OPERATION_REVISION" --revision "$CHANNEL_REVISION" \
+  --request-id "$REQUEST_ID"
+```
+
+The command waits for the signed decision and prints a message ID and
+revision on success. A timeout can leave an approval consumed or a post
+committed without a receipt. Check the channel and permission history
+before taking further action. Never retry through ordinary `post`.
+
 ### Trace delivery and Work separately
 
 Add `--trace-handoffs` to the Team host alongside `--managed-peers`.

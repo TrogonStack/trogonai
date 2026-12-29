@@ -1,0 +1,95 @@
+use super::*;
+use sha2::{Digest as _, Sha256};
+use trogonai_proto::teams::{ProjectId, TeamId};
+
+fn operation() -> ProvisionedToolOperation {
+    ProvisionedToolOperation {
+        broker_account: "demo-broker".into(),
+        tenant_id: "demo".into(),
+        project_id: "shop".into(),
+        team_id: "checkout".into(),
+        agent_id: "remy".into(),
+        agent_revision: 1,
+        managed_session_id: "managed-remy".into(),
+        native_session_id: "session-remy".into(),
+        installation_id: "installation-remy".into(),
+        caller_id: "remy".into(),
+        peer_id: "peer-remy".into(),
+        connector_id: "connector-1".into(),
+        generation: 1,
+        handoff_id: "handoff-1".into(),
+        attachment_id: "attachment-1".into(),
+        reserved_turn: 1,
+        tool_call_id: "tool-call-1".into(),
+        operation_name: OPERATION.into(),
+        operation_digest: hex::encode(Sha256::digest(OPERATION.as_bytes())),
+        arguments_digest: hex::encode(Sha256::digest(request().encode_to_vec())),
+        expires_at_ms: 1_000,
+    }
+}
+
+fn request() -> PostToChannelRequest {
+    PostToChannelRequest {
+        project_id: ProjectId { value: "shop".into() }.into(),
+        team_id: TeamId {
+            value: Some("checkout".into()),
+        }
+        .into(),
+        channel_id: Some("tool-post".into()),
+        expected_revision: Some(3),
+        request_id: Some("tool-post-1".into()),
+        text: Some("fixture channel note after signed approval".into()),
+        mentions: vec![],
+        reply_to: None,
+    }
+}
+
+#[test]
+fn post_binds_both_authorities_and_the_rpc_caller() -> Result<()> {
+    let mut op = operation();
+    let post = request();
+    check_post(&op, "demo-broker", "demo", "remy", &post)?;
+    for (broker, tenant, caller) in [
+        ("other", "demo", "remy"),
+        ("demo-broker", "other", "remy"),
+        ("demo-broker", "demo", "quinn"),
+    ] {
+        assert!(check_post(&op, broker, tenant, caller, &post).is_err());
+    }
+    op.operation_name = "other".into();
+    assert!(check_post(&op, "demo-broker", "demo", "remy", &post).is_err());
+    Ok(())
+}
+
+#[test]
+fn post_requires_the_exact_channel_scope_and_complete_request() {
+    let op = operation();
+    let rejected = |r| assert!(check_post(&op, "demo-broker", "demo", "remy", &r).is_err());
+    rejected(PostToChannelRequest {
+        project_id: ProjectId { value: "other".into() }.into(),
+        ..request()
+    });
+    rejected(PostToChannelRequest {
+        team_id: TeamId {
+            value: Some("other".into()),
+        }
+        .into(),
+        ..request()
+    });
+    rejected(PostToChannelRequest {
+        channel_id: None,
+        ..request()
+    });
+    rejected(PostToChannelRequest {
+        request_id: None,
+        ..request()
+    });
+    rejected(PostToChannelRequest {
+        expected_revision: Some(0),
+        ..request()
+    });
+    rejected(PostToChannelRequest {
+        text: Some("   ".into()),
+        ..request()
+    });
+}

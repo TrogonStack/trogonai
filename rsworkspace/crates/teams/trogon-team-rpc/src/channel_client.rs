@@ -1,3 +1,5 @@
+mod approved_post;
+
 use grpc_nats_micro::ContentType;
 use trogon_peer_nats::{
     PeerAccount, PeerIngress, PeerIngressError, PeerPrincipal, PeerRequester, PeerRequesterConfig, PeerRpcClientError,

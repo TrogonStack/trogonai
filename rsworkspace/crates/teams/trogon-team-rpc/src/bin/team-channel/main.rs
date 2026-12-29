@@ -1,4 +1,5 @@
 mod constants;
+mod operations_reader;
 #[path = "../common/report.rs"]
 mod report;
 
@@ -15,8 +16,8 @@ use trogon_team::{CHANNEL_HISTORY_LIMIT, ChannelScope};
 use trogon_team_rpc::{ChannelRpcClient, authenticated_worker};
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, ChannelPostCapacity, ChannelSummary, JoinChannelRequest, LeaveChannelRequest,
-    ListChannelsRequest, ListChannelsResponse, PostToChannelRequest, ProjectId, ReadChannelRequest,
-    ReadChannelResponse, TeamId,
+    ListChannelsRequest, ListChannelsResponse, PostToChannelRequest, PostToChannelResponse, ProjectId,
+    ReadChannelRequest, ReadChannelResponse, TeamId,
 };
 
 /// Participate in a public Team channel as an enrolled Agent without replacing its connector.
@@ -96,15 +97,18 @@ enum Operation {
         cursor: NonZeroU64,
     },
     /// Publish UTF-8 text from standard input. Keep every argument and byte identical on retry.
-    Post {
+    Post(PostArgs),
+    /// Request one-use approval for a previously registered channel post.
+    ApprovedPost {
+        #[command(flatten)]
+        post: PostArgs,
+        /// Exact reserved tool operation identity (64 lowercase hex).
+        #[arg(long, value_parser = operation_id)]
+        operation_id: String,
         #[arg(long)]
-        revision: NonZeroU64,
-        #[arg(long)]
-        request_id: String,
-        #[arg(long)]
-        reply_to: Option<String>,
-        #[arg(long)]
-        mention: Vec<String>,
+        operation_revision: NonZeroU64,
+        #[arg(long, value_parser = nonempty_broker_account)]
+        broker_account: String,
     },
     /// Read-only same-team rotation checks. Never creates, archives, joins, leaves or posts.
     ///
@@ -128,6 +132,68 @@ fn read_text(input: impl Read) -> Result<String> {
         .map_err(|_| anyhow!("cannot read UTF-8 post"))?;
     ensure!(!text.trim().is_empty() && text.len() <= 2048, "invalid post size");
     Ok(text)
+}
+
+fn operation_id(value: &str) -> std::result::Result<String, String> {
+    if value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        Ok(value.to_owned())
+    } else {
+        Err(String::from("operation-id must be 64 lowercase hex characters"))
+    }
+}
+
+fn nonempty_broker_account(value: &str) -> std::result::Result<String, String> {
+    if value.trim().is_empty() || value.trim() != value {
+        Err(String::from("broker-account must be nonempty"))
+    } else {
+        Ok(value.to_owned())
+    }
+}
+
+#[derive(clap::Args)]
+struct PostArgs {
+    #[arg(long)]
+    revision: NonZeroU64,
+    #[arg(long)]
+    request_id: String,
+    #[arg(long)]
+    reply_to: Option<String>,
+    #[arg(long)]
+    mention: Vec<String>,
+}
+
+impl PostArgs {
+    fn request(self, project: String, team: String, channel_id: Option<String>) -> Result<PostToChannelRequest> {
+        Ok(PostToChannelRequest {
+            project_id: ProjectId { value: project }.into(),
+            team_id: TeamId { value: Some(team) }.into(),
+            channel_id,
+            expected_revision: Some(self.revision.get()),
+            request_id: Some(self.request_id),
+            text: Some(read_text(std::io::stdin().lock())?),
+            reply_to: self.reply_to,
+            mentions: self.mention,
+        })
+    }
+}
+
+fn post_receipt(response: PostToChannelResponse) -> Result<Value> {
+    let revision = response
+        .revision
+        .filter(|revision| *revision > 0)
+        .ok_or_else(|| anyhow!("missing post receipt"))?;
+    let message_id = response
+        .message_id
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| anyhow!("missing post receipt"))?;
+    Ok(Value::Object(Map::from_iter([
+        ("revision".into(), revision.into()),
+        ("message_id".into(), message_id.into()),
+    ])))
 }
 
 fn channel_post_capacity(response: &ReadChannelResponse) -> Result<Option<&'static str>> {
@@ -370,29 +436,31 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
             .await?
             .revision
         }
-        Operation::Post {
-            revision,
-            request_id,
-            reply_to,
-            mention,
-        } => {
-            let text = read_text(std::io::stdin().lock())?;
-            let response = rpc
-                .post_to_channel(&PostToChannelRequest {
-                    project_id,
-                    team_id,
-                    channel_id,
-                    expected_revision: Some(revision.get()),
-                    request_id: Some(request_id),
-                    text: Some(text),
-                    reply_to,
-                    mentions: mention,
-                })
-                .await?;
+        Operation::Post(post) => {
+            let request = post.request(options.project, options.team, channel_id)?;
+            let response = rpc.post_to_channel(&request).await?;
             return Ok(Value::Object(Map::from_iter([
                 ("revision".into(), response.revision.into()),
                 ("message_id".into(), response.message_id.into()),
             ])));
+        }
+        Operation::ApprovedPost {
+            post,
+            operation_id,
+            operation_revision,
+            broker_account,
+        } => {
+            let request = post.request(options.project, options.team, channel_id)?;
+            let response = rpc
+                .post_after_approval(
+                    operations_reader::open().await?,
+                    &broker_account,
+                    &operation_id,
+                    operation_revision,
+                    request,
+                )
+                .await?;
+            return post_receipt(response);
         }
         Operation::RotatePreflight { successor, revision } => {
             let source_id = channel_id.as_deref().ok_or_else(|| anyhow!("--channel is required"))?;

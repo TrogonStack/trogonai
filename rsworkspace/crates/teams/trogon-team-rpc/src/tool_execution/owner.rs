@@ -35,15 +35,7 @@ impl ExactToolExecutionOwner {
         operation_bytes: Vec<u8>,
         argument_bytes: Vec<u8>,
     ) -> Result<Self> {
-        ensure!(!operation_bytes.is_empty(), "missing operation bytes");
-        ensure!(
-            digest_hex(&operation_bytes) == operation.operation_digest,
-            "operation digest mismatch"
-        );
-        ensure!(
-            digest_hex(&argument_bytes) == operation.arguments_digest,
-            "argument digest mismatch"
-        );
+        check_digests(&operation, &operation_bytes, &argument_bytes)?;
         let revision = inventory
             .provision(&operation)
             .await
@@ -56,6 +48,34 @@ impl ExactToolExecutionOwner {
             operation_bytes,
             argument_bytes,
         })
+    }
+
+    /// Attach to the exact receipt supplied by the execution owner. The
+    /// connector needs only read access and cannot create a missing record.
+    pub(crate) async fn attach(
+        inventory: ToolOperationInventory,
+        operation_id: &str,
+        revision: std::num::NonZeroU64,
+        operation_bytes: Vec<u8>,
+        argument_bytes: Vec<u8>,
+    ) -> Result<Self> {
+        let (operation, current) = inventory
+            .resolve(operation_id)
+            .await
+            .map_err(|_| anyhow!("tool operation missing or unavailable"))?;
+        ensure!(current == revision.get(), "tool operation revision mismatch");
+        check_digests(&operation, &operation_bytes, &argument_bytes)?;
+        Ok(Self {
+            inventory,
+            operation,
+            revision: current,
+            operation_bytes,
+            argument_bytes,
+        })
+    }
+
+    pub(crate) fn operation(&self) -> &ProvisionedToolOperation {
+        &self.operation
     }
 
     /// Request, wait, consume once, and dispatch only the pinned local bytes.
@@ -123,4 +143,17 @@ impl TrustedExecutionLease for ExactToolExecutionOwner {
 
 fn digest_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
+}
+
+fn check_digests(operation: &ProvisionedToolOperation, operation_bytes: &[u8], argument_bytes: &[u8]) -> Result<()> {
+    ensure!(!operation_bytes.is_empty(), "missing operation bytes");
+    ensure!(
+        digest_hex(operation_bytes) == operation.operation_digest,
+        "operation digest mismatch"
+    );
+    ensure!(
+        digest_hex(argument_bytes) == operation.arguments_digest,
+        "argument digest mismatch"
+    );
+    Ok(())
 }
