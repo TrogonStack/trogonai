@@ -8,21 +8,24 @@ use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_nats::jetstream::ClaimBucket;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use trogon_session_plan::ManagedReadyPlanIdentity;
+use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use trogon_session_store::{ReadyPlanAuthority, SessionAdmissionLease};
 use trogon_session_store::{SessionFactCodec, SessionKey, SessionRuntime, SessionStreamProfile};
 
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-use super::{BoundHost, SessionWorker};
+use super::SessionWorker;
+use super::{BoundHost, ManagedSessionWorker};
 use crate::provider_connection::custody_inventory::ProviderCustodyInventory;
 use crate::provider_connection::history::ProviderConnectionHistory;
+use crate::provider_connection::session_writer::{ManagedSessionFactCodec, ManagedSessionWriter};
 use crate::provider_connection::settings_rpc::SettingsError;
 use crate::provider_connection::validation::ProviderValidationReceipts;
 use crate::provider_connection::validation::session::{
-    ApprovedLaunch, JetStreamReadyEvidenceReader, PrimaryInvocationLedger, SessionProviderStores, SessionRoutes,
+    ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, JetStreamReadyEvidenceReader, PrimaryInvocationLedger,
+    SessionProviderStores, SessionRoutes, SupervisedSessionScope, TurnHost,
 };
-#[cfg(any(test, feature = "trusted-acp-peer"))]
-use crate::provider_connection::validation::session::{ApprovedPrimaryAccess, TurnHost};
+use trogon_secrets_client::SessionInvalidationWatermark;
 
 /// Workload identities stay with their respective owners. The relay needs
 /// no access to either JetStream context.
@@ -34,6 +37,17 @@ pub struct SessionStorage {
     pub connections_stream: String,
     pub connections_prefix: String,
     pub evidence: ClaimBucket,
+}
+
+/// Deployment-owned capabilities for one approved managed Session.
+pub struct ManagedAssignment<O> {
+    pub scope: SupervisedSessionScope,
+    pub launch: ApprovedLaunch,
+    pub access: ApprovedPrimaryAccess,
+    pub approvals: AttemptApprovals,
+    pub owners: Arc<O>,
+    pub host: TurnHost,
+    pub guest: BoundHost,
 }
 
 impl SessionStorage {
@@ -115,6 +129,62 @@ impl SessionStorage {
         })
     }
 
+    /// Bind authenticated execution and lease identities to the existing
+    /// Session. Launch, primary access and individual turns require separate grants.
+    pub async fn attach_managed_worker<O, W>(
+        self,
+        assignment: ManagedAssignment<O>,
+        writer: &ManagedSessionWriter<W>,
+    ) -> Result<
+        ManagedSessionWorker<
+            impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static + use<O, W>,
+            O,
+            ManagedSessionFactCodec<W>,
+            JetStreamReadyEvidenceReader,
+            ApprovedLaunch,
+        >,
+        SettingsError,
+    >
+    where
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+        W: SessionInvalidationWatermark,
+    {
+        let ManagedAssignment {
+            scope,
+            launch,
+            access,
+            approvals,
+            owners,
+            host,
+            guest,
+        } = assignment;
+        if scope.tenant != access.tenant
+            || scope.key != access.key
+            || launch.launch.tenant != access.tenant
+            || launch.launch.key != access.key
+            || launch.launch.attempt != access.attempt
+        {
+            return Err(SettingsError::Policy);
+        }
+        let runtime = writer
+            .open(scope, &self.profile, self.sessions.clone(), &self.snapshots, owners)
+            .await
+            .map_err(|_| SettingsError::History)?;
+        let routes = Arc::new(self.provider_routes(launch).await?);
+        routes
+            .authorize_managed_worker(&runtime, &access, &host, guest.component.digest().as_bytes())
+            .await
+            .map_err(|_| SettingsError::Policy)?;
+        Ok(ManagedSessionWorker {
+            routes,
+            runtime,
+            access: Arc::new(access),
+            approvals,
+            host,
+            guest,
+        })
+    }
+
     pub(crate) async fn attach_routes<A, C: SessionFactCodec>(
         self,
         launch: ApprovedLaunch,
@@ -128,13 +198,27 @@ impl SessionStorage {
         ),
         SettingsError,
     > {
-        let tenant = launch.launch.tenant.clone();
-        let namespace = launch.launch.key.namespace().clone();
         let store = self
             .profile
-            .open_writer(self.sessions, &self.snapshots)
+            .open_writer(self.sessions.clone(), &self.snapshots)
             .await
             .map_err(|_| SettingsError::History)?;
+        let mut routes = self.provider_routes(launch).await?;
+        if let Some(oauth) = oauth {
+            routes = routes.with_personal_oauth(oauth);
+        }
+        Ok((
+            Arc::new(routes),
+            Arc::new(SessionRuntime::new(Arc::new(store), admission, codec)),
+        ))
+    }
+
+    async fn provider_routes(
+        self,
+        launch: ApprovedLaunch,
+    ) -> Result<SessionRoutes<JetStreamReadyEvidenceReader, ApprovedLaunch>, SettingsError> {
+        let tenant = launch.launch.tenant.clone();
+        let namespace = launch.launch.key.namespace().clone();
         let evidence =
             JetStreamReadyEvidenceReader::bind(&self.providers, self.evidence, tenant.clone(), namespace.clone())
                 .await
@@ -157,13 +241,6 @@ impl SessionStorage {
                 .await
                 .map_err(|_| SettingsError::History)?,
         };
-        let mut routes = SessionRoutes::new(tenant, namespace, stores, evidence, launch);
-        if let Some(oauth) = oauth {
-            routes = routes.with_personal_oauth(oauth);
-        }
-        Ok((
-            Arc::new(routes),
-            Arc::new(SessionRuntime::new(Arc::new(store), admission, codec)),
-        ))
+        Ok(SessionRoutes::new(tenant, namespace, stores, evidence, launch))
     }
 }

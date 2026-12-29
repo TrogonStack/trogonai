@@ -44,7 +44,7 @@ impl SupervisedSessionScope {
         owners: Arc<O>,
         codec: Arc<C>,
     ) -> Result<
-        SupervisedSession<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static, O, C>,
+        SupervisedSession<impl StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static + use<O, C>, O, C>,
         SessionNativeError,
     > {
         if self.key.namespace() != profile.namespace() {

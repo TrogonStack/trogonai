@@ -3,8 +3,10 @@
 
 mod client;
 pub use client::{CaptureDecision, DecisionRequest, MessagesEndpoint, native_responses_model};
+mod managed;
+pub use managed::ManagedSessionWorker;
 mod storage;
-pub use storage::SessionStorage;
+pub use storage::{ManagedAssignment, SessionStorage};
 #[cfg(any(test, feature = "team-sessions"))]
 mod owned;
 #[cfg(any(test, feature = "team-sessions"))]
@@ -81,7 +83,7 @@ pub use super::settings_rpc::Caller;
 use super::settings_rpc::{self, Operation, SettingsError, fault, unavailable};
 use super::validation::session::{
     ApprovalLease, ApprovedPrimaryAccess, ReadyEvidenceReader, ReadyLaunchAuthority, ReadyLease, SessionRoutes,
-    TurnError, TurnHost, TurnRequest,
+    TurnError, TurnHost, TurnReply, TurnRequest,
 };
 #[cfg(any(test, feature = "team-sessions"))]
 pub use super::validation::session::{OwnedPeerLaunch, TeamBindingError};
@@ -202,6 +204,18 @@ pub struct SessionWorker<S, A, C, E, L> {
     pub guest: BoundHost,
 }
 
+async fn connect_worker(nats: &NatsConfig) -> Result<async_nats::Client, SettingsError> {
+    let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
+        return Err(SettingsError::Connection);
+    };
+    if matches!(nats.auth, NatsAuth::None) && client_cert.is_none() {
+        return Err(SettingsError::Connection);
+    }
+    trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
+        .await
+        .map_err(|_| SettingsError::Connection)
+}
+
 struct Slot<W, L> {
     worker: Arc<Mutex<W>>,
     live: Arc<L>,
@@ -256,8 +270,15 @@ fn failure(error: TurnError) -> ServiceFault {
     }
 }
 
-impl<S, A, C, E, L> Operation
-    for Arc<Turns<SessionWorker<S, A, C, E, L>, CombinedLease<ReadyLease<L::Lease, A::Lease>, ApprovalLease>>>
+trait TurnExecutor: Send + Sync + 'static {
+    fn execute(
+        &self,
+        caller: &Caller,
+        request: TurnRequest<'_>,
+    ) -> impl Future<Output = Result<TurnReply, TurnError>> + Send;
+}
+
+impl<S, A, C, E, L> TurnExecutor for SessionWorker<S, A, C, E, L>
 where
     E: ReadyEvidenceReader + 'static,
     L: ReadyLaunchAuthority + 'static,
@@ -269,6 +290,21 @@ where
         + 'static,
     C: SessionFactCodec + 'static,
 {
+    async fn execute(&self, caller: &Caller, request: TurnRequest<'_>) -> Result<TurnReply, TurnError> {
+        self.routes
+            .execute_turn(
+                &self.runtime,
+                &self.access,
+                caller,
+                request,
+                self.host.clone(),
+                |backend, prompt| self.guest.deliver(backend, prompt),
+            )
+            .await
+    }
+}
+
+impl<W: TurnExecutor, L: SessionAdmissionLease + 'static> Operation for Arc<Turns<W, L>> {
     const SERVICE: &'static str = "ProviderSessionService";
     const METHOD: &'static str = "RunSessionTurn";
     const DESCRIPTION: &'static str = "Runs an authorized text turn on a Ready Session";
@@ -283,14 +319,7 @@ where
             .worker
             .try_lock()
             .map_err(|_| fault(Code::RESOURCE_EXHAUSTED, "Session busy"))?;
-        let execution = worker.routes.execute_turn(
-            &worker.runtime,
-            &worker.access,
-            caller,
-            turn,
-            worker.host.clone(),
-            |backend, prompt| worker.guest.deliver(backend, prompt),
-        );
+        let execution = worker.execute(caller, turn);
         let reply = tokio::select! {
             biased;
             () = self.stopped.cancelled() => return Err(denied()),
@@ -433,23 +462,11 @@ where
         endpoint: Option<MessagesEndpoint>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<(), SettingsError> {
-        let client = Self::connect(nats).await?;
+        let client = connect_worker(nats).await?;
         Self::install(workers, &client, endpoint)
             .await?
             .run_until(shutdown)
             .await
-    }
-
-    async fn connect(nats: &NatsConfig) -> Result<async_nats::Client, SettingsError> {
-        let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
-            return Err(SettingsError::Connection);
-        };
-        if matches!(nats.auth, NatsAuth::None) && client_cert.is_none() {
-            return Err(SettingsError::Connection);
-        }
-        trogon_nats::connect_once(nats, nats.auth.clone(), settings_rpc::NATS_TIMEOUT)
-            .await
-            .map_err(|_| SettingsError::Connection)
     }
 
     /// Supervise a restricted Peer for this approved Ready Session.
@@ -549,7 +566,7 @@ where
         let client = tokio::select! {
             biased;
             () = &mut shutdown => return Ok(None),
-            client = Self::connect(nats) => client?,
+            client = connect_worker(nats) => client?,
         };
         let stop = CancellationToken::new();
         let routes = self.routes.clone();

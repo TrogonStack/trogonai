@@ -39,6 +39,57 @@ async fn approved_managed_turn_seals_confirms_and_refuses_altered_or_revoked_ove
     .await;
 }
 
+#[tokio::test]
+#[ignore = "requires the official durable-bound-embed component and its provenance"]
+async fn approved_managed_turn_rpc_uses_the_authenticated_owner_and_rechecks_approval() {
+    let broker = Broker::start().await;
+    Box::pin(run_managed_session(
+        Some(super::super::measured_guest()),
+        Endpoint::OpenAi,
+        Check::ApprovedTurn(&broker),
+    ))
+    .await;
+}
+
+async fn rpc_turn(
+    client: &async_nats::Client,
+    actor: &Caller,
+    turn: TurnRequest<'_>,
+    text: &str,
+) -> Result<String, grpc_nats_micro::ReplyError> {
+    use buffa::Message as _;
+    use futures_util::StreamExt as _;
+    use grpc_nats_micro::{ContentType, status_codec::decode_reply};
+    use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
+    let query = RunSessionTurnRequest {
+        parent_node_id: turn.project.into(),
+        connection_id: turn.connection.into(),
+        expected_revision: turn.revision.as_u64(),
+        turn_id: turn.id.to_string(),
+        prompt: text.into(),
+    };
+    let subject = format!(
+        "{}.model_access.v1.{}.ProviderSessionService.RunSessionTurn",
+        actor.tenant, actor.person
+    );
+    let inbox = format!(
+        "_INBOX.{}.{}.guest-handoff.{}",
+        actor.tenant,
+        actor.person,
+        Uuid::new_v4().simple()
+    );
+    let mut replies = client.subscribe(inbox.clone()).await.unwrap();
+    client
+        .publish_with_reply(subject, inbox, query.encode_to_vec().into())
+        .await
+        .unwrap();
+    let message = timeout(Duration::from_secs(30), replies.next()).await.unwrap().unwrap();
+    let reply: RunSessionTurnResponse =
+        decode_reply(message.headers.as_ref(), &message.payload, ContentType::Protobuf)?;
+    assert!(crate::provider_connection::session_rpc::matches(&query, &reply));
+    Ok(reply.text)
+}
+
 fn expiry() -> u64 {
     (SystemTime::now() + AUTHORITY_LIFETIME)
         .duration_since(UNIX_EPOCH)
@@ -163,6 +214,47 @@ pub(super) async fn check(
         tls.write_all(&row.reply("", 1)).await.unwrap();
         tls.shutdown().await.unwrap();
     };
+    if let Some(component) = &session.guest {
+        use crate::provider_connection::session_rpc::ManagedSessionWorker;
+        use grpc_nats_micro::ReplyError;
+        let config = broker.owner_config();
+        let client = trogon_nats::connect_once(&config, config.auth.clone(), Duration::from_secs(5))
+            .await
+            .unwrap();
+        let relay = broker.relay().await;
+        let worker = ManagedSessionWorker {
+            routes: routes.clone(),
+            runtime: supervised,
+            access: Arc::new(access.clone()),
+            approvals: reader,
+            host,
+            guest: grants::harness::turn::bound_guest(component),
+        };
+        let service = ManagedSessionWorker::install(vec![worker], &client).await.unwrap();
+        let (stop, shutdown) = tokio::sync::oneshot::channel();
+        let run = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(service.run_until(async move {
+            let _ = shutdown.await;
+        })));
+        let denied = |result| matches!(result,Err(ReplyError::Service(fault)) if fault.status().code==7);
+        assert!(denied(rpc_turn(&relay, &actor, request, "changed").await));
+        assert_eq!(count().await, before);
+        assert_eq!(custody.audit.releases().len(), releases);
+        let (reply, ()) = timeout(Duration::from_secs(40), async {
+            tokio::join!(rpc_turn(&relay, &actor, request, request.text), upstream)
+        })
+        .await
+        .unwrap();
+        assert_eq!(reply.unwrap(), "hi");
+        assert_eq!(rpc_turn(&relay, &actor, request, request.text).await.unwrap(), "hi");
+        issuer.revoke_turn(&turn_access, revision).await.unwrap();
+        timeout(Duration::from_secs(5), retained.withdrawn()).await.unwrap();
+        assert!(denied(rpc_turn(&relay, &actor, request, request.text).await));
+        assert_eq!(count().await, before + 3);
+        assert_eq!(custody.audit.releases().len(), releases + 1);
+        stop.send(()).unwrap();
+        run.await.unwrap().unwrap();
+        return;
+    }
     let run = async {
         let delivered = routes
             .execute_managed_turn(

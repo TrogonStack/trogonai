@@ -21,6 +21,7 @@ pub mod management;
 mod messages;
 mod model_date;
 pub mod session_rpc;
+pub mod session_writer;
 pub mod settings_rpc;
 pub mod transport;
 pub mod validation;
