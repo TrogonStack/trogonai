@@ -29,6 +29,7 @@ pub mod reconciliation;
 pub mod registration_dispatch;
 mod repository;
 pub mod routing;
+pub mod sealing_streams;
 pub mod session_generation;
 pub mod session_invalidation;
 mod state;
@@ -79,9 +80,15 @@ pub use repository::{
     RepositoryRegistrationReader, apply_events,
 };
 pub use routing::{DefaultKeyRouter, DefaultKeyRoutingError, OpenBaoKeyManagement};
+pub use sealing_streams::{
+    EnsureSealingStreamError, ensure_sealing_data_keys_stream, ensure_sealing_key_invalidations_stream,
+    ensure_sealing_streams, sealing_data_keys_stream_config, sealing_data_keys_stream_name,
+    sealing_key_invalidations_stream_config, sealing_key_invalidations_stream_name,
+};
 pub use session_invalidation::{
-    SEALING_KEY_INVALIDATIONS_BUCKET, SessionInvalidationDenied, SessionInvalidationHealth, SessionInvalidationReady,
-    SessionInvalidationReceiver, SessionInvalidationUnhealthy, SessionInvalidationWatch, SessionInvalidationWatchError,
+    ProtectedInvalidationError, ProtectedInvalidationPublisher, SEALING_KEY_INVALIDATIONS_BUCKET,
+    SessionInvalidationDenied, SessionInvalidationHealth, SessionInvalidationReady, SessionInvalidationReceiver,
+    SessionInvalidationUnhealthy, SessionInvalidationWatch, SessionInvalidationWatchError,
     SessionInvalidationWatchState,
 };
 pub use state::{BoundKey, EvolveError, KeyCustodyState, RegistrationState};
