@@ -23,3 +23,6 @@ pub(super) const REQUEST_HEADERS: [&str; 5] = [
     "content-type",
     "user-agent",
 ];
+
+/// Yield often enough to poll the deadline even if the guest never calls an import.
+pub(super) const FUEL_PER_YIELD: u64 = 1_000_000;

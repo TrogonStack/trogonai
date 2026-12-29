@@ -1,6 +1,8 @@
 use std::sync::Arc;
 
+use tokio::time::Instant;
 use trogonai_harness_config::Registry;
+use trogonai_harness_host::http::HttpError;
 use trogonai_harness_host::memory::OfflineTransport;
 use trogonai_harness_types::Credential;
 
@@ -55,4 +57,11 @@ fn guest_credentials_routing_headers_and_oversized_bodies_are_refused() {
         assert!(model.request(header(name), Vec::new()).is_err(), "{name}");
     }
     assert!(model.request(Vec::new(), vec![0; MAX_REQUEST_BYTES + 1]).is_err());
+}
+
+#[tokio::test]
+async fn a_model_request_cannot_start_after_the_deadline() {
+    let model = model("openai-chat-completions", "bearer");
+    let result = model.post(Vec::new(), b"{}".to_vec(), Instant::now()).await;
+    assert!(matches!(result, Err(HttpError::Timeout)));
 }
