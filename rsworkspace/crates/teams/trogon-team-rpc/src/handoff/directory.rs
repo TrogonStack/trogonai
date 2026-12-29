@@ -5,7 +5,8 @@ use trogon_peer_service::ManagedPeerPolicy;
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::peers::v1alpha1::PreparationOutcome;
 
-use super::{Host, constants::PEER_LIMIT};
+use super::Host;
+use super::constants::{PEER_LIMIT, PRIVATE_PROCESSING_EVENTS};
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Binding {
@@ -21,10 +22,6 @@ pub(super) struct Member {
     pub history: PeerHistory,
     pub pending_delivery: bool,
 }
-
-// run_claimed records a busy heartbeat, preparation, a turn reservation,
-// a reply and acknowledgment. Periodic heartbeats and retries cost extra.
-const PRIVATE_PROCESSING_EVENTS: u64 = 5;
 
 fn private_claim_events(state: &trogon_peer::PeerState) -> u64 {
     let Some(batch) = state.batches.iter().find(|batch| state.batch_pending(batch)) else {
@@ -237,37 +234,4 @@ impl Host {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::private_claim_events;
-    use trogon_peer::PeerState;
-    use trogonai_proto::peers::v1alpha1::{MessageMetadata, OutboxEntry, PeerBatch};
-
-    #[test]
-    fn private_recovery_reuses_only_the_matching_committed_reply() {
-        let mut state = PeerState::default();
-        assert_eq!(private_claim_events(&state), 5);
-        state.batches.push(PeerBatch {
-            message_ids: vec!["request".into()],
-            ..Default::default()
-        });
-        assert_eq!(private_claim_events(&state), 4);
-        state.outbox.push(OutboxEntry {
-            idempotency_key: Some("managed-reply-other".into()),
-            message: MessageMetadata {
-                reply_to_message_id: Some("request".into()),
-                ..Default::default()
-            }
-            .into(),
-            ..Default::default()
-        });
-        assert_eq!(private_claim_events(&state), 4);
-        state.outbox[0].idempotency_key = Some("managed-reply-request".into());
-        assert_eq!(private_claim_events(&state), 2);
-        state.outbox[0].message = MessageMetadata {
-            reply_to_message_id: Some("other".into()),
-            ..Default::default()
-        }
-        .into();
-        assert_eq!(private_claim_events(&state), 4);
-    }
-}
+mod tests;

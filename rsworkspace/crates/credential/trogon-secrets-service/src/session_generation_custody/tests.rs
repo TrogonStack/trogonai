@@ -1,5 +1,5 @@
 #[cfg(feature = "connector-authority")]
-mod transport;
+mod transport_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;

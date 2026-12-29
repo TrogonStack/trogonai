@@ -21,17 +21,15 @@ use trogon_session_store::SessionAdmissionLease;
 
 use crate::{
     AgentRevisionReadError, AgentRevisionReader, MAX_AGENT_CONFIGURATION_BYTES, MAX_AGENT_ID_BYTES, PlanError,
-    VerifiedPlanSourceLease, owner::RuntimePlanInterpreter, wire::agent,
+    owner::RuntimePlanInterpreter, verified::VerifiedPlanSourceLease, wire::agent,
 };
 
-/// Upper bound for how long a lease may remain live from admit time.
-pub const MAX_REVISION_SOURCE_LEASE_TTL: Duration = Duration::from_secs(60 * 60);
+mod constants;
 
-/// Default bound for one reader re-read and for end-to-end admit.
-pub const DEFAULT_REVISION_SOURCE_READ_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// Default gap between retained observation re-reads for one pin.
-pub const DEFAULT_REVISION_SOURCE_OBSERVE_INTERVAL: Duration = Duration::from_millis(250);
+use constants::MAX_OBSERVATIONS;
+pub use constants::{
+    DEFAULT_REVISION_SOURCE_OBSERVE_INTERVAL, DEFAULT_REVISION_SOURCE_READ_TIMEOUT, MAX_REVISION_SOURCE_LEASE_TTL,
+};
 
 /// Strict timing limits for admit and retained observation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,9 +63,6 @@ impl AgentRevisionSourceLimits {
         Ok(self)
     }
 }
-
-// Limit the number of polling tasks a single source and its clones retain.
-const MAX_OBSERVATIONS: usize = 256;
 
 #[derive(PartialEq, Eq, Hash)]
 struct PinKey {
@@ -368,56 +363,4 @@ fn map_read_error(error: AgentRevisionReadError) -> PlanError {
 }
 
 #[cfg(test)]
-mod limits_tests {
-    use super::*;
-
-    #[test]
-    fn lease_must_allow_observation_before_expiry() {
-        assert_eq!(
-            AgentRevisionSourceLimits {
-                observe_interval: MAX_REVISION_SOURCE_LEASE_TTL,
-                ..AgentRevisionSourceLimits::default()
-            }
-            .validated(),
-            Err(PlanError::Limit)
-        );
-    }
-
-    #[test]
-    fn zero_or_oversized_limits_are_rejected() {
-        assert_eq!(
-            AgentRevisionSourceLimits {
-                read_timeout: Duration::ZERO,
-                ..AgentRevisionSourceLimits::default()
-            }
-            .validated(),
-            Err(PlanError::Limit)
-        );
-        assert_eq!(
-            AgentRevisionSourceLimits {
-                max_lease_ttl: MAX_REVISION_SOURCE_LEASE_TTL + Duration::from_secs(1),
-                ..AgentRevisionSourceLimits::default()
-            }
-            .validated(),
-            Err(PlanError::Limit)
-        );
-        assert_eq!(
-            AgentRevisionSourceLimits {
-                read_timeout: Duration::from_secs(2),
-                max_lease_ttl: Duration::from_secs(1),
-                ..AgentRevisionSourceLimits::default()
-            }
-            .validated(),
-            Err(PlanError::Limit)
-        );
-        assert_eq!(
-            AgentRevisionSourceLimits {
-                observe_interval: Duration::from_secs(2),
-                max_lease_ttl: Duration::from_secs(1),
-                ..AgentRevisionSourceLimits::default()
-            }
-            .validated(),
-            Err(PlanError::Limit)
-        );
-    }
-}
+mod limits_tests;

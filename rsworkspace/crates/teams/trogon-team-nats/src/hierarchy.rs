@@ -7,6 +7,7 @@
 //! placement via [`AgentPlacementOwner`] and [`AgentPlacementFeed`].
 
 mod checkpoint;
+mod constants;
 mod lifecycle;
 mod placement_owner;
 mod projection;

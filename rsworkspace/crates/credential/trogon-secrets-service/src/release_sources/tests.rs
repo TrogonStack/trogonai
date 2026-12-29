@@ -5,13 +5,15 @@ use std::path::Path;
 use std::sync::Arc;
 
 use nkeys::{KeyPair, XKey};
+use tokio_util::sync::CancellationToken;
 use trogon_secret_store::OpenBaoAppRoleError;
 use trogon_std::env::{InMemoryEnv, ReadEnv};
 use trogon_std::fs::MemFs;
 
 use super::*;
 use crate::{
-    ConfigSetting, ReleasePoliciesFileError, ReleaseSourcesError, ServiceArgs, TenantOwnersFileError, XkeySealerError,
+    ConfigSetting, ReleasePoliciesFileError, ReleaseSourcesError, SecretsService, SecretsServiceError, ServiceArgs,
+    SessionLeaseStartup, TenantOwnersFileError, XkeySealerError,
 };
 
 const TENANT_OWNERS_FILE: &str = "/etc/trogon/tenant-owners.toml";
@@ -416,8 +418,6 @@ fn the_sealing_key_seed_is_read_from_the_variable_its_reference_names() {
 
 #[tokio::test]
 async fn session_lease_binary_requires_broker_and_distinct_boot_material_before_connecting() {
-    use crate::{SecretsService, SecretsServiceError, SessionLeaseStartup};
-    use tokio_util::sync::CancellationToken;
     let env = InMemoryEnv::new();
     let fs = files(&seed());
     let mut config = seed_in_file();

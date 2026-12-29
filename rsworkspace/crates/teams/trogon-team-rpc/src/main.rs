@@ -9,6 +9,7 @@ use anyhow::{Result, ensure};
 use async_nats::jetstream;
 use clap::Parser;
 use tokio::net::TcpListener;
+use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
 use trogon_dashboard_auth::{DashboardAuthentication, proxy::TrustedProxy};
 use trogon_nats::NatsToken;
 use trogon_session_plan::{AgentConfigurationArtifactStoreConfig, AgentRevisionHistoryConfig, AgentRevisionReader};
@@ -121,8 +122,6 @@ async fn main() -> Result<()> {
     }
     let options = Options::parse();
     if options.trace_handoffs {
-        use tracing_subscriber::{Layer as _, layer::SubscriberExt as _, util::SubscriberInitExt as _};
-
         // Never enable a general log filter on a host handling private content.
         let stages = tracing_subscriber::filter::filter_fn(|meta| {
             meta.is_event()

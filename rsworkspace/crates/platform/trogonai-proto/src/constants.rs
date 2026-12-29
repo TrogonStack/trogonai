@@ -29,3 +29,7 @@ pub const FILE_DESCRIPTOR_SET_JSON: &[u8] = include_bytes!("session_gen/contract
 
 #[cfg(feature = "session-contracts")]
 pub const PLAN_DESCRIPTOR_SET_JSON: &[u8] = include_bytes!("session_gen/plan-contracts.json");
+
+/// Descriptor set shared by Session lease issuers and holders for wire preflight.
+#[cfg(feature = "sealing")]
+pub const SESSION_LEASE_DESCRIPTOR: &[u8] = include_bytes!("session-lease-descriptor.json");

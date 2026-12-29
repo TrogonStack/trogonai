@@ -39,9 +39,7 @@ use crate::{
 
 #[cfg(test)]
 use super::ObservationGate;
-use super::{agent_key, exact_id, project_key};
-
-const LIVE: &[u8] = b"live";
+use super::{agent_key, constants::LIVE, exact_id, project_key};
 
 /// Publishes live Project and Agent placement into `RESOURCE_HIERARCHY`.
 ///

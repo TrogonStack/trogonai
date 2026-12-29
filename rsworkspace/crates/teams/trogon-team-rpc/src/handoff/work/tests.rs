@@ -9,6 +9,7 @@ use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, Event, ReadFrom, ReadStreamRequest, ReadStreamResponse,
     StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
 };
+use trogon_std::log_capture::{CapturedEvents, LevelFilter};
 use trogon_team::{Budget, CapabilityId, RoleId};
 use trogon_team_nats::WorkApi;
 use trogon_team_service::TeamServiceError as Error;
@@ -526,7 +527,6 @@ async fn invalid_offer_identifiers_never_create_a_task() {
 
 #[tokio::test]
 async fn completion_trace_requires_a_committed_result_and_skips_exact_replays() {
-    use trogon_std::log_capture::{CapturedEvents, LevelFilter};
     let capture = CapturedEvents::new();
     let _guard = capture.install(LevelFilter::INFO);
     let api = WorkApi::new(MemoryStore::new());

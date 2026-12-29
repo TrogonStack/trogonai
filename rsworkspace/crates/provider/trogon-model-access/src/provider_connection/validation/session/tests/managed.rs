@@ -1,4 +1,4 @@
-mod approved_turn;
+mod approved_turn_tests;
 mod assigned_binding;
 pub(super) use assigned_binding::EndBinding;
 mod grants;
@@ -341,7 +341,7 @@ impl ManagedSession {
         broker: &Broker,
     ) {
         let (_owner, access) = grants::approve(self, routes, model);
-        approved_turn::check(self, routes, &access, custody, broker).await;
+        approved_turn_tests::check(self, routes, &access, custody, broker).await;
     }
 
     pub(super) async fn check_disconnect_during_reply(

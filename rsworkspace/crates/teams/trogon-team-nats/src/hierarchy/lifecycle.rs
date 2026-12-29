@@ -33,6 +33,8 @@
 //! confirms so a delayed Active apply cannot overwrite a newer archive
 //! tombstone, and a delayed Archived confirm cannot succeed after reinstate.
 
+mod constants;
+
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageName as _};
 use trogon_decider_nats::{
@@ -50,9 +52,8 @@ use trogonai_proto::teams::{ProjectId, TenantId};
 #[cfg(test)]
 use super::ObservationGate;
 
+use super::constants::LIVE;
 use super::{ResourceHierarchyProjection, exact_id, project_key, projection::delete_at};
-
-const LIVE: &[u8] = b"live";
 
 /// Existing protected Project history the hierarchy owner may read.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -16,7 +16,6 @@
 //! are skipped, while unexpected stores or layouts fail closed.
 
 use std::num::{NonZeroU64, NonZeroUsize};
-use std::time::Duration;
 
 use async_nats::jetstream;
 use nkeys::{KeyPair, KeyPairType};
@@ -32,11 +31,10 @@ use crate::native::{SessionNativeError, SessionStreamProfile};
 
 use super::{MAX_SEALED_SESSION_FACT_BYTES, SessionSealingConfigError};
 
-/// How many leading stream messages may be inspected before the scan fails closed.
-pub const DEFAULT_MAX_PREFIX_SCAN: NonZeroU64 = NonZeroU64::new(65_536).expect("non-zero");
+mod constants;
 
-const SESSION_EVENTS: &str = "SESSION_EVENTS";
-const READ_TIMEOUT: Duration = Duration::from_secs(5);
+pub use constants::DEFAULT_MAX_PREFIX_SCAN;
+use constants::{READ_TIMEOUT, SESSION_EVENTS};
 
 /// One retained Session generation and the wraps stored with it.
 #[derive(Clone, PartialEq, Eq)]

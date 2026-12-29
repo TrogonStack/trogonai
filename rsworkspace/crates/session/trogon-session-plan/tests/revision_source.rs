@@ -13,15 +13,18 @@ use buffa::Message as _;
 use sha2::{Digest as _, Sha256};
 use trogon_decider_nats::{StreamSubject, append_stream};
 use trogon_decider_runtime::{Event, EventEncode, EventId, EventType, Headers};
-use trogon_nats::test_support::JetStreamTestServer;
+use trogon_identity_types::SubjectPrincipal;
+use trogon_nats::{NatsToken, test_support::JetStreamTestServer};
 use trogon_session_plan::{
     AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig, AgentConfigurationArtifactWriter,
     AgentRegistryEvent, AgentRevisionHistoryConfig, AgentRevisionPlanSource, AgentRevisionReader,
-    AgentRevisionSourceLimits, AgentRevisionStreamId, MAX_REVISION_SOURCE_LEASE_TTL, PlanError, PlanSourceLease,
-    RuntimePlanInterpreter, provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
+    AgentRevisionSourceLimits, AgentRevisionStreamId, MAX_REVISION_SOURCE_LEASE_TTL, ManagedPrimaryModelResolver,
+    PlanError, PlanOwnerContext, PlanOwners, PlanSourceLease, RegisteredPlanDecoder, RegistryReadyPlan,
+    RuntimePlanInterpreter, ScopedSessionSource, provision_agent_configuration_artifact_stream,
+    provision_agent_revision_history_stream,
     wire::{agent, plan},
 };
-use trogon_session_store::SessionAdmissionLease;
+use trogon_session_store::{SessionAdmissionLease, SessionKey};
 use trogon_std::env::{ReadEnv, SystemEnv};
 use uuid::Uuid;
 
@@ -585,14 +588,6 @@ async fn restore_between_observations_does_not_revive_an_old_lease() {
 
 #[tokio::test]
 async fn registry_plan_retains_the_authorized_bytes_and_rechecks_the_original_lease() {
-    use trogon_identity_types::SubjectPrincipal;
-    use trogon_nats::NatsToken;
-    use trogon_session_plan::{
-        ManagedPrimaryModelResolver, PlanOwnerContext, PlanOwners, RegisteredPlanDecoder, RegistryReadyPlan,
-        ScopedSessionSource,
-    };
-    use trogon_session_store::SessionKey;
-
     // The registry binding is under test. Managed admission separately checks
     // the contents of the primary route against the original settings.
     struct Resolver(std::sync::atomic::AtomicUsize);

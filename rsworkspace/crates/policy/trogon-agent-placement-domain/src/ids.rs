@@ -1,4 +1,4 @@
-use std::fmt;
+use std::fmt::{self, Write as _};
 
 use trogonai_proto::hierarchy_agent_placements::{agents_v1alpha1, hierarchy_v1alpha1, projects_v1alpha1};
 
@@ -140,7 +140,6 @@ impl PlacementStreamId {
         value
             .bytes()
             .fold(String::with_capacity(value.len() * 2), |mut out, byte| {
-                use std::fmt::Write as _;
                 let _ = write!(out, "{byte:02x}");
                 out
             })

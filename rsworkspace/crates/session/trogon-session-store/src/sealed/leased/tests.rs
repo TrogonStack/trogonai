@@ -135,7 +135,7 @@ fn sealed_codec(
 
 #[derive(Debug, thiserror::Error)]
 #[error("lease unavailable")]
-struct LeaseUnavailable;
+struct LeaseUnavailableError;
 
 #[derive(Clone)]
 struct RecordingAuthority {
@@ -178,12 +178,12 @@ impl RecordingAuthority {
 }
 
 impl LeaseForSeal for RecordingAuthority {
-    type Error = LeaseUnavailable;
+    type Error = LeaseUnavailableError;
 
     async fn lease_for_seal(&self, series: &SeriesId, units: SealingUnits) -> Result<SealLease, Self::Error> {
         *self.reserved.lock().unwrap() = Some(units);
         if self.fail {
-            return Err(LeaseUnavailable);
+            return Err(LeaseUnavailableError);
         }
         let series = if self.wrong_series {
             SeriesId::new(
@@ -191,7 +191,7 @@ impl LeaseForSeal for RecordingAuthority {
                 StreamName::new("OTHER_EVENTS").unwrap().into(),
             )
         } else if series != &self.series {
-            return Err(LeaseUnavailable);
+            return Err(LeaseUnavailableError);
         } else {
             series.clone()
         };
@@ -201,14 +201,14 @@ impl LeaseForSeal for RecordingAuthority {
 }
 
 impl LeaseForOpen for RecordingAuthority {
-    type Error = LeaseUnavailable;
+    type Error = LeaseUnavailableError;
 
     async fn lease_for_open(&self, key_ref: &DataKeyRef, wraps: &ShareWraps) -> Result<OpenLease, Self::Error> {
         if self.fail {
-            return Err(LeaseUnavailable);
+            return Err(LeaseUnavailableError);
         }
         if key_ref.series_id() != &self.series || wraps != &self.wraps {
-            return Err(LeaseUnavailable);
+            return Err(LeaseUnavailableError);
         }
         let (data_key, _) = self.keys_for(&self.series);
         Ok(OpenLease::new(data_key, wraps.clone()))
@@ -345,7 +345,7 @@ fn oversized_inputs_and_unavailable_leases_fail_closed() {
     .unwrap();
     assert!(matches!(
         futures::executor::block_on(unavailable.seal(&key(), event_id(), EVENT_TYPE, &original())),
-        Err(LeasedSessionFactCodecError::Authority(LeaseUnavailable))
+        Err(LeasedSessionFactCodecError::Authority(LeaseUnavailableError))
     ));
 }
 

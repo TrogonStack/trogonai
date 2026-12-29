@@ -3,7 +3,12 @@
 use std::{num::NonZeroU32, sync::Arc, time::Duration};
 
 use tokio::sync::oneshot;
+use trogon_decider_runtime::CommandId;
 use trogon_peer_nats::PeerRpcClientError;
+use trogon_session_plan::{
+    AgentConfigurationArtifactReader, AgentLifecycleCommand, AgentRevisionReader, AgentRevisionWriteOutcome,
+    AgentRevisionWriter,
+};
 use trogon_team_nats::{ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher, VerifiedBrokerAccount};
 use trogon_team_rpc::{ReviewPromptStrategy, TrustedPeerRunError};
 use trogon_team_service::TeamServiceError;
@@ -77,11 +82,6 @@ async fn archive_reviewer(
     registry: &trogon_session_plan::AgentRevisionHistoryConfig,
     agent_id: &str,
 ) {
-    use trogon_decider_runtime::CommandId;
-    use trogon_session_plan::{
-        AgentConfigurationArtifactReader, AgentLifecycleCommand, AgentRevisionReader, AgentRevisionWriteOutcome,
-        AgentRevisionWriter,
-    };
     let reader = AgentRevisionReader::open(js.clone(), registry.clone()).await.unwrap();
     let (_, expected_position) = reader.head(agent_id).await.unwrap();
     let artifacts = AgentConfigurationArtifactReader::open(js, super::super::super::plan::artifact_config())

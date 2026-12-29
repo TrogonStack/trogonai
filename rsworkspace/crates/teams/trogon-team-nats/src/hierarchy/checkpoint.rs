@@ -16,8 +16,7 @@ use crate::authority::Authority;
 
 use super::exact_id;
 
-pub(super) const PAGE_SIZE: u64 = 128;
-pub(super) const CONFLICT_RETRIES: u32 = 3;
+pub(super) use super::constants::{CONFLICT_RETRIES, PAGE_SIZE};
 
 /// Durable catch-up position for one tenant's hierarchy owner feed.
 #[derive(Debug, thiserror::Error)]

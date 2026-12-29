@@ -1,3 +1,4 @@
+pub use SessionLeaseRefusalError as SessionLeaseRefusalReason;
 use trogonai_proto::sealing::v1::SealingLeaseRefusal;
 
 /// Why a Session lease call produced no usable grant.
@@ -37,7 +38,7 @@ pub enum SessionLeaseError {
 
 /// Caller-visible refusal reasons from `SealingLeaseFailure`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SessionLeaseRefusalReason {
+pub enum SessionLeaseRefusalError {
     #[error("not granted")]
     NotGranted,
     #[error("series not ready")]
@@ -52,7 +53,7 @@ pub enum SessionLeaseRefusalReason {
     IntegrityFailure,
 }
 
-impl SessionLeaseRefusalReason {
+impl SessionLeaseRefusalError {
     pub(crate) fn from_wire(reason: SealingLeaseRefusal) -> Option<Self> {
         match reason {
             SealingLeaseRefusal::SEALING_LEASE_REFUSAL_NOT_GRANTED => Some(Self::NotGranted),

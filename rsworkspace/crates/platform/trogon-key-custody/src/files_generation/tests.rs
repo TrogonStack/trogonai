@@ -14,12 +14,8 @@ use trogon_sealing::{Generation, KekRef, ShareWrap, WrappedDek, WrappingAlgorith
 use trogonai_proto::sealing::v1::{FilesGenerationRecord, files_generation_record};
 
 use super::*;
-use crate::generation_accounting::{MAX_CAS_ATTEMPTS, RECORD_LIMIT, StoreError, retry_on_conflict};
+use crate::generation_accounting::{MAX_CAS_ATTEMPTS, RECORD_LIMIT, StoreError, is_durable, retry_on_conflict};
 use crate::session_generation::{SessionGenerationCustody, SessionGenerationError, SessionGenerationRegistry};
-
-mod profile {
-    pub(super) use crate::generation_accounting::is_durable;
-}
 
 struct Custody {
     first_generation_barrier: Option<Barrier>,
@@ -463,7 +459,7 @@ fn durable_profile_rejects_async_persistence_and_destructive_modes() {
         num_replicas: 3,
         ..stream_config()
     };
-    assert!(profile::is_durable(&durable, &scope, 3));
+    assert!(is_durable(&durable, &scope, 3));
     for unsafe_config in [
         Config {
             persist_mode: Some(PersistenceMode::Async),
@@ -498,7 +494,7 @@ fn durable_profile_rejects_async_persistence_and_destructive_modes() {
             ..durable
         },
     ] {
-        assert!(!profile::is_durable(&unsafe_config, &scope, 3));
+        assert!(!is_durable(&unsafe_config, &scope, 3));
     }
 }
 
@@ -511,9 +507,9 @@ fn durable_profile_requires_room_for_the_largest_generation_record() {
     };
     let record_limit = i32::try_from(RECORD_LIMIT.get()).unwrap();
 
-    assert!(profile::is_durable(&durable, &scope, 3));
+    assert!(is_durable(&durable, &scope, 3));
     for max_message_size in [-1, record_limit] {
-        assert!(profile::is_durable(
+        assert!(is_durable(
             &Config {
                 max_message_size,
                 ..durable.clone()
@@ -523,7 +519,7 @@ fn durable_profile_requires_room_for_the_largest_generation_record() {
         ));
     }
     for max_message_size in [1, 1024, record_limit - 1] {
-        assert!(!profile::is_durable(
+        assert!(!is_durable(
             &Config {
                 max_message_size,
                 ..durable.clone()

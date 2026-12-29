@@ -10,6 +10,7 @@ use futures_util::StreamExt;
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
 use trogon_peer_nats::PeerRpcClientError;
+use trogon_session_store::{SessionAdmission, SessionAdmissionLease};
 use trogon_team_nats::{ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount};
 use trogon_team_rpc::{ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRunError, run_enrolled_attached};
 use trogon_team_service::TeamServiceError;
@@ -400,8 +401,6 @@ impl ManagedSession {
                     assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 3));
                     let closed = match case {
                         JoinedRpc::BrokerStall => {
-                            use trogon_session_store::{SessionAdmission, SessionAdmissionLease};
-
                             // Wait for both independent registry monitors as well
                             // as the running callback before resuming the broker.
                             let lead_source = self

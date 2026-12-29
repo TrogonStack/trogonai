@@ -14,6 +14,7 @@ mod constants;
 #[path = "../common/operator_nats.rs"]
 mod operator_nats;
 
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -241,7 +242,7 @@ async fn main() -> ExitCode {
     match run(Options::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("agent-placement failed: {error:#}");
+            let _ = write_failure(io::stderr().lock(), &error);
             ExitCode::FAILURE
         }
     }
@@ -262,7 +263,7 @@ async fn dispatch(js: &async_nats::jetstream::Context, options: &Options) -> Res
         Command::Get { agent } => {
             let owner = open_owner(js, options).await?;
             let view = owner.get(&AgentId { value: agent }).await.map_err(map_service)?;
-            print_view(&view);
+            write_view(io::stdout().lock(), &view, None)?;
         }
         Command::Place {
             agent,
@@ -322,7 +323,7 @@ async fn dispatch(js: &async_nats::jetstream::Context, options: &Options) -> Res
             if view != projection.standing(&agent_id).await.map_err(map_service)? {
                 return Err(map_service(TeamServiceError::Conflict));
             }
-            print_outcome(&view, hierarchy_revision);
+            write_view(io::stdout().lock(), &view, Some(hierarchy_revision))?;
         }
         Command::Feed {
             checkpoints_bucket,
@@ -335,7 +336,7 @@ async fn dispatch(js: &async_nats::jetstream::Context, options: &Options) -> Res
             tokio::select! {
                 signal = tokio::signal::ctrl_c() => {
                     signal?;
-                    eprintln!("agent-placement feed stopping after cancellation");
+                    let _ = writeln!(io::stderr().lock(), "agent-placement feed stopping after cancellation");
                     Ok::<(), anyhow::Error>(())
                 }
                 result = drive_feed(feed, cadence, Duration::from_millis(poll_interval_ms)) => result,
@@ -369,7 +370,7 @@ async fn project_after_commit(
     .await;
     match result {
         Ok(hierarchy_revision) => {
-            print_outcome(&view, hierarchy_revision);
+            write_view(io::stdout().lock(), &view, Some(hierarchy_revision))?;
             Ok(())
         }
         Err(source) => Err(ProjectionAfterCommitError {
@@ -386,7 +387,8 @@ async fn drive_feed(mut feed: AgentPlacementFeed, cadence: Cadence, poll: Durati
         .catch_up()
         .await
         .map_err(|error| anyhow::anyhow!("initial catch-up failed closed: {error}"))?;
-    eprintln!(
+    let _ = writeln!(
+        io::stderr().lock(),
         "agent-placement feed caught up events_applied={} checkpoint={}",
         outcome.events_applied,
         outcome.checkpoint.as_u64()
@@ -407,7 +409,8 @@ async fn drive_feed(mut feed: AgentPlacementFeed, cadence: Cadence, poll: Durati
             .await
             .map_err(|error| anyhow::anyhow!("catch-up failed closed: {error}"))?;
         if outcome.events_applied > 0 {
-            eprintln!(
+            let _ = writeln!(
+                io::stderr().lock(),
                 "agent-placement feed applied events_applied={} checkpoint={}",
                 outcome.events_applied,
                 outcome.checkpoint.as_u64()
@@ -440,30 +443,26 @@ fn map_service(error: TeamServiceError) -> anyhow::Error {
     }
 }
 
-fn print_view(view: &PlacementView) {
-    let project = view
-        .project
-        .as_ref()
-        .map(|project| project.value.as_str())
-        .unwrap_or("");
-    let revision = view.revision.map(|revision| revision.to_string()).unwrap_or_default();
-    println!(
-        "tenant={} agent={} project={project} revision={revision}",
-        view.tenant.value, view.agent.value
-    );
+fn write_failure(mut output: impl Write, error: &anyhow::Error) -> io::Result<()> {
+    writeln!(output, "agent-placement failed: {error:#}")
 }
 
-fn print_outcome(view: &PlacementView, hierarchy_revision: u64) {
+fn write_view(mut output: impl Write, view: &PlacementView, hierarchy_revision: Option<u64>) -> io::Result<()> {
     let project = view
         .project
         .as_ref()
         .map(|project| project.value.as_str())
         .unwrap_or("");
     let revision = view.revision.map(|revision| revision.to_string()).unwrap_or_default();
-    println!(
-        "tenant={} agent={} project={project} revision={revision} hierarchy_revision={hierarchy_revision}",
+    write!(
+        output,
+        "tenant={} agent={} project={project} revision={revision}",
         view.tenant.value, view.agent.value
-    );
+    )?;
+    if let Some(revision) = hierarchy_revision {
+        write!(output, " hierarchy_revision={revision}")?;
+    }
+    writeln!(output)
 }
 
 #[cfg(test)]

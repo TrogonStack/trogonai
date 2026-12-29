@@ -22,9 +22,12 @@ use super::session_lease_boot_wire::{SessionLeaseBootWire, SessionLeaseNatsWire}
 
 #[cfg(feature = "connector-authority")]
 mod connections;
+mod constants;
 mod identity;
 #[cfg(test)]
 mod tests;
+
+use constants::XKEY_SEED_ENV;
 
 /// Dedicated issuer and monitor NATS identities plus the private issuer xkey.
 ///
@@ -175,8 +178,6 @@ impl SessionLeaseNatsRole {
         }
     }
 }
-
-const XKEY_SEED_ENV: &str = "TROGON_SECRETS_SESSION_LEASE_ISSUER_XKEY_SEED";
 
 fn resolve_nats(
     role: SessionLeaseNatsRole,

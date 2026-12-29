@@ -46,7 +46,7 @@ pub(super) type Codec = SealedSessionFactCodec<KeyManagementSealing<TrustedKeys,
 pub(super) const SESSION_STREAM: &str = "PROVIDER_SESSION_HISTORY";
 pub(super) const SESSION_SNAPSHOTS: &str = "PROVIDER_SESSION_SNAPSHOTS";
 
-mod supervisor_loss;
+mod supervisor_loss_tests;
 
 enum Schedule {
     Local {

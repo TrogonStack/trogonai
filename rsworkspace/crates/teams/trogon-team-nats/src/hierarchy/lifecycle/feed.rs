@@ -26,7 +26,7 @@ use super::{ProjectHistoryConfig, ProjectLifecyclePublisher, exact_id};
 
 pub use super::super::checkpoint::CheckpointError;
 use super::super::checkpoint::{CONFLICT_RETRIES, KvCheckpoint, decode_exact_id, hex};
-const CHECKPOINT_VERSION: &str = "project-lifecycle-hierarchy/v1";
+use super::constants::CHECKPOINT_VERSION;
 
 /// Failure while aligning hierarchy from one Project history record.
 #[derive(Debug, thiserror::Error)]

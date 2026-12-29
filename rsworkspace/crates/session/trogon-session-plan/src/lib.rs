@@ -11,6 +11,7 @@ mod revision_owner;
 mod shape;
 mod source;
 mod variables;
+mod verified;
 
 pub use admission::{
     ManagedAssistantWriter, ManagedAttemptEndWriter, ManagedAttemptWriter, ManagedOutcomeWriter, ManagedPlanAdmission,

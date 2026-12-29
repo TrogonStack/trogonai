@@ -11,6 +11,7 @@ mod constants;
 #[path = "../common/operator_nats.rs"]
 mod operator_nats;
 
+use std::io::{self, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Duration;
@@ -78,7 +79,7 @@ async fn main() -> ExitCode {
     match run(Options::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("project-lifecycle-feed failed: {error:#}");
+            let _ = writeln!(io::stderr().lock(), "project-lifecycle-feed failed: {error:#}");
             ExitCode::FAILURE
         }
     }
@@ -117,7 +118,8 @@ async fn drive(mut feed: ProjectLifecycleFeed, poll: Duration) -> Result<()> {
         .catch_up()
         .await
         .map_err(|error| anyhow::anyhow!("initial catch-up failed closed: {error}"))?;
-    eprintln!(
+    let _ = writeln!(
+        io::stderr().lock(),
         "project-lifecycle-feed caught up events_applied={} checkpoint={}",
         outcome.events_applied,
         outcome.checkpoint.as_u64()
@@ -135,7 +137,8 @@ async fn drive(mut feed: ProjectLifecycleFeed, poll: Duration) -> Result<()> {
             .await
             .map_err(|error| anyhow::anyhow!("catch-up failed closed: {error}"))?;
         if outcome.events_applied > 0 {
-            eprintln!(
+            let _ = writeln!(
+                io::stderr().lock(),
                 "project-lifecycle-feed applied events_applied={} checkpoint={}",
                 outcome.events_applied,
                 outcome.checkpoint.as_u64()
