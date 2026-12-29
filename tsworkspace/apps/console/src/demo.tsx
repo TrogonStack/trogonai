@@ -14,11 +14,12 @@ import { HierarchyClientProvider } from './features/hierarchy/context';
 import { ProjectsClientProvider } from './features/projects/context';
 import { ProviderConnectionsClientProvider } from './features/provider-connections/context';
 import { SchedulesClientProvider } from './features/schedules/context';
+import { selectSchedulesClients } from './features/schedules/http';
 import { SecretsClientProvider } from './features/secrets/context';
 import { getRouter } from './router';
 
 export default function Demo() {
-  const [{ queryClient, backend, router, agentVaultClients, cardCaptureMode }] = useState(() => {
+  const [{ queryClient, backend, router, agentVaultClients, schedulesClients, cardCaptureMode }] = useState(() => {
     const queryClient = new QueryClient();
     const backend = createFakeBackend({ latencyMs: 250 });
     return {
@@ -26,6 +27,7 @@ export default function Demo() {
       backend,
       router: getRouter(queryClient),
       agentVaultClients: selectAgentVaultClients(import.meta.env.VITE_TROGONAI_AGENT_VAULT, backend.agentVault),
+      schedulesClients: selectSchedulesClients(import.meta.env.VITE_TROGONAI_SCHEDULER, backend.schedules),
       cardCaptureMode: selectCardCaptureMode(
         import.meta.env.VITE_TROGONAI_AGENT_VAULT,
         import.meta.env.VITE_TROGONAI_AGENT_VAULT_CARD_PUBLISHABLE_KEY,
@@ -52,7 +54,7 @@ export default function Demo() {
                 <AgentVaultClientProvider clients={agentVaultClients}>
                   <CardCaptureProvider mode={cardCaptureMode}>
                     <SourcesClientProvider clients={backend.gatewaySources}>
-                      <SchedulesClientProvider clients={backend.schedules}>
+                      <SchedulesClientProvider clients={schedulesClients}>
                         <TenantCustodyClientProvider client={backend.keyCustody}>
                           <RouterProvider router={router} />
                         </TenantCustodyClientProvider>

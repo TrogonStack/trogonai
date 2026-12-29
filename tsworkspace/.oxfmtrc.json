@@ -13,6 +13,7 @@
   "ignorePatterns": [
     ".next/**",
     "dist/**",
+    "dist-server/**",
     "node_modules/**",
     "coverage/**",
     "storybook-static/**",

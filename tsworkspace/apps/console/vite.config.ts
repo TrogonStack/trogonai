@@ -5,9 +5,11 @@ import tailwindcss from '@tailwindcss/vite';
 import { devtools } from '@tanstack/devtools-vite';
 import { tanstackRouter } from '@tanstack/router-plugin/vite';
 import viteReact from '@vitejs/plugin-react';
+import type { Plugin, ViteDevServer } from 'vite';
 import { configDefaults, defineConfig } from 'vitest/config';
 
 import { dashboardRedirect } from './src/server/dashboard-redirect.ts';
+import type { ServiceBridge } from './src/server/service-bridge.ts';
 
 // Vite and Node must load dependencies through the same canonical tree.
 const bazelRoot = process.env.VITE_BAZEL_RUNFILES === '1' ? dirname(realpathSync('vite.config.ts')) : undefined;
@@ -33,6 +35,31 @@ const allowOutsideRoot = process.env.VITE_ALLOW_OUTSIDE_ROOT === '1';
 // Split route chunks load on first navigation, so under Vitest that load lands inside a test's clock.
 const autoCodeSplitting = process.env.VITEST === undefined;
 
+// Loaded on first use: a bridge imports the raw-TypeScript proto package, which the config loader cannot.
+const lazyServiceBridge = (
+  name: string,
+  path: string,
+  load: (server: ViteDevServer) => Promise<ServiceBridge>,
+): Plugin => ({
+  name,
+  configureServer(server) {
+    let bridge: Promise<ServiceBridge> | undefined;
+    server.httpServer?.once(
+      'close',
+      () =>
+        void bridge?.then(
+          (loaded) => loaded.close(),
+          () => undefined,
+        ),
+    );
+    server.middlewares.use((req, res, next) => {
+      if (!req.url?.startsWith(path)) return next();
+      bridge ??= load(server);
+      bridge.then((loaded) => loaded.middleware(req, res, next), next);
+    });
+  },
+});
+
 const config = defineConfig({
   root: bazelRoot,
   resolve: { tsconfigPaths: true },
@@ -53,24 +80,16 @@ const config = defineConfig({
         );
       },
     },
-    {
-      // Loaded on first use: the bridge imports the raw-TypeScript proto package, which the config loader cannot.
-      name: 'local-agent-vault',
-      configureServer(server) {
-        type Bridge = ReturnType<typeof import('./src/server/agent-vault.ts').agentVaultBridge>;
-        let bridge: Promise<Bridge> | undefined;
-        server.httpServer?.once('close', () => void bridge?.then((loaded) => loaded.close()));
-        server.middlewares.use((req, res, next) => {
-          if (!req.url?.startsWith('/__console/agent-vault')) return next();
-          bridge ??= server.ssrLoadModule('/src/server/agent-vault.ts').then((module) => {
-            const { agentVaultBridge, agentVaultConfigFromEnv } =
-              module as typeof import('./src/server/agent-vault.ts');
-            return agentVaultBridge(agentVaultConfigFromEnv(process.env));
-          });
-          bridge.then((loaded) => loaded.middleware(req, res, next), next);
-        });
-      },
-    },
+    lazyServiceBridge('local-agent-vault', '/__console/agent-vault', async (server) => {
+      const module = await server.ssrLoadModule('/src/server/agent-vault.ts');
+      const { agentVaultBridge, agentVaultConfigFromEnv } = module as typeof import('./src/server/agent-vault.ts');
+      return agentVaultBridge(agentVaultConfigFromEnv(process.env));
+    }),
+    lazyServiceBridge('local-scheduler', '/__console/scheduler', async (server) => {
+      const module = await server.ssrLoadModule('/src/server/scheduler.ts');
+      const { schedulerBridge, schedulerConfigFromEnv } = module as typeof import('./src/server/scheduler.ts');
+      return schedulerBridge(schedulerConfigFromEnv(process.env));
+    }),
     devtools(),
     tailwindcss(),
     tanstackRouter({ target: 'react', autoCodeSplitting }),
