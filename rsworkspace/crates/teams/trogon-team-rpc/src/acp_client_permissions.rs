@@ -9,8 +9,7 @@ use acp_nats::nats::{AcpStream, commands, subscriptions};
 use acp_nats::{AcpPrefix, AcpSessionId};
 use trogon_nats::DottedNatsToken;
 
-/// NATS subject length limit used when building client connection grants.
-const MAX_SUBJECT_BYTES: usize = 256;
+use crate::constants::MAX_SUBJECT_BYTES;
 
 /// Publish and subscribe allow-lists for one assigned ACP client connection.
 #[derive(Debug, Clone, PartialEq, Eq)]

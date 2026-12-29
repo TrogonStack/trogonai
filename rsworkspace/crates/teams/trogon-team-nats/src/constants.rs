@@ -23,3 +23,7 @@ pub(crate) const SESSION_ASSIGNMENT_SPLIT_VERSION: u64 = 1;
 pub(crate) const SESSION_ASSIGNMENT_EXCLUSIVE_VERSION: u64 = 2;
 
 pub(crate) const PURPOSE_REVIEW_FOCUS: &str = "review_focus";
+
+/// An exclusive claim on independently issued inventory. A legacy publisher
+/// must never confirm this record and obtain its revocation receipt.
+pub(crate) const CLAIMED_BINDING_VERSION: u64 = 3;

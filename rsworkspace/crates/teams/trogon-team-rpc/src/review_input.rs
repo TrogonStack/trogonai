@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use tokio::time::{Instant, sleep_until};
@@ -15,12 +15,7 @@ use trogonai_proto::teams::{GetSessionInputRequest, ProjectId, RequestSessionInp
 
 use crate::{AcpTurn, InputRpcClient, ReviewFocus};
 
-/// Fixed non-model reply when the person declined or the request expired.
-pub(crate) const NO_REVIEW_REPLY: &str = "No review ran because the signed review choice was declined or expired.";
-
-const REVIEW_POLL: Duration = Duration::from_secs(1);
-/// Local bound for waiting on a signed choice. Host `expires_at_ms` can end sooner.
-const REVIEW_WAIT: Duration = Duration::from_secs(35);
+use crate::constants::{NO_REVIEW_REPLY, REVIEW_POLL, REVIEW_WAIT};
 
 /// How a signed review choice is applied to one managed ACP prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -14,8 +14,9 @@ use crate::{
     AcpTurn,
     acp_turn::{frame_prompt, frame_prompt_with_review},
     connector::run_attached_once_confirmed,
+    constants::NO_REVIEW_REPLY,
     managed_prompt::ManagedPromptAgent,
-    review_input::{NO_REVIEW_REPLY, ReviewDecision, await_review_choice, now_ms},
+    review_input::{ReviewDecision, await_review_choice, now_ms},
 };
 
 /// Enroll a one-turn worker with separate restricted ACP client and responder

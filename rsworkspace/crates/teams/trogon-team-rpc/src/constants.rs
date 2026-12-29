@@ -45,3 +45,13 @@ pub(crate) const MAX_CLAIM_ATTEMPTS: usize = 8;
 /// One pass can traverse all 4,096 retained tasks, with at most 128 offers per page.
 pub(crate) const WORK_PAGE_SIZE: u32 = 128;
 pub(crate) const WORK_PAGE_LIMIT: usize = 32;
+
+/// NATS subject length limit used when building client connection grants.
+pub(crate) const MAX_SUBJECT_BYTES: usize = 256;
+
+/// Fixed non-model reply when the person declined or the request expired.
+pub(crate) const NO_REVIEW_REPLY: &str = "No review ran because the signed review choice was declined or expired.";
+
+pub(crate) const REVIEW_POLL: Duration = Duration::from_secs(1);
+/// Local bound for waiting on a signed choice. Host `expires_at_ms` can end sooner.
+pub(crate) const REVIEW_WAIT: Duration = Duration::from_secs(35);
