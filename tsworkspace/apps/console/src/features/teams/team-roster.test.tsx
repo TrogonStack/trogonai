@@ -7,13 +7,15 @@ import { ConsoleSessionTag } from '@/components/console-session';
 import { DashboardCapabilities } from '@/components/dashboard-capabilities';
 import { proxyAuthConfig, proxyIdentity } from '@/features/provider-settings/test-support';
 
-import TeamRoster from './team-roster';
+import TeamRoster, { rosterRefresh } from './team-roster';
 
 const projectId = 'shop.eu';
 const teamId = 'checkout.*';
+const pollMs = 30;
 const route = window.location.origin + '/trogonai.teams.v1alpha1.TeamService/GetTeam';
 const channelRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamChannelService/ListChannels';
 const activityRoute = window.location.origin + '/trogonai.teams.v1alpha1.TeamCollaborationService/GetActivity';
+const directRoutesRoute = activityRoute.replace('GetActivity', 'GetDirectRoutes');
 
 function reply({
   id = teamId,
@@ -72,7 +74,11 @@ function submit(team = teamId) {
   fireEvent.click(screen.getByRole('button', { name: 'View roster' }));
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  rosterRefresh.intervalMs = 5_000;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 it('sends only the selected IDs over session-bound Connect and preserves the exact revision', async () => {
   const upstream = vi
@@ -240,7 +246,7 @@ it('links only to enabled Console modules', () => {
 });
 
 it('edits direct routes through the signed admin view and sends only the selected member and scope', async () => {
-  const get = activityRoute.replace('GetActivity', 'GetDirectRoutes');
+  rosterRefresh.intervalMs = 60_000;
   const set = activityRoute.replace('GetActivity', 'SetDirectRoutes');
   const request = vi.fn<typeof fetch>(async (path) => {
     const proto = (body: Uint8Array) =>
@@ -251,7 +257,7 @@ it('edits direct routes through the signed admin view and sends only the selecte
       const schema = teamCollaboration.GetActivityResponseSchema;
       return proto(toBinary(schema, create(schema, { canControl: true })));
     }
-    if (path === get) {
+    if (path === directRoutesRoute) {
       const schema = teamCollaboration.GetDirectRoutesResponseSchema;
       return proto(toBinary(schema, create(schema, { revision: 1n, mode: 'mesh' })));
     }
@@ -278,7 +284,7 @@ it('edits direct routes through the signed admin view and sends only the selecte
   fireEvent.click(screen.getByRole('button', { name: 'Review change' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm apply' }));
   expect(await screen.findByText('Revision 2')).toBeVisible();
-  for (const endpoint of [get, set]) {
+  for (const endpoint of [directRoutesRoute, set]) {
     const init = request.mock.calls.find(([path]) => path === endpoint)?.[1];
     expect(new Headers(init?.headers).get('trogonai-session')).toBe('admin');
     expect(new Headers(init?.headers).has('authorization')).toBe(false);
@@ -297,4 +303,149 @@ it('edits direct routes through the signed admin view and sends only the selecte
       expect(command.requestId).toBeTruthy();
     }
   }
+});
+
+it('polls GetTeam while visible and updates membership without overlapping reads', async () => {
+  rosterRefresh.intervalMs = pollMs;
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let release!: (response: Response) => void;
+  const held = new Promise<Response>((resolve) => {
+    release = resolve;
+  });
+  const upstream = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(reply({ members: ['agent:sol'] }))
+    .mockReturnValueOnce(held)
+    .mockImplementation(async () => reply({ members: ['agent:ada'], revision: 9007199254740994n }));
+  const request = fetchRoster(upstream);
+  vi.stubGlobal('fetch', request);
+  render(page('current'));
+  submit();
+  expect(await screen.findByText('agent:sol')).toBeVisible();
+  await waitFor(() => expect(upstream).toHaveBeenCalledTimes(2));
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(upstream).toHaveBeenCalledTimes(2);
+  release(reply({ members: ['agent:ada'], revision: 9007199254740994n }));
+  expect(await screen.findByText('agent:ada')).toBeVisible();
+  expect(screen.queryByText('agent:sol')).toBeNull();
+  expect(screen.getByText('Revision 9007199254740994')).toBeVisible();
+
+  const callsWhileVisible = upstream.mock.calls.length;
+  visibility.mockReturnValue('hidden');
+  fireEvent(document, new Event('visibilitychange'));
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(upstream).toHaveBeenCalledTimes(callsWhileVisible);
+  visibility.mockReturnValue('visible');
+  fireEvent(document, new Event('visibilitychange'));
+  await waitFor(() => expect(upstream.mock.calls.length).toBeGreaterThan(callsWhileVisible));
+});
+
+it('hides the roster when a visible poll loses access', async () => {
+  rosterRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const upstream = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(reply())
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }));
+  const request = fetchRoster(upstream);
+  vi.stubGlobal('fetch', request);
+  render(page('current'));
+  submit();
+  await screen.findByText('agent:sol');
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('agent:sol')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Team members' })).toBeNull();
+  expect(screen.queryByText('No handoff activity for this team.')).toBeNull();
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(upstream.mock.calls.filter(([path]) => path === route)).toHaveLength(2);
+});
+
+it('stops reading the roster when the activity session expires', async () => {
+  rosterRefresh.intervalMs = pollMs;
+  const request = vi.fn<typeof fetch>(async (path) => {
+    if (path === route) return reply();
+    if (path === activityRoute) return Response.json({ code: 'unauthenticated' }, { status: 401 });
+    return new Response(new Uint8Array(), { headers: { 'content-type': 'application/proto' } });
+  });
+  vi.stubGlobal('fetch', request);
+  render(page('current'));
+  submit();
+  expect(await screen.findByRole('alert')).toHaveTextContent('session is no longer valid');
+  const calls = request.mock.calls.length;
+  await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
+  expect(request).toHaveBeenCalledTimes(calls);
+});
+
+it('keeps an open direct-route draft across an unchanged roster poll', async () => {
+  rosterRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let rosterReads = 0;
+  const request = vi.fn<typeof fetch>(async (path) => {
+    const proto = (body: Uint8Array) =>
+      new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+    if (path === route) {
+      rosterReads++;
+      return reply({
+        members: ['agent:quinn', 'agent:remy'],
+        revision: 9007199254740993n,
+      });
+    }
+    if (path === channelRoute) return proto(new Uint8Array());
+    if (path === activityRoute) {
+      const schema = teamCollaboration.GetActivityResponseSchema;
+      return proto(toBinary(schema, create(schema, { canControl: true })));
+    }
+    if (path === directRoutesRoute) {
+      const schema = teamCollaboration.GetDirectRoutesResponseSchema;
+      return proto(toBinary(schema, create(schema, { revision: 1n, mode: 'mesh' })));
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', request);
+  render(page('admin'));
+  submit();
+  fireEvent.click(await screen.findByRole('radio', { name: /Supervisor/ }));
+  fireEvent.change(screen.getByLabelText('Supervisor Agent'), { target: { value: 'agent:remy' } });
+  expect(screen.getByLabelText('Supervisor Agent')).toHaveValue('agent:remy');
+  const readsAfterEdit = rosterReads;
+  await waitFor(() => expect(rosterReads).toBeGreaterThan(readsAfterEdit));
+  expect(screen.getByText('Revision 9007199254740993')).toBeVisible();
+  expect(screen.getByRole('radio', { name: /Supervisor/ })).toBeChecked();
+  expect(screen.getByLabelText('Supervisor Agent')).toHaveValue('agent:remy');
+});
+
+it('clears member-scoped direct-route drafts when membership changes on poll', async () => {
+  rosterRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let changed = false;
+  const request = vi.fn<typeof fetch>(async (path) => {
+    const proto = (body: Uint8Array) =>
+      new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
+    if (path === route) {
+      return !changed
+        ? reply({ members: ['agent:quinn', 'agent:remy'] })
+        : reply({ members: ['agent:ada', 'agent:remy'], revision: 9007199254740994n });
+    }
+    if (path === channelRoute) return proto(new Uint8Array());
+    if (path === activityRoute) {
+      const schema = teamCollaboration.GetActivityResponseSchema;
+      return proto(toBinary(schema, create(schema, { canControl: true })));
+    }
+    if (path === directRoutesRoute) {
+      const schema = teamCollaboration.GetDirectRoutesResponseSchema;
+      return proto(toBinary(schema, create(schema, { revision: 1n, mode: 'mesh' })));
+    }
+    throw new Error('Unexpected request');
+  });
+  vi.stubGlobal('fetch', request);
+  render(page('admin'));
+  submit();
+  fireEvent.click(await screen.findByRole('radio', { name: /Supervisor/ }));
+  fireEvent.change(screen.getByLabelText('Supervisor Agent'), { target: { value: 'agent:quinn' } });
+  expect(screen.getByLabelText('Supervisor Agent')).toHaveValue('agent:quinn');
+  changed = true;
+  expect(await screen.findByText('agent:ada')).toBeVisible();
+  expect(screen.queryByText('agent:quinn')).toBeNull();
+  expect(screen.getByRole('radio', { name: /Mesh/ })).toBeChecked();
+  expect(screen.queryByLabelText('Supervisor Agent')).toBeNull();
 });

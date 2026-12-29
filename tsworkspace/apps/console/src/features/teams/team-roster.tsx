@@ -18,6 +18,8 @@ import { TeamChannelPanel } from './channel-panel';
 import { HandoffActivityPanel } from './handoff-activity';
 import { rosterClient, type Roster } from './roster-client';
 
+export const rosterRefresh = { intervalMs: 5_000 };
+
 function Members({ roster }: { roster: Roster }) {
   return (
     <Card>
@@ -86,6 +88,11 @@ function failure(code: Code) {
   }
 }
 
+function canRefresh(error: unknown) {
+  const code = error && ConnectError.from(error).code;
+  return code !== Code.Unauthenticated && code !== Code.PermissionDenied;
+}
+
 function Lookup({ tag }: { tag: string }) {
   const getTeam = useMemo(() => rosterClient(tag), [tag]);
   const [project, setProject] = useState('');
@@ -95,10 +102,14 @@ function Lookup({ tag }: { tag: string }) {
   const query = useQuery({
     queryKey: ['roster', project, team],
     queryFn: ({ signal }) => getTeam(project, team, signal),
-    enabled: submitted,
+    enabled: submitted && !signedOut,
     retry: false,
     gcTime: 0,
     networkMode: 'always',
+    refetchOnWindowFocus: (current) => canRefresh(current.state.error),
+    refetchOnReconnect: (current) => canRefresh(current.state.error),
+    refetchInterval: (current) => (canRefresh(current.state.error) ? rosterRefresh.intervalMs : false),
+    refetchIntervalInBackground: false,
   });
 
   const error = query.error && ConnectError.from(query.error).code;
@@ -152,7 +163,7 @@ function Lookup({ tag }: { tag: string }) {
       </form>
       <div aria-live="polite" className="flex flex-col gap-6">
         {submitted &&
-          (query.isFetching ? (
+          (query.isPending ? (
             <p role="status">Loading team roster…</p>
           ) : error ? (
             <p role="alert" className="text-danger-ink">
@@ -163,6 +174,7 @@ function Lookup({ tag }: { tag: string }) {
               <>
                 <Members roster={query.data} />
                 <HandoffActivityPanel
+                  key={query.data.revision.toString()}
                   memberIds={query.data.members}
                   project={query.data.project}
                   teamId={query.data.teamId}
