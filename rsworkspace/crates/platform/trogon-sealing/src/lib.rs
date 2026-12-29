@@ -13,6 +13,7 @@ mod constants;
 mod context;
 mod derive;
 mod envelope;
+mod invalidation;
 mod key_management;
 mod lease;
 mod sealer;
@@ -21,6 +22,7 @@ mod value;
 pub use context::SealingContext;
 pub use derive::{DeriveKeysError, derive_data_key, derive_keys};
 pub use envelope::{EnvelopeDecodeError, EnvelopeError, SealedEnvelope};
+pub use invalidation::InvalidationWatermark;
 pub use key_management::{
     ConfirmedSealReservation, KeyManagementSealing, KeyManagementSealingError, SealingKeySet, SealingKeySetError,
     SealingKeySource,

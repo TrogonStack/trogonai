@@ -10,6 +10,7 @@ use trogon_credential_domain::RuntimeServiceId;
 use trogon_decider_runtime::EventId;
 use trogon_identity_types::{PrincipalId, PrincipalKind, SubjectPrincipal};
 use trogon_key_custody::session_generation::SessionGenerationRegistry;
+use trogon_key_custody::session_invalidation::{SessionInvalidationReceiver, SessionInvalidationWatch};
 use trogon_nats::{NatsToken, connect_once, connect_once_with_inbox_prefix};
 use trogon_sealing::{LeaseForOpen, LeaseForSeal};
 use trogon_secrets_client::{
@@ -74,21 +75,21 @@ fn event_id() -> EventId {
     EventId::new(Uuid::from_bytes([0x42; 16]))
 }
 
-fn lease_client(
+fn lease_client<W: SessionInvalidationWatermark>(
     nats: async_nats::Client,
     tenant: &TenantAccount,
     principal: &str,
     permission: SessionLeasePermission,
     service_xkey: ServiceXkey,
-    watermark: u64,
-) -> SessionLeaseClient<async_nats::Client, SystemClock, FixedSessionInvalidationWatermark> {
+    watermark: W,
+) -> SessionLeaseClient<async_nats::Client, SystemClock, W> {
     let config = SessionLeaseClientConfig::new(
         client_tenant(tenant),
         runtime_service(principal),
         permission,
         service_xkey,
     );
-    SessionLeaseClient::new(nats, SystemClock, config, FixedSessionInvalidationWatermark(watermark))
+    SessionLeaseClient::new(nats, SystemClock, config, watermark)
 }
 
 async fn connect_scoped(
@@ -105,6 +106,16 @@ async fn connect_scoped(
         .expect("scoped connect")
 }
 
+async fn caught_up(rx: &mut SessionInvalidationReceiver, revision: u64) {
+    tokio::time::timeout(WAIT, async {
+        while !rx.require_ready().is_ok_and(|state| state.applied() >= revision) {
+            rx.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("watch caught up");
+}
+
 #[tokio::test]
 async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
     let tenant = TenantAccount::parse(ACCOUNT).expect("fixture account");
@@ -115,6 +126,8 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
     let reader_inbox = format!("_INBOX.{}.service.reader.session-lease", tenant.as_str());
     let series_kv = format!("$KV.SEALING_DATA_KEYS.{}.{}", tenant.as_str(), SESSION_EVENTS_STORE);
 
+    let monitor = NatsToken::new("monitor").unwrap();
+    let invalidation_key = format!("$KV.SEALING_KEY_INVALIDATIONS.{tenant}.SESSION_EVENTS");
     let bootstrap = NatsToken::new("bootstrap").unwrap();
     let service = NatsToken::new("service").unwrap();
     let writer = NatsToken::new("writer").unwrap();
@@ -124,8 +137,26 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         (
             bootstrap.clone(),
             json!({
-                "publish": ["$JS.API.STREAM.CREATE.KV_SEALING_DATA_KEYS"],
+                "publish": [
+                    "$JS.API.INFO",
+                    "$JS.API.STREAM.CREATE.KV_SEALING_DATA_KEYS",
+                    "$JS.API.STREAM.CREATE.KV_SEALING_KEY_INVALIDATIONS",
+                    "$JS.API.STREAM.INFO.KV_SEALING_KEY_INVALIDATIONS",
+                    invalidation_key
+                ],
                 "subscribe": ["_INBOX.>"]
+            }),
+        ),
+        (
+            monitor.clone(),
+            json!({
+                "publish": [
+                    "$JS.API.STREAM.INFO.KV_SEALING_KEY_INVALIDATIONS",
+                    "$JS.API.STREAM.MSG.GET.KV_SEALING_KEY_INVALIDATIONS",
+                    "$JS.API.CONSUMER.CREATE.KV_SEALING_KEY_INVALIDATIONS",
+                    "$JS.FC.KV_SEALING_KEY_INVALIDATIONS.>"
+                ],
+                "subscribe": ["_INBOX.monitor.>"]
             }),
         ),
         (
@@ -165,7 +196,18 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
     let bootstrap_client = connect_once(&bootstrap_config, bootstrap_config.auth.clone(), WAIT)
         .await
         .expect("bootstrap connect");
-    async_nats::jetstream::new(bootstrap_client)
+    let bootstrap_js = async_nats::jetstream::new(bootstrap_client);
+    let invalidations = bootstrap_js
+        .create_key_value(async_nats::jetstream::kv::Config {
+            bucket: "SEALING_KEY_INVALIDATIONS".into(),
+            history: 1,
+            max_age: Duration::from_secs(3600),
+            num_replicas: 3,
+            ..Default::default()
+        })
+        .await
+        .expect("provision invalidation history");
+    bootstrap_js
         .create_stream(durable_stream_config())
         .await
         .expect("create sealing registry");
@@ -186,11 +228,32 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
     install_platform(&fixture);
     fixture.custody.initialize(&registry).await.expect("initialize series");
 
-    let grants = Arc::new(SessionLeaseGrants::new(
-        tenant.clone(),
-        NonZeroUsize::new(4).unwrap(),
-        0,
-    ));
+    let config = cluster.config(&monitor).unwrap();
+    let connect_watch = async || {
+        let client = connect_once_with_inbox_prefix(
+            &config,
+            config.auth.clone(),
+            WAIT,
+            &trogon_nats::DottedNatsToken::new("_INBOX.monitor").unwrap(),
+        )
+        .await
+        .unwrap();
+        let watch =
+            SessionInvalidationWatch::bind(async_nats::jetstream::new(client), fixture.custody.series().clone())
+                .await
+                .unwrap();
+        let mut rx = watch.subscribe();
+        assert!(rx.holder().is_err());
+        let shutdown = CancellationToken::new();
+        let task = tokio::spawn(watch.run(shutdown.clone()));
+        caught_up(&mut rx, 0).await;
+        (rx, shutdown, task)
+    };
+    let (mut issuing, stop_issuer, issuer_task) = connect_watch().await;
+    let (mut holding, stop_holder, holder_task) = connect_watch().await;
+    let grants = Arc::new(
+        SessionLeaseGrants::from_watch(tenant.clone(), NonZeroUsize::new(4).unwrap(), issuing.clone()).unwrap(),
+    );
     let writer_seal = grants
         .install(grant_scope(&tenant, "writer", GrantOperation::Seal))
         .expect("writer seal grant");
@@ -265,7 +328,7 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         "writer",
         SessionLeasePermission::Writer,
         pinned.clone(),
-        0,
+        holding.holder().unwrap(),
     );
     assert_eq!(writer_client.inbox_prefix().unwrap().as_str(), writer_prefix.as_str());
     assert_eq!(writer_client.subject_for_seal(), writer_seal_subject);
@@ -278,7 +341,7 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         "reader",
         SessionLeasePermission::OpenOnly,
         pinned.clone(),
-        0,
+        holding.holder().unwrap(),
     );
     assert_eq!(reader_client.subject_for_open(), reader_open_subject);
 
@@ -321,7 +384,7 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         "reader",
         SessionLeasePermission::OpenOnly,
         pinned,
-        1,
+        FixedSessionInvalidationWatermark(1),
     );
     assert!(matches!(
         LeaseForOpen::lease_for_open(&stale, after_seal.key_ref(), after_seal.wraps()).await,
@@ -333,7 +396,19 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         "stale open refusal must leave the seal debit unchanged"
     );
 
-    grants.apply_invalidation(1);
+    let in_flight = grants
+        .retain(
+            &grant_scope(&tenant, "writer", GrantOperation::Seal),
+            std::time::Instant::now() + WAIT,
+        )
+        .unwrap();
+    let revision = invalidations
+        .put(fixture.custody.series().to_string(), vec![0xff].into())
+        .await
+        .unwrap();
+    caught_up(&mut issuing, revision).await;
+    caught_up(&mut holding, revision).await;
+    assert!(in_flight.require_live().is_err());
     LeaseForOpen::lease_for_open(&stale, after_seal.key_ref(), after_seal.wraps())
         .await
         .expect("issuer caught up");
@@ -353,6 +428,18 @@ async fn tls_session_lease_transport_scopes_writer_reader_debit_and_refusals() {
         .expect("reader open grant survives writer seal withdrawal");
     assert_eq!(still_open.key_ref(), after_seal.key_ref());
 
+    stop_issuer.cancel();
+    issuer_task.await.unwrap().unwrap();
+    assert!(matches!(
+        LeaseForOpen::lease_for_open(&reader_client, after_seal.key_ref(), after_seal.wraps()).await,
+        Err(SessionLeaseError::Refused(SessionLeaseRefusalReason::NotGranted))
+    ));
+    stop_holder.cancel();
+    holder_task.await.unwrap().unwrap();
+    assert!(matches!(
+        LeaseForOpen::lease_for_open(&reader_client, after_seal.key_ref(), after_seal.wraps()).await,
+        Err(SessionLeaseError::WatchUnavailable)
+    ));
     shutdown.cancel();
     running.await.expect("server task").expect("clean shutdown");
 }

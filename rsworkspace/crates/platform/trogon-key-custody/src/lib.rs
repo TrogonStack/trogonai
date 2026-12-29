@@ -30,6 +30,7 @@ pub mod registration_dispatch;
 mod repository;
 pub mod routing;
 pub mod session_generation;
+pub mod session_invalidation;
 mod state;
 mod subject;
 #[cfg(any(test, feature = "test-support"))]
@@ -78,6 +79,11 @@ pub use repository::{
     RepositoryRegistrationReader, apply_events,
 };
 pub use routing::{DefaultKeyRouter, DefaultKeyRoutingError, OpenBaoKeyManagement};
+pub use session_invalidation::{
+    SEALING_KEY_INVALIDATIONS_BUCKET, SessionInvalidationDenied, SessionInvalidationHealth, SessionInvalidationReady,
+    SessionInvalidationReceiver, SessionInvalidationUnhealthy, SessionInvalidationWatch, SessionInvalidationWatchError,
+    SessionInvalidationWatchState,
+};
 pub use state::{BoundKey, EvolveError, KeyCustodyState, RegistrationState};
 pub use subject::{
     EnsureKeyCustodyStreamError, KEY_CUSTODY_EVENT_SUBJECT_PREFIX, KEY_CUSTODY_PROJECTION_BUCKET,

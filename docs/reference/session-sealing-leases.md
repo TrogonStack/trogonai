@@ -50,18 +50,41 @@ needs registry access. It publishes replies to authorized workload inboxes.
 Each replica needs the same boot identity and an independently reconciled
 view of the tenant's keys and permissions.
 
-After backend reconciliation and initial invalidation catch-up, install each
-operation separately in `SessionLeaseGrants`. A writer that replays history
-needs both grants. A replay reader uses `SessionLeasePermission::OpenOnly`
-and receives only the open subject. Retain the installation handle to
-withdraw that operation. Losing the issuer watch requires withdrawing all
-grants until reconciliation succeeds again.
+## Invalidation and recovery
 
-The holder's `SessionInvalidationWatermark` must return `None` while its
-watch is unavailable. The client checks before sending and after opening
-each reply. It waits two seconds by default and accepts a timeout up to
-five seconds. Neither endpoint retries a missing reply. A new seal can
-spend another unit even when the first reply never reached the writer.
+Provision the `SEALING_KEY_INVALIDATIONS` KV bucket in PLATFORM with file
+storage, at least three replicas, history one and a one-hour maximum age.
+Use a separate authenticated monitor connection for each watch. It needs
+stream info, leader message reads, ordered consumer creation and flow
+control for `KV_SEALING_KEY_INVALIDATIONS`, plus its own reply inbox.
+Those JetStream permissions span the bucket. Keep them with trusted
+monitors, separate from the workload's lease request credentials.
+
+Bind `SessionInvalidationWatch` to the exact tenant's `SESSION_EVENTS`
+series. Subscribe before running it and wait for `require_ready`. The watch
+starts with history, fixes a stream boundary and reads the latest entry for
+that series from the leader. It checks the stream incarnation again before
+reporting readiness. Any update for that key advances its watermark, even
+if the body cannot be decoded. Other tenants' revisions leave it unchanged.
+
+After backend reconciliation and catch-up, use
+`SessionLeaseGrants::from_watch` and install each operation separately.
+A writer that replays history needs both grants. A replay reader uses
+`SessionLeasePermission::OpenOnly` and receives only the open subject.
+Retain the installation handle to withdraw that operation. A later
+invalidation cancels in-flight issuance under the older revision.
+
+Use `SessionInvalidationReceiver::holder` for the client's watermark.
+The client checks before sending and after opening each reply. It waits
+two seconds by default and accepts a timeout up to five seconds. Neither
+endpoint retries a missing reply. A new seal can spend another unit even
+when the first reply never reached the writer.
+
+Watch loss invalidates existing issuer and holder bindings. On resume,
+the watch subscribes from the next revision and reads the exact key again.
+Even if recovery finishes before a caller observes the outage, the old
+bindings stay invalid. Reconcile the issuer and build fresh bindings after
+catch-up. A replaced stream requires a new watch.
 
 ## Generation accounting
 
