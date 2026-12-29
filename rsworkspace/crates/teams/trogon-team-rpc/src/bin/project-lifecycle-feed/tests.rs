@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use anyhow::Context as _;
 use clap::Parser;
 use clap::error::ErrorKind;
 use trogon_nats::NatsAuth;
@@ -7,8 +8,8 @@ use trogon_std::env::InMemoryEnv;
 
 use super::*;
 
-fn parse(args: &[&str]) -> Options {
-    Options::try_parse_from(args).expect("command line parses")
+fn parse(args: &[&str]) -> Result<Options> {
+    Ok(Options::try_parse_from(args)?)
 }
 
 fn base_args() -> Vec<&'static str> {
@@ -30,8 +31,8 @@ fn base_args() -> Vec<&'static str> {
 }
 
 #[test]
-fn parses_required_operator_identity_tenant_and_history() {
-    let options = parse(&base_args()).validated().expect("valid options");
+fn parses_required_operator_identity_tenant_and_history() -> Result<()> {
+    let options = parse(&base_args())?.validated()?;
     assert_eq!(
         options,
         Options {
@@ -44,34 +45,37 @@ fn parses_required_operator_identity_tenant_and_history() {
             poll_interval_ms: DEFAULT_POLL_INTERVAL_MS,
         }
     );
+    Ok(())
 }
 
 #[test]
-fn poll_interval_defaults_and_accepts_bounds() {
+fn poll_interval_defaults_and_accepts_bounds() -> Result<()> {
     let mut args = base_args();
     args.extend(["--poll-interval-ms", "100"]);
-    assert_eq!(parse(&args).poll_interval_ms, MIN_POLL_INTERVAL_MS);
+    assert_eq!(parse(&args)?.poll_interval_ms, MIN_POLL_INTERVAL_MS);
 
     let mut args = base_args();
     args.extend(["--poll-interval-ms", "60000"]);
-    assert_eq!(parse(&args).poll_interval_ms, MAX_POLL_INTERVAL_MS);
+    assert_eq!(parse(&args)?.poll_interval_ms, MAX_POLL_INTERVAL_MS);
+    Ok(())
 }
 
 #[test]
-fn poll_interval_outside_bounds_is_refused() {
+fn poll_interval_outside_bounds_is_refused() -> Result<()> {
     let mut args = base_args();
     args.extend(["--poll-interval-ms", "99"]);
-    let error = Options::try_parse_from(args).expect_err("below minimum");
+    let error = Options::try_parse_from(args).err().context("below minimum")?;
     assert_eq!(error.kind(), ErrorKind::ValueValidation);
 
     let mut args = base_args();
     args.extend(["--poll-interval-ms", "60001"]);
-    let error = Options::try_parse_from(args).expect_err("above maximum");
+    let error = Options::try_parse_from(args).err().context("above maximum")?;
     assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    Ok(())
 }
 
 #[test]
-fn missing_operator_nats_file_is_required() {
+fn missing_operator_nats_file_is_required() -> Result<()> {
     let error = Options::try_parse_from([
         "project-lifecycle-feed",
         "--tenant",
@@ -85,40 +89,43 @@ fn missing_operator_nats_file_is_required() {
         "--checkpoints-bucket",
         "PROJECT_LIFECYCLE_CHECKPOINTS",
     ])
-    .expect_err("operator NATS file is required");
+    .err()
+    .context("operator NATS file is required")?;
     assert_eq!(error.kind(), ErrorKind::MissingRequiredArgument);
+    Ok(())
 }
 
 #[test]
-fn invalid_tenant_or_history_args_fail_closed_before_connect() {
-    let mut options = parse(&base_args());
+fn invalid_tenant_or_history_args_fail_closed_before_connect() -> Result<()> {
+    let mut options = parse(&base_args())?;
     options.tenant = String::new();
     assert!(options.clone().validated().is_err());
 
-    options = parse(&base_args());
+    options = parse(&base_args())?;
     options.tenant = "demo.>".into();
     assert!(options.clone().validated().is_err());
 
-    options = parse(&base_args());
+    options = parse(&base_args())?;
     options.events_stream = " PROJECT_EVENTS".into();
     assert!(options.clone().validated().is_err());
 
-    options = parse(&base_args());
+    options = parse(&base_args())?;
     options.subject_prefix = "projects.*".into();
     assert!(options.clone().validated().is_err());
 
-    options = parse(&base_args());
+    options = parse(&base_args())?;
     options.checkpoints_bucket = String::new();
     assert!(options.validated().is_err());
+    Ok(())
 }
 
 #[test]
-fn ambient_nats_env_is_not_used_as_operator_authority() {
+fn ambient_nats_env_is_not_used_as_operator_authority() -> Result<()> {
     let env = InMemoryEnv::new();
     env.set("NATS_URL", "nats://ambient-team-host:4222");
     env.set("NATS_CREDS", "/etc/trogon/team-host.creds");
     env.set("NATS_CA", "/etc/trogon/team-host-ca.pem");
-    let config = operator_nats("tls://owner.internal:4222", "/etc/trogon/operator.creds", None, &env).unwrap();
+    let config = operator_nats("tls://owner.internal:4222", "/etc/trogon/operator.creds", None, &env)?;
     assert!(matches!(
         config.tls,
         Ok(NatsTls::Enabled {
@@ -135,23 +142,27 @@ fn ambient_nats_env_is_not_used_as_operator_authority() {
     }
     assert!(operator_nats("tls://owner.internal:4222", "relative.creds", None, &env).is_err());
 
-    let error = operator_nats("", "/etc/trogon/operator.creds", None, &env).unwrap_err();
+    let error = operator_nats("", "/etc/trogon/operator.creds", None, &env)
+        .err()
+        .context("expected invalid operator settings")?;
     assert!(matches!(error, OperatorNatsError::MissingNatsServer));
 
-    let error = operator_nats("tls://nats.internal:4222", "", None, &env).unwrap_err();
+    let error = operator_nats("tls://nats.internal:4222", "", None, &env)
+        .err()
+        .context("expected invalid operator settings")?;
     assert!(matches!(error, OperatorNatsError::Authority));
+    Ok(())
 }
 
 #[test]
-fn operator_nats_requires_credentials_file_and_tls() {
+fn operator_nats_requires_credentials_file_and_tls() -> Result<()> {
     let env = InMemoryEnv::new();
     let config = operator_nats(
         "tls://nats.internal:4222",
         "file:///etc/trogon/operator.creds",
         Some("file:///etc/trogon/nats-ca.pem"),
         &env,
-    )
-    .expect("authenticated TLS operator config");
+    )?;
     assert!(matches!(config.auth, NatsAuth::Credentials(_)));
     assert!(matches!(config.tls, Ok(NatsTls::Enabled { .. })));
 
@@ -163,23 +174,30 @@ fn operator_nats_requires_credentials_file_and_tls() {
         None,
         &env,
     )
-    .unwrap_err();
+    .err()
+    .context("expected invalid operator settings")?;
     assert!(matches!(error, OperatorNatsError::Authority));
 
     let env = InMemoryEnv::new();
-    let error = operator_nats("tls://nats.internal:4222", "op://vault/item/field", None, &env).unwrap_err();
+    let error = operator_nats("tls://nats.internal:4222", "op://vault/item/field", None, &env)
+        .err()
+        .context("expected invalid operator settings")?;
     assert!(matches!(error, OperatorNatsError::Authority));
+    Ok(())
 }
 
 #[test]
-fn missing_operator_nats_file_is_refused_without_connecting() {
+fn missing_operator_nats_file_is_refused_without_connecting() -> Result<()> {
     let path = PathBuf::from("/tmp/trogon-missing-project-lifecycle-operator-nats.toml");
-    let error = load_operator_nats(&path, &InMemoryEnv::new()).unwrap_err();
+    let error = load_operator_nats(&path, &InMemoryEnv::new())
+        .err()
+        .context("expected invalid operator settings")?;
     assert!(matches!(error, OperatorNatsError::Read(_)));
+    Ok(())
 }
 
 #[test]
-fn incomplete_operator_nats_file_is_refused() {
+fn incomplete_operator_nats_file_is_refused() -> Result<()> {
     assert!(
         toml::from_str::<OperatorNatsWire>(r#"url = "tls://nats.internal:4222""#).is_err(),
         "creds field is required"
@@ -190,10 +208,12 @@ fn incomplete_operator_nats_file_is_refused() {
 url = "tls://nats.internal:4222"
 creds = ""
 "#,
-    )
-    .expect("empty creds still parse");
-    let error = operator_nats(&wire.url, &wire.creds, wire.ca.as_deref(), &InMemoryEnv::new()).unwrap_err();
+    )?;
+    let error = operator_nats(&wire.url, &wire.creds, wire.ca.as_deref(), &InMemoryEnv::new())
+        .err()
+        .context("expected invalid operator settings")?;
     assert!(matches!(error, OperatorNatsError::Authority));
+    Ok(())
 }
 
 #[tokio::test]
@@ -217,7 +237,7 @@ async fn driver_publishes_then_withdraws_project_access_and_stops_on_authority_l
         .await?;
     assert!(client.server_info().tls_required);
     let js = jetstream::new(client);
-    let options = parse(&base_args()).validated()?;
+    let options = parse(&base_args())?.validated()?;
     let tenant = TenantId { value: options.tenant };
     let project = ProjectId { value: "shop".into() };
     js.create_stream(jetstream::stream::Config {
@@ -303,7 +323,8 @@ async fn driver_publishes_then_withdraws_project_access_and_stops_on_authority_l
     }
     let error = tokio::time::timeout(Duration::from_secs(5), driver)
         .await?
-        .expect_err("lost hierarchy authority");
+        .err()
+        .context("lost hierarchy authority")?;
     assert!(error.to_string().contains("catch-up failed closed"));
     Ok(())
 }
