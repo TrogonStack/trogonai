@@ -26,3 +26,5 @@ pub(super) const CHANNEL_METHODS: [&str; 8] = [
 ];
 pub(super) const INPUT: &str = "/trogonai.teams.v1alpha1.TeamInputService/";
 pub(super) use trogon_team_rpc::TEAM_INPUT_PERSON_METHODS as INPUT_METHODS;
+pub(super) const TOOL_PERMISSION: &str = "/trogonai.teams.v1alpha1.TeamToolPermissionService/";
+pub(super) use trogon_team_rpc::TEAM_TOOL_PERMISSION_PERSON_METHODS as TOOL_PERMISSION_METHODS;

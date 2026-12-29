@@ -26,6 +26,9 @@ mod routes;
 mod runtime_inventory;
 mod store;
 mod subjects;
+mod tool_grant;
+mod tool_operation;
+mod tool_permission;
 pub mod work;
 mod work_limits;
 pub mod workflow;
@@ -75,6 +78,9 @@ pub use routes::{RouteCommand, RouteError, RouteState, TeamRoutes};
 pub use runtime_inventory::TeamRuntimeInventory;
 pub use store::TeamJetStreamStore;
 pub use subjects::TeamSubjectError;
+pub use tool_grant::{SessionToolGrantPublisher, SessionToolGrantReceipt, SessionToolGrants, TrustedSessionToolGrant};
+pub use tool_operation::{ProvisionedToolOperation, ToolOperationInventory};
+pub use tool_permission::SessionToolPermissions;
 pub use work::{
     WorkApi, WorkDispatchError, WorkJetStreamStore, WorkListError, WorkStoreConfig, WorkStoreError, WorkSubjectError,
     WorkView,

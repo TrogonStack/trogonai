@@ -1,3 +1,4 @@
+mod tool_runtime;
 use crate::{Membership, handoff::Host};
 use anyhow::Result;
 use async_nats::jetstream::{self, kv};
@@ -343,6 +344,18 @@ impl Setup {
             self.open_host()
                 .await?
                 .with_session_input(self.js.clone(), self.capacity)
+                .await?,
+        ))
+    }
+
+    pub async fn tool_permission_host(&self) -> Result<Arc<Host>> {
+        self.provision_tool_runtime().await?;
+        Ok(Arc::new(
+            self.open_host()
+                .await?
+                .with_required_runtime_inventory()
+                .await?
+                .with_tool_permissions(self.js.clone(), self.capacity)
                 .await?,
         ))
     }

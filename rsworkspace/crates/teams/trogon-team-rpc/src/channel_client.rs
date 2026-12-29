@@ -4,17 +4,21 @@ use trogon_peer_nats::{
 };
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ClaimPrivateWorkRequest, ClaimPrivateWorkResponse,
-    ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse, GetJobRequest, GetJobResponse,
-    GetSessionInputRequest, GetSessionInputResponse, GetWorkRequest, GetWorkResponse, JoinChannelRequest,
-    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
-    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
-    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, RequestSessionInputRequest, RequestSessionInputResponse,
-    SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest, SubmitStepResultResponse,
+    ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse,
+    ConsumeSessionToolPermissionRequest, ConsumeSessionToolPermissionResponse, GetJobRequest, GetJobResponse,
+    GetSessionInputRequest, GetSessionInputResponse, GetSessionToolPermissionRequest, GetSessionToolPermissionResponse,
+    GetWorkRequest, GetWorkResponse, JoinChannelRequest, JoinChannelResponse, LeaveChannelRequest,
+    LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest, ListEligibleWorkResponse,
+    PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse, RenewWorkRequest,
+    RenewWorkResponse, RequestSessionInputRequest, RequestSessionInputResponse, RequestSessionToolPermissionRequest,
+    RequestSessionToolPermissionResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest,
+    SubmitStepResultResponse, WithdrawSessionToolPermissionRequest, WithdrawSessionToolPermissionResponse,
 };
 
 use crate::constants::{
     TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_SERVICE_NAME,
-    TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
+    TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_TOOL_PERMISSION_AGENT_METHODS,
+    TEAM_TOOL_PERMISSION_SERVICE_NAME, TEAM_WORK_AGENT_METHODS, TEAM_WORK_SERVICE_NAME,
 };
 
 fn publish_subjects(
@@ -79,6 +83,20 @@ pub fn input_publish_subjects(
     publish_subjects(account, principal, TEAM_INPUT_SERVICE_NAME, &TEAM_INPUT_AGENT_METHODS)
 }
 
+/// Opt-in Agent TeamToolPermissionService publish grants.
+/// Never includes DecideSessionToolPermission.
+pub fn tool_permission_publish_subjects(
+    account: &PeerAccount,
+    principal: &PeerPrincipal,
+) -> Result<Vec<String>, PeerIngressError> {
+    publish_subjects(
+        account,
+        principal,
+        TEAM_TOOL_PERMISSION_SERVICE_NAME,
+        &TEAM_TOOL_PERMISSION_AGENT_METHODS,
+    )
+}
+
 #[derive(Clone)]
 struct BoundRpcClient {
     requester: PeerRequester,
@@ -140,6 +158,48 @@ impl InputRpcClient {
         request: &GetSessionInputRequest,
     ) -> Result<GetSessionInputResponse, PeerRpcClientError> {
         self.inner.call("GetSessionInput", request).await
+    }
+}
+
+/// Typed Agent TeamToolPermissionService requests over authenticated Peer subjects.
+#[derive(Clone)]
+pub struct ToolPermissionRpcClient {
+    inner: BoundRpcClient,
+}
+
+impl ToolPermissionRpcClient {
+    pub fn new(client: async_nats::Client, config: PeerRequesterConfig) -> Self {
+        Self {
+            inner: BoundRpcClient::new(client, config, TEAM_TOOL_PERMISSION_SERVICE_NAME),
+        }
+    }
+
+    pub async fn request_session_tool_permission(
+        &self,
+        request: &RequestSessionToolPermissionRequest,
+    ) -> Result<RequestSessionToolPermissionResponse, PeerRpcClientError> {
+        self.inner.call("RequestSessionToolPermission", request).await
+    }
+
+    pub async fn get_session_tool_permission(
+        &self,
+        request: &GetSessionToolPermissionRequest,
+    ) -> Result<GetSessionToolPermissionResponse, PeerRpcClientError> {
+        self.inner.call("GetSessionToolPermission", request).await
+    }
+
+    pub async fn consume_session_tool_permission(
+        &self,
+        request: &ConsumeSessionToolPermissionRequest,
+    ) -> Result<ConsumeSessionToolPermissionResponse, PeerRpcClientError> {
+        self.inner.call("ConsumeSessionToolPermission", request).await
+    }
+
+    pub async fn withdraw_session_tool_permission(
+        &self,
+        request: &WithdrawSessionToolPermissionRequest,
+    ) -> Result<WithdrawSessionToolPermissionResponse, PeerRpcClientError> {
+        self.inner.call("WithdrawSessionToolPermission", request).await
     }
 }
 

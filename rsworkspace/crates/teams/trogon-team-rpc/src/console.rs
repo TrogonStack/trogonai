@@ -99,6 +99,11 @@ pub(super) fn router(
                 routes = routes.route(&format!("{}{method}", constants::INPUT), post(handle));
             }
         }
+        if peers.as_ref().is_some_and(|host| host.tool_permissions_enabled()) {
+            for method in constants::TOOL_PERMISSION_METHODS {
+                routes = routes.route(&format!("{}{method}", constants::TOOL_PERMISSION), post(handle));
+            }
+        }
     }
     // Status stays outside Team auth and storage so probes never see privileged data.
     status_routes().merge(
@@ -247,6 +252,9 @@ impl Gateway {
         }
         if let Some(method) = path.strip_prefix(constants::INPUT) {
             return peers.person_input(caller, method, body).await;
+        }
+        if let Some(method) = path.strip_prefix(constants::TOOL_PERMISSION) {
+            return peers.person_tool_permission(caller, method, body).await;
         }
         if matches!(path, constants::GET_ROUTES | constants::SET_ROUTES) {
             return peers

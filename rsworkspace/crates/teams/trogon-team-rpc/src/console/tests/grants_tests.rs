@@ -293,6 +293,39 @@ async fn packaged_team_grants_allow_requesting_but_never_answering_human_input_o
 }
 
 #[tokio::test]
+async fn packaged_team_grants_allow_exact_tool_permission_workers_but_never_decide_over_tls() -> Result<()> {
+    let Some(program) = packaged_grants()? else {
+        return Ok(());
+    };
+    let permissions = render_grant_block(&program, CALLER, CONNECTION, &["tool-permission"]).await?;
+    let service = KeyPair::new_user();
+    let caller = KeyPair::new_user();
+    let users = json!([service_user(&service), caller_user(&caller, permissions)]);
+    let server = TlsTestServer::start_with_configuration(&authorization_users(users)).await;
+    let (responder, _) = connect(&server, &service, None).await?;
+    let (client, mut errors) = connect(&server, &caller, Some(OWN_INBOX)).await?;
+
+    for subject in [
+        "peer.v1.sol.TeamToolPermissionService.RequestSessionToolPermission",
+        "peer.v1.sol.TeamToolPermissionService.GetSessionToolPermission",
+        "peer.v1.sol.TeamToolPermissionService.ConsumeSessionToolPermission",
+        "peer.v1.sol.TeamToolPermissionService.WithdrawSessionToolPermission",
+    ] {
+        admit_request(&responder, &client, &mut errors, subject).await?;
+    }
+    for subject in [
+        "peer.v1.sol.TeamToolPermissionService.DecideSessionToolPermission",
+        "peer.v1.remy.TeamToolPermissionService.GetSessionToolPermission",
+        "peer.v1.sol.TeamInputService.RequestSessionInput",
+        "peer.v1.sol.PeerService.Send",
+        OWN_LIST,
+    ] {
+        deny_publish(&client, &mut errors, subject).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn packaged_team_grants_acp_client_and_responder_confine_assigned_session_over_tls() -> Result<()> {
     let Some(program) = packaged_grants()? else {
         return Ok(());

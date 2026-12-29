@@ -113,6 +113,16 @@ impl Broker {
     }
 
     pub(super) async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
+        Self::with_workers(names, private_worker, None).await
+    }
+    pub async fn tool_reviewer() -> Result<Self> {
+        Self::with_workers(&["quinn", "remy"], None, Some("remy")).await
+    }
+    pub async fn tool_client(&self, caller: &str) -> Result<trogon_team_rpc::ToolPermissionRpcClient> {
+        let (client, config) = self.requester(caller).await?;
+        Ok(trogon_team_rpc::ToolPermissionRpcClient::new(client, config))
+    }
+    async fn with_workers(names: &[&str], private_worker: Option<&str>, tool_worker: Option<&str>) -> Result<Self> {
         let service = KeyPair::new_user();
         let agents: Vec<_> = names
             .iter()
@@ -129,6 +139,12 @@ impl Broker {
             } else {
                 publish.extend(trogon_team_rpc::input_publish_subjects(&account()?, &principal)?);
                 publish.extend(trogon_team_rpc::work_publish_subjects(&account()?, &principal)?);
+            }
+            if tool_worker == Some(caller.as_str()) {
+                publish.extend(trogon_team_rpc::tool_permission_publish_subjects(
+                    &account()?,
+                    &principal,
+                )?);
             }
             publish.extend(trogon_team_rpc::job_publish_subjects(&account()?, &principal)?);
             let mut subscribe = grants.subscribe_allow().to_vec();

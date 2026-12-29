@@ -18,13 +18,15 @@ mod fault;
 mod managed_prompt;
 mod review_input;
 mod server;
+mod tool_execution;
 mod work_pool;
 
 pub use acp_client_permissions::{AcpClientPermissions, AcpClientPermissionsError};
 pub use acp_turn::{AcpTurn, ReviewFocus};
 pub use channel_client::{
-    ChannelRpcClient, InputRpcClient, JobRpcClient, WorkRpcClient, channel_publish_subjects, input_publish_subjects,
-    job_publish_subjects, private_role_publish_subjects, work_publish_subjects,
+    ChannelRpcClient, InputRpcClient, JobRpcClient, ToolPermissionRpcClient, WorkRpcClient, channel_publish_subjects,
+    input_publish_subjects, job_publish_subjects, private_role_publish_subjects, tool_permission_publish_subjects,
+    work_publish_subjects,
 };
 pub use connection::{authenticated_client, authenticated_worker};
 pub use connector::{
@@ -33,7 +35,8 @@ pub use connector::{
 };
 pub use constants::{
     TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_PERSON_METHODS,
-    TEAM_INPUT_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_WORK_AGENT_METHODS,
+    TEAM_INPUT_SERVICE_NAME, TEAM_JOB_AGENT_METHODS, TEAM_JOB_SERVICE_NAME, TEAM_TOOL_PERMISSION_AGENT_METHODS,
+    TEAM_TOOL_PERMISSION_PERSON_METHODS, TEAM_TOOL_PERMISSION_SERVICE_NAME, TEAM_WORK_AGENT_METHODS,
     TEAM_WORK_SERVICE_NAME,
 };
 pub use enrolled::{
@@ -42,4 +45,8 @@ pub use enrolled::{
 };
 pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
 pub use server::{TeamRpcServeError, serve_team_rpc};
+pub use tool_execution::{
+    ExactToolExecutionOwner, ToolExecutionScope, TrustedExecutionLease, TrustedToolCall,
+    consume_one_use_tool_permission,
+};
 pub use work_pool::{ClaimNextError, PrivateRole, claim_next_for_role, wait_for_private_role, wait_for_role};

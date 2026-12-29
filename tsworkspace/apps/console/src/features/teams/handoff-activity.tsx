@@ -41,6 +41,8 @@ import { roleGrantClient } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 import { sessionInputClient } from './session-input-client';
 import { eligibleSessionInputHandoffs, SessionInputPanel } from './session-input-panel';
+import { sessionToolPermissionClient } from './session-tool-permission-client';
+import { SessionToolPermissionPanel } from './session-tool-permission-panel';
 import { useTeamMutation } from './use-team-mutation';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
@@ -546,6 +548,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
       queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
       queries.removeQueries({ queryKey: ['handoff-review-cycle', tag, project, teamId] });
       queries.removeQueries({ queryKey: ['team-session-input', tag, project, teamId] });
+      queries.removeQueries({ queryKey: ['team-session-tool-permission', tag, project, teamId] });
     };
   }, [tag, project, teamId, queries, expired, denied, query.error, activityPrefix, clearTransient]);
   const grants = useMemo(() => roleGrantClient(tag), [tag]);
@@ -553,6 +556,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   const [grantEpoch, setGrantEpoch] = useState(0);
   const clearInspection = useCallback(() => setGrantEpoch((epoch) => epoch + 1), []);
   const inputs = useMemo(() => sessionInputClient(tag), [tag]);
+  const toolPermissions = useMemo(() => sessionToolPermissionClient(tag), [tag]);
   const work = useMemo(() => workClient(tag), [tag]);
   const jobs = useMemo(() => jobClient(tag), [tag]);
   // Keep the reader mounted across refreshes. Hide and disable it until
@@ -887,6 +891,18 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
             />
           </fieldset>
         )}
+      {catalog?.canControl && catalog.sessionToolPermissionsEnabled && (
+        <fieldset hidden={reviewing} disabled={reviewing} className="min-w-0">
+          <SessionToolPermissionPanel
+            key={JSON.stringify([tag, project, teamId, 'session-tool-permission'])}
+            tag={tag}
+            project={project}
+            teamId={teamId}
+            client={toolPermissions}
+            onUnauthenticated={onUnauthenticated}
+          />
+        </fieldset>
+      )}
       {activity?.canControl && memberIds && (
         <DirectRoutesPanel
           key={tag}

@@ -8,10 +8,20 @@ use trogon_team_service::TeamServiceError as Error;
 use super::super::Host;
 use trogonai_proto::peers::v1alpha1::AttachmentStatus;
 
-pub(super) struct Proof(AttachmentRef);
+pub(in crate::handoff) struct Proof(AttachmentRef);
+
+pub(in crate::handoff) struct Reservation {
+    pub(in crate::handoff) stream: InputStreamId,
+    pub(in crate::handoff) attachment: AttachmentRef,
+    pub(in crate::handoff) attempt: u64,
+}
 
 impl Proof {
-    pub(super) fn new(peer: Option<String>, connector: Option<String>, generation: Option<u64>) -> Result<Self, Error> {
+    pub(in crate::handoff) fn new(
+        peer: Option<String>,
+        connector: Option<String>,
+        generation: Option<u64>,
+    ) -> Result<Self, Error> {
         let peer = PeerId::parse(peer.as_deref().ok_or(Error::InvalidInput)?).map_err(|_| Error::InvalidInput)?;
         let connector = ConnectorId::new(connector.ok_or(Error::InvalidInput)?).map_err(|_| Error::InvalidInput)?;
         AttachmentRef::new(peer, connector, generation.ok_or(Error::InvalidInput)?)
@@ -35,6 +45,15 @@ impl Host {
         id: &str,
         worker: Option<(&TrustedPeerOwner, &Proof)>,
     ) -> Result<InputStreamId, Error> {
+        Ok(self.live_reservation(team, id, worker).await?.stream)
+    }
+
+    pub(in crate::handoff) async fn live_reservation(
+        &self,
+        team: &str,
+        id: &str,
+        worker: Option<(&TrustedPeerOwner, &Proof)>,
+    ) -> Result<Reservation, Error> {
         self.open_review_stream(
             team,
             id,
@@ -57,6 +76,7 @@ impl Host {
     ) -> Result<InputStreamId, Error> {
         self.open_review_stream(team, id, Some((owner, AttachmentGate::Lost(lost))))
             .await
+            .map(|reservation| reservation.stream)
     }
 
     async fn open_review_stream(
@@ -64,7 +84,7 @@ impl Host {
         team: &str,
         id: &str,
         worker: Option<(&TrustedPeerOwner, AttachmentGate<'_>)>,
-    ) -> Result<InputStreamId, Error> {
+    ) -> Result<Reservation, Error> {
         let directory = self.directory(Some(team)).await?;
         let (sender, recipient) = directory.participants(id)?;
         let owner = recipient.binding.identity.owner();
@@ -167,7 +187,7 @@ impl Host {
             session.agent_revision
         );
         let invalid = |_| Error::InvalidHistory;
-        InputStreamId::try_from(InputScope {
+        let stream = InputStreamId::try_from(InputScope {
             tenant_id: session.tenant_id,
             project_id: session.project_id,
             team_id: session.team_id,
@@ -178,6 +198,11 @@ impl Host {
             peer_message_id: PeerMessageId::new(id).map_err(invalid)?,
             request_id: RequestId::new(request_id).map_err(invalid)?,
         })
-        .map_err(invalid)
+        .map_err(invalid)?;
+        Ok(Reservation {
+            stream,
+            attachment: proof.0,
+            attempt: u64::from(attempt),
+        })
     }
 }

@@ -696,7 +696,8 @@ Each owner can run `team-runtime-inventory` with its own TLS operator
 TOML file. Use the `url`, `creds` and optional `ca` fields shown for the
 hierarchy feeds, with separate credentials for each role. The command
 opens existing buckets and accepts one JSON object of at most 4,096
-bytes on standard input. It prints only the status and revision.
+bytes on standard input. Directory and ACP changes return only the
+status and revision.
 
 | Owner | Bucket | Subscribe |
 | --- | --- | --- |
@@ -1483,6 +1484,121 @@ assignment. A crash between an external effect and reply acceptance can
 still repeat that effect. Use idempotent tools and retain approval checks.
 An acknowledgment records delivery to the application. It does not
 certify that the work succeeded.
+
+### Decide whether one tool call may run
+
+Enable `--session-tool-permissions` on the Team host only after enabling
+`--require-runtime-inventory`. Leave the option off for a connector that
+cannot bind the actual tool call to its reserved turn. The packaged ACP
+worker continues to refuse tool requests. A heartbeat or review choice
+cannot substitute for this decision.
+
+1. Provision `TEAM_TOOL_OPERATIONS` and `TEAM_TOOL_GRANTS` as independent
+   protected file-backed KV buckets. Retain delete markers and prohibit
+   expiry, eviction, mirror, source, transform, republish and purge by
+   workload identities. Only the execution owner writes operations. Only
+   the policy owner writes grants. Give the Team host read access to both.
+1. Let the Team host maintain the protected JetStream history
+   `TEAM_TOOL_PERMISSION_<hex tenant>` and its snapshot bucket
+   `TEAM_TOOL_PERMISSION_SNAPSHOTS_<hex tenant>`. Restrict event publishing
+   to the host. Authorization reads the event history and checks each
+   recorded actor. A snapshot cannot authorize a tool.
+1. Have the trusted execution owner register the exact live operation with
+   `ToolOperationInventory::provision`. Use the verified operation name and
+   the SHA-256 digests of the operation and argument bytes from the executor.
+   Never register a model's description of an operation. Bind the handoff,
+   caller, installation, native and managed Sessions, attachment, turn
+   attempt and tool call. Derive the attachment ID with
+   `ProvisionedToolOperation::attachment_pin` using the connector ID,
+   generation, reserved attempt, sender Agent ID and both Agent revisions.
+   The deadline cannot exceed the ACP Session lease.
+1. The policy owner uses `ProvisionedToolOperation::permission_scope` to
+   issue a `TrustedSessionToolGrant` for the reviewing person. Keep the
+   receipt to revoke the grant. The person also needs current Project
+   administrator access. An answer leaves the grant revocable.
+1. Give the connector only its own `team-grants --grant tool-permission`
+   subjects. It calls `RequestSessionToolPermission` with the handoff ID,
+   operation ID and current attachment. Requests expire after at most five
+   minutes. The host can refuse them sooner when another lease expires.
+1. In the signed-in Console, open **Tool permission**. Enter both IDs and
+   load the request. Check the name, digests and deadline against the
+   execution owner's record. If you cannot verify the operation and its
+   arguments, choose **Deny**. **Approve once** applies only to this request.
+1. The connector reads the decision with `GetSessionToolPermission`. To
+   cancel a pending request or unused approval, call
+   `WithdrawSessionToolPermission` on the same live attachment.
+1. Immediately before execution, verify the operation and arguments again
+   and call `ConsumeSessionToolPermission` with the approved request ID and
+   revision. Only the successful caller may proceed. Never dispatch from a
+   status read. If the reply is lost, stop and reconcile with the executor.
+   A second consume cannot authorize another attempt.
+
+The one-use decision limits permission to start an operation. A tool that
+changes an external system still needs its own protection against repeated
+effects.
+
+#### Register the operation and authorize its reviewer
+
+Use separate TLS identities in the tenant account. The execution owner
+needs stream info, message lookup and key publication for
+`TEAM_TOOL_OPERATIONS` and subscription to `_INBOX.teams.operations.>`.
+The policy owner needs those rights for `TEAM_TOOL_GRANTS` and
+`_INBOX.teams.grants.>`, plus stream info and message lookup on
+`TEAM_TOOL_OPERATIONS`. Neither owner may write the other bucket.
+
+Pipe one JSON object of at most 4,096 bytes from each trusted owner.
+The execution record contains `broker_account`, `tenant_id`, `project_id`,
+`team_id`, `agent_id`, `agent_revision`, `managed_session_id`,
+`native_session_id`, `installation_id`, `caller_id`, `peer_id`,
+`connector_id`, `generation`, `handoff_id`, `attachment_id`, `reserved_turn`,
+`tool_call_id`, `operation_name`, `operation_digest`, `arguments_digest`
+and `expires_at_ms`. Use lowercase hexadecimal digests. Keep the returned
+`operation_id` and `revision` with the execution record.
+
+```sh
+team-runtime-inventory --operator-nats-file "$EXECUTION_NATS_FILE" \
+  operations provision < "$OPERATION_RECORD"
+```
+
+The policy owner supplies only `operation_id`, `person_id` and `expires_at`
+(exclusive Unix milliseconds). The command reads the live operation and
+caps the grant deadline at its expiry. Store the exact returned receipt
+in protected policy storage. Keep the receipt out of the Console and
+worker logs.
+
+```sh
+team-runtime-inventory --operator-nats-file "$POLICY_NATS_FILE" \
+  grants issue < "$GRANT_REQUEST"
+```
+
+To withdraw the person's access, supply the receipt. To revoke the entire
+operation, supply the original execution record and its exact revision.
+Run only the command for the authority you intend to withdraw.
+
+```sh
+team-runtime-inventory --operator-nats-file "$POLICY_NATS_FILE" \
+  grants revoke < "$GRANT_RECEIPT"
+team-runtime-inventory --operator-nats-file "$EXECUTION_NATS_FILE" \
+  operations revoke --expected-revision "$OPERATION_REVISION" < "$OPERATION_RECORD"
+```
+
+If the Rust connector owns the inventory record, pass its
+`ToolOperationInventory`, the registration and both byte buffers to
+`ExactToolExecutionOwner::register`. This verifies both digests before
+writing. Call `execute` on the returned owner with the worker’s
+`ToolPermissionRpcClient` and the dispatch callback. This opens the
+request and waits for a decision. Keep renewing the attachment while
+waiting. The owner checks the original inventory record and revision
+before and after consuming the approval.
+
+If a separate service owns the execution lease, construct
+`TrustedToolCall` from the operation and argument bytes that the executor
+will use. Call
+`consume_one_use_tool_permission` with the live attachment and a
+`TrustedExecutionLease` that rechecks the same operation. Dispatch only
+the bytes passed to the callback. A lost reply, an expired permission
+or a failed lease check prevents dispatch. Reconcile the operation with
+the executor before issuing a new request.
 
 ### Trace delivery and Work separately
 

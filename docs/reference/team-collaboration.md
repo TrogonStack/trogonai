@@ -259,6 +259,35 @@ For ACP tool permissions, the worker selects only a `RejectOnce` option
 whose ID is nonblank and unique. It cancels the request if that ID is
 ambiguous, if no such rejection is offered or if the Session differs.
 
+## One-use tool permissions
+
+A connector that owns the operation and argument bytes can
+[request permission for one call](../how-to/serve-team-rosters.md#decide-whether-one-tool-call-may-run).
+The Team host requires both `--session-tool-permissions` and
+`--require-runtime-inventory`. The packaged ACP worker still rejects
+tool permission prompts.
+
+| Caller | Operation | Result |
+| --- | --- | --- |
+| Worker on the reserved attachment | `RequestSessionToolPermission` | Opens a pending request for the registered call or returns its current state. |
+| Worker or authorized person | `GetSessionToolPermission` | Returns the state, name, digests, revision and deadline. This read never authorizes execution. |
+| Project administrator with a grant for this call | `DecideSessionToolPermission` | Records `approve_once` or `deny` against the request ID and revision. |
+| Worker on the reserved attachment | `WithdrawSessionToolPermission` | Closes a pending request or unused approval. |
+| Worker on the reserved attachment | `ConsumeSessionToolPermission` | Rechecks the reviewer’s authority and consumes the approval at its expected revision. A second attempt conflicts. |
+
+Each request has at most three events and expires within five minutes.
+The connector checks the exact operation and argument digests and its
+execution lease before dispatch. If the consume reply is lost, the
+executor must reconcile the outcome. A consumed record alone cannot
+establish whether the tool ran.
+
+The reviewer’s grant can expire or be revoked before the request expires.
+The host checks authority again after recording a decision or consuming
+an approval. If access changes during the write, the caller can receive
+an error even though the event is durable. Refresh the request before
+deciding again. A connector that receives an error must stop. A consumed
+approval stays spent even when the connector never starts the tool.
+
 ## Outage and restore
 
 Replace one Team host against the same JetStream account and vault key.
@@ -274,6 +303,7 @@ boundary.
 | Prepared private batch | Replacement connector can receive the same content. The old attachment cannot acknowledge it |
 | Sealed sender turn with a pending reply | A [replacement connector](../how-to/serve-team-rosters.md#recover-a-reply-after-losing-the-sender-connector) can acknowledge the matching reply while the version 3 binding and independent approvals remain live. It cannot restore a retired claim. |
 | Session review input | Terminal answers and request IDs survive when the input histories remain. Live grants in `TEAM_INPUT_GRANTS` are rechecked. A pending request still needs the same single-message batch and attachment proof |
+| Session tool permissions | Preserve `TEAM_TOOL_PERMISSION_<hex tenant>`, `TEAM_TOOL_OPERATIONS` and `TEAM_TOOL_GRANTS`, including revocations. Reusing a snapshot or a previous consume reply cannot authorize another execution. |
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |
 | Role and Session bindings | Restore `TEAM_ROLE_ASSIGNMENTS` and `TEAM_SESSIONS`. Version 2 and 3 bindings also require the referenced revisions in `TEAM_SESSION_ASSIGNMENTS`. The host rechecks expiry, membership, placement and lifecycle |

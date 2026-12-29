@@ -1,0 +1,208 @@
+edition = "2024";
+
+package trogonai.teams.v1alpha1;
+
+import "buf/validate/validate.proto";
+import "trogonai/projects/projects/v1alpha1/identity.proto";
+import "trogonai/teams/v1alpha1/identity.proto";
+
+// Closed one-use human tool permission for one live Peer handoff operation.
+// The authenticated context supplies the caller and tenant. Callers reference
+// an opaque host-bound operation_id that the host resolves to a trusted
+// operation record; requests never carry an operation description, raw
+// arguments, actors, tokens, model text, Session IDs, grant data, or tool
+// authority. Status on a view never authorizes progress. Decisions are only
+// approve_once or deny; allow-always is not representable.
+service TeamToolPermissionService {
+  // Connector only. The host matches the authenticated Session and current
+  // attachment, resolves operation_id to the trusted operation record, and
+  // accepts at most one live request per handoff operation. The host assigns
+  // a stable request_id on first acceptance.
+  rpc RequestSessionToolPermission(RequestSessionToolPermissionRequest) returns (RequestSessionToolPermissionResponse);
+  // Signed person reads without attachment. Authenticated worker reads must
+  // include the current attachment proof.
+  rpc GetSessionToolPermission(GetSessionToolPermissionRequest) returns (GetSessionToolPermissionResponse);
+  // Signed person only. Closed decision; never free text or allow-always.
+  rpc DecideSessionToolPermission(DecideSessionToolPermissionRequest) returns (DecideSessionToolPermissionResponse);
+  // Connector only. Consumes one unused approve_once at the approved revision.
+  // Success is unambiguous and exactly once; a later identical call must not
+  // reissue success. Callers that need the durable outcome after a conflict
+  // must GetSessionToolPermission.
+  rpc ConsumeSessionToolPermission(ConsumeSessionToolPermissionRequest) returns (ConsumeSessionToolPermissionResponse);
+  // Connector only. Withdraws a pending or unused approval after attachment
+  // loss or host cancellation. Exact retries reuse request_id and revision.
+  rpc WithdrawSessionToolPermission(WithdrawSessionToolPermissionRequest) returns (WithdrawSessionToolPermissionResponse);
+}
+
+// Safe view of one protected tool-permission request. No raw arguments,
+// actors, tokens, model text, Session identity, or grant data. Status never
+// grants authority; the host rechecks live authority before acting.
+message SessionToolPermission {
+  option (buf.validate.message).cel = {
+    id: "session_tool_permission.decision_with_terminal_choice"
+    message: "decision is required exactly when state is approved or denied"
+    expression: "(this.state == 'approved' || this.state == 'denied') == has(this.decision)"
+  };
+  option (buf.validate.message).cel = {
+    id: "session_tool_permission.decision_matches_state"
+    message: "approved requires approve_once and denied requires deny"
+    expression: "(this.state != 'approved' || this.decision == 'approve_once') && (this.state != 'denied' || this.decision == 'deny')"
+  };
+
+  // Host-assigned stable ID for this handoff operation's permission request.
+  string request_id = 1 [(buf.validate.field).string.min_len = 1];
+  string handoff_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Opaque host-bound operation reference. Never an operation description.
+  string operation_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Optimistic concurrency for Decide, Consume, and Withdraw.
+  uint64 revision = 4 [(buf.validate.field).uint64.gt = 0];
+  // Host clock exclusive deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 5 [(buf.validate.field).uint64.gt = 0];
+  // pending | approved | denied | expired | withdrawn | consumed
+  string state = 6 [(buf.validate.field).string = {
+    in: [
+      "pending",
+      "approved",
+      "denied",
+      "expired",
+      "withdrawn",
+      "consumed"
+    ]
+  }];
+  // Present only when state is approved or denied.
+  // approve_once | deny
+  string decision = 7 [(buf.validate.field).string = {
+    in: [
+      "approve_once",
+      "deny"
+    ]
+  }];
+  // Host-verified operation name from the trusted operation record.
+  string operation_name = 8 [(buf.validate.field).string.min_len = 1];
+  // SHA-256 of the trusted operation identity bytes. Never raw arguments.
+  bytes operation_sha256 = 9 [(buf.validate.field).bytes.len = 32];
+  // SHA-256 of the trusted argument identity bytes. Never raw arguments.
+  bytes arguments_sha256 = 10 [(buf.validate.field).bytes.len = 32];
+}
+
+message RequestSessionToolPermissionRequest {
+  string handoff_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Opaque host-bound operation reference. The host resolves it to a trusted
+  // operation record; callers never supply an operation description.
+  string operation_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Live Peer attachment proof. Possession alone grants no authority without
+  // the authenticated connector Session; no raw secret is stored or carried.
+  string peer_id = 3 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 4 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 5 [(buf.validate.field).uint64.gt = 0];
+}
+
+message RequestSessionToolPermissionResponse {
+  SessionToolPermission permission = 1 [(buf.validate.field).required = true];
+}
+
+message GetSessionToolPermissionRequest {
+  option (buf.validate.message).cel = {
+    id: "get_session_tool_permission.attachment_all_or_nothing"
+    message: "worker attachment fields peer_id, connector_id and generation must appear together"
+    expression: "(has(this.peer_id) == has(this.connector_id)) && (has(this.peer_id) == has(this.generation))"
+  };
+
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string handoff_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string operation_id = 4 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  // Optional for a signed person. Required together for an authenticated worker.
+  string peer_id = 5 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 6 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 7 [(buf.validate.field).uint64.gt = 0];
+}
+
+message GetSessionToolPermissionResponse {
+  SessionToolPermission permission = 1 [(buf.validate.field).required = true];
+}
+
+message DecideSessionToolPermissionRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string handoff_id = 3 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string operation_id = 4 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string request_id = 5 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 6 [(buf.validate.field).uint64.gt = 0];
+  // approve_once | deny
+  string decision = 7 [(buf.validate.field).string = {
+    in: [
+      "approve_once",
+      "deny"
+    ]
+  }];
+}
+
+message DecideSessionToolPermissionResponse {
+  SessionToolPermission permission = 1 [(buf.validate.field).required = true];
+}
+
+message ConsumeSessionToolPermissionRequest {
+  string handoff_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string operation_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string request_id = 3 [(buf.validate.field).string.min_len = 1];
+  // Must be the live approved revision. Success is exactly once.
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  string peer_id = 5 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 6 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 7 [(buf.validate.field).uint64.gt = 0];
+}
+
+message ConsumeSessionToolPermissionResponse {
+  SessionToolPermission permission = 1 [(buf.validate.field).required = true];
+}
+
+message WithdrawSessionToolPermissionRequest {
+  string handoff_id = 1 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string operation_id = 2 [(buf.validate.field).string = {
+    min_len: 1
+    pattern: "^[A-Za-z0-9_-]{1,128}$"
+  }];
+  string request_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  string peer_id = 5 [(buf.validate.field).string.min_len = 1];
+  string connector_id = 6 [(buf.validate.field).string.min_len = 1];
+  uint64 generation = 7 [(buf.validate.field).uint64.gt = 0];
+}
+
+message WithdrawSessionToolPermissionResponse {
+  SessionToolPermission permission = 1 [(buf.validate.field).required = true];
+}

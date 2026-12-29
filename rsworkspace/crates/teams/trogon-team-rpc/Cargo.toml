@@ -47,6 +47,7 @@ chrono.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 hex.workspace = true
+sha2 = { workspace = true }
 uuid.workspace = true
 zeroize.workspace = true
 trogon-peer = { path = "../../peers/trogon-peer" }
@@ -83,7 +84,6 @@ jsonrpc-nats = { workspace = true }
 jsonwebtoken.workspace = true
 rand_core.workspace = true
 rsa.workspace = true
-sha2 = { workspace = true }
 tower = { workspace = true, features = ["util"] }
 trogon-project-membership-domain = { path = "../../policy/trogon-project-membership-domain" }
 trogon-decider-nats = { workspace = true }

@@ -4,6 +4,7 @@ mod channel;
 mod commands;
 pub mod input;
 pub mod role_policy;
+pub mod tool_permission;
 pub mod work;
 pub mod workflow;
 

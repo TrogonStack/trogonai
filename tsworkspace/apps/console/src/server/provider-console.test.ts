@@ -12,6 +12,7 @@ import {
   teamJob,
   teamRole,
   teams,
+  teamToolPermission,
   teamWork,
   workflowManagement,
 } from '@trogonai/proto';
@@ -34,6 +35,8 @@ import {
   teamMembershipPaths,
   teamRolePaths,
   teamRoleService,
+  teamToolPermissionPaths,
+  teamToolPermissionService,
   teamWorkPaths,
   teamWorkService,
   workflowPaths,
@@ -1460,6 +1463,25 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   ).toBe(true);
   expect(inputs.method.requestSessionInput.methodKind).toBe('unary');
   expect(teamInputPaths.has('/' + teamInputService + '/RequestSessionInput')).toBe(false);
+  const permissions = teamToolPermission.TeamToolPermissionService;
+  expect(permissions.typeName).toBe(teamToolPermissionService);
+  expect(teamToolPermissionPaths).toEqual(
+    new Set(
+      ['GetSessionToolPermission', 'DecideSessionToolPermission'].map(
+        (method) => '/' + teamToolPermissionService + '/' + method,
+      ),
+    ),
+  );
+  expect(
+    ['getSessionToolPermission', 'decideSessionToolPermission'].every(
+      (name) =>
+        permissions.method[name as 'getSessionToolPermission' | 'decideSessionToolPermission'].methodKind === 'unary',
+    ),
+  ).toBe(true);
+  expect(permissions.method.requestSessionToolPermission.methodKind).toBe('unary');
+  expect(teamToolPermissionPaths.has('/' + teamToolPermissionService + '/RequestSessionToolPermission')).toBe(false);
+  expect(teamToolPermissionPaths.has('/' + teamToolPermissionService + '/ConsumeSessionToolPermission')).toBe(false);
+  expect(teamToolPermissionPaths.has('/' + teamToolPermissionService + '/WithdrawSessionToolPermission')).toBe(false);
   expect(() => upstreamPort('TEAMS', 'https://other.example:443')).toThrow(/TEAMS/);
   const relayPort = await listen((_, res) => res.writeHead(500).end());
   for (const config of [
@@ -1477,6 +1499,7 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
       ...teamWorkPaths,
       ...teamJobPaths,
       ...teamInputPaths,
+      ...teamToolPermissionPaths,
     ])
       expect((await call('POST', path, workflowHeaders)).status).toBe(404);
   }
@@ -1530,6 +1553,7 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...teamWorkPaths,
     ...teamJobPaths,
     ...teamInputPaths,
+    ...teamToolPermissionPaths,
   ];
   for (const target of [
     workflowRpc,
@@ -1549,6 +1573,12 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['OpenJob', 'GetJob'].map((name) => '/' + teamJobService + '/' + name + '/'),
     ...['RequestSessionInput'].map((name) => '/' + teamInputService + '/' + name),
     ...['GetSessionInput', 'AnswerSessionInput'].map((name) => '/' + teamInputService + '/' + name + '/'),
+    ...['RequestSessionToolPermission', 'ConsumeSessionToolPermission', 'WithdrawSessionToolPermission'].map(
+      (name) => '/' + teamToolPermissionService + '/' + name,
+    ),
+    ...['GetSessionToolPermission', 'DecideSessionToolPermission'].map(
+      (name) => '/' + teamToolPermissionService + '/' + name + '/',
+    ),
   ])
     expect((await call('POST', target, headers)).status).toBe(404);
   for (const path of teamRpcPaths) {

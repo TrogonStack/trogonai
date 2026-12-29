@@ -45,6 +45,8 @@ message GetActivityResponse {
   // True only for hosts offering signed operator delegation. Absent or false on
   // older or disabled hosts; never grants authority by itself.
   bool can_manage_delegations = 8;
+  // The host offers one-use tool decisions. This flag conveys no authority.
+  bool session_tool_permissions_enabled = 9;
 }
 
 // Live observation of one managed Team member. Pins the Agent revision.

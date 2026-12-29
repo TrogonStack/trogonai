@@ -172,6 +172,7 @@ export type HandoffActivity = {
   canManageDelegations?: boolean;
   /** Observation only: host exposes session-input review choice. Absent on older hosts. */
   sessionInputEnabled?: boolean;
+  sessionToolPermissionsEnabled?: boolean;
   /** Exclusive cursor for the next older page. Absent when the host has no more. */
   nextBeforeHandoffId?: string;
 };
@@ -493,6 +494,7 @@ export function activityClient(tag: string): ActivityClient {
         canManageWork: response.canManageWork,
         ...(response.canManageRoles && { canManageRoles: true }),
         ...(response.canManageDelegations && { canManageDelegations: true }),
+        ...(response.sessionToolPermissionsEnabled && { sessionToolPermissionsEnabled: true }),
         ...(response.sessionInputEnabled && { sessionInputEnabled: true }),
         ...(nextBeforeHandoffId !== undefined ? { nextBeforeHandoffId } : {}),
       };

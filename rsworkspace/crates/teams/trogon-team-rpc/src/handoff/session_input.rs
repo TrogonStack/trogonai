@@ -21,7 +21,7 @@ use trogonai_proto::teams::{
 };
 
 use super::Host;
-use live::Proof;
+pub(super) use live::Proof;
 
 pub(super) struct Inputs {
     history: SessionInputs,
@@ -36,7 +36,7 @@ fn now() -> Result<UnixMillis, Error> {
     Ok(UnixMillis::new(value))
 }
 
-fn handoff(value: Option<&str>) -> Result<&str, Error> {
+pub(super) fn handoff(value: Option<&str>) -> Result<&str, Error> {
     value
         .filter(|id| {
             (1..=128).contains(&id.len())
