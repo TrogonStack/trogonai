@@ -1,6 +1,7 @@
 use super::*;
 use crate::console::constants::DELEGATION;
 use std::time::Duration;
+use trogon_team::{OperatorId, RolePolicyActor, RolePolicyEvent};
 
 fn get(agent: &str) -> GetDelegationRequest {
     GetDelegationRequest {
@@ -258,12 +259,104 @@ async fn signed_admin_grants_reduces_and_revokes_within_an_independent_ceiling()
     let cleared = send(&app, &operator, DELEGATION, "RevokeDelegation", &revoke, StatusCode::OK).await?;
     let cleared = RevokeDelegationResponse::decode_from_slice(&cleared)?;
     assert!(cleared.grant.as_option().is_none());
-    assert!(required_revision(cleared.policy_revision)? > cut_revision);
+    let cleared_revision = required_revision(cleared.policy_revision)?;
+    assert!(cleared_revision > cut_revision);
 
     let after = read_delegation(&app, &operator, "remy").await?;
     assert!(after.grant.as_option().is_none());
+    assert!(
+        after.ceiling.as_option().is_some(),
+        "independent ceiling stays current after revoke"
+    );
     assert_eq!(after.can_modify_grant, Some(true));
+    assert_eq!(after.policy_revision, Some(cleared_revision));
     assert!(remy.list_eligible_work(&list()).await.is_err_and(denied));
+
+    let actor = operator
+        .proxy
+        .authenticate(&operator.headers)
+        .await?
+        .credential()
+        .claims()
+        .subject_principal()?;
+    let operator_id = OperatorId::new(actor.principal_id().as_str())?;
+
+    // Stale operator revision cannot restore the grant under the live ceiling.
+    let mut restore = grant.clone();
+    restore.expected_revision = Some(cut_revision);
+    restore.expires_at_ms = Some(expires_at_ms(120_000)?);
+    send(
+        &app,
+        &operator,
+        DELEGATION,
+        "GrantDelegation",
+        &restore,
+        StatusCode::CONFLICT,
+    )
+    .await?;
+
+    // A lost ceiling (other Agent revision) cannot authorize restoration.
+    let mut lost = restore.clone();
+    lost.agent_revision = Some(2);
+    lost.expected_revision = Some(cleared_revision);
+    send(
+        &app,
+        &operator,
+        DELEGATION,
+        "GrantDelegation",
+        &lost,
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    let mut other_pin = get("remy");
+    other_pin.agent_revision = Some(2);
+    let missing_ceiling = GetDelegationResponse::decode_from_slice(
+        &send(&app, &operator, DELEGATION, "GetDelegation", &other_pin, StatusCode::OK).await?,
+    )?;
+    assert!(missing_ceiling.ceiling.as_option().is_none());
+    assert!(missing_ceiling.grant.as_option().is_none());
+    assert_eq!(missing_ceiling.closed, Some(false));
+
+    // Regrant under the current independent ceiling restores Work eligibility.
+    restore.expected_revision = Some(cleared_revision);
+    let restored = send(&app, &operator, DELEGATION, "GrantDelegation", &restore, StatusCode::OK).await?;
+    let restored = GrantDelegationResponse::decode_from_slice(&restored)?;
+    let restored_revision = required_revision(restored.policy_revision)?;
+    assert!(restored_revision > cleared_revision);
+    let live = restored
+        .grant
+        .as_option()
+        .ok_or_else(|| anyhow::anyhow!("missing restored grant"))?;
+    assert_eq!(live.roles, ["reviewer"]);
+    assert_eq!(live.capabilities, ["verify"]);
+    assert_eq!(live.claim_capacity, Some(5));
+    assert_eq!(remy.list_eligible_work(&list()).await?, expected_offers(1));
+
+    // Revocation and regrant retain the signed operator on the audit trail.
+    let history = setup.role_policy_history("remy", 1).await?;
+    assert_eq!(
+        history.iter().map(RolePolicyEvent::revision).collect::<Vec<_>>(),
+        [
+            ceiling,
+            granted_revision,
+            cut_revision,
+            cleared_revision,
+            restored_revision
+        ]
+    );
+    let RolePolicyEvent::RoleRevoked(revocation) = &history[3] else {
+        return Err(anyhow::anyhow!("expected grant revocation audit fact"));
+    };
+    assert_eq!(revocation.actor, RolePolicyActor::Operator(operator_id.clone()));
+    assert_eq!(revocation.operator, operator_id);
+    assert_eq!(revocation.issuer.as_str(), "policy-owner");
+    let RolePolicyEvent::RoleGranted(regrant) = history.last().ok_or_else(|| anyhow::anyhow!("empty history"))? else {
+        return Err(anyhow::anyhow!("expected restored grant audit fact"));
+    };
+    assert_eq!(regrant.operator, operator_id);
+    assert_eq!(regrant.issuer.as_str(), "policy-owner");
+    assert_eq!(regrant.claim_capacity.get(), 5);
+
     work.stop().await.map_err(|_| anyhow::anyhow!("stop work"))?;
     peers.stop().await.map_err(|_| anyhow::anyhow!("stop peers"))?;
     Ok(())
