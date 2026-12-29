@@ -189,6 +189,19 @@ impl History {
         }
     }
 
+    /// True only when this subject has never received a row. Any grant or
+    /// tombstone means the key is not absent.
+    #[cfg(any(test, feature = "team-sessions"))]
+    pub(super) async fn is_absent(&self, subject: &str) -> Result<bool, GrantError> {
+        self.require_subject(subject)?;
+        self.verify().await?;
+        match self.stream.get_last_raw_message_by_subject(subject).await {
+            Ok(_) => Ok(false),
+            Err(error) if error.kind() == LastRawMessageErrorKind::NoMessageFound => Ok(true),
+            Err(_) => Err(GrantError::Unavailable),
+        }
+    }
+
     async fn latest(&self, subject: &str) -> Result<StreamMessage, GrantError> {
         match self.stream.get_last_raw_message_by_subject(subject).await {
             Ok(message) => Ok(message),

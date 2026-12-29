@@ -14,7 +14,7 @@ pub(super) async fn provision(js: &Context, tenant: &TenantAccount) {
     js.create_stream(approval_stream_config(tenant)).await.unwrap();
 }
 
-fn expiry() -> u64 {
+pub(super) fn expiry() -> u64 {
     u64::try_from(
         (SystemTime::now() + AUTHORITY_LIFETIME)
             .duration_since(UNIX_EPOCH)

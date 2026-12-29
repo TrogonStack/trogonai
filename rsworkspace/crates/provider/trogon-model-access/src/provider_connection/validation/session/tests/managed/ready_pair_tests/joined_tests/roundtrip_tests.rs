@@ -5,12 +5,14 @@ use trogon_sealing::{
 };
 use trogon_team_rpc::{DirectAssignment, DirectRecovery};
 
+use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
-    session_rpc::{PreissuedSenderRecovery, SenderReconnect},
+    session_rpc::{ManagedSessionWorker, PreissuedSenderRecovery, SenderReconnect},
     validation::session::{
-        SENDER_RECOVERY_STREAM, SenderRecoveryJournal, sender_recovery_subjects, tests::history::sealing_authority,
+        AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM, SenderRecoveryJournal, SupervisedSessionScope,
+        TurnAccessPins, managed_turn_pins, sender_recovery_subjects, tests::history::sealing_authority,
     },
 };
 
@@ -24,6 +26,18 @@ async fn ready_pair_joined_rpc_two_preissued_guests_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_two_preissued_guests_autonomous_over_tls() {
     check(JoinedRpc::AssignedBothAutonomous).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_managed_over_tls() {
+    check(JoinedRpc::ManagedAssignedBoth).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls() {
+    check(JoinedRpc::ManagedAssignedBothAutonomous).await;
 }
 
 #[tokio::test]
@@ -42,6 +56,18 @@ async fn ready_pair_joined_rpc_two_owned_guests_over_tls() {
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_two_owned_guests_autonomous_over_tls() {
     check(JoinedRpc::OwnedBothAutonomous).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_owned_guests_managed_over_tls() {
+    check(JoinedRpc::ManagedOwnedBoth).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls() {
+    check(JoinedRpc::ManagedOwnedBothAutonomous).await;
 }
 
 #[tokio::test]
@@ -90,6 +116,66 @@ async fn pending_reply(host: &Host) -> trogonai_proto::teams::HandoffActivity {
     reply
 }
 
+async fn approve_exact_turn(
+    broker: &Broker,
+    session: &ManagedSession,
+    routes: &Routes,
+    route: &crate::provider_connection::validation::session::VerifiedReadyRoute,
+    turn_id: uuid::Uuid,
+    prompt: &str,
+) {
+    let actor = turn::caller(session, routes);
+    let pins = managed_turn_pins(ManagedTurnDriveParts {
+        actor: &actor,
+        outcome_writer: plan::outcome_writer(),
+        key: session.history.key.clone(),
+        plan_digest: *route.identity().plan_digest(),
+        execution_attempt_id: &route.launch().attempt,
+        started_digest: route.launch().start_digest,
+        request_id: turn_id,
+        prompt_text: prompt,
+    })
+    .unwrap();
+    let issuer = AttemptApprovals::open(&broker.turn_issuer().await, routes.tenant.clone())
+        .await
+        .unwrap();
+    issuer
+        .approve_turn(
+            &TurnAccessPins {
+                tenant: routes.tenant.clone(),
+                pins,
+            },
+            approvals::expiry(),
+        )
+        .await
+        .unwrap();
+}
+
+async fn assert_relay_busy(relay: &async_nats::Client, pinned: &PinnedSessionTurn) {
+    let (_, active) = guest_handoff::request_turn(relay, pinned, uuid::Uuid::new_v4(), "direct turn")
+        .await
+        .unwrap();
+    let response =
+        decode_reply::<RunSessionTurnResponse>(active.headers.as_ref(), &active.payload, ContentType::Protobuf);
+    assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 8));
+}
+
+enum InstalledPeer<A, B> {
+    Standard(Box<A>),
+    Managed(Box<B>),
+}
+
+// The standard and supervised runtimes have different concrete store types.
+// Keep the same enrollment and assertions for both paths.
+macro_rules! with_worker {
+    ($peer:expr, |$worker:ident| $body:expr) => {
+        match $peer {
+            InstalledPeer::Standard($worker) => $body,
+            InstalledPeer::Managed($worker) => $body,
+        }
+    };
+}
+
 impl ManagedSession {
     pub(super) async fn roundtrip(
         &self,
@@ -100,10 +186,28 @@ impl ManagedSession {
         model: &str,
         case: JoinedRpc,
     ) {
-        let owned = matches!(case, JoinedRpc::OwnedBoth | JoinedRpc::OwnedBothAutonomous);
+        let managed = matches!(
+            case,
+            JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedAssignedBothAutonomous
+                | JoinedRpc::ManagedOwnedBoth
+                | JoinedRpc::ManagedOwnedBothAutonomous
+        );
+        let releases = custody.audit.releases().len();
+        let owned = matches!(
+            case,
+            JoinedRpc::OwnedBoth
+                | JoinedRpc::OwnedBothAutonomous
+                | JoinedRpc::ManagedOwnedBoth
+                | JoinedRpc::ManagedOwnedBothAutonomous
+        );
         let signed = matches!(
             case,
-            JoinedRpc::AssignedBoth | JoinedRpc::OwnedBoth | JoinedRpc::LostSenderWorkerHostReplace
+            JoinedRpc::AssignedBoth
+                | JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedOwnedBoth
+                | JoinedRpc::OwnedBoth
+                | JoinedRpc::LostSenderWorkerHostReplace
         );
         let lost_worker = matches!(
             case,
@@ -176,24 +280,62 @@ impl ManagedSession {
             let issued = approvals::Issued::new(broker, session, routes, model).await;
             let (launch, policy) = issued.read(broker).await;
             let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
-            let host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
-            let attach = async |access| {
-                turn::storage(session)
-                    .attach_approved_worker(
-                        launch.clone(),
-                        access,
-                        session.history.admission.clone(),
-                        session.history.codec.clone(),
-                        host.clone(),
-                        turn::bound_guest(session.guest.as_ref().unwrap()),
-                    )
-                    .await
-            };
+            let mut host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
             let mut shared = policy.clone();
             shared.live = launch.live.clone();
-            assert!(matches!(attach(shared).await, Err(SettingsError::Policy)));
-            let worker = attach(policy).await.unwrap();
-            let upstream = Upstream::install(&worker.routes, row).await.unwrap();
+            let (worker, attached) = if managed {
+                let storage = turn::storage(session);
+                host.outcome_writer = plan::outcome_writer();
+                let runtime = SupervisedSessionScope {
+                    tenant: routes.tenant.clone(),
+                    key: session.history.key.clone(),
+                    caller: plan::launch_owner(),
+                }
+                .open(
+                    &storage.profile,
+                    session.js.clone(),
+                    &storage.snapshots,
+                    session.history.owners.clone(),
+                    session.history.codec.clone(),
+                )
+                .await
+                .unwrap();
+                let (attached, _) = storage
+                    .attach(launch, session.history.admission.clone(), session.history.codec.clone())
+                    .await
+                    .unwrap();
+                assert!(attached.review_lease(&shared).is_err());
+                let approvals = AttemptApprovals::open(&broker.approval_reader().await, routes.tenant.clone())
+                    .await
+                    .unwrap();
+                let worker = ManagedSessionWorker {
+                    routes: attached.clone(),
+                    runtime,
+                    access: Arc::new(policy),
+                    approvals,
+                    host,
+                    guest: turn::bound_guest(session.guest.as_ref().unwrap()),
+                };
+                (InstalledPeer::Managed(Box::new(worker)), attached)
+            } else {
+                let attach = async |access| {
+                    turn::storage(session)
+                        .attach_approved_worker(
+                            launch.clone(),
+                            access,
+                            session.history.admission.clone(),
+                            session.history.codec.clone(),
+                            host.clone(),
+                            turn::bound_guest(session.guest.as_ref().unwrap()),
+                        )
+                        .await
+                };
+                assert!(matches!(attach(shared).await, Err(SettingsError::Policy)));
+                let worker = attach(policy).await.unwrap();
+                let attached = worker.routes.clone();
+                (InstalledPeer::Standard(Box::new(worker)), attached)
+            };
+            let upstream = Upstream::install(&attached, row).await.unwrap();
             let revision = turn::revision(routes, &ready).await;
             let pinned = PinnedSessionTurn {
                 expected: session.expected_turn.clone(),
@@ -217,7 +359,7 @@ impl ManagedSession {
         };
         let (sender_approvals, sender, lead_config, lead_provider, lead_pin) =
             prepare(self, routes, "quinn", "checkout_lead", lead_sealing.clone()).await;
-        let (_review_approvals, reviewer, review_config, review_provider, review_pin) = prepare(
+        let (_review_approvals, review_worker, review_config, review_provider, review_pin) = prepare(
             reviewer,
             review_routes,
             "remy",
@@ -264,6 +406,13 @@ impl ManagedSession {
             }
             let prompt = check_review_prompt(&mut review_prompts, signed).await;
             ensure_assigned_prompt(&prompt, &task).unwrap();
+            if managed {
+                let relay = broker.relay().await;
+                assert_relay_busy(&relay, &review_pin).await;
+                assert_relay_busy(&relay, &lead_pin).await;
+                assert_eq!(custody.audit.releases().len(), releases);
+                approve_exact_turn(broker, reviewer, review_routes, &review, review_turn, &prompt).await;
+            }
             let reply = review_provider
                 .answer(review_turn, &review_pin, custody, &prompt)
                 .await
@@ -282,6 +431,10 @@ impl ManagedSession {
                     .iter()
                     .any(|entry| entry.reply_to.as_ref() == Some(&id) && entry.reserved_turns == Some(1))
             );
+            if managed {
+                assert_eq!(custody.audit.releases().len(), releases + 1);
+                approve_exact_turn(broker, self, routes, &author, lead_turn, &prompt).await;
+            }
             lead_provider
                 .answer_as(lead_turn, &lead_pin, custody, &prompt, "session-quinn")
                 .await
@@ -290,7 +443,7 @@ impl ManagedSession {
         };
         let run = async {
             let review = async {
-                let result = if owned {
+                let result = with_worker!(review_worker, |reviewer| if owned {
                     let inventory = OwnedSessionAssignment {
                         runtime: review_runtime.clone(),
                         expires_at_ms: u64::MAX,
@@ -309,12 +462,12 @@ impl ManagedSession {
                     reviewer
                         .run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending())
                         .await
-                };
+                });
                 assert_eq!(result.unwrap(), Some(()));
             };
             let lead = async {
                 if !lost_worker && !matches!(case, JoinedRpc::LostSenderResponse) {
-                    let result = if owned {
+                    let result = with_worker!(sender, |sender| if owned {
                         let inventory = OwnedSessionAssignment {
                             runtime: lead_runtime.clone(),
                             expires_at_ms: u64::MAX,
@@ -344,10 +497,13 @@ impl ManagedSession {
                         sender
                             .run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending())
                             .await
-                    };
+                    });
                     assert_eq!(result.unwrap(), Some(()));
                     return take_host.await.unwrap();
                 }
+                let InstalledPeer::Standard(sender) = sender else {
+                    panic!("expected standard recovery worker");
+                };
                 let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
                     .await
                     .unwrap();
@@ -601,8 +757,11 @@ impl ManagedSession {
             .unwrap();
         assert_eq!(
             sender_stream.get_info().await.unwrap().state.messages,
-            u64::from(lost_worker || matches!(case, JoinedRpc::AssignedBoth))
+            u64::from(lost_worker || (signed && !owned))
         );
+        if managed {
+            assert_eq!(custody.audit.releases().len(), releases + 2);
+        }
         assert!(lead_pin.expected.get().is_some() && review_pin.expected.get().is_some());
         // Activity is scoped to live bindings. Retirement must remove the rows.
         assert!(host.activity().await.unwrap().entries.is_empty());

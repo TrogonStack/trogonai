@@ -64,13 +64,23 @@ impl ResolveTurn for ApprovedTurn {
     }
 }
 
-impl ResolveTurn for &AttemptApprovals {
+pub(in crate::provider_connection) enum TurnInventory<'a> {
+    Immediate(&'a AttemptApprovals),
+    #[cfg(any(test, feature = "team-sessions"))]
+    Enrolled(&'a AttemptApprovals),
+}
+
+impl ResolveTurn for TurnInventory<'_> {
     async fn resolve(self, tenant: &TenantAccount, pins: &ManagedTurnPins) -> Result<ApprovedTurn, GrantError> {
-        self.watch_turn(TurnAccessPins {
+        let access = TurnAccessPins {
             tenant: tenant.clone(),
             pins: pins.clone(),
-        })
-        .await
+        };
+        match self {
+            Self::Immediate(reader) => reader.watch_turn(access).await,
+            #[cfg(any(test, feature = "team-sessions"))]
+            Self::Enrolled(reader) => reader.wait_for_turn(access).await,
+        }
     }
 }
 
@@ -390,10 +400,10 @@ where
             .await
     }
 
-    pub(crate) async fn execute_watched_turn<S, O, C, F, Fut>(
+    pub(in crate::provider_connection) async fn execute_watched_turn<S, O, C, F, Fut>(
         self: &Arc<Self>,
         runtime: &SupervisedSession<S, O, C>,
-        call: ManagedTurnCall<'_, &AttemptApprovals>,
+        call: ManagedTurnCall<'_, TurnInventory<'_>>,
         deliver: F,
     ) -> Result<TurnReply, TurnError>
     where
@@ -414,6 +424,23 @@ where
         self: &Arc<Self>,
         runtime: &SupervisedSession<S, O, C>,
         call: ManagedTurnCall<'_>,
+    ) -> Result<TurnReply, TurnError>
+    where
+        S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+        C: SessionFactCodec + 'static,
+    {
+        self.drive_managed_turn(runtime, call, TurnDrive::<NoDelivery>::Confirm)
+            .await
+    }
+
+    /// Confirm through a read-only approval inventory after the Started digest,
+    /// matching [`Self::execute_watched_turn`]. Never mints approvals.
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    pub(in crate::provider_connection) async fn confirm_watched_turn<S, O, C>(
+        self: &Arc<Self>,
+        runtime: &SupervisedSession<S, O, C>,
+        call: ManagedTurnCall<'_, TurnInventory<'_>>,
     ) -> Result<TurnReply, TurnError>
     where
         S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,

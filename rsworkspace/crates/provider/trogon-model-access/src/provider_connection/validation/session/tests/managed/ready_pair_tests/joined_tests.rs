@@ -49,6 +49,10 @@ pub(in super::super::super) enum JoinedRpc {
     AssignedReview,
     AssignedBoth,
     AssignedBothAutonomous,
+    ManagedAssignedBoth,
+    ManagedAssignedBothAutonomous,
+    ManagedOwnedBoth,
+    ManagedOwnedBothAutonomous,
     LostSenderResponse,
     LostSenderWorker,
     LostSenderWorkerHostReplace,
@@ -84,6 +88,8 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::GuestReview
             | JoinedRpc::AssignedReview
             | JoinedRpc::AssignedBoth
+            | JoinedRpc::ManagedAssignedBoth
+            | JoinedRpc::ManagedOwnedBoth
             | JoinedRpc::OwnedBoth
             | JoinedRpc::LostSenderWorkerHostReplace
             | JoinedRpc::AssignedReviewWithdrawn
@@ -257,6 +263,10 @@ impl ManagedSession {
         match case {
             JoinedRpc::AssignedBoth
             | JoinedRpc::AssignedBothAutonomous
+            | JoinedRpc::ManagedAssignedBoth
+            | JoinedRpc::ManagedAssignedBothAutonomous
+            | JoinedRpc::ManagedOwnedBoth
+            | JoinedRpc::ManagedOwnedBothAutonomous
             | JoinedRpc::LostSenderResponse
             | JoinedRpc::LostSenderWorker
             | JoinedRpc::LostSenderWorkerHostReplace

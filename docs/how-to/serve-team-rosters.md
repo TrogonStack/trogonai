@@ -277,6 +277,41 @@ of the Ready object.
    and checks the approval on each call, including retries. An altered
    prompt or withdrawn approval prevents delivery of a saved reply.
 
+### Approve both sides of a managed handoff
+
+Build with `trusted-acp-peer`. Attach two managed workers as above, each
+with its own Ready Session, preissued assignment and fresh turn ID.
+Keep the turn issuer separate from the workers.
+
+1. On the receiving worker, call
+   `ManagedSessionWorker::run_preissued_session_assignment_once` with the
+   expected sender. Select `SignedReview` to require a person's choice
+   before the prompt, or `Autonomous` to accept the assigned task directly.
+2. On the sending worker, call
+   `ManagedSessionWorker::run_preissued_session_reply_once` with the direct
+   assignment. This worker accepts only the reply to that assignment.
+3. Have the independent issuer check the received task and approve the
+   exact rendered prompt, including any signed review focus. For the
+   return turn, verify the reply against the send receipt before approving
+   the sender's prompt. Use the corresponding Session, actor, outcome
+   writer, attempt, plan digest and Started digest for each approval.
+
+The signed choice alone cannot start the model. Each reserved turn waits
+up to five seconds for its first approval. A mismatched, expired or
+withdrawn grant ends the turn. A direct RPC call reports busy during the
+reservation. Outside a reservation, RPC calls still require an approval
+that already exists.
+
+For an owner that issues an exclusive assignment at startup, use
+`run_owned_session_assignment_once` and `run_owned_session_reply_once`.
+Supply an `OwnedSessionAssignment` for each worker with that worker's
+runtime and expiry. Both workers still need separate turn approvals.
+
+With preissued assignments, use `run_journaled_session_reply_once` to
+retain the sender's request before dispatch. Bind the recovery journal
+to its own sealing authority. If the request conflicts with a retained
+request for the same attempt, the sender stops before sending.
+
 ### Retire an attempt after losing its supervisor
 
 First withdraw the launch and primary approvals and confirm that the

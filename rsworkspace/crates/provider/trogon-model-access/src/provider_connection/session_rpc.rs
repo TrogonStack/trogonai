@@ -261,6 +261,95 @@ fn denied() -> ServiceFault {
     fault(Code::PERMISSION_DENIED, "Session access denied")
 }
 
+/// Inputs for joining a restricted Peer to an already-admitted Session RPC.
+#[cfg(any(test, feature = "team-sessions"))]
+struct JoinedPeer<'a, E, L, S, A, C, W, Lease> {
+    installed: Installed<Lease>,
+    turns: Arc<Turns<W, Lease>>,
+    routes: Arc<SessionRoutes<E, L>>,
+    runtime: Arc<SessionRuntime<S, A, C>>,
+    access: Arc<ApprovedPrimaryAccess>,
+    js: &'a async_nats::jetstream::Context,
+    launch: OwnedPeerLaunch,
+    peer_client: async_nats::Client,
+    stop: CancellationToken,
+}
+
+/// Install the restricted Peer against an already-admitted Session RPC.
+/// Shared by [`SessionWorker`] and [`ManagedSessionWorker`] so reserved busy
+/// denial, cancellation and lifetime teardown stay identical.
+#[cfg(any(test, feature = "team-sessions"))]
+async fn finish_joined_peer<E, L, S, A, C, W, Lease, F, Fut, T>(
+    shutdown: &mut (impl Future<Output = ()> + Unpin),
+    joined: JoinedPeer<'_, E, L, S, A, C, W, Lease>,
+    worker: F,
+) -> Result<Option<T>, SessionPeerError>
+where
+    E: ReadyEvidenceReader + 'static,
+    L: ReadyLaunchAuthority + 'static,
+    L::Lease: 'static,
+    S: StreamRead<SessionKey> + 'static,
+    A: trogon_session_store::ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
+    C: SessionFactCodec + 'static,
+    W: TurnExecutor,
+    Lease: SessionAdmissionLease + 'static,
+    F: FnOnce(trogon_peer_nats::PeerRpcClient, OwnedSessionTurn) -> Fut,
+    Fut: Future<Output = T>,
+{
+    let JoinedPeer {
+        installed,
+        turns,
+        routes,
+        runtime,
+        access,
+        js,
+        launch,
+        peer_client,
+        stop,
+    } = joined;
+    let caller = Caller {
+        tenant: access.tenant.clone(),
+        person: access.reader.clone(),
+    };
+    let (project, connection) = turns.sole_key()?.clone();
+    let turn = OwnedSessionTurn::bind(turns, project, connection, caller);
+    let peer = routes.supervise_owned_peer_worker(runtime, &access, js, launch, peer_client, |rpc| async {
+        // Retire the RPC before storage cleanup. Retire a dispatched
+        // guest call even if the worker moved it to another task.
+        let _guard = stop.clone().drop_guard();
+        let _retire = turn.retire_on_drop();
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => None,
+            output = async move { worker(rpc, turn).await } => Some(output),
+        }
+    });
+    let mut requested = false;
+    let rpc = installed.run_until(async {
+        tokio::select! {
+            biased;
+            () = &mut *shutdown => requested = true,
+            () = stop.cancelled() => {},
+        }
+    });
+    // Poll RPC retirement first. Once ownership startup is polled it must
+    // finish its conditional writes and teardown even on cancellation.
+    let (served, owned) = tokio::join!(biased; rpc, async {
+        let _guard = stop.clone().drop_guard();
+        if stop.is_cancelled() {
+            return Ok(None);
+        }
+        peer.await
+    });
+    match (served, owned) {
+        (Err(rpc), Err(peer)) => Err(SessionPeerError::Both(rpc, peer)),
+        (Err(err), _) => Err(err.into()),
+        (_, Err(err)) => Err(err.into()),
+        (Ok(()), Ok(None)) if !requested => Err(TeamBindingError::Assignment.into()),
+        (Ok(()), Ok(output)) => Ok(output),
+    }
+}
+
 fn failure(error: TurnError) -> ServiceFault {
     match error {
         TurnError::Invalid => ServiceFault::invalid_argument("invalid Session turn"),
@@ -572,48 +661,23 @@ where
         let routes = self.routes.clone();
         let runtime = self.runtime.clone();
         let access = self.access.clone();
-        let caller = Caller {
-            tenant: access.tenant.clone(),
-            person: access.reader.clone(),
-        };
         let (installed, turns) = Self::install_with_stop(vec![self], &client, None, stop.clone(), dispatch).await?;
-        let (project, connection) = turns.sole_key()?.clone();
-        let turn = OwnedSessionTurn::bind(turns, project, connection, caller);
-        let peer = routes.supervise_owned_peer_worker(runtime, &access, js, launch, peer_client, |rpc| async {
-            // Retire the RPC before storage cleanup. Retire a dispatched
-            // guest call even if the worker moved it to another task.
-            let _guard = stop.clone().drop_guard();
-            let _retire = turn.retire_on_drop();
-            tokio::select! {
-                biased;
-                () = stop.cancelled() => None,
-                output = async move { worker(rpc, turn).await } => Some(output),
-            }
-        });
-        let mut requested = false;
-        let rpc = installed.run_until(async {
-            tokio::select! {
-                biased;
-                () = &mut shutdown => requested = true,
-                () = stop.cancelled() => {},
-            }
-        });
-        // Poll RPC retirement first. Once ownership startup is polled it must
-        // finish its conditional writes and teardown even on cancellation.
-        let (served, owned) = tokio::join!(biased; rpc, async {
-            let _guard = stop.clone().drop_guard();
-            if stop.is_cancelled() {
-                return Ok(None);
-            }
-            peer.await
-        });
-        match (served, owned) {
-            (Err(rpc), Err(peer)) => Err(SessionPeerError::Both(rpc, peer)),
-            (Err(err), _) => Err(err.into()),
-            (_, Err(err)) => Err(err.into()),
-            (Ok(()), Ok(None)) if !requested => Err(TeamBindingError::Assignment.into()),
-            (Ok(()), Ok(output)) => Ok(output),
-        }
+        finish_joined_peer(
+            &mut shutdown,
+            JoinedPeer {
+                installed,
+                turns,
+                routes,
+                runtime,
+                access,
+                js,
+                launch,
+                peer_client,
+                stop,
+            },
+            worker,
+        )
+        .await
     }
 
     pub(crate) async fn install(

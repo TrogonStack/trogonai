@@ -43,6 +43,7 @@ pub fn approval_subjects(tenant: &TenantAccount) -> String {
 /// owner may publish launch rows, only the model owner may publish primary
 /// rows, only the source owner may publish source rows, and only the turn
 /// owner may publish turn rows. The Session host needs read access only.
+#[derive(Clone)]
 pub struct AttemptApprovals {
     tenant: TenantAccount,
     history: History,
@@ -296,6 +297,28 @@ impl AttemptApprovals {
     pub async fn watch_turn(&self, pins: TurnAccessPins) -> Result<ApprovedTurn, GrantError> {
         let (live, deadline) = self.watch(self.turn(&pins)?).await?;
         Ok(ApprovedTurn::from_watch(pins, live, deadline))
+    }
+
+    /// A reserved Team handoff can arrive before its independent approval.
+    /// Wait only for an empty subject. Once any row exists, authenticate it
+    /// exactly once, including irreversible withdrawals and mismatched pins.
+    #[cfg(any(test, feature = "team-sessions"))]
+    pub(in crate::provider_connection) async fn wait_for_turn(
+        &self,
+        pins: TurnAccessPins,
+    ) -> Result<ApprovedTurn, GrantError> {
+        let approval = self.turn(&pins)?;
+        timeout(constants::WAIT_FOR_TURN, async {
+            while timeout(READ_TIMEOUT, self.history.is_absent(&approval.subject))
+                .await
+                .map_err(|_| GrantError::Unavailable)??
+            {
+                sleep(REFRESH_INTERVAL).await;
+            }
+            self.watch_turn(pins).await
+        })
+        .await
+        .map_err(|_| GrantError::Denied)?
     }
 
     /// Resolve the scheduler's exact StartExecutionAttempt and monitor withdrawal.
