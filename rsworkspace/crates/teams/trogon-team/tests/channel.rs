@@ -634,10 +634,7 @@ fn rejoin_at_exit_reserve_cannot_trap_remaining_reader() {
         .given(after_leave.iter().cloned())
         .when(cursor_cmd(last_post_rev + 1, "sol", last_post_rev))
         .then([cursor_advanced("sol", last_post_rev + 2, last_post_rev)]);
-    let after_sol = with_event(
-        after_leave,
-        cursor_advanced("sol", last_post_rev + 2, last_post_rev),
-    );
+    let after_sol = with_event(after_leave, cursor_advanced("sol", last_post_rev + 2, last_post_rev));
     TestCase::<LeaveChannel>::new()
         .given(after_sol.iter().cloned())
         .when(leave_cmd(last_post_rev + 2, "sol"))
