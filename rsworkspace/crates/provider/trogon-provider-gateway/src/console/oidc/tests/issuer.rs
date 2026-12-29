@@ -79,12 +79,16 @@ impl Issuer {
         })
     }
 
-    pub(super) async fn respond(&self, target: &str, status: &str, payload: Value) -> Vec<u8> {
+    pub(super) async fn accept_tls(&self) -> std::io::Result<tokio_rustls::server::TlsStream<tokio::net::TcpStream>> {
         let (stream, _) = tokio::time::timeout(Duration::from_secs(10), self.listener.accept())
             .await
             .expect("issuer request deadline")
             .unwrap();
-        let mut socket = BufReader::new(self.acceptor.accept(stream).await.unwrap());
+        self.acceptor.accept(stream).await
+    }
+
+    pub(super) async fn respond(&self, target: &str, status: &str, payload: Value) -> Vec<u8> {
+        let mut socket = BufReader::new(self.accept_tls().await.expect("issuer TLS handshake failed"));
         let mut line = String::new();
         socket.read_line(&mut line).await.unwrap();
         assert!(line.starts_with(&format!("{target} HTTP/1.1")));

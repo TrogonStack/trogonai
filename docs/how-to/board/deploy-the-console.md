@@ -74,6 +74,22 @@ relay:
   `relay.providerOAuth.existingSecret` to a Secret containing
   `provider-oauth.toml` and its callback keys.
 
+### Trust a private issuer CA
+
+Skip this step if the relay already trusts the issuer's HTTPS certificate.
+Otherwise, put the CA certificates in PEM format under `ca.crt` in a Secret
+in the Console namespace. Set `relay.oidc.issuerCASecret` to the Secret's
+name for direct sign-in or trusted proxy mode.
+
+The relay uses only that bundle for HTTPS requests to the issuer. It still
+checks the hostname. This setting leaves proxy mutual TLS and NATS trust
+unchanged. Configure Board separately with `BOARD_OIDC_CA_FILE` and make
+sure users' browsers trust the issuer.
+
+To rotate CAs, include both the old and new roots and restart the relay
+before changing the issuer certificate. Remove the old root and restart
+the relay again once the issuer serves the new chain.
+
 ### Restrict direct sign-in
 
 The relay verifies the ID token's signature, issuer, audience, subject,

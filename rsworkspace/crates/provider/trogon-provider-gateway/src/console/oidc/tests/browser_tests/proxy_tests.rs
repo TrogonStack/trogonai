@@ -58,14 +58,14 @@ fn jwt_app(issuer: &Issuer, relay: Relay, oauth: Option<oauth::Personal>) -> Rou
     )
 }
 
-fn proxy_claims(issuer: &Issuer) -> Value {
+pub(super) fn proxy_claims(issuer: &Issuer) -> Value {
     let mut body = claims(&issuer.issuer, UNIX_EPOCH.elapsed().unwrap().as_secs());
     body["sid"] = json!("first-session");
     body["preferred_username"] = json!("Reader");
     body
 }
 
-fn authorized(mut request: Request<Body>, token: &str) -> Request<Body> {
+pub(super) fn authorized(mut request: Request<Body>, token: &str) -> Request<Body> {
     let mut bearer = format!("Bearer {token}").parse::<header::HeaderValue>().unwrap();
     bearer.set_sensitive(true);
     request.headers_mut().append(header::AUTHORIZATION, bearer);

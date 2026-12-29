@@ -51,12 +51,9 @@ async fn main() -> Result<(), error::Error> {
                 tenant,
                 port,
                 provider_oauth,
-            } => {
-                let (auth, claim_policy) = auth.config(&origin)?;
-                console::run(&origin, auth, claim_policy, &tenant, port, provider_oauth.as_deref())
-                    .await
-                    .map_err(Into::into)
-            }
+            } => console::run(&origin, auth.config(&origin)?, &tenant, port, provider_oauth.as_deref())
+                .await
+                .map_err(Into::into),
             cli::Command::ServeProviderCredentials { access } => settings_rpc::run(access, credential_directory::serve)
                 .await
                 .map_err(Into::into),

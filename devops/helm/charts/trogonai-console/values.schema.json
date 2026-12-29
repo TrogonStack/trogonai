@@ -183,6 +183,11 @@
               "type": "string",
               "pattern": "^$|^https://[^/@?#\\s]+(/[^?#\\s]*)?$"
             },
+            "issuerCASecret": {
+              "type": "string",
+              "maxLength": 253,
+              "pattern": "^$|^[a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+            },
             "clientId": {
               "type": "string",
               "pattern": "^[^\\s,\\x00-\\x1f\\x7f-\\x9f]*$"

@@ -160,16 +160,19 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         };
         auth.config(&origin)
     };
-    let (scoped, claim_policy) = config(direct, &["--require-claim", "groups=console-users"]).unwrap();
-    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid"]);
+    let scoped = config(direct, &["--require-claim", "groups=console-users"]).unwrap();
+    assert_eq!(scoped.config.as_direct_oidc().unwrap().scopes.as_slice(), ["openid"]);
     let console_users = ClaimMatcher::new(WellKnownClaim::Groups, "console-users");
-    assert_eq!(claim_policy, ClaimPolicy::default().require(console_users));
+    assert_eq!(scoped.claim_policy, ClaimPolicy::default().require(console_users));
 
-    let (scoped, claim_policy) = config(direct, &["--require-verified-email"]).unwrap();
-    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
-    assert_eq!(claim_policy, ClaimPolicy::default().require_verified_email());
+    let scoped = config(direct, &["--require-verified-email"]).unwrap();
+    assert_eq!(
+        scoped.config.as_direct_oidc().unwrap().scopes.as_slice(),
+        ["openid", "email"]
+    );
+    assert_eq!(scoped.claim_policy, ClaimPolicy::default().require_verified_email());
 
-    let (scoped, claim_policy) = config(
+    let scoped = config(
         direct,
         &[
             "--require-claim=team groups=Console role=member",
@@ -180,18 +183,22 @@ fn console_requires_a_dedicated_origin_issuer_tenant_and_one_authentication_mode
         ],
     )
     .unwrap();
-    assert_eq!(scoped.as_direct_oidc().unwrap().scopes.as_slice(), ["openid", "email"]);
+    assert_eq!(
+        scoped.config.as_direct_oidc().unwrap().scopes.as_slice(),
+        ["openid", "email"]
+    );
     let team_groups = ClaimMatcher::new(ClaimType::try_new("team groups").unwrap(), "Console role=member");
     let expected = ClaimPolicy::default()
         .require(team_groups)
         .require(ClaimMatcher::new(WellKnownClaim::Amr, "pwd"))
         .require(ClaimMatcher::new(WellKnownClaim::Amr, "otp"))
         .require_verified_email();
-    assert_eq!(claim_policy, expected);
+    assert_eq!(scoped.claim_policy, expected);
     let config = |flags| {
-        config(flags, &[]).map(|(auth, claim_policy)| {
-            assert_eq!(claim_policy, Default::default());
-            auth
+        config(flags, &[]).map(|auth| {
+            assert_eq!(auth.claim_policy, Default::default());
+            assert!(auth.issuer_ca_file.is_none());
+            auth.config
         })
     };
     let direct = config(direct).unwrap();

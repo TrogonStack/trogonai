@@ -40,6 +40,12 @@ headers such as `X-Forwarded-User` as authentication. `trusted-proxy` and
 `jwt-only` discover the issuer's JWKS and verify issuer, audience, subject,
 expiry and tenant binding before a request reaches the relay.
 
+For an issuer that uses a private certificate authority, pass
+`--issuer-ca-file /path/to/ca.crt` in any mode. The relay reads the PEM
+bundle at startup and trusts only those roots for issuer discovery, signing
+key retrieval and direct token exchange. Without the flag, the relay uses
+its default TLS roots. Hostname verification stays enabled in both cases.
+
 In `direct-oidc` mode, restrict client access at the identity provider.
 By default the relay requests only `openid`. Repeat `--require-claim` to
 require every rule on the same verified ID token. For example, to require
