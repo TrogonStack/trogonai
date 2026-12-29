@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Smoke-test the selected release with no inherited model or filesystem access.
+set -euo pipefail
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "usage: linux-worker AGENT [HOSTED_GUEST|embedded]" >&2
+  exit 2
+fi
+root="$(cd "$(dirname "$0")" && pwd -P)"
+mounts=(-v "$(realpath "$1"):/worker/agent:ro" -v "$root/compare.py:/worker/compare.py:ro")
+options=()
+if [[ ${2:-} == embedded ]]; then
+  options+=(--embedded --verify-supervisor)
+elif [[ $# -eq 2 ]]; then
+  mounts+=(-v "$(realpath "$2"):/worker/hosted.wasm:ro")
+  options+=(--component /worker/hosted.wasm --verify-supervisor)
+fi
+docker run --rm --init --platform linux/amd64 --pull never --read-only --network none \
+  --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges=true \
+  --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m \
+  "${mounts[@]}" python:3.14-slim-bookworm \
+  python -B /worker/compare.py /worker/agent --rounds 1 --timeout 180 "${options[@]}"

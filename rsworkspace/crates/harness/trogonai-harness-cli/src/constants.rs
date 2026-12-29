@@ -23,6 +23,10 @@ pub(crate) const EMBED_CHECKER_VARIABLE: &str = "TROGONAI_AGENT_EMBED_CONTRACT_C
 )]
 pub(crate) const EMBED_APPROVER_VARIABLE: &str = "TROGONAI_AGENT_EMBED_CONTRACT_APPROVER";
 
+/// Hosted ACP guest compiled for the release's metered engine.
+#[allow(dead_code, reason = "The CLI build script reads this variable.")]
+pub(crate) const EMBED_HOSTED_ACP_VARIABLE: &str = "TROGONAI_AGENT_EMBED_HOSTED_ACP";
+
 /// The build variable naming the OTLP exporter component to embed, so a
 /// release can export its telemetry with nothing installed beside it.
 #[allow(

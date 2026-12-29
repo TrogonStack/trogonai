@@ -35,13 +35,17 @@ use trogonai_harness_contracts::{
 use trogonai_harness_gateway::{Capabilities, CapabilityResolver, ChatUrl};
 use trogonai_harness_host::workspace_directories::WorkspaceDirectories;
 use trogonai_harness_host::workspace_root_files::WorkspaceRootFiles;
-use trogonai_harness_host::{CancelToken, Host, NoFileSystem, NoSecretStore, NoUrlOpener, TraceContext, Tracer};
+use trogonai_harness_host::{
+    CancelToken, DiagnosticsRequest, DiagnosticsView, Host, NoSecretStore, NoUrlOpener, TraceContext, Tracer,
+};
+use trogonai_harness_mcp::runtime::{DynamicToolAdmission, DynamicToolCaller, DynamicToolDirectory};
 use trogonai_harness_permissions::auto_review::ReviewTiming;
 use trogonai_harness_permissions::{FileTargetPreparer, SessionGrants, WorkspaceTargets};
 use trogonai_harness_tooling::command_admission::{HumanApprovalProvenance, PermissionOutcome, ToolExecutionAuthority};
 use trogonai_harness_tooling::{
     AutomaticReview, CallJudgement, CommandHost, HookRuntimeView, HostSandboxDefault, OutputLimit, Registry,
 };
+use trogonai_harness_tools::lsp::{ReportStyle, render_report};
 use trogonai_harness_types::{
     Disposition, FinishedPrompt, HistoryTurn, Message, ModelId, ProviderAuthorization, ProviderUsage, ToolCall,
     ToolCallId, ToolLifecycleEvent, ToolName, TurnId, TurnPresentationOutcome,
@@ -52,6 +56,8 @@ use crate::conversation::PreparedTurn;
 use crate::host_provider::HostStreamProvider;
 use crate::rendering::feedback::change_diff;
 use crate::{AppRuntimeComposition, Runtime, WasiHttpTransport, WasiTimer, wit_tool};
+
+mod journal;
 
 pub(crate) struct ActiveAgent {
     pub future: LocalBoxFuture<'static, Result<(), String>>,
@@ -65,7 +71,8 @@ impl ActiveAgent {
         let running_cancel = cancel.clone();
         let mailbox = Arc::new(feedback::Mailbox::default());
         let reporting = Arc::clone(&mailbox);
-        let future = async move {
+        let owner = Rc::clone(&runtime);
+        let execute = async move {
             let PreparedTurn {
                 request,
                 user,
@@ -147,6 +154,14 @@ impl ActiveAgent {
             if let Some(children) = &children {
                 registry
                     .register(children.tool.clone())
+                    .map_err(|error| error.to_string())?;
+            }
+            if let Some(language) = &runtime.language {
+                registry
+                    .register(Arc::new(trogonai_harness_tools::lsp::LspTool::by_position(
+                        Arc::clone(&language.services),
+                        language.deadline,
+                    )))
                     .map_err(|error| error.to_string())?;
             }
             if let Some(broker) = &runtime.mcp {
@@ -274,6 +289,14 @@ impl ActiveAgent {
                 cancel: &running_cancel,
                 classifiers: &turn,
             };
+            let language_surface = runtime.language.as_ref().map(|language| {
+                trogonai_harness_agent::language_diagnostics::LanguageSurface {
+                    services: language.services.as_ref(),
+                    session: context.session_id.clone(),
+                    deadline: language.deadline,
+                    workspace_root: Some(root.clone()),
+                }
+            });
             let tools = ToolDispatchSeams {
                 preparation: &preparation,
                 permission: &permission,
@@ -301,7 +324,7 @@ impl ActiveAgent {
                     feedback: &turn.feedback,
                     committed: &turn,
                     deferred: None,
-                    language: None,
+                    language: language_surface.as_ref(),
                 },
                 authority: None,
                 skill_preparer: None,
@@ -436,8 +459,8 @@ impl ActiveAgent {
                 return Err(error);
             }
             result.map_err(|error| error.to_string())
-        }
-        .boxed_local();
+        };
+        let future = journal::run(owner, execute).boxed_local();
         Self {
             future,
             cancel,
@@ -612,9 +635,10 @@ impl AgentTurn<'_> {
         }
     }
 
-    /// Whether a call is the shared dispatch's to run: an MCP meta-tool, or an
-    /// MCP tool the broker serves. Everything else the terminal runs itself.
-    async fn runs_through_mcp(&self, call: &ToolCall) -> bool {
+    async fn uses_shared_dispatch(&self, call: &ToolCall) -> bool {
+        if call.name.as_str() == "lsp" && self.runtime.language.is_some() {
+            return true;
+        }
         if self.runtime.mcp.is_none() {
             return false;
         }
@@ -624,26 +648,26 @@ impl AgentTurn<'_> {
         self.mcp_serves(&call.name).await
     }
 
-    /// Runs an admitted MCP call through the shared dispatch, against the host's
-    /// broker, with this turn's permission deciding anything the call asks in turn.
-    async fn execute_mcp(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
-        let Some(broker) = self.runtime.mcp.clone() else {
-            return Ok(ToolExecutionResult::failure("no MCP broker is available"));
-        };
+    async fn execute_shared(&self, request: ToolExecutionRequest<'_>) -> Result<ToolExecutionResult, ToolRunError> {
+        let broker = self.runtime.mcp.as_deref();
         let rules = trogonai_harness_permissions::gate::RuleGate::new(self.rules.clone())
             .with_resolved_read_projection()
             .with_grants(request.session_grants.clone());
         let dispatcher = mcp_dispatcher(self.registry.clone(), Arc::new(rules), Arc::new(WasiTimer))
             .admitting(&self.session_id, &request.call);
         let context = self.call_context(request.call.id.clone());
-        let caller: Arc<dyn trogonai_harness_mcp::runtime::DynamicToolCaller> = broker.clone();
+        let caller = self
+            .runtime
+            .mcp
+            .clone()
+            .map(|broker| broker as Arc<dyn DynamicToolCaller>);
         let machine = trogonai_harness_agent::tool_runtime::ToolMachine {
             dispatcher: &dispatcher,
             context: &context,
             clock: self.runtime.clock.as_ref(),
-            dynamic_tools: Some(&caller),
-            admission: Some(broker.as_ref()),
-            directory: Some(broker.as_ref()),
+            dynamic_tools: caller.as_ref(),
+            admission: broker.map(|broker| broker as &dyn DynamicToolAdmission),
+            directory: broker.map(|broker| broker as &dyn DynamicToolDirectory),
             approver: request.approver,
             mutations: None,
             journal: None,
@@ -660,7 +684,7 @@ impl AgentTurn<'_> {
         let host = Host::builder(
             trogonai_harness_host::Capabilities::SANDBOXED,
             self.runtime.clock.clone(),
-            Arc::new(NoFileSystem),
+            Arc::new(WorkspaceRootFiles::new(self.runtime.workspace_root.clone().into())),
             Arc::new(WasiHttpTransport),
             Arc::new(NoSecretStore),
             Arc::new(NoUrlOpener),
@@ -867,7 +891,22 @@ impl ToolExecutor for AgentTurn<'_> {
                 ));
             };
             return match retained.0.commit(approver, &self.cancel).await {
-                Ok(outcome) => {
+                Ok(mut outcome) => {
+                    if !outcome.is_error
+                        && matches!(request.call.name.as_str(), "write_file" | "edit_file")
+                        && let Some(language) = &self.runtime.language
+                        && let Some(report) = mutation_diagnostics(
+                            language,
+                            &self.session_id,
+                            &self.runtime.workspace_root,
+                            retained.0.proof().canonical_target_path(),
+                            &self.cancel,
+                        )
+                        .await
+                    {
+                        outcome.content.push('\n');
+                        outcome.content.push_str(&report);
+                    }
                     let mut execution = crate::finish_tool_outcome(&request, outcome);
                     if execution.status == trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success {
                         execution.diff_entry = change_diff(retained.0.preview());
@@ -910,8 +949,8 @@ impl ToolExecutor for AgentTurn<'_> {
                 Err(error) => Ok(ToolExecutionResult::failure(error.to_string())),
             };
         }
-        if self.runs_through_mcp(&request.call).await {
-            return self.execute_mcp(request).await;
+        if self.uses_shared_dispatch(&request.call).await {
+            return self.execute_shared(request).await;
         }
         let command = request.lifecycle_id.clone().filter(|_| {
             self.registry
@@ -931,8 +970,8 @@ impl ToolExecutor for AgentTurn<'_> {
         let call = self.runtime.execute_tool_call(request);
         let cancelled = self.cancel.cancelled();
         futures_util::pin_mut!(call, cancelled);
-        match futures_util::future::select(call, cancelled).await {
-            futures_util::future::Either::Left((result, _)) => {
+        match futures_util::future::select(cancelled, call).await {
+            futures_util::future::Either::Right((result, _)) => {
                 if let (Some(id), Ok(execution)) = (command, &result)
                     && presentation::produced_command_output(execution)
                 {
@@ -940,11 +979,40 @@ impl ToolExecutor for AgentTurn<'_> {
                 }
                 result
             }
-            futures_util::future::Either::Right(_) => Err(ToolRunError::Cancelled),
+            futures_util::future::Either::Left(_) => Err(ToolRunError::Cancelled),
         }
     }
     fn format_error(&self, name: &ToolName, error: &ToolRunError) -> String {
         format!("{name}: {error}")
+    }
+}
+
+// A guest mutation carries a preview and digests, not the full preimage needed
+// for a native change-tracker handoff. The server reads the committed file.
+async fn mutation_diagnostics(
+    language: &trogonai_harness_acp::server::OpenedLanguage,
+    session: &trogonai_harness_types::SessionId,
+    workspace: &str,
+    path: &str,
+    cancel: &CancelToken,
+) -> Option<String> {
+    let root = WorkspaceRoot::new(workspace).ok()?;
+    let paths = [std::path::PathBuf::from(path)];
+    if !root.contains(&paths[0]) || cancel.is_cancelled() {
+        return None;
+    }
+    let report = language.services.diagnostics(DiagnosticsRequest {
+        session,
+        paths: &paths,
+        view: DiagnosticsView::Changes,
+        deadline: language.deadline,
+        cancel,
+    });
+    let cancelled = cancel.cancelled();
+    futures_util::pin_mut!(report, cancelled);
+    match futures_util::future::select(cancelled, report).await {
+        futures_util::future::Either::Left(_) => None,
+        futures_util::future::Either::Right((report, _)) => render_report(&report, Some(&root), ReportStyle::AfterStep),
     }
 }
 
@@ -1295,6 +1363,7 @@ impl CallClassifier for AgentTurn<'_> {
             .get(&call.name)
             .filter(|tool| {
                 call.name.as_str() != "ask_user_question"
+                    && (call.name.as_str() != "lsp" || self.runtime.language.is_none())
                     && !MCP_META_TOOLS.contains(&call.name.as_str())
                     && (call.name.as_str() != "subagent" || self.children.is_none())
                     && !self.runtime.host_definitions.iter().any(|definition| {

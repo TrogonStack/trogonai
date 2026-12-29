@@ -7,8 +7,7 @@ use wit_bindgen::rt::async_support::{FutureReader, StreamReader, StreamResult};
 
 use crate::bindings::trogonstack::trogonai::hosted_model::{self, ExchangeError};
 use crate::bindings::trogonstack::trogonai::types::Field;
-
-const CHUNK_BYTES: usize = 16 * 1024;
+use crate::constants::CHUNK_BYTES;
 
 /// The host's model route. `url` only recognizes requests meant for it; the
 /// host never learns a destination from the guest.
