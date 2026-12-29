@@ -1,3 +1,9 @@
+use buffa::Enumeration as _;
+use grpc_nats_micro::{
+    ContentType, ServiceFault,
+    status_codec::{Outcome, decode_reply, encode_reply},
+};
+
 use super::*;
 
 const REVIEWER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -136,11 +142,6 @@ fn missing_message_or_status_never_confirms_delivery() {
 }
 
 fn status_error(code: Code) -> Result<PeerRpcClientError> {
-    use buffa::Enumeration as _;
-    use grpc_nats_micro::{
-        ContentType, ServiceFault,
-        status_codec::{Outcome, decode_reply, encode_reply},
-    };
     let fault = ServiceFault::new(trogonai_proto::google::rpc::Status {
         code: code.to_i32(),
         ..Default::default()

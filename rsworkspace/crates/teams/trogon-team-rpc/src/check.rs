@@ -1,6 +1,8 @@
 //! Bounded loopback status probe for the Team host process itself.
 
-use std::{net::SocketAddr, time::Duration};
+mod constants;
+
+use std::net::SocketAddr;
 
 use anyhow::{Result, ensure};
 use clap::Parser;
@@ -10,11 +12,8 @@ use tokio::{
     time::timeout,
 };
 
-/// Fixed innocuous status path shared with the Console listener.
-pub(super) const LIVENESS_PATH: &str = "/-/liveness";
-
-const BUDGET: Duration = Duration::from_secs(2);
-const RESPONSE_LIMIT: usize = 1024;
+pub(super) use constants::LIVENESS_PATH;
+use constants::{BUDGET, RESPONSE_LIMIT};
 
 /// Probe the local Team host status endpoint and exit.
 #[derive(Parser, Debug)]

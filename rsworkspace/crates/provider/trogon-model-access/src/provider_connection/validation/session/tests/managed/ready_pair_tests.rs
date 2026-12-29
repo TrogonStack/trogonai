@@ -3,13 +3,13 @@
 mod broker;
 mod guest_handoff;
 mod host;
-mod joined;
+mod joined_tests;
 mod peer;
-mod preissued;
+mod preissued_tests;
 
 pub(in super::super) use broker::Broker;
 use host::Host;
-pub(in super::super) use joined::JoinedRpc;
+pub(in super::super) use joined_tests::JoinedRpc;
 use std::future;
 use std::sync::Arc;
 use std::time::Duration;

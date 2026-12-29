@@ -1,4 +1,4 @@
-mod membership;
+mod membership_tests;
 
 use super::super::{agent, issuer::Issuer};
 use super::*;

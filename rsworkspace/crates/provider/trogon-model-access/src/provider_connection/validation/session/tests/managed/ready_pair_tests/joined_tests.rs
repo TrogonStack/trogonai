@@ -4,6 +4,7 @@ mod assigned;
 
 use std::{future, num::NonZeroU32, sync::Arc, time::Duration};
 
+use agent_client_protocol::v1::schema::{ContentBlock, PromptRequest};
 use futures_util::StreamExt;
 use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::sync::oneshot;
@@ -23,9 +24,10 @@ use super::super::{
     team_membership,
     team_publication::binding_key,
 };
+use super::guest_handoff::{self, PinnedSessionTurn, Upstream};
 use super::{Broker, Host, attach_reviewer, mapping, peer};
 use crate::provider_connection::{
-    session_rpc::{SessionPeerError, SessionWorker},
+    session_rpc::{PreissuedSessionReview, PreissuedSessionReviewError, SessionPeerError, SessionWorker},
     settings_rpc::SettingsError,
     transport::tests::custody_tests::SessionCustody,
 };
@@ -401,7 +403,6 @@ impl ManagedSession {
                 assert_eq!(access.resolve("quinn").await, Err(TeamServiceError::Denied));
             }
             JoinedRpc::AssignedReview => {
-                use super::guest_handoff::{PinnedSessionTurn, Upstream};
                 let lead = routes
                     .own_team_session(
                         self.history.runtime.clone(),
@@ -445,7 +446,6 @@ impl ManagedSession {
                 let mut prompts = observe_prompts(&observer).await;
                 let task = peer::assignment_text().await.unwrap();
                 let responder = broker.agent_client("remy").await;
-                use crate::provider_connection::session_rpc::{PreissuedSessionReview, PreissuedSessionReviewError};
                 let config = |caller: &str| PreissuedSessionReview {
                     broker: account.clone(),
                     peer: broker.requester(caller),
@@ -593,7 +593,6 @@ impl ManagedSession {
                     let (start, start_worker) = oneshot::channel();
                     let (completed, mut completion) = oneshot::channel();
                     let (release, released) = oneshot::channel();
-                    use super::guest_handoff::{self, PinnedSessionTurn};
                     let row = super::super::provider_wire::ProviderWire::for_driver(&review_policy.driver);
                     let responder = if direct {
                         Some(broker.agent_client("remy").await)
@@ -867,8 +866,6 @@ async fn observe_prompts(observer: &async_nats::Client) -> async_nats::Subscribe
 }
 
 async fn check_review_prompt(prompts: &mut async_nats::Subscriber, review: bool) -> String {
-    use agent_client_protocol::v1::schema::{ContentBlock, PromptRequest};
-
     let frame = tokio::time::timeout(Duration::from_secs(20), prompts.next())
         .await
         .unwrap()

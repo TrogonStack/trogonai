@@ -20,7 +20,5 @@ fn review_errors_keep_prompt_and_credentials_out_of_display() {
     let error = PreissuedSessionReviewError::Turn;
     let shown = error.to_string();
     assert_eq!(shown, "invalid Session turn arguments");
-    assert!(!shown.to_lowercase().contains("prompt"));
-    assert!(!shown.to_lowercase().contains("cred"));
-    assert!(!format!("{error:?}").contains("nats"));
+    assert_eq!(format!("{error:?}"), "Turn");
 }
