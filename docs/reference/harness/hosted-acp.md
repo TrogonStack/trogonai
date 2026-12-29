@@ -237,7 +237,8 @@ does not guarantee a hit after proxy translation.
 Answer each request using its JSON-RPC ID. By default a checkpoint accepts only
 `{"messages":[]}` or `{"messages":["new user input"]}` with nonblank strings
 in arrival order. A missing field, an error or a malformed answer cannot
-authorize a call. Cancel the turn if the host cannot check for new messages.
+authorize a call. A failed model checkpoint ends the turn with `refusal`.
+Send `session/cancel` to cancel the turn if the host cannot check for new messages.
 
 | Request | Host responsibility |
 | --- | --- |

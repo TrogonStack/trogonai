@@ -1,4 +1,5 @@
 use trogonai_harness_types::ToolCall;
+use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
 
 use super::*;
 use crate::permission_recovery::PERMISSION_RECOVERY_FINAL_GUIDANCE;
@@ -1043,7 +1044,6 @@ fn history_window_respects_input_capacity_even_when_the_target_is_larger() {
 
 #[test]
 fn history_window_accounts_for_runtime_notes_before_keeping_an_exchange() {
-    use trogonai_harness_types::context_note::{ContextNote, ContextNoteKind, PersistedContextNote};
     let mut turn = AssistantHistoryTurn::new(UserTurn::new("task"), "done");
     turn.execution.context_notes.push(PersistedContextNote {
         after_tool_steps: 0,

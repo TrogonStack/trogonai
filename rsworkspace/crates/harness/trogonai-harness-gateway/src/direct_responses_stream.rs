@@ -14,10 +14,11 @@ use trogonai_harness_host::cancel::CancelToken;
 use trogonai_harness_host::http::{HttpError, ResponseBody};
 use trogonai_harness_types::{HttpStatus, ToolCallId, ToolName};
 
+use crate::diagnostic::oversized_request_detail;
 use crate::responses_reducer::{Reducer, ReducerError, ResponsesStreamSink, StreamLimits};
 use crate::sse::{SseError, SseReadError, SseReader, SseSource};
 use crate::stall::{StallWindow, StreamStallWatch};
-use crate::stream_failure::{StreamFailureKind, failure_kind, oversized_request_detail, refusal_kind};
+use crate::stream_failure::{StreamFailureKind, failure_kind, refusal_kind};
 
 struct BufferSource<'a> {
     buffer: &'a [u8],

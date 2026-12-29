@@ -14,7 +14,7 @@ use trogonai_harness_acp::hosted::HostedRoute;
 use trogonai_harness_acp::jsonrpc::Reader;
 use trogonai_harness_acp::prompt::handle_prompt::AcpPromptHandler;
 use trogonai_harness_acp::server::{ServerHost, current_target_os};
-use trogonai_harness_acp::wasm_sessions::{VolatileStore, WasmSessionBackend};
+use trogonai_harness_acp::session_backend::NoSessionBackend;
 use trogonai_harness_config::{Auth, Registry};
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host_on};
 use trogonai_harness_host::{CancelToken, Environment, NoEnvironment, Tracer};
@@ -76,10 +76,13 @@ fn serve() -> Result<(), String> {
     if let Some(hooks) = &hooks {
         state.connection.borrow_mut().lifecycle_view = hooks.view();
     }
-    let backend = Rc::new(WasmSessionBackend::new(VolatileStore::default()));
     futures_executor::block_on(async {
         state
-            .serve_async(Reader::new(reader), backend, Rc::new(AcpPromptHandler))
+            .serve_async(
+                Reader::new(reader),
+                Rc::new(NoSessionBackend),
+                Rc::new(AcpPromptHandler),
+            )
             .await;
         state.shutdown().await;
     });

@@ -174,10 +174,10 @@ fn bytes_that_are_not_json_are_told_apart_from_json_that_is_not_a_message() {
 #[test]
 fn every_frame_shape_is_one_line_ending_in_a_newline() {
     let mut writer = Writer::new(Collected::default());
-    let params = serde_json::json!({"a": 1});
+    let params = json!({"a": 1});
 
     writer
-        .write_response(Some(&RequestId::Integer(1)), &serde_json::json!({}))
+        .write_response(Some(&RequestId::Integer(1)), &json!({}))
         .expect("the sink accepts it");
     writer
         .write_error(None, &RpcError::new(error_code::METHOD_NOT_FOUND, "no such method"))
@@ -297,11 +297,12 @@ fn hosted_errors_bound_receipts_without_losing_the_failure_or_repeating_batches(
     assert!(data["hosted"].get("calls").is_none());
     assert!(data["hosted"].get("history").is_none());
 
+    let tool_call_id = "sent\n\"quoted\"\\";
     let unknown = RpcError {
         code: error_code::INTERNAL_ERROR,
         message: "reconcile".into(),
         data: Some(ErrorData::ToolOutcomeUnknown {
-            tool_call_id: "sent".into(),
+            tool_call_id: tool_call_id.into(),
             batches: json!([[oversized]]),
         }),
     }
@@ -309,7 +310,7 @@ fn hosted_errors_bound_receipts_without_losing_the_failure_or_repeating_batches(
     .with_hosted(json!({"toolBatches":[[]], "receivedMessageIds":["seen"]}));
     let data = unknown.data.expect("error data").to_value();
     assert_eq!(data["code"], "TOOL_OUTCOME_UNKNOWN");
-    assert_eq!(data["toolCallId"], "sent");
+    assert_eq!(data["toolCallId"], tool_call_id);
     assert_eq!(data["hosted"]["metadataUnavailable"], "frame_limit");
     assert_eq!(data["hosted"]["receivedMessageIds"], json!(["seen"]));
     assert!(data.get("toolBatches").is_none());

@@ -24,6 +24,20 @@ pub fn error_message(status: HttpStatus, detail: &str) -> String {
     http_diagnostic(status, detail, Some(title), MAX_PUBLISHED_ERROR_BYTES)
 }
 
+/// Keeps a `413` readable as one once it travels as a bad request.
+pub(crate) fn oversized_request_detail(detail: String) -> String {
+    let rendered = detail
+        .strip_prefix("API request failed · ")
+        .unwrap_or(&detail)
+        .strip_prefix("HTTP 413")
+        .is_some_and(|after| after.is_empty() || after.starts_with(": ") || after.starts_with(" · "));
+    if rendered || crate::stream_failure::names_oversized_request(&detail) {
+        detail
+    } else {
+        error_message(HttpStatus::new(413), &detail)
+    }
+}
+
 /// What a retry policy is told when a request failed.
 ///
 /// The same body without the headline: a policy reads the status, the provider

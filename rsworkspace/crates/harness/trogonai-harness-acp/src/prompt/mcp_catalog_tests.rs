@@ -2041,6 +2041,40 @@ fn kinds_of(events: &[Value]) -> Vec<&str> {
 }
 
 #[test]
+fn hosted_model_checkpoint_refusal_leaves_the_session_uncancelled() {
+    let init = crate::wire::InitializeRequest {
+        host_tools_manifest: Some(json!([])),
+        ..Default::default()
+    };
+    let params = json!({"protocolVersion":1,"clientCapabilities":{"_meta":{"libtrogonai":{
+        "instructions":"","hosted":{"version":1,"maxSteps":1}
+    }}}});
+    let (hosted, limit, _) = crate::hosted::HostedTurn::parse(&init, Some(&params), Arc::default()).unwrap();
+    let provider = ScriptedModel::new([]);
+    let (sink, _child, handles) = setup(provider.clone(), false, init.host_tools_manifest);
+    handles.connection.borrow_mut().hosted = Some(Arc::new(hosted));
+    handles.session.settings_mut().agent_step_limit = limit;
+    let mut turn = Box::pin(AcpPromptHandler.handle_prompt(handles.clone(), request(&handles)));
+    poll_pending(turn.as_mut());
+    let checkpoint = frames(&sink)
+        .into_iter()
+        .find(|frame| frame["method"] == "_libtrogonai/before_model_call")
+        .expect("hosted model checkpoint");
+    assert!(handles.outbound.deliver(
+        checkpoint["id"].as_u64().unwrap(),
+        Some(json!({"messages":"invalid"})),
+        None
+    ));
+
+    let outcome = futures_util::FutureExt::now_or_never(turn)
+        .expect("a malformed answer must stop the turn immediately")
+        .unwrap();
+    assert_eq!(outcome, TerminalOutcome::StopReason(StopReason::Refused));
+    assert!(!handles.session.cancel_flag.load(Ordering::SeqCst));
+    assert!(provider.requests().is_empty());
+}
+
+#[test]
 fn hosted_exclusive_calls_report_policy_denials_without_an_approval_wait() {
     let manifest = json!([{
         "name":"send", "description":"Send", "inputSchema":{"type":"object"}, "exclusive":true

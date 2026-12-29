@@ -22,11 +22,10 @@ use trogonai_harness_types::{ProviderUsage, SessionId, ToolCallId, ToolName};
 use crate::HostState;
 use crate::core::trogonstack::trogonai_telemetry::{sink, types};
 
+mod constants;
 mod gate;
 
-const MAX_IDENTIFIER_BYTES: usize = 128;
-const MAX_SHORT_LABEL_BYTES: usize = 64;
-const MAX_CONTEXT_PATH_BYTES: usize = 256;
+use constants::{MAX_CONTEXT_PATH_BYTES, MAX_IDENTIFIER_BYTES, MAX_SHORT_LABEL_BYTES};
 
 impl sink::Host for HostState {
     fn enabled(&mut self) -> bool {

@@ -2,13 +2,10 @@
 //! the provider names.
 
 use serde_json::{Map, Value};
-use trogonai_harness_contracts::provider::{ProviderError, refuses_for_quota};
+use trogonai_harness_contracts::provider::refuses_for_quota;
 use trogonai_harness_types::HttpStatus;
 
-use crate::retry::is_retryable_status;
-
-const MISSING_MODEL: &str = "model_not_found";
-const REQUEST_TOO_LARGE: &str = "request_too_large";
+use crate::constants::{MISSING_MODEL, REQUEST_TOO_LARGE};
 
 /// How a non-success HTTP status is classified for a direct Responses turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,34 +121,6 @@ pub fn names_missing_model(detail: &str) -> bool {
 #[must_use]
 pub fn names_oversized_request(detail: &str) -> bool {
     names_code(detail, REQUEST_TOO_LARGE)
-}
-
-/// Keeps a `413` readable as one once it travels as a bad request.
-pub(crate) fn oversized_request_detail(detail: String) -> String {
-    let rendered = detail
-        .strip_prefix("API request failed · ")
-        .unwrap_or(&detail)
-        .strip_prefix("HTTP 413")
-        .is_some_and(|after| after.is_empty() || after.starts_with(": ") || after.starts_with(" · "));
-    if rendered || names_oversized_request(&detail) {
-        detail
-    } else {
-        crate::error_message(HttpStatus::new(413), &detail)
-    }
-}
-
-/// Turns a retryable upstream refusal that names a missing model into the
-/// bad request it is, so nothing spends another attempt on it.
-#[must_use]
-pub fn settle_missing_model(error: ProviderError) -> ProviderError {
-    match error {
-        ProviderError::Upstream { status, message }
-            if is_retryable_status(HttpStatus::new(status)) && names_missing_model(&message) =>
-        {
-            ProviderError::BadRequest(message)
-        }
-        error => error,
-    }
 }
 
 fn names_code(detail: &str, code: &str) -> bool {

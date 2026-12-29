@@ -10,18 +10,7 @@ use trogonai_harness_telemetry::{
     ContextRuleAction, ContextRuleLoadReason, ContextRuleOmission, TelemetryRecord, TelemetrySink,
 };
 
-/// Maximum records admitted per sink within one export window, aligned with
-/// `otlp_export::BUFFERED_RECORDS`.
-pub(super) const DEFAULT_WINDOW_LIMIT: usize = 4096;
-
-/// Export window duration, aligned with `otlp_export::SEND_INTERVAL`.
-pub(super) const DEFAULT_WINDOW: Duration = Duration::from_secs(10);
-
-/// Maximum distinct record identities retained for duplicate suppression.
-pub(super) const DEFAULT_DEDUPE_CAPACITY: usize = 4096;
-
-/// Upper bound on live sinks tracked concurrently in the host registry.
-const MAX_TRACKED_SINKS: usize = 1024;
+use super::constants::{DEFAULT_DEDUPE_CAPACITY, DEFAULT_WINDOW, DEFAULT_WINDOW_LIMIT, MAX_TRACKED_SINKS};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum ContextRuleActionKey {
