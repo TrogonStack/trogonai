@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArchiveIcon, MessagesSquareIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -23,6 +23,7 @@ import {
 } from './channel-client';
 import { MemberChannelFlow } from './member-channel-flow';
 import { MemberFlowDetail } from './member-flow-detail';
+import { useTeamMutation } from './use-team-mutation';
 
 /** Domain `ChannelState::validate_references` mention cardinality. */
 const MAX_CHANNEL_MENTIONS = 128;
@@ -133,12 +134,11 @@ function ChannelView({
     setPending(undefined);
   };
 
-  const successor = useMutation({
+  const successor = useTeamMutation({
     mutationFn: async (input: { id: string; revision: bigint }) => {
       await transport.createChannel({ project, teamId, channelId: input.id });
       return input;
     },
-    retry: false,
     onSuccess: () => void queries.invalidateQueries({ queryKey: listKey }),
   });
 
@@ -294,7 +294,7 @@ function ChannelView({
     else setChannelId(next);
   };
 
-  const create = useMutation({
+  const create = useTeamMutation({
     mutationFn: (nextChannelId: string) => transport.createChannel({ project, teamId, channelId: nextChannelId }),
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
@@ -309,7 +309,7 @@ function ChannelView({
     },
   });
 
-  const join = useMutation({
+  const join = useTeamMutation({
     mutationFn: (expectedRevision: bigint) => transport.joinChannel({ project, teamId, channelId, expectedRevision }),
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
@@ -321,7 +321,7 @@ function ChannelView({
     },
   });
 
-  const leave = useMutation({
+  const leave = useTeamMutation({
     mutationFn: (expectedRevision: bigint) => transport.leaveChannel({ project, teamId, channelId, expectedRevision }),
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
@@ -334,8 +334,7 @@ function ChannelView({
     },
   });
 
-  const archive = useMutation({
-    retry: false,
+  const archive = useTeamMutation({
     mutationFn: (expectedRevision: bigint) =>
       transport.archiveChannel({ project, teamId, channelId, expectedRevision }),
     onError: (err) => {
@@ -347,7 +346,7 @@ function ChannelView({
     },
   });
 
-  const post = useMutation({
+  const post = useTeamMutation({
     mutationFn: ({
       expectedRevision,
       requestId,
@@ -380,7 +379,7 @@ function ChannelView({
     },
   });
 
-  const markRead = useMutation({
+  const markRead = useTeamMutation({
     mutationFn: ({ expectedRevision, cursor }: { expectedRevision: bigint; cursor: bigint }) =>
       transport.advanceReaderCursor({ project, teamId, channelId, expectedRevision, cursor }),
     onError: (err) => {

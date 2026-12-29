@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { GitForkIcon, RefreshCwIcon } from 'lucide-react';
 import { useContext, useEffect, useMemo, useState } from 'react';
 
@@ -28,6 +28,7 @@ import {
 } from './direct-routes-client';
 import { MemberFlowDetail } from './member-flow-detail';
 import { MemberRouteInspector } from './member-route-inspector';
+import { useTeamMutation } from './use-team-mutation';
 
 function routesKey(tag: string, project: string, teamId: string) {
   return ['team-direct-routes', tag, project, teamId] as const;
@@ -180,7 +181,7 @@ function DirectRoutesView({
     return false;
   };
 
-  const save = useMutation({
+  const save = useTeamMutation({
     mutationFn: (input: {
       requestId: string;
       expectedRevision: bigint;
