@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Verify local Team handoffs with a model executable"
+#USAGE flag "--all" help="Include both Session ownership paths, signed decline, assignment withdrawal and host replacement"
 #USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
 #USAGE flag "--decline" help="Also verify that a signed decline skips the reviewer model"
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
@@ -21,10 +22,22 @@ cases=(
   ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls
 )
 decline_case=ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls
+withdrawn_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls
 APPLE="${usage_apple:-false}"
 HOST_REPLACEMENT="${usage_host_replacement:-false}"
+DECLINE="${usage_decline:-false}"
 scratch=""
 agent=""
+
+if [[ "${usage_all:-false}" == "true" ]]; then
+  HOST_REPLACEMENT=true
+  DECLINE=true
+  cases+=(
+    ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls
+    ready_pair_joined_rpc_two_owned_guests_managed_over_tls
+    "$withdrawn_case"
+  )
+fi
 
 if [[ "$HOST_REPLACEMENT" == "true" ]]; then
   cases+=(
@@ -32,7 +45,7 @@ if [[ "$HOST_REPLACEMENT" == "true" ]]; then
   )
 fi
 
-if [[ "${usage_decline:-false}" == "true" ]]; then
+if [[ "$DECLINE" == "true" ]]; then
   cases+=("$decline_case")
 fi
 
@@ -82,7 +95,7 @@ compile_apple_agent() {
 # Only emit fixed diagnostics. A failed assertion in the raw Bazel stream
 # may include a prompt. A signed decline must skip the reviewer entirely.
 require_results() {
-  awk -v expected="${cases[*]}" -v decline="$decline_case" '
+  awk -v expected="${cases[*]}" -v decline="$decline_case" -v withdrawn="$withdrawn_case" '
     BEGIN {
       count = split(expected, names, " ")
       for (i = 1; i <= count; ++i) wanted[names[i]] = 1
@@ -104,13 +117,15 @@ require_results() {
     }
     function reject(reason) { print reason > "/dev/stderr"; exit 1 }
     END {
+      if (!summaries) reject("Bazel did not report a handoff test summary. Check the build and test runner.")
       if (!passed) reject("live handoff reported zero passing tests")
       if (ignored) reject("live handoff reported ignored tests")
       if (!ok || summaries != 1 || failed || passed != count) reject("unexpected live handoff test results")
       for (name in wanted) {
-        reviews = (name == decline ? 0 : 1)
+        reviews = (name == decline || name == withdrawn ? 0 : 1)
+        replies = (name == withdrawn ? 0 : 1)
         if (seen[name] != 1 || calls[name, "author"] != 1 ||
-            calls[name, "session-remy"] + 0 != reviews || calls[name, "session-quinn"] != 1)
+            calls[name, "session-remy"] + 0 != reviews || calls[name, "session-quinn"] + 0 != replies)
           reject("missing real-model completions or duplicate calls in " name)
       }
     }
@@ -132,7 +147,12 @@ export TROGONAI_TEAM_TEST_AGENT="$agent"
 
 case_count=${#cases[@]}
 completion_count=$((case_count * 3))
-if [[ "${usage_decline:-false}" == "true" ]]; then
+if [[ "${usage_all:-false}" == "true" ]]; then
+  completion_count=$((completion_count - 2))
+  printf '%s\n' 'Checking that withdrawal blocks both managed turns...'
+  printf '%s\n' 'Checking both preissued assignments and assignments issued by each Session owner...'
+fi
+if [[ "$DECLINE" == "true" ]]; then
   completion_count=$((completion_count - 1))
   printf '%s\n' 'Checking that a signed decline skips the reviewer model...'
 fi
@@ -159,7 +179,7 @@ bazel test \
   "$TEST_TARGET" 2>&1 | require_results || {
     status=("${PIPESTATUS[@]}")
     if ((status[0] != 0)); then
-      printf 'Bazel handoff run failed (exit %s). Check Docker and model availability.\n' "${status[0]}" >&2
+      printf 'Bazel handoff run failed (exit %s).\n' "${status[0]}" >&2
       exit "${status[0]}"
     fi
     exit "${status[1]}"
