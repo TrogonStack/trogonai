@@ -5,9 +5,7 @@ use super::session_assignment::{SessionAssignmentRecord, is_sha256_hex};
 
 use super::{TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 
-/// An exclusive claim on independently issued inventory. A legacy publisher
-/// must never confirm this record and obtain its revocation receipt.
-pub(super) const CLAIMED_BINDING_VERSION: u64 = 3;
+use crate::constants::CLAIMED_BINDING_VERSION;
 
 /// Trusted Session owner record written into `TEAM_SESSIONS`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

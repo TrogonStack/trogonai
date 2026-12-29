@@ -29,6 +29,7 @@ use crate::provider_connection::{
 };
 
 /// The owner takes the route and identity from Ready admission before receiving the prompt.
+#[derive(Clone)]
 pub(super) struct PinnedSessionTurn {
     pub(super) expected: super::super::plan::ExpectedTurn,
     pub(super) key: trogon_session_store::SessionKey,
@@ -39,8 +40,13 @@ pub(super) struct PinnedSessionTurn {
     pub(super) revision: u64,
 }
 
-/// Publish one framed prompt on the installed Session RPC and decode the sealed reply.
-async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &str) -> Result<RunSessionTurnResponse> {
+/// Use the restricted relay to exercise the actual signed Session endpoint.
+pub(super) async fn request_turn(
+    client: &Client,
+    pinned: &PinnedSessionTurn,
+    turn: Uuid,
+    prompt: &str,
+) -> Result<(RunSessionTurnRequest, async_nats::Message)> {
     let query = RunSessionTurnRequest {
         parent_node_id: pinned.project.clone(),
         connection_id: pinned.connection.clone(),
@@ -66,6 +72,11 @@ async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &s
         .await
         .map_err(|_| anyhow!("Session RPC turn timed out"))?
         .ok_or_else(|| anyhow!("missing Session RPC reply"))?;
+    Ok((query, reply))
+}
+
+async fn run(client: &Client, pinned: &PinnedSessionTurn, turn: Uuid, prompt: &str) -> Result<RunSessionTurnResponse> {
+    let (query, reply) = request_turn(client, pinned, turn, prompt).await?;
     let response: RunSessionTurnResponse = decode_reply(reply.headers.as_ref(), &reply.payload, ContentType::Protobuf)
         .map_err(|_| anyhow!("Session RPC reply failed"))?;
     ensure!(
@@ -89,21 +100,56 @@ pub(super) async fn serve(
     let (prompt, reply) = tokio::time::timeout(Duration::from_secs(90), incoming.recv())
         .await?
         .ok_or_else(|| anyhow!("no ACP prompt"))?;
-    let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
-    *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
-        row.uri(),
-        listener.local_addr()?,
-        ServerName::try_from(row.host())?,
-        connector,
-        Duration::from_secs(60),
-    ));
-    let turn = Uuid::new_v4();
-    let upstream = async {
+    let text = serve_turn(Endpoint::Rpc(client), routes, row, pinned, custody, prompt).await?;
+    reply.send(text.clone()).map_err(|_| anyhow!("ACP handler closed"))?;
+    Ok(text)
+}
+
+pub(super) enum Endpoint {
+    Rpc(Client),
+    Owned(session_rpc::OwnedSessionTurn),
+}
+
+pub(super) struct Upstream {
+    listener: tokio::net::TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    row: ProviderWire,
+}
+
+impl Upstream {
+    pub(super) async fn install(routes: &Routes, row: ProviderWire) -> Result<Self> {
+        let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
+        *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
+            row.uri(),
+            listener.local_addr()?,
+            ServerName::try_from(row.host())?,
+            connector,
+            Duration::from_secs(60),
+        ));
+        Ok(Self {
+            listener,
+            acceptor,
+            row,
+        })
+    }
+
+    pub(super) async fn answer(
+        self,
+        turn: Uuid,
+        pinned: &PinnedSessionTurn,
+        custody: &SessionCustody,
+        prompt: &str,
+    ) -> Result<String> {
+        let Self {
+            listener,
+            acceptor,
+            row,
+        } = self;
         let (socket, _) = listener.accept().await?;
         let mut tls = acceptor.accept(socket).await?;
-        let (headers, body) = read_request(&mut tls, row.body(&prompt).len()).await;
-        row.assert_request(&headers, &body, &prompt, custody);
-        let text = peer::review_model(&prompt).await?;
+        let (headers, body) = read_request(&mut tls, row.body(prompt).len()).await;
+        row.assert_request(&headers, &body, prompt, custody);
+        let text = peer::review_model(prompt).await?;
         ensure!(!text.trim().is_empty(), "empty model output");
         // The Session journal scopes the caller's RPC UUID to the owner
         // and Session. Pin that identity separately from the wire reply.
@@ -119,12 +165,41 @@ pub(super) async fn serve(
         tls.write_all(&row.reply_with_text(&text, "", 1)).await?;
         tls.shutdown().await?;
         Ok::<_, anyhow::Error>(text)
+    }
+}
+
+/// Install the local TLS upstream before either path can execute the guest.
+pub(super) async fn serve_turn(
+    endpoint: Endpoint,
+    routes: &Routes,
+    row: ProviderWire,
+    pinned: PinnedSessionTurn,
+    custody: &SessionCustody,
+    prompt: String,
+) -> Result<String> {
+    let provider = Upstream::install(routes, row).await?;
+    let turn = Uuid::new_v4();
+    let upstream = provider.answer(turn, &pinned, custody, &prompt);
+    let dispatch = async {
+        match endpoint {
+            Endpoint::Rpc(client) => {
+                let response = run(&client, &pinned, turn, &prompt).await?;
+                Ok::<_, anyhow::Error>((response.text, response.model))
+            }
+            Endpoint::Owned(owned) => {
+                let revision = trogon_decider_runtime::StreamPosition::try_new(pinned.revision).unwrap();
+                let response = owned
+                    .run(revision, turn, prompt.clone())
+                    .await
+                    .map_err(|_| anyhow!("owned Session turn failed"))?;
+                Ok((response.text, response.model))
+            }
+        }
     };
-    let (response, text) = tokio::try_join!(run(&client, &pinned, turn, &prompt), upstream)?;
+    let ((sealed, model), text) = tokio::try_join!(dispatch, upstream)?;
     ensure!(
-        response.text == text && response.model == row.model_name(),
+        sealed == text && model == row.model_name(),
         "unexpected sealed provider response"
     );
-    reply.send(response.text).map_err(|_| anyhow!("ACP handler closed"))?;
-    Ok(text)
+    Ok(sealed)
 }

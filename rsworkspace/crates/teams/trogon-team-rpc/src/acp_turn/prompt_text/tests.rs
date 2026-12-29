@@ -45,6 +45,21 @@ fn meta_carries_stable_message_identity() {
     let meta = prompt_meta(&id);
     assert_eq!(meta.get("message_id"), Some(&json!("message_1")));
     assert_eq!(meta["peer"]["message_id"], json!("message_1"));
+    assert_eq!(peer_message_id(&meta), Some("message_1"));
+}
+
+#[test]
+fn peer_message_id_rejects_non_peer_forms() {
+    assert!(peer_message_id(&serde_json::Map::new()).is_none());
+    let mut top_only = serde_json::Map::new();
+    top_only.insert("message_id".into(), json!("message_1"));
+    assert!(peer_message_id(&top_only).is_none());
+    let mut peer_string = top_only.clone();
+    peer_string.insert("peer".into(), json!("message_1"));
+    assert!(peer_message_id(&peer_string).is_none());
+    let mut mismatched = top_only;
+    mismatched.insert("peer".into(), json!({"message_id": "message_2"}));
+    assert!(peer_message_id(&mismatched).is_none());
 }
 
 #[test]

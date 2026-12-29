@@ -3,7 +3,10 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream::kv;
+use buffa::Message;
+use trogon_session_store::wire;
 use trogon_team_nats::{ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount};
+use uuid::Uuid;
 
 use super::super::super::TeamBindingError;
 use super::{ManagedSession, Routes, grants, team_membership, team_publication::fixture_runtime};
@@ -148,9 +151,6 @@ impl ManagedSession {
     }
 
     async fn append_during_monitor(&self) {
-        use buffa::Message;
-        use trogon_session_store::wire;
-        use uuid::Uuid;
         let history = &self.history;
         let mut message = wire::CanonicalMessage {
             message_id: Uuid::new_v4().to_string(),

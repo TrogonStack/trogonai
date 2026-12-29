@@ -607,3 +607,116 @@ fn post_admit_shares_capacity_decision_without_sealed_payload() {
         .when(post_cmd(last_post_rev, "crowding"))
         .then_error(ChannelError::HistoryLimit);
 }
+
+#[test]
+fn rejoin_at_exit_reserve_cannot_trap_remaining_reader() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+    let at_reserve = history_until(last_post_rev, &["ada", "sol"]);
+    TestCase::<LeaveChannel>::new()
+        .given(at_reserve.iter().cloned())
+        .when(leave_cmd(last_post_rev, "ada"))
+        .then([left("ada", last_post_rev + 1)]);
+    let after_leave = with_event(at_reserve, left("ada", last_post_rev + 1));
+
+    // A rejoin (or any new join) would consume the slot sol still needs to catch up,
+    // leave, and keep the open-channel archive reserve.
+    TestCase::<JoinChannel>::new()
+        .given(after_leave.iter().cloned())
+        .when(join_cmd(last_post_rev + 1, "ada"))
+        .then_error(ChannelError::HistoryLimit);
+    TestCase::<JoinChannel>::new()
+        .given(after_leave.iter().cloned())
+        .when(join_cmd(last_post_rev + 1, "kit"))
+        .then_error(ChannelError::HistoryLimit);
+
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(after_leave.iter().cloned())
+        .when(cursor_cmd(last_post_rev + 1, "sol", last_post_rev))
+        .then([cursor_advanced("sol", last_post_rev + 2, last_post_rev)]);
+    let after_sol = with_event(after_leave, cursor_advanced("sol", last_post_rev + 2, last_post_rev));
+    TestCase::<LeaveChannel>::new()
+        .given(after_sol.iter().cloned())
+        .when(leave_cmd(last_post_rev + 2, "sol"))
+        .then([left("sol", last_post_rev + 3)]);
+    TestCase::<ArchiveChannel>::new()
+        .given(with_event(after_sol, left("sol", last_post_rev + 3)).iter().cloned())
+        .when(archive_cmd(last_post_rev + 3))
+        .then([archived(last_post_rev + 4)]);
+}
+
+#[test]
+fn rejoin_with_capacity_starts_a_new_visibility_generation() {
+    let limit = trogon_team::CHANNEL_HISTORY_LIMIT.get();
+    // Headroom for leave → absent post → rejoin, while sol keeps catch-up, leave,
+    // and the open-channel archive reserve.
+    let tip = limit - 7;
+    let base = history_until(tip, &["ada", "sol"]);
+    TestCase::<LeaveChannel>::new()
+        .given(base.iter().cloned())
+        .when(leave_cmd(tip, "ada"))
+        .then([left("ada", tip + 1)]);
+    let after_leave = with_event(base, left("ada", tip + 1));
+    let while_away = ChannelEvent::Posted(MessagePosted {
+        scope: scope(),
+        revision: tip + 2,
+        message_id: MessageId::new("while-away").unwrap(),
+        sender: principal("sol"),
+        payload: payload((tip as u8).wrapping_add(2)),
+        reply_to: None,
+        mentions: vec![],
+        dedup_key: IdempotencyKey::new("dedup-while-away").unwrap(),
+    });
+    TestCase::<PostToChannel>::new()
+        .given(after_leave.iter().cloned())
+        .when(PostToChannel::new(
+            stream(),
+            NonZeroU64::new(tip + 1).unwrap(),
+            principal("sol"),
+            MessageId::new("while-away").unwrap(),
+            IdempotencyKey::new("dedup-while-away").unwrap(),
+            payload((tip as u8).wrapping_add(2)),
+            None,
+            vec![],
+        ))
+        .then([while_away.clone()]);
+    let after_absent_post = with_event(after_leave, while_away);
+
+    TestCase::<JoinChannel>::new()
+        .given(after_absent_post.iter().cloned())
+        .when(join_cmd(tip + 2, "ada"))
+        .then([joined("ada", tip + 3)]);
+    let after_rejoin = with_event(after_absent_post, joined("ada", tip + 3));
+
+    let state = ChannelState::replay(&stream(), &after_rejoin).unwrap();
+    assert_eq!(state.join_revision(&principal("ada")), Some(tip + 3));
+    assert_eq!(state.cursor(&principal("ada")), Some(tip + 3));
+    assert!(state.posted(&MessageId::new(format!("m{tip}")).unwrap()).is_some());
+    assert!(state.posted(&MessageId::new("while-away").unwrap()).is_some());
+    assert!(!state.is_visible_to(&principal("ada"), tip));
+    assert!(!state.is_visible_to(&principal("ada"), tip + 2));
+    let visible = filter_visible_events(&state, &principal("ada"), &after_rejoin, None, 16).unwrap();
+    assert!(visible.is_empty());
+    let clamped = filter_visible_events(&state, &principal("ada"), &after_rejoin, Some(2), 16).unwrap();
+    assert!(clamped.is_empty());
+
+    // Sol still has catch-up and leave room after the rejoin consumed a slot.
+    TestCase::<AdvanceReaderCursor>::new()
+        .given(after_rejoin.iter().cloned())
+        .when(cursor_cmd(tip + 3, "sol", tip + 2))
+        .then([cursor_advanced("sol", tip + 4, tip + 2)]);
+    let after_sol = with_event(after_rejoin, cursor_advanced("sol", tip + 4, tip + 2));
+    TestCase::<LeaveChannel>::new()
+        .given(after_sol.iter().cloned())
+        .when(leave_cmd(tip + 4, "sol"))
+        .then([left("sol", tip + 5)]);
+    let after_sol_left = with_event(after_sol, left("sol", tip + 5));
+    TestCase::<LeaveChannel>::new()
+        .given(after_sol_left.iter().cloned())
+        .when(leave_cmd(tip + 5, "ada"))
+        .then([left("ada", tip + 6)]);
+    TestCase::<ArchiveChannel>::new()
+        .given(with_event(after_sol_left, left("ada", tip + 6)).iter().cloned())
+        .when(archive_cmd(tip + 6))
+        .then([archived(tip + 7)]);
+}

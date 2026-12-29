@@ -132,5 +132,30 @@ impl PrimaryGrantAuthority for ApprovedPrimaryAccess {
     }
 }
 
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+impl<E> super::SessionRoutes<E, ApprovedLaunch> {
+    /// Pin both approval generations across Ready verification, inventory
+    /// lookup and installation. A replacement cannot inherit a pending review.
+    pub(in crate::provider_connection) fn review_lease(
+        &self,
+        access: &ApprovedPrimaryAccess,
+    ) -> Result<trogon_session_plan::CombinedLease<ApprovalLease, ApprovalLease>, SessionRouteError> {
+        let launch = &self.launches;
+        if access.tenant != launch.launch.tenant
+            || access.key != launch.launch.key
+            || access.attempt != launch.launch.attempt
+            || launch.live.same_channel(&access.live)
+        {
+            return Err(SessionRouteError::Attestation);
+        }
+        let lease = trogon_session_plan::CombinedLease::new(
+            ApprovalLease::acquire(&launch.live, launch.deadline),
+            ApprovalLease::acquire(&access.live, access.deadline),
+        );
+        lease.require_live().map_err(|_| SessionRouteError::Attestation)?;
+        Ok(lease)
+    }
+}
+
 #[cfg(test)]
 mod tests;

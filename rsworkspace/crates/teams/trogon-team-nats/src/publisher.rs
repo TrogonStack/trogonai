@@ -12,7 +12,7 @@ use trogon_team_service::TeamServiceError;
 
 use crate::{
     authority::Authority,
-    constants::{TEAM_SESSIONS, VALUE_LIMIT},
+    constants::{CLAIMED_BINDING_VERSION, TEAM_SESSIONS, VALUE_LIMIT},
 };
 pub use receipt::AssignedSessionBinding;
 pub use session_assignment::{
@@ -192,7 +192,7 @@ impl TeamSessionPublisher {
         }
         let mut desired = SessionOwnerRecord::from_assignment(plan, &assignment, assignment_revision)?;
         if matches!(mode, AssignedPublish::ClaimNonexclusiveAt(_)) {
-            desired.version = record::CLAIMED_BINDING_VERSION;
+            desired.version = CLAIMED_BINDING_VERSION;
         }
         let binding_revision = self.insert(&desired, binding_mode).await?;
         let receipt = AssignedSessionBinding {

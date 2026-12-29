@@ -520,8 +520,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
-    let mut expected = 2;
-    for (request_id, text) in [("one", "first"), ("two", "second"), ("three", "third")] {
+    for (expected, request_id, text) in [(2, "one", "first"), (3, "two", "second"), (4, "three", "third")] {
         let post = PostToChannelRequest {
             project_id: setup::project().into(),
             team_id: setup::team().into(),
@@ -532,13 +531,14 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
             ..Default::default()
         };
         invoke(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
-        expected += 1;
     }
     let first = page(&app, &operator).await?;
     assert_eq!(first.cursor, Some(2));
     assert_eq!(first.posts.len(), 1);
     assert_eq!(first.posts[0].text.as_deref(), Some("first"));
-    let first_revision = first.posts[0].revision.expect("first post revision");
+    let first_revision = first.posts[0]
+        .revision
+        .ok_or_else(|| anyhow::anyhow!("first post revision"))?;
     let mut continue_from = read();
     continue_from.after_revision = Some(first_revision);
     let second = ReadChannelResponse::decode_from_slice(
@@ -626,7 +626,11 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
-    let left_revision = after_ack.revision.expect("revision after leave") + 1;
+    let left_revision = after_ack
+        .revision
+        .ok_or_else(|| anyhow::anyhow!("revision after leave"))?
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("leave revision overflow"))?;
     invoke(
         &app,
         &operator,
@@ -640,11 +644,14 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
+    let post_revision = left_revision
+        .checked_add(1)
+        .ok_or_else(|| anyhow::anyhow!("rejoin post revision overflow"))?;
     let post = PostToChannelRequest {
         project_id: setup::project().into(),
         team_id: setup::team().into(),
         channel_id: read().channel_id,
-        expected_revision: Some(left_revision + 1),
+        expected_revision: Some(post_revision),
         request_id: Some("after-rejoin".into()),
         text: Some("after-rejoin".into()),
         ..Default::default()

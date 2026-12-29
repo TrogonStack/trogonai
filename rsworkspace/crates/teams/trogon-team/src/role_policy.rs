@@ -10,6 +10,7 @@ mod constants;
 mod domain;
 mod error;
 mod events;
+mod evolve;
 mod grant;
 mod publish_ceiling;
 mod reduce;

@@ -5,8 +5,11 @@
 //! ID come only from [`TrustedTeamSessionRuntime`]. Peer assignment text is
 //! never consulted for identity.
 
+mod one_shot;
 #[cfg(test)]
 mod tests;
+
+pub use one_shot::run_enrolled_once;
 
 use std::future::Future;
 use std::num::NonZeroU32;
@@ -14,8 +17,8 @@ use std::num::NonZeroU32;
 use acp_nats::{AcpPrefix, AcpSessionId};
 use async_trait::async_trait;
 use trogon_peer::{
-    CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, NativeSessionId, PeerDisplayName, PeerId,
-    PeerValueError, TenantId, TrustedPeerOwner,
+    CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, MessageId, NativeSessionId, PeerDisplayName,
+    PeerId, PeerValueError, TenantId, TrustedPeerOwner,
 };
 use trogon_peer_nats::PeerRpcClient;
 use trogon_team_nats::TrustedTeamSessionRuntime;
@@ -23,6 +26,7 @@ use trogonai_proto::peers::v1alpha1::{AttachmentRef, DetachRequest, EnrollReques
 use trogonai_proto::teams::{ProjectId, TeamId};
 use uuid::Uuid;
 
+use crate::connector::ExpectedReply;
 use crate::{AcpTurn, InputRpcClient, ReviewPromptStrategy, ReviewScope, prompt_managed_turn, run_attached};
 
 /// Fail-closed outcomes for a trusted enrolled Peer run.
@@ -38,6 +42,8 @@ pub enum TrustedPeerRunError {
     AcpBind,
     #[error("managed peer run failed")]
     Run,
+    #[error("peer delivery confirmed but ACP responder shutdown was not confirmed")]
+    ResponderShutdown,
     #[error("cannot detach managed peer")]
     Detach,
 }
@@ -67,6 +73,9 @@ pub struct TrustedPeerRun {
     max_turns: NonZeroU32,
     team: TeamId,
     review: Option<Review>,
+    /// Opt-in sender pin for [`run_enrolled_once`] only: consume the managed
+    /// reply to this original from the named reviewer.
+    expected_reply: Option<ExpectedReply>,
 }
 
 impl TrustedPeerRun {
@@ -93,6 +102,7 @@ impl TrustedPeerRun {
                 value: Some(assignment.team_id),
             },
             review: None,
+            expected_reply: None,
         })
     }
 
@@ -104,9 +114,42 @@ impl TrustedPeerRun {
         project: ProjectId,
         strategy: ReviewPromptStrategy,
     ) -> Result<Self, TrustedPeerRunError> {
+        if self.expected_reply.is_some() {
+            return Err(TrustedPeerRunError::Assignment);
+        }
         let scope = self.review_scope(project)?;
         self.review = Some(Review { input, scope, strategy });
         Ok(self)
+    }
+
+    /// Opt in to a sender one-turn consumer pinned to the managed reply for
+    /// `original` from `reviewer`. Only [`run_enrolled_once`] honors this pin;
+    /// it is incompatible with signed review and with the sender reviewing itself.
+    pub fn with_expected_reply(mut self, original: MessageId, reviewer: PeerId) -> Result<Self, TrustedPeerRunError> {
+        if self.review.is_some()
+            || self.expected_reply.is_some()
+            || self.max_turns != NonZeroU32::MIN
+            || reviewer == *self.identity.peer_id()
+        {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        self.expected_reply = Some(ExpectedReply { original, reviewer });
+        Ok(self)
+    }
+
+    fn check_one_shot(&self) -> Result<(), TrustedPeerRunError> {
+        if self.max_turns != NonZeroU32::MIN
+            || self
+                .review
+                .as_ref()
+                .is_some_and(|r| r.strategy != ReviewPromptStrategy::BeforePrompt)
+        {
+            return Err(TrustedPeerRunError::Assignment);
+        }
+        // Check the dedicated stream namespace before spending a reservation.
+        crate::AcpClientPermissions::for_assigned_session(&self.acp_prefix, &self.session_id, None)
+            .map(|_| ())
+            .map_err(|_| TrustedPeerRunError::Assignment)
     }
 
     fn review_scope(&self, project: ProjectId) -> Result<ReviewScope, TrustedPeerRunError> {
@@ -138,6 +181,9 @@ pub async fn run_enrolled_attached(
     acp: async_nats::Client,
     run: TrustedPeerRun,
 ) -> Result<(), TrustedPeerRunError> {
+    if run.expected_reply.is_some() {
+        return Err(TrustedPeerRunError::Assignment);
+    }
     enroll_and_run(rpc, &run, async |attachment| {
         let mut turn = AcpTurn::connect(acp, run.acp_prefix.as_str(), run.session_id.as_str())
             .await

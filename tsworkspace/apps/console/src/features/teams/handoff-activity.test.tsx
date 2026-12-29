@@ -131,9 +131,9 @@ function controlReply(value = entry({ status: 'paused', revision: 90071992547409
   return new Response(Uint8Array.from(body), { headers: { 'content-type': 'application/proto' } });
 }
 
-function page(onUnauthenticated = vi.fn(), memberIds?: string[]) {
+function page(onUnauthenticated = vi.fn(), memberIds?: string[], queries = new QueryClient()) {
   return (
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queries}>
       <HandoffActivityPanel
         project={projectId}
         teamId={teamId}
@@ -966,6 +966,36 @@ it('clears handoff metadata immediately when a poll is unauthorized', async () =
   expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
   await act(() => new Promise((resolve) => setTimeout(resolve, pollMs * 3)));
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it('clears the activity cache on poll denial and requires an explicit refresh', async () => {
+  activityRefresh.intervalMs = pollMs;
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  const queries = new QueryClient();
+  const key = ['handoff-activity', 'current', projectId, teamId];
+  queries.setQueryData([...key, 'older'], { entries: [entry()] });
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply())
+    .mockResolvedValueOnce(Response.json({ code: 'permission_denied' }, { status: 403 }))
+    .mockImplementation(async () => activityReply({ entries: [entry({ handoffId: 'handoff-new' })] }));
+  vi.stubGlobal('fetch', request);
+  render(page(undefined, undefined, queries));
+  await screen.findByText('handoff-1');
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('handoff-1')).toBeNull();
+  expect(queries.getQueryData(key)).toBeUndefined();
+  expect(queries.getQueryData([...key, 'older'])).toBeUndefined();
+  await act(async () => {
+    window.dispatchEvent(new Event('offline'));
+    window.dispatchEvent(new Event('online'));
+    await queries.invalidateQueries({ queryKey: key });
+  });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(screen.getByRole('alert')).toHaveTextContent('do not have access');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await screen.findByText('handoff-new');
+  expect(screen.queryByText('handoff-1')).toBeNull();
 });
 
 it('keeps the control reason and retry id stable across a poll', async () => {

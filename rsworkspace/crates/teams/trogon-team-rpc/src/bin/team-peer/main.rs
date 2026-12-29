@@ -12,7 +12,7 @@ use std::io::{Read, Write};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::time::Duration;
 use tokio::time::{Instant, sleep_until, timeout_at};
-use trogon_peer::{IdempotencyKey, PeerId};
+use trogon_peer::{IdempotencyKey, MessageId, PeerId};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
@@ -20,7 +20,7 @@ use trogon_peer_nats::{
 };
 use trogon_team_rpc::{
     AcpTurn, ClaimedAssignment, InputRpcClient, PrivateRole, ReviewPromptStrategy, ReviewScope, WorkRpcClient,
-    authenticated_worker, prompt_managed_turn, run_attached, run_claimed, wait_for_private_role,
+    authenticated_worker, prompt_managed_turn, run_attached, run_attached_reply, run_claimed, wait_for_private_role,
 };
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1::{
@@ -168,6 +168,17 @@ enum Operation {
         #[arg(long = "request-id", alias = "key", value_parser = status::request_key)]
         key: IdempotencyKey,
     },
+    /// Consume exactly one correlated reply for this Session through ACP.
+    AwaitReply {
+        /// Reviewer Peer that must send the reply.
+        #[arg(long, value_parser = |s: &str| PeerId::parse(s))]
+        from: PeerId,
+        /// Original request the reply must correlate to.
+        #[arg(long, value_parser = |s: &str| MessageId::new(s))]
+        reply_to: MessageId,
+        #[arg(long)]
+        acp_prefix: String,
+    },
 }
 
 fn opaque(label: &str, value: impl Into<String>) -> Result<String> {
@@ -282,7 +293,7 @@ async fn wait_for_role_worker(
     reference: &AttachmentRef,
     request: &SendRequest,
     wait: Duration,
-) -> Result<trogon_peer::MessageId> {
+) -> Result<MessageId> {
     let deadline = Instant::now() + wait;
     let queued = request.queue_for_seconds.is_some();
     let backoff = if queued { QUEUE_BACKOFF } else { WORKER_BACKOFF };
@@ -357,10 +368,10 @@ async fn send_assignment(
     Ok(())
 }
 
-fn accepted_id(response: &SendResponse) -> Result<trogon_peer::MessageId> {
+fn accepted_id(response: &SendResponse) -> Result<MessageId> {
     ensure!(response.queued_until_ms.is_none(), unconfirmed());
     let id = response.message.message_id.as_deref().ok_or_else(unconfirmed)?;
-    trogon_peer::MessageId::new(id).map_err(|_| unconfirmed())
+    MessageId::new(id).map_err(|_| unconfirmed())
 }
 
 async fn execute(
@@ -504,6 +515,17 @@ async fn execute(
             let document = status::lookup(rpc, reference, key.as_str()).await?;
             writeln!(std::io::stdout().lock(), "{}", serde_json::to_string(&document)?)?;
         }
+        Operation::AwaitReply {
+            from,
+            reply_to,
+            acp_prefix,
+        } => {
+            let mut turn = AcpTurn::connect(client, &acp_prefix, session).await?;
+            run_attached_reply(rpc, reference, reply_to, from, async |id, prompt| {
+                turn.prompt(id, prompt).await
+            })
+            .await?;
+        }
     }
     Ok(())
 }
@@ -541,23 +563,24 @@ async fn main() -> Result<()> {
         .attachment_ref
         .as_option()
         .ok_or_else(|| anyhow!("missing attachment"))?;
-    let sending = assignment.is_some();
+    let interrupted = match &options.operation {
+        Operation::AwaitReply { .. } => Err(anyhow!("reply delivery unconfirmed, check activity before retrying")),
+        _ if assignment.is_some() => Err(unconfirmed()),
+        _ => Ok(()),
+    };
     let outcome = tokio::select! {
         outcome = execute(&rpc, client.clone(), config, reference, &options.session, options.operation, assignment) => outcome,
-        signal = tokio::signal::ctrl_c() => {
-            signal?;
-            if sending { Err(unconfirmed()) } else { Ok(()) }
-        },
+        signal = tokio::signal::ctrl_c() => signal.map_err(anyhow::Error::from).and(interrupted),
     };
     let detach = rpc
         .detach(&DetachRequest {
             attachment_ref: reference.clone().into(),
         })
         .await;
-    client.drain().await?;
-    outcome?;
+    let drained = client.drain().await;
     detach.map_err(|_| anyhow!("cannot detach managed peer"))?;
-    Ok(())
+    drained?;
+    outcome
 }
 
 #[cfg(test)]

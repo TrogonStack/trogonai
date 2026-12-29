@@ -9,13 +9,13 @@ use trogon_peer::MessageId;
 /// Frame Peer text under a trusted host instruction that overrides PeerContext
 /// acknowledgment guidance while preserving untrusted content and approval
 /// requirements.
-pub(super) fn frame_prompt(text: &str) -> String {
+pub(crate) fn frame_prompt(text: &str) -> String {
     format!("{TRUSTED_HOST_INSTRUCTION}\n{}", untrusted_body(text))
 }
 
 /// Frame a managed turn with a validated review focus ahead of the untrusted
 /// Peer body. Focus never grants tools; message identity stays on `_meta`.
-pub(super) fn frame_prompt_with_review(text: &str, focus: ReviewFocus) -> String {
+pub(crate) fn frame_prompt_with_review(text: &str, focus: ReviewFocus) -> String {
     format!(
         "{TRUSTED_HOST_INSTRUCTION}\n{}\n{}",
         focus.instruction(),
@@ -34,7 +34,7 @@ fn untrusted_body(text: &str) -> String {
         .unwrap_or_else(|| text.to_owned())
 }
 
-pub(super) fn prompt_meta(message_id: &MessageId) -> agent_client_protocol::v1::schema::Meta {
+pub(crate) fn prompt_meta(message_id: &MessageId) -> agent_client_protocol::v1::schema::Meta {
     let mut meta = serde_json::Map::new();
     let id = Value::String(message_id.as_str().to_owned());
     meta.insert(META_MESSAGE_ID.to_owned(), id.clone());
@@ -42,6 +42,16 @@ pub(super) fn prompt_meta(message_id: &MessageId) -> agent_client_protocol::v1::
     peer.insert(META_MESSAGE_ID.to_owned(), id);
     meta.insert(META_PEER.to_owned(), Value::Object(peer));
     meta
+}
+
+/// Read Peer message identity from ACP prompt `_meta`.
+///
+/// Requires the top-level and nested `peer.message_id` forms to agree. Any other
+/// shape (missing keys, non-object `peer`, mismatched values) is rejected.
+pub(crate) fn peer_message_id(meta: &agent_client_protocol::v1::schema::Meta) -> Option<&str> {
+    let top = meta.get(META_MESSAGE_ID)?.as_str()?;
+    let peer = meta.get(META_PEER)?.as_object()?.get(META_MESSAGE_ID)?.as_str()?;
+    (top == peer).then_some(top)
 }
 
 #[cfg(test)]

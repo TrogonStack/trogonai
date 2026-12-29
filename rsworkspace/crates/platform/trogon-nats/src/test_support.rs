@@ -732,6 +732,15 @@ impl TlsTestServer {
         }
     }
 
+    /// Suspend this broker without losing the listening address or JetStream
+    /// state. Always resume before reporting a timeout to the caller.
+    pub async fn stall_until(&self, deadline: std::time::Duration, observed: impl Future<Output = ()>) {
+        self.server.container.pause().await.expect("pause TLS broker");
+        let result = tokio::time::timeout(deadline, observed).await;
+        self.server.container.unpause().await.expect("resume TLS broker");
+        result.expect("expected shutdown while the TLS broker was stalled");
+    }
+
     /// The `host:port` this server is reachable on. Its certificate names
     /// `localhost` and the loopback addresses.
     pub fn address(&self) -> &str {

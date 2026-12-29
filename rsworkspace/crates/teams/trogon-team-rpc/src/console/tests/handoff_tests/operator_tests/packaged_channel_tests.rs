@@ -283,8 +283,7 @@ async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<(
     remy.args(["join", "--revision", "2"]);
     assert_eq!(receipt(&invoke(remy, None).await?)?.revision, Some(3));
 
-    let mut expected = 3;
-    for (request_id, text) in [("one", "first"), ("two", "second"), ("three", "third")] {
+    for (expected, request_id, text) in [(3, "one", "first"), (4, "two", "second"), (5, "three", "third")] {
         let post = PostToChannelRequest {
             project_id: setup::project().into(),
             team_id: setup::team().into(),
@@ -295,7 +294,6 @@ async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<(
             ..Default::default()
         };
         console(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
-        expected += 1;
     }
 
     let read = |after_revision| ReadChannelRequest {

@@ -511,14 +511,17 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
   });
   const error = denied ? Code.PermissionDenied : query.error && ConnectError.from(query.error).code;
   useEffect(() => {
+    if (error !== Code.Unauthenticated && error !== Code.PermissionDenied) return;
+    clearTransient();
+    queries.removeQueries({ queryKey: activityPrefix });
+    queries.removeQueries({ queryKey: ['handoff-history', tag, project, teamId] });
     if (error === Code.Unauthenticated) {
       setExpired(true);
-      clearTransient();
       onUnauthenticated();
-    } else if (error === Code.PermissionDenied) {
-      clearTransient();
+    } else {
+      setDenied(true);
     }
-  }, [error, onUnauthenticated, clearTransient]);
+  }, [error, onUnauthenticated, clearTransient, queries, activityPrefix, tag, project, teamId]);
   useEffect(() => {
     const stop = () => {
       void queries.cancelQueries({ queryKey: activityPrefix });

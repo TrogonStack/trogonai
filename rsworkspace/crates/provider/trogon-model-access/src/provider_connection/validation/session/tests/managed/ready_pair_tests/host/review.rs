@@ -40,7 +40,8 @@ impl Host {
         Ok(())
     }
 
-    pub(in super::super) async fn answer_review(&self, id: &str, decision: &str) -> Result<()> {
+    /// Wait until the signed human input for `id` is visible as pending.
+    pub(in super::super) async fn pending_answer(&self, id: &str, decision: &str) -> Result<AnswerSessionInputRequest> {
         let read = GetSessionInputRequest {
             project_id: ProjectId {
                 value: self.project.clone(),
@@ -58,9 +59,9 @@ impl Host {
                 let response = self.request(GET, read.clone()).await?;
                 match response.status() {
                     StatusCode::OK => {
-                        return Ok::<_, anyhow::Error>(
-                            GetSessionInputResponse::decode_from_slice(&response.bytes().await?)?.input,
-                        );
+                        return Ok::<_, anyhow::Error>(GetSessionInputResponse::decode_from_slice(
+                            &response.bytes().await?,
+                        )?);
                     }
                     StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
                         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -70,18 +71,36 @@ impl Host {
             }
         })
         .await??;
-        ensure!(pending.state.as_deref() == Some("pending") && pending.revision == Some(1));
-        ensure!(pending.handoff_id == read.handoff_id && pending.choice.is_none());
-        let mut answer = AnswerSessionInputRequest {
+        ensure!(pending.input.state.as_deref() == Some("pending") && pending.input.revision == Some(1));
+        ensure!(pending.input.handoff_id == read.handoff_id && pending.input.choice.is_none());
+        Ok(AnswerSessionInputRequest {
             project_id: read.project_id,
             team_id: read.team_id,
             handoff_id: read.handoff_id,
-            request_id: Some("stale".into()),
-            expected_revision: pending.revision,
+            request_id: pending.input.request_id.clone(),
+            expected_revision: pending.input.revision,
             decision: Some(decision.into()),
-        };
-        self.post(ANSWER, answer.clone(), StatusCode::CONFLICT).await?;
-        answer.request_id = pending.request_id.clone();
+        })
+    }
+
+    pub(in super::super) async fn reject_withdrawn_answer(&self, answer: AnswerSessionInputRequest) -> Result<()> {
+        self.post(ANSWER, answer, StatusCode::NOT_FOUND).await?;
+        Ok(())
+    }
+
+    pub(in super::super) async fn answer_review(&self, id: &str, decision: &str) -> Result<()> {
+        self.submit_answer(self.pending_answer(id, decision).await?).await
+    }
+
+    pub(in super::super) async fn submit_answer(&self, answer: AnswerSessionInputRequest) -> Result<()> {
+        let mut stale = answer.clone();
+        stale.request_id = Some("stale".into());
+        self.post(ANSWER, stale, StatusCode::CONFLICT).await?;
+        let pending = answer.clone();
+        let decision = pending
+            .decision
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("missing decision"))?;
         let response = self.post(ANSWER, answer, StatusCode::OK).await?;
         let answered = AnswerSessionInputResponse::decode_from_slice(&response)?.input;
         ensure!(answered.request_id == pending.request_id && answered.handoff_id == pending.handoff_id);

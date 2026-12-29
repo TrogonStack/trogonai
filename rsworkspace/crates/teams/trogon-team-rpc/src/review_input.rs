@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, anyhow, bail, ensure};
 use tokio::time::{Instant, sleep_until};
@@ -15,12 +15,7 @@ use trogonai_proto::teams::{GetSessionInputRequest, ProjectId, RequestSessionInp
 
 use crate::{AcpTurn, InputRpcClient, ReviewFocus};
 
-/// Fixed non-model reply when the person declined or the request expired.
-const NO_REVIEW_REPLY: &str = "No review ran because the signed review choice was declined or expired.";
-
-const REVIEW_POLL: Duration = Duration::from_secs(1);
-/// Local bound for waiting on a signed choice. Host `expires_at_ms` can end sooner.
-const REVIEW_WAIT: Duration = Duration::from_secs(35);
+use crate::constants::{NO_REVIEW_REPLY, REVIEW_POLL, REVIEW_WAIT};
 
 /// How a signed review choice is applied to one managed ACP prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +35,7 @@ pub struct ReviewScope {
 
 /// Terminal outcome of a packaged review choice for one reserved turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ReviewDecision {
+pub(crate) enum ReviewDecision {
     Focus(ReviewFocus, u64),
     Skipped,
 }
@@ -98,7 +93,7 @@ pub async fn prompt_managed_turn(
 /// Decline and expiry return [`ReviewDecision::Skipped`] without prompting.
 /// Denied RPCs, withdrawn requests, stale views, bad IDs, unrecognized status
 /// and local timeout fail closed.
-async fn await_review_choice(
+pub(crate) async fn await_review_choice(
     input: &InputRpcClient,
     scope: &ReviewScope,
     attachment: &AttachmentRef,
@@ -257,7 +252,7 @@ fn classify_terminal(
     }
 }
 
-fn now_ms() -> Result<u64> {
+pub(crate) fn now_ms() -> Result<u64> {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| anyhow!("invalid host clock"))?

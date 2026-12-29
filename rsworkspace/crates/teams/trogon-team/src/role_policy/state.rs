@@ -1,13 +1,11 @@
 use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
-use trogon_decider::{Decider, Decision, Evolve};
+use trogon_decider::Evolve;
 
 use super::{
-    GrantOperatorRole, GrantOperatorRoleParams, OperatorRoleGrant, PublishRoleCeiling, PublishRoleCeilingParams,
-    ROLE_POLICY_HISTORY_LIMIT, ReduceOperatorRole, ReduceOperatorRoleParams, RevokeOperatorRole,
-    RevokeOperatorRoleParams, RevokeRoleCeiling, RevokeRoleCeilingParams, RoleCeiling, RolePolicyError,
-    RolePolicyEvent, RolePolicyScope, RolePolicyStreamId,
+    OperatorRoleGrant, ROLE_POLICY_HISTORY_LIMIT, RoleCeiling, RolePolicyError, RolePolicyEvent, RolePolicyScope,
+    RolePolicyStreamId,
     constants::{ROLE_POLICY_GRANT_MUTATION_RESERVE, ROLE_POLICY_GRANT_REVOKE_RESERVE},
     events::{OperatorRoleGranted, OperatorRoleReduced, OperatorRoleRevoked, RoleCeilingPublished, RoleCeilingRevoked},
 };
@@ -146,92 +144,13 @@ impl RolePolicyState {
         Ok(())
     }
 
-    fn expected_revision(revision: u64) -> Result<NonZeroU64, RolePolicyError> {
-        let prior = revision.checked_sub(1).ok_or(RolePolicyError::InvalidRevision)?;
-        NonZeroU64::new(prior).ok_or(RolePolicyError::InvalidRevision)
-    }
-
-    fn stream_for(scope: &RolePolicyScope) -> Result<RolePolicyStreamId, RolePolicyError> {
-        RolePolicyStreamId::try_from(scope.clone())
-    }
-
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "replay must re-decide through the Decider API before applying a stored event"
-    )]
-    fn require_canonical<C>(state: &Self, command: &C, event: &RolePolicyEvent) -> Result<(), RolePolicyError>
-    where
-        C: Decider<State = RolePolicyState, Event = RolePolicyEvent, DecideError = RolePolicyError>,
-    {
-        match C::decide(state, command)? {
-            Decision::Events(events) => {
-                if events.len() != 1 || events.first() != event {
-                    return Err(RolePolicyError::EventMismatch);
-                }
-                Ok(())
-            }
-            _ => Err(RolePolicyError::EventMismatch),
-        }
-    }
-
-    fn validate_event(&self, event: &RolePolicyEvent) -> Result<(), RolePolicyError> {
+    pub(super) fn apply_event(&mut self, event: &RolePolicyEvent) -> Result<(), RolePolicyError> {
         match event {
-            RolePolicyEvent::CeilingPublished(published) => {
-                let command = PublishRoleCeiling::new(PublishRoleCeilingParams {
-                    stream: Self::stream_for(&published.scope)?,
-                    issuer: published.issuer.clone(),
-                    roles: published.roles.clone(),
-                    capabilities: published.capabilities.clone(),
-                    claim_capacity: published.claim_capacity,
-                    now: published.decided_at,
-                    expires_at: published.expires_at,
-                });
-                Self::require_canonical(self, &command, event)
-            }
-            RolePolicyEvent::RoleGranted(granted) => {
-                let command = GrantOperatorRole::new(GrantOperatorRoleParams {
-                    stream: Self::stream_for(&granted.scope)?,
-                    expected_revision: Self::expected_revision(granted.revision)?,
-                    operator: granted.operator.clone(),
-                    roles: granted.roles.clone(),
-                    capabilities: granted.capabilities.clone(),
-                    claim_capacity: granted.claim_capacity,
-                    now: granted.decided_at,
-                    expires_at: granted.expires_at,
-                });
-                Self::require_canonical(self, &command, event)
-            }
-            RolePolicyEvent::RoleReduced(reduced) => {
-                let command = ReduceOperatorRole::new(ReduceOperatorRoleParams {
-                    stream: Self::stream_for(&reduced.scope)?,
-                    expected_revision: Self::expected_revision(reduced.revision)?,
-                    operator: reduced.operator.clone(),
-                    roles: reduced.roles.clone(),
-                    capabilities: reduced.capabilities.clone(),
-                    claim_capacity: reduced.claim_capacity,
-                    now: reduced.decided_at,
-                    expires_at: reduced.expires_at,
-                });
-                Self::require_canonical(self, &command, event)
-            }
-            RolePolicyEvent::RoleRevoked(revoked) => {
-                let command = RevokeOperatorRole::new(RevokeOperatorRoleParams {
-                    stream: Self::stream_for(&revoked.scope)?,
-                    expected_revision: Self::expected_revision(revoked.revision)?,
-                    actor: revoked.actor.clone(),
-                    now: revoked.decided_at,
-                });
-                Self::require_canonical(self, &command, event)
-            }
-            RolePolicyEvent::CeilingRevoked(revoked) => {
-                let command = RevokeRoleCeiling::new(RevokeRoleCeilingParams {
-                    stream: Self::stream_for(&revoked.scope)?,
-                    expected_revision: Self::expected_revision(revoked.revision)?,
-                    issuer: revoked.issuer.clone(),
-                    now: revoked.decided_at,
-                });
-                Self::require_canonical(self, &command, event)
-            }
+            RolePolicyEvent::CeilingPublished(event) => self.apply_ceiling_published(event),
+            RolePolicyEvent::RoleGranted(event) => self.apply_role_granted(event),
+            RolePolicyEvent::RoleReduced(event) => self.apply_role_reduced(event),
+            RolePolicyEvent::RoleRevoked(event) => self.apply_role_revoked(event),
+            RolePolicyEvent::CeilingRevoked(event) => self.apply_ceiling_revoked(event),
         }
     }
 
@@ -316,21 +235,5 @@ impl RolePolicyState {
         };
         self.0.revision = Some(event.revision);
         Ok(())
-    }
-}
-
-impl Evolve<RolePolicyEvent> for RolePolicyState {
-    type Error = RolePolicyError;
-
-    fn evolve(mut self, event: &RolePolicyEvent) -> Result<Self, RolePolicyError> {
-        self.validate_event(event)?;
-        match event {
-            RolePolicyEvent::CeilingPublished(event) => self.apply_ceiling_published(event)?,
-            RolePolicyEvent::RoleGranted(event) => self.apply_role_granted(event)?,
-            RolePolicyEvent::RoleReduced(event) => self.apply_role_reduced(event)?,
-            RolePolicyEvent::RoleRevoked(event) => self.apply_role_revoked(event)?,
-            RolePolicyEvent::CeilingRevoked(event) => self.apply_ceiling_revoked(event)?,
-        }
-        Ok(self)
     }
 }

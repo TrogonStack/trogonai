@@ -69,7 +69,7 @@ impl ManagedSession {
         let assignments = js.create_key_value(bucket("TEAM_SESSION_ASSIGNMENTS")).await.unwrap();
         let (access, _) = team_membership::paired_team_access(js, author.identity(), review_ready.identity()).await;
         let (_lead_grant, lead_policy) = grants::approve(self, routes, model);
-        let (_review_grant, review_policy) = grants::approve(&reviewer, &review_routes, model);
+        let (review_grant, review_policy) = grants::approve(&reviewer, &review_routes, model);
         let remy = mapping("remy");
         let session_key = binding_key(&remy);
         let inventory_key = assignment_key(
@@ -186,6 +186,8 @@ impl ManagedSession {
             );
             assert!(!tombstoned(assignments.entry(&inventory_key).await.unwrap()));
             if revoke_inventory {
+                assert!(*review_grant.borrow());
+                assert!(!release.is_closed());
                 inventory
                     .revoke(review_ready.identity(), &account, &pin, &remy, revision)
                     .await
@@ -196,6 +198,10 @@ impl ManagedSession {
                         .expect("inventory revocation must stop the claimed worker"),
                     Err(TeamBindingError::Assignment)
                 ));
+                // Only the supervised worker owns the receiver. The model
+                // approval stays live throughout the issuer's withdrawal.
+                assert!(release.is_closed());
+                assert!(*review_grant.borrow());
                 assert!(tombstoned(assignments.entry(&inventory_key).await.unwrap()));
             } else {
                 release.send(()).unwrap();

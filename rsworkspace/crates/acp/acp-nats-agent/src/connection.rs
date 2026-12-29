@@ -170,6 +170,31 @@ where
         CommandsMessagesError<J>: ConsumerLoss,
         trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
     {
+        let (ready, _) = tokio::sync::oneshot::channel();
+        Self::with_jetstream_gated_until_ready(agent, gate, nats, js, acp_prefix, spawn, stop, ready)
+    }
+
+    /// [`Self::with_jetstream_gated_until`], signalling `ready` once after this
+    /// run's initial COMMANDS [`subscribe_commands`] succeeds. A failed startup
+    /// never signals. Recreating the consumer after a loss does not signal
+    /// again. Readiness is that subscribe, not a global stream `consumer_count`.
+    #[allow(clippy::too_many_arguments)] // same surface as `with_jetstream_gated_until`, plus ready
+    pub fn with_jetstream_gated_until_ready<J>(
+        agent: impl AgentHandler + Sync + 'static,
+        gate: impl ClientGate + 'static,
+        nats: N,
+        js: J,
+        acp_prefix: AcpPrefix,
+        spawn: impl Fn(LocalBoxFuture<'static, ()>) + Copy + 'static,
+        stop: impl std::future::Future<Output = ()> + 'static,
+        ready: tokio::sync::oneshot::Sender<()>,
+    ) -> (Self, impl std::future::Future<Output = Result<(), ConnectionError>>)
+    where
+        J: JetStreamGetStream<Error = GetStreamError> + 'static,
+        J::Stream: JetStreamCreateConsumer + JetStreamDeletedSequences + JetStreamCachedInfo,
+        CommandsMessagesError<J>: ConsumerLoss,
+        trogon_nats::jetstream::JsMessageOf<J>: JsDispatchMessage,
+    {
         let nats_for_serve = nats.clone();
         let nats_for_js = nats.clone();
         let prefix = acp_prefix.clone();
@@ -182,7 +207,7 @@ where
             // The JetStream side ends the run once `stop` has fired and its
             // commands are settled; the core side ends with it.
             let core = serve_global(agent.clone(), gate.clone(), nats_for_serve, &prefix, spawn);
-            let jetstream = serve_js(agent, gate, nats_for_js, js, &prefix_js, spawn, stop);
+            let jetstream = serve_js(agent, gate, nats_for_js, js, &prefix_js, spawn, stop, ready);
 
             tokio::select! {
                 result = core => result,
@@ -799,6 +824,7 @@ async fn with_keepalive<M: JsAckWith, F: std::future::Future>(js_msg: &M, fut: F
     }
 }
 
+#[allow(clippy::too_many_arguments)] // stop + ready sit beside the shared serving inputs
 async fn serve_js<N, J, A, G>(
     agent: Rc<A>,
     gate: Rc<G>,
@@ -807,6 +833,7 @@ async fn serve_js<N, J, A, G>(
     prefix: &AcpPrefix,
     spawn: impl Fn(LocalBoxFuture<'static, ()>) + 'static,
     stop: impl std::future::Future<Output = ()>,
+    ready: tokio::sync::oneshot::Sender<()>,
 ) -> Result<(), ConnectionError>
 where
     N: PublishClient + FlushClient + Clone + 'static,
@@ -823,6 +850,9 @@ where
 
     let deliveries = Deliveries::default();
     let (mut stream, mut messages) = subscribe_commands(&js, &stream_name).await?;
+    // This run's initial COMMANDS pull only; not a resubscribe, and not a
+    // stream-wide consumer_count observation.
+    let _ = ready.send(());
     let mut recheck = tokio::time::interval_at(
         tokio::time::Instant::now() + SETTLED_RECHECK_INTERVAL,
         SETTLED_RECHECK_INTERVAL,

@@ -139,6 +139,35 @@ async fn owner_config_serves_ready_person_and_denies_storage_and_cross_principal
 }
 
 #[tokio::test]
+async fn worker_acp_grants_confine_prompts_and_deny_response_forgery_over_tls() {
+    let broker = Broker::start().await;
+    for (caller, other) in [("remy", "quinn"), ("quinn", "remy")] {
+        let (client, mut errors) = client_with_errors(&broker, broker.worker_key(caller)).await;
+        let prefix = super::acp_prefix(caller);
+        let foreign = super::acp_prefix(other);
+        let assigned = format!("{prefix}.v1.session.session-{caller}.agent");
+        for method in ["prompt", "cancel"] {
+            let subject = format!("{assigned}.{method}");
+            client.publish(subject, vec![1].into()).await.unwrap();
+            allowed(&client, &mut errors).await;
+            for denied in [
+                format!("{prefix}.v1.session.session-{other}.agent.{method}"),
+                format!("{foreign}.v1.session.session-{other}.agent.{method}"),
+            ] {
+                denied_publish(&client, &mut errors, &denied).await;
+            }
+        }
+        denied_publish(&client, &mut errors, &format!("{assigned}.response")).await;
+        denied_subscription(&client, &mut errors, &format!("{assigned}.prompt")).await;
+        denied_subscription(&client, &mut errors, &format!("{foreign}.v1.session.*.client.>")).await;
+        denied_publish(&client, &mut errors, &format!("_INBOX.demo.acp.{foreign}.reply")).await;
+        let stream = format!("{}_RESPONSES", foreign.to_ascii_uppercase());
+        denied_publish(&client, &mut errors, &format!("$JS.API.STREAM.MSG.GET.{stream}")).await;
+        denied_publish(&client, &mut errors, "$KV.TEAM_SESSION_ASSIGNMENTS.worker-probe").await;
+    }
+}
+
+#[tokio::test]
 async fn guest_relay_cannot_impersonate_the_owner_or_another_person() {
     let broker = Broker::start().await;
     let tenant = &broker.account_id;

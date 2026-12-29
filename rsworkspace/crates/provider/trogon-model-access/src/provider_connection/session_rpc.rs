@@ -5,6 +5,14 @@ mod client;
 pub use client::{CaptureDecision, DecisionRequest, MessagesEndpoint, native_responses_model};
 mod storage;
 pub use storage::SessionStorage;
+#[cfg(any(test, feature = "team-sessions"))]
+mod owned;
+#[cfg(any(test, feature = "team-sessions"))]
+pub use owned::{OwnedSessionReply, OwnedSessionTurn};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+mod preissued_review;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use preissued_review::{PreissuedSessionReview, PreissuedSessionReviewError};
 
 /// A host callback after native model admission. Only the selected model is
 /// passed to the observer, never the request, credentials or caller identity.
@@ -215,6 +223,16 @@ impl<W, L: SessionAdmissionLease> Turns<W, L> {
         slot.live.require_live().map_err(|_| denied())?;
         Ok(slot)
     }
+
+    #[cfg(any(test, feature = "team-sessions"))]
+    fn sole_key(&self) -> Result<&(String, String), SettingsError> {
+        let mut keys = self.slots.keys();
+        let key = keys.next().ok_or(SettingsError::Policy)?;
+        if keys.next().is_some() {
+            return Err(SettingsError::Policy);
+        }
+        Ok(key)
+    }
 }
 
 fn denied() -> ServiceFault {
@@ -284,6 +302,34 @@ where
             return Err(unavailable());
         }
         encoding.encode(&response).map_err(|_| unavailable())
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Dispatch {
+    Shared,
+    #[cfg(any(test, feature = "team-sessions"))]
+    Reserved,
+}
+
+// Keep the authenticated endpoint responsive during an owner reservation,
+// without giving a second publisher a path around the review decision.
+struct BrokerTurns<R> {
+    dispatch: Dispatch,
+    turns: R,
+}
+
+impl<R: Operation> Operation for BrokerTurns<R> {
+    const SERVICE: &'static str = R::SERVICE;
+    const METHOD: &'static str = R::METHOD;
+    const DESCRIPTION: &'static str = R::DESCRIPTION;
+    const TIMEOUT: Duration = R::TIMEOUT;
+
+    async fn call(&self, caller: &Caller, bytes: &[u8], encoding: ContentType) -> Result<Vec<u8>, ServiceFault> {
+        if !matches!(self.dispatch, Dispatch::Shared) {
+            return Err(fault(Code::RESOURCE_EXHAUSTED, "Session busy"));
+        }
+        self.turns.call(caller, bytes, encoding).await
     }
 }
 
@@ -441,6 +487,55 @@ where
         F: FnOnce(trogon_peer_nats::PeerRpcClient) -> Fut,
         Fut: Future<Output = T>,
     {
+        self.run_joined(
+            (nats, Dispatch::Shared),
+            js,
+            launch,
+            peer_client,
+            |rpc, turn| async move {
+                drop(turn);
+                worker(rpc).await
+            },
+            shutdown,
+        )
+        .await
+    }
+
+    /// Reserve the installed Session for one in-process turn. Direct RPC
+    /// turns report busy from installation through teardown, including while
+    /// a human review is pending. For a separate RPC relay use [`Self::run_with_owned_peer`].
+    #[cfg(any(test, feature = "team-sessions"))]
+    pub async fn run_with_owned_session_turn<F, Fut, T>(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        peer_client: async_nats::Client,
+        worker: F,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<T>, SessionPeerError>
+    where
+        F: FnOnce(trogon_peer_nats::PeerRpcClient, OwnedSessionTurn) -> Fut,
+        Fut: Future<Output = T>,
+    {
+        self.run_joined((nats, Dispatch::Reserved), js, launch, peer_client, worker, shutdown)
+            .await
+    }
+
+    #[cfg(any(test, feature = "team-sessions"))]
+    async fn run_joined<F, Fut, T>(
+        self,
+        (nats, dispatch): (&NatsConfig, Dispatch),
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        peer_client: async_nats::Client,
+        worker: F,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<T>, SessionPeerError>
+    where
+        F: FnOnce(trogon_peer_nats::PeerRpcClient, OwnedSessionTurn) -> Fut,
+        Fut: Future<Output = T>,
+    {
         tokio::pin!(shutdown);
         let client = tokio::select! {
             biased;
@@ -448,17 +543,27 @@ where
             client = Self::connect(nats) => client?,
         };
         let stop = CancellationToken::new();
-        let peer = self.supervise_owned_peer(js, launch, peer_client, |rpc| async {
-            // Retire the RPC as soon as the worker exits, even if storage
-            // cleanup takes longer. Never construct the callback after stop.
+        let routes = self.routes.clone();
+        let runtime = self.runtime.clone();
+        let access = self.access.clone();
+        let caller = Caller {
+            tenant: access.tenant.clone(),
+            person: access.reader.clone(),
+        };
+        let (installed, turns) = Self::install_with_stop(vec![self], &client, None, stop.clone(), dispatch).await?;
+        let (project, connection) = turns.sole_key()?.clone();
+        let turn = OwnedSessionTurn::bind(turns, project, connection, caller);
+        let peer = routes.supervise_owned_peer_worker(runtime, &access, js, launch, peer_client, |rpc| async {
+            // Retire the RPC before storage cleanup. Retire a dispatched
+            // guest call even if the worker moved it to another task.
             let _guard = stop.clone().drop_guard();
+            let _retire = turn.retire_on_drop();
             tokio::select! {
                 biased;
                 () = stop.cancelled() => None,
-                output = async move { worker(rpc).await } => Some(output),
+                output = async move { worker(rpc, turn).await } => Some(output),
             }
         });
-        let installed = Self::install_with_stop(vec![self], &client, None, stop.clone()).await?;
         let mut requested = false;
         let rpc = installed.run_until(async {
             tokio::select! {
@@ -490,7 +595,11 @@ where
         client: &async_nats::Client,
         endpoint: Option<MessagesEndpoint>,
     ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
-        Self::install_with_stop(workers, client, endpoint, CancellationToken::new()).await
+        Ok(
+            Self::install_with_stop(workers, client, endpoint, CancellationToken::new(), Dispatch::Shared)
+                .await?
+                .0,
+        )
     }
 
     async fn install_with_stop(
@@ -498,7 +607,14 @@ where
         client: &async_nats::Client,
         endpoint: Option<MessagesEndpoint>,
         stopped: CancellationToken,
-    ) -> Result<Installed<CombinedLease<L::Lease, ApprovalLease>>, SettingsError> {
+        dispatch: Dispatch,
+    ) -> Result<
+        (
+            Installed<CombinedLease<L::Lease, ApprovalLease>>,
+            Arc<Turns<Self, CombinedLease<L::Lease, ApprovalLease>>>,
+        ),
+        SettingsError,
+    > {
         let first = &workers.first().ok_or(SettingsError::Policy)?.access;
         if first.reader.kind() != PrincipalKind::Person
             || endpoint.as_ref().is_some_and(|local| {
@@ -542,13 +658,20 @@ where
         }
         let turns = Arc::new(turns);
         let messages = endpoint.map(|local| local.attach(turns.clone()));
-        let service = settings_rpc::serve_on(client, turns, &prefix).await?;
-        Ok(Installed {
-            messages,
-            service,
-            lifetimes,
-            stopped: stopped.drop_guard(),
-        })
+        let broker = BrokerTurns {
+            dispatch,
+            turns: turns.clone(),
+        };
+        let service = settings_rpc::serve_on(client, broker, &prefix).await?;
+        Ok((
+            Installed {
+                messages,
+                service,
+                lifetimes,
+                stopped: stopped.drop_guard(),
+            },
+            turns,
+        ))
     }
 }
 

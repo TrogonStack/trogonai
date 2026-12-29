@@ -22,8 +22,8 @@ use trogon_session_plan::{
 };
 use trogon_team::{
     AgentId as PolicyAgentId, Budget, CallerId, CapabilityId, ClaimWork, ClaimWorkParams, PolicyIssuerId,
-    PublishRoleCeiling, PublishRoleCeilingParams, RoleId, RolePolicyScope, RolePolicyStreamId, TaskId, UnixMillis,
-    WorkScope, WorkStreamId,
+    PublishRoleCeiling, PublishRoleCeilingParams, RoleId, RolePolicyEvent, RolePolicyScope, RolePolicyStreamId, TaskId,
+    UnixMillis, WorkScope, WorkStreamId,
 };
 use trogon_team_nats::{
     RolePolicyApi, RolePolicyJetStreamStore, RolePolicyStoreConfig, WorkApi, WorkJetStreamStore, WorkStoreConfig,
@@ -517,6 +517,20 @@ impl Setup {
             .await?;
         view.revision()
             .ok_or_else(|| anyhow::anyhow!("missing ceiling revision"))
+    }
+
+    /// Ordered audit facts for one Agent revision's independent role policy.
+    pub async fn role_policy_history(&self, agent: &str, agent_revision: u64) -> Result<Vec<RolePolicyEvent>> {
+        let config = RolePolicyStoreConfig::new(tenant(), self.capacity)?;
+        let api = RolePolicyApi::new(RolePolicyJetStreamStore::open(self.js.clone(), &config).await?);
+        let stream = RolePolicyStreamId::try_from(RolePolicyScope::new(
+            tenant().value,
+            project().value,
+            "checkout",
+            PolicyAgentId::new(agent)?,
+            agent_revision,
+        )?)?;
+        Ok(api.history(&stream).await?)
     }
 
     pub async fn grant(&self, agent: &str) -> Result<()> {
