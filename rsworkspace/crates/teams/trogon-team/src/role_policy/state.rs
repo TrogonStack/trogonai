@@ -8,6 +8,7 @@ use super::{
     ROLE_POLICY_HISTORY_LIMIT, ReduceOperatorRole, ReduceOperatorRoleParams, RevokeOperatorRole,
     RevokeOperatorRoleParams, RevokeRoleCeiling, RevokeRoleCeilingParams, RoleCeiling, RolePolicyError,
     RolePolicyEvent, RolePolicyScope, RolePolicyStreamId,
+    constants::{ROLE_POLICY_GRANT_MUTATION_RESERVE, ROLE_POLICY_GRANT_REVOKE_RESERVE},
     events::{OperatorRoleGranted, OperatorRoleReduced, OperatorRoleRevoked, RoleCeilingPublished, RoleCeilingRevoked},
 };
 
@@ -93,16 +94,43 @@ impl RolePolicyState {
         &self,
         stream: &RolePolicyStreamId,
         expected: NonZeroU64,
+        reserved_after: u64,
     ) -> Result<u64, RolePolicyError> {
         self.require_scope(stream.scope())?;
         let current = self.0.revision.ok_or(RolePolicyError::InvalidSnapshot)?;
         if current != expected.get() {
             return Err(RolePolicyError::StaleRevision);
         }
-        if expected >= ROLE_POLICY_HISTORY_LIMIT {
+        let next = current.checked_add(1).ok_or(RolePolicyError::InvalidRevision)?;
+        let max_next = ROLE_POLICY_HISTORY_LIMIT.get().saturating_sub(reserved_after);
+        if next > max_next {
             return Err(RolePolicyError::HistoryLimit);
         }
-        current.checked_add(1).ok_or(RolePolicyError::InvalidRevision)
+        Ok(next)
+    }
+
+    pub(super) fn next_grant_mutation_revision(
+        &self,
+        stream: &RolePolicyStreamId,
+        expected: NonZeroU64,
+    ) -> Result<u64, RolePolicyError> {
+        self.next_revision(stream, expected, ROLE_POLICY_GRANT_MUTATION_RESERVE)
+    }
+
+    pub(super) fn next_grant_revoke_revision(
+        &self,
+        stream: &RolePolicyStreamId,
+        expected: NonZeroU64,
+    ) -> Result<u64, RolePolicyError> {
+        self.next_revision(stream, expected, ROLE_POLICY_GRANT_REVOKE_RESERVE)
+    }
+
+    pub(super) fn next_ceiling_revoke_revision(
+        &self,
+        stream: &RolePolicyStreamId,
+        expected: NonZeroU64,
+    ) -> Result<u64, RolePolicyError> {
+        self.next_revision(stream, expected, 0)
     }
 
     fn require_next(&self, scope: &RolePolicyScope, revision: u64) -> Result<(), RolePolicyError> {

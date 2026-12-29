@@ -51,7 +51,7 @@ ciphertext unreadable. Migrate sealed values before changing the key.
 | `TEAM_SESSION_ASSIGNMENTS` | Trusted runtime via `TeamSessionAssignmentPublisher` | Pins a Ready launch, configuration and expiry to a Session. The host rechecks the exact inventory revision and contents before and after reading membership. |
 | `TEAM_PRIVATE_OFFER_POLICIES` | Trusted policy publisher via `PrivateOfferPolicies` | Optional private offer authority for an exact sender, recipient, role, capability set, budget ceiling and time window |
 | `TEAM_ROLE_ASSIGNMENTS` | Trusted policy owner via `TeamRolePublisher` and [opt-in administrator reductions](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant) | Roles, capabilities, claim capacity and grant deadline. Capabilities must match offered skill keys on the pinned Agent revision. Rechecked on claim and renew. |
-| `TEAM_ROLE_POLICY_<hex tenant>` | Trusted service via `RolePolicyApi` for separate issuer and operator identities | With [`--require-role-policy`](../how-to/serve-team-rosters.md#require-independent-approval-for-role-claims), each Work resolution requires a live operator grant for the same Project, Team, Agent and revision. Only shared roles and capabilities apply, with the smaller capacity and earlier deadline. |
+| `TEAM_ROLE_POLICY_<hex tenant>` | Trusted issuer via `RolePolicyApi` and a separate operator via the API or [signed Console](../how-to/serve-team-rosters.md#manage-an-operator-delegation-in-the-console) | With [`--require-role-policy`](../how-to/serve-team-rosters.md#require-independent-approval-for-role-claims), each Work resolution requires a live operator grant for the same Project, Team, Agent and revision. Only shared roles and capabilities apply, with the smaller capacity and earlier deadline. |
 | `TEAM_WORK_LIMITS` | Trusted policy owner via `WorkLimits::publish` | Optional limits on active units, concurrent claims, cumulative units and private role delegation for one Project and Team. |
 | `TEAM_INPUT_GRANTS` | Trusted publisher outside the Team host | Exact Person grant for `review_focus` on one Project, Team and Agent. Exclusive `expires_at` in Unix milliseconds. Rechecked on every signed read or answer. Never substitutes for Project membership or a managed Session. |
 | `RESOURCE_HIERARCHY` | External hierarchy publisher | Live Project and Agent placement. The Team host only reads it. |
@@ -70,6 +70,15 @@ before restarting the host against a restored inventory.
 Retain delete markers on Session, assignment, private offer policy, Work limit, role and Session-input
 grant keys while corresponding Peer, Work or Session-input history can still
 exist. A delayed write must not recreate a revoked binding.
+
+The host advertises `can_manage_delegations` when role administration
+and independent policy enforcement are both enabled. `TeamDelegationService`
+uses the signed administrator identity, tenant and host clock. Each
+change requires the exact policy revision. An expired grant remains
+visible for revocation. The last two of 16,384 policy events per Agent
+revision remain available for grant revocation and ceiling closure.
+The tenant stream has a separate byte limit. Monitor free space because
+a full stream rejects new decisions, including revocations.
 
 ## Rebuildable views and transport
 

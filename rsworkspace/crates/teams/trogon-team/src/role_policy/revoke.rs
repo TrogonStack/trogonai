@@ -51,7 +51,7 @@ impl Decider for RevokeOperatorRole {
 
     fn decide(state: &RolePolicyState, command: &Self) -> Result<Decision<Self>, RolePolicyError> {
         let params = &command.params;
-        let revision = state.next_revision(&params.stream, params.expected_revision)?;
+        let revision = state.next_grant_revoke_revision(&params.stream, params.expected_revision)?;
         let RolePolicyPhase::Bound { ceiling, grant } = state.phase() else {
             return match state.phase() {
                 RolePolicyPhase::CeilingRevoked { .. } => Err(RolePolicyError::CeilingRevoked),
@@ -125,7 +125,7 @@ impl Decider for RevokeRoleCeiling {
 
     fn decide(state: &RolePolicyState, command: &Self) -> Result<Decision<Self>, RolePolicyError> {
         let params = &command.params;
-        let revision = state.next_revision(&params.stream, params.expected_revision)?;
+        let revision = state.next_ceiling_revoke_revision(&params.stream, params.expected_revision)?;
         let RolePolicyPhase::Bound { ceiling, .. } = state.phase() else {
             return match state.phase() {
                 RolePolicyPhase::CeilingRevoked { .. } => Err(RolePolicyError::CeilingRevoked),

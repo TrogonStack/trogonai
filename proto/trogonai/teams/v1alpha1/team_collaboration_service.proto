@@ -42,6 +42,9 @@ message GetActivityResponse {
   // Observation only: the host exposes session-input review choice for this Team.
   // Never grants authority.
   bool session_input_enabled = 7;
+  // True only for hosts offering signed operator delegation. Absent or false on
+  // older or disabled hosts; never grants authority by itself.
+  bool can_manage_delegations = 8;
 }
 
 // Live observation of one managed Team member. Pins the Agent revision.

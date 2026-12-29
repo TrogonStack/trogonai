@@ -8,9 +8,10 @@ use trogon_decider::{Decider, Evolve, TestCase, WritePrecondition};
 use trogon_team::{
     AgentId, Budget, CapabilityId, GrantOperatorRole, GrantOperatorRoleParams, OperatorId, OperatorRoleGranted,
     OperatorRoleReduced, OperatorRoleRevoked, PolicyIssuerId, PublishRoleCeiling, PublishRoleCeilingParams,
-    ReduceOperatorRole, ReduceOperatorRoleParams, RevokeOperatorRole, RevokeOperatorRoleParams, RevokeRoleCeiling,
-    RevokeRoleCeilingParams, RoleCeilingPublished, RoleCeilingRevoked, RoleId, RolePolicyActor, RolePolicyError,
-    RolePolicyEvent, RolePolicyPhase, RolePolicyScope, RolePolicyState, RolePolicyStreamId, UnixMillis,
+    ROLE_POLICY_HISTORY_LIMIT, ReduceOperatorRole, ReduceOperatorRoleParams, RevokeOperatorRole,
+    RevokeOperatorRoleParams, RevokeRoleCeiling, RevokeRoleCeilingParams, RoleCeilingPublished, RoleCeilingRevoked,
+    RoleId, RolePolicyActor, RolePolicyError, RolePolicyEvent, RolePolicyPhase, RolePolicyScope, RolePolicyState,
+    RolePolicyStreamId, UnixMillis,
 };
 
 fn stream() -> RolePolicyStreamId {
@@ -596,4 +597,130 @@ fn replay_rejects_empty_role_and_capability_keys_in_ceiling_evidence() {
             );
         }
     }
+}
+
+/// Publish, then alternate grant/revoke. Even revisions hold a live grant; odd ones do not.
+fn history_until(revision: u64) -> Vec<RolePolicyEvent> {
+    let limit = ROLE_POLICY_HISTORY_LIMIT.get();
+    assert!((1..=limit).contains(&revision));
+    let mut history = Vec::with_capacity(revision as usize);
+    history.push(published());
+    for rev in 2..=revision {
+        if rev % 2 == 0 {
+            history.push(granted(rev));
+        } else {
+            history.push(revoked_grant(rev, RolePolicyActor::Issuer(issuer())));
+        }
+    }
+    history
+}
+
+fn revoke_ceiling_cmd(revision: u64) -> RevokeRoleCeiling {
+    RevokeRoleCeiling::new(RevokeRoleCeilingParams {
+        stream: stream(),
+        expected_revision: NonZeroU64::new(revision).unwrap(),
+        issuer: issuer(),
+        now: UnixMillis::new(500),
+    })
+}
+
+fn ceiling_revoked(revision: u64) -> RolePolicyEvent {
+    RolePolicyEvent::CeilingRevoked(RoleCeilingRevoked {
+        scope: stream().scope().clone(),
+        revision,
+        issuer: issuer(),
+        decided_at: UnixMillis::new(500),
+    })
+}
+
+#[test]
+fn history_limit_keeps_grants_revocable_and_allows_direct_ceiling_closure() {
+    let limit = ROLE_POLICY_HISTORY_LIMIT.get();
+    let before_last_grant = history_until(limit - 3);
+
+    TestCase::<GrantOperatorRole>::new()
+        .given(before_last_grant.iter().cloned())
+        .when(grant_cmd(limit - 3))
+        .then([granted(limit - 2)]);
+
+    let with_last_grant = {
+        let mut history = before_last_grant.clone();
+        history.push(granted(limit - 2));
+        history
+    };
+
+    TestCase::<RevokeOperatorRole>::new()
+        .given(with_last_grant.iter().cloned())
+        .when(revoke_grant_cmd(limit - 2, RolePolicyActor::Operator(operator())))
+        .then([revoked_grant(limit - 1, RolePolicyActor::Operator(operator()))]);
+
+    TestCase::<RevokeRoleCeiling>::new()
+        .given(with_last_grant.iter().cloned())
+        .when(revoke_ceiling_cmd(limit - 2))
+        .then([ceiling_revoked(limit - 1)]);
+
+    let after_grant_revoke = {
+        let mut history = with_last_grant.clone();
+        history.push(revoked_grant(limit - 1, RolePolicyActor::Issuer(issuer())));
+        history
+    };
+    TestCase::<RevokeRoleCeiling>::new()
+        .given(after_grant_revoke.iter().cloned())
+        .when(revoke_ceiling_cmd(limit - 1))
+        .then([ceiling_revoked(limit)]);
+
+    let closed = {
+        let mut history = after_grant_revoke;
+        history.push(ceiling_revoked(limit));
+        history
+    };
+    let exhausted = RolePolicyState::replay(&stream(), &closed).unwrap();
+    assert!(matches!(exhausted.phase(), RolePolicyPhase::CeilingRevoked { .. }));
+    assert!(exhausted.grant().is_none());
+    assert_eq!(exhausted.revision(), Some(limit));
+}
+
+#[test]
+fn history_limit_rejects_grant_or_reduce_that_would_trap_a_live_grant() {
+    let limit = ROLE_POLICY_HISTORY_LIMIT.get();
+    let at_limit_minus_one = history_until(limit - 1);
+    assert!(
+        RolePolicyState::replay(&stream(), &at_limit_minus_one)
+            .unwrap()
+            .grant()
+            .is_none()
+    );
+
+    TestCase::<GrantOperatorRole>::new()
+        .given(at_limit_minus_one.iter().cloned())
+        .when(grant_cmd(limit - 1))
+        .then_error(RolePolicyError::HistoryLimit);
+
+    let with_grant = history_until(limit - 2);
+    assert!(
+        RolePolicyState::replay(&stream(), &with_grant)
+            .unwrap()
+            .grant()
+            .is_some()
+    );
+
+    TestCase::<ReduceOperatorRole>::new()
+        .given(with_grant.iter().cloned())
+        .when(reduce_cmd(limit - 2))
+        .then_error(RolePolicyError::HistoryLimit);
+
+    TestCase::<GrantOperatorRole>::new()
+        .given(with_grant.iter().cloned())
+        .when(grant_cmd(limit - 3))
+        .then_error(RolePolicyError::StaleRevision);
+
+    let forged_grant_at_limit = {
+        let mut history = at_limit_minus_one;
+        history.push(granted(limit));
+        history
+    };
+    assert_eq!(
+        RolePolicyState::replay(&stream(), &forged_grant_at_limit),
+        Err(RolePolicyError::HistoryLimit)
+    );
 }

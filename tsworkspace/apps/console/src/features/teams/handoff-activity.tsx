@@ -28,6 +28,8 @@ import {
   turnRetryAction,
 } from './activity-client';
 import { AgentPresenceList } from './agent-presence';
+import { delegationClient } from './delegation-client';
+import { DelegationPanel } from './delegation-panel';
 import { DeliveryReviews } from './delivery-reviews';
 import { DirectRoutesPanel } from './direct-routes-panel';
 import { HandoffCorrelation } from './handoff-correlation';
@@ -542,6 +544,7 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
     };
   }, [tag, project, teamId, queries, expired, denied, query.error, activityPrefix, clearTransient]);
   const grants = useMemo(() => roleGrantClient(tag), [tag]);
+  const delegations = useMemo(() => delegationClient(tag), [tag]);
   const [grantEpoch, setGrantEpoch] = useState(0);
   const clearInspection = useCallback(() => setGrantEpoch((epoch) => epoch + 1), []);
   const inputs = useMemo(() => sessionInputClient(tag), [tag]);
@@ -871,7 +874,19 @@ function ScopedActivity({ project, memberIds, teamId, tag, onUnauthenticated, cl
         <RoleGrantPanel
           client={grants}
           onGrantInvalidated={clearInspection}
-          key={JSON.stringify([tag, project, teamId])}
+          key={JSON.stringify(['role-grant', tag, project, teamId])}
+          tag={tag}
+          project={project}
+          teamId={teamId}
+          agents={activity.agents.filter((agent) => !memberIds || memberIds.includes(agent.agentId))}
+          onUnauthenticated={onUnauthenticated}
+        />
+      )}
+      {activity?.canManageRoles && activity.canManageWork && activity.canManageDelegations && (
+        <DelegationPanel
+          client={delegations}
+          onDelegationInvalidated={clearInspection}
+          key={JSON.stringify(['delegation', tag, project, teamId])}
           tag={tag}
           project={project}
           teamId={teamId}

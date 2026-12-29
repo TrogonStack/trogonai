@@ -29,6 +29,8 @@ import {
   teamInputService,
   teamJobPaths,
   teamJobService,
+  teamDelegationPaths,
+  teamDelegationService,
   teamRolePaths,
   teamRoleService,
   teamWorkPaths,
@@ -1293,6 +1295,26 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamDelegationService + '/GetDelegation',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamDelegationService + '/GrantDelegation',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamDelegationService + '/ReduceDelegation',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamDelegationService + '/RevokeDelegation',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamWorkService + '/OfferWork',
     option: 'teamUpstream',
   },
@@ -1378,6 +1400,12 @@ it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job method
   expect(roles.typeName).toBe(teamRoleService);
   expect(new Set(roles.methods.map((method) => '/' + roles.typeName + '/' + method.name))).toEqual(teamRolePaths);
   expect(roles.methods.every((method) => method.methodKind === 'unary')).toBe(true);
+  const delegations = teamRole.TeamDelegationService;
+  expect(delegations.typeName).toBe(teamDelegationService);
+  expect(new Set(delegations.methods.map((method) => '/' + delegations.typeName + '/' + method.name))).toEqual(
+    teamDelegationPaths,
+  );
+  expect(delegations.methods.every((method) => method.methodKind === 'unary')).toBe(true);
   const work = teamWork.TeamWorkService;
   expect(work.typeName).toBe(teamWorkService);
   expect(teamWorkPaths).toEqual(
@@ -1492,6 +1520,9 @@ it('binds Team RPCs to the verified session, drops caller metadata and keeps mem
     ...['SendHandoff', 'ListPrivate'].map((name) => '/' + teamCollaborationService + '/' + name),
     ...['CreateChannel', 'ReadChannel', 'ListChannels'].map((name) => '/' + teamChannelService + '/' + name + '/'),
     ...['AssignRoleGrant', 'GetRoleGrant/', 'RevokeRoleGrant/'].map((name) => '/' + teamRoleService + '/' + name),
+    ...['PublishCeiling', 'GetDelegation/', 'RevokeDelegation/'].map(
+      (name) => '/' + teamDelegationService + '/' + name,
+    ),
     ...['ClaimWork', 'ClaimPrivateWork', 'RenewWork', 'CompleteWork'].map((name) => '/' + teamWorkService + '/' + name),
     ...['OfferWork', 'OfferPrivateWork', 'GetWork'].map((name) => '/' + teamWorkService + '/' + name + '/'),
     ...['SubmitStepResult', 'SubmitReview'].map((name) => '/' + teamJobService + '/' + name),

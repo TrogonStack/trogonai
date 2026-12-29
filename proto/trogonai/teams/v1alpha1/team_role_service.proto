@@ -111,3 +111,102 @@ message RevokeRoleGrantResponse {
   // Revision of the removed grant. This is not the deletion marker sequence.
   uint64 revision = 1;
 }
+
+// Signed human-admin operations for versioned operator role delegations.
+// The authenticated context supplies the caller, tenant and trusted time.
+// Requests never carry authority, caller identity, tenant or observation
+// time. Grant, reduce and revoke only within an independently published
+// ceiling: this service never creates or elevates a ceiling.
+service TeamDelegationService {
+  rpc GetDelegation(GetDelegationRequest) returns (GetDelegationResponse);
+  rpc GrantDelegation(GrantDelegationRequest) returns (GrantDelegationResponse);
+  rpc ReduceDelegation(ReduceDelegationRequest) returns (ReduceDelegationResponse);
+  rpc RevokeDelegation(RevokeDelegationRequest) returns (RevokeDelegationResponse);
+}
+
+// Safe bound shared by ceiling and grant views. Roles and capabilities are sorted.
+message DelegationBound {
+  repeated string roles = 1;
+  repeated string capabilities = 2;
+  uint64 claim_capacity = 3;
+  // Exclusive UTC deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 4;
+}
+
+message GetDelegationRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+}
+
+message GetDelegationResponse {
+  // Policy stream revision. Zero when no ceiling has been published.
+  uint64 policy_revision = 1;
+  // Absent when no ceiling has been published or the stream is closed.
+  DelegationBound ceiling = 2;
+  // Absent when no operator grant is stored. A stored grant may already be
+  // expired relative to observed_at_ms; revoke it before granting again.
+  DelegationBound grant = 3;
+  // True after the independent ceiling has been revoked.
+  bool closed = 4;
+  // Host-derived: whether the authenticated admin may grant, reduce or revoke.
+  bool can_modify_grant = 5;
+  // Host clock observation time for this response, UTC milliseconds since the
+  // Unix epoch.
+  uint64 observed_at_ms = 6 [(buf.validate.field).uint64.gt = 0];
+}
+
+message GrantDelegationRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 expected_revision = 5 [(buf.validate.field).uint64.gt = 0];
+  // Desired effective set. Must stay within the live independent ceiling.
+  repeated string roles = 6;
+  repeated string capabilities = 7;
+  uint64 claim_capacity = 8;
+  // Requested exclusive UTC deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 9;
+}
+
+message GrantDelegationResponse {
+  uint64 policy_revision = 1 [(buf.validate.field).uint64.gt = 0];
+  // Present when a live grant remains after the mutation.
+  DelegationBound grant = 2;
+}
+
+message ReduceDelegationRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 expected_revision = 5 [(buf.validate.field).uint64.gt = 0];
+  // Desired effective set. Must be a subset of the current grant and ceiling.
+  repeated string roles = 6;
+  repeated string capabilities = 7;
+  uint64 claim_capacity = 8;
+  // Requested exclusive UTC deadline in milliseconds since the Unix epoch.
+  uint64 expires_at_ms = 9;
+}
+
+message ReduceDelegationResponse {
+  uint64 policy_revision = 1 [(buf.validate.field).uint64.gt = 0];
+  // Present when a live grant remains after the mutation.
+  DelegationBound grant = 2;
+}
+
+message RevokeDelegationRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  trogonai.agents.agents.v1alpha1.AgentId agent_id = 3 [(buf.validate.field).required = true];
+  uint64 agent_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  uint64 expected_revision = 5 [(buf.validate.field).uint64.gt = 0];
+}
+
+message RevokeDelegationResponse {
+  uint64 policy_revision = 1 [(buf.validate.field).uint64.gt = 0];
+  // Present only when a grant remains; revoke clears it.
+  DelegationBound grant = 2;
+}

@@ -2237,3 +2237,2268 @@ pub const __REVOKE_ROLE_GRANT_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAny
     from_json: ::buffa::type_registry::any_from_json::<RevokeRoleGrantResponse>,
     is_wkt: false,
 };
+/// Safe bound shared by ceiling and grant views. Roles and capabilities are sorted.
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct DelegationBound {
+    /// Field 1: `roles`
+    #[serde(
+        rename = "roles",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub roles: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 2: `capabilities`
+    #[serde(
+        rename = "capabilities",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 3: `claim_capacity`
+    #[serde(
+        rename = "claimCapacity",
+        alias = "claim_capacity",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_capacity: ::core::option::Option<u64>,
+    /// Exclusive UTC deadline in milliseconds since the Unix epoch.
+    ///
+    /// Field 4: `expires_at_ms`
+    #[serde(
+        rename = "expiresAtMs",
+        alias = "expires_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expires_at_ms: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for DelegationBound {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("DelegationBound")
+            .field("roles", &self.roles)
+            .field("capabilities", &self.capabilities)
+            .field("claim_capacity", &self.claim_capacity)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+impl DelegationBound {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.DelegationBound";
+}
+impl DelegationBound {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_capacity`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_capacity(mut self, value: u64) -> Self {
+        self.claim_capacity = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expires_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expires_at_ms(mut self, value: u64) -> Self {
+        self.expires_at_ms = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(DelegationBound);
+impl ::buffa::MessageName for DelegationBound {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "DelegationBound";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.DelegationBound";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.DelegationBound";
+}
+impl ::buffa::Message for DelegationBound {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        for v in &self.roles {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.claim_capacity {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expires_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        for v in &self.roles {
+            ::buffa::types::put_string_field(1u32, v, buf);
+        }
+        for v in &self.capabilities {
+            ::buffa::types::put_string_field(2u32, v, buf);
+        }
+        if let Some(v) = self.claim_capacity {
+            ::buffa::types::put_uint64_field(3u32, v, buf);
+        }
+        if let Some(v) = self.expires_at_ms {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.roles.push(__elem);
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.capabilities.push(__elem);
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_capacity = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expires_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.roles.clear();
+        self.capabilities.clear();
+        self.claim_capacity = ::core::option::Option::None;
+        self.expires_at_ms = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for DelegationBound {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __DELEGATION_BOUND_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.DelegationBound",
+    to_json: ::buffa::type_registry::any_to_json::<DelegationBound>,
+    from_json: ::buffa::type_registry::any_from_json::<DelegationBound>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GetDelegationRequest {
+    /// Field 1: `project_id`
+    #[serde(
+        rename = "projectId",
+        alias = "project_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub project_id: ::buffa::MessageField<
+        super::super::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+    >,
+    /// Field 2: `team_id`
+    #[serde(
+        rename = "teamId",
+        alias = "team_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Field 3: `agent_id`
+    #[serde(
+        rename = "agentId",
+        alias = "agent_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub agent_id: ::buffa::MessageField<
+        super::super::agents::agents::v1alpha1::AgentId,
+        ::buffa::Inline<super::super::agents::agents::v1alpha1::AgentId>,
+    >,
+    /// Field 4: `agent_revision`
+    #[serde(
+        rename = "agentRevision",
+        alias = "agent_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub agent_revision: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for GetDelegationRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetDelegationRequest")
+            .field("project_id", &self.project_id)
+            .field("team_id", &self.team_id)
+            .field("agent_id", &self.agent_id)
+            .field("agent_revision", &self.agent_revision)
+            .finish()
+    }
+}
+impl GetDelegationRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GetDelegationRequest";
+}
+impl GetDelegationRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::agent_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_agent_revision(mut self, value: u64) -> Self {
+        self.agent_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(GetDelegationRequest);
+impl ::buffa::MessageName for GetDelegationRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "GetDelegationRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.GetDelegationRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GetDelegationRequest";
+}
+impl ::buffa::Message for GetDelegationRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.project_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.project_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.team_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.team_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.agent_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.agent_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(v) = self.agent_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.project_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.project_id.write_to(__cache, buf);
+        }
+        if self.team_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.team_id.write_to(__cache, buf);
+        }
+        if self.agent_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.agent_id.write_to(__cache, buf);
+        }
+        if let Some(v) = self.agent_revision {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.project_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.team_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.agent_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.agent_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.project_id = ::buffa::MessageField::none();
+        self.team_id = ::buffa::MessageField::none();
+        self.agent_id = ::buffa::MessageField::none();
+        self.agent_revision = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GetDelegationRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GET_DELEGATION_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.GetDelegationRequest",
+    to_json: ::buffa::type_registry::any_to_json::<GetDelegationRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<GetDelegationRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GetDelegationResponse {
+    /// Policy stream revision. Zero when no ceiling has been published.
+    ///
+    /// Field 1: `policy_revision`
+    #[serde(
+        rename = "policyRevision",
+        alias = "policy_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub policy_revision: ::core::option::Option<u64>,
+    /// Absent when no ceiling has been published or the stream is closed.
+    ///
+    /// Field 2: `ceiling`
+    #[serde(
+        rename = "ceiling",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub ceiling: ::buffa::MessageField<
+        DelegationBound,
+        ::buffa::Inline<DelegationBound>,
+    >,
+    /// Absent when no operator grant is stored. A stored grant may already be
+    /// expired relative to observed_at_ms; revoke it before granting again.
+    ///
+    /// Field 3: `grant`
+    #[serde(
+        rename = "grant",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub grant: ::buffa::MessageField<DelegationBound, ::buffa::Inline<DelegationBound>>,
+    /// True after the independent ceiling has been revoked.
+    ///
+    /// Field 4: `closed`
+    #[serde(rename = "closed", skip_serializing_if = "::core::option::Option::is_none")]
+    pub closed: ::core::option::Option<bool>,
+    /// Host-derived: whether the authenticated admin may grant, reduce or revoke.
+    ///
+    /// Field 5: `can_modify_grant`
+    #[serde(
+        rename = "canModifyGrant",
+        alias = "can_modify_grant",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub can_modify_grant: ::core::option::Option<bool>,
+    /// Host clock observation time for this response, UTC milliseconds since the
+    /// Unix epoch.
+    ///
+    /// Field 6: `observed_at_ms`
+    #[serde(
+        rename = "observedAtMs",
+        alias = "observed_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub observed_at_ms: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for GetDelegationResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GetDelegationResponse")
+            .field("policy_revision", &self.policy_revision)
+            .field("ceiling", &self.ceiling)
+            .field("grant", &self.grant)
+            .field("closed", &self.closed)
+            .field("can_modify_grant", &self.can_modify_grant)
+            .field("observed_at_ms", &self.observed_at_ms)
+            .finish()
+    }
+}
+impl GetDelegationResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GetDelegationResponse";
+}
+impl GetDelegationResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::policy_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_policy_revision(mut self, value: u64) -> Self {
+        self.policy_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::closed`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_closed(mut self, value: bool) -> Self {
+        self.closed = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::can_modify_grant`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_can_modify_grant(mut self, value: bool) -> Self {
+        self.can_modify_grant = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::observed_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_observed_at_ms(mut self, value: u64) -> Self {
+        self.observed_at_ms = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(GetDelegationResponse);
+impl ::buffa::MessageName for GetDelegationResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "GetDelegationResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.GetDelegationResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GetDelegationResponse";
+}
+impl ::buffa::Message for GetDelegationResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.policy_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if self.ceiling.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.ceiling.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.grant.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.closed.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if self.can_modify_grant.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
+        if let Some(v) = self.observed_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.policy_revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+        if self.ceiling.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.ceiling.write_to(__cache, buf);
+        }
+        if self.grant.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant.write_to(__cache, buf);
+        }
+        if let Some(v) = self.closed {
+            ::buffa::types::put_bool_field(4u32, v, buf);
+        }
+        if let Some(v) = self.can_modify_grant {
+            ::buffa::types::put_bool_field(5u32, v, buf);
+        }
+        if let Some(v) = self.observed_at_ms {
+            ::buffa::types::put_uint64_field(6u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.policy_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.ceiling.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.grant.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.closed = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.can_modify_grant = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.observed_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.policy_revision = ::core::option::Option::None;
+        self.ceiling = ::buffa::MessageField::none();
+        self.grant = ::buffa::MessageField::none();
+        self.closed = ::core::option::Option::None;
+        self.can_modify_grant = ::core::option::Option::None;
+        self.observed_at_ms = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GetDelegationResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GET_DELEGATION_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.GetDelegationResponse",
+    to_json: ::buffa::type_registry::any_to_json::<GetDelegationResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<GetDelegationResponse>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GrantDelegationRequest {
+    /// Field 1: `project_id`
+    #[serde(
+        rename = "projectId",
+        alias = "project_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub project_id: ::buffa::MessageField<
+        super::super::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+    >,
+    /// Field 2: `team_id`
+    #[serde(
+        rename = "teamId",
+        alias = "team_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Field 3: `agent_id`
+    #[serde(
+        rename = "agentId",
+        alias = "agent_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub agent_id: ::buffa::MessageField<
+        super::super::agents::agents::v1alpha1::AgentId,
+        ::buffa::Inline<super::super::agents::agents::v1alpha1::AgentId>,
+    >,
+    /// Field 4: `agent_revision`
+    #[serde(
+        rename = "agentRevision",
+        alias = "agent_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub agent_revision: ::core::option::Option<u64>,
+    /// Field 5: `expected_revision`
+    #[serde(
+        rename = "expectedRevision",
+        alias = "expected_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_revision: ::core::option::Option<u64>,
+    /// Desired effective set. Must stay within the live independent ceiling.
+    ///
+    /// Field 6: `roles`
+    #[serde(
+        rename = "roles",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub roles: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 7: `capabilities`
+    #[serde(
+        rename = "capabilities",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 8: `claim_capacity`
+    #[serde(
+        rename = "claimCapacity",
+        alias = "claim_capacity",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_capacity: ::core::option::Option<u64>,
+    /// Requested exclusive UTC deadline in milliseconds since the Unix epoch.
+    ///
+    /// Field 9: `expires_at_ms`
+    #[serde(
+        rename = "expiresAtMs",
+        alias = "expires_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expires_at_ms: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for GrantDelegationRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GrantDelegationRequest")
+            .field("project_id", &self.project_id)
+            .field("team_id", &self.team_id)
+            .field("agent_id", &self.agent_id)
+            .field("agent_revision", &self.agent_revision)
+            .field("expected_revision", &self.expected_revision)
+            .field("roles", &self.roles)
+            .field("capabilities", &self.capabilities)
+            .field("claim_capacity", &self.claim_capacity)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+impl GrantDelegationRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GrantDelegationRequest";
+}
+impl GrantDelegationRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::agent_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_agent_revision(mut self, value: u64) -> Self {
+        self.agent_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_revision(mut self, value: u64) -> Self {
+        self.expected_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_capacity`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_capacity(mut self, value: u64) -> Self {
+        self.claim_capacity = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expires_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expires_at_ms(mut self, value: u64) -> Self {
+        self.expires_at_ms = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(GrantDelegationRequest);
+impl ::buffa::MessageName for GrantDelegationRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "GrantDelegationRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.GrantDelegationRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GrantDelegationRequest";
+}
+impl ::buffa::Message for GrantDelegationRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.project_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.project_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.team_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.team_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.agent_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.agent_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(v) = self.agent_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expected_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        for v in &self.roles {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.claim_capacity {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expires_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.project_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.project_id.write_to(__cache, buf);
+        }
+        if self.team_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.team_id.write_to(__cache, buf);
+        }
+        if self.agent_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.agent_id.write_to(__cache, buf);
+        }
+        if let Some(v) = self.agent_revision {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(v) = self.expected_revision {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+        for v in &self.roles {
+            ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        for v in &self.capabilities {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(v) = self.claim_capacity {
+            ::buffa::types::put_uint64_field(8u32, v, buf);
+        }
+        if let Some(v) = self.expires_at_ms {
+            ::buffa::types::put_uint64_field(9u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.project_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.team_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.agent_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.agent_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.roles.push(__elem);
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.capabilities.push(__elem);
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_capacity = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expires_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.project_id = ::buffa::MessageField::none();
+        self.team_id = ::buffa::MessageField::none();
+        self.agent_id = ::buffa::MessageField::none();
+        self.agent_revision = ::core::option::Option::None;
+        self.expected_revision = ::core::option::Option::None;
+        self.roles.clear();
+        self.capabilities.clear();
+        self.claim_capacity = ::core::option::Option::None;
+        self.expires_at_ms = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GrantDelegationRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GRANT_DELEGATION_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.GrantDelegationRequest",
+    to_json: ::buffa::type_registry::any_to_json::<GrantDelegationRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<GrantDelegationRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct GrantDelegationResponse {
+    /// Field 1: `policy_revision`
+    #[serde(
+        rename = "policyRevision",
+        alias = "policy_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub policy_revision: ::core::option::Option<u64>,
+    /// Present when a live grant remains after the mutation.
+    ///
+    /// Field 2: `grant`
+    #[serde(
+        rename = "grant",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub grant: ::buffa::MessageField<DelegationBound, ::buffa::Inline<DelegationBound>>,
+}
+impl ::core::fmt::Debug for GrantDelegationResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("GrantDelegationResponse")
+            .field("policy_revision", &self.policy_revision)
+            .field("grant", &self.grant)
+            .finish()
+    }
+}
+impl GrantDelegationResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GrantDelegationResponse";
+}
+impl GrantDelegationResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::policy_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_policy_revision(mut self, value: u64) -> Self {
+        self.policy_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(GrantDelegationResponse);
+impl ::buffa::MessageName for GrantDelegationResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "GrantDelegationResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.GrantDelegationResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.GrantDelegationResponse";
+}
+impl ::buffa::Message for GrantDelegationResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.policy_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if self.grant.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.policy_revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+        if self.grant.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.policy_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.grant.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.policy_revision = ::core::option::Option::None;
+        self.grant = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for GrantDelegationResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __GRANT_DELEGATION_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.GrantDelegationResponse",
+    to_json: ::buffa::type_registry::any_to_json::<GrantDelegationResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<GrantDelegationResponse>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ReduceDelegationRequest {
+    /// Field 1: `project_id`
+    #[serde(
+        rename = "projectId",
+        alias = "project_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub project_id: ::buffa::MessageField<
+        super::super::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+    >,
+    /// Field 2: `team_id`
+    #[serde(
+        rename = "teamId",
+        alias = "team_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Field 3: `agent_id`
+    #[serde(
+        rename = "agentId",
+        alias = "agent_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub agent_id: ::buffa::MessageField<
+        super::super::agents::agents::v1alpha1::AgentId,
+        ::buffa::Inline<super::super::agents::agents::v1alpha1::AgentId>,
+    >,
+    /// Field 4: `agent_revision`
+    #[serde(
+        rename = "agentRevision",
+        alias = "agent_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub agent_revision: ::core::option::Option<u64>,
+    /// Field 5: `expected_revision`
+    #[serde(
+        rename = "expectedRevision",
+        alias = "expected_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_revision: ::core::option::Option<u64>,
+    /// Desired effective set. Must be a subset of the current grant and ceiling.
+    ///
+    /// Field 6: `roles`
+    #[serde(
+        rename = "roles",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub roles: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 7: `capabilities`
+    #[serde(
+        rename = "capabilities",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_empty_vec",
+        deserialize_with = "::buffa::json_helpers::null_as_default"
+    )]
+    pub capabilities: ::buffa::alloc::vec::Vec<::buffa::alloc::string::String>,
+    /// Field 8: `claim_capacity`
+    #[serde(
+        rename = "claimCapacity",
+        alias = "claim_capacity",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub claim_capacity: ::core::option::Option<u64>,
+    /// Requested exclusive UTC deadline in milliseconds since the Unix epoch.
+    ///
+    /// Field 9: `expires_at_ms`
+    #[serde(
+        rename = "expiresAtMs",
+        alias = "expires_at_ms",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expires_at_ms: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for ReduceDelegationRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ReduceDelegationRequest")
+            .field("project_id", &self.project_id)
+            .field("team_id", &self.team_id)
+            .field("agent_id", &self.agent_id)
+            .field("agent_revision", &self.agent_revision)
+            .field("expected_revision", &self.expected_revision)
+            .field("roles", &self.roles)
+            .field("capabilities", &self.capabilities)
+            .field("claim_capacity", &self.claim_capacity)
+            .field("expires_at_ms", &self.expires_at_ms)
+            .finish()
+    }
+}
+impl ReduceDelegationRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ReduceDelegationRequest";
+}
+impl ReduceDelegationRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::agent_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_agent_revision(mut self, value: u64) -> Self {
+        self.agent_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_revision(mut self, value: u64) -> Self {
+        self.expected_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::claim_capacity`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_claim_capacity(mut self, value: u64) -> Self {
+        self.claim_capacity = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expires_at_ms`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expires_at_ms(mut self, value: u64) -> Self {
+        self.expires_at_ms = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(ReduceDelegationRequest);
+impl ::buffa::MessageName for ReduceDelegationRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "ReduceDelegationRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.ReduceDelegationRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ReduceDelegationRequest";
+}
+impl ::buffa::Message for ReduceDelegationRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.project_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.project_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.team_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.team_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.agent_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.agent_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(v) = self.agent_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expected_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        for v in &self.roles {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        for v in &self.capabilities {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.claim_capacity {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expires_at_ms {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.project_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.project_id.write_to(__cache, buf);
+        }
+        if self.team_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.team_id.write_to(__cache, buf);
+        }
+        if self.agent_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.agent_id.write_to(__cache, buf);
+        }
+        if let Some(v) = self.agent_revision {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(v) = self.expected_revision {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+        for v in &self.roles {
+            ::buffa::types::put_string_field(6u32, v, buf);
+        }
+        for v in &self.capabilities {
+            ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(v) = self.claim_capacity {
+            ::buffa::types::put_uint64_field(8u32, v, buf);
+        }
+        if let Some(v) = self.expires_at_ms {
+            ::buffa::types::put_uint64_field(9u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.project_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.team_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.agent_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.agent_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.roles.push(__elem);
+            }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                let __elem = ::buffa::types::decode_string(buf)?;
+                ctx.register_element_memory(
+                    ::buffa::__private::element_footprint(&__elem),
+                )?;
+                self.capabilities.push(__elem);
+            }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.claim_capacity = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expires_at_ms = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.project_id = ::buffa::MessageField::none();
+        self.team_id = ::buffa::MessageField::none();
+        self.agent_id = ::buffa::MessageField::none();
+        self.agent_revision = ::core::option::Option::None;
+        self.expected_revision = ::core::option::Option::None;
+        self.roles.clear();
+        self.capabilities.clear();
+        self.claim_capacity = ::core::option::Option::None;
+        self.expires_at_ms = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ReduceDelegationRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __REDUCE_DELEGATION_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.ReduceDelegationRequest",
+    to_json: ::buffa::type_registry::any_to_json::<ReduceDelegationRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<ReduceDelegationRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct ReduceDelegationResponse {
+    /// Field 1: `policy_revision`
+    #[serde(
+        rename = "policyRevision",
+        alias = "policy_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub policy_revision: ::core::option::Option<u64>,
+    /// Present when a live grant remains after the mutation.
+    ///
+    /// Field 2: `grant`
+    #[serde(
+        rename = "grant",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub grant: ::buffa::MessageField<DelegationBound, ::buffa::Inline<DelegationBound>>,
+}
+impl ::core::fmt::Debug for ReduceDelegationResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("ReduceDelegationResponse")
+            .field("policy_revision", &self.policy_revision)
+            .field("grant", &self.grant)
+            .finish()
+    }
+}
+impl ReduceDelegationResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ReduceDelegationResponse";
+}
+impl ReduceDelegationResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::policy_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_policy_revision(mut self, value: u64) -> Self {
+        self.policy_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(ReduceDelegationResponse);
+impl ::buffa::MessageName for ReduceDelegationResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "ReduceDelegationResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.ReduceDelegationResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.ReduceDelegationResponse";
+}
+impl ::buffa::Message for ReduceDelegationResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.policy_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if self.grant.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.policy_revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+        if self.grant.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.policy_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.grant.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.policy_revision = ::core::option::Option::None;
+        self.grant = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for ReduceDelegationResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __REDUCE_DELEGATION_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.ReduceDelegationResponse",
+    to_json: ::buffa::type_registry::any_to_json::<ReduceDelegationResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<ReduceDelegationResponse>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct RevokeDelegationRequest {
+    /// Field 1: `project_id`
+    #[serde(
+        rename = "projectId",
+        alias = "project_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub project_id: ::buffa::MessageField<
+        super::super::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+    >,
+    /// Field 2: `team_id`
+    #[serde(
+        rename = "teamId",
+        alias = "team_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Field 3: `agent_id`
+    #[serde(
+        rename = "agentId",
+        alias = "agent_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub agent_id: ::buffa::MessageField<
+        super::super::agents::agents::v1alpha1::AgentId,
+        ::buffa::Inline<super::super::agents::agents::v1alpha1::AgentId>,
+    >,
+    /// Field 4: `agent_revision`
+    #[serde(
+        rename = "agentRevision",
+        alias = "agent_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub agent_revision: ::core::option::Option<u64>,
+    /// Field 5: `expected_revision`
+    #[serde(
+        rename = "expectedRevision",
+        alias = "expected_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_revision: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for RevokeDelegationRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RevokeDelegationRequest")
+            .field("project_id", &self.project_id)
+            .field("team_id", &self.team_id)
+            .field("agent_id", &self.agent_id)
+            .field("agent_revision", &self.agent_revision)
+            .field("expected_revision", &self.expected_revision)
+            .finish()
+    }
+}
+impl RevokeDelegationRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RevokeDelegationRequest";
+}
+impl RevokeDelegationRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::agent_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_agent_revision(mut self, value: u64) -> Self {
+        self.agent_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_revision(mut self, value: u64) -> Self {
+        self.expected_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(RevokeDelegationRequest);
+impl ::buffa::MessageName for RevokeDelegationRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "RevokeDelegationRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.RevokeDelegationRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RevokeDelegationRequest";
+}
+impl ::buffa::Message for RevokeDelegationRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.project_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.project_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.team_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.team_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.agent_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.agent_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(v) = self.agent_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expected_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.project_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.project_id.write_to(__cache, buf);
+        }
+        if self.team_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.team_id.write_to(__cache, buf);
+        }
+        if self.agent_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                3u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.agent_id.write_to(__cache, buf);
+        }
+        if let Some(v) = self.agent_revision {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(v) = self.expected_revision {
+            ::buffa::types::put_uint64_field(5u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.project_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.team_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.agent_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.agent_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.project_id = ::buffa::MessageField::none();
+        self.team_id = ::buffa::MessageField::none();
+        self.agent_id = ::buffa::MessageField::none();
+        self.agent_revision = ::core::option::Option::None;
+        self.expected_revision = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RevokeDelegationRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __REVOKE_DELEGATION_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.RevokeDelegationRequest",
+    to_json: ::buffa::type_registry::any_to_json::<RevokeDelegationRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<RevokeDelegationRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct RevokeDelegationResponse {
+    /// Field 1: `policy_revision`
+    #[serde(
+        rename = "policyRevision",
+        alias = "policy_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub policy_revision: ::core::option::Option<u64>,
+    /// Present only when a grant remains; revoke clears it.
+    ///
+    /// Field 2: `grant`
+    #[serde(
+        rename = "grant",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub grant: ::buffa::MessageField<DelegationBound, ::buffa::Inline<DelegationBound>>,
+}
+impl ::core::fmt::Debug for RevokeDelegationResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RevokeDelegationResponse")
+            .field("policy_revision", &self.policy_revision)
+            .field("grant", &self.grant)
+            .finish()
+    }
+}
+impl RevokeDelegationResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RevokeDelegationResponse";
+}
+impl RevokeDelegationResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::policy_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_policy_revision(mut self, value: u64) -> Self {
+        self.policy_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(RevokeDelegationResponse);
+impl ::buffa::MessageName for RevokeDelegationResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "RevokeDelegationResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.RevokeDelegationResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RevokeDelegationResponse";
+}
+impl ::buffa::Message for RevokeDelegationResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.policy_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if self.grant.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.grant.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.policy_revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+        if self.grant.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.grant.write_to(__cache, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.policy_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.grant.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.policy_revision = ::core::option::Option::None;
+        self.grant = ::buffa::MessageField::none();
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RevokeDelegationResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __REVOKE_DELEGATION_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.RevokeDelegationResponse",
+    to_json: ::buffa::type_registry::any_to_json::<RevokeDelegationResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<RevokeDelegationResponse>,
+    is_wkt: false,
+};

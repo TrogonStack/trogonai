@@ -273,6 +273,7 @@ it.each([
   expect(activity.canControl).toBe(false);
   expect(activity.canManageWork).toBe(false);
   expect(activity.canManageRoles).toBeUndefined();
+  expect(activity.canManageDelegations).toBeUndefined();
   expect(activity.sessionInputEnabled).toBeUndefined();
 });
 
@@ -296,6 +297,29 @@ it.each([
 
     const activity = await activityClient('current').getActivity('shop', 'checkout', new AbortController().signal);
     expect(activity.sessionInputEnabled).toBe(expected);
+  },
+);
+
+it.each([
+  { canManageDelegations: true, expected: true },
+  { canManageDelegations: false, expected: undefined },
+  { canManageDelegations: undefined, expected: undefined },
+])(
+  'propagates canManageDelegations only as an optional true flag ($canManageDelegations)',
+  async ({ canManageDelegations, expected }) => {
+    const schema = teamCollaboration.GetActivityResponseSchema;
+    const bytes = toBinary(schema, create(schema, canManageDelegations === undefined ? {} : { canManageDelegations }));
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(
+          new Response(Uint8Array.from(bytes), { headers: { 'content-type': 'application/proto' } }),
+        ),
+    );
+
+    const activity = await activityClient('current').getActivity('shop', 'checkout', new AbortController().signal);
+    expect(activity.canManageDelegations).toBe(expected);
   },
 );
 

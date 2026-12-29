@@ -175,6 +175,7 @@ impl Host {
             can_control: Some(true),
             can_manage_work: Some(self.work_enabled()),
             can_manage_roles: Some(self.manages_roles()),
+            can_manage_delegations: Some(self.manages_delegations()),
             session_input_enabled: Some(self.session_input_enabled()),
         })
     }

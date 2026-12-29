@@ -17,7 +17,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_role_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_role_service: GenFile = /*@__PURE__*/
-  fileDesc("Ci90cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX3JvbGVfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEi4wEKDVJvbGVHcmFudFZpZXcSQgoIYWdlbnRfaWQYASABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgCIAEoBEIHukgEMgIgABIZCghyZXZpc2lvbhgDIAEoBEIHukgEMgIgABINCgVyb2xlcxgEIAMoCRIUCgxjYXBhYmlsaXRpZXMYBSADKAkSFgoOY2xhaW1fY2FwYWNpdHkYBiABKAQSFQoNZXhwaXJlc19hdF9tcxgHIAEoBCKAAgoTR2V0Um9sZUdyYW50UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEkIKCGFnZW50X2lkGAMgASgLMigudHJvZ29uYWkuYWdlbnRzLmFnZW50cy52MWFscGhhMS5BZ2VudElkQga6SAPIAQESHwoOYWdlbnRfcmV2aXNpb24YBCABKARCB7pIBDICIAAi3gEKFEdldFJvbGVHcmFudFJlc3BvbnNlEj0KBWdyYW50GAEgASgLMiYudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm9sZUdyYW50Vmlld0IGukgDyAEBEh0KFXJlc2VydmVkX2NsYWltX2J1ZGdldBgCIAEoBBIsChtyZXNlcnZhdGlvbnNfb2JzZXJ2ZWRfYXRfbXMYAyABKARCB7pIBDICIAASOgoKd29ya191c2FnZRgEIAEoCzImLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1Xb3JrVXNhZ2UikQMKDVRlYW1Xb3JrVXNhZ2USIAoPcG9saWN5X3JldmlzaW9uGAEgASgEQge6SAQyAiAAEh4KDWV4cGlyZXNfYXRfbXMYAiABKARCB7pIBDICIAASFgoOcmVzZXJ2ZWRfdW5pdHMYAyABKAQSEgoKdW5pdF9saW1pdBgEIAEoBBIVCg1hY3RpdmVfY2xhaW1zGAUgASgEEhMKC2NsYWltX2xpbWl0GAYgASgEEhcKD2NvbXBsZXRlZF91bml0cxgHIAEoBBIYChBjdW11bGF0aXZlX2xpbWl0GAggASgEEh8KF291dHN0YW5kaW5nX2RlbGVnYXRpb25zGAkgASgEEhgKEGRlbGVnYXRpb25fbGltaXQYCiABKAQSIwobb3V0c3RhbmRpbmdfZGlyZWN0X21lc3NhZ2VzGAsgASgEEhwKFGRpcmVjdF9tZXNzYWdlX2xpbWl0GAwgASgEEhcKD2FjdGl2ZV9oYW5kb2ZmcxgNIAEoBBIcChRhY3RpdmVfaGFuZG9mZl9saW1pdBgOIAEoBCL7AgoWUmVkdWNlUm9sZUdyYW50UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEkIKCGFnZW50X2lkGAMgASgLMigudHJvZ29uYWkuYWdlbnRzLmFnZW50cy52MWFscGhhMS5BZ2VudElkQga6SAPIAQESHwoOYWdlbnRfcmV2aXNpb24YBCABKARCB7pIBDICIAASIgoRZXhwZWN0ZWRfcmV2aXNpb24YBSABKARCB7pIBDICIAASDQoFcm9sZXMYBiADKAkSFAoMY2FwYWJpbGl0aWVzGAcgAygJEhYKDmNsYWltX2NhcGFjaXR5GAggASgEEhUKDWV4cGlyZXNfYXRfbXMYCSABKAQiWAoXUmVkdWNlUm9sZUdyYW50UmVzcG9uc2USPQoFZ3JhbnQYASABKAsyJi50cm9nb25haS50ZWFtcy52MWFscGhhMS5Sb2xlR3JhbnRWaWV3Qga6SAPIAQEipwIKFlJldm9rZVJvbGVHcmFudFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiIKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgEQge6SAQyAiAAIisKF1Jldm9rZVJvbGVHcmFudFJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgEMuoCCg9UZWFtUm9sZVNlcnZpY2USawoMR2V0Um9sZUdyYW50EiwudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0Um9sZUdyYW50UmVxdWVzdBotLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldFJvbGVHcmFudFJlc3BvbnNlEnQKD1JlZHVjZVJvbGVHcmFudBIvLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJlZHVjZVJvbGVHcmFudFJlcXVlc3QaMC50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWR1Y2VSb2xlR3JhbnRSZXNwb25zZRJ0Cg9SZXZva2VSb2xlR3JhbnQSLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZXZva2VSb2xlR3JhbnRSZXF1ZXN0GjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmV2b2tlUm9sZUdyYW50UmVzcG9uc2ViCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_trogonai_agents_agents_v1alpha1_identity, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("Ci90cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX3JvbGVfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEi4wEKDVJvbGVHcmFudFZpZXcSQgoIYWdlbnRfaWQYASABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgCIAEoBEIHukgEMgIgABIZCghyZXZpc2lvbhgDIAEoBEIHukgEMgIgABINCgVyb2xlcxgEIAMoCRIUCgxjYXBhYmlsaXRpZXMYBSADKAkSFgoOY2xhaW1fY2FwYWNpdHkYBiABKAQSFQoNZXhwaXJlc19hdF9tcxgHIAEoBCKAAgoTR2V0Um9sZUdyYW50UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEkIKCGFnZW50X2lkGAMgASgLMigudHJvZ29uYWkuYWdlbnRzLmFnZW50cy52MWFscGhhMS5BZ2VudElkQga6SAPIAQESHwoOYWdlbnRfcmV2aXNpb24YBCABKARCB7pIBDICIAAi3gEKFEdldFJvbGVHcmFudFJlc3BvbnNlEj0KBWdyYW50GAEgASgLMiYudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm9sZUdyYW50Vmlld0IGukgDyAEBEh0KFXJlc2VydmVkX2NsYWltX2J1ZGdldBgCIAEoBBIsChtyZXNlcnZhdGlvbnNfb2JzZXJ2ZWRfYXRfbXMYAyABKARCB7pIBDICIAASOgoKd29ya191c2FnZRgEIAEoCzImLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1Xb3JrVXNhZ2UikQMKDVRlYW1Xb3JrVXNhZ2USIAoPcG9saWN5X3JldmlzaW9uGAEgASgEQge6SAQyAiAAEh4KDWV4cGlyZXNfYXRfbXMYAiABKARCB7pIBDICIAASFgoOcmVzZXJ2ZWRfdW5pdHMYAyABKAQSEgoKdW5pdF9saW1pdBgEIAEoBBIVCg1hY3RpdmVfY2xhaW1zGAUgASgEEhMKC2NsYWltX2xpbWl0GAYgASgEEhcKD2NvbXBsZXRlZF91bml0cxgHIAEoBBIYChBjdW11bGF0aXZlX2xpbWl0GAggASgEEh8KF291dHN0YW5kaW5nX2RlbGVnYXRpb25zGAkgASgEEhgKEGRlbGVnYXRpb25fbGltaXQYCiABKAQSIwobb3V0c3RhbmRpbmdfZGlyZWN0X21lc3NhZ2VzGAsgASgEEhwKFGRpcmVjdF9tZXNzYWdlX2xpbWl0GAwgASgEEhcKD2FjdGl2ZV9oYW5kb2ZmcxgNIAEoBBIcChRhY3RpdmVfaGFuZG9mZl9saW1pdBgOIAEoBCL7AgoWUmVkdWNlUm9sZUdyYW50UmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEkIKCGFnZW50X2lkGAMgASgLMigudHJvZ29uYWkuYWdlbnRzLmFnZW50cy52MWFscGhhMS5BZ2VudElkQga6SAPIAQESHwoOYWdlbnRfcmV2aXNpb24YBCABKARCB7pIBDICIAASIgoRZXhwZWN0ZWRfcmV2aXNpb24YBSABKARCB7pIBDICIAASDQoFcm9sZXMYBiADKAkSFAoMY2FwYWJpbGl0aWVzGAcgAygJEhYKDmNsYWltX2NhcGFjaXR5GAggASgEEhUKDWV4cGlyZXNfYXRfbXMYCSABKAQiWAoXUmVkdWNlUm9sZUdyYW50UmVzcG9uc2USPQoFZ3JhbnQYASABKAsyJi50cm9nb25haS50ZWFtcy52MWFscGhhMS5Sb2xlR3JhbnRWaWV3Qga6SAPIAQEipwIKFlJldm9rZVJvbGVHcmFudFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiIKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgEQge6SAQyAiAAIisKF1Jldm9rZVJvbGVHcmFudFJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgEImUKD0RlbGVnYXRpb25Cb3VuZBINCgVyb2xlcxgBIAMoCRIUCgxjYXBhYmlsaXRpZXMYAiADKAkSFgoOY2xhaW1fY2FwYWNpdHkYAyABKAQSFQoNZXhwaXJlc19hdF9tcxgEIAEoBCKBAgoUR2V0RGVsZWdhdGlvblJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAIu8BChVHZXREZWxlZ2F0aW9uUmVzcG9uc2USFwoPcG9saWN5X3JldmlzaW9uGAEgASgEEjkKB2NlaWxpbmcYAiABKAsyKC50cm9nb25haS50ZWFtcy52MWFscGhhMS5EZWxlZ2F0aW9uQm91bmQSNwoFZ3JhbnQYAyABKAsyKC50cm9nb25haS50ZWFtcy52MWFscGhhMS5EZWxlZ2F0aW9uQm91bmQSDgoGY2xvc2VkGAQgASgIEhgKEGNhbl9tb2RpZnlfZ3JhbnQYBSABKAgSHwoOb2JzZXJ2ZWRfYXRfbXMYBiABKARCB7pIBDICIAAi+wIKFkdyYW50RGVsZWdhdGlvblJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiIKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgEQge6SAQyAiAAEg0KBXJvbGVzGAYgAygJEhQKDGNhcGFiaWxpdGllcxgHIAMoCRIWCg5jbGFpbV9jYXBhY2l0eRgIIAEoBBIVCg1leHBpcmVzX2F0X21zGAkgASgEInQKF0dyYW50RGVsZWdhdGlvblJlc3BvbnNlEiAKD3BvbGljeV9yZXZpc2lvbhgBIAEoBEIHukgEMgIgABI3CgVncmFudBgCIAEoCzIoLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkRlbGVnYXRpb25Cb3VuZCL8AgoXUmVkdWNlRGVsZWdhdGlvblJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARJCCghhZ2VudF9pZBgDIAEoCzIoLnRyb2dvbmFpLmFnZW50cy5hZ2VudHMudjFhbHBoYTEuQWdlbnRJZEIGukgDyAEBEh8KDmFnZW50X3JldmlzaW9uGAQgASgEQge6SAQyAiAAEiIKEWV4cGVjdGVkX3JldmlzaW9uGAUgASgEQge6SAQyAiAAEg0KBXJvbGVzGAYgAygJEhQKDGNhcGFiaWxpdGllcxgHIAMoCRIWCg5jbGFpbV9jYXBhY2l0eRgIIAEoBBIVCg1leHBpcmVzX2F0X21zGAkgASgEInUKGFJlZHVjZURlbGVnYXRpb25SZXNwb25zZRIgCg9wb2xpY3lfcmV2aXNpb24YASABKARCB7pIBDICIAASNwoFZ3JhbnQYAiABKAsyKC50cm9nb25haS50ZWFtcy52MWFscGhhMS5EZWxlZ2F0aW9uQm91bmQiqAIKF1Jldm9rZURlbGVnYXRpb25SZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESQgoIYWdlbnRfaWQYAyABKAsyKC50cm9nb25haS5hZ2VudHMuYWdlbnRzLnYxYWxwaGExLkFnZW50SWRCBrpIA8gBARIfCg5hZ2VudF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIiChFleHBlY3RlZF9yZXZpc2lvbhgFIAEoBEIHukgEMgIgACJ1ChhSZXZva2VEZWxlZ2F0aW9uUmVzcG9uc2USIAoPcG9saWN5X3JldmlzaW9uGAEgASgEQge6SAQyAiAAEjcKBWdyYW50GAIgASgLMigudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuRGVsZWdhdGlvbkJvdW5kMuoCCg9UZWFtUm9sZVNlcnZpY2USawoMR2V0Um9sZUdyYW50EiwudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0Um9sZUdyYW50UmVxdWVzdBotLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdldFJvbGVHcmFudFJlc3BvbnNlEnQKD1JlZHVjZVJvbGVHcmFudBIvLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJlZHVjZVJvbGVHcmFudFJlcXVlc3QaMC50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWR1Y2VSb2xlR3JhbnRSZXNwb25zZRJ0Cg9SZXZva2VSb2xlR3JhbnQSLy50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZXZva2VSb2xlR3JhbnRSZXF1ZXN0GjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmV2b2tlUm9sZUdyYW50UmVzcG9uc2Uy7wMKFVRlYW1EZWxlZ2F0aW9uU2VydmljZRJuCg1HZXREZWxlZ2F0aW9uEi0udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR2V0RGVsZWdhdGlvblJlcXVlc3QaLi50cm9nb25haS50ZWFtcy52MWFscGhhMS5HZXREZWxlZ2F0aW9uUmVzcG9uc2USdAoPR3JhbnREZWxlZ2F0aW9uEi8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuR3JhbnREZWxlZ2F0aW9uUmVxdWVzdBowLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkdyYW50RGVsZWdhdGlvblJlc3BvbnNlEncKEFJlZHVjZURlbGVnYXRpb24SMC50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWR1Y2VEZWxlZ2F0aW9uUmVxdWVzdBoxLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlJlZHVjZURlbGVnYXRpb25SZXNwb25zZRJ3ChBSZXZva2VEZWxlZ2F0aW9uEjAudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUmV2b2tlRGVsZWdhdGlvblJlcXVlc3QaMS50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZXZva2VEZWxlZ2F0aW9uUmVzcG9uc2ViCGVkaXRpb25zcOkH", [file_buf_validate_validate, file_trogonai_agents_agents_v1alpha1_identity, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * Safe view of one Agent's live grant. Roles and capabilities are sorted.
@@ -378,6 +378,361 @@ export const RevokeRoleGrantResponseSchema: GenMessage<RevokeRoleGrantResponse> 
   messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 7);
 
 /**
+ * Safe bound shared by ceiling and grant views. Roles and capabilities are sorted.
+ *
+ * @generated from message trogonai.teams.v1alpha1.DelegationBound
+ */
+export type DelegationBound = Message<"trogonai.teams.v1alpha1.DelegationBound"> & {
+  /**
+   * @generated from field: repeated string roles = 1;
+   */
+  roles: string[];
+
+  /**
+   * @generated from field: repeated string capabilities = 2;
+   */
+  capabilities: string[];
+
+  /**
+   * @generated from field: uint64 claim_capacity = 3;
+   */
+  claimCapacity: bigint;
+
+  /**
+   * Exclusive UTC deadline in milliseconds since the Unix epoch.
+   *
+   * @generated from field: uint64 expires_at_ms = 4;
+   */
+  expiresAtMs: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.DelegationBound.
+ * Use `create(DelegationBoundSchema)` to create a new message.
+ */
+export const DelegationBoundSchema: GenMessage<DelegationBound> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 8);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.GetDelegationRequest
+ */
+export type GetDelegationRequest = Message<"trogonai.teams.v1alpha1.GetDelegationRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId agent_id = 3;
+   */
+  agentId?: AgentId | undefined;
+
+  /**
+   * @generated from field: uint64 agent_revision = 4;
+   */
+  agentRevision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GetDelegationRequest.
+ * Use `create(GetDelegationRequestSchema)` to create a new message.
+ */
+export const GetDelegationRequestSchema: GenMessage<GetDelegationRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 9);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.GetDelegationResponse
+ */
+export type GetDelegationResponse = Message<"trogonai.teams.v1alpha1.GetDelegationResponse"> & {
+  /**
+   * Policy stream revision. Zero when no ceiling has been published.
+   *
+   * @generated from field: uint64 policy_revision = 1;
+   */
+  policyRevision: bigint;
+
+  /**
+   * Absent when no ceiling has been published or the stream is closed.
+   *
+   * @generated from field: trogonai.teams.v1alpha1.DelegationBound ceiling = 2;
+   */
+  ceiling?: DelegationBound | undefined;
+
+  /**
+   * Absent when no operator grant is stored. A stored grant may already be
+   * expired relative to observed_at_ms; revoke it before granting again.
+   *
+   * @generated from field: trogonai.teams.v1alpha1.DelegationBound grant = 3;
+   */
+  grant?: DelegationBound | undefined;
+
+  /**
+   * True after the independent ceiling has been revoked.
+   *
+   * @generated from field: bool closed = 4;
+   */
+  closed: boolean;
+
+  /**
+   * Host-derived: whether the authenticated admin may grant, reduce or revoke.
+   *
+   * @generated from field: bool can_modify_grant = 5;
+   */
+  canModifyGrant: boolean;
+
+  /**
+   * Host clock observation time for this response, UTC milliseconds since the
+   * Unix epoch.
+   *
+   * @generated from field: uint64 observed_at_ms = 6;
+   */
+  observedAtMs: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GetDelegationResponse.
+ * Use `create(GetDelegationResponseSchema)` to create a new message.
+ */
+export const GetDelegationResponseSchema: GenMessage<GetDelegationResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 10);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.GrantDelegationRequest
+ */
+export type GrantDelegationRequest = Message<"trogonai.teams.v1alpha1.GrantDelegationRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId agent_id = 3;
+   */
+  agentId?: AgentId | undefined;
+
+  /**
+   * @generated from field: uint64 agent_revision = 4;
+   */
+  agentRevision: bigint;
+
+  /**
+   * @generated from field: uint64 expected_revision = 5;
+   */
+  expectedRevision: bigint;
+
+  /**
+   * Desired effective set. Must stay within the live independent ceiling.
+   *
+   * @generated from field: repeated string roles = 6;
+   */
+  roles: string[];
+
+  /**
+   * @generated from field: repeated string capabilities = 7;
+   */
+  capabilities: string[];
+
+  /**
+   * @generated from field: uint64 claim_capacity = 8;
+   */
+  claimCapacity: bigint;
+
+  /**
+   * Requested exclusive UTC deadline in milliseconds since the Unix epoch.
+   *
+   * @generated from field: uint64 expires_at_ms = 9;
+   */
+  expiresAtMs: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GrantDelegationRequest.
+ * Use `create(GrantDelegationRequestSchema)` to create a new message.
+ */
+export const GrantDelegationRequestSchema: GenMessage<GrantDelegationRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 11);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.GrantDelegationResponse
+ */
+export type GrantDelegationResponse = Message<"trogonai.teams.v1alpha1.GrantDelegationResponse"> & {
+  /**
+   * @generated from field: uint64 policy_revision = 1;
+   */
+  policyRevision: bigint;
+
+  /**
+   * Present when a live grant remains after the mutation.
+   *
+   * @generated from field: trogonai.teams.v1alpha1.DelegationBound grant = 2;
+   */
+  grant?: DelegationBound | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.GrantDelegationResponse.
+ * Use `create(GrantDelegationResponseSchema)` to create a new message.
+ */
+export const GrantDelegationResponseSchema: GenMessage<GrantDelegationResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 12);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.ReduceDelegationRequest
+ */
+export type ReduceDelegationRequest = Message<"trogonai.teams.v1alpha1.ReduceDelegationRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId agent_id = 3;
+   */
+  agentId?: AgentId | undefined;
+
+  /**
+   * @generated from field: uint64 agent_revision = 4;
+   */
+  agentRevision: bigint;
+
+  /**
+   * @generated from field: uint64 expected_revision = 5;
+   */
+  expectedRevision: bigint;
+
+  /**
+   * Desired effective set. Must be a subset of the current grant and ceiling.
+   *
+   * @generated from field: repeated string roles = 6;
+   */
+  roles: string[];
+
+  /**
+   * @generated from field: repeated string capabilities = 7;
+   */
+  capabilities: string[];
+
+  /**
+   * @generated from field: uint64 claim_capacity = 8;
+   */
+  claimCapacity: bigint;
+
+  /**
+   * Requested exclusive UTC deadline in milliseconds since the Unix epoch.
+   *
+   * @generated from field: uint64 expires_at_ms = 9;
+   */
+  expiresAtMs: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.ReduceDelegationRequest.
+ * Use `create(ReduceDelegationRequestSchema)` to create a new message.
+ */
+export const ReduceDelegationRequestSchema: GenMessage<ReduceDelegationRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 13);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.ReduceDelegationResponse
+ */
+export type ReduceDelegationResponse = Message<"trogonai.teams.v1alpha1.ReduceDelegationResponse"> & {
+  /**
+   * @generated from field: uint64 policy_revision = 1;
+   */
+  policyRevision: bigint;
+
+  /**
+   * Present when a live grant remains after the mutation.
+   *
+   * @generated from field: trogonai.teams.v1alpha1.DelegationBound grant = 2;
+   */
+  grant?: DelegationBound | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.ReduceDelegationResponse.
+ * Use `create(ReduceDelegationResponseSchema)` to create a new message.
+ */
+export const ReduceDelegationResponseSchema: GenMessage<ReduceDelegationResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 14);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.RevokeDelegationRequest
+ */
+export type RevokeDelegationRequest = Message<"trogonai.teams.v1alpha1.RevokeDelegationRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: trogonai.agents.agents.v1alpha1.AgentId agent_id = 3;
+   */
+  agentId?: AgentId | undefined;
+
+  /**
+   * @generated from field: uint64 agent_revision = 4;
+   */
+  agentRevision: bigint;
+
+  /**
+   * @generated from field: uint64 expected_revision = 5;
+   */
+  expectedRevision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.RevokeDelegationRequest.
+ * Use `create(RevokeDelegationRequestSchema)` to create a new message.
+ */
+export const RevokeDelegationRequestSchema: GenMessage<RevokeDelegationRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 15);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.RevokeDelegationResponse
+ */
+export type RevokeDelegationResponse = Message<"trogonai.teams.v1alpha1.RevokeDelegationResponse"> & {
+  /**
+   * @generated from field: uint64 policy_revision = 1;
+   */
+  policyRevision: bigint;
+
+  /**
+   * Present only when a grant remains; revoke clears it.
+   *
+   * @generated from field: trogonai.teams.v1alpha1.DelegationBound grant = 2;
+   */
+  grant?: DelegationBound | undefined;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.RevokeDelegationResponse.
+ * Use `create(RevokeDelegationResponseSchema)` to create a new message.
+ */
+export const RevokeDelegationResponseSchema: GenMessage<RevokeDelegationResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_role_service, 16);
+
+/**
  * Signed human-admin operations for versioned Agent role grants.
  * The authenticated context supplies the caller, tenant and trusted time.
  * Requests never carry authority or caller identity. Reduction and revoke
@@ -412,4 +767,49 @@ export const TeamRoleService: GenService<{
   },
 }> = /*@__PURE__*/
   serviceDesc(file_trogonai_teams_v1alpha1_team_role_service, 0);
+
+/**
+ * Signed human-admin operations for versioned operator role delegations.
+ * The authenticated context supplies the caller, tenant and trusted time.
+ * Requests never carry authority, caller identity, tenant or observation
+ * time. Grant, reduce and revoke only within an independently published
+ * ceiling: this service never creates or elevates a ceiling.
+ *
+ * @generated from service trogonai.teams.v1alpha1.TeamDelegationService
+ */
+export const TeamDelegationService: GenService<{
+  /**
+   * @generated from rpc trogonai.teams.v1alpha1.TeamDelegationService.GetDelegation
+   */
+  getDelegation: {
+    methodKind: "unary";
+    input: typeof GetDelegationRequestSchema;
+    output: typeof GetDelegationResponseSchema;
+  },
+  /**
+   * @generated from rpc trogonai.teams.v1alpha1.TeamDelegationService.GrantDelegation
+   */
+  grantDelegation: {
+    methodKind: "unary";
+    input: typeof GrantDelegationRequestSchema;
+    output: typeof GrantDelegationResponseSchema;
+  },
+  /**
+   * @generated from rpc trogonai.teams.v1alpha1.TeamDelegationService.ReduceDelegation
+   */
+  reduceDelegation: {
+    methodKind: "unary";
+    input: typeof ReduceDelegationRequestSchema;
+    output: typeof ReduceDelegationResponseSchema;
+  },
+  /**
+   * @generated from rpc trogonai.teams.v1alpha1.TeamDelegationService.RevokeDelegation
+   */
+  revokeDelegation: {
+    methodKind: "unary";
+    input: typeof RevokeDelegationRequestSchema;
+    output: typeof RevokeDelegationResponseSchema;
+  },
+}> = /*@__PURE__*/
+  serviceDesc(file_trogonai_teams_v1alpha1_team_role_service, 1);
 

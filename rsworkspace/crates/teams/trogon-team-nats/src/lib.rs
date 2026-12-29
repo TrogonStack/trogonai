@@ -49,8 +49,9 @@ pub use private_offer_policies::{PrivateOfferPolicies, PrivateOfferPolicy, Priva
 pub use publisher::{AssignedSessionBinding, ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount};
 pub use publisher::{TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedTeamSessionPlan};
 pub use role_authority::{
-    ManagedRoleAccess, ReduceRoleGrant, RevokeRoleGrant, RoleAssignment, RoleGrantView, TeamRoleGrantApi,
-    TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
+    DelegationBoundView, DelegationMutation, DelegationView, GrantOperatorDelegation, ManagedRoleAccess,
+    ReduceRoleGrant, RevokeOperatorDelegation, RevokeRoleGrant, RoleAssignment, RoleGrantView, TeamDelegationApi,
+    TeamRoleGrantApi, TeamRolePublisher, TrustedTeamRoleGrant, VerifiedTeamRolePlan,
 };
 pub use role_policy::{
     RolePolicyApi, RolePolicyDispatchError, RolePolicyJetStreamStore, RolePolicyStoreConfig, RolePolicyStoreError,
