@@ -154,18 +154,22 @@ and it does not decode `AgentConfiguration`.
 `AgentRevisionHistoryConfig` is an explicit stream name, subject prefix and
 replica requirement. It has no production default. The subject binding is
 `{prefix}.{hex(agent_id)}`, exposed through `AgentRevisionSubjects` for a real
-writer and reader to share. This is a proposed storage contract, not an
-observed production convention: no Agent registry service or event producer
-exists in this checkout.
+writer and reader to share. Use `provision_agent_revision_history_stream`
+during operator setup. `AgentRevisionWriter::open` only opens existing storage.
 
-A real Agent writer must provision the protected stream with
-`provision_agent_revision_history_stream` or an equivalent operator path,
-authenticate contract admission and lifecycle commands, append
-`AgentRegistryEvent` payloads through the decider runtime under that exact
-binding, and use expected-revision concurrency. It must also invoke the real
-configuration owner, which stores the original artifact and retains its lease
-before issuing an `AgentConfigurationRef`. Opening a reader never provisions or
-repairs either stream.
+The registry service must verify key possession, the derived Agent ID and
+fork provenance, then authorize the caller, proposal and lifecycle transition
+before using the writer. The writer resolves the
+configuration artifact, checks the previous revision and appends under an
+exact subject sequence. It confirms the recorded event by reading history
+again. An identical retry returns the original revision even after a later
+activation. A changed payload with the same command ID conflicts.
+
+The writer checks replay capacity and the protected history profile before
+append. Reopen the reader and writer after a stream replacement. The
+configuration owner must call `AgentConfigurationArtifactWriter::store_once`
+and retain its lease before issuing an `AgentConfigurationRef`. Opening a
+reader never provisions or repairs either stream.
 
 `AgentRevisionReader` reads the complete subject history from the beginning,
 requires the observed high-watermark to match the last replayed event, rejects

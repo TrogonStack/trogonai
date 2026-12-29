@@ -119,6 +119,8 @@ pub enum AgentConfigurationArtifactStoreError {
     Unprotected(#[from] ProtectedHistoryError),
     #[error("Agent configuration artifact storage profile does not match its explicit configuration")]
     ProfileMismatch,
+    #[error("Agent configuration artifact storage was replaced")]
+    IdentityMismatch,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +162,8 @@ pub enum AgentConfigurationArtifactReadError {
 /// Explicit writer for an Agent configuration artifact owner. Possessing this
 /// writer and its JetStream credentials is the storage authority. Constructing
 /// it never provisions storage and does not establish Agent revision or
-/// Session authority.
+/// Session authority. Opening retains the broker creation identity and fails
+/// closed if that stream is later replaced under the same name and profile.
 #[derive(Clone)]
 pub struct AgentConfigurationArtifactWriter {
     js: jetstream::Context,
@@ -193,7 +196,7 @@ impl AgentConfigurationArtifactWriter {
         if payload.len() > MAX_STORED_AGENT_CONFIGURATION_BYTES {
             return Err(AgentConfigurationArtifactWriteError::InvalidArtifact);
         }
-        require_current_profile(&self.stream, &self.config).await?;
+        require_current_stream(&self.stream, &self.config).await?;
 
         let subject = self.config.subject(&digest);
         let message_id = self.config.message_id(&digest);
@@ -218,7 +221,9 @@ impl AgentConfigurationArtifactWriter {
                 if ack.stream != self.config.stream_name() || ack.sequence == 0 {
                     return Err(AgentConfigurationArtifactWriteError::Unacknowledged);
                 }
-                match read_unique_record(&self.stream, &self.config, &digest).await {
+                let record = read_unique_record(&self.stream, &self.config, &digest).await;
+                require_current_stream(&self.stream, &self.config).await?;
+                match record {
                     Ok(record) if record.payload == payload && ack.duplicate => {
                         Ok(AgentConfigurationArtifactWriteOutcome::AlreadyExists)
                     }
@@ -247,7 +252,8 @@ impl AgentConfigurationArtifactWriter {
 
 /// Independently opened lookup-only reader. It never provisions storage and
 /// returns no Agent revision, lifecycle, caller, plan, checkout, or runtime
-/// authority.
+/// authority. Opening retains the broker creation identity and fails closed if
+/// that stream is later replaced under the same name and profile.
 #[derive(Clone)]
 pub struct AgentConfigurationArtifactReader {
     stream: Stream,
@@ -272,10 +278,11 @@ impl AgentConfigurationArtifactReader {
         reference: &agent::AgentConfigurationRef,
     ) -> Result<agent::StoredAgentConfiguration, AgentConfigurationArtifactReadError> {
         let expected = VerifiedAgentConfigurationDigest::for_reference(reference)?;
-        require_current_profile(&self.stream, &self.config).await?;
+        require_current_stream(&self.stream, &self.config).await?;
         let record = read_unique_record(&self.stream, &self.config, &expected)
             .await
             .map_err(AgentConfigurationArtifactReadError::from)?;
+        require_current_stream(&self.stream, &self.config).await?;
         decode_stored_artifact(&record.payload, &expected)
     }
 }
@@ -286,7 +293,7 @@ pub async fn provision_agent_configuration_artifact_stream(
 ) -> Result<(), AgentConfigurationArtifactStoreError> {
     match js.get_stream(config.stream_name()).await {
         Ok(stream) => {
-            require_current_profile(&stream, config).await?;
+            require_current_stream(&stream, config).await?;
             return Ok(());
         }
         Err(error) if is_get_stream_not_found(&error) => {}
@@ -294,13 +301,13 @@ pub async fn provision_agent_configuration_artifact_stream(
     }
 
     match js.create_stream(config.stream_config()).await {
-        Ok(stream) => require_current_profile(&stream, config).await,
+        Ok(stream) => require_current_stream(&stream, config).await,
         Err(error) if is_create_stream_already_exists(&error) => {
             let stream = js
                 .get_stream(config.stream_name())
                 .await
                 .map_err(|_| AgentConfigurationArtifactStoreError::Unavailable)?;
-            require_current_profile(&stream, config).await
+            require_current_stream(&stream, config).await
         }
         Err(_) => Err(AgentConfigurationArtifactStoreError::Unavailable),
     }
@@ -363,11 +370,11 @@ async fn open_existing_stream(
         }
         Err(_) => return Err(AgentConfigurationArtifactStoreError::Unavailable),
     };
-    require_current_profile(&stream, config).await?;
+    require_current_stream(&stream, config).await?;
     Ok(stream)
 }
 
-async fn require_current_profile(
+async fn require_current_stream(
     stream: &Stream,
     config: &AgentConfigurationArtifactStoreConfig,
 ) -> Result<(), AgentConfigurationArtifactStoreError> {
@@ -375,6 +382,9 @@ async fn require_current_profile(
         .get_info()
         .await
         .map_err(|_| AgentConfigurationArtifactStoreError::Unavailable)?;
+    if info.created != stream.cached_info().created {
+        return Err(AgentConfigurationArtifactStoreError::IdentityMismatch);
+    }
     validate_stream_config(config, &info.config)
 }
 
@@ -410,7 +420,9 @@ async fn reconcile_existing(
     digest: &VerifiedAgentConfigurationDigest,
     payload: &[u8],
 ) -> Result<AgentConfigurationArtifactWriteOutcome, AgentConfigurationArtifactWriteError> {
-    match read_unique_record(stream, config, digest).await {
+    let record = read_unique_record(stream, config, digest).await;
+    require_current_stream(stream, config).await?;
+    match record {
         Ok(record) if record.payload == payload => Ok(AgentConfigurationArtifactWriteOutcome::AlreadyExists),
         Ok(_) | Err(ArtifactRecordError::Ambiguous) => Err(AgentConfigurationArtifactWriteError::Conflict),
         Err(ArtifactRecordError::NotFound) => Err(AgentConfigurationArtifactWriteError::Unacknowledged),
