@@ -1,0 +1,162 @@
+[
+  {
+    "name": "get_delegation_accepts_bound_policy_view",
+    "type": "trogonai.teams.v1alpha1.GetDelegationRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "agentId": { "value": "agent-1" },
+      "agentRevision": "3"
+    }
+  },
+  {
+    "name": "get_delegation_rejects_zero_agent_revision",
+    "type": "trogonai.teams.v1alpha1.GetDelegationRequest",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "uint64.gt",
+        "fieldPath": [{ "fieldName": "agent_revision" }]
+      }
+    ],
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "agentId": { "value": "agent-1" },
+      "agentRevision": "0"
+    }
+  },
+  {
+    "name": "get_delegation_response_accepts_ceiling_and_grant",
+    "type": "trogonai.teams.v1alpha1.GetDelegationResponse",
+    "valid": true,
+    "message": {
+      "policyRevision": "2",
+      "ceiling": {
+        "roles": ["reviewer"],
+        "capabilities": ["read"],
+        "claimCapacity": "10",
+        "expiresAtMs": "1700000100000"
+      },
+      "grant": {
+        "roles": ["reviewer"],
+        "capabilities": ["read"],
+        "claimCapacity": "5",
+        "expiresAtMs": "1700000050000"
+      },
+      "closed": false,
+      "canModifyGrant": true,
+      "observedAtMs": "1700000000000"
+    }
+  },
+  {
+    "name": "get_delegation_response_rejects_zero_observation_time",
+    "type": "trogonai.teams.v1alpha1.GetDelegationResponse",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "uint64.gt",
+        "fieldPath": [{ "fieldName": "observed_at_ms" }]
+      }
+    ],
+    "message": {
+      "policyRevision": "1",
+      "closed": false,
+      "canModifyGrant": false,
+      "observedAtMs": "0"
+    }
+  },
+  {
+    "name": "grant_delegation_accepts_requested_deadline",
+    "type": "trogonai.teams.v1alpha1.GrantDelegationRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "agentId": { "value": "agent-1" },
+      "agentRevision": "3",
+      "expectedRevision": "1",
+      "roles": ["reviewer"],
+      "capabilities": ["read"],
+      "claimCapacity": "5",
+      "expiresAtMs": "1700000050000"
+    }
+  },
+  {
+    "name": "grant_delegation_rejects_zero_expected_revision",
+    "type": "trogonai.teams.v1alpha1.GrantDelegationRequest",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "uint64.gt",
+        "fieldPath": [{ "fieldName": "expected_revision" }]
+      }
+    ],
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "agentId": { "value": "agent-1" },
+      "agentRevision": "3",
+      "expectedRevision": "0",
+      "roles": ["reviewer"],
+      "claimCapacity": "5",
+      "expiresAtMs": "1700000050000"
+    }
+  },
+  {
+    "name": "grant_delegation_response_requires_positive_policy_revision",
+    "type": "trogonai.teams.v1alpha1.GrantDelegationResponse",
+    "valid": false,
+    "expectedViolations": [
+      {
+        "ruleId": "uint64.gt",
+        "fieldPath": [{ "fieldName": "policy_revision" }]
+      }
+    ],
+    "message": {
+      "policyRevision": "0",
+      "grant": {
+        "roles": ["reviewer"],
+        "claimCapacity": "5",
+        "expiresAtMs": "1700000050000"
+      }
+    }
+  },
+  {
+    "name": "reduce_delegation_accepts_subset_bound",
+    "type": "trogonai.teams.v1alpha1.ReduceDelegationRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "agentId": { "value": "agent-1" },
+      "agentRevision": "3",
+      "expectedRevision": "2",
+      "roles": ["reviewer"],
+      "capabilities": [],
+      "claimCapacity": "2",
+      "expiresAtMs": "1700000040000"
+    }
+  },
+  {
+    "name": "revoke_delegation_accepts_expected_revision",
+    "type": "trogonai.teams.v1alpha1.RevokeDelegationRequest",
+    "valid": true,
+    "message": {
+      "projectId": { "value": "project-1" },
+      "teamId": { "value": "team-1" },
+      "agentId": { "value": "agent-1" },
+      "agentRevision": "3",
+      "expectedRevision": "2"
+    }
+  },
+  {
+    "name": "revoke_delegation_response_allows_cleared_grant",
+    "type": "trogonai.teams.v1alpha1.RevokeDelegationResponse",
+    "valid": true,
+    "message": {
+      "policyRevision": "3"
+    }
+  }
+]

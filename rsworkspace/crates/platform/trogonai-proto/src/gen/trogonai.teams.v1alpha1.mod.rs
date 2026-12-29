@@ -104,6 +104,15 @@ pub mod __buffa {
         reg.register_json_any(super::__REDUCE_ROLE_GRANT_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__REVOKE_ROLE_GRANT_REQUEST_JSON_ANY);
         reg.register_json_any(super::__REVOKE_ROLE_GRANT_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__DELEGATION_BOUND_JSON_ANY);
+        reg.register_json_any(super::__GET_DELEGATION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GET_DELEGATION_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__GRANT_DELEGATION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__GRANT_DELEGATION_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__REDUCE_DELEGATION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__REDUCE_DELEGATION_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__REVOKE_DELEGATION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__REVOKE_DELEGATION_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__TEAM_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CREATE_TEAM_RESPONSE_JSON_ANY);

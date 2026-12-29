@@ -61,6 +61,7 @@ function activityReply({
   canControl = true,
   canManageWork = false,
   canManageRoles = false,
+  canManageDelegations = false,
   sessionInputEnabled = false,
 }: {
   entries?: ReturnType<typeof entry>[];
@@ -68,6 +69,7 @@ function activityReply({
   canControl?: boolean;
   canManageWork?: boolean;
   canManageRoles?: boolean;
+  canManageDelegations?: boolean;
   sessionInputEnabled?: boolean;
 } = {}) {
   const body = toBinary(
@@ -78,6 +80,7 @@ function activityReply({
       canControl,
       canManageWork,
       canManageRoles,
+      canManageDelegations,
       sessionInputEnabled,
     }),
   );
@@ -1103,6 +1106,7 @@ it('shows role grant administration only while the signed host allows work and r
   vi.stubGlobal('fetch', request);
   render(page());
   expect(await screen.findByText('Role grants')).toBeVisible();
+  expect(screen.queryByText('Operator delegation')).toBeNull();
   expect(screen.getByRole('button', { name: 'Load current grant' })).toBeVisible();
   expect(screen.getByRole('option', { name: /agent:remy · revision 9007199254740993/ })).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
@@ -1113,7 +1117,63 @@ it('shows role grant administration only while the signed host allows work and r
   expect(screen.queryByText('Role grants')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
   expect(await screen.findByText('Role grants')).toBeVisible();
+  expect(screen.queryByText('Operator delegation')).toBeNull();
   expect(screen.getByText('Work offers')).toBeVisible();
+});
+
+it('shows operator delegation only while work, role, and delegation management are allowed', async () => {
+  const agents = [presenceAgent()];
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      activityReply({ canManageWork: true, canManageRoles: true, canManageDelegations: true, agents }),
+    )
+    .mockResolvedValueOnce(activityReply({ canManageWork: true, canManageRoles: true, agents }))
+    .mockResolvedValueOnce(
+      activityReply({ canManageWork: true, canManageRoles: true, canManageDelegations: true, agents }),
+    );
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Operator delegation')).toBeVisible();
+  expect(screen.getByText('Role grants')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Load delegation' })).toBeVisible();
+  expect(
+    within(screen.getByRole('combobox', { name: 'Delegation target' })).getByRole('option', {
+      name: /agent:remy · Agent revision 9007199254740993/,
+    }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Operator delegation')).toBeNull());
+  expect(screen.getByText('Role grants')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  expect(await screen.findByText('Operator delegation')).toBeVisible();
+  expect(screen.getByText('Role grants')).toBeVisible();
+});
+
+it('hides a mounted operator delegation panel when delegation management is withdrawn', async () => {
+  const agents = [presenceAgent()];
+  let allowDelegations = true;
+  const request = vi.fn<typeof fetch>(async () =>
+    activityReply({
+      canManageWork: true,
+      canManageRoles: true,
+      canManageDelegations: allowDelegations,
+      agents,
+    }),
+  );
+  vi.stubGlobal('fetch', request);
+  render(page());
+  expect(await screen.findByText('Operator delegation')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Delegation target'), {
+    target: { value: JSON.stringify(['agent:remy', agentRevision.toString()]) },
+  });
+  expect(screen.getByLabelText('Delegation target')).toHaveValue(
+    JSON.stringify(['agent:remy', agentRevision.toString()]),
+  );
+  allowDelegations = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh activity' }));
+  await waitFor(() => expect(screen.queryByText('Operator delegation')).toBeNull());
+  expect(screen.getByText('Role grants')).toBeVisible();
 });
 
 it('inspects one listed revision on demand and clears the roster grant when Work access ends', async () => {
