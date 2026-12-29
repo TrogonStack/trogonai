@@ -39,7 +39,9 @@ async fn pending_input(app: &Router, operator: &Operator, id: &str) -> Result<Se
 
 #[tokio::test]
 async fn packaged_review_choice_reaches_only_the_selected_turn() -> Result<()> {
-    let broker = Broker::start().await?;
+    let Some(broker) = Broker::packaged_review_grants().await? else {
+        return Ok(());
+    };
     let Some(mut enroll) = broker.peer_process("remy")? else {
         return Ok(());
     };

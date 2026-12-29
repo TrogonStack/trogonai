@@ -1,7 +1,8 @@
-use anyhow::Result;
+use acp_nats::{AcpPrefix, AcpSessionId};
+use anyhow::{Result, anyhow};
 use async_nats::ServerError;
 use nkeys::KeyPair;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::sync::mpsc::{self, Receiver};
 use trogon_nats::{NKeySeed, NatsAuth, test_support::TlsTestServer};
 use trogon_peer_nats::{
@@ -9,6 +10,9 @@ use trogon_peer_nats::{
     PeerRequesterConfig, PeerRpcClient, PeerTenant,
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
+use trogon_team_rpc::AcpClientPermissions;
+
+use super::super::grants_tests::{authorization_users, caller_user, packaged_grants, render_grant_block, service_user};
 
 pub(super) struct Broker {
     server: TlsTestServer,
@@ -30,6 +34,16 @@ fn acp_prefix(caller: &str) -> &'static str {
     }
 }
 
+fn append_allow_list(permissions: &mut Value, side: &str, subjects: &[String]) -> Result<()> {
+    let allow = permissions
+        .get_mut(side)
+        .and_then(|block| block.get_mut("allow"))
+        .and_then(Value::as_array_mut)
+        .ok_or_else(|| anyhow!("missing {side}.allow in packaged grant block"))?;
+    allow.extend(subjects.iter().cloned().map(Value::String));
+    Ok(())
+}
+
 impl Broker {
     pub async fn start() -> Result<Self> {
         Self::start_with(&["quinn", "remy"], None).await
@@ -42,6 +56,36 @@ impl Broker {
 
     pub async fn private_reviewer() -> Result<Self> {
         Self::start_with(&["quinn", "remy"], Some("remy")).await
+    }
+
+    /// Only the reviewer can request input or prompt the assigned Session.
+    pub async fn packaged_review_grants() -> Result<Option<Self>> {
+        let Some(program) = packaged_grants()? else {
+            return Ok(None);
+        };
+        let service = KeyPair::new_user();
+        let lead = KeyPair::new_user();
+        let reviewer = KeyPair::new_user();
+        let quinn = render_grant_block(&program, "quinn", "conn", &["peer"]).await?;
+        let mut remy = render_grant_block(&program, "remy", "conn", &["peer", "input"]).await?;
+        let acp = AcpClientPermissions::for_assigned_session(
+            &AcpPrefix::new("checkout_reviewer")?,
+            &AcpSessionId::new("session-remy")?,
+            Some("_INBOX.demo.acp.checkout_reviewer"),
+        )?;
+        append_allow_list(&mut remy, "publish", acp.publish_allow())?;
+        append_allow_list(&mut remy, "subscribe", acp.subscribe_allow())?;
+        let users = json!([
+            service_user(&service),
+            caller_user(&lead, quinn),
+            caller_user(&reviewer, remy),
+        ]);
+        let server = TlsTestServer::start_with_configuration(&authorization_users(users)).await;
+        Ok(Some(Self {
+            server,
+            service,
+            agents: vec![("quinn".into(), lead), ("remy".into(), reviewer)],
+        }))
     }
 
     pub(super) async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
