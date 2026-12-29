@@ -105,7 +105,7 @@ def exercise(agent, model, concurrency, delay):
     while True:
         if pending:
             remaining = max(0, pending[0][0] - monotonic())
-            if not remaining or not select.select([agent.stdout], [], [], remaining)[0]:
+            if not select.select([agent.stdout], [], [], remaining)[0]:
                 _, request, key = pending.pop(0)
                 send(id=request, result={"toolCallId": key, "content": key})
                 continue

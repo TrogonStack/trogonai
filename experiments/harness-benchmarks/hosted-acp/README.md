@@ -33,7 +33,9 @@ answer and clean shutdown. It reports a failure and stops if a trial fails
 or takes more than 60 seconds.
 
 - Compare read limits within one mode. Compare launchers at the same limit.
-  Check `peak_reads` to see whether the calls actually overlapped.
+  `peak_reads` is the largest number of outstanding tool calls the host
+  observed at once. Use a positive `--delay-ms` to assess overlap. With
+  zero delay, scheduling can let the host answer before it sees the next call.
 - Times in `initialized_ms`, `first_request_ms`, `first_text_ms` and `exit_ms`
   start just before process creation. The server timestamps the first
   complete request. The host timestamps the first nonempty text chunk.
