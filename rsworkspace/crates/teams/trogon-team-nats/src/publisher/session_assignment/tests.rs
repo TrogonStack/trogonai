@@ -1062,4 +1062,4 @@ async fn check_claimed_once_denies_missing_legacy_stale_revoked_and_retained() -
     );
     Ok(())
 }
-mod exclusive;
+mod exclusive_tests;

@@ -4,7 +4,7 @@
 mod policy;
 mod storage;
 
-pub use storage::{SupervisedSession, SupervisedSessionScope};
+pub use storage::SupervisedSession;
 
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
