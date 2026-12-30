@@ -168,8 +168,10 @@ fn hosted_refusal_recognizes_only_explicit_billing_errors_on_messages_402() {
 fn hosted_refusal_requires_a_complete_quota_body_at_the_byte_limit() {
     let mut quota = br#"{"error":{"code":"insufficient_quota"}}"#.to_vec();
     quota.resize(64 * 1024, b' ');
-    let complete = ScriptedReply::new(429).body(&quota);
-    let oversized = ScriptedReply::new(429).chunks([quota.into(), " ".into()]);
+    // A long retry window ends the turn without waiting on the fixture's pending timer.
+    let refusal = ScriptedReply::new(429).header("retry-after", "3600");
+    let complete = refusal.clone().body(&quota);
+    let oversized = refusal.chunks([quota.into(), " ".into()]);
     assert_refusal("openai-chat-completions", complete.clone(), "PROVIDER_QUOTA_EXHAUSTED");
     assert_refusal("openai-chat-completions", oversized, "PROVIDER_RATE_LIMITED");
     assert_refusal(
