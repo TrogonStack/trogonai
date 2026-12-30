@@ -41,6 +41,8 @@ const requestCredentialsOnly: Interceptor = (next) => async (request) => {
   return { ...reply, ...metadata, message: messages(reply.message) };
 };
 
+/** The transport uses a sole declared subject automatically. For multiple routes,
+ * keep the existing package-method subject or let registration reject the ambiguity. */
 export function selectBoardSubject(method: DescMethod, subjects: readonly string[]) {
   if (subjects.length === 1) return undefined;
   const packageSubject = `${method.parent.file.proto.package}.${method.name}`;
