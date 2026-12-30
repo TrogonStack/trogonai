@@ -1,0 +1,76 @@
+//! Attached and supervised peer wrappers shared by the roundtrip scenarios.
+
+use super::*;
+use crate::provider_connection::session_rpc::{ManagedAssignment, SessionStorage};
+use trogon_sealing::{
+    DataKeyRef, LeaseForOpen, LeaseForSeal, OpenLease, SealLease, SealingUnits, SeriesId, ShareWraps,
+};
+// Withdraw and immediately restore model approval during a successful
+// decrypt. An operation that reacquires its lease after the read would
+// incorrectly accept this record.
+pub(super) struct ChangeDuringOpen {
+    pub(super) keys: turn::CompletionsAuthority,
+    pub(super) approval: tokio::sync::watch::Sender<bool>,
+}
+
+impl LeaseForSeal for ChangeDuringOpen {
+    type Error = <turn::CompletionsAuthority as LeaseForSeal>::Error;
+    async fn lease_for_seal(&self, series: &SeriesId, units: SealingUnits) -> Result<SealLease, Self::Error> {
+        self.keys.lease_for_seal(series, units).await
+    }
+}
+
+impl LeaseForOpen for ChangeDuringOpen {
+    type Error = <turn::CompletionsAuthority as LeaseForOpen>::Error;
+    async fn lease_for_open(&self, key: &DataKeyRef, wraps: &ShareWraps) -> Result<OpenLease, Self::Error> {
+        let lease = self.keys.lease_for_open(key, wraps).await?;
+        self.approval.send(false).unwrap();
+        self.approval.send(true).unwrap();
+        Ok(lease)
+    }
+}
+
+pub(super) async fn pending_reply(host: &Host) -> trogonai_proto::teams::HandoffActivity {
+    let page = host.activity().await.unwrap();
+    assert_eq!(page.entries.len(), 2);
+    let reply = page.entries.into_iter().find(|entry| entry.reply_to.is_some()).unwrap();
+    assert_eq!(reply.reserved_turns, Some(1));
+    assert_eq!(reply.status.as_deref(), Some("prepared"));
+    reply
+}
+
+pub(super) async fn assert_relay_busy(relay: &async_nats::Client, pinned: &PinnedSessionTurn) {
+    let (_, active) = guest_handoff::request_turn(relay, pinned, uuid::Uuid::new_v4(), "direct turn")
+        .await
+        .unwrap();
+    let response =
+        decode_reply::<RunSessionTurnResponse>(active.headers.as_ref(), &active.payload, ContentType::Protobuf);
+    assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 8));
+}
+
+pub(super) enum PreparedPeer<A, B> {
+    // The Gateway must own the watch, writer and attachment until the role finishes.
+    Monitored(Box<(SessionStorage, ManagedAssignment<plan::RecoveryOwners>)>),
+    Standard(Box<A>),
+    Managed(Box<B>),
+}
+
+/// Retry only while the lost worker still holds Enrollment.
+pub(super) async fn wait_past_enrollment<T>(
+    mut attempt: impl AsyncFnMut() -> Result<T, PreissuedSessionReviewError>,
+) -> Result<T, PreissuedSessionReviewError> {
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let result = attempt().await;
+            if !matches!(
+                result,
+                Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Enrollment))
+            ) {
+                break result;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .unwrap()
+}

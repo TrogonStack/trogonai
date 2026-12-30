@@ -35,6 +35,7 @@ if [[ "${usage_all:-false}" == "true" ]]; then
   cases+=(
     ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls
     ready_pair_joined_rpc_two_owned_guests_managed_over_tls
+    ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss_across_host_replacement_managed_over_tls
     "$withdrawn_case"
   )
 fi

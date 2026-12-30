@@ -241,6 +241,12 @@ membership and grant. A focus expires even if the person already answered.
 The original decision remains in the event stream. Answering never grants
 tools or delivery.
 
+An authenticated detach withdraws a pending request. A signed administrator
+with current access can read `withdrawn` while the same reservation and
+single-message batch remain prepared. The host rechecks membership, grants,
+route and control state on each read. After detach it returns no prior
+choice and accepts no answer. Lease expiry alone cannot establish withdrawal.
+
 With `--review-on-demand`, the worker includes a fresh
 `_meta["trogonai/reviewNonce"]` on each ACP prompt. The Agent can call
 `elicitation/create` once for that Session with the message
@@ -272,7 +278,7 @@ boundary.
 | Membership, routes, channels, reader cursors, work offers, claims, fencing tokens, jobs, control decisions | Same revisions from JetStream |
 | Pending private deliveries not yet prepared | Pauses and review requests survive replacement. Active requests can resume delivery |
 | Prepared private batch | Replacement connector can receive the same content. The old attachment cannot acknowledge it |
-| Sealed sender turn with a pending reply | A [replacement connector](../how-to/serve-team-rosters.md#recover-a-reply-after-losing-the-sender-connector) can acknowledge the matching reply while the version 3 binding and independent approvals remain live. It cannot restore a retired claim. |
+| Sealed sender turn with a pending reply | A [replacement connector](../how-to/serve-team-rosters.md#recover-a-reply-after-losing-the-sender-connector) can acknowledge the matching reply while the original claim and independent approvals remain live. For [exclusive assignments](../how-to/serve-team-rosters.md#approve-both-sides-of-a-managed-handoff), the owner must also retain both write revisions and keep the supervisor running. |
 | Session review input | Terminal answers and request IDs survive when the input histories remain. Live grants in `TEAM_INPUT_GRANTS` are rechecked. A pending request still needs the same single-message batch and attachment proof |
 | Encrypted bodies | Readable only with the original vault key |
 | Online presence | Only unexpired attachment leases count. After expiry the connector must attach again |

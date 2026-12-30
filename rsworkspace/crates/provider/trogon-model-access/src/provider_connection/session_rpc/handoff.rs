@@ -44,6 +44,20 @@ pub enum OwnedHandoffRole<'a> {
         inventory: OwnedSessionAssignment,
         assignment: DirectAssignment,
     },
+    /// Seal the assignment and binding revisions before sending.
+    JournaledSender {
+        rpc: &'a NatsConfig,
+        review: PreissuedSessionReview,
+        inventory: OwnedSessionAssignment,
+        assignment: DirectAssignment,
+        journal: &'a SenderRecoveryJournal,
+    },
+    /// Reconnect under the original supervisor without issuing either record.
+    RecoverSender {
+        journal: &'a SenderRecoveryJournal,
+        connection: SenderReconnect,
+        inventory: OwnedSessionAssignment,
+    },
     /// Issue exclusive inventory and consume one original from the assigned sender.
     Recipient {
         rpc: &'a NatsConfig,
@@ -106,6 +120,28 @@ where
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
         match role {
+            OwnedHandoffRole::JournaledSender {
+                rpc,
+                review,
+                inventory,
+                assignment,
+                journal,
+            } => {
+                Box::pin(self.run_retained_owned_reply(rpc, team, review, inventory, (assignment, journal), shutdown))
+                    .await
+            }
+            OwnedHandoffRole::RecoverSender {
+                journal,
+                connection,
+                inventory,
+            } => {
+                tokio::pin!(shutdown);
+                tokio::select! {
+                    biased;
+                    () = &mut shutdown => Ok(None),
+                    result = Box::pin(self.recover_owned_reply(team, journal, connection, inventory)) => result.map(Some),
+                }
+            }
             OwnedHandoffRole::Recipient {
                 rpc,
                 review,

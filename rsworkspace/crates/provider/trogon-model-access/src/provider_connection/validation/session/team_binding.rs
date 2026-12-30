@@ -10,6 +10,7 @@ mod tests;
 use std::future::Future;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use std::num::NonZeroU32;
+use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -19,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_peer_nats::{PeerAccount, PeerRequester, PeerRequesterConfig, PeerRpcClient};
 use trogon_session_store::SessionAdmissionLease;
 use trogon_team_nats::{
-    PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamSessionAssignmentPublisher, TeamSessionPublisher,
-    TrustedTeamSessionRuntime, VerifiedBrokerAccount,
+    ExclusiveSessionRevisions, PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamSessionAssignmentPublisher,
+    TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedBrokerAccount,
 };
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use trogon_team_rpc::{InputRpcClient, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError};
@@ -281,6 +282,8 @@ impl AttemptIdentity {
 /// Dropping this handle requests teardown. Await `stop` to confirm it.
 #[must_use = "keep the binding alive until the Session stops"]
 pub struct TeamBinding {
+    // Only the original exclusive publisher can supply these two CAS revisions.
+    exclusive: Option<ExclusiveSessionRevisions>,
     stop: tokio_util::sync::DropGuard,
     /// Fires when the owner leaves the live monitor, before revoke/cleanup.
     ended: CancellationToken,
@@ -403,6 +406,26 @@ where
         F: FnOnce(PeerRpcClient) -> Fut,
         Fut: Future<Output = T>,
     {
+        self.supervise_admitted_peer(runtime, access, js, launch, client, |rpc, _| worker(rpc))
+            .await
+    }
+
+    pub(in crate::provider_connection) async fn supervise_admitted_peer<S, A, C, F, Fut, T>(
+        self: &Arc<Self>,
+        runtime: Arc<SessionRuntime<S, A, C>>,
+        access: &ApprovedPrimaryAccess,
+        js: &async_nats::jetstream::Context,
+        launch: OwnedPeerLaunch,
+        client: async_nats::Client,
+        worker: F,
+    ) -> Result<T, TeamBindingError>
+    where
+        S: StreamRead<SessionKey> + 'static,
+        A: ReadyPlanAuthority<PlanIdentity = ManagedReadyPlanIdentity> + 'static,
+        C: SessionFactCodec + 'static,
+        F: FnOnce(PeerRpcClient, Option<ExclusiveSessionRevisions>) -> Fut,
+        Fut: Future<Output = T>,
+    {
         // The logical tenant and the NATS account are different identifiers.
         // Check the deployment's account pin before publishing. The binding
         // independently verifies Ready and its primary approval for this account.
@@ -430,9 +453,10 @@ where
             },
         };
         let binding = self.start_binding(runtime, access, js, provision).await?;
+        let exclusive = binding.exclusive;
         Box::pin(binding.supervise(async move {
             let rpc = PeerRpcClient::new(PeerRequester::new(client, peer), ContentType::Protobuf);
-            worker(rpc).await
+            worker(rpc, exclusive).await
         }))
         .await
     }
@@ -556,7 +580,14 @@ where
                     if remaining.is_zero() || lease.require_live().is_err() || Instant::now() >= deadline {
                         return Err(TeamBindingError::Assignment);
                     }
-                    if started.send(()).is_err() {
+                    let exclusive = match &owned {
+                        Some((_, assignment)) => Some(ExclusiveSessionRevisions {
+                            assignment: NonZeroU64::new(*assignment).ok_or(TeamBindingError::Assignment)?,
+                            binding: NonZeroU64::new(receipt.binding_revision()).ok_or(TeamBindingError::Assignment)?,
+                        }),
+                        None => None,
+                    };
+                    if started.send(exclusive).is_err() {
                         return Ok(());
                     }
                     loop {
@@ -605,11 +636,16 @@ where
             }
             result
         });
-        if admitted.await.is_err() {
+        let Ok(exclusive) = admitted.await else {
             task.await.map_err(|_| TeamBindingError::Teardown)??;
             return Err(TeamBindingError::Assignment);
-        }
-        Ok(TeamBinding { stop, ended, task })
+        };
+        Ok(TeamBinding {
+            exclusive,
+            stop,
+            ended,
+            task,
+        })
     }
 }
 

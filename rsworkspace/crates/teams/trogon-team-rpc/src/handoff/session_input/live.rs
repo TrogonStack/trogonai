@@ -21,28 +21,20 @@ impl Proof {
 }
 
 #[derive(Clone, Copy)]
-enum AttachmentGate<'a> {
-    Live(&'a Proof),
-    Lost(&'a Proof),
+pub(super) enum AttachmentGate<'a> {
+    Worker(&'a TrustedPeerOwner, &'a Proof),
+    Detach(&'a TrustedPeerOwner, &'a Proof),
+    PersonRead,
+    PersonAnswer,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum ReviewAttachment {
+    Live,
+    Detached,
 }
 
 impl Host {
-    // Both actor paths require the same current, prepared operation. A heartbeat
-    // condition, an old reservation or a delivery approval cannot establish it.
-    pub(super) async fn live_input(
-        &self,
-        team: &str,
-        id: &str,
-        worker: Option<(&TrustedPeerOwner, &Proof)>,
-    ) -> Result<InputStreamId, Error> {
-        self.open_review_stream(
-            team,
-            id,
-            worker.map(|(owner, proof)| (owner, AttachmentGate::Live(proof))),
-        )
-        .await
-    }
-
     /// Resolve a signed-review stream after the exact attachment has detached.
     ///
     /// Generic denial of live access is not authority. Callers must already have
@@ -55,20 +47,21 @@ impl Host {
         owner: &TrustedPeerOwner,
         lost: &Proof,
     ) -> Result<InputStreamId, Error> {
-        self.open_review_stream(team, id, Some((owner, AttachmentGate::Lost(lost))))
+        self.open_review_stream(team, id, AttachmentGate::Detach(owner, lost))
             .await
+            .map(|(stream, _)| stream)
     }
 
-    async fn open_review_stream(
+    pub(super) async fn open_review_stream(
         &self,
         team: &str,
         id: &str,
-        worker: Option<(&TrustedPeerOwner, AttachmentGate<'_>)>,
-    ) -> Result<InputStreamId, Error> {
+        gate: AttachmentGate<'_>,
+    ) -> Result<(InputStreamId, ReviewAttachment), Error> {
         let directory = self.directory(Some(team)).await?;
         let (sender, recipient) = directory.participants(id)?;
         let owner = recipient.binding.identity.owner();
-        if worker.is_some_and(|(caller, _)| caller != owner)
+        if matches!(gate, AttachmentGate::Worker(caller, _) | AttachmentGate::Detach(caller, _) if caller != owner)
             || !self.direct_allowed(&sender.binding, &recipient.binding).await?
         {
             return Err(Error::Denied);
@@ -114,7 +107,7 @@ impl Host {
             reference.connector_id.clone(),
             reference.generation,
         )?;
-        if let Some((_, AttachmentGate::Live(provided) | AttachmentGate::Lost(provided))) = worker
+        if let AttachmentGate::Worker(_, provided) | AttachmentGate::Detach(_, provided) = gate
             && provided.0 != proof.0
         {
             return Err(Error::Denied);
@@ -134,16 +127,18 @@ impl Host {
         if control.status != "active" {
             return Err(Error::Denied);
         }
-        if matches!(worker, Some((_, AttachmentGate::Lost(_)))) {
-            // The current attachment must match both the reservation and the
-            // authenticated Detach request. Lease expiry is insufficient.
-            if state.attachment.status.and_then(|s| s.as_known()) != Some(AttachmentStatus::ATTACHMENT_STATUS_DETACHED)
-            {
-                return Err(Error::Denied);
+        // Only a committed detach of this reservation can authorize a terminal
+        // read. Expiry or another failure of the live check never qualifies.
+        let detached =
+            state.attachment.status.and_then(|s| s.as_known()) == Some(AttachmentStatus::ATTACHMENT_STATUS_DETACHED);
+        let attachment = match (gate, detached) {
+            (AttachmentGate::Detach(..) | AttachmentGate::PersonRead, true) => ReviewAttachment::Detached,
+            (AttachmentGate::Detach(..), false) | (_, true) => return Err(Error::Denied),
+            (_, false) => {
+                guard_live_attachment(state, owner, &proof.0, chrono::Utc::now()).map_err(|_| Error::Denied)?;
+                ReviewAttachment::Live
             }
-        } else {
-            guard_live_attachment(state, owner, &proof.0, chrono::Utc::now()).map_err(|_| Error::Denied)?;
-        }
+        };
         let attempt = turn.attempt.ok_or(Error::InvalidHistory)?;
         let pin = format!(
             "{}.{}.{}",
@@ -167,7 +162,7 @@ impl Host {
             session.agent_revision
         );
         let invalid = |_| Error::InvalidHistory;
-        InputStreamId::try_from(InputScope {
+        let stream = InputStreamId::try_from(InputScope {
             tenant_id: session.tenant_id,
             project_id: session.project_id,
             team_id: session.team_id,
@@ -178,6 +173,7 @@ impl Host {
             peer_message_id: PeerMessageId::new(id).map_err(invalid)?,
             request_id: RequestId::new(request_id).map_err(invalid)?,
         })
-        .map_err(invalid)
+        .map_err(invalid)?;
+        Ok((stream, attachment))
     }
 }

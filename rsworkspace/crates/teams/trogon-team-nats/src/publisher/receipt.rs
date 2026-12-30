@@ -1,4 +1,13 @@
+use std::num::NonZeroU64;
+
 use crate::publisher::SessionOwnerRecord;
+
+/// Original write revisions for read-only verification of exclusive ownership.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ExclusiveSessionRevisions {
+    pub assignment: NonZeroU64,
+    pub binding: NonZeroU64,
+}
 
 /// An exact teardown receipt for one immutable Team Session binding.
 #[derive(Debug, Clone, PartialEq, Eq)]

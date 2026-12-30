@@ -1,168 +1,22 @@
 //! One independently approved and installed guest on each side of the handoff.
-
+mod cases_tests;
 mod inventory;
+mod peers;
 
-use trogon_sealing::{
-    DataKeyRef, LeaseForOpen, LeaseForSeal, OpenLease, SealLease, SealingUnits, SeriesId, ShareWraps,
-};
 use trogon_team_rpc::{DirectAssignment, DirectRecovery};
 
 use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
-    session_rpc::{
-        HandoffRole, ManagedAssignment, OwnedHandoffRole, PreissuedSenderRecovery, RegistryAssignmentPins,
-        SenderReconnect, SessionStorage,
-    },
+    session_rpc::{HandoffRole, OwnedHandoffRole, PreissuedSenderRecovery, RegistryAssignmentPins, SenderReconnect},
     validation::session::{
         ApprovedLaunch, ApprovedPrimaryAccess, SENDER_RECOVERY_STREAM, SenderRecoveryJournal, SupervisedSessionScope,
         sender_recovery_subjects, tests::history::sealing_authority,
     },
 };
+use peers::{ChangeDuringOpen, PreparedPeer, assert_relay_busy, pending_reply, wait_past_enrollment};
 
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_preissued_guests_over_tls() {
-    check(JoinedRpc::AssignedBoth).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_preissued_guests_autonomous_over_tls() {
-    check(JoinedRpc::AssignedBothAutonomous).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_preissued_guests_managed_over_tls() {
-    check(JoinedRpc::ManagedAssignedBoth).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls() {
-    check(JoinedRpc::ManagedAssignedBothAutonomous).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls() {
-    check(JoinedRpc::ManagedAssignedDecline).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls() {
-    check(JoinedRpc::ManagedAssignedWithdrawn).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_recovers_lost_sender_response_over_tls() {
-    check(JoinedRpc::LostSenderResponse).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls() {
-    check(JoinedRpc::ManagedLostSenderResponse).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_owned_guests_over_tls() {
-    check(JoinedRpc::OwnedBoth).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_owned_guests_autonomous_over_tls() {
-    check(JoinedRpc::OwnedBothAutonomous).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_owned_guests_managed_over_tls() {
-    check(JoinedRpc::ManagedOwnedBoth).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls() {
-    check(JoinedRpc::ManagedOwnedBothAutonomous).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_over_tls() {
-    check(JoinedRpc::LostSenderWorker).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_over_tls() {
-    check(JoinedRpc::LostSenderWorkerHostReplace).await;
-}
-
-#[tokio::test]
-#[ignore = "Bazel supplies the measured guest and packaged Team host"]
-async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls() {
-    check(JoinedRpc::ManagedLostSenderWorkerHostReplace).await;
-}
-
-// Withdraw and immediately restore model approval during a successful
-// decrypt. An operation that reacquires its lease after the read would
-// incorrectly accept this record.
-struct ChangeDuringOpen {
-    keys: turn::CompletionsAuthority,
-    approval: tokio::sync::watch::Sender<bool>,
-}
-
-impl LeaseForSeal for ChangeDuringOpen {
-    type Error = <turn::CompletionsAuthority as LeaseForSeal>::Error;
-    async fn lease_for_seal(&self, series: &SeriesId, units: SealingUnits) -> Result<SealLease, Self::Error> {
-        self.keys.lease_for_seal(series, units).await
-    }
-}
-
-impl LeaseForOpen for ChangeDuringOpen {
-    type Error = <turn::CompletionsAuthority as LeaseForOpen>::Error;
-    async fn lease_for_open(&self, key: &DataKeyRef, wraps: &ShareWraps) -> Result<OpenLease, Self::Error> {
-        let lease = self.keys.lease_for_open(key, wraps).await?;
-        self.approval.send(false).unwrap();
-        self.approval.send(true).unwrap();
-        Ok(lease)
-    }
-}
-
-async fn pending_reply(host: &Host) -> trogonai_proto::teams::HandoffActivity {
-    let page = host.activity().await.unwrap();
-    assert_eq!(page.entries.len(), 2);
-    let reply = page.entries.into_iter().find(|entry| entry.reply_to.is_some()).unwrap();
-    assert_eq!(reply.reserved_turns, Some(1));
-    assert_eq!(reply.status.as_deref(), Some("prepared"));
-    reply
-}
-
-async fn assert_relay_busy(relay: &async_nats::Client, pinned: &PinnedSessionTurn) {
-    let (_, active) = guest_handoff::request_turn(relay, pinned, uuid::Uuid::new_v4(), "direct turn")
-        .await
-        .unwrap();
-    let response =
-        decode_reply::<RunSessionTurnResponse>(active.headers.as_ref(), &active.payload, ContentType::Protobuf);
-    assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 8));
-}
-
-enum PreparedPeer<A, B> {
-    // The Gateway must own the watch, writer and attachment until the role finishes.
-    Monitored(Box<(SessionStorage, ManagedAssignment<plan::RecoveryOwners>)>),
-    Standard(Box<A>),
-    Managed(Box<B>),
-}
-
-// The standard and supervised runtimes have different concrete store types.
-// Keep the same enrollment and assertions for both paths.
 macro_rules! with_worker {
     ($peer:expr, |$worker:ident| $body:expr) => {
         match $peer {
@@ -191,6 +45,7 @@ impl ManagedSession {
                 | JoinedRpc::OwnedBothAutonomous
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::ManagedOwnedBothAutonomous
+                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
         );
         let decline = matches!(case, JoinedRpc::ManagedAssignedDecline);
         let withdrawn = matches!(case, JoinedRpc::ManagedAssignedWithdrawn);
@@ -204,12 +59,14 @@ impl ManagedSession {
                 | JoinedRpc::OwnedBoth
                 | JoinedRpc::LostSenderWorkerHostReplace
                 | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
         );
         let lost_worker = matches!(
             case,
             JoinedRpc::LostSenderWorker
                 | JoinedRpc::LostSenderWorkerHostReplace
                 | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
         );
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
@@ -582,11 +439,21 @@ impl ManagedSession {
                         match sender {
                             PreparedPeer::Managed(_) => unreachable!("owner-issued workers use the monitor"),
                             PreparedPeer::Monitored(inputs) => {
-                                let role = OwnedHandoffRole::Sender {
-                                    rpc: &owner,
-                                    review: lead_config,
-                                    inventory,
-                                    assignment,
+                                let role = if matches!(case, JoinedRpc::ManagedOwnedBoth) {
+                                    OwnedHandoffRole::JournaledSender {
+                                        rpc: &owner,
+                                        review: lead_config,
+                                        inventory,
+                                        assignment,
+                                        journal: &journal,
+                                    }
+                                } else {
+                                    OwnedHandoffRole::Sender {
+                                        rpc: &owner,
+                                        review: lead_config,
+                                        inventory,
+                                        assignment,
+                                    }
                                 };
                                 Box::pin(issuer_fixture().run_owned_handoff(js, inputs.0, inputs.1, role)).await
                             }
@@ -653,9 +520,23 @@ impl ManagedSession {
                     assert_eq!(result.unwrap(), (!withdrawn).then_some(()));
                     return take_host.await.unwrap();
                 }
-                let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
-                    .await
-                    .unwrap();
+                let owned_lost = matches!(case, JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace);
+                let launch = if owned_lost {
+                    let inventory = OwnedSessionAssignment::from_inventory(&author, &lead_config, &sources, u64::MAX)
+                        .await
+                        .unwrap();
+                    OwnedPeerLaunch::new(
+                        account.clone(),
+                        inventory.runtime.clone(),
+                        lead_config.peer.clone(),
+                        inventory.expires_at_ms,
+                    )
+                    .unwrap()
+                } else {
+                    OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
+                        .await
+                        .unwrap()
+                };
                 let request = assignment.recovery();
                 let run = launch
                     .trusted_peer_run(lead_config.acp_prefix, std::num::NonZeroU32::MIN)
@@ -669,9 +550,9 @@ impl ManagedSession {
                     // its receipt, then reopen a new journal handle for recovery.
                     let sealing = lead_sealing;
                     let wrong_sealing = turn::completions_authority(&routes.tenant);
-                    let assignment_revision = inventory[0].4.unwrap();
+                    let assignment_revision = inventory[0].4;
                     let access = with_worker!(&sender, |worker| worker.access.clone());
-                    let inventory_revision = launch.preissued_revision().unwrap();
+                    let inventory_revision = (!owned_lost).then(|| launch.preissued_revision().unwrap());
                     let attach_replacement = async |authority, change_approval: bool, monitored: bool| {
                         let (launch, policy) = sender_approvals.read(broker).await;
                         let mut worker = Box::pin(prepare_worker(
@@ -710,7 +591,7 @@ impl ManagedSession {
                             )
                             .await)
                         };
-                    let reconnect = async |reviewer, authority, change_approval: bool| {
+                    let reconnect = async |reviewer, runtime, authority, change_approval: bool| {
                         let (grant, worker) =
                             attach_replacement(authority, change_approval, managed && !change_approval).await;
                         let journal = if change_approval {
@@ -736,6 +617,28 @@ impl ManagedSession {
                             acp_prefix: "checkout_lead".into(),
                             reviewer,
                         };
+                        if let Some(runtime) = runtime {
+                            let inventory = OwnedSessionAssignment {
+                                runtime,
+                                expires_at_ms: u64::MAX,
+                            };
+                            let role = OwnedHandoffRole::RecoverSender {
+                                journal: &journal,
+                                connection,
+                                inventory,
+                            };
+                            let result = match worker {
+                                PreparedPeer::Monitored(inputs) => {
+                                    Box::pin(issuer_fixture().run_owned_handoff(js, inputs.0, inputs.1, role)).await
+                                }
+                                PreparedPeer::Managed(worker) => {
+                                    assert!(change_approval);
+                                    Box::pin(worker.run_owned_handoff_once(js, role, future::pending())).await
+                                }
+                                PreparedPeer::Standard(_) => unreachable!("managed recovery requires a writer"),
+                            };
+                            return result.map(|value| value.expect("recovery was not cancelled"));
+                        }
                         match worker {
                             PreparedPeer::Monitored(inputs) => {
                                 let role = HandoffRole::RecoverSender {
@@ -763,27 +666,50 @@ impl ManagedSession {
                     };
                     let replace_host = matches!(
                         case,
-                        JoinedRpc::LostSenderWorkerHostReplace | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                        JoinedRpc::LostSenderWorkerHostReplace
+                            | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                            | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
                     );
                     let bindings = &sessions;
                     let key = binding_key(&lead_runtime);
                     let missing = DirectRecovery::for_session(&review_runtime, "missing-request", task.len()).unwrap();
                     let client = lead_config.client.clone();
                     let reconnect_runtime = review_runtime.clone();
+                    let sender_runtime = owned_lost.then(|| lead_runtime.clone());
+                    let mut wrong_sender_runtime = lead_runtime.clone();
+                    wrong_sender_runtime.installation_id = "unrelated-installation".into();
                     let lose_worker =
                         |rpc: trogon_peer_nats::PeerRpcClient,
                          turn: crate::provider_connection::session_rpc::OwnedSessionTurn| {
                             Box::pin(async move {
-                                journal
-                                    .remember(&access, inventory_revision, revision, lead_turn, &request)
-                                    .await
-                                    .unwrap();
-                                assert!(
-                                    journal
-                                        .remember(&access, inventory_revision, revision, uuid::Uuid::new_v4(), &request)
+                                if owned_lost {
+                                    turn.retain_owned_sender(&journal, revision, lead_turn, &request)
                                         .await
-                                        .is_err()
-                                );
+                                        .unwrap();
+                                    assert!(
+                                        turn.retain_owned_sender(&journal, revision, uuid::Uuid::new_v4(), &request)
+                                            .await
+                                            .is_err()
+                                    );
+                                } else {
+                                    let inventory_revision = inventory_revision.unwrap();
+                                    journal
+                                        .remember(&access, inventory_revision, revision, lead_turn, &request)
+                                        .await
+                                        .unwrap();
+                                    assert!(
+                                        journal
+                                            .remember(
+                                                &access,
+                                                inventory_revision,
+                                                revision,
+                                                uuid::Uuid::new_v4(),
+                                                &request
+                                            )
+                                            .await
+                                            .is_err()
+                                    );
+                                }
                                 drop(journal);
                                 let (sealed, lost) = oneshot::channel();
                                 let original = trogon_team_rpc::run_enrolled_once(
@@ -813,67 +739,110 @@ impl ManagedSession {
                                 }
                                 let releases = custody.audit.releases().len();
                                 let before = bindings.entry(&key).await.unwrap().unwrap().revision;
-                                assert!(matches!(
-                                    recover(lead_turn, assignment_revision + 1, request.clone(), sealing.clone()).await,
-                                    Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
-                                        TeamBindingError::Assignment
-                                    )))
-                                ));
-                                // A fresh connector must wait for the missing worker's lease.
-                                let rejected = tokio::time::timeout(Duration::from_secs(30), async {
-                                    loop {
-                                        let result = recover(
+                                if owned_lost {
+                                    // A preissued recovery must never consume an exclusive journal.
+                                    assert!(matches!(
+                                        reconnect(reconnect_runtime.clone(), None, sealing.clone(), false).await,
+                                        Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Assignment))
+                                    ));
+                                    assert!(matches!(
+                                        recover(lead_turn, 1, request.clone(), sealing.clone()).await,
+                                        Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                            TeamBindingError::Assignment
+                                        )))
+                                    ));
+                                    let rejected = reconnect(
+                                        reconnect_runtime.clone(),
+                                        Some(wrong_sender_runtime),
+                                        sealing.clone(),
+                                        false,
+                                    )
+                                    .await;
+                                    assert!(
+                                        matches!(
+                                            rejected,
+                                            Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                                TeamBindingError::Assignment
+                                            )))
+                                        ),
+                                        "{rejected:?}"
+                                    );
+                                    assert_eq!(pending_reply(&team).await, pending);
+                                } else {
+                                    let assignment_revision = assignment_revision.unwrap();
+                                    assert!(
+                                        recover(lead_turn, assignment_revision + 1, request.clone(), sealing.clone())
+                                            .await
+                                            .is_err_and(|error| matches!(
+                                                error,
+                                                PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                                    TeamBindingError::Assignment
+                                                ))
+                                            ))
+                                    );
+                                    // A fresh connector must wait for the missing worker's lease.
+                                    let rejected = wait_past_enrollment(async || {
+                                        recover(
                                             uuid::Uuid::new_v4(),
                                             assignment_revision,
                                             request.clone(),
                                             sealing.clone(),
                                         )
-                                        .await;
-                                        if !matches!(
-                                            result,
-                                            Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Enrollment))
-                                        ) {
-                                            break result;
-                                        }
-                                        tokio::time::sleep(Duration::from_secs(1)).await;
-                                    }
-                                })
-                                .await
-                                .unwrap();
-                                assert!(
-                                    matches!(
-                                        rejected,
+                                        .await
+                                    })
+                                    .await;
+                                    assert!(
+                                        matches!(
+                                            rejected,
+                                            Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
+                                        ),
+                                        "{rejected:?}"
+                                    );
+                                    // Recovery of an unknown key cannot send a second assignment.
+                                    assert!(matches!(
+                                        recover(lead_turn, assignment_revision, missing, sealing.clone()).await,
                                         Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
-                                    ),
-                                    "{rejected:?}"
-                                );
-                                // Recovery of an unknown key cannot send a second assignment.
-                                assert!(matches!(
-                                    recover(lead_turn, assignment_revision, missing, sealing.clone()).await,
-                                    Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
-                                ));
-                                assert_eq!(pending_reply(&team).await, pending);
-                                // Wrong sealing authority cannot open the sealed completion.
-                                assert!(matches!(
-                                    recover(lead_turn, assignment_revision, request.clone(), wrong_sealing).await,
-                                    Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
-                                ));
-                                assert_eq!(pending_reply(&team).await, pending);
-                                assert_eq!(custody.audit.releases().len(), releases);
+                                    ));
+                                    assert_eq!(pending_reply(&team).await, pending);
+                                    // Wrong sealing authority cannot open the sealed completion.
+                                    assert!(matches!(
+                                        recover(lead_turn, assignment_revision, request.clone(), wrong_sealing).await,
+                                        Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Run))
+                                    ));
+                                    assert_eq!(pending_reply(&team).await, pending);
+                                    assert_eq!(custody.audit.releases().len(), releases);
+                                }
                                 drop(request);
                                 assert!(matches!(
-                                    reconnect(mapping("wrong-reviewer"), sealing.clone(), false).await,
+                                    reconnect(
+                                        mapping("wrong-reviewer"),
+                                        sender_runtime.clone(),
+                                        sealing.clone(),
+                                        false
+                                    )
+                                    .await,
                                     Err(PreissuedSessionReviewError::Review(TrustedPeerRunError::Assignment))
                                 ));
                                 assert_eq!(pending_reply(&team).await, pending);
                                 assert!(matches!(
-                                    reconnect(reconnect_runtime.clone(), sealing.clone(), true).await,
+                                    reconnect(reconnect_runtime.clone(), sender_runtime.clone(), sealing.clone(), true)
+                                        .await,
                                     Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
                                         TeamBindingError::Assignment
                                     )))
                                 ));
                                 assert_eq!(pending_reply(&team).await, pending);
-                                reconnect(reconnect_runtime.clone(), sealing, false).await.unwrap();
+                                wait_past_enrollment(async || {
+                                    reconnect(
+                                        reconnect_runtime.clone(),
+                                        sender_runtime.clone(),
+                                        sealing.clone(),
+                                        false,
+                                    )
+                                    .await
+                                })
+                                .await
+                                .unwrap();
                                 assert_eq!(custody.audit.releases().len(), releases);
                                 assert_eq!(bindings.entry(&key).await.unwrap().unwrap().revision, before);
                                 team
@@ -934,7 +903,12 @@ impl ManagedSession {
             .unwrap();
         assert_eq!(
             sender_stream.get_info().await.unwrap().state.messages,
-            u64::from(lost_worker || (signed && !owned) || matches!(case, JoinedRpc::ManagedAssignedBothAutonomous))
+            u64::from(
+                lost_worker
+                    || matches!(case, JoinedRpc::ManagedOwnedBoth)
+                    || (signed && !owned)
+                    || matches!(case, JoinedRpc::ManagedAssignedBothAutonomous)
+            )
         );
         let lead_runs = !withdrawn;
         let review_runs = !decline && !withdrawn;
@@ -968,7 +942,10 @@ impl ManagedSession {
             assert!(tombstoned(assignments.entry(&key).await.unwrap()));
         }
         host.stop().await.unwrap();
-        if matches!(case, JoinedRpc::ManagedLostSenderWorkerHostReplace) {
+        if matches!(
+            case,
+            JoinedRpc::ManagedLostSenderWorkerHostReplace | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
+        ) {
             sender_approvals.sources.as_ref().unwrap().revoke_executor(broker).await;
         }
     }

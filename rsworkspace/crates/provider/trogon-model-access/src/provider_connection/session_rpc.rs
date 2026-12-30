@@ -319,17 +319,30 @@ where
     };
     let (project, connection) = turns.sole_key()?.clone();
     let turn = OwnedSessionTurn::bind(turns, project, connection, caller);
-    let peer = routes.supervise_owned_peer_worker(runtime, &access, js, launch, peer_client, |rpc| async {
-        // Retire the RPC before storage cleanup. Retire a dispatched
-        // guest call even if the worker moved it to another task.
-        let _guard = stop.clone().drop_guard();
-        let _retire = turn.retire_on_drop();
-        tokio::select! {
-            biased;
-            () = stop.cancelled() => None,
-            output = async move { worker(rpc, turn).await } => Some(output),
-        }
-    });
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    let admission = access.clone();
+    let peer_stop = stop.clone();
+    let peer = routes.supervise_admitted_peer(
+        runtime,
+        &access,
+        js,
+        launch,
+        peer_client,
+        |rpc, _exclusive| async move {
+            #[cfg(any(test, feature = "trusted-acp-peer"))]
+            let turn = turn.with_admission(admission, _exclusive);
+            let stop = peer_stop;
+            // Retire the RPC before storage cleanup. Retire a dispatched
+            // guest call even if the worker moved it to another task.
+            let _guard = stop.clone().drop_guard();
+            let _retire = turn.retire_on_drop();
+            tokio::select! {
+                biased;
+                () = stop.cancelled() => None,
+                output = async move { worker(rpc, turn).await } => Some(output),
+            }
+        },
+    );
     let mut requested = false;
     let rpc = installed.run_until(async {
         tokio::select! {

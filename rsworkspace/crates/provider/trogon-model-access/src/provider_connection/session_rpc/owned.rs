@@ -2,7 +2,16 @@
 //! installed endpoint. The handle cannot choose a different person, model,
 //! project or connection: those come from the authorized slot.
 
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use std::sync::Arc;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use trogon_team_nats::ExclusiveSessionRevisions;
+
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use super::super::validation::session::{ApprovedPrimaryAccess, SenderRecoveryJournal};
 use futures_util::future::BoxFuture;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+use trogon_team_rpc::{DirectRecovery, TrustedPeerRunError};
 
 use grpc_nats_micro::{ContentType, ServiceFault};
 use tokio_util::sync::CancellationToken;
@@ -32,10 +41,48 @@ type Dispatch = Box<dyn FnOnce(Vec<u8>) -> BoxFuture<'static, Result<Vec<u8>, Se
 /// The supervised callback may spend this handle once. Leaving the callback
 /// retires even a handle moved into a separate task.
 pub struct OwnedSessionTurn {
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    exclusive: Option<ExclusiveAdmission>,
     dispatch: Dispatch,
     live: CancellationToken,
     project: String,
     connection: String,
+}
+
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+struct ExclusiveAdmission {
+    access: Arc<ApprovedPrimaryAccess>,
+    revisions: ExclusiveSessionRevisions,
+}
+
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+impl OwnedSessionTurn {
+    pub(super) fn with_admission(
+        mut self,
+        access: Arc<ApprovedPrimaryAccess>,
+        exclusive: Option<ExclusiveSessionRevisions>,
+    ) -> Self {
+        self.exclusive = exclusive.map(|revisions| ExclusiveAdmission { access, revisions });
+        self
+    }
+
+    /// Retain the exact exclusive admission before dispatching a supervised sender.
+    /// Keep the supervisor alive through connector replacement. Once it retires
+    /// the original assignment and binding, recovery must fail.
+    pub async fn retain_owned_sender(
+        &self,
+        journal: &SenderRecoveryJournal,
+        revision: StreamPosition,
+        turn: Uuid,
+        request: &DirectRecovery,
+    ) -> Result<(), TrustedPeerRunError> {
+        let admission = self.exclusive.as_ref().ok_or(TrustedPeerRunError::Assignment)?;
+        tokio::select! {
+            biased;
+            () = self.live.cancelled() => Err(TrustedPeerRunError::Assignment),
+            result = journal.remember_owned(&admission.access, admission.revisions, revision, turn, request) => result,
+        }
+    }
 }
 
 impl OwnedSessionTurn {
@@ -46,6 +93,8 @@ impl OwnedSessionTurn {
         caller: Caller,
     ) -> Self {
         Self {
+            #[cfg(any(test, feature = "trusted-acp-peer"))]
+            exclusive: None,
             dispatch: Box::new(move |bytes| Box::pin(settings_rpc::invoke_owned(turns, caller, bytes))),
             live: CancellationToken::new(),
             project,

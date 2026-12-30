@@ -10,7 +10,7 @@ use buffa::Message;
 use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
 use trogon_peer::TrustedPeerOwner;
 use trogon_team::input::{
-    AnswerSessionInput, AnswerSessionInputParams, InputState, InputStreamId, PersonId, RequestSessionInput,
+    AnswerSessionInput, AnswerSessionInputParams, InputPhase, InputState, InputStreamId, PersonId, RequestSessionInput,
     RequestSessionInputParams, UnixMillis,
 };
 use trogon_team_nats::{SessionInputGrants, SessionInputs};
@@ -21,7 +21,7 @@ use trogonai_proto::teams::{
 };
 
 use super::Host;
-use live::Proof;
+use live::{AttachmentGate, Proof, ReviewAttachment};
 
 pub(super) struct Inputs {
     history: SessionInputs,
@@ -97,7 +97,12 @@ impl Host {
             _ => return Err(Error::Denied),
         };
         let id = handoff(id.as_deref())?;
-        let verify = || self.live_input(&binding.team, id, Some((owner, &proof)));
+        let verify = || async {
+            let (stream, _) = self
+                .open_review_stream(&binding.team, id, AttachmentGate::Worker(owner, &proof))
+                .await?;
+            Ok::<_, Error>(stream)
+        };
         let stream = verify().await?;
         let state = if create {
             inputs.request(&stream).await?
@@ -186,14 +191,20 @@ impl Host {
         let id = handoff(id.as_deref())?;
         let verify = || async {
             self.admin(caller, &scope).await?;
-            let stream = self.live_input(team, id, None).await?;
+            let gate = if answer.is_some() {
+                AttachmentGate::PersonAnswer
+            } else {
+                AttachmentGate::PersonRead
+            };
+            let (stream, attachment) = self.open_review_stream(team, id, gate).await?;
             inputs
                 .grants
                 .require(caller, &self.project.value, team, stream.scope().agent_id.as_str())
                 .await?;
-            Ok::<_, Error>(stream)
+            Ok::<_, Error>((stream, attachment))
         };
-        let stream = verify().await?;
+        let access = verify().await?;
+        let (stream, attachment) = &access;
         let state = if let Some(request) = answer.as_ref() {
             if request.request_id.as_deref() != Some(stream.scope().request_id.as_str()) {
                 return Err(Error::Conflict);
@@ -211,12 +222,18 @@ impl Host {
             });
             inputs.history.answer(&command, caller.principal()).await?
         } else {
-            inputs.history.read(&stream).await?
+            let state = inputs.history.read(stream).await?;
+            if matches!(attachment, ReviewAttachment::Detached)
+                && !matches!(state.phase(), InputPhase::Withdrawn { .. })
+            {
+                return Err(Error::Denied);
+            }
+            state
         };
-        if verify().await? != stream {
+        if verify().await? != access {
             return Err(Error::Denied);
         }
-        let input = view::project(&stream, &state, now()?)?.into();
+        let input = view::project(stream, &state, now()?)?.into();
         if answer.is_some() {
             Ok(AnswerSessionInputResponse { input }.encode_to_vec())
         } else {

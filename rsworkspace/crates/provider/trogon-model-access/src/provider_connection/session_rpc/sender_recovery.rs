@@ -11,7 +11,10 @@ use trogon_session_store::{
     AssistantOutcomeAuthority, AssistantStartAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey,
     UserMessageAuthority,
 };
-use trogon_team_nats::{TeamSessionAssignmentPublisher, TeamSessionPublisher};
+use trogon_team_nats::{
+    ExclusiveSessionRevisions, ReadyAttemptPin, TeamRuntimeInventory, TeamSessionAssignmentPublisher,
+    TeamSessionPublisher,
+};
 use trogon_team_rpc::{DirectRecovery, TrustedPeerRunError, recover_enrolled_sender_once};
 use uuid::Uuid;
 
@@ -20,8 +23,36 @@ use super::super::validation::session::{
     VerifiedReadyRoute,
 };
 use super::{
-    ManagedSessionWorker, PreissuedSenderRecovery, PreissuedSessionReviewError, SenderReconnect, SessionWorker,
+    ManagedSessionWorker, OwnedSessionAssignment, PreissuedSenderRecovery, PreissuedSessionReviewError,
+    SenderReconnect, SessionWorker,
 };
+
+use super::preissued_review::require_live_expiry;
+
+enum RecoveryInventory {
+    Preissued,
+    Exclusive(
+        OwnedSessionAssignment,
+        ExclusiveSessionRevisions,
+        Box<TeamRuntimeInventory>,
+    ),
+}
+
+struct Recovery {
+    coordinates: PreissuedSenderRecovery,
+    request: DirectRecovery,
+    inventory: RecoveryInventory,
+}
+
+impl Recovery {
+    fn preissued((coordinates, request): (PreissuedSenderRecovery, DirectRecovery)) -> Self {
+        Self {
+            coordinates,
+            request,
+            inventory: RecoveryInventory::Preissued,
+        }
+    }
+}
 
 /// Shared enrollment check and ACK after worker-specific authorization.
 /// Callers supply coordinates only after authorization, and confirm through
@@ -31,14 +62,18 @@ async fn reconcile_enrolled_sender_reply<F, C>(
     js: &async_nats::jetstream::Context,
     lease: &CombinedLease<ApprovalLease, ApprovalLease>,
     ready: VerifiedReadyRoute,
-    coordinates: impl Future<Output = Result<(PreissuedSenderRecovery, DirectRecovery), TrustedPeerRunError>>,
+    coordinates: impl Future<Output = Result<Recovery, TrustedPeerRunError>>,
     confirm: F,
 ) -> Result<(), PreissuedSessionReviewError>
 where
     F: FnOnce(&VerifiedReadyRoute, StreamPosition, Uuid) -> C,
     C: AsyncFnOnce(String) -> Result<(), TrustedPeerRunError>,
 {
-    let (recovery, request) = tokio::select! {
+    let Recovery {
+        coordinates,
+        request,
+        inventory,
+    } = tokio::select! {
         biased;
         () = lease.withdrawn() => return Err(TeamBindingError::Assignment.into()),
         result = coordinates => result?,
@@ -51,7 +86,7 @@ where
         assignment_revision,
         revision,
         turn_id,
-    } = recovery;
+    } = coordinates;
     // Keep the original bucket handles through the final check so replacing
     // either stream cannot reauthorize a replay with matching revisions.
     let assignments = TeamSessionAssignmentPublisher::open(js)
@@ -60,12 +95,59 @@ where
     let sessions = TeamSessionPublisher::open(js)
         .await
         .map_err(|_| TeamBindingError::Assignment)?;
-    let launch = OwnedPeerLaunch::read_preissued(&ready, broker, &assignments, peer.clone()).await?;
+    let launch = match &inventory {
+        RecoveryInventory::Preissued => {
+            OwnedPeerLaunch::read_preissued(&ready, broker.clone(), &assignments, peer.clone()).await?
+        }
+        RecoveryInventory::Exclusive(owner, _, _) => {
+            if broker.as_str() != ready.launch().tenant.as_str() {
+                return Err(TeamBindingError::Assignment.into());
+            }
+            OwnedPeerLaunch::new(broker.clone(), owner.runtime.clone(), peer.clone(), owner.expires_at_ms)?
+        }
+    };
     let run = launch.trusted_peer_run(acp_prefix, NonZeroU32::MIN)?;
-    let check = async || {
-        launch
-            .check_claimed(&sessions, &assignments, &ready, assignment_revision)
-            .await
+    let check = async || -> Result<(), PreissuedSessionReviewError> {
+        match &inventory {
+            RecoveryInventory::Preissued => {
+                launch
+                    .check_claimed(&sessions, &assignments, &ready, assignment_revision)
+                    .await?;
+            }
+            RecoveryInventory::Exclusive(owner, revisions, sources) => {
+                // The original publication may have capped the requested expiry
+                // at an earlier approval deadline. Both limits must still hold.
+                let current = sources
+                    .resolve(
+                        ready.identity(),
+                        &broker,
+                        &owner.runtime.tenant_id,
+                        &owner.runtime.caller_id,
+                        owner.expires_at_ms,
+                    )
+                    .await
+                    .map_err(|_| TeamBindingError::Assignment)?;
+                if current != owner.runtime {
+                    return Err(TeamBindingError::Assignment.into());
+                }
+                let launch = ready.launch();
+                let attempt = ReadyAttemptPin::new(&launch.attempt, launch.start_digest)
+                    .map_err(|_| TeamBindingError::Assignment)?;
+                sessions
+                    .check_exclusive_at(
+                        ready.identity(),
+                        &broker,
+                        &attempt,
+                        &assignments,
+                        &owner.runtime,
+                        *revisions,
+                    )
+                    .await
+                    .map_err(|_| TeamBindingError::Assignment)?;
+                require_live_expiry(owner.expires_at_ms)?;
+            }
+        }
+        Ok(())
     };
     check().await?;
     lease.require_live().map_err(|_| TeamBindingError::Assignment)?;
@@ -105,7 +187,7 @@ where
         if recovery.turn_id.is_nil() || recovery.assignment_revision == 0 {
             return Err(PreissuedSessionReviewError::Turn);
         }
-        self.reconcile_sender(js, std::future::ready(Ok((recovery, request))))
+        self.reconcile_sender(js, std::future::ready(Ok(Recovery::preissued((recovery, request)))))
             .await
     }
 
@@ -118,7 +200,10 @@ where
         connection: SenderReconnect,
     ) -> Result<(), PreissuedSessionReviewError> {
         let access = self.access.clone();
-        self.reconcile_sender(js, journal.recall(&access, connection)).await
+        self.reconcile_sender(js, async {
+            journal.recall(&access, connection).await.map(Recovery::preissued)
+        })
+        .await
     }
 
     // One pair of live approvals covers resolution, confirmation and ACK.
@@ -126,7 +211,7 @@ where
     async fn reconcile_sender(
         self,
         js: &async_nats::jetstream::Context,
-        coordinates: impl Future<Output = Result<(PreissuedSenderRecovery, DirectRecovery), TrustedPeerRunError>>,
+        coordinates: impl Future<Output = Result<Recovery, TrustedPeerRunError>>,
     ) -> Result<(), PreissuedSessionReviewError> {
         let access = &self.access;
         let lease = self.routes.review_lease(access).map_err(TeamBindingError::from)?;
@@ -174,7 +259,7 @@ where
         if recovery.turn_id.is_nil() || recovery.assignment_revision == 0 {
             return Err(PreissuedSessionReviewError::Turn);
         }
-        self.reconcile_sender(js, std::future::ready(Ok((recovery, request))))
+        self.reconcile_sender(js, std::future::ready(Ok(Recovery::preissued((recovery, request)))))
             .await
     }
 
@@ -188,7 +273,39 @@ where
         connection: SenderReconnect,
     ) -> Result<(), PreissuedSessionReviewError> {
         let access = self.access.clone();
-        self.reconcile_sender(js, journal.recall(&access, connection)).await
+        self.reconcile_sender(js, async {
+            journal.recall(&access, connection).await.map(Recovery::preissued)
+        })
+        .await
+    }
+
+    /// Confirm only the original exclusive sender's sealed turn. The launch
+    /// owner must still be supervising both records throughout recovery.
+    pub(super) async fn recover_owned_reply(
+        self,
+        js: &async_nats::jetstream::Context,
+        journal: &SenderRecoveryJournal,
+        connection: SenderReconnect,
+        owner: OwnedSessionAssignment,
+    ) -> Result<(), PreissuedSessionReviewError> {
+        let access = self.access.clone();
+        self.reconcile_sender(js, async {
+            let (coordinates, request, binding) = journal.recall_owned(&access, connection).await?;
+            let assignment = coordinates
+                .assignment_revision
+                .try_into()
+                .map_err(|_| TrustedPeerRunError::Assignment)?;
+            let revisions = ExclusiveSessionRevisions { assignment, binding };
+            let sources = TeamRuntimeInventory::open(js)
+                .await
+                .map_err(|_| TrustedPeerRunError::Assignment)?;
+            Ok(Recovery {
+                coordinates,
+                request,
+                inventory: RecoveryInventory::Exclusive(owner, revisions, Box::new(sources)),
+            })
+        })
+        .await
     }
 
     // Authorize the managed worker before reading coordinates. One pair of
@@ -196,7 +313,7 @@ where
     async fn reconcile_sender(
         self,
         js: &async_nats::jetstream::Context,
-        coordinates: impl Future<Output = Result<(PreissuedSenderRecovery, DirectRecovery), TrustedPeerRunError>>,
+        coordinates: impl Future<Output = Result<Recovery, TrustedPeerRunError>>,
     ) -> Result<(), PreissuedSessionReviewError> {
         let access = &self.access;
         let lease = self.routes.review_lease(access).map_err(TeamBindingError::from)?;

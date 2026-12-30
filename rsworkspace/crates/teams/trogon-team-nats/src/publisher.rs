@@ -14,7 +14,7 @@ use crate::{
     authority::Authority,
     constants::{CLAIMED_BINDING_VERSION, TEAM_SESSIONS, VALUE_LIMIT},
 };
-pub use receipt::AssignedSessionBinding;
+pub use receipt::{AssignedSessionBinding, ExclusiveSessionRevisions};
 pub use session_assignment::{
     PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamSessionAssignmentPublisher, VerifiedBrokerAccount,
 };
@@ -53,7 +53,7 @@ enum BindingMode {
 
 enum AssignedPublish<'a> {
     ConfirmNonexclusive,
-    ExclusiveAt(u64),
+    ExclusiveAt(u64, Option<&'a TrustedTeamSessionRuntime>),
     ClaimNonexclusiveAt(&'a PreissuedTeamSessionAssignment),
 }
 
@@ -137,7 +137,7 @@ impl TeamSessionPublisher {
             broker,
             launch,
             assignments,
-            AssignedPublish::ExclusiveAt(revision),
+            AssignedPublish::ExclusiveAt(revision, None),
         )
         .await
     }
@@ -194,6 +194,36 @@ impl TeamSessionPublisher {
         assignments.check_binding(&expected).await
     }
 
+    /// Verify a still-live exclusive assignment and its original binding without
+    /// issuing, extending or adopting either record. No teardown handle escapes.
+    pub async fn check_exclusive_at(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        assignments: &TeamSessionAssignmentPublisher,
+        runtime: &TrustedTeamSessionRuntime,
+        revisions: ExclusiveSessionRevisions,
+    ) -> Result<(), TeamServiceError> {
+        runtime.validate()?;
+        let (expected, _) = Self::resolve_binding(
+            plan,
+            broker,
+            launch,
+            assignments,
+            AssignedPublish::ExclusiveAt(revisions.assignment.get(), Some(runtime)),
+        )
+        .await?;
+        self.check_assigned(
+            assignments,
+            &AssignedSessionBinding {
+                binding_revision: revisions.binding.get(),
+                expected,
+            },
+        )
+        .await
+    }
+
     async fn publish_current(
         &self,
         plan: &impl VerifiedTeamSessionPlan,
@@ -226,7 +256,12 @@ impl TeamSessionPublisher {
         let (assignment_revision, assignment) = assignments.resolve(plan, broker, launch).await?;
         let (expected_revision, binding_mode, require_exclusive_assignment) = match mode {
             AssignedPublish::ConfirmNonexclusive => (None, BindingMode::ConfirmExact, false),
-            AssignedPublish::ExclusiveAt(revision) => (Some(revision), BindingMode::Exclusive, true),
+            AssignedPublish::ExclusiveAt(revision, runtime) => {
+                if runtime.is_some_and(|expected| expected != &assignment.runtime()) {
+                    return Err(TeamServiceError::Denied);
+                }
+                (Some(revision), BindingMode::Exclusive, true)
+            }
             AssignedPublish::ClaimNonexclusiveAt(issued) => {
                 if issued.runtime() != &assignment.runtime() || issued.expires_at_ms != assignment.expires_at_ms {
                     return Err(TeamServiceError::Denied);
