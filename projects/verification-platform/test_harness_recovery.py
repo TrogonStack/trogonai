@@ -33,7 +33,10 @@ class Recovery(unittest.TestCase):
         self.base = b"#[derive(Debug, Clone)]\npub struct ResumeSchedule {\n    pub id: ScheduleId,\n}\n"
         source = home / "input.rs"
         source.write_bytes(self.base)
-        self.source = {"request": {"profile": {}, "task": "identity"}, "resume_digest": digest(self.base)}
+        self.source = {
+            "request": {"profile": {}, "task": implementation.DERIVE_TASK},
+            "resume_digest": digest(self.base),
+        }
         self.enterContext(patch.object(implementation.candidate, "SOURCE", source))
 
     def execute(self, authorize=None):
@@ -109,8 +112,8 @@ class Recovery(unittest.TestCase):
                 self.assertTrue((self.state / "candidate.rs").is_file())
 
     def test_comparison_contract_matches_the_compiled_oracle(self):
-        self.assertIn("PartialEq", implementation.TASK)
-        self.assertIn("Eq", implementation.TASK.split())
+        self.assertIn("PartialEq", implementation.DERIVE_TASK)
+        self.assertIn("Eq", implementation.DERIVE_TASK.split())
         with (
             patch.object(implementation, "profile", return_value={}),
             patch.object(implementation.candidate, "prepare") as prepare,
@@ -123,16 +126,25 @@ class Recovery(unittest.TestCase):
 
     def test_reviewed_briefs_retain_the_exact_approved_task(self):
         profile = dict.fromkeys(("model_digest", "server", "harness", "edit_tool", "read_tool"), "a" * 64)
-        profile.update(provider=implementation.PROVIDER, model=implementation.MODEL, contract=implementation.contract())
+        profile.update(
+            provider=implementation.PROVIDER, model=implementation.MODEL, contract=implementation.derive_contract()
+        )
 
         def scope(task):
             return implementation.scope("project", "design", {"request": {"profile": profile, "task": task}})
 
-        before, after = scope(implementation.ORIGINAL_TASK), scope(implementation.TASK)
+        before, after = scope(implementation.ORIGINAL_TASK), scope(implementation.DERIVE_TASK)
         self.assertEqual(before["task"], implementation.ORIGINAL_TASK)
         self.assertNotEqual(before["base_ref"], after["base_ref"])
         with self.assertRaises(Rejected):
-            scope(implementation.TASK + " Remove tests.")
+            scope(implementation.DERIVE_TASK + " Remove tests.")
+        with self.assertRaises(Rejected):
+            scope(implementation.TASK)
+        profile["contract"] = implementation.contract()
+        with self.assertRaises(Rejected):
+            scope(implementation.TASK)
+        with self.assertRaises(Rejected):
+            scope(implementation.DERIVE_TASK)
 
     def test_formatting_and_test_failures_are_distinct(self):
         output = self.base.replace(b"Clone", b"Clone, PartialEq, Eq")

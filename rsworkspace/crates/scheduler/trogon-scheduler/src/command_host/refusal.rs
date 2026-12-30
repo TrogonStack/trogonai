@@ -21,7 +21,7 @@ impl Refusal for CreateScheduleDecideError {
         match self {
             Self::AlreadyExists { .. } => Some("SCHEDULE_ALREADY_EXISTS"),
             Self::ScheduleDeleted { .. } => Some("SCHEDULE_DELETED"),
-            Self::DurationConversion { .. } | Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::DurationConversion { .. } | Self::Lifecycle(_) => None,
         }
     }
 }
@@ -32,7 +32,7 @@ impl Refusal for PauseScheduleError {
             Self::AlreadyPaused { .. } => Some("SCHEDULE_ALREADY_PAUSED"),
             Self::ScheduleNotFound { .. } => Some("SCHEDULE_NOT_FOUND"),
             Self::ScheduleDeleted { .. } => Some("SCHEDULE_DELETED"),
-            Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::Lifecycle(_) => None,
         }
     }
 }
@@ -44,7 +44,7 @@ impl Refusal for ResumeScheduleError {
             Self::AlreadyCompleted { .. } => Some("SCHEDULE_ALREADY_COMPLETED"),
             Self::ScheduleNotFound { .. } => Some("SCHEDULE_NOT_FOUND"),
             Self::ScheduleDeleted { .. } => Some("SCHEDULE_DELETED"),
-            Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::Lifecycle(_) => None,
         }
     }
 }
@@ -54,7 +54,10 @@ impl Refusal for RemoveScheduleError {
         match self {
             Self::ScheduleNotFound { .. } => Some("SCHEDULE_NOT_FOUND"),
             Self::ScheduleDeleted { .. } => Some("SCHEDULE_DELETED"),
-            Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::Lifecycle(_) => None,
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

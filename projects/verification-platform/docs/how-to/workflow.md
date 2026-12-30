@@ -1,6 +1,6 @@
 # Run a reviewed Scheduler release
 
-Follow one Scheduler change from a signed Atlas model to a local Scheduler running the reviewed WebAssembly Decider. The supported assignment gives `ResumeSchedule` equality by schedule identity. The proof checks that removing a schedule still prevents a delayed resume. A signed request covers one exact decision. Reading the dashboard never authorizes a release.
+Follow one Scheduler change from a signed Atlas model to a local Scheduler running the reviewed WebAssembly Decider. The assignment adds a compile-time `Eq` check for the generated `ResumeSchedule` command. A Rust test checks equality by schedule identity. The proof checks that removing a schedule still prevents a delayed resume. A signed request covers one exact decision. Reading the dashboard never authorizes a release.
 
 ## Require separate reviewers
 

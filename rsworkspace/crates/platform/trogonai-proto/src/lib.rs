@@ -9,6 +9,7 @@
     )
 )]
 #[cfg(any(
+    feature = "domain-codegen",
     feature = "gateway",
     feature = "board",
     feature = "board-issues",
@@ -30,6 +31,9 @@
     feature = "evaluation"
 ))]
 mod r#gen;
+
+#[cfg(feature = "domain-codegen")]
+pub mod domain_codegen;
 
 #[cfg(any(
     feature = "gateway",

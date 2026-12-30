@@ -2,11 +2,18 @@ edition = "2024";
 
 package trogonai.scheduler.schedules.state.v1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "trogonai/scheduler/schedules/v1/schedule.proto";
 
 message State {
-  StateValue state = 1;
+  StateValue state = 1 [
+    (buf.validate.field).required = true,
+    (buf.validate.field).enum = {
+      defined_only: true
+      not_in: [0]
+    }
+  ];
   google.protobuf.Timestamp last_occurrence_at = 2;
   uint64 last_occurrence_sequence = 3;
   // Recurrence definition retained so the aggregate can plan the next occurrence.
