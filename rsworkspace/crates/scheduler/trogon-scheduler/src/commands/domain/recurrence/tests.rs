@@ -197,7 +197,7 @@ fn malformed_rrule_expression_is_rejected() {
         catchup_window: Default::default(),
         kind: Some(
             v1::schedule::RRule {
-                dtstart: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&instant(
+                dtstart: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&instant(
                     "2026-01-01T00:00:00Z",
                 ))),
                 rrule: "FREQ=INVALID".to_string(),
@@ -221,11 +221,11 @@ fn invalid_rrule_timezone_is_rejected() {
         catchup_window: Default::default(),
         kind: Some(
             v1::schedule::RRule {
-                dtstart: MessageField::some(trogonai_proto::convert::timestamp_from_datetime(&instant(
+                dtstart: MessageField::some(trogonai_base_proto::convert::timestamp_from_datetime(&instant(
                     "2026-01-01T00:00:00Z",
                 ))),
                 rrule: "FREQ=DAILY;COUNT=1".to_string(),
-                timezone: MessageField::some(trogonai_proto::google::r#type::TimeZone {
+                timezone: MessageField::some(trogonai_base_proto::google::r#type::TimeZone {
                     id: "Not/AZone".to_string(),
                     version: String::new(),
                 }),

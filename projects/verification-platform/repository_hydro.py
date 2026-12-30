@@ -1,31 +1,12 @@
 """Generate a standalone Hydro check against a pinned Scheduler revision."""
 
-import tomllib
 from pathlib import Path
 
 from evidence import artifact
 from repository_inputs import HYDRO
 
+# Cargo.lock resolves the revision Cargo.toml.in pins, so the two change together.
 _EXAMPLE = Path(__file__).resolve().parent / "examples/repository/hydro"
-
-
-def _consumer_lock(manifest: bytes) -> bytes:
-    # The owner's three local workspace crates come from Git in a consumer.
-    # Keep the same dependency graph, versions and checksums as the owner.
-    dependencies = tomllib.loads(manifest.decode())["dev-dependencies"]
-    lock = artifact(HYDRO / "Cargo.lock").decode()
-    for package in tomllib.loads(lock)["package"]:
-        if "source" in package or package["name"] == "trogonai-hydro-verification":
-            continue
-        name, version = package["name"], package["version"]
-        dependency = dependencies.get(name)
-        header = f'[[package]]\nname = "{name}"\nversion = "{version}"\n'
-        if not dependency or "git" not in dependency or lock.count(header) != 1:
-            raise ValueError("Update the Hydro starter for the current workspace lock")
-        revision = dependency["rev"]
-        source = f"git+{dependency['git']}?rev={revision}#{revision}"
-        lock = lock.replace(header, header + f'source = "{source}"\n')
-    return lock.encode()
 
 
 def starter() -> tuple[dict, dict[Path, bytes]]:
@@ -46,7 +27,7 @@ def starter() -> tuple[dict, dict[Path, bytes]]:
     }
     return spec, {
         folder / "Cargo.toml": manifest,
-        folder / "Cargo.lock": _consumer_lock(manifest),
+        folder / "Cargo.lock": artifact(_EXAMPLE / "Cargo.lock"),
         folder / "build.rs": artifact(HYDRO / "build.rs"),
         folder / "src/lib.rs": artifact(HYDRO / "src/lib.rs"),
         folder / "tests/removal.rs": artifact(_EXAMPLE / "removal.rs"),

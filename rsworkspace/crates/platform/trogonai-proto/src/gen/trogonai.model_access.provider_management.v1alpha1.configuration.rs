@@ -139,8 +139,8 @@ pub struct ProviderConfigurationSpecification {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub parent: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 4: `provider`
     #[serde(

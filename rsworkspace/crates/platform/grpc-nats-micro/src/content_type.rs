@@ -1,6 +1,6 @@
 use buffa::Message;
 use thiserror::Error;
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
 
 use crate::constants::{CONTENT_TYPE_JSON, CONTENT_TYPE_PROTOBUF};
 use crate::content_type_input::ContentTypeInput;

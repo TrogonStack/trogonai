@@ -144,7 +144,9 @@ trogon-sandbox-volumes = { path = "crates/sandbox/trogon-sandbox-volumes" }
 trogon-sandbox-windows-fence = { path = "crates/sandbox/trogon-sandbox-windows-fence" }
 trogon-sandbox-ws-gateway = { path = "crates/sandbox/trogon-sandbox-ws-gateway" }
 trogon-std = { path = "crates/platform/trogon-std" }
+trogonai-base-proto = { path = "crates/platform/trogonai-base-proto" }
 trogonai-proto = { path = "crates/platform/trogonai-proto" }
+trogonai-scheduler-proto = { path = "crates/scheduler/trogonai-scheduler-proto" }
 trogon-egress-proxy = { path = "crates/platform/trogon-egress-proxy" }
 trogon-workload-identity = { path = "crates/platform/trogon-workload-identity" }
 trogon-workload-registration = { path = "crates/platform/trogon-workload-registration" }

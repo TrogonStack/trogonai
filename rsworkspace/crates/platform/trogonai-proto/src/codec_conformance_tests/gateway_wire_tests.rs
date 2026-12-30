@@ -6,10 +6,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::gateway_tests::{command_response, events, identity, key, snapshots};
-use super::{assert_malformed, assert_wire_codec};
 use crate::gateway::credentials::{
     CredentialEventCase, CredentialStateSnapshotCase, checkpoints_v1, idempotency_v1, state_v1, v1,
 };
+use trogonai_base_proto::test_support::{assert_malformed, assert_wire_codec};
 
 fn length_prefixed(field: u8, inner: &[u8]) -> Vec<u8> {
     let mut wire = vec![field << 3 | 2, u8::try_from(inner.len()).expect("short fixture")];

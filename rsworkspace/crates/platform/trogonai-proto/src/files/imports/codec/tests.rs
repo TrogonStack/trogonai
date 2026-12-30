@@ -1,5 +1,5 @@
 use buffa::{EnumValue, Message, MessageField, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 
 use crate::files::imports::{FileImportEventCase, FileImportEventPayloadError, state_v1alpha1, v1alpha1};

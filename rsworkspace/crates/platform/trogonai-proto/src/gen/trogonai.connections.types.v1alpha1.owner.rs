@@ -460,8 +460,8 @@ pub struct WorkspaceOwner {
     /// Field 1: `workspace`
     #[serde(rename = "workspace")]
     pub workspace: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
 }
 impl ::core::fmt::Debug for WorkspaceOwner {

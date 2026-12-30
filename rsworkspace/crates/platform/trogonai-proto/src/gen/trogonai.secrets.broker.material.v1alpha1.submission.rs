@@ -397,10 +397,8 @@ pub struct StaticCredentialSubmission {
     /// Field 1: `tenant_id`
     #[serde(rename = "tenantId", alias = "tenant_id")]
     pub tenant_id: ::buffa::MessageField<
-        super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<
-            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        >,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 2: `operator_id`
     #[serde(rename = "operatorId", alias = "operator_id")]
@@ -711,9 +709,9 @@ impl<'de> ::serde::Deserialize<'de> for StaticCredentialSubmission {
             ) -> ::core::result::Result<StaticCredentialSubmission, A::Error> {
                 let mut __f_tenant_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         ::buffa::Inline<
-                            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         >,
                     >,
                 > = None;
@@ -738,9 +736,9 @@ impl<'de> ::serde::Deserialize<'de> for StaticCredentialSubmission {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             ::buffa::Inline<
-                                                super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             >,
                                         >,
                                     >()?,

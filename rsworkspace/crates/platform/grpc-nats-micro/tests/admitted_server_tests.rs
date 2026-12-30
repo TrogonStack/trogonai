@@ -22,9 +22,9 @@ use grpc_nats_micro::{
 };
 use trogon_nats::test_support::CoreTestServer;
 use trogon_nats::{AdvancedMockNatsClient, NatsConfig, NatsTls};
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
-use trogonai_proto::grpc_nats_micro::v1::{FailRequest, FailResponse, SayRequest, SayResponse};
-use trogonai_proto::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogon::nats::micro::v1alpha1::{ContentType as ProtoContentType, ServiceOptions};
+use trogonai_base_proto::trogonai::grpc_nats_micro::v1::{FailRequest, FailResponse, SayRequest, SayResponse};
 
 const BOUND: Duration = Duration::from_secs(5);
 const SAY_PATTERN: &str = "admitted.v1.*.AdmissionService.Say";

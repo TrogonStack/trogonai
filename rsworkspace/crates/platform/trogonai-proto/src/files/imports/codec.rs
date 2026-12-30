@@ -1,14 +1,14 @@
 use buffa::Message as _;
-use trogon_decider::{
+use trogon_decider_codec::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, StateSnapshot,
 };
-use trogon_decider_runtime::{
+use trogon_decider_codec::{
     EventIdentity, InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType, SnapshotTypeName,
 };
 
 use super::{FileImportEventCase, state_v1alpha1, v1alpha1};
-use crate::codec::{decode_event_case, event_type, snapshot_type};
+use trogon_decider_codec::protobuf::{decode_event_case, event_type, snapshot_type};
 
 pub type FileImportEventPayloadError = EventPayloadError<buffa::DecodeError>;
 

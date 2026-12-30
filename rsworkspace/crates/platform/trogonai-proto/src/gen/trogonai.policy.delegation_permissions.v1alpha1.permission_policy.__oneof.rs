@@ -13,7 +13,7 @@ pub mod delegation_target {
         ),
         AgentsUnder(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
             >,
         ),
     }
@@ -36,22 +36,9 @@ pub mod delegation_target {
             Self::Some(Target::from(v))
         }
     }
-    impl From<
-        super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for Target {
-        fn from(
-            v: super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
+    impl From<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId> for Target {
+        fn from(v: ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId) -> Self {
             Self::AgentsUnder(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for ::core::option::Option<Target> {
-        fn from(
-            v: super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
-            Self::Some(Target::from(v))
         }
     }
     impl ::serde::Serialize for Target {

@@ -1,8 +1,8 @@
 use buffa::Message as _;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+use trogon_decider_codec::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
 
 use super::{PeerEventCase, v1alpha1};
-use crate::codec::{decode_event_case, event_type};
+use trogon_decider_codec::protobuf::{decode_event_case, event_type};
 
 pub type PeerEventPayloadError = EventPayloadError<buffa::DecodeError>;
 
@@ -40,7 +40,7 @@ impl EventType for v1alpha1::PeerEvent {
 }
 
 #[cfg(feature = "peers-runtime")]
-impl trogon_decider_runtime::EventIdentity for v1alpha1::PeerEvent {}
+impl trogon_decider_codec::EventIdentity for v1alpha1::PeerEvent {}
 
 fn encode_peer_event_case(event: &PeerEventCase) -> Vec<u8> {
     match event {

@@ -1,7 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_runtime::{AuthorizationDeniedError, UnauthorizedError};
-use trogonai_proto::decider::v1;
-use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::google::rpc::{Code, ErrorInfo, Status};
+use trogonai_base_proto::trogonai::decider::v1;
 
 use super::QueryReply;
 use crate::constants::{MAX_ERROR_TEXT_BYTES, NATS_SERVICE_ERROR_CODE_HEADER, NATS_SERVICE_ERROR_HEADER};

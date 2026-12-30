@@ -127,8 +127,8 @@ impl SchedulerError {
     }
 }
 
-impl From<trogonai_proto::scheduler::schedules::ScheduleEventPayloadError> for SchedulerError {
-    fn from(value: trogonai_proto::scheduler::schedules::ScheduleEventPayloadError) -> Self {
+impl From<trogonai_scheduler_proto::ScheduleEventPayloadError> for SchedulerError {
+    fn from(value: trogonai_scheduler_proto::ScheduleEventPayloadError) -> Self {
         Self::event_source("failed to encode or decode schedule event payload", value)
     }
 }

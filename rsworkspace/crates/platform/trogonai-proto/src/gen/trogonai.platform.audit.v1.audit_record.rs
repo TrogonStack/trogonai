@@ -50,8 +50,8 @@ pub struct AuditRecord {
     /// Field 5: `tenant`
     #[serde(rename = "tenant")]
     pub tenant: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// Field 6: `project`
     #[serde(rename = "project")]
@@ -727,9 +727,9 @@ impl<'de> ::serde::Deserialize<'de> for AuditRecord {
                 > = None;
                 let mut __f_tenant: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         ::buffa::Inline<
-                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         >,
                     >,
                 > = None;
@@ -827,9 +827,9 @@ impl<'de> ::serde::Deserialize<'de> for AuditRecord {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             ::buffa::Inline<
-                                                super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             >,
                                         >,
                                     >()?,

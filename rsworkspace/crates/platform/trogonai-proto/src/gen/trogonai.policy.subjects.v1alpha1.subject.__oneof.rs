@@ -13,7 +13,7 @@ pub mod policy_subject {
         ),
         Node(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
             >,
         ),
         Workload(
@@ -41,22 +41,9 @@ pub mod policy_subject {
             Self::Some(Subject::from(v))
         }
     }
-    impl From<
-        super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for Subject {
-        fn from(
-            v: super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
+    impl From<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId> for Subject {
+        fn from(v: ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId) -> Self {
             Self::Node(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for ::core::option::Option<Subject> {
-        fn from(
-            v: super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
-            Self::Some(Subject::from(v))
         }
     }
     impl ::serde::Serialize for Subject {

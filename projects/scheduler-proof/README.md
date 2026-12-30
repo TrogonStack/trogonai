@@ -27,9 +27,9 @@ tests separately to exercise the command runtime and the outgoing message.
 [extract.py](extract.py) uses Charon to read compiler output for the original
 [resume Decider](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs),
 [event fold](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs)
-and [protobuf codec](../../rsworkspace/crates/platform/trogonai-proto/src/scheduler/schedules/codec.rs).
+and [protobuf codec](../../rsworkspace/crates/scheduler/trogonai-scheduler-proto/src/codec.rs).
 Cargo builds disposable copies of the domain crate with its defaults and
-the protobuf crate with only the `schedules` feature. Production code has
+the scheduler protobuf crate with its defaults. Production code has
 no verification hooks.
 
 [llbc.py](llbc.py) interprets the relevant branches in Charon's structured

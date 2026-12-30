@@ -1,0 +1,20 @@
+# Which Rust crate holds the bindings of each protobuf package.
+#
+# A package belongs to the crate with the longest matching prefix, so a new
+# package under a listed prefix needs no change here. Paths between crates come
+# from the types the packages use; .config/mise/lib/proto-crates.py reads this
+# file and refuses crates that would depend on each other.
+
+[crates.trogonai-base-proto]
+path = "rsworkspace/crates/platform/trogonai-base-proto"
+packages = ["elixirpb", "google", "trogon", "trogonai.decider", "trogonai.grpc_nats_micro"]
+
+[crates.trogonai-scheduler-proto]
+path = "rsworkspace/crates/scheduler/trogonai-scheduler-proto"
+packages = ["trogonai.scheduler"]
+
+# Also keeps the options only the domain generator reads at build time
+# (trogonai.domain and the buf.validate rules), which no wire type refers to.
+[crates.trogonai-proto]
+path = "rsworkspace/crates/platform/trogonai-proto"
+packages = ["buf", "trogonai"]

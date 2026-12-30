@@ -8,7 +8,7 @@ pub mod registration_material_context {
     pub enum Namespace {
         TenantId(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
             >,
         ),
         Platform(
@@ -18,22 +18,9 @@ pub mod registration_material_context {
         ),
     }
     impl ::buffa::Oneof for Namespace {}
-    impl From<
-        super::super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for Namespace {
-        fn from(
-            v: super::super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
+    impl From<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId> for Namespace {
+        fn from(v: ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId) -> Self {
             Self::TenantId(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-    > for ::core::option::Option<Namespace> {
-        fn from(
-            v: super::super::super::super::super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ) -> Self {
-            Self::Some(Namespace::from(v))
         }
     }
     impl From<

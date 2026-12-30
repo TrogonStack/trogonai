@@ -1104,8 +1104,8 @@ pub struct ConnectionAuditFact {
     /// Field 2: `tenant`
     #[serde(rename = "tenant")]
     pub tenant: ::buffa::MessageField<
-        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
-        ::buffa::Inline<super::super::super::super::trogon::hierarchy::v1alpha1::NodeId>,
+        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
+        ::buffa::Inline<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId>,
     >,
     /// The principal the use runs as: the Agent for a Session grant, the
     /// attested Files workload for a workload grant, and the initiating
@@ -1942,9 +1942,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                 > = None;
                 let mut __f_tenant: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                        ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         ::buffa::Inline<
-                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                         >,
                     >,
                 > = None;
@@ -2031,9 +2031,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                            ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             ::buffa::Inline<
-                                                super::super::super::super::trogon::hierarchy::v1alpha1::NodeId,
+                                                ::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId,
                                             >,
                                         >,
                                     >()?,
