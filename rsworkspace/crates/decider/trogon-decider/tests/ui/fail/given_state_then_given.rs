@@ -6,7 +6,6 @@ use trogon_decider::testing::TestCase;
 use common::{TestCommand, TestEvent, TestState};
 
 fn main() {
-    TestCase::<TestCommand>::new()
-        .given_state(TestState::Missing)
-        .given([TestEvent::Registered]);
+    let given = TestCase::<TestCommand>::new().given_state(TestState::Missing);
+    given.given([TestEvent::Registered]);
 }

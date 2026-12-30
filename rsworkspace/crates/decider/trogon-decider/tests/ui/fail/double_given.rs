@@ -6,7 +6,6 @@ use trogon_decider::testing::TestCase;
 use common::TestCommand;
 
 fn main() {
-    TestCase::<TestCommand>::new()
-        .given_no_history()
-        .given([]);
+    let given = TestCase::<TestCommand>::new().given_no_history();
+    given.given([]);
 }

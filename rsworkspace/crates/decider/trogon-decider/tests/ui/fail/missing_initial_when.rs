@@ -6,6 +6,6 @@ use trogon_decider::testing::TestCase;
 use common::{TestCommand, TestDecisionError};
 
 fn main() {
-    TestCase::<TestCommand>::new()
-        .then_error(TestDecisionError::AlreadyRegistered);
+    let initial = TestCase::<TestCommand>::new();
+    initial.then_error(TestDecisionError::AlreadyRegistered);
 }
