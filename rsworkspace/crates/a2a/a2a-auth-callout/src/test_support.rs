@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use nkeys::KeyPair;
-use serde_json::json;
+use serde_json::Value;
 use trogon_identity_types::PrincipalKind;
 
 use crate::jwt::{
@@ -34,7 +34,9 @@ pub fn mint_test_user_jwt(caller_id: &str, audience_account: &str, ttl: Duration
         kid: material.version().clone(),
         sub: ExternalSubject::new("test-sub").expect("external subject"),
         aud: AudienceAccount::new(audience_account),
-        data: SpiceDbPrincipal(json!({"spicedb_subject": "test-sub"})),
+        data: SpiceDbPrincipal(Value::Object(
+            [("spicedb_subject".into(), "test-sub".into())].into_iter().collect(),
+        )),
         nats_permissions: IssuedPermissions::default_for_caller(&caller),
         caller_id: caller,
         principal_kind: PrincipalKind::Person,

@@ -19,6 +19,10 @@ its RPC subjects and, for multi-input methods, to `{methodSubject}._rpc.*`.
 Subscribe to its own reply namespace. If the broker scopes that namespace,
 set `inboxPrefix` to match.
 
+For methods with multiple subjects, [choose a publish subject](../reference/routing.md#client-selection)
+with `selectSubject`. Grant publish access only to the selected routes and
+their required stream subjects.
+
 The transport uses the protobuf package (`example.echo.v1`) as the default
 subject prefix. Set `subjectPrefix` only if the responder uses a different
 namespace or the service has no package.

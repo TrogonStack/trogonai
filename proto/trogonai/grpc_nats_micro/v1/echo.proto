@@ -10,19 +10,27 @@ import "google/rpc/code.proto";
 import "google/rpc/status.proto";
 import "trogon/nats/micro/v1alpha1/options.proto";
 
-// EchoService is the reference NATS micro service. The binding derives one
-// endpoint per rpc; success replies carry the response message, faults carry
-// a google.rpc.Status on the micro error channel (ADR#0016 section 3).
+// EchoService demonstrates multiple routes for the same RPC (ADR 0016).
 service EchoService {
-  option (trogon.nats.micro.v1alpha1.service) = {version: "1.0.0"};
+  option (trogon.nats.micro.v1alpha1.service) = {
+    version: "1.0.0"
+    subject_layouts: [
+      SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD,
+      SUBJECT_LAYOUT_PACKAGE_METHOD
+    ]
+  };
 
-  // Say returns the request message unchanged.
+  // Say echoes requests on either derived subject.
   rpc Say(SayRequest) returns (SayResponse);
 
   // Fail always faults, so tests can exercise the google.rpc.Status error
   // channel. The requested code is echoed back as the fault's status code.
   rpc Fail(FailRequest) returns (FailResponse) {
     option (trogon.nats.micro.v1alpha1.method) = {
+      endpoint_subjects: [
+        "echo.fail",
+        "legacy.echo.fail"
+      ]
       metadata: {
         key: "always-faults"
         value: "true"

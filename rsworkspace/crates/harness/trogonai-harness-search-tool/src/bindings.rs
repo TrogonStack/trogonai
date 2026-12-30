@@ -208,17 +208,13 @@ fn validate_candidates(input: &Value) -> Result<(), CallError> {
 }
 
 fn candidate_page(page: &Page, limit: u64) -> Result<String, CallError> {
-    let paths = page
-        .matches
-        .iter()
-        .map(|hit| &hit.path.relative_path)
-        .collect::<Vec<_>>();
-    let content = serde_json::json!({
-        "paths": paths,
-        "cursor": page.next,
-        "incomplete": page.incomplete,
-        "truncated": page.truncated,
-    })
+    let paths = Value::from_iter(page.matches.iter().map(|hit| hit.path.relative_path.as_str()));
+    let content = Value::from_iter([
+        ("paths", paths),
+        ("cursor", page.next.as_deref().into()),
+        ("incomplete", page.incomplete.into()),
+        ("truncated", page.truncated.into()),
+    ])
     .to_string();
     // Quoting paths and expanding an admitted root can outgrow the host's raw page.
     if content.len() as u64 > limit {

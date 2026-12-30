@@ -1,5 +1,4 @@
-//! The annotated protobuf `service`'s name, which is both a subject token and
-//! the registered NATS micro service's name (ADR 0016 §1, §2).
+//! The NATS micro service's name, also used in prefix-service-method routes (ADR 0016 §1, §2).
 
 use trogon_nats::{NatsToken, SubjectTokenViolationError};
 

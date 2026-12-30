@@ -24,7 +24,9 @@ const handler = connectNodeAdapter({
 });
 ```
 
-The gateway prepares the selected methods at registration. It rejects
+The gateway prepares the selected methods at registration. If a method
+supports multiple subjects, pass [`selectSubject`](../reference/routing.md#client-selection)
+in the gateway options to choose one before serving HTTP requests. It rejects
 duplicate HTTP paths and checks for NATS subject collisions across
 registrations on the same router and connection. New methods stay private
 until added to the list. Unary, server-streaming, client-streaming and

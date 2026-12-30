@@ -93,13 +93,6 @@ fn context() -> ToolContext {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the correction text shown to the model, and that it leaks no caller input, is the contract under test"
-    )
-)]
 fn invalid_vision_sources_return_safe_correction_before_the_provider_runs() {
     let provider = Arc::new(RecordedVision::default());
     let tool = VisionTool::new().describing_with(provider.clone());

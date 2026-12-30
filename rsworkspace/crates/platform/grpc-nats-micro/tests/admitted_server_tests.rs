@@ -468,17 +468,15 @@ async fn assert_admitted_service_contract(registration: AdmissionRegistration, m
     };
     assert_eq!(declared.name().as_str(), "AdmissionService");
     assert_eq!(declared.version().as_str(), "1.0.0");
-    assert_eq!(declared.subject_prefix().as_str(), "admitted.v1.declaration");
+    assert_eq!(
+        declared.subject_prefix().expect("prefix").as_str(),
+        "admitted.v1.declaration"
+    );
     match metadata_mode {
         DiscoveryMetadataMode::Empty => {
             assert_eq!(declared.description(), None);
             assert!(declared.metadata().is_empty());
-            assert!(
-                declared
-                    .endpoints()
-                    .iter()
-                    .all(|endpoint| endpoint.metadata().is_empty())
-            );
+            assert!(declared.methods().iter().all(|endpoint| endpoint.metadata().is_empty()));
         }
         DiscoveryMetadataMode::Populated => {
             assert_eq!(declared.description(), Some("Admission contract"));
@@ -493,7 +491,10 @@ async fn assert_admitted_service_contract(registration: AdmissionRegistration, m
     let fail_pattern = ServerSubjectPattern::new(FAIL_PATTERN).expect("valid Fail wildcard");
     assert_eq!(say_pattern.as_str(), SAY_PATTERN);
     assert_eq!(fail_pattern.as_str(), FAIL_PATTERN);
-    assert_ne!(say_pattern.as_str(), declared.endpoints()[0].subject().as_str());
+    assert_ne!(
+        say_pattern.as_str(),
+        declared.endpoint("Say", None).expect("Say subject").subject().as_str()
+    );
 
     let mismatch = tokio::time::timeout(
         BOUND,
@@ -513,7 +514,7 @@ async fn assert_admitted_service_contract(registration: AdmissionRegistration, m
     assert!(matches!(
         mismatch,
         ServeError::HandlerCount {
-            endpoints: 2,
+            methods: 2,
             handlers: 1
         }
     ));
@@ -630,17 +631,19 @@ async fn assert_admitted_service_contract(registration: AdmissionRegistration, m
     let mut expected = Vec::new();
     for caller in ["alpha", "beta"] {
         let concrete = binding(caller);
+        let say_endpoint = concrete.endpoint("Say", None).expect("Say subject");
+        let fail_endpoint = concrete.endpoint("Fail", None).expect("Fail subject");
         for encoding in [ContentType::Protobuf, ContentType::Json] {
             let text = format!("{caller} admitted");
             let say = SayRequest {
                 message: Some(text.clone()),
             };
-            let response: SayResponse = client::request(&transport, &concrete.endpoints()[0], encoding, &say, BOUND)
+            let response: SayResponse = client::request(&transport, &say_endpoint, encoding, &say, BOUND)
                 .await
                 .expect("concrete subject reached wildcard Say handler");
             assert_eq!(response.message.as_deref(), Some(text.as_str()));
             expected.push((
-                concrete.endpoints()[0].subject().as_str().to_owned(),
+                say_endpoint.subject().as_str().to_owned(),
                 encoding,
                 request(ReplyMode::Say, encoding, &text),
             ));
@@ -649,21 +652,16 @@ async fn assert_admitted_service_contract(registration: AdmissionRegistration, m
                 code: Some(Code::RESOURCE_EXHAUSTED.into()),
                 message: Some(text.clone()),
             };
-            let error = client::request::<_, FailRequest, FailResponse>(
-                &transport,
-                &concrete.endpoints()[1],
-                encoding,
-                &fail,
-                BOUND,
-            )
-            .await
-            .expect_err("concrete subject reached wildcard Fail handler");
+            let error =
+                client::request::<_, FailRequest, FailResponse>(&transport, &fail_endpoint, encoding, &fail, BOUND)
+                    .await
+                    .expect_err("concrete subject reached wildcard Fail handler");
             match error {
                 RequestError::Reply(ReplyError::Service(error)) => assert_fault(error, &text),
                 other => panic!("wildcard handler did not return a typed fault: {other:?}"),
             }
             expected.push((
-                concrete.endpoints()[1].subject().as_str().to_owned(),
+                fail_endpoint.subject().as_str().to_owned(),
                 encoding,
                 request(ReplyMode::Fail, encoding, &text),
             ));

@@ -581,13 +581,6 @@ fn an_epoch_in_the_target_is_signed() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn signing_refuses_a_payload_it_cannot_bind() -> TestResult {
     let signer = DispatchSigner::new("k1", FORGE_SEED);
     let sign = |value: Value| signer.sign_payload(&value.to_string().into_bytes(), OP_LEASE_DISPATCH);
@@ -655,13 +648,6 @@ fn sign_errors_describe_what_is_wrong() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn public_keys_must_be_base64_of_a_valid_point() -> TestResult {
     for bad in [
         "not base64!!",
@@ -746,13 +732,6 @@ fn the_signer_prefers_a_key_file_over_the_inline_seed() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn the_signer_reports_an_unreadable_key_file() -> TestResult {
     let directory = tempfile::tempdir()?;
     let missing = directory.path().join("absent.key");
@@ -770,13 +749,6 @@ fn the_signer_reports_an_unreadable_key_file() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn the_signer_refuses_a_malformed_seed_key_id_or_lifetime() -> TestResult {
     let (seed, _) = DispatchSigner::generate_keypair_b64();
     for bad in ["not base64 !!", &B64.encode([1u8; 31]), &B64.encode([1u8; 33]), "   x"] {
@@ -876,13 +848,6 @@ fn the_verifier_reads_keys_from_a_file_in_preference_to_the_inline_list() -> Tes
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn the_verifier_refuses_bad_configuration() -> TestResult {
     let error = verifier_from(&vars(&[(ENV_VERIFY_MODE, "maybe")]), None)
         .err()
@@ -921,13 +886,6 @@ fn the_verifier_refuses_bad_configuration() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn the_verifier_reports_an_unreadable_key_file() -> TestResult {
     let directory = tempfile::tempdir()?;
     let missing = directory.path().join("absent");

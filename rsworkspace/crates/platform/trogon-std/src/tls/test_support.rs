@@ -38,6 +38,13 @@ impl KeyExchangeRecorder {
         let config = Arc::new(config);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
+        #[cfg_attr(
+            dylint_lib = "trogon_dylint_lints",
+            allow(
+                unbounded_channel,
+                reason = "tests read one result per loopback handshake and the recorder must accept retries before the client returns"
+            )
+        )]
         let (sender, groups) = channel();
         std::thread::spawn(move || {
             for mut socket in listener.incoming().flatten() {

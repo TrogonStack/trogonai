@@ -6,7 +6,7 @@ import { StringValueSchema } from '@bufbuild/protobuf/wkt';
 import { Code, createClient, createContextKey, createContextValues } from '@connectrpc/connect';
 import { createAsyncIterable } from '@connectrpc/connect/protocol';
 import { headers, Match } from '@nats-io/nats-core';
-import { createNatsTransport } from '@trogonstack/connect-nats';
+import { createNatsTransport, registerNatsService } from '@trogonstack/connect-nats';
 
 import { echo, fixture, trackOptionReads } from './fixture.mjs';
 import { startNats } from './server.mjs';
@@ -245,6 +245,38 @@ test('unavailable endpoints, oversize payloads and a disconnected stream have ex
   const stopped = assert.rejects(stream.next(), { code: Code.Unavailable });
   await connection.reconnect();
   await stopped;
+});
+
+test('failed route selection and collisions leave the transport free to claim valid subjects', async (t) => {
+  const connection = await startNats(t);
+  const streaming = fixture({ streamingInput: true, subjects: ['echo.say', 'legacy.echo.say'] });
+  const service = await registerNatsService({ connection }, streaming, {
+    async say() {
+      return { value: 'bound' };
+    },
+  });
+  t.after(() => service.stop());
+  const transport = createNatsTransport({
+    connection,
+    selectSubject(method) {
+      if (method === streaming.method.say) return 'echo.say';
+      return method.parent.name === 'Misconfigured' ? 'unknown.say' : 'a.free';
+    },
+  });
+  const client = createClient(streaming, transport);
+  assert.equal((await client.say(createAsyncIterable([]))).value, 'bound');
+  const before = connection.stats().outMsgs;
+  for (const descriptor of [
+    fixture({ name: 'Misconfigured', subjects: ['a.free'] }),
+    fixture({ subjects: ['a.free', 'legacy.echo.say'] }),
+    fixture({ subjects: ['a.free', 'legacy.echo.say._rpc.cancel'] }),
+  ]) {
+    await assert.rejects(createClient(descriptor, transport).say({}), { code: Code.InvalidArgument });
+  }
+  assert.equal(connection.stats().outMsgs, before);
+  respond(connection, 'a.free', (message) => message.respond(message.data));
+  const valid = createClient(fixture({ subjects: ['a.free'] }), transport);
+  assert.equal((await valid.say({ value: 'ok' })).value, 'ok');
 });
 
 test('rejects unsupported RPCs, invalid input counts, collisions and aborted calls before publish', async (t) => {

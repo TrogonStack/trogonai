@@ -1643,6 +1643,13 @@ pub struct MockJetStreamConsumer {
 }
 
 impl MockJetStreamConsumer {
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            unbounded_channel,
+            reason = "tests preload a finite sequence of deliveries and errors before polling the mock consumer"
+        )
+    )]
     pub fn new() -> (Self, mpsc::UnboundedSender<Result<MockJsMessage, MockError>>) {
         let (tx, rx) = mpsc::unbounded();
         (
