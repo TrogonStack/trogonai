@@ -66,6 +66,8 @@ trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
 trogon-nats = { workspace = true }
 trogon-secrets-client = { workspace = true }
+trogon-session-plan = { path = "../../session/trogon-session-plan" }
+trogon-session-store = { path = "../../session/trogon-session-store" }
 trogon-semconv = { workspace = true }
 trogon-std = { workspace = true, features = ["rpc-health", "signal", "tls"] }
 trogon-telemetry = { workspace = true }

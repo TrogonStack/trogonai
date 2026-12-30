@@ -316,6 +316,87 @@ of the Ready object.
    start prevents new start and Ready writes. It does not retire the attempt
    or withdraw the launch and model grants from a running worker.
 
+### Publish or withdraw a decision from the command line
+
+After provisioning the stream and separate identities, each owner can use
+`session-approval` for the corresponding approval calls above. The command
+opens the existing history. It cannot create a stream or start a worker.
+The broker authenticates the owner and enforces the permissions for the
+selected role. Use a separate reader identity in the Session host.
+
+For example, the source owner can grant a person access to one Session.
+Set the variables from the owner's authenticated inventory. Use a fresh
+grant ID and an absolute expiry in Unix milliseconds. Keep the original
+decision and expiry in that inventory so you can reconcile a lost reply.
+
+```sh
+source_decision() {
+  jq -nc --arg tenant "$TENANT_ACCOUNT" --arg namespace "$SESSION_NAMESPACE" \
+    --arg session "$SESSION_ID" --arg grant "$GRANT_ID" \
+    --arg reader "$PERSON_ID" --arg plan "$PLAN_DIGEST" \
+    '{tenant:$tenant, namespace:$namespace, session_id:$session,
+      decision:{source:{grant_id:$grant, caller:{kind:"person", id:$reader},
+        plan_digest:$plan}}}'
+}
+
+source_decision | trogon-provider-gateway session-approval \
+  --tenant "$TENANT_ACCOUNT" --role source --nats-url "$APPROVAL_TLS_URL" \
+  --ca "$BROKER_CA_PATH" --creds "$SOURCE_CREDS_PATH" \
+  approve --expires-at-ms "$EXPIRES_AT_MS"
+```
+
+Use one `tls://host:port` endpoint and absolute paths. Omit `--ca` if the
+default trust store verifies the broker. For mutual TLS, replace `--creds`
+and its argument with `--client-cert "$CERT_PATH" --client-key "$KEY_PATH"`.
+Leave `NATS_TLS_DISABLED` unset. Keep credentials and private keys out of JSON.
+
+Save the positive `revision` from the `approved` receipt as `GRANT_REVISION`.
+When access should end, submit the same decision with that revision.
+
+```sh
+source_decision | trogon-provider-gateway session-approval \
+  --tenant "$TENANT_ACCOUNT" --role source --nats-url "$APPROVAL_TLS_URL" \
+  --ca "$BROKER_CA_PATH" --creds "$SOURCE_CREDS_PATH" \
+  revoke --revision "$GRANT_REVISION"
+```
+
+Both receipts contain only `action` and the original approval `revision`.
+If publication or receipt delivery is uncertain, check the original
+decision through the reader. Retry approval with the same expiry and
+inputs. A live identical grant returns its original revision. Withdrawal
+is permanent. A second withdrawal reports that the grant is already
+withdrawn. Never create a new decision to resolve an uncertain outcome.
+
+Send one JSON object of at most 256 KiB on standard input. Use the four
+top-level fields in the example. The tenant must match the public account
+key on the command line. Put exactly one of the following keys inside
+`decision`. Each value is an object with all the listed fields. Use named
+fields and string leaves, with no extra or repeated fields.
+
+| Role | Decision key | Required fields |
+| --- | --- | --- |
+| `source` | `source` | `grant_id`, `caller`, `plan_digest` |
+| `scheduler` | `start` | `attempt`, `caller`, `original_base64` |
+| `launch` | `launch` | `attempt`, `execution_subject`, `start_digest`, `host_artifact_digest`, `supervisor_artifact_digest`, `product_artifact_digest`, `adapter_artifact_digest`, `supervisor_key`, `confirmation_key` |
+| `primary` | `primary` | `attempt`, `reader`, `audience`, `plan_digest`, `model`, `driver` |
+| `turn` | `turn` | `caller`, `outcome_writer`, `plan_digest`, `execution_attempt_id`, `started_digest`, `turn_id`, `user_message_id`, `assistant_message_id`, `prompt_text_digest` |
+| `exit-observer` | `end` | `attempt`, `caller`, `original_base64` |
+| `exit-observer` | `recovered_exit` | `attempt`, `caller`, `original_base64`, `start_digest` |
+
+- Use authenticated `kind` and `id` fields for each `caller`, `reader` and
+  `outcome_writer`. For start and exit, identify the execution service.
+- Supply `driver_id`, `version`, `definition_digest` and `translation_contract`
+  inside `driver`. The contract requires `message_type`, `version` and
+  `definition_digest`.
+- Encode SHA-256 digests and Ed25519 public keys as 64 lowercase hexadecimal
+  characters. Use distinct supervisor and confirmation keys. Resolve launch
+  measurements and model releases independently of Ready and caller input.
+- Encode the exact original start or end protobuf bytes as standard padded
+  Base64. The decoded command must fit in 128 KiB. For recovery, bind the
+  end command to the recorded Started digest. Ordinary and recovered exit
+  share one decision per attempt.
+- Derive the turn fields as described below. Supply only the prompt digest.
+
 ### Approve one managed turn
 
 1. Grant Session source access separately to the person who submits the

@@ -2373,6 +2373,10 @@ require a host that authenticates those records and publishes changes.
 
 For JetStream-backed approvals, use the
 [independent Session approval procedure](../../../../docs/how-to/serve-team-rosters.md#publish-independent-session-approvals).
+Use `session-approval-config` offline to export stream and identity grants.
+Each owner can then [publish or withdraw one decision](../../../../docs/how-to/serve-team-rosters.md#publish-or-withdraw-a-decision-from-the-command-line)
+with `session-approval` over TLS. Keep the original decision, expiry and
+approval revision in the owner's authenticated inventory.
 `AttemptApprovals` stores one digest and absolute expiry per decision.
 The launch digest covers the execution subject, original start
 digest, artifact measurements and both public keys. The primary digest covers

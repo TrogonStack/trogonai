@@ -256,5 +256,7 @@ async fn peer_content_cannot_forge_probe_assertion_diagnostics() {
     .unwrap();
 }
 
+#[path = "support/session_approval_tests.rs"]
+mod session_approval_tests;
 #[path = "support/standalone_tests.rs"]
 mod standalone_tests;
