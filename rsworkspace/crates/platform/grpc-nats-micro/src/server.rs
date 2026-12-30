@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use async_nats::service::ServiceExt as _;
+use async_nats::service::{Service, ServiceExt as _, endpoint::Endpoint};
 use async_nats::{Client, HeaderMap};
 use futures_util::StreamExt as _;
 use thiserror::Error;
@@ -49,9 +49,42 @@ pub async fn serve(
     handlers: Vec<Box<dyn EndpointHandler>>,
 ) -> Result<async_nats::service::Service, ServeError> {
     check_handler_count(binding, handlers.len())?;
-    let mut endpoints = Vec::new();
-    for (method, handler) in binding.methods().iter().zip(handlers) {
+    let (service, methods) = register(client, binding).await?;
+    let policy = Arc::new(binding.policy().clone());
+    for (method, handler) in methods.into_iter().zip(handlers) {
         let handler: Arc<dyn EndpointHandler> = handler.into();
+        for mut endpoint in method.endpoints {
+            let client = client.clone();
+            let policy = policy.clone();
+            let handler = handler.clone();
+            tokio::spawn(async move {
+                while let Some(request) = endpoint.next().await {
+                    dispatch(&client, &request, &policy, handler.as_ref()).await;
+                }
+            });
+        }
+    }
+    Ok(service)
+}
+
+/// The subscriptions for one RPC, grouped so a custom dispatcher can share
+/// its handler and concurrency limit across all of the method's subjects.
+pub struct MethodEndpoints {
+    pub name: MethodName,
+    pub endpoints: Vec<Endpoint>,
+}
+
+/// Register a binding for a dispatcher that needs the original request, for
+/// example to stream multiple replies. Poll the returned endpoints and use
+/// [`answer`] with [`ServiceBinding::policy`] for negotiation and error encoding.
+pub async fn register(
+    client: &Client,
+    binding: &ServiceBinding,
+) -> Result<(Service, Vec<MethodEndpoints>), ServeError> {
+    let pending = PendingRegistration::start(client, binding.descriptor()).await?;
+    let mut methods = Vec::with_capacity(binding.methods().len());
+    for method in binding.methods() {
+        let mut endpoints = Vec::with_capacity(method.subjects().len());
         for (index, subject) in method.subjects().iter().enumerate() {
             // async-nats keys discovery and statistics by name. A hyphen
             // cannot occur in a protobuf method name.
@@ -60,15 +93,14 @@ pub async fn serve(
             } else {
                 format!("{}-{}", method.method_name(), index + 1)
             };
-            endpoints.push(RegisteredEndpoint {
-                name,
-                metadata: method.metadata().clone(),
-                subject: subject.to_string(),
-                handler: RegisteredHandler::Direct(handler.clone()),
-            });
+            endpoints.push(pending.add(name, subject.to_string(), method.metadata()).await?);
         }
+        methods.push(MethodEndpoints {
+            name: method.method_name().clone(),
+            endpoints,
+        });
     }
-    serve_endpoints(client, binding.descriptor(), binding.policy().clone(), endpoints).await
+    Ok((pending.finish(), methods))
 }
 
 fn check_handler_count(binding: &ServiceBinding, handlers: usize) -> Result<(), ServeError> {
@@ -89,18 +121,6 @@ pub struct NamedAdmittedEndpoint {
     pub metadata: DiscoveryMetadata,
     pub subject: crate::ServerSubjectPattern,
     pub admission: Box<dyn crate::EndpointAdmission>,
-}
-
-struct RegisteredEndpoint {
-    name: String,
-    metadata: DiscoveryMetadata,
-    subject: String,
-    handler: RegisteredHandler,
-}
-
-enum RegisteredHandler {
-    Direct(Arc<dyn EndpointHandler>),
-    Admitted(Box<dyn crate::EndpointAdmission>),
 }
 
 /// Register an explicit admission pattern per method in place of the concrete
@@ -134,16 +154,27 @@ pub async fn serve_named_admitted(
     content_type_policy: ServiceOptions,
     endpoints: Vec<NamedAdmittedEndpoint>,
 ) -> Result<async_nats::service::Service, ServeError> {
-    let endpoints = endpoints
-        .into_iter()
-        .map(|endpoint| RegisteredEndpoint {
-            name: endpoint.method_name.to_string(),
-            metadata: endpoint.metadata,
-            subject: endpoint.subject.as_str().to_owned(),
-            handler: RegisteredHandler::Admitted(endpoint.admission),
-        })
-        .collect();
-    serve_endpoints(client, descriptor, content_type_policy, endpoints).await
+    let pending = PendingRegistration::start(client, descriptor).await?;
+    let policy = Arc::new(content_type_policy);
+    for endpoint in endpoints {
+        let mut subscription = pending
+            .add(
+                endpoint.method_name.to_string(),
+                endpoint.subject.as_str().to_owned(),
+                &endpoint.metadata,
+            )
+            .await?;
+        let client = client.clone();
+        let policy = policy.clone();
+        tokio::spawn(async move {
+            while let Some(request) = subscription.next().await {
+                if let Some(admitted) = admit_request(&request.message, endpoint.admission.as_ref()) {
+                    dispatch(&client, &request, &policy, admitted.handler.as_ref()).await;
+                }
+            }
+        });
+    }
+    Ok(pending.finish())
 }
 
 // Dropping async-nats' handle detaches its discovery task. Retire that
@@ -158,65 +189,42 @@ impl Drop for PendingRegistration {
     }
 }
 
-async fn serve_endpoints(
-    client: &Client,
-    descriptor: &ServiceDescriptor,
-    content_type_policy: ServiceOptions,
-    endpoints: Vec<RegisteredEndpoint>,
-) -> Result<async_nats::service::Service, ServeError> {
-    let mut builder = client.service_builder();
-    if let Some(description) = descriptor.description() {
-        builder = builder.description(description);
-    }
-    if !descriptor.metadata().is_empty() {
-        builder = builder.metadata(descriptor.metadata().entries().clone());
-    }
-    let service = builder
-        .start(descriptor.name().as_str(), descriptor.version().as_str())
-        .await
-        .map_err(ServeError::Start)?;
-
-    let mut pending = PendingRegistration(Some(service));
-    let Some(service) = pending.0.as_ref() else {
-        unreachable!("new registration owns the service");
-    };
-    let content_type_policy = Arc::new(content_type_policy);
-    for endpoint in endpoints {
-        let RegisteredEndpoint {
-            name,
-            metadata,
-            subject,
-            handler,
-        } = endpoint;
-        let mut endpoint_builder = service.endpoint_builder().name(name);
-        if !metadata.is_empty() {
-            endpoint_builder = endpoint_builder.metadata(metadata.entries().clone());
+impl PendingRegistration {
+    async fn start(client: &Client, descriptor: &ServiceDescriptor) -> Result<Self, ServeError> {
+        let mut builder = client.service_builder();
+        if let Some(description) = descriptor.description() {
+            builder = builder.description(description);
         }
-        let registration = endpoint_builder.add(subject.clone()).await;
-        let mut micro_endpoint = registration.map_err(|source| ServeError::Endpoint { subject, source })?;
-
-        let client = client.clone();
-        let content_type_policy = content_type_policy.clone();
-        tokio::spawn(async move {
-            while let Some(request) = micro_endpoint.next().await {
-                match &handler {
-                    RegisteredHandler::Direct(handler) => {
-                        dispatch(&client, &request, &content_type_policy, handler.as_ref()).await
-                    }
-                    RegisteredHandler::Admitted(admission) => {
-                        if let Some(admitted) = admit_request(&request.message, admission.as_ref()) {
-                            dispatch(&client, &request, &content_type_policy, admitted.handler.as_ref()).await;
-                        }
-                    }
-                }
-            }
-        });
+        if !descriptor.metadata().is_empty() {
+            builder = builder.metadata(descriptor.metadata().entries().clone());
+        }
+        let service = builder
+            .start(descriptor.name().as_str(), descriptor.version().as_str())
+            .await
+            .map_err(ServeError::Start)?;
+        Ok(Self(Some(service)))
     }
 
-    let Some(registered) = pending.0.take() else {
-        unreachable!("registration owns the service until handoff");
-    };
-    Ok(registered)
+    async fn add(&self, name: String, subject: String, metadata: &DiscoveryMetadata) -> Result<Endpoint, ServeError> {
+        let Some(service) = self.0.as_ref() else {
+            unreachable!("new registration owns the service");
+        };
+        let mut builder = service.endpoint_builder().name(name);
+        if !metadata.is_empty() {
+            builder = builder.metadata(metadata.entries().clone());
+        }
+        builder
+            .add(subject.clone())
+            .await
+            .map_err(|source| ServeError::Endpoint { subject, source })
+    }
+
+    fn finish(mut self) -> Service {
+        let Some(registered) = self.0.take() else {
+            unreachable!("registration owns the service until handoff");
+        };
+        registered
+    }
 }
 
 /// Admission is the only path to negotiation, execution and either reply channel.

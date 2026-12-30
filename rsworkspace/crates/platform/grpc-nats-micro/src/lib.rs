@@ -49,8 +49,8 @@ pub use method_name::{MethodName, MethodNameError};
 pub use method_name_input::MethodNameInput;
 pub use protobuf_package::{ProtobufPackage, ProtobufPackageError};
 pub use server::{
-    AdmittedEndpoint, EndpointHandler, NamedAdmittedEndpoint, ServeError, answer, serve, serve_admitted,
-    serve_named_admitted,
+    AdmittedEndpoint, EndpointHandler, MethodEndpoints, NamedAdmittedEndpoint, ServeError, answer, register, serve,
+    serve_admitted, serve_named_admitted,
 };
 pub use service_error_code::{ServiceErrorCode, ServiceErrorCodeError};
 pub use service_error_code_input::ServiceErrorCodeInput;
