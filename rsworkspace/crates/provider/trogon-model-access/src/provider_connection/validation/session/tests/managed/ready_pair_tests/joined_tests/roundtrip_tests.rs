@@ -533,9 +533,20 @@ impl ManagedSession {
                     )
                     .unwrap()
                 } else {
-                    OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
-                        .await
-                        .unwrap()
+                    let revision = inventory[0].4.unwrap();
+                    let check = |expected| {
+                        OwnedPeerLaunch::from_preissued_inventory(
+                            &author,
+                            lead_config.broker.clone(),
+                            &issuer,
+                            lead_config.peer.clone(),
+                            &sources,
+                            std::num::NonZeroU64::new(expected).unwrap(),
+                        )
+                    };
+                    assert!(matches!(check(revision + 1).await, Err(TeamBindingError::Assignment)));
+                    assert!(sessions.entry(&binding_key(&lead_runtime)).await.unwrap().is_none());
+                    check(revision).await.unwrap()
                 };
                 let request = assignment.recovery();
                 let run = launch

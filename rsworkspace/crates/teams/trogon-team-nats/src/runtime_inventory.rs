@@ -4,7 +4,8 @@ use async_nats::jetstream;
 use trogon_team_service::TeamServiceError;
 
 use crate::{
-    AcpSessionInventory, TeamDirectory, TrustedTeamSessionRuntime, VerifiedBrokerAccount, VerifiedTeamSessionPlan,
+    AcpSessionInventory, PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamDirectory,
+    TeamSessionAssignmentPublisher, TrustedTeamSessionRuntime, VerifiedBrokerAccount, VerifiedTeamSessionPlan,
     publisher::SessionOwnerRecord,
 };
 
@@ -68,6 +69,41 @@ impl TeamRuntimeInventory {
             return Err(TeamServiceError::Denied);
         }
         Ok(first.runtime)
+    }
+
+    /// Confirm a nonexclusive receipt against both runtime owners without writing.
+    ///
+    /// The assignment must remain unchanged across the ACP and directory reads.
+    /// These observations do not replace the host's checks on each authorization.
+    pub async fn check_nonexclusive(
+        &self,
+        plan: &impl VerifiedTeamSessionPlan,
+        broker: &VerifiedBrokerAccount,
+        launch: &ReadyAttemptPin,
+        assignments: &TeamSessionAssignmentPublisher,
+        expected_revision: std::num::NonZeroU64,
+    ) -> Result<PreissuedTeamSessionAssignment, TeamServiceError> {
+        let first = assignments.read_nonexclusive(plan, broker, launch).await?;
+        if first.revision() != expected_revision.get() {
+            return Err(TeamServiceError::Denied);
+        }
+        let runtime = self
+            .resolve(
+                plan,
+                broker,
+                &first.runtime().tenant_id,
+                &first.runtime().caller_id,
+                first.expires_at_ms(),
+            )
+            .await?;
+        if &runtime != first.runtime() {
+            return Err(TeamServiceError::Denied);
+        }
+        let second = assignments.read_nonexclusive(plan, broker, launch).await?;
+        if second != first {
+            return Err(TeamServiceError::Denied);
+        }
+        Ok(second)
     }
 
     pub(crate) async fn check_binding(&self, owner: &SessionOwnerRecord) -> Result<Observation, TeamServiceError> {
