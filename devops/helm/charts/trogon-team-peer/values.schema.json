@@ -1,0 +1,160 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "serviceImage",
+    "natsUrl",
+    "credentialsSecret",
+    "ca",
+    "tenant",
+    "caller",
+    "connection",
+    "installation",
+    "session",
+    "collaboration",
+    "mode"
+  ],
+  "definitions": {
+    "secret": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
+    "natsUrl": {
+      "type": "string",
+      "pattern": "^tls://[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?([.][a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*:[1-9][0-9]{0,4}(,tls://[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?([.][a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*:[1-9][0-9]{0,4})*$"
+    },
+    "routingToken": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,127}$"
+    },
+    "opaque": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s\\p{Z}\\p{Cc}$*>\\-]([^\\p{Cc}$*>]*[^\\s\\p{Z}\\p{Cc}$*>])?$"
+    },
+    "acpPrefix": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[a-z0-9_][a-z0-9_-]*$"
+    },
+    "session": {
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[^.$*>\\s\\p{Cc}\\x80-\\x{10FFFF}-][^.$*>\\s\\p{Cc}\\x80-\\x{10FFFF}]*$"
+    },
+    "runMode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "acpPrefix", "maxTurns"],
+      "properties": {
+        "kind": { "const": "run" },
+        "acpPrefix": { "$ref": "#/definitions/acpPrefix" },
+        "maxTurns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4294967295
+        },
+        "reviewOnDemand": { "type": "boolean" },
+        "reviewProject": { "$ref": "#/definitions/opaque" },
+        "reviewTeam": { "$ref": "#/definitions/opaque" }
+      },
+      "dependencies": {
+        "reviewOnDemand": ["reviewProject", "reviewTeam"],
+        "reviewProject": ["reviewTeam"],
+        "reviewTeam": ["reviewProject"]
+      }
+    },
+    "runRoleMode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "acpPrefix",
+        "role",
+        "project",
+        "team",
+        "maxBudget",
+        "waitSeconds"
+      ],
+      "properties": {
+        "kind": { "const": "run-role" },
+        "acpPrefix": { "$ref": "#/definitions/acpPrefix" },
+        "role": { "$ref": "#/definitions/opaque" },
+        "project": { "$ref": "#/definitions/opaque" },
+        "team": { "$ref": "#/definitions/opaque" },
+        "maxBudget": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "waitSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300
+        }
+      }
+    }
+  },
+  "properties": {
+    "serviceImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "const": "ghcr.io/trogonstack/images/trogonai/trogon-team-peer"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^(pr-([1-9][0-9]*-)?)?[0-9a-f]{40}$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "$ref": "#/definitions/secret" } }
+      }
+    },
+    "natsUrl": { "$ref": "#/definitions/natsUrl" },
+    "credentialsSecret": { "$ref": "#/definitions/secret" },
+    "ca": { "type": "boolean" },
+    "tenant": { "$ref": "#/definitions/routingToken" },
+    "caller": { "$ref": "#/definitions/routingToken" },
+    "connection": { "$ref": "#/definitions/routingToken" },
+    "installation": { "$ref": "#/definitions/opaque" },
+    "session": { "$ref": "#/definitions/session" },
+    "collaboration": { "$ref": "#/definitions/opaque" },
+    "activeDeadlineSeconds": {
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        }
+      ]
+    },
+    "resources": { "type": "object" },
+    "mode": {
+      "oneOf": [
+        { "$ref": "#/definitions/runMode" },
+        { "$ref": "#/definitions/runRoleMode" }
+      ]
+    }
+  }
+}

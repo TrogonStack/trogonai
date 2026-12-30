@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+#MISE description="Verify Team Peer Job isolation, Session identity and worker arguments"
+import json
+import subprocess
+from pathlib import Path
+
+CHART = Path(__file__).resolve().parents[4] / "devops/helm/charts/trogon-team-peer"
+RUN = CHART / "ci/render-values.yaml"
+ROLE = CHART / "ci/run-role-render-values.yaml"
+IDENTITY = [
+    "--tenant", "render-tenant", "--caller", "remy", "--connection", "conn-1",
+    "--installation", "install-1", "--session", "session-1", "--collaboration", "collab-1",
+]
+REVIEW = ["--review-project", "shop", "--review-team", "checkout"]
+PREFIX = ["--acp-prefix", "checkout_reviewer"]
+IMAGE = "ghcr.io/trogonstack/images/trogonai/trogon-team-peer:" + "0" * 40 + "@sha256:" + "0" * 64
+
+
+def render(values, *overrides):
+    command = ["helm", "template", "ci", CHART, "-f", values]
+    for override in overrides:
+        command.extend(["--set", override])
+    return command
+
+
+def check_job(values, args, deadline, *overrides):
+    manifest = subprocess.check_output(render(values, *overrides))
+    subprocess.run(["kubeconform", "-strict", "-summary"], input=manifest, check=True)
+    # Parsing exactly one document also rejects a second Job or an inline Secret.
+    job = json.loads(subprocess.check_output(["yq", "-o=json", "."], input=manifest))
+    assert job["kind"] == "Job"
+    spec = job["spec"]
+    assert spec["completions"] == spec["parallelism"] == 1
+    assert spec["backoffLimit"] == 0 and "ttlSecondsAfterFinished" not in spec
+    assert spec.get("activeDeadlineSeconds") == deadline
+    pod = spec["template"]["spec"]
+    assert pod["restartPolicy"] == "Never"
+    assert pod["automountServiceAccountToken"] is False and pod["enableServiceLinks"] is False
+    assert not pod.get("initContainers")
+    assert pod["securityContext"] == {
+        "runAsNonRoot": True, "runAsUser": 65532, "runAsGroup": 65532, "fsGroup": 65532,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+    worker, = pod["containers"]
+    assert worker["image"] == IMAGE and "command" not in worker
+    assert worker["args"] == IDENTITY + args
+    assert worker["securityContext"] == {
+        "allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]},
+    }
+    files = ["credentials.creds"]
+    env = [{"name": "NATS_URL", "value": "tls://peer.example.invalid:4222"},
+           {"name": "NATS_CREDS", "value": "/etc/nats/credentials.creds"}]
+    if values == RUN:
+        files.append("ca.crt")
+        env.append({"name": "NATS_CA", "value": "/etc/nats/ca.crt"})
+    assert worker["env"] == env and "envFrom" not in worker
+    assert worker["volumeMounts"] == [{"name": "nats", "mountPath": "/etc/nats", "readOnly": True}]
+    assert pod["volumes"] == [{"name": "nats", "secret": {
+        "secretName": "existing-team-peer-nats", "defaultMode": 0o440,
+        "items": [{"key": name, "path": name} for name in files],
+    }}]
+
+
+def reject(values, *overrides):
+    result = subprocess.run(render(values, *overrides), capture_output=True)
+    if result.returncode == 0:
+        raise AssertionError(f"unexpectedly accepted {overrides}")
+
+
+for fixture in (RUN, ROLE):
+    subprocess.run(["helm", "lint", "--strict", CHART, "-f", fixture], check=True)
+
+run = ["run", *PREFIX, "--max-turns", "8"]
+review = ["mode.reviewTeam=checkout", "mode.reviewProject=shop"]
+check_job(RUN, run + REVIEW, 600, *review)
+check_job(RUN, run + REVIEW + ["--review-on-demand"], 600, *review, "mode.reviewOnDemand=true")
+check_job(RUN, ["run", *PREFIX, "--max-turns", "4294967295"], None,
+          "mode.maxTurns=4294967295", "activeDeadlineSeconds=null")
+role = ["run-role", *PREFIX, "--project", "shop", "--team", "checkout", "--role", "reviewer", "--max-budget"]
+check_job(ROLE, role + ["3", "--wait-seconds", "30"], 300)
+check_job(ROLE, role + ["9007199254740991", "--wait-seconds", "300"], 300,
+          "mode.maxBudget=9007199254740991", "mode.waitSeconds=300")
+
+reject(RUN, "mode.reviewOnDemand=true")
+for invalid in (
+    "serviceImage.tag=latest", "serviceImage.digest=", "serviceImage.repository=other", "credentialsSecret=",
+    "natsUrl=nats://peer:4222", "natsUrl=tls://user@peer:4222", "natsUrl=tls://peer:65536",
+    "credentials=inline", "command=other", "args=other", "env=other", "backoffLimit=1", "activeDeadlineSeconds=0",
+    "tenant=", "caller=bad.name", "connection=*", "tenant=" + "a" * 120, "session=one.two", "session=é",
+    "installation=--caller", "collaboration=$(NATS_URL)", "mode.kind=send", "mode.acpPrefix=one.two",
+    "mode.acpPrefix=UPPER", *review, "installation=" + "é" * 65,
+    "mode.maxTurns=0", "mode.maxTurns=4294967296", "mode.role=other", "mode.maxBudget=3",
+):
+    reject(RUN, invalid)
+for invalid in (
+    "mode.project=", "mode.team=null", "mode.role=", "mode.maxTurns=1", "mode.reviewOnDemand=true",
+    "mode.maxBudget=0", "mode.maxBudget=9007199254740992", "mode.waitSeconds=0", "mode.waitSeconds=301",
+):
+    reject(ROLE, invalid)

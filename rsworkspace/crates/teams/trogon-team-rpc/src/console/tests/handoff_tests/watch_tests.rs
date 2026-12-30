@@ -1,8 +1,12 @@
 use super::{Broker, Setup, enrollment};
+#[cfg(unix)]
+use anyhow::Context as _;
 use anyhow::{Result, anyhow, ensure};
 use async_nats::jetstream;
 use serde_json::{Value, json};
 use std::{process::Stdio, time::Duration};
+#[cfg(unix)]
+use tokio::process::Command;
 use tokio::{
     io::{AsyncBufReadExt, BufReader, Lines},
     process::ChildStdout,
@@ -99,6 +103,63 @@ async fn packaged_watch_replays_live_teammates_and_clears_on_access_loss() -> Re
         "watch survived revocation"
     );
     assert!(lines.next_line().await?.is_none());
+    server.stop().await.map_err(|_| anyhow!("stop peers"))?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn packaged_watch_detaches_on_sigterm_before_attachment_lease_expires() -> Result<()> {
+    let broker = Broker::start().await?;
+    let Some(mut command) = broker.peer_process("remy")? else {
+        return Ok(());
+    };
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let host = setup.host().await?;
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+
+    command
+        .args(["watch", "--page-size", "1"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut worker = command.spawn()?;
+    // The first snapshot confirms the signal handler is active after enrollment.
+    let mut lines = BufReader::new(worker.stdout.take().context("watch stdout")?).lines();
+    assert_eq!(next(&mut lines).await?, json!({"state":"ok","peers":[]}));
+    let live = setup.activity(&host).await?;
+    assert_eq!(live.agents.len(), 1);
+    let lease = live.agents[0].expires_at_ms.context("missing live lease")?;
+
+    let pid = worker.id().context("watch exited before SIGTERM")?;
+    ensure!(
+        Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .await?
+            .success(),
+        "failed to deliver SIGTERM to team-peer"
+    );
+    let status = timeout(Duration::from_secs(5), worker.wait())
+        .await
+        .context("team-peer did not exit after SIGTERM")??;
+    ensure!(
+        status.success(),
+        "team-peer did not exit cleanly after SIGTERM: {status}"
+    );
+
+    let offline = setup.activity(&host).await?;
+    assert_eq!(offline.agents.len(), 1);
+    assert_eq!(offline.agents[0].agent_id.as_deref(), Some("remy"));
+    assert_eq!(offline.agents[0].availability.as_deref(), Some("offline"));
+    assert_eq!(offline.agents[0].expires_at_ms, Some(0));
+    ensure!(
+        chrono::Utc::now().timestamp_millis() < lease,
+        "detach must complete before the attachment lease would expire"
+    );
+
     server.stop().await.map_err(|_| anyhow!("stop peers"))?;
     Ok(())
 }

@@ -87,6 +87,12 @@ class ImageMatricesTest(unittest.TestCase):
             "trogon-team-rpc:team-review-grant",
         )
         self.assertEqual(amd64["trogon-team-review-grant"]["tools"], "rust")
+        self.assertFalse(images["trogon-team-peer"])
+        self.assertEqual(
+            amd64["trogon-team-peer"]["binaries"],
+            "trogon-team-rpc:team-peer",
+        )
+        self.assertEqual(amd64["trogon-team-peer"]["tools"], "rust")
         self.assertEqual(amd64["trogon-sandbox-subprocess-worker"]["binaries"].split(), [
             "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
             "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd",

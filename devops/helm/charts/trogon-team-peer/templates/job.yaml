@@ -1,0 +1,57 @@
+{{- include "trogon-team-peer.validate" . -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "trogon-team-peer.labels" . | nindent 4 }}
+spec:
+  completions: 1
+  parallelism: 1
+  backoffLimit: 0
+  {{- with .Values.activeDeadlineSeconds }}
+  activeDeadlineSeconds: {{ int . }}
+  {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "trogon-team-peer.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      restartPolicy: Never
+      securityContext:
+        {{- include "trogon-team-peer.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: team-peer
+          image: {{ include "trogon-team-peer.image" . | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "trogon-team-peer.containerSecurityContext" . | nindent 12 }}
+          args:
+            {{- include "trogon-team-peer.identityArgs" . | nindent 12 }}
+            {{- include "trogon-team-peer.modeArgs" . | nindent 12 }}
+          env:
+            {{- include "trogon-team-peer.natsEnv" . | nindent 12 }}
+          volumeMounts:
+            - name: nats
+              mountPath: /etc/nats
+              readOnly: true
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      volumes:
+        - name: nats
+          secret:
+            secretName: {{ .Values.credentialsSecret | quote }}
+            defaultMode: 288 # 0440
+            items:
+              - key: credentials.creds
+                path: credentials.creds
+              {{- if .Values.ca }}
+              - key: ca.crt
+                path: ca.crt
+              {{- end }}

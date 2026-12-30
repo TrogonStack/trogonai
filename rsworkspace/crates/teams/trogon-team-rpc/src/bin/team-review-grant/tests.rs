@@ -204,7 +204,7 @@ fn rejects_trailing_documents_arrays_and_oversized_stdin() -> Result<()> {
 }
 
 #[test]
-fn errors_and_debug_never_echo_receipts_or_secrets() {
+fn errors_and_debug_never_echo_receipts_or_secrets() -> Result<()> {
     for error in [
         GrantError::InvalidInput,
         GrantError::Identity,
@@ -217,7 +217,12 @@ fn errors_and_debug_never_echo_receipts_or_secrets() {
         GrantError::Receipt,
         GrantError::CheckUnavailable,
     ] {
-        let display = error.to_string();
+        let mut output = Vec::new();
+        write_failure(&mut output, &error)?;
+        let display = String::from_utf8(output)?;
+        if matches!(error, GrantError::Conflict | GrantError::Unavailable) {
+            assert!(display.contains("do not retry"));
+        }
         let debug = format!("{error:?}");
         for leak in [
             "quinn",
@@ -229,13 +234,12 @@ fn errors_and_debug_never_echo_receipts_or_secrets() {
             "review_focus",
             "/etc/trogon",
         ] {
-            assert!(!display.contains(leak), "{display} vs {leak}");
-            assert!(!debug.contains(leak), "{debug} vs {leak}");
+            assert!(!display.contains(leak));
+            assert!(!debug.contains(leak));
         }
         assert!(!debug.contains(' '), "{debug}");
     }
-    assert!(GrantError::Conflict.to_string().contains("do not retry"));
-    assert!(GrantError::Unavailable.to_string().contains("do not retry"));
+    Ok(())
 }
 
 #[test]

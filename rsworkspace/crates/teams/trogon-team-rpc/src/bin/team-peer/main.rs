@@ -570,7 +570,7 @@ async fn main() -> Result<()> {
     };
     let outcome = tokio::select! {
         outcome = execute(&rpc, client.clone(), config, reference, &options.session, options.operation, assignment) => outcome,
-        signal = tokio::signal::ctrl_c() => signal.map_err(anyhow::Error::from).and(interrupted),
+        () = trogon_std::signal::shutdown_signal() => interrupted,
     };
     let detach = rpc
         .detach(&DetachRequest {

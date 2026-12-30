@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Use a local image with neither credentials nor network access.
+image="${1:?supply the local team-peer image}"
+docker run --rm --pull=never --read-only --network none --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint /bin/sh "$image" -euc '
+  test "$(id -u)" = 65532
+  test -r /etc/ssl/certs/ca-certificates.crt
+  test ! -e /run/secrets
+  test -z "${NATS_URL-}${NATS_CREDS-}${NATS_CA-}${NATS_TLS_DISABLED-}${TROGONAI_PEER_VAULT_KEY_HEX-}${TROGONAI_TEAM_OIDC_CA_PEM-}"
+  for foreign in trogon-team-rpc team-review-grant project-lifecycle-feed agent-placement team-grants team-work team-channel team-runtime-inventory; do
+    test ! -e "/usr/local/bin/$foreign"
+  done
+  team-peer --help >/dev/null
+  for usage in run run-role run-claimed send await-reply; do
+    team-peer "$usage" --help >/dev/null
+  done
+  if error="$(team-peer 2>&1)"; then
+    echo "team-peer started without required options" >&2
+    exit 1
+  fi
+  case "$error" in
+    *"Usage: team-peer"*) ;;
+    *) exit 1 ;;
+  esac
+  set -- --tenant demo --caller remy --connection conn --installation install --session review --collaboration checkout
+  if error="$(team-peer "$@" run --acp-prefix reviewer --max-turns 1 2>&1)"; then
+    echo "team-peer accepted missing worker credentials" >&2
+    exit 1
+  fi
+  test "$error" = "Error: Team RPC requires NATS credentials or a client certificate"
+  if error="$(NATS_TLS_DISABLED=true team-peer "$@" run-role --acp-prefix reviewer --project shop --team checkout --role reviewer --max-budget 1 --wait-seconds 1 2>&1)"; then
+    echo "team-peer accepted disabled TLS" >&2
+    exit 1
+  fi
+  test "$error" = "Error: Team RPC requires NATS TLS"
+'
+echo "team-peer image CLI and refusal checks passed"

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 TASK = ROOT / ".config/mise/tasks/teams/live-handoff"
 SWIFT_REL = Path("rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift")
 TARGET = "//rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test"
-HYBRID_TARGET = "//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
+TEAM_RPC_TARGET = "//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
 FILTERS = [
     "ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls",
     "ready_pair_joined_rpc_two_preissued_guests_managed_over_tls",
@@ -24,6 +24,13 @@ FILTERS = [
 HYBRID_FILTERS = [
     "three_agents_hybrid_review_keeps_private_acp_turns_off_channel",
     "three_agents_hybrid_review_selects_sage_by_standing_private_role",
+]
+CONNECTORS_FILTERS = [
+    "packaged_on_demand_review_elicitation_accepts_security_once",
+    "packaged_run_role_skips_generic_offer_and_completes_one_private_assignment",
+    "packaged_worker_uses_standing_authority_without_a_human_offer",
+    "packaged_worker_completes_a_queued_request_after_sender_reconnect",
+    "packaged_workers_complete_under_pinned_session_inventory",
 ]
 DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
 EXPIRY_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls"
@@ -46,6 +53,17 @@ HYBRID_ROLE_MODES = (
     "missing-remy",
     "extra-remy",
     "misallocated-remy",
+)
+CONNECTORS_ROLE_MODES = (
+    "missing-remy",
+    "extra-remy",
+    "misallocated-remy",
+    "missing-author",
+    "extra-author",
+    "misallocated-author",
+    "missing-quinn",
+    "extra-quinn",
+    "misallocated-quinn",
 )
 
 
@@ -74,6 +92,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "usage_expiry": "false",
             "usage_host_replacement": "false",
             "usage_hybrid": "false",
+            "usage_connectors": "false",
         }
         self.env.pop("DOCKER_HOST", None)
         self.env.pop("TROGONAI_TEAM_TEST_AGENT", None)
@@ -134,20 +153,38 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "    }) + '\\n')\n"
             "cases = [arg.split('=', 1)[1] for arg in sys.argv\n"
             "         if arg.startswith('--test_arg=ready_pair')\n"
-            "         or arg.startswith('--test_arg=three_agents_hybrid')]\n"
+            "         or arg.startswith('--test_arg=three_agents_hybrid')\n"
+            "         or arg.startswith('--test_arg=packaged_')]\n"
             "count = len(cases)\n"
             "hybrid = any(c.startswith('three_agents_hybrid') for c in cases)\n"
+            "connectors = any(c.startswith('packaged_') for c in cases)\n"
             "pass_modes = (\n"
             "    'pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review',\n"
             "    'missing-lead', 'withdrawn-lead', 'withdrawn-review', 'duplicate-recovery',\n"
             "    'missing-sage', 'extra-sage', 'misallocated-sage',\n"
             "    'missing-remy', 'extra-remy', 'misallocated-remy',\n"
+            "    'missing-author', 'extra-author', 'misallocated-author',\n"
+            "    'missing-quinn', 'extra-quinn', 'misallocated-quinn',\n"
             ")\n"
             "if mode in pass_modes:\n"
             "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
             "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
             "        print(f'test session::tests::{case} ... ', end='')\n"
+            "        if connectors:\n"
+            "            pinned = case == 'packaged_workers_complete_under_pinned_session_inventory'\n"
+            "            roles = (['author', 'session-remy', 'session-quinn'] if pinned\n"
+            "                     else ['session-remy'])\n"
+            "            change, _, agent = mode.partition('-')\n"
+            "            role = 'author' if agent == 'author' else 'session-' + agent\n"
+            "            if change == 'misallocated':\n"
+            "                # Move one completion from the pinned case to the first synthetic case.\n"
+            "                change = 'missing' if pinned else ('extra' if i == 0 else '')\n"
+            "            if change == 'missing' and role in roles: roles.remove(role)\n"
+            "            if change == 'extra': roles.append(role)\n"
+            "            for role in roles:\n"
+            "                print(f'Local test agent {role} completed with 42 bytes')\n"
+            "            continue\n"
             "        if hybrid:\n"
             "            roles = ['author', 'session-remy', 'session-sage', 'session-remy', 'session-quinn']\n"
             "            change, _, agent = mode.partition('-')\n"
@@ -505,7 +542,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         argv = self.bazel_call()["argv"]
-        self.assertEqual(argv[-1], HYBRID_TARGET)
+        self.assertEqual(argv[-1], TEAM_RPC_TARGET)
         for name in HYBRID_FILTERS:
             self.assertIn(f"--test_arg={name}", argv)
         for name in FILTERS:
@@ -525,7 +562,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
 
     def test_hybrid_refuses_incompatible_flags(self):
         base = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_hybrid": "true"}
-        for flag in ("usage_all", "usage_decline", "usage_expiry", "usage_host_replacement"):
+        for flag in ("usage_all", "usage_decline", "usage_expiry", "usage_host_replacement", "usage_connectors"):
             with self.subTest(flag=flag):
                 self.calls.unlink(missing_ok=True)
                 result = self.run_task(extra_env={**base, flag: "true"})
@@ -538,6 +575,55 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             extra_env={
                 "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
                 "usage_hybrid": "true",
+                "FAKE_BAZEL_MODE": "prompt-leak",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
+        self.assertIn("zero passing tests", result.stderr)
+
+    def test_connectors_uses_rpc_target_and_seven_completions(self):
+        result = self.run_task(
+            extra_env={"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_connectors": "true"}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.bazel_call()["argv"]
+        self.assertEqual(argv[-1], TEAM_RPC_TARGET)
+        for name in CONNECTORS_FILTERS:
+            self.assertIn(f"--test_arg={name}", argv)
+        for name in [*FILTERS, *HYBRID_FILTERS]:
+            self.assertNotIn(f"--test_arg={name}", argv)
+        self.assertIn("Passed all 5 handoffs with 7 local adapter completions", result.stdout)
+        self.assertIn("packaged worker ACP connectors", result.stdout)
+
+    def test_connectors_refuses_missing_extra_or_misallocated_roles(self):
+        env = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_connectors": "true"}
+        for mode in CONNECTORS_ROLE_MODES:
+            with self.subTest(mode=mode):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": mode})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(
+                    any(name in result.stderr for name in CONNECTORS_FILTERS),
+                    result.stderr,
+                )
+                self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
+
+    def test_connectors_refuses_incompatible_flags(self):
+        base = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_connectors": "true"}
+        for flag in ("usage_all", "usage_decline", "usage_expiry", "usage_host_replacement", "usage_hybrid"):
+            with self.subTest(flag=flag):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_task(extra_env={**base, flag: "true"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot be combined", result.stderr)
+                self.assertFalse(self.calls.exists())
+
+    def test_connectors_failure_messages_avoid_prompt_material(self):
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                "usage_connectors": "true",
                 "FAKE_BAZEL_MODE": "prompt-leak",
             }
         )
