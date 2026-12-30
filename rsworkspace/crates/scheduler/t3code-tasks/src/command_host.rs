@@ -9,7 +9,7 @@
 
 use std::num::NonZeroU32;
 
-use async_nats::{Client, HeaderMap, Message, Subscriber};
+use async_nats::{Client, HeaderMap, Message, Subject, Subscriber, client::PublishErrorKind};
 use buffa::{Message as _, MessageField, MessageName};
 use buffa_types::google::protobuf::Any;
 use futures::{StreamExt as _, TryStreamExt as _};
@@ -37,7 +37,10 @@ use crate::commands::{
     BindTaskThread, CreateTask, DisableTask, EnableTask, FinishTaskRun, RemoveTask, RunSource, SkipTaskOccurrence,
     StartTaskRun, TaskRefusal, UpdateTask,
 };
-use crate::constants::{COMMAND_CONCURRENCY, CONFLICT_RETRIES, ERROR_DOMAIN, FINGERPRINT_HEADER, PREFIX, QUEUE_GROUP};
+use crate::constants::{
+    COMMAND_CONCURRENCY, CONFLICT_RETRIES, ERROR_DOMAIN, FINGERPRINT_HEADER, MAX_STATUS_MESSAGE_BYTES, PREFIX,
+    QUEUE_GROUP,
+};
 use crate::projection::Tasks;
 use crate::store::EventStore;
 
@@ -161,19 +164,36 @@ async fn answer(client: &Client, handler: &Handler, message: Message) -> Result<
     let result = handler
         .decide(message.subject.as_str(), &message.payload, message.headers.as_ref())
         .await;
+    if let Err(error) = publish(client, reply.clone(), result).await {
+        // One oversized reply must not stop the host for every owner.
+        if error.kind() != PublishErrorKind::MaxPayloadExceeded {
+            return Err(error.into());
+        }
+        let too_large = std::io::Error::other("task command reply exceeds the NATS payload limit");
+        publish(client, reply, Err(internal(too_large))).await?;
+    }
+    Ok(())
+}
+
+async fn publish(
+    client: &Client,
+    reply: Subject,
+    result: Result<DecideResponse, Status>,
+) -> Result<(), async_nats::PublishError> {
     let mut headers = HeaderMap::new();
     headers.insert(CONTENT_TYPE_HEADER, PROTOBUF_CONTENT_TYPE);
     let body = match result {
         Ok(response) => response.encode_to_vec(),
         Err(mut status) => {
             status.message.retain(|c| !c.is_control());
+            let end = status.message.floor_char_boundary(MAX_STATUS_MESSAGE_BYTES);
+            status.message.truncate(end);
             headers.insert(NATS_SERVICE_ERROR_CODE_HEADER, status.code.to_string());
             headers.insert(NATS_SERVICE_ERROR_HEADER, status.message.clone());
             status.encode_to_vec()
         }
     };
-    client.publish_with_headers(reply, headers, body.into()).await?;
-    Ok(())
+    client.publish_with_headers(reply, headers, body.into()).await
 }
 
 impl Handler {

@@ -453,6 +453,8 @@ fn timer_status_applies_to_the_current_timer_once() {
 
 #[test]
 fn values_outside_their_bounds_are_refused() {
+    assert!(Instant::new(59, 999_999_999).is_ok());
+    assert!(Instant::new(59, 1_000_000_000).is_err());
     assert!(TaskId::parse("").is_err());
     assert!(TaskId::parse("a\nb").is_err());
     assert!(TaskTitle::parse("  ").is_err());

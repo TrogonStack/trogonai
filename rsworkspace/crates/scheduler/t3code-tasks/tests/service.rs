@@ -583,3 +583,105 @@ async fn a_refused_timer_is_recorded_and_an_unavailable_scheduler_is_retried() {
     };
     assert_eq!(rejection.reason, format!("CODE_{}", Code::PERMISSION_DENIED as i32));
 }
+
+#[tokio::test]
+async fn an_oversized_error_does_not_stop_the_command_host() {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let mut tasks = tasks_service(&server, &client).await;
+
+    let command_id = "x".repeat(client.server_info().max_payload - 1024);
+    let command = create("task-1", hourly(3600), true);
+    let malformed = send(&client, "alice", &command, Some(&command_id), None).await;
+    assert_eq!(malformed.unwrap_err().code, Code::INVALID_ARGUMENT as i32);
+
+    send(&client, "bob", &command, None, None).await.unwrap();
+    assert!(tasks.try_wait().unwrap().is_none());
+}
+
+#[tokio::test]
+async fn a_refused_timer_removal_is_retried() {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let responder = server.client().await;
+    let mut requests = responder
+        .subscribe("t3code.scheduler.v1.*.*.DeciderService.Decide")
+        .await
+        .unwrap();
+    responder.flush().await.unwrap();
+    let _tasks = tasks_service(&server, &client).await;
+    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+        .await
+        .unwrap();
+    let remove = wire::RemoveTask {
+        task_id: "task-1".to_owned(),
+    };
+
+    let mut removals = 0;
+    timeout(BOUND, async {
+        while removals < 2 {
+            let message = requests.next().await.unwrap();
+            let request = DecideRequest::decode_from_slice(&message.payload).unwrap();
+            let removing = request.command.type_url.ends_with(".RemoveSchedule");
+            let mut headers = async_nats::HeaderMap::new();
+            let mut body = DecideResponse::default().encode_to_vec();
+            if removing {
+                removals += 1;
+                if removals == 1 {
+                    let code = Code::PERMISSION_DENIED as i32;
+                    headers.insert(ERROR_CODE, code.to_string());
+                    body = Status {
+                        code,
+                        ..Default::default()
+                    }
+                    .encode_to_vec();
+                }
+            }
+            responder
+                .publish_with_headers(message.reply.unwrap(), headers, body.into())
+                .await
+                .unwrap();
+            if !removing {
+                send(&client, "alice", &remove, None, None).await.unwrap();
+            }
+        }
+    })
+    .await
+    .expect("the refused removal was not retried");
+}
+
+#[tokio::test]
+async fn a_long_history_is_rebuilt_in_batches() {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let js = server.jetstream().await;
+    let mut tasks = tasks_service(&server, &client).await;
+    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+        .await
+        .unwrap();
+    let mut definition = get(&client, "alice", "task-1").await.unwrap().definition.unwrap();
+    for edit in 0..t3code_tasks::constants::REPLAY_BATCH * 2 {
+        definition.title = format!("edit {edit}");
+        let update = wire::UpdateTask {
+            task_id: "task-1".to_owned(),
+            definition: MessageField::some(definition.clone()),
+        };
+        send(&client, "alice", &update, None, None).await.unwrap();
+    }
+    let expected = get(&client, "alice", "task-1").await.unwrap();
+
+    tasks.kill().await.unwrap();
+    js.get_key_value("T3CODE_TASKS_LEASE")
+        .await
+        .unwrap()
+        .purge("active")
+        .await
+        .unwrap();
+    js.delete_key_value("T3CODE_TASKS").await.unwrap();
+    let _tasks = tasks_service(&server, &client).await;
+
+    let rows = js.get_key_value("T3CODE_TASKS").await.unwrap();
+    let checkpoint = rows.get("checkpoint").await.unwrap().unwrap();
+    assert_eq!(checkpoint.as_ref(), expected.revision.to_string().as_bytes());
+    assert_eq!(get(&client, "alice", "task-1").await.unwrap(), expected);
+}

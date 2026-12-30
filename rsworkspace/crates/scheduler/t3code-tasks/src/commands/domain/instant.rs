@@ -20,7 +20,11 @@ impl Instant {
         if !(MIN_TIMESTAMP_SECONDS..=MAX_TIMESTAMP_SECONDS).contains(&seconds) {
             return Err(InstantError::OutOfRange);
         }
-        let nanos = u32::try_from(nanos).map_err(|_| InstantError::OutOfRange)?;
+        // Chrono also takes leap-second nanos, which a protobuf `Timestamp` cannot hold.
+        let nanos = u32::try_from(nanos)
+            .ok()
+            .filter(|nanos| *nanos < 1_000_000_000)
+            .ok_or(InstantError::OutOfRange)?;
         DateTime::from_timestamp(seconds, nanos)
             .map(Self)
             .ok_or(InstantError::OutOfRange)

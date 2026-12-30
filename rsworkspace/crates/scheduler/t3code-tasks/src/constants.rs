@@ -6,7 +6,6 @@ pub const EVENTS_SUBJECT_ROOT: &str = "t3code.tasks.events.v1";
 pub const EVENTS_FILTER: &str = "t3code.tasks.events.v1.>";
 pub const TASKS_BUCKET: &str = "T3CODE_TASKS";
 pub const CHECKPOINT_KEY: &str = "checkpoint";
-pub const PROJECTOR_NAME: &str = "t3code-tasks";
 pub const TIMERS_CONSUMER: &str = "t3code-tasks-timers";
 pub const LEASE_BUCKET: &str = "T3CODE_TASKS_LEASE";
 pub const LEASE_KEY: &str = "active";
@@ -40,7 +39,12 @@ pub const MAX_TIMESTAMP_SECONDS: i64 = 253_402_300_799;
 /// How many accepted commands a task remembers for retries.
 pub const ACCEPTED_COMMANDS: usize = 64;
 pub const PROJECTION_CAS_ATTEMPTS: u32 = 16;
+/// Events held in memory at once while a row or the read model is rebuilt.
+pub const REPLAY_BATCH: u64 = 256;
 pub const CONFLICT_RETRIES: u32 = 3;
+
+/// A status message is sent twice, as a header and in the body.
+pub const MAX_STATUS_MESSAGE_BYTES: usize = 1024;
 
 pub const IO_TIMEOUT: Duration = Duration::from_secs(5);
 pub const QUERY_CONCURRENCY: usize = 16;

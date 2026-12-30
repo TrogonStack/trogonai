@@ -84,6 +84,8 @@ Refusals are `FAILED_PRECONDITION` with `ErrorInfo.domain`
 `TASK_ALREADY_DISABLED`, `TASK_THREAD_ALREADY_BOUND`, `TASK_DISABLED`,
 `RUN_ALREADY_ACTIVE`, `RUN_ID_ALREADY_USED`, `RUN_NOT_ACTIVE`,
 `OCCURRENCE_STALE_SCHEDULE` or `OCCURRENCE_ALREADY_CONSUMED`.
+`RUN_ID_ALREADY_USED` covers only the last finished run, so generate a unique id
+for every run.
 
 Reuse a `command_id` with the same command bytes and expected revision to retry.
 A task answers a retry with the original acceptance while that command is among
@@ -94,14 +96,25 @@ the task again before sending an `expected_revision`.
 
 ## Handle a due message
 
-Send `StartTaskRun` with an occurrence built from the delivery's
-`Trogon-Schedule-Id` and `Trogon-Schedule-Occurrence-Sequence` headers, and
-acknowledge the message once you have an answer. No local database is needed.
+Send `StartTaskRun` with an occurrence built from the delivery's headers. No local
+database is needed.
 
-- Accepted: do the work, then send `FinishTaskRun`.
+| `Occurrence` field | Header |
+| --- | --- |
+| `schedule_id` | `Trogon-Schedule-Id` |
+| `sequence` | `Trogon-Schedule-Occurrence-Sequence` |
+| `at` | `Trogon-Schedule-Occurrence-At`, parsed as RFC 3339 |
+
+Acknowledge the message only after one of these outcomes.
+
+- Accepted: acknowledge, do the work, then send `FinishTaskRun`.
 - `OCCURRENCE_ALREADY_CONSUMED` or `OCCURRENCE_STALE_SCHEDULE`: acknowledge and
   do nothing.
-- `RUN_ALREADY_ACTIVE` or `TASK_DISABLED`: send `SkipTaskOccurrence`.
+- `RUN_ALREADY_ACTIVE` or `TASK_DISABLED`: send `SkipTaskOccurrence` and
+  acknowledge once it is accepted or answers one of the two `OCCURRENCE` reasons.
+
+On a timeout, `UNAVAILABLE` or `ABORTED`, nothing is settled. Leave the message
+unacknowledged and retry. Acknowledging it would lose the run.
 
 Use a new random `command_id` for each delivery you handle, and keep it only in
 memory. If the reply is lost, resend the same bytes with the same `command_id` to
@@ -127,6 +140,7 @@ when it refused. Enabling or disabling an armed task does not return it to
 is unavailable the service retries with delays of up to 15 seconds.
 
 A rejected timer is retried when the task is next enabled, disabled or retimed.
+Removing a task's timer is retried until the scheduler accepts it.
 
 ## Limits
 

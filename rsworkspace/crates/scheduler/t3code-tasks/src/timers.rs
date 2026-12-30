@@ -211,20 +211,23 @@ impl Processor {
 
     async fn converge(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), Failure> {
         let revision = state.timer_revision();
-        let outcome = if state.is_removed() {
-            match self
+        if state.is_removed() {
+            return match self
                 .remove_timers(key, state.settled_timer_revision(), revision + 1)
                 .await
             {
-                Ok(()) => return Ok(()),
-                Err(failure) => Err(failure),
-            }
-        } else if state.is_present() {
-            self.arm(key, state).await
-        } else {
+                // A removed task has no status to show a refusal on, and its timer would keep
+                // firing, so keep trying.
+                Err(Failure::Refused { reason }) => {
+                    Err(transient(format!("scheduler refused to remove the timer: {reason}")))
+                }
+                outcome => outcome,
+            };
+        }
+        if !state.is_present() {
             return Ok(());
-        };
-        let outcome = match outcome {
+        }
+        let outcome = match self.arm(key, state).await {
             Ok(()) => TimerOutcome::Armed,
             Err(Failure::Refused { reason }) => {
                 tracing::error!(task = %key, %reason, "the scheduler rejected a task timer");
@@ -232,9 +235,6 @@ impl Processor {
             }
             Err(failure) => return Err(failure),
         };
-        if state.is_removed() {
-            return Ok(());
-        }
         self.record(key, revision, outcome).await
     }
 

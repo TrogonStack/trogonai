@@ -17,7 +17,7 @@ pub enum TaskRefusal {
     Disabled,
     #[error("another run is active")]
     RunAlreadyActive,
-    #[error("run id was already used")]
+    #[error("the last finished run already used that run id")]
     RunIdAlreadyUsed,
     #[error("that run is not active")]
     RunNotActive,

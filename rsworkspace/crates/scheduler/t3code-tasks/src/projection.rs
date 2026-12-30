@@ -2,6 +2,8 @@
 //! position it reaches, which makes it both the query answer and the snapshot
 //! commands replay from. Every row can be rebuilt from the events.
 
+use std::collections::BTreeMap;
+
 use async_nats::jetstream::{
     kv,
     stream::{self, LastRawMessageErrorKind},
@@ -9,10 +11,7 @@ use async_nats::jetstream::{
 use buffa::{Message as _, MessageField};
 use futures::TryStreamExt as _;
 use trogon_decider::Evolve as _;
-use trogon_decider_nats::projector::{
-    CatchUpError, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
-};
-use trogon_decider_nats::{read_subject_stream, record_stream_message};
+use trogon_decider_nats::{read_stream_range, read_subject_stream_bounded, record_stream_message};
 use trogon_decider_runtime::{
     CommandPrincipal, EventDecodeOutcome, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotRead,
     SnapshotWrite, StreamEvent, StreamPosition, WriteSnapshotRequest, WriteSnapshotResponse,
@@ -22,9 +21,7 @@ use trogonai_proto::t3code_tasks::{TaskEventCase, state_v1alpha1, v1alpha1};
 
 use crate::commands::domain::{IdError, TaskId, TaskKey, TaskKeyError, owner_row_prefix};
 use crate::commands::state::TaskStateView;
-use crate::constants::{
-    ACCEPTED_COMMANDS, CHECKPOINT_KEY, FINGERPRINT_HEADER, PROJECTION_CAS_ATTEMPTS, PROJECTOR_NAME,
-};
+use crate::constants::{ACCEPTED_COMMANDS, CHECKPOINT_KEY, FINGERPRINT_HEADER, PROJECTION_CAS_ATTEMPTS, REPLAY_BATCH};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -112,7 +109,8 @@ impl Tasks {
     pub async fn refresh(&self, key: &TaskKey) -> Result<TaskProjection, ProjectionError> {
         let subject = key.event_subject();
         let row_key = key.row_key();
-        for _ in 0..PROJECTION_CAS_ATTEMPTS {
+        let mut conflicts = 0;
+        while conflicts < PROJECTION_CAS_ATTEMPTS {
             let entry = self.rows.entry(row_key.as_str()).await.map_err(storage)?;
             let stored = entry.as_ref().map(|entry| entry.revision);
             // An unreadable row is rebuilt from the events.
@@ -128,9 +126,10 @@ impl Tasks {
             if row.revision >= tail {
                 return Ok(row);
             }
-            let events = read_subject_stream(&self.events, &subject, &subject, row.revision + 1, tail)
-                .await
-                .map_err(storage)?;
+            let events =
+                read_subject_stream_bounded(&self.events, &subject, &subject, row.revision + 1, tail, REPLAY_BATCH)
+                    .await
+                    .map_err(storage)?;
             for event in events {
                 fold(&mut row, &event)?;
             }
@@ -144,7 +143,9 @@ impl Tasks {
                     .map_err(drop),
                 None => self.rows.create(row_key.as_str(), bytes).await.map(drop).map_err(drop),
             };
-            if written.is_ok() {
+            if written.is_err() {
+                conflicts += 1;
+            } else if row.revision >= tail {
                 return Ok(row);
             }
         }
@@ -195,12 +196,51 @@ impl Tasks {
         record_stream_message(message, key.event_subject()).map_err(storage)
     }
 
-    /// Projects whatever was recorded while no process was running.
-    pub async fn catch_up(&self) -> Result<(), CatchUpError<ProjectionError, ProjectionError>> {
-        Projector::new(self.events.clone(), PROJECTOR_NAME, Checkpoint(self.rows.clone()))
-            .catch_up(Apply(self))
+    /// Projects whatever was recorded while no process was running, saving
+    /// progress after each batch.
+    pub async fn catch_up(&self) -> Result<(), ProjectionError> {
+        let tail = self.events.get_info().await.map_err(storage)?.state.last_sequence;
+        let mut projected = self.checkpoint().await?;
+        while projected < tail {
+            let until = tail.min(projected + REPLAY_BATCH);
+            let events = read_stream_range(&self.events, projected + 1, until)
+                .await
+                .map_err(storage)?;
+            let mut keys = BTreeMap::new();
+            for event in events {
+                match decode_recorded(&event.stream_id, &event.event.r#type, &event.event.content) {
+                    Ok((key, _)) => drop(keys.insert(event.stream_id, key)),
+                    Err(error) => tracing::error!(%error, subject = %event.stream_id, "skipping unreadable task event"),
+                }
+            }
+            for key in keys.values() {
+                match self.refresh(key).await {
+                    Ok(_) => {}
+                    // One task with an unreadable history must not stop the others.
+                    Err(error @ ProjectionError::History(_)) => {
+                        tracing::error!(%error, task = %key, "skipping task with an unreadable history");
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            self.rows
+                .put(CHECKPOINT_KEY, until.to_string().into())
+                .await
+                .map_err(storage)?;
+            projected = until;
+        }
+        Ok(())
+    }
+
+    /// Kept in the row bucket, so deleting the bucket also restarts the rebuild.
+    async fn checkpoint(&self) -> Result<u64, ProjectionError> {
+        Ok(self
+            .rows
+            .get(CHECKPOINT_KEY)
             .await
-            .map(drop)
+            .map_err(storage)?
+            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.parse().ok())
+            .unwrap_or_default())
     }
 }
 
@@ -246,52 +286,5 @@ impl SnapshotWrite<state_v1alpha1::TaskState, TaskKey> for Tasks {
         _request: WriteSnapshotRequest<'_, state_v1alpha1::TaskState, TaskKey>,
     ) -> Result<WriteSnapshotResponse, Self::Error> {
         Ok(WriteSnapshotResponse)
-    }
-}
-
-/// Kept in the row bucket, so deleting the bucket also restarts the rebuild.
-struct Checkpoint(kv::Store);
-
-impl ProjectionCheckpointStore for Checkpoint {
-    type Error = ProjectionError;
-
-    async fn load(&self) -> Result<CheckpointSequence, Self::Error> {
-        Ok(self
-            .0
-            .get(CHECKPOINT_KEY)
-            .await
-            .map_err(storage)?
-            .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.parse().ok())
-            .map_or(CheckpointSequence::NONE, CheckpointSequence::new))
-    }
-
-    async fn save(&self, checkpoint: CheckpointSequence) -> Result<(), Self::Error> {
-        self.0
-            .put(CHECKPOINT_KEY, checkpoint.as_u64().to_string().into())
-            .await
-            .map(drop)
-            .map_err(storage)
-    }
-}
-
-struct Apply<'a>(&'a Tasks);
-
-impl ProjectionApply for Apply<'_> {
-    type Error = ProjectionError;
-
-    async fn apply(&mut self, event: StreamEvent) -> Result<CheckpointSequence, Self::Error> {
-        let sequence = CheckpointSequence::from(event.stream_position);
-        let outcome = match decode_recorded(&event.stream_id, &event.event.r#type, &event.event.content) {
-            Ok((key, _)) => self.0.refresh(&key).await.map(drop),
-            Err(error) => Err(history(error)),
-        };
-        match outcome {
-            // One task with an unreadable history must not stop the others.
-            Err(error @ ProjectionError::History(_)) => {
-                tracing::error!(%error, sequence = sequence.as_u64(), "skipping unreadable task event");
-                Ok(sequence)
-            }
-            outcome => outcome.map(|()| sequence),
-        }
     }
 }
