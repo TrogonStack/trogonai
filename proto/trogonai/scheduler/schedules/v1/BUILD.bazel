@@ -14,33 +14,41 @@ filegroup(
         "schedule_removed.proto",
         "schedule_resumed.proto",
         "schedule_status.proto",
+        "//proto:trogonai/domain/v1alpha1/options.proto",
     ],
     visibility = ["//visibility:public"],
 )
 
-# Buf compiles an isolated copy of the schema, so the repository's buf.yaml and
-# its registry dependencies stay out of the action; this schema has no imports.
+_STATUS_SRCS = [
+    "schedule_status.proto",
+    "//proto:trogonai/domain/v1alpha1/options.proto",
+]
+
+# Stage the source-only options beside the status schema so Buf can resolve
+# the import without loading the repository's buf.yaml or registry dependencies.
 _STAGE = " && ".join([
     "work=$$(mktemp -d)",
-    "mkdir -p $$work/schema/trogonai/scheduler/schedules/v1",
-    "cp $(location schedule_status.proto) $$work/schema/trogonai/scheduler/schedules/v1/",
+    "status_schema=$$work/schema/trogonai/scheduler/schedules/v1/schedule_status.proto",
+    "mkdir -p $$work/schema/trogonai/scheduler/schedules/v1 $$work/schema/trogonai/domain/v1alpha1",
+    "cp $(location schedule_status.proto) $$status_schema",
+    "cp $(location //proto:trogonai/domain/v1alpha1/options.proto) $$work/schema/trogonai/domain/v1alpha1/",
     "export BUF_CACHE_DIR=$$work/cache",
 ])
 
 genrule(
     name = "schedule_status_descriptor",
-    srcs = ["schedule_status.proto"],
+    srcs = _STATUS_SRCS,
     outs = ["schedule_status.binpb"],
-    cmd = _STAGE + " && $(execpath //.config/bazel:buf) build $$work/schema -o $@",
+    cmd = _STAGE + " && $(execpath //.config/bazel:buf) build $$work/schema --path $$status_schema --exclude-imports -o $@",
     tools = ["//.config/bazel:buf"],
     visibility = ["//visibility:public"],
 )
 
 genrule(
     name = "schedule_status_wit",
-    srcs = ["schedule_status.proto"],
+    srcs = _STATUS_SRCS,
     outs = ["wit/trogonai/scheduler-schedules-v1/messages.wit"],
-    cmd = _STAGE + " && $(execpath //.config/bazel:buf) generate $$work/schema --template " +
+    cmd = _STAGE + " && $(execpath //.config/bazel:buf) generate $$work/schema --path $$status_schema --template " +
           "'{\"version\":\"v2\",\"plugins\":[{\"local\":\"'$$PWD/$(execpath //goworkspace/cmd/protoc-gen-wit)'\",\"out\":\"'$$PWD/$(RULEDIR)/wit'\"}]}'",
     tools = [
         "//.config/bazel:buf",

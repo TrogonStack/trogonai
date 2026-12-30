@@ -163,7 +163,7 @@ def collect(state, args):
                 if mode is candidate:
                     design.publish_local(state, project, atlas, nats)
                 else:
-                    source["request"] = {"task": implementation.TASK,
+                    source["request"] = {"task": implementation.task_for(candidate.SOURCE.read_bytes()),
                                          "profile": implementation.profile(args.model_file)}
                     design.import_signed(state, project, atlas, args.bundle, args.issuer)
                 write(state / "source.json", source)
