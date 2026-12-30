@@ -14,6 +14,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use trogonai_harness_agent::model_call_plugin::ModelCallPlugin;
 use trogonai_harness_agent::runtime_preparation::RuntimeClassifier;
 use trogonai_harness_agent::subagent_adapter::context::{Config, ToolWorld};
 use trogonai_harness_agent::subagent_adapter::run as run_child_turn;
@@ -381,8 +382,7 @@ where
                 .model_call_plugin
                 .borrow()
                 .as_ref()
-                .map(|plugin| plugin.clone().hook(None))
-                .and_then(|hook| hook.child_hook()),
+                .map(ModelCallPlugin::child_hook),
         };
 
         // No prompter: a parent's answer cannot be delivered back to a managed
