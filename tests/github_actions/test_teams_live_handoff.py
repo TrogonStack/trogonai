@@ -22,7 +22,11 @@ FILTERS = [
 ]
 DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
 WITHDRAWN_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls"
+OWNED_RECOVERY_FILTER = (
+    "ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss_across_host_replacement_managed_over_tls"
+)
 OWNED_FILTERS = [
+    OWNED_RECOVERY_FILTER,
     "ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls",
     "ready_pair_joined_rpc_two_owned_guests_managed_over_tls",
 ]
@@ -115,13 +119,15 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "roles = ('author', 'session-remy', 'session-quinn')\n"
             "cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
             "count = len(cases)\n"
-            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review', 'missing-lead', 'withdrawn-lead', 'withdrawn-review'):\n"
+            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review', 'missing-lead', 'withdrawn-lead', 'withdrawn-review', 'duplicate-recovery'):\n"
             "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
             "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
             "        print(f'test session::tests::{case} ... ', end='')\n"
             "        if mode == 'duplicate' or (mode == 'misplaced' and i == 0):\n"
             "            print('Local test agent author completed with 42 bytes')\n"
+            "        if mode == 'duplicate-recovery' and '_after_owned_sender_worker_loss_' in case:\n"
+            "            print('Local test agent session-quinn completed with 42 bytes')\n"
             "        for role in roles:\n"
             "            if case.endswith('_managed_withdrawn_over_tls'):\n"
             "                if role == 'session-remy' and mode != 'withdrawn-review': continue\n"
@@ -307,7 +313,16 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                 self.assertCountEqual(
                     filters, [*FILTERS, *OWNED_FILTERS, HOST_REPLACEMENT_FILTER, DECLINE_FILTER, WITHDRAWN_FILTER]
                 )
-                self.assertIn("Passed all 8 handoffs with 21 local adapter completions", result.stdout)
+                self.assertIn("Passed all 9 handoffs with 24 local adapter completions", result.stdout)
+
+    def test_owned_recovery_refuses_a_second_sender_completion(self):
+        result = self.run_task(extra_env={
+            "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+            "usage_all": "true",
+            "FAKE_BAZEL_MODE": "duplicate-recovery",
+        })
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(OWNED_RECOVERY_FILTER, result.stderr)
 
     def test_withdrawal_refuses_both_managed_turns(self):
         for mode in ("withdrawn-lead", "withdrawn-review"):
