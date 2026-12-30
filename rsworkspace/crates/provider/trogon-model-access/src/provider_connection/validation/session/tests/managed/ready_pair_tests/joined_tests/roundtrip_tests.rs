@@ -1,5 +1,5 @@
 //! One independently approved and installed guest on each side of the handoff.
-mod cases;
+mod cases_tests;
 mod inventory;
 mod peers;
 
