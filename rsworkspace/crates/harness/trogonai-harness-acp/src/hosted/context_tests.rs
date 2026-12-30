@@ -52,6 +52,16 @@ impl Turn {
         } else {
             "openai-chat-completions"
         };
+        Self::start_with_protocol(window, options, script, protocol, policy)
+    }
+
+    fn start_with_protocol(
+        window: usize,
+        options: Value,
+        script: ScriptedTransport,
+        protocol: &str,
+        policy: Option<Arc<dyn HostedPolicy>>,
+    ) -> Self {
         let registry = Registry::parse_json(&json!({"localproxy":{
             "protocol":protocol,"base_url":"http://127.0.0.1:8123/v1",
             "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
@@ -142,6 +152,52 @@ impl Turn {
     fn body(&self, index: usize) -> Value {
         serde_json::from_slice(self.proxy.sent()[index].body.as_deref().unwrap()).unwrap()
     }
+}
+
+fn assert_refusal(protocol: &str, reply: ScriptedReply, expected: &str) {
+    let mut turn = Turn::start_with_protocol(
+        4096,
+        json!({"version":1,"maxSteps":1}),
+        ScriptedTransport::new().answering(reply),
+        protocol,
+        None,
+    );
+    turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert_eq!(turn.last()["error"]["data"]["code"], expected);
+}
+
+#[test]
+fn hosted_refusal_recognizes_only_explicit_billing_errors_on_messages_402() {
+    let billing = br#"{"type":"error","error":{"type":"billing_error","message":"Billing issue."}}"#;
+    let other = br#"{"type":"error","error":{"type":"other","message":"billing_error"}}"#;
+    assert_refusal(
+        "anthropic-messages",
+        ScriptedReply::new(402).body(billing),
+        "PROVIDER_QUOTA_EXHAUSTED",
+    );
+    assert_refusal(
+        "anthropic-messages",
+        ScriptedReply::new(402).body(other),
+        "PROVIDER_HTTP_ERROR",
+    );
+}
+
+#[test]
+fn hosted_refusal_requires_a_complete_quota_body_at_the_byte_limit() {
+    let mut quota = br#"{"error":{"code":"insufficient_quota"}}"#.to_vec();
+    quota.resize(64 * 1024, b' ');
+    // A long retry window ends the turn without waiting on the fixture's pending timer.
+    let refusal = ScriptedReply::new(429).header("retry-after", "3600");
+    let complete = refusal.clone().body(&quota);
+    let oversized = refusal.chunks([quota.into(), " ".into()]);
+    assert_refusal("openai-chat-completions", complete.clone(), "PROVIDER_QUOTA_EXHAUSTED");
+    assert_refusal("openai-chat-completions", oversized, "PROVIDER_RATE_LIMITED");
+    assert_refusal(
+        "openai-chat-completions",
+        complete.failing_body(HttpError::StreamStalled),
+        "PROVIDER_RATE_LIMITED",
+    );
 }
 
 fn completion(delta: Value, finish: &str) -> ScriptedReply {
@@ -270,7 +326,7 @@ fn hosted_overflow_needs_a_new_valid_approval_and_stops_after_one_retry() {
     exhausted.approve(1);
     exhausted.approve(2);
     assert_eq!(exhausted.proxy.sent().len(), 2);
-    assert_eq!(exhausted.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(exhausted.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
 }
 
 #[test]
@@ -302,7 +358,7 @@ fn hosted_history_is_whole_by_default_and_an_oversized_live_suffix_is_never_clip
     let mut turn = Turn::start(4096, settings.clone(), ScriptedTransport::new().answering(overflow()));
     turn.approve(1);
     assert_eq!(turn.proxy.sent().len(), 1);
-    assert_eq!(turn.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
     settings["history"][0]["text"] = json!("old ".repeat(5000));
     let mut over = Turn::start(4096, settings, ScriptedTransport::new());
     over.approve(1);
@@ -328,7 +384,7 @@ fn hosted_overflow_cannot_discard_unanswered_history_or_retry_a_request_without_
     turn.approve(1);
     assert_eq!(turn.proxy.sent().len(), 1);
     assert!(turn.body(0).to_string().contains("Pending question"));
-    assert_eq!(turn.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
 }
 
 fn tool_request() -> ScriptedReply {
@@ -376,7 +432,7 @@ fn hosted_overflow_after_a_live_tool_does_not_repeat_the_model_or_dispatch() {
     assert_eq!(turn.proxy.sent().len(), 2);
     assert!(turn.body(1).to_string().contains("Completed"));
     let failure = &turn.last()["error"]["data"];
-    assert_eq!(failure["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(failure["code"], "CONTEXT_CAPACITY_EXCEEDED");
     assert_eq!(failure["hosted"]["omittedHistoryMessages"], 2);
     assert_eq!(failure["hosted"]["toolBatches"][0][0]["outcome"], "succeeded");
 }
@@ -546,7 +602,7 @@ fn hosted_policy_sees_only_confirmed_opening_overflow_and_cannot_repeat_an_effec
         Some(policy.clone()),
     );
     denied.approve(1);
-    assert_eq!(denied.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(denied.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
     assert_eq!(denied.proxy.sent().len(), 1);
     assert_eq!(*policy.offered.lock().unwrap(), [(400, 6)]);
 
@@ -576,7 +632,7 @@ fn hosted_policy_sees_only_confirmed_opening_overflow_and_cannot_repeat_an_effec
     answer_tool(&mut acted);
     acted.approve(2);
     assert_eq!(acted.proxy.sent().len(), 2);
-    assert_eq!(acted.last()["error"]["data"]["code"], "PROVIDER_INVALID_REQUEST");
+    assert_eq!(acted.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
     assert!(policy.offered.lock().unwrap().is_empty());
 }
 

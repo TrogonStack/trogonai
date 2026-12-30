@@ -10,6 +10,7 @@
 
 mod constants;
 mod continuation;
+mod failure;
 pub(crate) mod history;
 mod pictures;
 mod policy;
@@ -327,18 +328,14 @@ pub(crate) struct Requests {
 
 #[derive(Clone, Copy)]
 enum RequestFailure {
-    Http(u16),
+    Http { status: u16, reason: ProviderFailure },
     Other(ProviderFailure),
 }
 
 impl RequestFailure {
     fn report(self) -> ProviderFailure {
         match self {
-            Self::Http(400 | 422) => ProviderFailure::InvalidRequest,
-            Self::Http(408 | 504) => ProviderFailure::Timeout,
-            Self::Http(429) => ProviderFailure::RateLimited,
-            Self::Http(_) => ProviderFailure::HttpError,
-            Self::Other(failure) => failure,
+            Self::Http { reason, .. } | Self::Other(reason) => reason,
         }
     }
 }
@@ -360,7 +357,11 @@ impl Requests {
         let Ok(mut failure) = self.failure.lock() else {
             return false;
         };
-        let Some(RequestFailure::Http(status @ (400 | 413 | 422))) = *failure else {
+        let Some(RequestFailure::Http {
+            status: status @ (400 | 413 | 422),
+            ..
+        }) = *failure
+        else {
             return false;
         };
         let overflow = match error {
@@ -400,7 +401,8 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                 "model call was not approved by the host".into(),
             ));
         }
-        let response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
+        let mut reported = None;
+        let mut response = match pictures::apply(&mut request, self.requests.result_pictures.get().copied()) {
             Ok(()) if self.requests.json_responses.load(std::sync::atomic::Ordering::SeqCst) => {
                 match self.requests.continuation.prepare(
                     &mut request,
@@ -408,8 +410,9 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
                     self.clock.now(),
                 ) {
                     Ok(candidate) => {
-                        responses::send(&self.inner, request, completion, |envelope| {
-                            self.requests.continuation.observe(candidate, envelope)
+                        responses::send(&self.inner, request, completion, |outcome| match outcome {
+                            Ok(envelope) => self.requests.continuation.observe(candidate, envelope),
+                            Err(failure) => reported = Some(failure),
                         })
                         .await
                     }
@@ -419,9 +422,12 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
             Ok(()) => self.inner.send_with_completion(request, completion).await,
             Err(error) => Err(error),
         };
-        let failure = match &response {
-            Ok(response) if response.is_success() => None,
-            Ok(response) => Some(RequestFailure::Http(response.status)),
+        let failure = match &mut response {
+            Ok(response) if response.is_success() => reported.map(RequestFailure::Other),
+            Ok(response) => Some(RequestFailure::Http {
+                status: response.status,
+                reason: failure::refusal(response, &self.requests),
+            }),
             Err(error) => Some(RequestFailure::Other(match error {
                 HttpError::Timeout | HttpError::StreamStalled => ProviderFailure::Timeout,
                 HttpError::Transport {
