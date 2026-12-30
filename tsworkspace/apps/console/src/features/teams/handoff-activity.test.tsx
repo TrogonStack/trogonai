@@ -1,6 +1,6 @@
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { Code, ConnectError } from '@connectrpc/connect';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { teamCollaboration, teamInput, teamRole, teamWork } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -182,6 +182,7 @@ afterEach(() => {
   activityRefresh.intervalMs = 5_000;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  onlineManager.setOnline(true);
 });
 
 it('loads activity over session-bound Connect without private bodies or browser credentials', async () => {
@@ -683,6 +684,93 @@ it('requires confirmation before pausing and reuses the request id on retry', as
   });
   expect(first.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   expect(second.requestId).toBe(first.requestId);
+});
+
+it('fails an offline control click without calling the signed endpoint', async () => {
+  onlineManager.setOnline(false);
+  const client = mockActivity();
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Hold for review' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Handoff activity is unavailable');
+  expect(client.controlHandoff).not.toHaveBeenCalled();
+});
+
+it('does not replay an offline control after leaving the team scope and reconnecting', async () => {
+  onlineManager.setOnline(false);
+  const client = mockActivity({
+    getActivity: vi.fn(async (_project, team) => ({
+      agents: [],
+      canControl: true,
+      canManageWork: false,
+      entries: [entry({ handoffId: team === 'team-b' ? 'handoff-b' : 'handoff-a' })],
+    })),
+  });
+  const queries = new QueryClient();
+  const view = render(panel({ client, team: 'team-a', queries }));
+  await screen.findByText('handoff-a');
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Hold for review' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Handoff activity is unavailable');
+  view.rerender(panel({ client, team: 'team-b', queries }));
+  expect(await screen.findByText('handoff-b')).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  onlineManager.setOnline(true);
+  await act(async () => {});
+  expect(client.controlHandoff).not.toHaveBeenCalled();
+});
+
+it('requires a fresh click after an offline control failure once back online', async () => {
+  onlineManager.setOnline(false);
+  const paused = entry({ status: 'paused', revision: 9007199254740994n });
+  const client = mockActivity({
+    getActivity: vi
+      .fn()
+      .mockResolvedValueOnce({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [entry()],
+      })
+      .mockResolvedValue({
+        agents: [],
+        canControl: true,
+        canManageWork: false,
+        entries: [paused],
+      }),
+    controlHandoff: vi.fn(async () => paused),
+  });
+  render(panel({ client }));
+  await screen.findByText('handoff-1');
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+  const dialog = within(await screen.findByRole('dialog'));
+  fireEvent.change(dialog.getByLabelText('Reason'), { target: { value: 'Hold for review' } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  expect(await dialog.findByRole('alert')).toHaveTextContent('Handoff activity is unavailable');
+  expect(client.controlHandoff).not.toHaveBeenCalled();
+
+  onlineManager.setOnline(true);
+  await act(async () => {});
+  expect(client.controlHandoff).not.toHaveBeenCalled();
+
+  fireEvent.click(dialog.getByRole('button', { name: 'Confirm pause' }));
+  await waitFor(() => expect(client.controlHandoff).toHaveBeenCalledTimes(1));
+  expect(client.controlHandoff).toHaveBeenCalledWith(
+    expect.objectContaining({
+      project: projectId,
+      teamId,
+      handoffId: 'handoff-1',
+      action: 'pause',
+      reason: 'Hold for review',
+      expectedRevision: 9007199254740993n,
+    }),
+  );
+  expect(await screen.findByRole('button', { name: 'Resume' })).toBeVisible();
 });
 
 it('requires a cancellation reason before confirming cancel', async () => {

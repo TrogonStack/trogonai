@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { BriefcaseIcon, ClipboardListIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -21,6 +21,7 @@ import { Label } from '@/components/ui/label';
 import { eligiblePendingPrivateRequests, type HandoffEntry } from './activity-client';
 import type { JobClient, JobPanelDef, JobPlan, JobSnapshot, JobStepDef } from './job-client';
 import { dependencyLabel, PlanDependencyEdges, prerequisiteChoices, removePlanNode } from './job-plan-dependencies';
+import { useTeamMutation } from './use-team-mutation';
 import { WorkClaimLease } from './work-claim-lease';
 import type { WorkClient, WorkSnapshot } from './work-client';
 
@@ -259,7 +260,7 @@ function WorkSection({
     if (error === Code.Unauthenticated || error === Code.PermissionDenied) onAuthFailure(error);
   }, [error, onAuthFailure]);
 
-  const offer = useMutation({
+  const offer = useTeamMutation({
     mutationFn: (input: {
       taskId: string;
       offerId: string;
@@ -285,7 +286,7 @@ function WorkSection({
     },
   });
 
-  const cancel = useMutation({
+  const cancel = useTeamMutation({
     mutationFn: (input: { expectedRevision: bigint; fencingToken?: bigint }) =>
       client.cancelWork({ project, teamId, taskId, ...input }),
     onError: (err) => {
@@ -852,7 +853,7 @@ function JobSection({
     if (error === Code.Unauthenticated || error === Code.PermissionDenied) onAuthFailure(error);
   }, [error, onAuthFailure]);
 
-  const open = useMutation({
+  const open = useTeamMutation({
     mutationFn: (input: { jobId: string; plan: JobPlan }) =>
       client.openJob({ project, teamId, jobId: input.jobId, plan: input.plan }),
     onError: (err) => {
@@ -866,7 +867,7 @@ function JobSection({
     },
   });
 
-  const cancel = useMutation({
+  const cancel = useTeamMutation({
     mutationFn: (expectedRevision: bigint) => client.cancelJob({ project, teamId, jobId, expectedRevision }),
     onError: (err) => {
       const code = ConnectError.from(err).code;

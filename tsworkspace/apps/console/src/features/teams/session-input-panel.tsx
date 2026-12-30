@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListChecksIcon, RefreshCwIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -27,6 +27,7 @@ import {
   sessionInputStateLabels,
   useSessionInputExpired,
 } from './session-input-display';
+import { useTeamMutation } from './use-team-mutation';
 
 const eligibleStatuses = new Set(['prepared', 'turns_exhausted']);
 
@@ -198,7 +199,7 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
   const [loadGeneration, setLoadGeneration] = useState(0);
   const scope = useMemo(() => ({ projectId, teamId, handoffId }), [projectId, teamId, handoffId]);
 
-  const answer = useMutation({
+  const answer = useTeamMutation({
     // Pin the decision to the exact request displayed when the operator clicked.
     mutationFn: (input: Parameters<SessionInputClient['answerSessionInput']>[0]) => client.answerSessionInput(input),
     onMutate: () => queries.cancelQueries({ queryKey: key }),
@@ -313,6 +314,11 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
           busy={busy}
           onAnswer={(decision) => {
             if (!canAnswer || answer.isPending) return;
+            // The browser can defer the expiry timer while this tab is inactive.
+            if (sessionInputExpired(snapshot.expiresAtMs, Date.now())) {
+              refresh();
+              return;
+            }
             answer.mutate({
               ...scope,
               requestId: snapshot.requestId,

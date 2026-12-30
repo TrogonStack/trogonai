@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -87,6 +87,7 @@ async function openChannel(client: ChannelClient, id = channelId) {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  onlineManager.setOnline(true);
   expect(window.localStorage.length).toBe(0);
   expect(window.sessionStorage.length).toBe(0);
 });
@@ -752,6 +753,50 @@ it('clears channel content immediately when authentication fails', async () => {
   await waitFor(() => expect(signedOut).toHaveBeenCalledOnce());
   expect(screen.queryByRole('list', { name: 'Channel posts' })).toBeNull();
   expect(screen.queryByText('Ship the patch')).toBeNull();
+});
+
+it('does not replay an offline channel post after leaving the team scope and reconnecting', async () => {
+  onlineManager.setOnline(false);
+  const client = mockClient({
+    listChannels: vi.fn(async () => []),
+    readChannel: vi.fn(async (input) =>
+      snapshot({
+        posts: [
+          {
+            revision: 5n,
+            messageId: `msg-${input.teamId}`,
+            sender: 'agent:quinn',
+            text: `In ${input.teamId}`,
+            mentions: [],
+          },
+        ],
+      }),
+    ),
+  });
+  const queries = new QueryClient();
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel project={projectId} teamId="team-a" tag="current" onUnauthenticated={vi.fn()} client={client} />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByText('In team-a')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hold the line' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  expect(client.postToChannel).not.toHaveBeenCalled();
+  view.rerender(
+    <QueryClientProvider client={queries}>
+      <TeamChannelPanel project={projectId} teamId="team-b" tag="current" onUnauthenticated={vi.fn()} client={client} />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByText('In team-b')).toBeVisible();
+  onlineManager.setOnline(true);
+  await act(async () => {});
+  expect(client.postToChannel).not.toHaveBeenCalled();
 });
 
 it('does not leak posts across team selection changes', async () => {

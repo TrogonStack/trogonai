@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRightLeftIcon, BriefcaseIcon, HistoryIcon, ListOrderedIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 
@@ -41,6 +41,7 @@ import { roleGrantClient } from './role-grant-client';
 import { RoleGrantPanel } from './role-grant-panel';
 import { sessionInputClient } from './session-input-client';
 import { eligibleSessionInputHandoffs, SessionInputPanel } from './session-input-panel';
+import { useTeamMutation } from './use-team-mutation';
 import { workClient } from './work-client';
 import { TeamWorkPanel } from './work-panel';
 
@@ -182,7 +183,7 @@ function Controls({
   const history = historyKey(tag, project, teamId, entry.handoffId);
   const [pending, setPending] = useState<{ action: HandoffAction; requestId: string; revision: bigint }>();
   const [reason, setReason] = useState('');
-  const control = useMutation({
+  const control = useTeamMutation({
     mutationFn: async ({
       action,
       requestId,

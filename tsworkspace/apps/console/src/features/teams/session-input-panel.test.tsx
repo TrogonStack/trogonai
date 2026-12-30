@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
@@ -113,6 +113,7 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+  onlineManager.setOnline(true);
 });
 
 it('lists only prepared and turns_exhausted direct originals with a reserved turn', () => {
@@ -683,4 +684,81 @@ it('does not revalidate while an answer is in flight', async () => {
   );
   finish(input({ revision: 4n, state: 'answered', choice: 'correctness' }));
   expect(await screen.findByText('Answered with Correctness.')).toBeVisible();
+});
+
+it('fails an offline answer click without calling the signed endpoint', async () => {
+  onlineManager.setOnline(false);
+  const client = mockClient();
+  await loadHandoff(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Review choice is unavailable');
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+});
+
+it('does not replay an offline answer after leaving the review and reconnecting', async () => {
+  onlineManager.setOnline(false);
+  const client = mockClient();
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Review choice is unavailable');
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-2' } });
+  expect(screen.queryByRole('region', { name: 'Current review choice' })).toBeNull();
+  onlineManager.setOnline(true);
+  await act(async () => {});
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+});
+
+it('refuses to submit when the request already expired before a delayed timer fires', async () => {
+  const now = 1_700_000_000_000;
+  let current = now;
+  vi.spyOn(Date, 'now').mockImplementation(() => current);
+  const client = mockClient({
+    getSessionInput: vi.fn(async () => input({ expiresAtMs: BigInt(now + 5_000) })),
+  });
+  await loadHandoff(client);
+  expect(screen.getByRole('button', { name: 'Security' })).toBeEnabled();
+  current = now + 10_000;
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+  expect(await screen.findByText(/expired/i)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+});
+
+it('requires a fresh click after an offline answer failure once back online', async () => {
+  onlineManager.setOnline(false);
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'answered', choice: 'security' })),
+  });
+  await loadHandoff(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Review choice is unavailable');
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+
+  onlineManager.setOnline(true);
+  await act(async () => {});
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh request' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
+  expect(client.answerSessionInput).toHaveBeenCalledWith(
+    expect.objectContaining({
+      projectId,
+      teamId,
+      handoffId: 'handoff-1',
+      requestId: 'req-1',
+      expectedRevision: 3n,
+      decision: 'security',
+    }),
+  );
+  expect(await screen.findByText('Answered with Security.')).toBeVisible();
 });

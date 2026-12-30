@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { KeyRoundIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -25,6 +25,7 @@ import { DelegationOverlapBesideAssignment, resetOverlap } from './effective-gra
 import { roleGrantClient, type RoleGrantClient, type RoleGrantRead, type RoleGrantRef } from './role-grant-client';
 import { formatExpiry, grantExpired, grantFailure, useGrantExpired } from './role-grant-display';
 import { TeamLimitsObservation } from './team-work-usage';
+import { useTeamMutation } from './use-team-mutation';
 
 type AgentChoice = {
   agentId: string;
@@ -264,7 +265,7 @@ function GrantEditor({
     (roles.length < current.roles.length ||
       capabilities.length < current.capabilities.length ||
       parsed < current.claimCapacity);
-  const command = useMutation({
+  const command = useTeamMutation({
     // A revised grant also affects the other panel if this editor was closed mid-request.
     onSettled: () => {
       resetOverlap(queries, 'assignment', tag, scope);

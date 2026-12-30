@@ -1,5 +1,4 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation } from '@tanstack/react-query';
 import { UserPlusIcon, UsersRoundIcon } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -19,6 +18,7 @@ import { Label } from '@/components/ui/label';
 import { Members } from './members';
 import { membershipClient, type MembershipClient } from './membership-client';
 import type { Roster } from './roster-client';
+import { useTeamMutation } from './use-team-mutation';
 
 // Match TeamState::LAST_ADDITION_REVISION. Every edit consumes one revision.
 const LAST_ADDITION_REVISION = 16_385n;
@@ -101,9 +101,7 @@ function MembershipView({ tag, project, teamId, roster, onChanged, onUnauthentic
     }
   }, [roster, pending]);
 
-  const command = useMutation({
-    retry: false,
-    networkMode: 'always',
+  const command = useTeamMutation({
     mutationFn: async (action: Pending) => {
       if (action.kind === 'create') {
         return transport.createTeam({ project, teamId });

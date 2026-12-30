@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ShieldIcon, RefreshCwIcon } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
@@ -29,6 +29,7 @@ import {
 import { delegationFailure, formatExpiry, grantExpired as boundExpired, useGrantExpired } from './delegation-display';
 import { AssignmentOverlapBesideDelegation, resetOverlap } from './effective-grant-overlap';
 import { roleGrantClient, type RoleGrantClient } from './role-grant-client';
+import { useTeamMutation } from './use-team-mutation';
 
 type AgentChoice = {
   agentId: string;
@@ -344,7 +345,7 @@ function DelegationEditor({
       parsedExpiry < liveGrant.expiresAtMs);
   // Host-derived can_modify_grant covers the original operator; revoke stays available for expired grants.
   const canRevoke = current.canModifyGrant && storedGrant !== undefined;
-  const command = useMutation({
+  const command = useTeamMutation({
     // A revised grant also affects the other panel if this editor was closed mid-request.
     onSettled: () => {
       resetOverlap(queries, 'delegation', tag, scope);
