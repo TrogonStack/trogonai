@@ -91,6 +91,7 @@ where
                     },
                 )));
             }
+            state.require_capacity()?;
             let batch_id = self.ids.batch_id()?;
             let mut batch = proto::PeerBatch {
                 batch_id: Some(batch_id.as_str().to_owned()),
@@ -209,9 +210,13 @@ where
                         Err(error)
                     }
                 }
-                Err(PeerApplicationError::Message(CommandError::Decide(error))) => {
+                Err(
+                    error @ PeerApplicationError::Message(
+                        CommandError::Decide(_) | CommandError::ReplayLimitExceeded(_),
+                    ),
+                ) => {
                     self.cache.orphan(&key).await?;
-                    Err(PeerApplicationError::Message(CommandError::Decide(error)))
+                    Err(error)
                 }
                 Err(error) => Err(error),
             };

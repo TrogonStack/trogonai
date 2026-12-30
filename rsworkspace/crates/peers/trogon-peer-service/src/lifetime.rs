@@ -69,7 +69,7 @@ where
                 .with_expected_revision(position)
                 .with_principal(principal.clone())
                 .with_authorizer(&self.authorizer)
-                .with_replay_limit(PEER_REPLAY_LIMIT)
+                .with_replay_and_append_limit(PEER_REPLAY_LIMIT)
                 .execute()
                 .await;
             if retries_left > 0 && matches!(&result, Err(CommandError::Decide(HeartbeatError::ClockRegression))) {
@@ -129,7 +129,7 @@ where
                 .with_expected_revision(position)
                 .with_principal(principal.clone())
                 .with_authorizer(&self.authorizer)
-                .with_replay_limit(PEER_REPLAY_LIMIT)
+                .with_replay_and_append_limit(PEER_REPLAY_LIMIT)
                 .execute()
                 .await;
             if retries_left > 0 && matches!(&result, Err(CommandError::Decide(DetachError::ClockRegression))) {

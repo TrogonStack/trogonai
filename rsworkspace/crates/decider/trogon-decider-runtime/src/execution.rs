@@ -503,8 +503,7 @@ pub enum CommandError<
     /// The snapshot's recorded position cannot be advanced (u64 overflow).
     #[error("{0}")]
     ReadAfterOverflow(#[source] ReadAfterOverflowError),
-    /// The stream read for this command returned more events than the
-    /// configured [`ReplayLimit`] allows to replay.
+    /// Replay or the proposed append exceeded the configured event budget.
     #[error("{0}")]
     ReplayLimitExceeded(ReplayLimitExceeded),
     /// The caller's expected revision cannot be reconciled with the command's
@@ -609,13 +608,13 @@ impl std::fmt::Display for SnapshotAheadOfStream {
     }
 }
 
-/// Error detail for a command execution whose stream read returned more
-/// events than its configured [`ReplayLimit`] allowed to replay.
+/// Event count that exceeded the configured [`ReplayLimit`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ReplayLimitExceeded {
     /// The replay limit configured for this execution.
     pub limit: ReplayLimit,
-    /// The number of stream events the read returned.
+    /// The replay count, including the proposed events when a combined
+    /// replay and append limit rejects a decision.
     ///
     /// The read is bounded to `limit + 1` events once a [`ReplayLimit`] is
     /// configured, so this is `limit + 1` rather than the stream's true
@@ -627,7 +626,7 @@ impl std::fmt::Display for ReplayLimitExceeded {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "command replay read {} events, exceeding the configured limit of {}",
+            "command replay requires {} events, exceeding the configured limit of {}",
             self.replayed_event_count, self.limit
         )
     }
@@ -731,6 +730,8 @@ enum AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeE
     EventEncode(#[source] PayloadEncodeError),
     #[error("{0}")]
     PreconditionConflict(#[source] PreconditionConflictError),
+    #[error("{0}")]
+    ReplayLimitExceeded(ReplayLimitExceeded),
 }
 
 impl<
@@ -787,6 +788,7 @@ impl<
         error: AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError>,
     ) -> Self {
         match error {
+            AppendDecisionError::ReplayLimitExceeded(error) => Self::ReplayLimitExceeded(error),
             AppendDecisionError::Decide(error) => Self::Decide(error),
             AppendDecisionError::Evolve(error) => Self::Evolve(error),
             AppendDecisionError::Append(error) => Self::Append(error),
@@ -1217,6 +1219,20 @@ where
     }
 }
 
+#[derive(Clone, Copy)]
+enum ExecutionLimit {
+    Replay(ReplayLimit),
+    ReplayAndAppend(ReplayLimit),
+}
+
+impl ExecutionLimit {
+    fn limit(self) -> ReplayLimit {
+        match self {
+            Self::Replay(limit) | Self::ReplayAndAppend(limit) => limit,
+        }
+    }
+}
+
 /// Runtime boundary that applies one [`Decider`] command to one stream: reads
 /// the stream (and optionally a snapshot), replays state, decides the next
 /// events, and appends them with the configured write precondition.
@@ -1233,7 +1249,7 @@ pub struct CommandExecution<'a, E, C, S, G, A = WithoutAdmission, Auth = Without
     headers: Headers,
     command_id: Option<CommandId>,
     event_id_generator: G,
-    replay_limit: Option<ReplayLimit>,
+    replay_limit: Option<ExecutionLimit>,
     replay_chunk_size: Option<ReplayChunkSize>,
     conflict_retry_limit: Option<ConflictRetryLimit>,
     admission: A,
@@ -1346,7 +1362,20 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
     /// [`CommandError::ReplayLimitExceeded`] before folding any of them into
     /// state.
     pub fn with_replay_limit(mut self, replay_limit: ReplayLimit) -> Self {
-        self.replay_limit = Some(replay_limit);
+        self.replay_limit = Some(ExecutionLimit::Replay(replay_limit));
+        self
+    }
+
+    /// Limits replay as in [`Self::with_replay_limit`] and also checks the
+    /// entire proposed batch against the remaining budget before appending.
+    /// Decision errors still reach the caller at capacity, including receipts
+    /// for idempotent retries. Each retry counts its own replay from scratch.
+    ///
+    /// A snapshot excludes its prefix from this count. For a hard stream cap,
+    /// replay from the beginning and require an unchanged stream or no stream.
+    /// This and [`Self::with_replay_limit`] replace one another.
+    pub fn with_replay_and_append_limit(mut self, limit: ReplayLimit) -> Self {
+        self.replay_limit = Some(ExecutionLimit::ReplayAndAppend(limit));
         self
     }
 
@@ -1374,7 +1403,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
 
     /// The replay limit and chunk size this execution was configured with.
     fn replay_bounds(&self) -> ReplayBounds {
-        ReplayBounds::new(self.replay_limit, self.replay_chunk_size)
+        ReplayBounds::new(self.replay_limit.map(ExecutionLimit::limit), self.replay_chunk_size)
     }
 
     /// Re-reads and re-decides in place when another writer beats this
@@ -1555,6 +1584,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
 impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
     async fn append_decision(
         &self,
+        replayed_event_count: u64,
         current_position: Option<StreamPosition>,
         stream_id: &C::StreamId,
         state: C::State,
@@ -1588,6 +1618,10 @@ impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
             DecisionError::Decide(error) => AppendDecisionError::Decide(error),
             DecisionError::Evolve(error) => AppendDecisionError::Evolve(error),
         })?;
+        if let Some(ExecutionLimit::ReplayAndAppend(limit)) = self.replay_limit {
+            let projected = replayed_event_count.saturating_add(events.len() as u64);
+            ensure_replay_within_limit(Some(limit), projected).map_err(AppendDecisionError::ReplayLimitExceeded)?;
+        }
         let mut encoded_events = Vec::with_capacity(events.len());
         for (index, event) in events.iter().enumerate() {
             let id = event.event_id().unwrap_or_else(|| match self.command_id {
@@ -1826,7 +1860,7 @@ where
         loop {
             cursor.truncate_to_tail(&mut chunk);
             let replayed_event_count = cursor.advance(&chunk);
-            ensure_replay_within_limit(self.replay_limit, replayed_event_count)
+            ensure_replay_within_limit(self.replay_bounds().limit(), replayed_event_count)
                 .map_err(CommandError::ReplayLimitExceeded)?;
             state = evolve_state_from_stream_events::<C>(state, &chunk)?;
 
@@ -1850,7 +1884,9 @@ where
         let replayed_event_count = cursor.replayed_event_count();
         metrics().replay_events.add(replayed_event_count, &[]);
 
-        let (append_outcome, events, state) = self.append_decision(current_position, stream_id, state).await?;
+        let (append_outcome, events, state) = self
+            .append_decision(replayed_event_count, current_position, stream_id, state)
+            .await?;
 
         self.snapshots.store(
             stream_id,

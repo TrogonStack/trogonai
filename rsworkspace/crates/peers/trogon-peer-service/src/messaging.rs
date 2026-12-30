@@ -95,6 +95,9 @@ where
         let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Send)?;
         let sender = self.load(owner, reference.peer_id()).await?;
         self.live(owner, &reference, &sender)?;
+        if sender.accepted(&key).is_none() {
+            sender.require_capacity()?;
+        }
         let binding = self.content.seal_for_send(&scope, &key, &text).await?;
         Self::binding_matches_owner_text(owner, &binding, &text)?;
         let sender = self.load(owner, reference.peer_id()).await?;
@@ -113,7 +116,9 @@ where
         let key = IdempotencyKey::new(request.idempotency_key.ok_or(PeerApplicationError::Input)?)?;
         let text = MessageText::new(request.text.ok_or(PeerApplicationError::Input)?)?;
         let reply = request.reply_to_message_id.map(MessageId::new).transpose()?;
-        let (scope, collaboration, sender) = self.authorize_live_send_route(owner, &reference, &recipient).await?;
+        let (scope, collaboration, sender) = self
+            .authorize_live_send_route(owner, &reference, &recipient, &key)
+            .await?;
         let message_id = self.ids.message_id()?;
         self.admit_new_send_render(RenderAdmission {
             reference: &reference,
@@ -180,7 +185,9 @@ where
         let private_role = Self::role_send_target(&request)?;
         let reference = attachment(request.attachment_ref.as_option().ok_or(PeerApplicationError::Input)?)?;
         let key = IdempotencyKey::new(request.idempotency_key.ok_or(PeerApplicationError::Input)?)?;
-        let (scope, collaboration, sender) = self.authorize_live_send_route(owner, &reference, &recipient).await?;
+        let (scope, collaboration, sender) = self
+            .authorize_live_send_route(owner, &reference, &recipient, &key)
+            .await?;
         let text = self
             .content
             .open(&scope, &binding)
@@ -252,6 +259,7 @@ where
         owner: &TrustedPeerOwner,
         reference: &AttachmentRef,
         recipient: &PeerId,
+        key: &IdempotencyKey,
     ) -> ApplicationResult<(PeerAccess, CollaborationRef, ScopedPeerHistory), S> {
         let scope = self.authorize(owner, reference.peer_id(), PeerOperation::Send)?;
         self.authorize(owner, recipient, PeerOperation::ReadPeer)?;
@@ -262,16 +270,17 @@ where
         if target.collaboration() != &collaboration {
             return Err(PeerApplicationError::Scope);
         }
+        // An accepted key still needs the Decider's semantic retry checks.
+        // A new send cannot be delivered to an already full recipient.
+        if sender.accepted(key).is_none() {
+            sender.require_capacity()?;
+            target.require_capacity()?;
+        }
         Ok((scope, collaboration, sender))
     }
 
     fn admit_new_send_render(&self, admission: RenderAdmission<'_>) -> ApplicationResult<(), S> {
-        if admission
-            .sender
-            .outbox
-            .iter()
-            .any(|entry| entry.idempotency_key.as_deref() == Some(admission.key.as_str()))
-        {
+        if admission.sender.accepted(admission.key).is_some() {
             return Ok(());
         }
         let batch_id = BatchId::new("b".repeat(MAX_BATCH_ID_BYTES))?;

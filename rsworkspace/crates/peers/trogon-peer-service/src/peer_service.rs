@@ -82,7 +82,7 @@ where
         let result = CommandExecution::new(&self.store, &command)
             .with_principal(principal.clone())
             .with_authorizer(&self.authorizer)
-            .with_replay_limit(PEER_REPLAY_LIMIT)
+            .with_replay_and_append_limit(PEER_REPLAY_LIMIT)
             .with_conflict_retry(CONFLICT_RETRY_LIMIT)
             .execute()
             .await;
@@ -115,7 +115,7 @@ where
                     .with_expected_revision(validated_position)
                     .with_principal(principal)
                     .with_authorizer(&self.authorizer)
-                    .with_replay_limit(PEER_REPLAY_LIMIT)
+                    .with_replay_and_append_limit(PEER_REPLAY_LIMIT)
                     .with_conflict_retry(CONFLICT_RETRY_LIMIT)
                     .execute()
                     .await

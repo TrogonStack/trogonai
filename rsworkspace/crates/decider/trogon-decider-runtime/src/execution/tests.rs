@@ -771,7 +771,7 @@ fn command_errors_preserve_display_and_sources() {
                 limit: ReplayLimit::try_new(2).unwrap(),
                 replayed_event_count: 5,
             }),
-            "command replay read 5 events, exceeding the configured limit of 2".to_string(),
+            "command replay requires 5 events, exceeding the configured limit of 2".to_string(),
             false,
         ),
     ];
@@ -2399,6 +2399,81 @@ fn replay_limit_exactly_at_boundary_succeeds() {
     .unwrap();
 
     assert_eq!(result.state, TestState::Present { enabled: true });
+}
+
+#[test]
+fn replay_and_append_limit_admits_a_whole_batch_or_nothing() {
+    let runtime = FakeRuntime {
+        stream_position: position(2),
+        ..Default::default()
+    };
+    let command = TestCommand::new("alpha", TestAction::RegisterThenDisable);
+    let execute = |limit| {
+        block_on(
+            CommandExecution::new(&runtime, &command)
+                .with_replay_and_append_limit(ReplayLimit::try_new(limit).unwrap())
+                .execute(),
+        )
+    };
+
+    assert!(matches!(
+        execute(1),
+        Err(CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+            replayed_event_count: 2,
+            ..
+        }))
+    ));
+    assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
+    assert!(runtime.appended_events.lock().unwrap().is_empty());
+
+    assert_eq!(execute(2).unwrap().state, TestState::Present { enabled: false });
+    assert_eq!(runtime.appended_events.lock().unwrap().len(), 2);
+    assert_eq!(
+        runtime.stream_write_preconditions.lock().unwrap().as_slice(),
+        &[StreamWritePrecondition::NoStream]
+    );
+}
+
+#[test]
+fn replay_and_append_limit_recounts_history_after_a_conflict() {
+    let runtime = ContendedRuntime::losing(1)
+        .starting_at(
+            position(1),
+            vec![stream_event(1, TestEvent::Registered { id: "alpha".into() })],
+        )
+        .writing(TestEvent::StateChanged {
+            id: "alpha".into(),
+            enabled: false,
+        });
+    let command = TestCommand::new("alpha", TestAction::Remove);
+    let limit = ReplayLimit::try_new(2).unwrap();
+
+    let result = block_on(
+        CommandExecution::new(&runtime, &command)
+            .with_replay_and_append_limit(limit)
+            .with_replay_chunk_size(chunk_size(1))
+            .with_conflict_retry(retry_limit(1))
+            .execute(),
+    );
+    assert!(matches!(
+        result,
+        Err(CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+            limit: actual,
+            replayed_event_count: 3,
+        })) if actual == limit
+    ));
+    assert_eq!(runtime.attempts(), 1);
+    assert!(runtime.appended_events.lock().unwrap().is_empty());
+
+    // The ordinary replay limit still permits an append after two reads.
+    let result = block_on(
+        CommandExecution::new(&runtime, &command)
+            .with_replay_limit(limit)
+            .execute(),
+    )
+    .unwrap();
+    assert_eq!(result.state, TestState::Missing);
+    assert_eq!(runtime.attempts(), 2);
 }
 
 #[test]
