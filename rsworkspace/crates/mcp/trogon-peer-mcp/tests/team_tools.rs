@@ -13,13 +13,13 @@ use trogon_peer_mcp::{
 };
 use trogonai_proto::peers::v1alpha1 as v1;
 use trogonai_proto::teams::{
-    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ChannelPostCapacity, ChannelSummary, ClaimWorkRequest,
-    ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetJobRequest, GetJobResponse,
-    GetWorkRequest, GetWorkResponse, JobPlan, JobStepView, JobView, JoinChannelRequest, JoinChannelResponse,
-    LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse, ListEligibleWorkRequest,
-    ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest, ReadChannelResponse,
-    RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse, SubmitStepResultRequest,
-    SubmitStepResultResponse, WorkView,
+    AdvanceReaderCursorRequest, AdvanceReaderCursorResponse, ChannelPost, ChannelPostCapacity, ChannelSummary,
+    ClaimWorkRequest, ClaimWorkResponse, CompleteWorkRequest, CompleteWorkResponse, EligibleWork, GetJobRequest,
+    GetJobResponse, GetWorkRequest, GetWorkResponse, JobPlan, JobStepView, JobView, JoinChannelRequest,
+    JoinChannelResponse, LeaveChannelRequest, LeaveChannelResponse, ListChannelsRequest, ListChannelsResponse,
+    ListEligibleWorkRequest, ListEligibleWorkResponse, PostToChannelRequest, PostToChannelResponse, ReadChannelRequest,
+    ReadChannelResponse, RenewWorkRequest, RenewWorkResponse, SubmitReviewRequest, SubmitReviewResponse,
+    SubmitStepResultRequest, SubmitStepResultResponse, WorkView,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -361,20 +361,48 @@ fn work_view() -> WorkView {
     }
 }
 
+fn channel_post(revision: u64, message_id: &str, text: &str) -> ChannelPost {
+    ChannelPost {
+        revision: Some(revision),
+        message_id: Some(message_id.into()),
+        sender: Some("agent:quinn".into()),
+        text: Some(text.into()),
+        reply_to: None,
+        mentions: vec!["agent:remy".into()],
+    }
+}
+
 fn default_channel_read() -> ReadChannelResponse {
+    // Joined first page: durable cursor behind one unread post at the tip.
     ReadChannelResponse {
         revision: Some(2),
         joined: Some(true),
         archived: Some(false),
         cursor: Some(1),
-        posts: vec![trogonai_proto::teams::ChannelPost {
-            revision: Some(2),
-            message_id: Some("msg-1".into()),
-            sender: Some("agent:quinn".into()),
-            text: Some("secret-channel-body".into()),
-            reply_to: None,
-            mentions: vec!["agent:remy".into()],
-        }],
+        posts: vec![channel_post(2, "msg-1", "secret-channel-body")],
+        post_capacity: None,
+    }
+}
+
+fn continuation_channel_read() -> ReadChannelResponse {
+    // After catching up past revision 2, the tip advanced and the durable cursor may move.
+    ReadChannelResponse {
+        revision: Some(4),
+        joined: Some(true),
+        archived: Some(false),
+        cursor: Some(3),
+        posts: vec![channel_post(4, "msg-2", "continuation-body")],
+        post_capacity: None,
+    }
+}
+
+fn empty_nonmember_channel_read() -> ReadChannelResponse {
+    ReadChannelResponse {
+        revision: Some(2),
+        joined: Some(false),
+        archived: Some(false),
+        cursor: None,
+        posts: vec![],
         post_capacity: None,
     }
 }
@@ -1230,19 +1258,35 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
 async fn channel_read_does_not_advance_cursor() {
     let channel = channel_backend(default_channel_list());
     let calls = channel.calls.clone();
+    let read = channel.read_response.clone();
     let adapter = team_adapter(Some(channel), None, None);
     bind(&adapter).await;
-    adapter
-        .invoke(request("team_channel_read", json!({"channel":"reviews"})))
-        .await
-        .expect("read");
-    adapter
-        .invoke(request(
-            "team_channel_read",
-            json!({"channel":"reviews","after_revision":2,"limit":1}),
-        ))
-        .await
-        .expect("continue");
+    let first_page = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("read"),
+    );
+    assert_eq!(first_page["revision"], 2);
+    assert_eq!(first_page["posts"].as_array().expect("posts").len(), 1);
+    assert_eq!(first_page["posts"][0]["revision"], 2);
+
+    *read.lock().expect("read") = continuation_channel_read();
+    let continued = result_json(
+        adapter
+            .invoke(request(
+                "team_channel_read",
+                json!({"channel":"reviews","after_revision":2,"limit":1}),
+            ))
+            .await
+            .expect("continue"),
+    );
+    assert_eq!(continued["revision"], 4);
+    assert_eq!(continued["cursor"], 3);
+    assert_eq!(continued["posts"].as_array().expect("posts").len(), 1);
+    assert_eq!(continued["posts"][0]["revision"], 4);
+    assert_eq!(continued["posts"][0]["text"], "continuation-body");
+
     let invalid = adapter
         .invoke(request(
             "team_channel_read",
@@ -1259,6 +1303,63 @@ async fn channel_read_does_not_advance_cursor() {
     assert_eq!(next.after_revision, Some(2));
     assert_eq!(next.limit, Some(1));
     assert_eq!(next.channel_id, first.channel_id);
+}
+
+#[tokio::test]
+async fn channel_read_rejects_pages_outside_requested_bounds() {
+    let channel = channel_backend(default_channel_list());
+    let read = channel.read_response.clone();
+    let adapter = team_adapter(Some(channel), None, None);
+    bind(&adapter).await;
+
+    *read.lock().expect("read") = empty_nonmember_channel_read();
+    let empty = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("empty nonmember"),
+    );
+    assert_eq!(empty["joined"], false);
+    assert!(empty["posts"].as_array().expect("posts").is_empty());
+    assert!(empty.get("cursor").is_none() || empty["cursor"].is_null());
+
+    let mut oversized = default_channel_read();
+    oversized.revision = Some(3);
+    oversized.posts.push(channel_post(3, "msg-2", "second"));
+    let mut duplicate = oversized.clone();
+    duplicate.posts[1].message_id = duplicate.posts[0].message_id.clone();
+    let mut repeated_position = oversized.clone();
+    repeated_position.posts[1].revision = Some(2);
+    let mut descending = oversized.clone();
+    descending.posts.reverse();
+    let mut outsider = empty_nonmember_channel_read();
+    outsider.posts = default_channel_read().posts;
+    let mut beyond_tip = default_channel_read();
+    beyond_tip.posts[0].revision = Some(3);
+    let mut behind_cursor = default_channel_read();
+    behind_cursor.cursor = Some(2);
+    for (reply, limit, after) in [
+        (oversized, 1, None),
+        (duplicate, 2, None),
+        (repeated_position, 2, None),
+        (descending, 2, None),
+        (outsider, 2, None),
+        (beyond_tip, 2, None),
+        (behind_cursor, 2, None),
+        (default_channel_read(), 2, Some(2)),
+        (default_channel_read(), 2, Some(3)),
+    ] {
+        *read.lock().expect("read") = reply;
+        let mut input = json!({"channel":"reviews","limit":limit});
+        if let Some(after) = after {
+            input["after_revision"] = json!(after);
+        }
+        let error = adapter
+            .invoke(request("team_channel_read", input))
+            .await
+            .expect_err("invalid page");
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidMetadata);
+    }
 }
 
 #[tokio::test]
