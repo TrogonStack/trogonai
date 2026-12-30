@@ -28,6 +28,37 @@ struct Entry {
     protected: bool,
 }
 
+fn replay_protects_ids(message: &Message) -> bool {
+    let Message::Assistant {
+        provider_replay: Some(replay),
+        content,
+        ..
+    } = message
+    else {
+        return false;
+    };
+    // Hosted Responses restores a text phase without any provider IDs. Treat
+    // extra fields or parts as opaque since they may bind a call to its ID.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct TextSpan<'a> {
+        #[serde(rename = "type")]
+        kind: &'a str,
+        phase: &'a str,
+        offset: usize,
+        length: usize,
+    }
+    !matches!(
+        serde_json::from_str::<[TextSpan<'_>; 1]>(&replay.parts_json),
+        Ok([TextSpan {
+            kind: "message",
+            phase: "commentary" | "final_answer",
+            offset: 0,
+            length,
+        }]) if length > 0 && content.as_ref().is_some_and(|text| text.len() == length)
+    )
+}
+
 /// Request-local wire ids. Source ids remain borrowed and unchanged; generated
 /// ids are owned until drop. Portable requests allocate nothing.
 #[derive(Debug, Default)]
@@ -41,7 +72,6 @@ impl ToolCallProjection {
     /// already portable.
     pub fn new(messages: &[Message]) -> Result<Self, ToolCallIdError> {
         let mut needed = false;
-        let mut opaque_history = false;
         for message in messages {
             if let Message::ToolResult { tool_call_id, .. } = message {
                 if tool_call_id.as_str().is_empty() {
@@ -49,13 +79,7 @@ impl ToolCallProjection {
                 }
                 needed |= !portable(tool_call_id.as_str());
             }
-            if let Message::Assistant {
-                tool_calls,
-                provider_replay,
-                ..
-            } = message
-            {
-                opaque_history |= provider_replay.is_some();
+            if let Message::Assistant { tool_calls, .. } = message {
                 for call in tool_calls {
                     if call.id.as_str().is_empty() {
                         return Err(ToolCallIdError::InvalidToolCallId);
@@ -71,14 +95,11 @@ impl ToolCallProjection {
         }
 
         let mut projection = Self::default();
+        let mut opaque_history = false;
         for message in messages {
-            if let Message::Assistant {
-                tool_calls,
-                provider_replay,
-                ..
-            } = message
-            {
-                let message_protected = provider_replay.is_some();
+            if let Message::Assistant { tool_calls, .. } = message {
+                let message_protected = replay_protects_ids(message);
+                opaque_history |= message_protected;
                 for call in tool_calls {
                     let entry = projection
                         .ids
@@ -103,15 +124,10 @@ impl ToolCallProjection {
         }
 
         for message in messages {
-            let Message::Assistant {
-                tool_calls,
-                provider_replay,
-                ..
-            } = message
-            else {
+            let Message::Assistant { tool_calls, .. } = message else {
                 continue;
             };
-            let message_protected = provider_replay.is_some();
+            let message_protected = replay_protects_ids(message);
             for call in tool_calls {
                 let source = call.id.as_str();
                 if portable(projection.resolve(source)) {
