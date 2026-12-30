@@ -614,6 +614,17 @@ collaboration and exact sender and recipient Peer identities before either
 enrolls. An error on one side stops the other. The pair returns success
 only after both workers confirm completion.
 
+For a registry-backed pair, use the gateway library's
+`monitored_session_writer::run_registry_handoff_pair`. Supply the sender's
+`ManagedHandoffWorker` and role first, then the recipient's worker and
+role, followed by a shutdown token. Give each worker its own read-only
+approval client, retained registry plan, turn host and `ManagedRelease`.
+The release contains the Wasm bytes, provider lease, clock and workspace
+root. The gateway checks each guest against its approved product digest
+and checks launch authority before and after compilation. It opens the
+source watches and calls the same paired supervisor. The host still
+supplies the trusted inventory and credentials for each worker.
+
 For separate supervisors, run `MonitoredSessionWriter::run_preissued_handoff`
 on each side. Also use that single-worker entry point for `RecoverSender`.
 Never start another pair to recover an uncertain outcome.

@@ -1,6 +1,8 @@
 //! Signed-in text turns for a host-owned Ready Session. The deployment
 //! selects the Session, driver and Wasm release. No request can name them.
 
+mod bound_host;
+pub use bound_host::ManagedRelease;
 mod client;
 pub use client::{CaptureDecision, DecisionRequest, MessagesEndpoint, native_responses_model};
 mod managed;
