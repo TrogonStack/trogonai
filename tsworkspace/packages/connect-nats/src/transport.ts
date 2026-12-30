@@ -5,11 +5,17 @@ import { runStreamingCall, runUnaryCall, untilFirst } from '@connectrpc/connect/
 import { maxTimerMs, remainingTimeout } from './deadline.js';
 import { type InboxOptions, monitorConnection, replies } from './inbox.js';
 import { Metadata } from './metadata.js';
-import { createMethodResolver, type PreparedMethod, type RoutingOptions, validateSubject } from './routing.js';
+import {
+  type ClientRoutingOptions,
+  createMethodResolver,
+  type PreparedMethod,
+  RouteClaims,
+  validateSubject,
+} from './routing.js';
 import { streamRequests } from './session.js';
 import { decode, encode, type Encoding, readError, type WireOptions } from './wire.js';
 
-export interface NatsTransportOptions extends InboxOptions, RoutingOptions, WireOptions {
+export interface NatsTransportOptions extends InboxOptions, ClientRoutingOptions, WireOptions {
   /** Default deadline in milliseconds. Per-call timeouts take precedence. Defaults to 30 seconds. */
   timeoutMs?: number;
   /** Defaults to binary protobuf unless the service requires JSON. */
@@ -208,7 +214,7 @@ export function prepareTransport(options: NatsTransportOptions, methods: readonl
     allowedHeaders,
     metadata: new Metadata(allowedHeaders),
   };
-  const routes = new Map<string, DescMethod>();
+  const routes = new RouteClaims();
   const route = createMethodResolver(config, config.encoding, routes);
   for (const method of methods) route(method);
   monitorConnection(config.connection);

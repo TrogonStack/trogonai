@@ -19,13 +19,6 @@ fn seeded_record(cpu: u32, wall: u32, active: u32, reservation: &AttemptQuotaRes
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the test asserts the operator-facing message text itself"
-    )
-)]
 fn store_errors_describe_the_failure() -> Result<(), Box<dyn std::error::Error>> {
     let serde_error = serde_json::from_str::<QuotaRecord>("not json").err().ok_or("parsed")?;
     let cases: Vec<(QuotaStoreError, &str)> = vec![

@@ -57,6 +57,14 @@ export function openCancelSubject(methodSubject: string): string {
   return `${methodSubject}.${streamToken}.cancel`;
 }
 
+/** A publish grant for a stream covers exactly {methodSubject}._rpc.*. */
+export function streamControlParent(subject: string): string | undefined {
+  const marker = `.${streamToken}.`;
+  const index = subject.lastIndexOf(marker);
+  if (index > 0 && !subject.includes('.', index + marker.length)) return subject.slice(0, index);
+  return undefined;
+}
+
 export function readControl(source: MsgHdrs | undefined, data: Uint8Array): StreamVerb | undefined {
   const verb = single(source, streamHeader);
   if (verb === undefined) return;

@@ -161,13 +161,6 @@ fn a_configuration_file_with_a_key_no_section_defines_is_refused() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "display redaction is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn a_configuration_file_that_is_not_toml_never_quotes_its_lines() {
     let refused = refused_with_file("[nats]\npassword = \"fake-quoted-password\n", &complete_env());
 
@@ -179,13 +172,6 @@ fn a_configuration_file_that_is_not_toml_never_quotes_its_lines() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "display redaction is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn a_secret_written_into_the_configuration_file_is_refused_without_quoting_it() {
     for (section, key, setting) in [
         ("nats", "nkey", ConfigSetting::NatsNkey),
@@ -215,13 +201,6 @@ fn a_secret_written_into_the_configuration_file_is_refused_without_quoting_it() 
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "display redaction is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn a_secret_written_into_the_configuration_file_as_another_type_is_refused_without_quoting_it() {
     for value in [
         "8675309",
@@ -251,13 +230,6 @@ fn a_secret_written_into_the_configuration_file_as_another_type_is_refused_witho
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "display redaction is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn a_sealing_key_seed_given_inline_is_refused_without_echoing_it() {
     let env = complete_env();
     env.set(ConfigSetting::XkeySeed.env(), "SXAFAKEINLINESEED");
@@ -500,13 +472,6 @@ fn a_zero_invalidation_stream_replica_count_is_refused_from_any_source() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "naming the setting is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn a_refusal_names_the_setting_by_its_key_and_its_variable() {
     let env = complete_env();
     env.remove(ConfigSetting::OpenBaoSecretIdFile.env());

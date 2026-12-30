@@ -1,5 +1,4 @@
-//! One `rpc` method's name, which becomes both the endpoint subject's final
-//! token and the micro endpoint's discovery name (ADR 0016 §2).
+//! One `rpc` method's name, used in derived subjects and discovery (ADR 0016 §2).
 
 use trogon_nats::{NatsToken, SubjectTokenViolationError};
 

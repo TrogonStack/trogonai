@@ -1,5 +1,4 @@
-//! The NATS subject namespace one service's endpoints are derived under
-//! (ADR 0016 §2).
+//! A NATS namespace for layout-derived endpoint subjects (ADR 0016 §2).
 
 use trogon_nats::{DottedNatsToken, SubjectTokenViolationError};
 
@@ -26,7 +25,7 @@ impl From<SubjectTokenViolationError> for SubjectPrefixError {
     }
 }
 
-/// The dotted namespace every endpoint subject of one service is derived under.
+/// A validated deployment-specific NATS subject prefix.
 ///
 /// Dotted, so a deployment can namespace by domain and binding version
 /// (`echo.v1`). Wildcards and malformed dots are rejected here rather than at

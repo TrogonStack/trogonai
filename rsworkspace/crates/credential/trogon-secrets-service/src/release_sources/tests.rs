@@ -335,13 +335,6 @@ fn an_empty_secret_id_file_refuses_to_start() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "naming the setting is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn every_refusal_names_its_setting() {
     let unset_seed = refused(&seed_in_env(), &InMemoryEnv::new(), &files(&seed()));
     let cases = [

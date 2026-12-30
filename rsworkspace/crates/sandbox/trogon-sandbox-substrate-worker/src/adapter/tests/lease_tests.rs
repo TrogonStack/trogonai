@@ -236,10 +236,6 @@ async fn a_tenant_that_is_not_a_dns_label_never_reaches_the_control_plane() -> T
     Ok(())
 }
 
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(error_string_comparison, reason = "asserts the refusal names the offending field")
-)]
 #[tokio::test]
 async fn a_lease_the_provider_cannot_honor_is_refused_by_the_provider_api() -> TestResult {
     let provider = provider(Arc::new(FakeControl::running()))?;

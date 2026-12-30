@@ -331,13 +331,6 @@ fn host_errors_describe_each_failure() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the rendered message is the contract under test; typed variants are matched separately"
-    )
-)]
 fn oracle_errors_describe_each_failure() -> TestResult {
     assert_eq!(
         OracleError::NoResponders.to_string(),

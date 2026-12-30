@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { SubjectLayout } from '@buf/trogonstack_trogon-proto.bufbuild_es/trogon/nats/micro/v1alpha1/options_pb.js';
 import { StringValueSchema } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createAsyncIterable } from '@connectrpc/connect/protocol';
@@ -171,32 +172,52 @@ test('simultaneous request streams stay isolated with one handler per RPC', { ti
 
 test('replicas sharing a queue invoke one handler per request stream', { timeout: 5000 }, async (t) => {
   const broker = await startNats(t);
+  const descriptor = fixture({
+    streamingInput: true,
+    subjects: ['echo.say', 'legacy.echo.say'],
+    layouts: [SubjectLayout.PACKAGE_METHOD, SubjectLayout.PREFIX_SERVICE_METHOD],
+  });
   const hits = [];
-  for (const id of ['one', 'two']) {
-    const connection = id === 'one' ? broker : await open(t, broker);
-    await serve(t, connection, {
-      async say(inputs) {
-        hits.push(id);
+  for (const connection of [broker, await open(t, broker)]) {
+    const service = await registerNatsService({ connection }, descriptor, {
+      async say(inputs, context) {
+        hits.push(context.url);
         return collect.say(inputs);
       },
-      async *watch(inputs) {
-        hits.push(id);
+      async *watch(inputs, context) {
+        hits.push(context.url);
         yield* collect.watch(inputs);
       },
     });
+    t.after(() => service.stop());
   }
-  const rpc = client(await open(t, broker));
+  const connection = await open(t, broker);
+  const routedClient = (say, watch) =>
+    createClient(
+      descriptor,
+      createNatsTransport({
+        connection,
+        selectSubject: (method) => (method === descriptor.method.say ? say : watch),
+      }),
+    );
+  const rpc = routedClient('echo.say', 'example.echo.v1.Watch');
+  const other = routedClient('legacy.echo.say', 'example.echo.v1.EchoService.Watch');
   const results = await Promise.all([
     rpc.say(requests([{ value: 's1' }, { value: 's2' }]), deadline),
-    rpc.say(requests([{ value: 's3' }, { value: 's4' }]), deadline),
+    other.say(requests([{ value: 's3' }, { value: 's4' }]), deadline),
     Array.fromAsync(rpc.watch(requests([{ value: 'w1' }, { value: 'w2' }]), deadline), (item) => item.value),
-    Array.fromAsync(rpc.watch(requests([{ value: 'w3' }, { value: 'w4' }]), deadline), (item) => item.value),
+    Array.fromAsync(other.watch(requests([{ value: 'w3' }, { value: 'w4' }]), deadline), (item) => item.value),
   ]);
   assert.deepEqual(
     results.map((result) => (Array.isArray(result) ? result.join(',') : result.value)),
     ['s1,s2', 's3,s4', 'w1,w2', 'w3,w4'],
   );
-  assert.equal(hits.length, 4);
+  assert.deepEqual(hits.sort(), [
+    'nats:///echo.say',
+    'nats:///example.echo.v1.EchoService.Watch',
+    'nats:///example.echo.v1.Watch',
+    'nats:///legacy.echo.say',
+  ]);
 });
 
 test('deadline and abort clean up a pending request stream', { timeout: 5000 }, async (t) => {

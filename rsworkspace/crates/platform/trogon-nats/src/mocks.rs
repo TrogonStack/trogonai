@@ -54,6 +54,13 @@ impl MockNatsClient {
 
     /// Queues a stream for the next subscription, plain or queue group, in the
     /// order the subscriptions are made.
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            unbounded_channel,
+            reason = "tests enqueue a finite script of messages before the mock receives a subscription"
+        )
+    )]
     pub fn inject_messages(&self) -> mpsc::UnboundedSender<async_nats::Message> {
         let (tx, rx) = mpsc::unbounded();
         self.subscribe_streams.lock().unwrap().push_back(rx);
