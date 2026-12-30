@@ -1,14 +1,9 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_nats::jetstream::kv;
-use async_nats::jetstream::stream::StorageType;
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use nkeys::KeyPair;
-use trogon_credential_domain::CredentialOwnerId;
 use trogon_key_custody::openbao_binding_validation::{
     OpenBaoRegistrationTokenSource, OpenBaoRegistrationTransport, StaticJwtCredential,
 };
@@ -17,7 +12,7 @@ use trogon_key_custody::session_generation::{
 };
 use trogon_key_custody::{
     KEY_CUSTODY_STREAM, KeyCustodyStoreConfig, KeyCustodyStores, OpenBaoTokenScope, OpenBaoTokenSource,
-    SEALING_KEY_INVALIDATIONS_BUCKET, StaticOpenBaoToken,
+    StaticOpenBaoToken,
 };
 use trogon_key_management_openbao::{PublicEgress, SystemDnsResolver};
 use trogon_nats::test_support::JetStreamTestServer;
@@ -25,8 +20,13 @@ use trogon_sealing::{DataKeyRef, Generation, StoreName};
 use trogon_std::env::InMemoryEnv;
 use trogon_std::fs::MemFs;
 
-use super::super::connector_authorities::ConnectorAuthorityConfig;
-use super::super::{BrokerStartupError, NativeConnectorStartup};
+use super::super::{
+    BrokerStartupError, NativeConnectorStartup,
+    issuer_test_support::{
+        authorized_owners, config_file, fixture_jwt, provision_protected_invalidations, provisioned_startup,
+        read_config,
+    },
+};
 use super::ConfiguredSessionGenerationCustody;
 use crate::broker::store::{RESTORE_FENCE_BUCKET as BROKER_RESTORE_BUCKET, RestoreFence as BrokerRestoreFence};
 use crate::session_generation_custody::SessionGenerationCustodyError;
@@ -34,40 +34,6 @@ use crate::session_lease_access::SESSION_EVENTS_STORE;
 use crate::session_lease_section_wire::{SessionLeaseGrantWire, SessionLeaseSectionWire};
 use crate::session_lease_startup::{SessionLeaseStartup, SessionLeaseStartupPolicy};
 use crate::{SessionInvalidationPublisher, StaticTenantOwners, TenantAccount};
-
-fn config_file(history: &str, restore: &str) -> String {
-    format!(
-        r#"
-[history_nats]
-url = "{history}"
-[relay_restore_nats]
-url = "{restore}"
-[locations]
-audit_stream = "CONNECTION_AUDIT"
-[locations.grants]
-events_stream = "CONNECTOR_GRANTS_TEST"
-snapshots_bucket = "GRANTS_SNAPSHOTS"
-subject_prefix = "connection-grants"
-[locations.permits]
-events_stream = "CONNECTOR_PERMITS_TEST"
-snapshots_bucket = "PERMITS_SNAPSHOTS"
-subject_prefix = "connection-permissions"
-[locations.relay]
-events_stream = "CONNECTOR_RELAY_TEST"
-snapshots_bucket = "RELAY_SNAPSHOTS"
-subject_prefix = "relay.journal"
-"#
-    )
-}
-
-fn read_config(document: String) -> ConnectorAuthorityConfig {
-    let fs = MemFs::new();
-    let path = Path::new("/etc/trogon/connector-authorities.toml");
-    fs.insert(path, document);
-    let env = InMemoryEnv::new();
-    env.set("NATS_TLS_DISABLED", "true");
-    ConnectorAuthorityConfig::load(path, &fs, &env).expect("connector authority config")
-}
 
 fn policy_for(tenant: &TenantAccount) -> SessionLeaseStartupPolicy {
     let wire = SessionLeaseSectionWire {
@@ -86,65 +52,10 @@ fn policy_for(tenant: &TenantAccount) -> SessionLeaseStartupPolicy {
     }
 }
 
-fn fixture_jwt(fs: &MemFs) {
-    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256"}"#);
-    let claims = URL_SAFE_NO_PAD.encode(br#"{"sub":"fixture"}"#);
-    let signature = URL_SAFE_NO_PAD.encode([1_u8, 2, 3]);
-    fs.insert("/fixture/key-custody.jwt", format!("{header}.{claims}.{signature}\n"));
-}
-
-fn authorized_owners(tenant: &TenantAccount) -> StaticTenantOwners {
-    StaticTenantOwners::new().with_owner(tenant.clone(), CredentialOwnerId::new("project-1").expect("owner"))
-}
-
-async fn provision_protected_invalidations(js: &async_nats::jetstream::Context) {
-    js.create_key_value(kv::Config {
-        bucket: SEALING_KEY_INVALIDATIONS_BUCKET.into(),
-        history: 1,
-        max_age: Duration::from_secs(3600),
-        storage: StorageType::File,
-        num_replicas: 1,
-        ..Default::default()
-    })
-    .await
-    .expect("provision protected SEALING_KEY_INVALIDATIONS");
-}
-
 async fn bind_protected_publisher(js: async_nats::jetstream::Context) -> SessionInvalidationPublisher {
     SessionInvalidationPublisher::bind_with_replicas(js, 1)
         .await
         .expect("bind protected Session invalidation publisher")
-}
-
-async fn provisioned_startup(
-    tenants: StaticTenantOwners,
-) -> (NativeConnectorStartup, JetStreamTestServer, JetStreamTestServer) {
-    let connector = JetStreamTestServer::start_with_atomic_batches().await;
-    let key_custody = JetStreamTestServer::start_with_atomic_batches().await;
-    let connector_js = connector.jetstream().await;
-    let key_js = key_custody.jetstream().await;
-    KeyCustodyStores::open(key_js.clone(), KeyCustodyStoreConfig::default())
-        .await
-        .expect("provision key custody");
-    provision_protected_invalidations(&key_js).await;
-    let restore_bucket = connector_js
-        .create_key_value(kv::Config {
-            bucket: BROKER_RESTORE_BUCKET.to_owned(),
-            ..Default::default()
-        })
-        .await
-        .expect("restore fence");
-    let document = format!(
-        "{}\n[key_custody_nats]\nurl = \"{}\"\n[key_custody_data_plane]\nworkload_jwt_file = \"/fixture/key-custody.jwt\"\ntimeout_ms = 1000\n",
-        config_file(connector.address(), connector.address()),
-        key_custody.address(),
-    );
-    let startup = NativeConnectorStartup {
-        config: read_config(document),
-        restore_fence: BrokerRestoreFence::new(restore_bucket),
-        tenants,
-    };
-    (startup, connector, key_custody)
 }
 
 #[tokio::test]

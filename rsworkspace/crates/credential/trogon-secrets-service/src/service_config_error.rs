@@ -95,4 +95,11 @@ pub enum ServiceConfigError {
     AuditComponent(#[source] SubjectTokenViolationError),
     #[error(transparent)]
     SessionLease(#[from] SessionLeaseStartupError),
+    #[error(
+        "{} names journal lease boot material while Session lease issuance is disabled",
+        ConfigSetting::JournalLeaseBootFile
+    )]
+    JournalLeaseBootWithoutSession,
+    #[error("{} must be an absolute nonempty path", ConfigSetting::JournalLeaseBootFile)]
+    JournalLeaseBootPath,
 }

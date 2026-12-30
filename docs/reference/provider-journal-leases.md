@@ -164,6 +164,118 @@ destructive recovery that rewrites retained journal ciphertext or registry
 history. Replacement hosts must retain access to prior key generations for
 both journals.
 
+## First generation for a new tenant
+
+Keep writers offline. Enable the credential broker with an authorized tenant
+owner, an attested restore fence, Key Custody access and OpenBao data-plane
+credentials. [Provision the protected accounting and invalidation streams](./session-sealing-leases.md#generation-accounting)
+and both protected journal streams first. The initialization command does
+not create streams, repair history or change the restore fence.
+
+Use two independent NATS files per command. Each contains a `tls://` URL
+in `url`, an absolute `creds` path and an optional absolute `ca` path.
+Give the operator access to the registry and invalidation bucket. Give
+the history reader only stream info and sequence reads on its journal,
+plus permission to receive replies. Keep both identities separate from
+credential releases. Check the broker's principal mapping as well as file
+paths. Different paths can authenticate the same principal.
+
+Set `TENANT_ACCOUNT` to the authorized account public key. Run each command
+once, only for a new series. Inspect the first result before proceeding.
+
+```sh
+trogon-secrets-service --config /etc/trogon/secrets-service.toml \
+  journal-series initialize \
+  --operator-nats-file /etc/trogon/sealing-operator.toml \
+  --history-nats-file /etc/trogon/primary-history.toml \
+  --tenant "$TENANT_ACCOUNT" --store PROVIDER_PRIMARY_COMPLETIONS \
+  --confirm-first-creation "${TENANT_ACCOUNT}.PROVIDER_PRIMARY_COMPLETIONS"
+```
+
+```sh
+trogon-secrets-service --config /etc/trogon/secrets-service.toml \
+  journal-series initialize \
+  --operator-nats-file /etc/trogon/sealing-operator.toml \
+  --history-nats-file /etc/trogon/recovery-history.toml \
+  --tenant "$TENANT_ACCOUNT" --store PROVIDER_SENDER_RECOVERIES \
+  --confirm-first-creation "${TENANT_ACCOUNT}.PROVIDER_SENDER_RECOVERIES"
+```
+
+Creation requires a missing registry entry and no retained envelope for
+the series. A tombstone, corrupt record or incomplete history prevents
+creation. The operator checks the fence again before the conditional write
+and verifies generation 1, zero spent units, absent retained history and
+an unchanged fence afterward. On an uncertain result, keep writers offline
+and inspect the registry, history and restore fence. Never automatically
+retry creation or delete a record to start over.
+
+## Configure the paired issuers
+
+Use the Secrets binary with `connector-authority`, an enabled broker and
+[Session issuer](./session-sealing-leases.md). Both journals use the
+authorized Session tenant. Add this section to the service configuration
+or set `TROGON_SECRETS_JOURNAL_LEASE_BOOT_FILE` to the absolute path.
+
+```toml
+[journal_lease]
+boot_file = "/etc/trogon/journal-issuers.toml"
+```
+
+Omit the setting to leave both issuers disabled. The resolved configuration
+dump reports the path without opening the file. A configured service
+refuses to start without Session issuance or with an incomplete pair.
+
+The following boot document grants Quinn and Remy access to their primary
+completion history. Only Quinn can use the sender recovery journal. Replace
+the service IDs with the exact outcome writer principals from the gateway.
+Each operation occupies one grant. Duplicate grants and wildcards are refused.
+
+```toml
+[primary_completions]
+capacity = 4
+xkey_seed = "file:///run/secrets/primary-issuer"
+grants = [
+  { service = "quinn", operation = "seal" },
+  { service = "quinn", operation = "open" },
+  { service = "remy", operation = "seal" },
+  { service = "remy", operation = "open" },
+]
+issuer_nats = { url = "tls://nats.internal:4222", creds = "/etc/trogon/primary-issuer.creds" }
+monitor_nats = { url = "tls://nats.internal:4222", creds = "/etc/trogon/primary-monitor.creds" }
+history_nats = { url = "tls://nats.internal:4222", creds = "/etc/trogon/primary-history.creds" }
+
+[sender_recoveries]
+capacity = 2
+xkey_seed = "file:///run/secrets/recovery-issuer"
+grants = [
+  { service = "quinn", operation = "seal" },
+  { service = "quinn", operation = "open" },
+]
+issuer_nats = { url = "tls://nats.internal:4222", creds = "/etc/trogon/recovery-issuer.creds" }
+monitor_nats = { url = "tls://nats.internal:4222", creds = "/etc/trogon/recovery-monitor.creds" }
+history_nats = { url = "tls://nats.internal:4222", creds = "/etc/trogon/recovery-history.creds" }
+```
+
+For a private CA, set `tls_ca` on each connection. For certificate
+authentication use the absolute `tls_cert` and `tls_key` paths together.
+Use six distinct identities separate from Session and release credentials.
+For replies allow each role its own
+`_INBOX.journal.<primary|recovery>.<issuer|monitor|history>.>` subscription,
+replacing both selectors with single tokens. The issuer handles exact
+lease requests and registry accounting. The monitor follows invalidations.
+The history reader needs only stream info and sequence reads.
+
+Dedicated overrides use `TROGON_SECRETS_JOURNAL_LEASE_`, then `PRIMARY_`
+or `RECOVERY_`, then `CAPACITY`, `XKEY_SEED` or a role and NATS field such
+as `HISTORY_NATS_TLS_CA`. Set secret fields to `env://NAME` or
+`file:///absolute/path` references. Keep the two issuer curve keys distinct
+from each other, Session and releases. Pin their public keys independently
+in the [gateway](../how-to/serve-team-rosters.md).
+
+The service starts broker, Session and release traffic only after both
+journal issuers report readiness. Losing either issuer stops the other
+and shuts down the service. Reconcile stored history before restarting.
+
 ## Runtime owners
 
 The runtime owners provide the admitted service principal IDs and per-tenant

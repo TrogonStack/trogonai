@@ -139,6 +139,12 @@ fn ordinary_entry_points_refuse_an_enabled_session_issuer() {
         ensure_session_lease_entry_point(&config, policy("open")),
         Err(SecretsServiceError::SessionLeasePolicyMismatch)
     ));
+    let mut configured = config.clone();
+    configured.journal_lease_boot_file = Some("/etc/trogon/journal.toml".into());
+    assert!(matches!(
+        ensure_session_lease_entry_point(&configured, session_lease.clone()),
+        Err(SecretsServiceError::JournalLeaseStartupRequired)
+    ));
     ensure_session_lease_entry_point(&config, session_lease)
         .expect("combined broker and issuer entry point may serve the exact policy");
 }

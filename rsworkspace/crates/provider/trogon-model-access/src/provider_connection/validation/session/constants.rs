@@ -16,8 +16,8 @@ pub const PRIMARY_INVOCATIONS_STREAM: &str = "PROVIDER_PRIMARY_INVOCATIONS";
 pub const PRIMARY_INVOCATIONS_SUBJECTS: &str = "model-access.invocations.primary.*.*";
 pub(super) const ACK_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub const PRIMARY_COMPLETIONS_STREAM: &str = "PROVIDER_PRIMARY_COMPLETIONS";
-pub(super) const COMPLETION_FILTER_SUFFIX: &str = ".model_access.v1.primary_completion.*.*";
+pub const PRIMARY_COMPLETIONS_STREAM: &str = trogon_session_store::PROVIDER_PRIMARY_COMPLETIONS_STREAM;
+pub(super) const COMPLETION_FILTER_SUFFIX: &str = trogon_session_store::PROVIDER_PRIMARY_COMPLETION_FILTER_SUFFIX;
 pub(super) const COMPLETION_KIND: &str = wire::CompleteAssistantMessage::FULL_NAME;
 
 pub(super) const MAX_LIFETIME: Duration = Duration::from_secs(60);

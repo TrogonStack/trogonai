@@ -3,6 +3,7 @@ use super::*;
 use crate::provider_connection::validation::session::{
     PRIMARY_COMPLETIONS_STREAM, SENDER_RECOVERY_STREAM, primary_completion_subjects, sender_recovery_subjects,
 };
+use JournalRole::{CompletionReader, Recipient, Recovery, RecoveryReader, Sender};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in super::super) enum JournalRole {
@@ -29,7 +30,6 @@ pub(super) struct JournalUsers(Vec<(JournalRole, KeyPair)>);
 
 impl JournalUsers {
     pub(super) fn provision(tenant: &TenantAccount, users: &mut Vec<serde_json::Value>) -> Self {
-        use JournalRole::*;
         let mut keys = Vec::new();
         for role in [Sender, Recipient, Recovery, CompletionReader, RecoveryReader] {
             let stream = match role {

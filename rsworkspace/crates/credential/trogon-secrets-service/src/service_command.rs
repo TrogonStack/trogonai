@@ -2,6 +2,8 @@ use clap::Subcommand;
 
 use super::ConfigCommand;
 use crate::broker::executor_authority::provisioning::ExecutorRegistrationCommand;
+#[cfg(feature = "connector-authority")]
+use crate::journal_series::JournalSeriesCommand;
 use crate::sealing_streams::SealingStreamsCommand;
 #[cfg(feature = "connector-authority")]
 use crate::session_series::SessionSeriesCommand;
@@ -35,5 +37,11 @@ pub enum ServiceCommand {
     SessionSeries {
         #[command(subcommand)]
         command: SessionSeriesCommand,
+    },
+    /// Initializes the first provider-journal sealing generation with operator and history NATS identities.
+    #[cfg(feature = "connector-authority")]
+    JournalSeries {
+        #[command(subcommand)]
+        command: JournalSeriesCommand,
     },
 }

@@ -1,5 +1,7 @@
 //! Broker permission probes for the least-privilege Session RPC owner identity.
 
+use super::JournalRole::{CompletionReader, Recipient, Recovery, RecoveryReader, Sender};
+use crate::provider_connection::validation::session::{PRIMARY_COMPLETIONS_STREAM, SENDER_RECOVERY_STREAM};
 use std::time::Duration;
 
 use async_nats::ServerError;
@@ -408,8 +410,6 @@ async fn plan_reader_cannot_publish_sources_or_read_approval_and_session_history
 
 #[tokio::test]
 async fn journal_roles_cannot_cross_stores_or_write_as_history_readers() {
-    use super::JournalRole::{CompletionReader, Recipient, Recovery, RecoveryReader, Sender};
-    use crate::provider_connection::validation::session::{PRIMARY_COMPLETIONS_STREAM, SENDER_RECOVERY_STREAM};
     let broker = Broker::start().await;
     let tenant = &broker.account_id;
     let completion = format!("{tenant}.model_access.v1.primary_completion.session.turn");

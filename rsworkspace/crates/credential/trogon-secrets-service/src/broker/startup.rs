@@ -32,6 +32,12 @@ mod connector_authorities;
 mod custody;
 #[cfg(feature = "connector-authority")]
 mod exchange;
+#[cfg(all(test, feature = "connector-authority"))]
+mod issuer_test_support;
+#[cfg(feature = "connector-authority")]
+mod journal_issuer_custody;
+#[cfg(feature = "connector-authority")]
+mod journal_series_init;
 #[cfg(feature = "connector-authority")]
 mod key_data_plane;
 #[cfg(feature = "connector-authority")]
@@ -52,6 +58,10 @@ pub use connector_authorities::{
 };
 #[cfg(feature = "connector-authority")]
 pub use exchange::{NativeConnectorExchange, NativeConnectorExchangeInputs, NativeConnectorExchangeRoute};
+#[cfg(feature = "connector-authority")]
+pub use journal_issuer_custody::ConfiguredJournalGenerationCustody;
+#[cfg(feature = "connector-authority")]
+pub use journal_series_init::{JournalSeriesOperatorError, UnsafeJournalSeriesRestore};
 #[cfg(feature = "connector-authority")]
 pub use key_data_plane::{ConfiguredKeyDataPlaneTokens, ConfiguredKeyDataPlaneTransport};
 #[cfg(feature = "connector-authority")]
@@ -431,8 +441,14 @@ pub enum BrokerStartupError {
     #[error("could not bind Session generation custody for the configured Session lease policy")]
     SessionGenerationCustody(#[source] crate::session_generation_custody::SessionGenerationCustodyError),
     #[cfg(feature = "connector-authority")]
+    #[error("could not bind Journal generation custody for the authorized tenant and journal store")]
+    JournalGenerationCustody(#[source] crate::journal_generation_custody::JournalGenerationCustodyError),
+    #[cfg(feature = "connector-authority")]
     #[error("the Session lease policy tenant is not present in the authorized tenant owners")]
     UnauthorizedSessionLeaseTenant,
+    #[cfg(feature = "connector-authority")]
+    #[error("the Journal lease tenant is not present in the authorized tenant owners")]
+    UnauthorizedJournalLeaseTenant,
     #[cfg(feature = "connector-authority")]
     #[error("could not load the Key Custody workload JWT")]
     KeyCustodyWorkloadJwt(#[from] trogon_key_custody::data_plane::FileJwtAssertionError),

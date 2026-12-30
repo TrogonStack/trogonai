@@ -139,6 +139,10 @@ fn shown(setting: ConfigSetting, raw: Option<String>, config: &ServiceConfig, us
             (SessionLeaseStartup::Enabled(_), Some(boot_file)) => path(boot_file.display().to_string()),
             (SessionLeaseStartup::Enabled(_), None) | (SessionLeaseStartup::Disabled, _) => SettingValue::Unset,
         },
+        ConfigSetting::JournalLeaseBootFile => match &config.journal_lease_boot_file {
+            Some(boot_file) => path(boot_file.display().to_string()),
+            None => SettingValue::Unset,
+        },
         // The environment may give a NATS secret inline, the way the NATS
         // tools read it, and such a secret is never shown.
         ConfigSetting::NatsNkey
@@ -199,13 +203,14 @@ fn flag(setting: ConfigSetting, args: &ServiceArgs) -> Option<String> {
 /// is not empty. The file holds no TLS switch.
 fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
     let text = |value: &Option<toml::Value>| value.as_ref().and_then(toml::Value::as_str).map(str::to_owned);
-    let (nats, broker, openbao, release, audit, session_lease) = (
+    let (nats, broker, openbao, release, audit, session_lease, journal_lease) = (
         &wire.nats,
         &wire.broker,
         &wire.openbao,
         &wire.release,
         &wire.audit,
         &wire.session_lease,
+        &wire.journal_lease,
     );
     match setting {
         ConfigSetting::NatsUrl => nats.url.clone(),
@@ -230,6 +235,7 @@ fn file(setting: ConfigSetting, wire: &ServiceConfigWire) -> Option<String> {
         ConfigSetting::SessionLeaseTenant => session_lease.tenant.clone(),
         ConfigSetting::SessionLeaseCapacity => session_lease.capacity.map(|capacity| capacity.to_string()),
         ConfigSetting::SessionLeaseBootFile => session_lease.boot_file.clone(),
+        ConfigSetting::JournalLeaseBootFile => journal_lease.boot_file.clone(),
         ConfigSetting::OpenBaoAddress => openbao.address.clone(),
         ConfigSetting::OpenBaoCa => openbao.ca.clone(),
         ConfigSetting::OpenBaoMount => openbao.mount.clone(),

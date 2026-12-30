@@ -46,11 +46,12 @@ pub enum ConfigSetting {
     SessionLeaseTenant,
     SessionLeaseCapacity,
     SessionLeaseBootFile,
+    JournalLeaseBootFile,
 }
 
 impl ConfigSetting {
     /// Every setting, in the order they are declared.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 40] = [
         Self::NatsUrl,
         Self::NatsCreds,
         Self::NatsNkey,
@@ -90,6 +91,7 @@ impl ConfigSetting {
         Self::SessionLeaseTenant,
         Self::SessionLeaseCapacity,
         Self::SessionLeaseBootFile,
+        Self::JournalLeaseBootFile,
     ];
 
     /// The key of the setting in the configuration file, when the file may
@@ -118,6 +120,7 @@ impl ConfigSetting {
             Self::SessionLeaseTenant => "session_lease.tenant",
             Self::SessionLeaseCapacity => "session_lease.capacity",
             Self::SessionLeaseBootFile => "session_lease.boot_file",
+            Self::JournalLeaseBootFile => "journal_lease.boot_file",
             Self::OpenBaoAddress => "openbao.address",
             Self::OpenBaoCa => "openbao.ca",
             Self::OpenBaoMount => "openbao.mount",
@@ -162,6 +165,7 @@ impl ConfigSetting {
             Self::SessionLeaseTenant => "TROGON_SECRETS_SESSION_LEASE_TENANT",
             Self::SessionLeaseCapacity => "TROGON_SECRETS_SESSION_LEASE_CAPACITY",
             Self::SessionLeaseBootFile => "TROGON_SECRETS_SESSION_LEASE_BOOT_FILE",
+            Self::JournalLeaseBootFile => "TROGON_SECRETS_JOURNAL_LEASE_BOOT_FILE",
             Self::OpenBaoAddress => "OPENBAO_ADDR",
             Self::OpenBaoCa => "OPENBAO_CA",
             Self::OpenBaoTlsDisabled => "OPENBAO_TLS_DISABLED",

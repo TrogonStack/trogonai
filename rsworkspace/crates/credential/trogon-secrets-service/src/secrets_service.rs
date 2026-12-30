@@ -929,6 +929,9 @@ fn ensure_session_lease_entry_point(
     config: &ServiceConfig,
     session_lease_served: crate::SessionLeaseStartup,
 ) -> Result<(), SecretsServiceError> {
+    if config.journal_lease_boot_file.is_some() {
+        return Err(SecretsServiceError::JournalLeaseStartupRequired);
+    }
     if config.session_lease != session_lease_served {
         return Err(SecretsServiceError::SessionLeasePolicyMismatch);
     }
@@ -936,6 +939,8 @@ fn ensure_session_lease_entry_point(
 }
 
 mod configured;
+#[cfg(feature = "connector-authority")]
+mod journal_startup;
 
 #[cfg(test)]
 mod tests;

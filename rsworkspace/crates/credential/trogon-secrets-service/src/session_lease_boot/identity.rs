@@ -8,7 +8,7 @@ use trogon_nats::{CredentialValue, Location, NKeySeed, NatsAuth, NatsConfig, Nat
 #[cfg(feature = "connector-authority")]
 use super::{SessionLeaseBootConfig, SessionLeaseBootError};
 
-pub(super) fn overlap(first: &NatsConfig, second: &NatsConfig) -> bool {
+pub(crate) fn overlap(first: &NatsConfig, second: &NatsConfig) -> bool {
     let ids = selectors(first);
     selectors(second).iter().any(|value| ids.contains(value))
 }
