@@ -1,9 +1,23 @@
 #!/usr/bin/env bash
 #MISE description="Check Console sign-in and Team membership across host replacement and Project revocation"
 #MISE tools={"aqua:FiloSottile/mkcert"="1.4.4"}
+#USAGE flag "--browser" help="Also drive two isolated sessions in installed Chrome or Chromium (CHROME_BIN)"
 set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"
+if [[ "${usage_browser:-false}" == true ]]; then
+  if [[ -z "${CHROME_BIN:-}" ]]; then
+    CHROME_BIN="$(command -v google-chrome || command -v chromium || true)"
+    if [[ -z "$CHROME_BIN" && "$(uname -s)" == Darwin ]]; then
+      CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+    fi
+  fi
+  if [[ ! -f "$CHROME_BIN" || ! -x "$CHROME_BIN" ]]; then
+    echo 'Set CHROME_BIN to an installed Chrome or Chromium executable.' >&2
+    exit 1
+  fi
+  export CHROME_BIN
+fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/trogonai-console-teams.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 # Generate a disposable CA without adding it to the machine's trust store.
@@ -17,3 +31,9 @@ cargo build --locked -p trogon-team-rpc --bin trogon-team-rpc
 cargo test --locked -p trogon-provider-gateway --bin trogon-provider-gateway \
   signed_console_team_membership_survives_host_replacement -- --ignored --nocapture | tee "$work/teams.log"
 grep -q 'test result: ok. 1 passed' "$work/teams.log"
+
+if [[ "${usage_browser:-false}" == true ]]; then
+  cargo test --locked -p trogon-provider-gateway --bin trogon-provider-gateway \
+    signed_console_team_browser_survives_host_replacement -- --ignored --nocapture | tee "$work/browser.log"
+  grep -q 'test result: ok. 1 passed' "$work/browser.log"
+fi
