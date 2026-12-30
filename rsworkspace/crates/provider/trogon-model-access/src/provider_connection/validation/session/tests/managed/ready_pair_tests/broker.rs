@@ -60,6 +60,8 @@ fn acp_prefix(caller: &str) -> &'static str {
 /// Only the launch owner may publish Session bindings and assignment inventory.
 fn host_denied_kv_writes() -> Vec<&'static str> {
     vec![
+        "$KV.TEAM_DIRECTORY.>",
+        "$KV.TEAM_ACP_SESSIONS.>",
         "$KV.TEAM_SESSIONS.>",
         "$KV.TEAM_SESSION_ASSIGNMENTS.>",
         "$KV.RESOURCE_HIERARCHY.>",
@@ -92,7 +94,9 @@ fn host_denied_publishes() -> Vec<String> {
         "SNAPSHOT",
         "MSG.DELETE",
     ] {
-        deny.push(format!("$JS.API.STREAM.{operation}.TEAM_AGENT_REGISTRY"));
+        for stream in ["TEAM_AGENT_REGISTRY", "KV_TEAM_DIRECTORY", "KV_TEAM_ACP_SESSIONS"] {
+            deny.push(format!("$JS.API.STREAM.{operation}.{stream}"));
+        }
     }
     for stream in [APPROVAL_STREAM, "PROVIDER_SENDER_RECOVERIES", "TEAM_AGENT_CONFIG"] {
         // Stream and consumer APIs place the stream name after one or

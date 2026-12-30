@@ -5,7 +5,8 @@ use trogon_team::input::{
 };
 use trogon_team_service::TeamServiceError as Error;
 
-use super::super::{Host, activity::retirement::participants};
+use super::super::Host;
+use trogonai_proto::peers::v1alpha1::AttachmentStatus;
 
 pub(super) struct Proof(AttachmentRef);
 
@@ -19,6 +20,12 @@ impl Proof {
     }
 }
 
+#[derive(Clone, Copy)]
+enum AttachmentGate<'a> {
+    Live(&'a Proof),
+    Lost(&'a Proof),
+}
+
 impl Host {
     // Both actor paths require the same current, prepared operation. A heartbeat
     // condition, an old reservation or a delivery approval cannot establish it.
@@ -28,8 +35,38 @@ impl Host {
         id: &str,
         worker: Option<(&TrustedPeerOwner, &Proof)>,
     ) -> Result<InputStreamId, Error> {
+        self.open_review_stream(
+            team,
+            id,
+            worker.map(|(owner, proof)| (owner, AttachmentGate::Live(proof))),
+        )
+        .await
+    }
+
+    /// Resolve a signed-review stream after the exact attachment has detached.
+    ///
+    /// Generic denial of live access is not authority. Callers must already have
+    /// an authenticated Detach success for `lost` and hold the preparation write
+    /// lock through withdrawal.
+    pub(super) async fn detached_input(
+        &self,
+        team: &str,
+        id: &str,
+        owner: &TrustedPeerOwner,
+        lost: &Proof,
+    ) -> Result<InputStreamId, Error> {
+        self.open_review_stream(team, id, Some((owner, AttachmentGate::Lost(lost))))
+            .await
+    }
+
+    async fn open_review_stream(
+        &self,
+        team: &str,
+        id: &str,
+        worker: Option<(&TrustedPeerOwner, AttachmentGate<'_>)>,
+    ) -> Result<InputStreamId, Error> {
         let directory = self.directory(Some(team)).await?;
-        let (sender, recipient) = participants(&directory, id)?;
+        let (sender, recipient) = directory.participants(id)?;
         let owner = recipient.binding.identity.owner();
         if worker.is_some_and(|(caller, _)| caller != owner)
             || !self.direct_allowed(&sender.binding, &recipient.binding).await?
@@ -77,7 +114,9 @@ impl Host {
             reference.connector_id.clone(),
             reference.generation,
         )?;
-        if worker.is_some_and(|(_, provided)| provided.0 != proof.0) {
+        if let Some((_, AttachmentGate::Live(provided) | AttachmentGate::Lost(provided))) = worker
+            && provided.0 != proof.0
+        {
             return Err(Error::Denied);
         }
         let session = self.access.resolve(owner.caller().as_str()).await?;
@@ -95,7 +134,16 @@ impl Host {
         if control.status != "active" {
             return Err(Error::Denied);
         }
-        guard_live_attachment(state, owner, &proof.0, chrono::Utc::now()).map_err(|_| Error::Denied)?;
+        if matches!(worker, Some((_, AttachmentGate::Lost(_)))) {
+            // The current attachment must match both the reservation and the
+            // authenticated Detach request. Lease expiry is insufficient.
+            if state.attachment.status.and_then(|s| s.as_known()) != Some(AttachmentStatus::ATTACHMENT_STATUS_DETACHED)
+            {
+                return Err(Error::Denied);
+            }
+        } else {
+            guard_live_attachment(state, owner, &proof.0, chrono::Utc::now()).map_err(|_| Error::Denied)?;
+        }
         let attempt = turn.attempt.ok_or(Error::InvalidHistory)?;
         let pin = format!(
             "{}.{}.{}",

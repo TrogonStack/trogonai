@@ -27,3 +27,13 @@ pub(crate) const PURPOSE_REVIEW_FOCUS: &str = "review_focus";
 /// An exclusive claim on independently issued inventory. A legacy publisher
 /// must never confirm this record and obtain its revocation receipt.
 pub(crate) const CLAIMED_BINDING_VERSION: u64 = 3;
+
+/// Protected KV bucket holding independent ACP Session owner inventory.
+pub(crate) const TEAM_ACP_SESSIONS: &str = "TEAM_ACP_SESSIONS";
+
+pub(crate) const ACP_SESSION_VERSION: u64 = 1;
+
+/// Protected KV bucket holding collaboration_ref → Team mappings.
+pub(crate) const TEAM_DIRECTORY: &str = "TEAM_DIRECTORY";
+
+pub(crate) const DIRECTORY_VERSION: u64 = 1;

@@ -341,28 +341,7 @@ async fn strict_mode_denies_unpinned_v1_owners_even_without_an_assignment_bucket
 async fn assignment_bucket_replacement_cannot_restore_a_revoked_session() -> TestResult {
     let fixture = Fixture::open().await?;
     let access = fixture.access.with_required_session_assignments();
-    let assignments = bucket(&fixture.js, TEAM_SESSION_ASSIGNMENTS).await?;
-    let mut owner = session_record("sol");
-    let mut pin = json!({
-        "broker_account": "broker", "namespace": "acp", "attempt_id": "first",
-        "start_digest": "33".repeat(32), "plan_digest": "11".repeat(32),
-        "configuration_digest": "01".repeat(32), "expires_at_ms": 4_102_444_800_000_u64
-    });
-    let key = ["broker", "acp", "managed-sol", "first"].map(hex::encode).join(".");
-    let mut record = owner.clone();
-    record
-        .as_object_mut()
-        .ok_or("owner")?
-        .extend(pin.as_object().ok_or("pin")?.clone());
-    let value = serde_json::to_vec(&record)?;
-    let revision = assignments.create(&key, value.clone().into()).await?;
-    pin["revision"] = json!(revision);
-    owner["version"] = json!(2);
-    owner["assignment"] = pin;
-    fixture
-        .sessions
-        .put(session_key("sol"), serde_json::to_vec(&owner)?.into())
-        .await?;
+    let (assignments, key, value, revision) = pin_assignment(&fixture.js, &fixture.sessions).await?;
     assert_eq!(access.resolve("sol").await?.agent_id, "sol");
     assignments.delete(&key).await?;
     assert_eq!(access.resolve("sol").await, Err(TeamServiceError::Denied));
@@ -420,3 +399,33 @@ async fn archived_agent_loses_access_even_when_pinned_revision_still_exists() ->
 }
 
 mod placement_feed_tests;
+
+async fn pin_assignment(
+    js: &jetstream::Context,
+    sessions: &kv::Store,
+) -> TestResult<(kv::Store, String, Vec<u8>, u64)> {
+    let assignments = bucket(js, TEAM_SESSION_ASSIGNMENTS).await?;
+    let mut owner = session_record("sol");
+    let mut pin = json!({
+        "broker_account": "broker", "namespace": "acp", "attempt_id": "first",
+        "start_digest": "33".repeat(32), "plan_digest": "11".repeat(32),
+        "configuration_digest": "01".repeat(32), "expires_at_ms": 4_102_444_800_000_u64
+    });
+    let key = ["broker", "acp", "managed-sol", "first"].map(hex::encode).join(".");
+    let mut record = owner.clone();
+    record
+        .as_object_mut()
+        .ok_or("owner")?
+        .extend(pin.as_object().ok_or("pin")?.clone());
+    let value = serde_json::to_vec(&record)?;
+    let revision = assignments.create(&key, value.clone().into()).await?;
+    pin["revision"] = json!(revision);
+    owner["version"] = json!(2);
+    owner["assignment"] = pin;
+    sessions
+        .put(session_key("sol"), serde_json::to_vec(&owner)?.into())
+        .await?;
+    Ok((assignments, key, value, revision))
+}
+
+mod runtime_inventory_tests;

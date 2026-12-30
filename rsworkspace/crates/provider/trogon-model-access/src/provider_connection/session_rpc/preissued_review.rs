@@ -14,13 +14,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
 use trogon_nats::NatsConfig;
-use trogon_peer_nats::{PeerRequesterConfig, PeerRpcClient};
+use trogon_peer_nats::{PeerAccount, PeerRequesterConfig, PeerRpcClient};
 use trogon_session_plan::{ManagedPlanSourceLease, ManagedReadyPlanIdentity, PlanOwners};
 use trogon_session_store::{
     AssistantOutcomeAuthority, AssistantStartAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey,
     UserMessageAuthority,
 };
-use trogon_team_nats::{TrustedTeamSessionRuntime, VerifiedBrokerAccount};
+use trogon_team_nats::{TeamRuntimeInventory, TrustedTeamSessionRuntime, VerifiedBrokerAccount};
 use trogon_team_rpc::{
     DirectAssignment, DirectRecovery, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError,
     run_enrolled_once, run_enrolled_sender_once,
@@ -85,6 +85,36 @@ pub struct OwnedSessionAssignment {
     pub runtime: TrustedTeamSessionRuntime,
     /// Unix milliseconds. Ownership also ends at the first approval deadline.
     pub expires_at_ms: u64,
+}
+
+impl OwnedSessionAssignment {
+    /// Resolve an owner's restricted Peer configuration against independent
+    /// provisioning before issuing an exclusive assignment for this launch.
+    pub async fn from_inventory(
+        ready: &VerifiedReadyRoute,
+        connection: &PreissuedSessionReview,
+        inventory: &TeamRuntimeInventory,
+        expires_at_ms: u64,
+    ) -> Result<Self, PreissuedSessionReviewError> {
+        let PeerAccount::TenantAccount { tenant } = connection.peer.account() else {
+            return Err(TeamBindingError::Assignment.into());
+        };
+        if connection.broker.as_str() != ready.launch().tenant.as_str() {
+            return Err(TeamBindingError::Assignment.into());
+        }
+        let runtime = inventory
+            .resolve(
+                ready.identity(),
+                &connection.broker,
+                tenant.as_str(),
+                connection.peer.caller().as_str(),
+                expires_at_ms,
+            )
+            .await
+            .map_err(|_| TeamBindingError::Assignment)?;
+        require_live_expiry(expires_at_ms)?;
+        Ok(Self { runtime, expires_at_ms })
+    }
 }
 
 enum TurnRole<'a> {

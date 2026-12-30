@@ -39,6 +39,9 @@ struct Options {
     /// Require assignment-backed Session bindings and deny legacy v1 owners.
     #[arg(long, requires = "managed_peers")]
     require_session_assignments: bool,
+    /// Require assignment, independent ACP provisioning and a current Team directory entry.
+    #[arg(long, requires = "managed_peers")]
+    require_runtime_inventory: bool,
     /// Enable role claims and review jobs with a provisioned Team role authority.
     #[arg(long, requires = "managed_peers")]
     managed_work: bool,
@@ -178,7 +181,9 @@ async fn main() -> Result<()> {
             handoff::vault_key(&SystemEnv)?,
         )
         .await?;
-        let host = if options.require_session_assignments {
+        let host = if options.require_runtime_inventory {
+            host.with_required_runtime_inventory().await?
+        } else if options.require_session_assignments {
             host.with_required_session_assignments()
         } else {
             host

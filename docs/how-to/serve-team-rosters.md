@@ -636,6 +636,100 @@ approved review form and a fresh nonce for the current turn. Neither
 flag authorizes a tool call or a human decision. Omit both flags for
 review before the prompt.
 
+## Resolve the Team and native Session independently
+
+Enable this check when the Team directory and the ACP provisioner can
+publish separate records. The Team host will deny access if either record
+is missing, revoked or inconsistent with the assignment.
+
+1. Provision `TEAM_DIRECTORY` and `TEAM_ACP_SESSIONS` as protected native
+   KV buckets in the tenant account. Follow the same storage restrictions
+   as `TEAM_SESSIONS`. Keep delete markers. Disable purge and eviction.
+   Never replace either bucket while a corresponding assignment exists.
+1. Give the directory service write access only to `TEAM_DIRECTORY`.
+   Call `TeamDirectory::register` with the logical tenant, Project,
+   collaboration reference and Team ID. One reference identifies one
+   Team within that tenant and Project.
+1. Give the ACP provisioner write access only to `TEAM_ACP_SESSIONS`.
+   After dedicating a native Session, issue a fresh caller ID.
+   Call `AcpSessionInventory::provision` with a `ProvisionedAcpSession`.
+   Include the authenticated broker account, logical tenant, Project,
+   stable Agent ID and revision, provider Session
+   namespace and ID, installation, native Session ID, caller,
+   collaboration reference and exclusive Unix expiry in milliseconds.
+   Obtain these values from the provisioning operation. Peer enrollment
+   and the broker account cannot establish the logical tenant.
+1. Give the Session owner and Team host read access to both buckets.
+   Keep Peer workers and the relay out of both. In the Session owner,
+   open `TeamRuntimeInventory` once. Call `resolve` with the verified
+   plan, verified broker account, authenticated tenant and caller, and
+   proposed assignment expiry.
+   Use the returned runtime for the assignment below. For an exclusive
+   handoff, call `OwnedSessionAssignment::from_inventory` with the
+   verified Ready route, restricted connection and open inventory.
+   The assignment must end by the ACP deadline.
+1. Start every Team host, including replacements, with
+   `--managed-peers --require-runtime-inventory`. This also requires
+   assignment-backed bindings. On each resolution the host checks both
+   records before and after checking Agent placement and membership.
+   Without this option the existing assignment settings still apply.
+
+Retain each revision. A retry with identical values returns the same
+revision. Use the respective owner's `revoke` method with the original
+record and revision. A revoked caller or collaboration reference cannot
+be reused. An ACP revocation affects one caller. Revoking a directory
+mapping affects every caller using that reference in that Project.
+After a lost reply, read the current record before retrying.
+
+### Publish or revoke a runtime record
+
+Each owner can run `team-runtime-inventory` with its own TLS operator
+TOML file. Use the `url`, `creds` and optional `ca` fields shown for the
+hierarchy feeds, with separate credentials for each role. The command
+opens existing buckets and accepts one JSON object of at most 4,096
+bytes on standard input. It prints only the status and revision.
+
+| Owner | Bucket | Subscribe |
+| --- | --- | --- |
+| Directory | `TEAM_DIRECTORY` | `_INBOX.teams.directory.>` |
+| ACP provisioner | `TEAM_ACP_SESSIONS` | `_INBOX.teams.acp.>` |
+
+For each owner, replace `B` with its bucket name. Allow publishing to
+`$JS.API.STREAM.INFO.KV_B`, `$JS.API.STREAM.MSG.GET.KV_B` and the
+owner's keys under `$KV.B.>`. Scope keys to the tenant using the first
+hex component. The directory key continues with the Project and
+collaboration reference. The ACP key continues with the caller.
+
+Supply `tenant_id`, `project_id`, `collaboration_ref` and `team_id`
+from the directory service. Record the returned revision.
+
+```sh
+team-runtime-inventory --operator-nats-file "$DIRECTORY_NATS_FILE" \
+  directory register < "$DIRECTORY_RECORD"
+```
+
+From the authenticated ACP provisioning result, supply `broker_account`,
+`tenant_id`, `project_id`, `agent_id`, `agent_revision`, `namespace`,
+`session_id`, `installation_id`, `native_session_id`, `caller_id`,
+`collaboration_ref` and `expires_at_ms`. The revision and expiry are
+positive integers. All other fields are strings.
+
+```sh
+team-runtime-inventory --operator-nats-file "$ACP_NATS_FILE" \
+  acp provision < "$ACP_RECORD"
+```
+
+To withdraw access, use the original object and its returned revision.
+Run only the command for the record you intend to revoke. A successful
+revocation reports the revision it removed.
+
+```sh
+team-runtime-inventory --operator-nats-file "$ACP_NATS_FILE" \
+  acp revoke --expected-revision "$ACP_REVISION" < "$ACP_RECORD"
+team-runtime-inventory --operator-nats-file "$DIRECTORY_NATS_FILE" \
+  directory revoke --expected-revision "$DIRECTORY_REVISION" < "$DIRECTORY_RECORD"
+```
+
 ## Enable private assignments
 
 Use one active Team host for a tenant account. Stop the old host before
@@ -644,8 +738,9 @@ preparation within that process. Keep the host and worker credentials separate.
 
 The packaged Team host reads Session bindings. Provision them in your
 Session owner with the `team-sessions` feature of `trogon-model-access`.
-Your deployment still supplies the authenticated runtime inventory,
-launch authority and dedicated ACP Sessions.
+Use [independent runtime records](#resolve-the-team-and-native-session-independently)
+for the mapping. Your deployment supplies the provisioners, launch
+authority and dedicated ACP Sessions.
 
 1. Provision the Checkout Team and add Quinn and Remy by their stable Agent
    IDs. Give each a dedicated ACP Session with its own prefix, a running
@@ -1172,7 +1267,12 @@ method on Peer subjects. Signed-in administrators use `GetSessionInput` and
 
 The host opens one Session-input history per accepted request and uses
 the same `--max-bytes` budget as other Team resources. Each history
-holds the request and at most one terminal decision.
+holds the request and at most one terminal decision. When a worker
+detaches, the host withdraws a pending choice for that exact connector,
+generation and reserved turn. An answer that committed first stays final.
+After a lost reply, retry the same detach while that generation is still
+current. A stale generation or an expired lease cannot withdraw another
+worker's request.
 
 ## Exercise an offline assignment
 

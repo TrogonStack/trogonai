@@ -6,7 +6,7 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail, ensure};
+use anyhow::Result;
 use serde::Deserialize;
 use trogon_nats::{Location, NatsAuth, NatsConfig, NatsTls};
 use trogon_std::env::ReadEnv;
@@ -80,22 +80,6 @@ pub fn exact_id(value: &str) -> bool {
         && value.trim() == value
         && !value.contains(['*', '>'])
         && !value.chars().any(char::is_control)
-}
-
-pub fn ensure_resource_name(label: &str, value: &str) -> Result<()> {
-    ensure!(
-        !value.is_empty() && value.trim() == value && !value.chars().any(char::is_control),
-        "{label} must be a non-empty name without leading/trailing whitespace or control characters"
-    );
-    Ok(())
-}
-
-pub fn ensure_subject_prefix(value: &str) -> Result<()> {
-    ensure_resource_name("subject-prefix", value)?;
-    if value.contains(['*', '>']) {
-        bail!("subject-prefix must be a concrete prefix without NATS wildcards");
-    }
-    Ok(())
 }
 
 #[cfg(test)]

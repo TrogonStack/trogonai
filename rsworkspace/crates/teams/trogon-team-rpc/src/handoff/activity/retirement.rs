@@ -10,34 +10,9 @@ use trogonai_proto::{
 };
 
 use super::{
-    ControlError, ControlHandoffRequest, Directory, Error, HandoffActivity, Host, Member, OutboxEntry, TeamCaller,
-    TeamScope, datetime_from_timestamp,
+    ControlError, ControlHandoffRequest, Error, HandoffActivity, Host, Member, OutboxEntry, TeamCaller, TeamScope,
+    datetime_from_timestamp,
 };
-
-pub(in crate::handoff) fn participants<'a>(
-    directory: &'a Directory,
-    id: &str,
-) -> Result<(&'a Member, &'a Member), Error> {
-    let mut matches = directory
-        .0
-        .iter()
-        .flat_map(|sender| &sender.history.state().outbox)
-        .filter(|entry| entry.message.message_id.as_deref() == Some(id));
-    let entry = matches.next().ok_or(Error::NotFound)?;
-    if matches.next().is_some() {
-        return Err(Error::InvalidHistory);
-    }
-    let sender = entry.message.sender_peer_id.as_deref().ok_or(Error::InvalidHistory)?;
-    let recipient = entry
-        .message
-        .recipient_peer_id
-        .as_deref()
-        .ok_or(Error::InvalidHistory)?;
-    Ok((
-        directory.target(sender).ok_or(Error::NotFound)?,
-        directory.target(recipient).ok_or(Error::NotFound)?,
-    ))
-}
 
 pub(super) fn candidate(recipient: &Member, entry: &OutboxEntry, id: &str) -> bool {
     !entry.private_role.is_set()

@@ -137,7 +137,32 @@ impl PeerRpcOperation<peer::EnrollRequest> for Host {
     }
 }
 local_operation!(HeartbeatRequest, HeartbeatResponse);
-local_operation!(DetachRequest, DetachResponse);
+
+impl PeerRpcOperation<peer::DetachRequest> for Host {
+    type Response = peer::DetachResponse;
+
+    async fn execute(
+        &self,
+        owner: &TrustedPeerOwner,
+        request: peer::DetachRequest,
+    ) -> Result<Self::Response, ServiceFault> {
+        if self.session_input_enabled() {
+            // Serialize with AnswerSessionInput so a signed choice cannot land
+            // after verified attachment loss but before withdrawal.
+            let _gate = self.preparation.write().await;
+            let reference = request.attachment_ref.clone();
+            let response = self.local_application(owner).await?.execute(owner, request).await?;
+            self.withdraw_detached_reviews(owner, reference.as_option().ok_or_else(|| fault(Error::InvalidInput))?)
+                .await
+                .map_err(fault)?;
+            Ok(response)
+        } else {
+            let _gate = self.preparation.read().await;
+            self.local_application(owner).await?.execute(owner, request).await
+        }
+    }
+}
+
 impl PeerRpcOperation<peer::RosterRequest> for Host {
     type Response = peer::RosterResponse;
     async fn execute(

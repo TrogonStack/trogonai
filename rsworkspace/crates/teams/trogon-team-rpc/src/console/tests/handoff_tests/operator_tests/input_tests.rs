@@ -1,8 +1,14 @@
 mod packaged_tests;
 use super::*;
 use async_nats::jetstream::kv;
+use std::num::NonZeroU32;
 use trogon_peer::{CallerId, TenantId as PeerTenantId, TrustedPeerOwner};
-use trogon_team_nats::{SessionInputGrantPublisher, SessionInputGrantReceipt, TrustedSessionInputGrant};
+use trogon_peer_nats::PeerRpcOperation;
+use trogon_team::input::{
+    AgentId, AttachmentId, CallerId as InputCallerId, InputPhase, InputScope, InputStreamId, ManagedSessionId,
+    PeerMessageId, RequestId,
+};
+use trogon_team_nats::{SessionInputGrantPublisher, SessionInputGrantReceipt, SessionInputs, TrustedSessionInputGrant};
 use trogon_team_service::TeamServiceError;
 
 const GET: &str = "/trogonai.teams.v1alpha1.TeamInputService/GetSessionInput";
@@ -76,6 +82,29 @@ fn answer(input: &SessionInput, decision: &str) -> AnswerSessionInputRequest {
         expected_revision: input.revision,
         decision: Some(decision.into()),
     }
+}
+
+/// Rebuild the durable stream key for the reserved turn under the shared handoff fixtures.
+fn reserved_review_stream(
+    handoff_id: &str,
+    request_id: &str,
+    connector_id: &str,
+    generation: u64,
+    attempt: u32,
+) -> Result<InputStreamId> {
+    let pin = format!("{}.{}.{}", hex::encode(connector_id), generation, attempt);
+    let attachment_id = format!("{pin}.{}.{}.{}", hex::encode("quinn"), 1u64, 1u64);
+    Ok(InputStreamId::try_from(InputScope {
+        tenant_id: "demo".into(),
+        project_id: "shop".into(),
+        team_id: "checkout".into(),
+        agent_id: AgentId::new("remy")?,
+        managed_session_id: ManagedSessionId::new("managed-remy")?,
+        caller_id: InputCallerId::new("remy")?,
+        attachment_id: AttachmentId::new(attachment_id)?,
+        peer_message_id: PeerMessageId::new(handoff_id)?,
+        request_id: RequestId::new(request_id)?,
+    })?)
 }
 
 #[tokio::test]
@@ -232,5 +261,151 @@ async fn signed_person_answers_a_prepared_direct_review_choice() -> Result<()> {
     invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
     invoke(&app, &operator, ANSWER, &approve, StatusCode::FORBIDDEN).await?;
     server.stop().await.map_err(|_| anyhow::anyhow!("stop replacement"))?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachment() -> Result<()> {
+    let broker = Broker::start().await?;
+    let service = broker.service().await?;
+    let setup = Setup::new(jetstream::new(service.clone())).await?;
+    let grants = inventory(&setup).await?;
+    let host = setup.input_host().await?;
+    let server = host.register(&service).await?;
+    setup.js.query_account().await?;
+    let operator = Operator::new().await?;
+    operator.activity(&setup, &host).await?;
+    let app = operator.router(&setup, &host);
+    let quinn = broker.rpc("quinn").await?;
+    let remy = broker.rpc("remy").await?;
+    let lead = quinn.enroll(&enrollment("quinn", "one")).await?;
+    let reviewer = remy.enroll(&enrollment("remy", "one")).await?;
+    let accepted = quinn
+        .send(&assignment(&lead, &reviewer, "session-input-detach-1"))
+        .await?;
+    let id = accepted
+        .message
+        .message_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("handoff"))?;
+    host.reconcile(0).await?;
+    let reference = &reviewer.attachment.attachment_ref;
+    let prepare = peer::PrepareBatchRequest {
+        attachment_ref: reference.clone(),
+        ..Default::default()
+    };
+    let prepared = remy.prepare_batch(&prepare).await?;
+    assert_eq!(prepared.batch.message_ids, [id]);
+    let reserved = remy
+        .prepare_batch(&peer::PrepareBatchRequest {
+            reserve_turn_for: Some(id.into()),
+            ..prepare
+        })
+        .await?;
+    let attempt = reserved
+        .reserved_turn_attempt
+        .ok_or_else(|| anyhow::anyhow!("reserved turn attempt"))?;
+    let owner = TrustedPeerOwner::new(PeerTenantId::new("demo")?, CallerId::new("remy")?);
+    let request = RequestSessionInputRequest {
+        handoff_id: Some(id.into()),
+        peer_id: reference.peer_id.clone(),
+        connector_id: reference.connector_id.clone(),
+        generation: reference.generation,
+    }
+    .encode_to_vec();
+    let pending = RequestSessionInputResponse::decode_from_slice(
+        &host.worker_input(&owner, "RequestSessionInput", &request).await?,
+    )?
+    .input;
+    assert_eq!(pending.state.as_deref(), Some("pending"));
+    let request_id = pending
+        .request_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("request id"))?;
+    let connector_id = reference
+        .connector_id
+        .as_deref()
+        .ok_or_else(|| anyhow::anyhow!("connector"))?;
+    let generation = reference.generation.ok_or_else(|| anyhow::anyhow!("generation"))?;
+    let stream = reserved_review_stream(id, request_id, connector_id, generation, attempt)?;
+    let capacity = NonZeroU32::new(16_777_216).ok_or_else(|| anyhow::anyhow!("capacity"))?;
+    let history = SessionInputs::open(setup.js.clone(), "demo", capacity).await?;
+    assert!(matches!(
+        history.read(&stream).await?.phase(),
+        InputPhase::Pending { .. }
+    ));
+    grant(&grants, &operator).await?;
+
+    let stale = peer::DetachRequest {
+        attachment_ref: peer::AttachmentRef {
+            generation: Some(generation + 1),
+            ..reference
+                .as_option()
+                .ok_or_else(|| anyhow::anyhow!("reference"))?
+                .clone()
+        }
+        .into(),
+    };
+    assert!(
+        PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, stale)
+            .await
+            .is_err(),
+        "wrong generation must not detach"
+    );
+    assert!(matches!(
+        history.read(&stream).await?.phase(),
+        InputPhase::Pending { .. }
+    ));
+
+    let detach = peer::DetachRequest {
+        attachment_ref: reference.clone(),
+    };
+    PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, detach.clone())
+        .await
+        .map_err(|_| anyhow::anyhow!("exact detach failed"))?;
+    assert!(matches!(
+        history.read(&stream).await?.phase(),
+        InputPhase::Withdrawn { .. }
+    ));
+    PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, detach)
+        .await
+        .map_err(|_| anyhow::anyhow!("idempotent detach failed"))?;
+    assert!(matches!(
+        history.read(&stream).await?.phase(),
+        InputPhase::Withdrawn { .. }
+    ));
+
+    invoke(
+        &app,
+        &operator,
+        ANSWER,
+        &answer(&pending, "correctness"),
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+    assert!(matches!(
+        host.worker_input(
+            &owner,
+            "GetSessionInput",
+            &GetSessionInputRequest {
+                peer_id: reference.peer_id.clone(),
+                connector_id: reference.connector_id.clone(),
+                generation: reference.generation,
+                ..get(id)
+            }
+            .encode_to_vec()
+        )
+        .await,
+        Err(TeamServiceError::Denied)
+    ));
+
+    server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
+    drop(app);
+    drop(host);
+    let reopened = SessionInputs::open(setup.js.clone(), "demo", capacity).await?;
+    assert!(matches!(
+        reopened.read(&stream).await?.phase(),
+        InputPhase::Withdrawn { .. }
+    ));
     Ok(())
 }
