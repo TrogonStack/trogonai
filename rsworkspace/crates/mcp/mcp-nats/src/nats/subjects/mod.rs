@@ -3,6 +3,7 @@ pub mod markers;
 pub mod methods;
 pub mod permissions;
 mod principal_peer;
+mod principal_reply_inbox;
 pub mod server;
 pub mod subscriptions;
 
@@ -12,6 +13,7 @@ pub use permissions::{
     CallerServerPublishSubject,
 };
 pub use principal_peer::{PrincipalPeerSubject, PrincipalPeerSubjectError};
+pub use principal_reply_inbox::{PrincipalReplyInbox, PrincipalReplyInboxError};
 
 #[cfg(test)]
 pub use methods::METHOD_TABLE;
