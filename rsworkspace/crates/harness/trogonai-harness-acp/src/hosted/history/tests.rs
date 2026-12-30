@@ -1,5 +1,7 @@
 use super::*;
 use serde_json::json;
+use trogonai_harness_gateway::{ToolCallProjection, portable_tool_call_id};
+use trogonai_harness_types::{ModelId, ProviderId};
 
 fn encode(messages: &[Message]) -> Result<Value, ()> {
     super::encode(messages, None)
@@ -38,6 +40,33 @@ fn statuses_and_reused_call_ids_survive_separate_batches() {
 }
 
 #[test]
+fn phased_text_does_not_prevent_reusing_a_nonportable_call_id() {
+    let route = ProviderSelection {
+        provider: ProviderId::Codex,
+        model: ModelId::new("gpt-5").expect("model"),
+    };
+    let calls = json!([{"id":"call:0","name":"lookup","input":{}}]);
+    let history = json!([
+        {"role":"assistant","text":"Checking.","phase":"commentary","toolCalls":calls},
+        {"role":"tool","toolCallId":"call:0","name":"lookup","text":"one","isError":false},
+        {"role":"assistant","toolCalls":calls},
+        {"role":"tool","toolCallId":"call:0","name":"lookup","text":"two","isError":false}
+    ]);
+    let messages = decode(serde_json::from_value(history.clone()).expect("history"), Some(&route)).expect("decode");
+    let projection = ToolCallProjection::new(&messages).expect("project both batches");
+    assert!(portable_tool_call_id(projection.resolve("call:0")));
+    assert_eq!(super::encode(&messages, Some(&route)).expect("export"), history);
+}
+
+#[test]
+fn a_tool_call_without_text_cannot_carry_a_phase() {
+    let mut history = encode(&pair(ToolStatus::Success)).expect("complete exchange");
+    assert!(decode_value(history.clone()).is_ok());
+    history[0]["phase"] = json!("commentary");
+    assert!(decode_value(history).is_err());
+}
+
+#[test]
 fn rich_results_preserve_image_order_and_validate_each_payload() {
     let mut history = json!([
         {"role":"assistant","toolCalls":[{"id":"a","name":"lookup","input":{"nested":[1,true]}}]},
@@ -59,7 +88,6 @@ fn a_host_cannot_restore_runtime_authority_or_local_files() {
         json!({"role":"user","text":"hi","images":[{"path":"local"}]}),
         json!({"role":"assistant","text":"hi","providerReplay":{}}),
         json!({"role":"assistant","text":"hi","phase":"system"}),
-        json!({"role":"assistant","phase":"commentary","toolCalls":[{"id":"a","name":"lookup","input":{}}]}),
         json!({"role":"assistant","toolCalls":[{"id":"a","name":"lookup","input":{},"provenance":"local"}]}),
     ] {
         assert!(decode_value(json!([message])).is_err());
