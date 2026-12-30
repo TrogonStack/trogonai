@@ -14,15 +14,29 @@ fn owner(bucket: &str, role: &str) -> serde_json::Value {
     })
 }
 
+fn reader(bucket: &str, role: &str) -> serde_json::Value {
+    json!({
+        "publish": [
+            format!("$JS.API.STREAM.INFO.KV_{bucket}"),
+            format!("$JS.API.STREAM.MSG.GET.KV_{bucket}")
+        ],
+        "subscribe": [format!("_INBOX.teams.{role}.>")]
+    })
+}
+
 #[tokio::test]
 async fn owners_publish_and_revoke_only_their_own_records() -> Result<()> {
     let setup = NatsToken::new("inventory-setup")?;
     let directory = NatsToken::new("directory-owner")?;
     let acp = NatsToken::new("acp-owner")?;
+    let directory_reader = NatsToken::new("directory-reader")?;
+    let acp_reader = NatsToken::new("acp-reader")?;
     let cluster = TlsJetStreamCluster::start(&[
         (setup.clone(), json!({"publish":["$JS.API.>"],"subscribe":["_INBOX.>"]})),
         (directory.clone(), owner("TEAM_DIRECTORY", "directory")),
         (acp.clone(), owner("TEAM_ACP_SESSIONS", "acp")),
+        (directory_reader.clone(), reader("TEAM_DIRECTORY", "directory")),
+        (acp_reader.clone(), reader("TEAM_ACP_SESSIONS", "acp")),
     ])
     .await;
     let config = cluster.config(&setup).context("setup")?;
@@ -46,9 +60,7 @@ async fn owners_publish_and_revoke_only_their_own_records() -> Result<()> {
     let directory_js = connect(&cluster.config(&directory).context("directory")?, &register).await?;
     let acp_js = connect(&cluster.config(&acp).context("ACP")?, &provision).await?;
     let mapping = serde_json::to_vec(&directory_json())?;
-    let mut session = acp_json();
-    session["expires_at_ms"] = json!(4_102_444_800_000_u64);
-    let record = serde_json::to_vec(&session)?;
+    let record = serde_json::to_vec(&live_acp_json())?;
     let registered = dispatch(&directory_js, register.clone(), &mapping).await?;
     let provisioned = dispatch(&acp_js, provision.clone(), &record).await?;
     assert_eq!(registered, ("registered", 1));
@@ -64,6 +76,35 @@ async fn owners_publish_and_revoke_only_their_own_records() -> Result<()> {
             Err(InventoryError::Open)
         ));
     }
+
+    let directory_check_js = connect(
+        &cluster.config(&directory_reader).context("directory reader")?,
+        &directory_check(registered.1),
+    )
+    .await?;
+    let acp_check_js = connect(
+        &cluster.config(&acp_reader).context("ACP reader")?,
+        &acp_check(provisioned.1),
+    )
+    .await?;
+    assert_eq!(
+        dispatch(&directory_check_js, directory_check(registered.1), &mapping).await?,
+        ("matched", registered.1)
+    );
+    assert_eq!(
+        dispatch(&acp_check_js, acp_check(provisioned.1), &record).await?,
+        ("matched", provisioned.1)
+    );
+    for (connection, command, input) in [
+        (&directory_check_js, acp_check(provisioned.1), &record),
+        (&acp_check_js, directory_check(registered.1), &mapping),
+    ] {
+        assert!(matches!(
+            dispatch(connection, command, input).await,
+            Err(InventoryError::Open)
+        ));
+    }
+
     let revoke = |revision| Command::Directory {
         action: DirectoryAction::Revoke {
             expected_revision: revision,
@@ -80,6 +121,10 @@ async fn owners_publish_and_revoke_only_their_own_records() -> Result<()> {
     };
     assert_eq!(dispatch(&acp_js, withdraw, &record).await?, ("revoked", provisioned.1));
     assert!(matches!(
+        dispatch(&acp_check_js, acp_check(provisioned.1), &record).await,
+        Err(InventoryError::Denied)
+    ));
+    assert!(matches!(
         dispatch(&acp_js, provision, &record).await,
         Err(InventoryError::Denied)
     ));
@@ -87,6 +132,10 @@ async fn owners_publish_and_revoke_only_their_own_records() -> Result<()> {
         dispatch(&directory_js, revoke(registered.1), &mapping).await?,
         ("revoked", registered.1)
     );
+    assert!(matches!(
+        dispatch(&directory_check_js, directory_check(registered.1), &mapping).await,
+        Err(InventoryError::NotFound)
+    ));
     assert!(matches!(
         dispatch(&directory_js, register, &mapping).await,
         Err(InventoryError::Denied)
