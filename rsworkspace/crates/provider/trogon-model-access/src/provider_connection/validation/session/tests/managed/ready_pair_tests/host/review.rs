@@ -42,6 +42,10 @@ impl Host {
 
     /// Wait until the signed human input for `id` is visible as pending.
     pub(in super::super) async fn pending_answer(&self, id: &str, decision: &str) -> Result<AnswerSessionInputRequest> {
+        Ok(self.pending_with_deadline(id, decision).await?.0)
+    }
+
+    async fn pending_with_deadline(&self, id: &str, decision: &str) -> Result<(AnswerSessionInputRequest, u64)> {
         let read = GetSessionInputRequest {
             project_id: ProjectId {
                 value: self.project.clone(),
@@ -73,14 +77,32 @@ impl Host {
         .await??;
         ensure!(pending.input.state.as_deref() == Some("pending") && pending.input.revision == Some(1));
         ensure!(pending.input.handoff_id == read.handoff_id && pending.input.choice.is_none());
-        Ok(AnswerSessionInputRequest {
+        let expires = pending
+            .input
+            .expires_at_ms
+            .ok_or_else(|| anyhow::anyhow!("missing review deadline"))?;
+        let answer = AnswerSessionInputRequest {
             project_id: read.project_id,
             team_id: read.team_id,
             handoff_id: read.handoff_id,
             request_id: pending.input.request_id.clone(),
             expected_revision: pending.input.revision,
             decision: Some(decision.into()),
-        })
+        };
+        Ok((answer, expires))
+    }
+
+    pub(in super::super) async fn unattended_review(&self, id: &str) -> Result<(AnswerSessionInputRequest, Duration)> {
+        let (answer, expires) = self.pending_with_deadline(id, "security").await?;
+        let now = SystemTime::now().duration_since(UNIX_EPOCH)?;
+        let remaining = Duration::from_millis(expires).saturating_sub(now);
+        ensure!(!remaining.is_zero() && remaining <= Duration::from_secs(30));
+        Ok((answer, remaining))
+    }
+
+    pub(in super::super) async fn reject_completed_answer(&self, answer: AnswerSessionInputRequest) -> Result<()> {
+        self.post(ANSWER, answer, StatusCode::FORBIDDEN).await?;
+        Ok(())
     }
 
     pub(in super::super) async fn reject_withdrawn_answer(&self, answer: AnswerSessionInputRequest) -> Result<()> {

@@ -3037,14 +3037,23 @@ once each. With both options, expect five passes and fourteen completions.
 mise run teams:live-handoff --apple --host-replacement --decline
 ```
 
+To leave a review unanswered, run the expiry check. The test waits
+through the signed request’s 30-second window. Remy must skip the model
+and Quinn must receive the fixed reply. A late decision cannot reopen
+the review.
+
+```sh
+mise run teams:live-handoff --apple --expiry
+```
+
 To check both ways of issuing an assignment, run the full two-agent suite.
 
 ```sh
 mise run teams:live-handoff --apple --all
 ```
 
-The five checks above use assignments issued before worker startup.
-Two more checks let each Session owner issue its own assignment and
+The checks above use assignments issued before worker startup.
+The full suite also lets each Session owner issue its own assignment and
 binding. Remy answers once autonomously and once after a signed choice.
 The owner must retire both records when its worker stops.
 
@@ -3053,7 +3062,7 @@ replaces the Team host. The replacement must acknowledge the pending
 reply without another model call. A separate check revokes Remy’s
 assignment while a signed choice is pending. The host must reject the
 late answer. Only the assignment author calls the model in that case.
-Neither Session receives a prompt. Expect nine passes and twenty-four
+Neither Session receives a prompt. Expect ten passes and twenty-six
 completions.
 
 The lost-response and withdrawal cases control the sender directly to

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 #MISE description="Verify local Team handoffs with a model executable"
-#USAGE flag "--all" help="Include both Session ownership paths, signed decline, assignment withdrawal and host replacement"
+#USAGE flag "--all" help="Check both Session ownership paths, signed decline, review expiry, assignment withdrawal and host replacement"
 #USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
 #USAGE flag "--decline" help="Also verify that a signed decline skips the reviewer model"
+#USAGE flag "--expiry" help="Also leave a signed review unanswered until the deadline"
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
 #USAGE flag "--hybrid" help="Run only the three-agent hybrid review cases in trogon-team-rpc over TLS"
 #
@@ -24,10 +25,12 @@ cases=(
   ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls
 )
 decline_case=ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls
+expiry_case=ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls
 withdrawn_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls
 APPLE="${usage_apple:-false}"
 HOST_REPLACEMENT="${usage_host_replacement:-false}"
 DECLINE="${usage_decline:-false}"
+EXPIRY="${usage_expiry:-false}"
 HYBRID="${usage_hybrid:-false}"
 scratch=""
 agent=""
@@ -38,8 +41,8 @@ die() {
 }
 
 if [[ "$HYBRID" == "true" ]]; then
-  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$HOST_REPLACEMENT" == "true" ]]; then
-    die "--hybrid cannot be combined with --all, --decline, or --host-replacement"
+  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" || "$HOST_REPLACEMENT" == "true" ]]; then
+    die "--hybrid cannot be combined with --all, --decline, --expiry or --host-replacement"
   fi
   TEST_TARGET="$HYBRID_TARGET"
   cases=(
@@ -49,6 +52,7 @@ if [[ "$HYBRID" == "true" ]]; then
 elif [[ "${usage_all:-false}" == "true" ]]; then
   HOST_REPLACEMENT=true
   DECLINE=true
+  EXPIRY=true
   cases+=(
     ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls
     ready_pair_joined_rpc_two_owned_guests_managed_over_tls
@@ -65,6 +69,9 @@ fi
 
 if [[ "$DECLINE" == "true" ]]; then
   cases+=("$decline_case")
+fi
+if [[ "$EXPIRY" == "true" ]]; then
+  cases+=("$expiry_case")
 fi
 
 cleanup() {
@@ -110,7 +117,8 @@ compile_apple_agent() {
 # Hybrid review requires author, session-remy twice, session-sage and
 # session-quinn once per case, with no other roles.
 require_results() {
-  awk -v expected="${cases[*]}" -v decline="$decline_case" -v withdrawn="$withdrawn_case" -v hybrid="$HYBRID" '
+  awk -v expected="${cases[*]}" -v decline="$decline_case" -v expired="$expiry_case" \
+      -v withdrawn="$withdrawn_case" -v hybrid="$HYBRID" '
     BEGIN {
       count = split(expected, names, " ")
       for (i = 1; i <= count; ++i) wanted[names[i]] = 1
@@ -142,7 +150,8 @@ require_results() {
       if (!ok || summaries != 1 || failed || passed != count) reject("unexpected live handoff test results")
       if (unexpected) reject("missing real-model completions or unexpected test activity")
       for (name in wanted) {
-        reviews = (hybrid == "true" ? 2 : (name == decline || name == withdrawn ? 0 : 1))
+        skipped = (name == decline || name == expired || name == withdrawn)
+        reviews = (hybrid == "true" ? 2 : (skipped ? 0 : 1))
         replies = (name == withdrawn ? 0 : 1)
         independent = (hybrid == "true" ? 1 : 0)
         if (seen[name] != 1 || calls[name, "author"] != 1 ||
@@ -181,6 +190,10 @@ else
   if [[ "$DECLINE" == "true" ]]; then
     completion_count=$((completion_count - 1))
     printf '%s\n' 'Checking that a signed decline skips the reviewer model...'
+  fi
+  if [[ "$EXPIRY" == "true" ]]; then
+    completion_count=$((completion_count - 1))
+    printf '%s\n' 'Checking that an unanswered review expires without invoking the reviewer...'
   fi
   if [[ "$HOST_REPLACEMENT" == "true" ]]; then
     printf '%s\n' 'Checking autonomous delivery, signed review, lost-response recovery and sender-worker loss across host replacement over TLS...'

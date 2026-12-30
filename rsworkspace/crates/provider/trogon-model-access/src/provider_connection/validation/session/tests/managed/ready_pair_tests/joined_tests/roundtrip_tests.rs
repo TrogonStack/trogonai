@@ -42,6 +42,8 @@ impl ManagedSession {
         let releases = custody.audit.releases().len();
         let owned = case.is_owned();
         let decline = matches!(case, JoinedRpc::ManagedAssignedDecline);
+        let expired = matches!(case, JoinedRpc::ManagedAssignedExpired);
+        let skipped = decline || expired;
         let withdrawn = matches!(case, JoinedRpc::ManagedAssignedWithdrawn);
         let signed = case.is_signed();
         let lost_worker = case.loses_worker();
@@ -324,14 +326,27 @@ impl ManagedSession {
                 assert!(give_host.send(host).is_ok());
                 return;
             }
-            if signed {
-                host.answer_review(&id, if decline { "decline" } else { "security" })
-                    .await
-                    .unwrap();
-            }
-            let reply = if decline {
-                // Decline skips the reviewer ACP client and Session turn. The
-                // correlated Peer reply is the fixed text, not a model answer.
+            let late_answer = if expired {
+                let (answer, remaining) = host.unattended_review(&id).await.unwrap();
+                // An unanswered request must not produce a reply before its deadline.
+                tokio::select! {
+                    biased;
+                    () = tokio::time::sleep(remaining) => {}
+                    _ = lead_prompts.next() => panic!("sender prompted before review expiry"),
+                    _ = review_prompts.next() => panic!("reviewer prompted without a decision"),
+                }
+                Some(answer)
+            } else {
+                if signed {
+                    host.answer_review(&id, if decline { "decline" } else { "security" })
+                        .await
+                        .unwrap();
+                }
+                None
+            };
+            let reply = if skipped {
+                // Decline and expiry skip the reviewer ACP client and Session
+                // turn. The correlated Peer reply is the fixed text, not a model answer.
                 "No review ran because the signed review choice was declined or expired.".to_owned()
             } else {
                 let prompt = check_review_prompt(&mut review_prompts, signed).await;
@@ -350,6 +365,9 @@ impl ManagedSession {
             };
             let prompt = check_review_prompt(&mut lead_prompts, false).await;
             ensure_assigned_prompt(&prompt, &reply).unwrap();
+            if let Some(answer) = late_answer {
+                host.reject_completed_answer(answer).await.unwrap();
+            }
             let page = host.activity().await.unwrap();
             assert_eq!(page.entries.len(), 2);
             assert!(
@@ -363,7 +381,7 @@ impl ManagedSession {
                     .any(|entry| entry.reply_to.as_ref() == Some(&id) && entry.reserved_turns == Some(1))
             );
             if managed {
-                assert_eq!(custody.audit.releases().len(), releases + if decline { 0 } else { 1 });
+                assert_eq!(custody.audit.releases().len(), releases + if skipped { 0 } else { 1 });
                 approvals::approve_exact_turn(broker, self, routes, &author, lead_turn, &prompt).await;
             }
             lead_provider
@@ -946,7 +964,7 @@ impl ManagedSession {
             )
         );
         let lead_runs = !withdrawn;
-        let review_runs = !decline && !withdrawn;
+        let review_runs = !skipped && !withdrawn;
         if managed {
             let spent = usize::from(lead_runs) + usize::from(review_runs);
             assert_eq!(custody.audit.releases().len(), releases + spent);
