@@ -31,6 +31,12 @@ fn invalid(reason: &'static str) -> anyhow::Error {
     anyhow::Error::msg(ContextRejected(reason))
 }
 
+impl crate::schedule::ScheduleSink for Engine {
+    fn accept_occurrence(&self, event: Event, workflow: &str) -> Result<()> {
+        self.accept(event, Some(workflow))
+    }
+}
+
 impl Engine {
     pub fn deliver(&self, event: Event) -> Result<()> {
         ensure!(
@@ -40,7 +46,7 @@ impl Engine {
         self.accept(event, None)
     }
 
-    pub(crate) fn accept(&self, event: Event, workflow: Option<&str>) -> Result<()> {
+    fn accept(&self, event: Event, workflow: Option<&str>) -> Result<()> {
         let mut conn = self.catalog.lock()?;
         let db = conn.transaction()?;
         let fingerprint = digest(&event)?;

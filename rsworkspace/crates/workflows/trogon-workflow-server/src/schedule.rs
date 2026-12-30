@@ -1,9 +1,9 @@
-use crate::{catalog, engine::Engine};
+use crate::catalog;
 use anyhow::{Context, Result, ensure};
 use async_nats::{HeaderMap, jetstream};
 use chrono::{DateTime, SecondsFormat};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{collections::BTreeSet, num::NonZeroU64};
 use trogon_nats::NatsToken;
 use trogon_scheduler_domain::domain::ScheduleId;
@@ -26,6 +26,18 @@ pub(super) struct Subscription {
 struct Binding {
     schedule_id: String,
     workflow: String,
+}
+
+#[derive(Serialize)]
+struct Occurrence {
+    schedule_id: String,
+    sequence: NonZeroU64,
+    occurrence_at: String,
+    data: Value,
+}
+
+pub(super) trait ScheduleSink {
+    fn accept_occurrence(&self, event: Event, workflow: &str) -> Result<()>;
 }
 
 impl Subscription {
@@ -56,7 +68,7 @@ impl Subscription {
         Ok(())
     }
 
-    pub(super) async fn consume(&self, js: &jetstream::Context, engine: &Engine, once: bool) -> Result<()> {
+    pub(super) async fn consume(&self, js: &jetstream::Context, sink: &impl ScheduleSink, once: bool) -> Result<()> {
         stream::consume(
             js,
             stream::Subscription {
@@ -66,13 +78,13 @@ impl Subscription {
                 claim_bucket: None,
             },
             &Scheduler,
-            |event| self.deliver(engine, event),
+            |event| self.deliver(sink, event),
             once,
         )
         .await
     }
 
-    fn deliver(&self, engine: &Engine, mut event: Event) -> Result<()> {
+    fn deliver(&self, sink: &impl ScheduleSink, mut event: Event) -> Result<()> {
         let id = event.payload["schedule_id"].as_str().context("missing schedule ID")?;
         let sequence = event.payload["sequence"]
             .as_u64()
@@ -82,7 +94,7 @@ impl Subscription {
         };
         // The listener verifies Nats-Msg-Id before we normalize retries of the same slot.
         event.id = format!("{id}:{sequence}");
-        engine.accept(event, Some(&binding.workflow))
+        sink.accept_occurrence(event, &binding.workflow)
     }
 }
 
@@ -104,7 +116,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &'static str) -> Result<Option<&'a s
 
 impl Connector for Scheduler {
     fn identity(&self) -> Value {
-        json!("scheduler.occurrence")
+        Value::from("scheduler.occurrence")
     }
 
     fn supports_claim_checks(&self) -> bool {
@@ -141,12 +153,12 @@ impl Connector for Scheduler {
             source: "scheduler.occurrence".into(),
             id: id.into(),
             approval: None,
-            payload: json!({
-                "schedule_id": schedule.to_string(),
-                "sequence": sequence,
-                "occurrence_at": at.to_rfc3339_opts(SecondsFormat::AutoSi, true),
-                "data": data,
-            }),
+            payload: serde_json::to_value(Occurrence {
+                schedule_id: schedule.to_string(),
+                sequence,
+                occurrence_at: at.to_rfc3339_opts(SecondsFormat::AutoSi, true),
+                data,
+            })?,
         }))
     }
 
