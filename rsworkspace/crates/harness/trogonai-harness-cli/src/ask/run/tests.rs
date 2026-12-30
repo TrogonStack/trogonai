@@ -1120,13 +1120,6 @@ fn a_configured_provider_without_its_key_is_named_with_the_variable_it_reads() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the guidance a person reads when no model is selected is the contract under test"
-    )
-)]
 fn ask_model_flag_runs_on_a_provider_with_nothing_saved_and_its_absence_is_refused() {
     let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
     let resolver = config_deps.credential_resolver();

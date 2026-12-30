@@ -36,6 +36,13 @@ pub struct TlsJetStreamCluster {
 }
 
 impl TlsJetStreamCluster {
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        allow(
+            serde_json_macro,
+            reason = "the cluster fixture embeds test-supplied permission objects in each generated NATS configuration"
+        )
+    )]
     pub async fn start(users: &[(NatsToken, Value)]) -> Self {
         let files = tempfile::tempdir().expect("create TLS cluster certificate directory");
         let network = format!("nats-tls-{}", Uuid::now_v7().simple());
