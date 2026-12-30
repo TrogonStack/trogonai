@@ -1,6 +1,6 @@
 //! Conversions between dead letters and their stored protobuf form.
 
-use trogonai_proto::board::watchers::{DeadLetterEventCase, v1};
+use trogonai_board_coordination_proto::watchers::{DeadLetterEventCase, v1};
 
 use super::values::DeadLetter;
 

@@ -7,7 +7,7 @@ use board_domain::gateway_ingress::{GatewayBinding, GatewayIntegration, Provider
 use board_runtime::access::Caller;
 use board_runtime::gateway_ingress::{GatewayPoisonReplayOutcome, GatewayReplayOperator};
 use connectrpc::{ErrorCode, RequestContext, Response, ServiceRequest, ServiceResult};
-use trogonai_proto::board::gateway_ingress::state_v1;
+use trogonai_board_coordination_proto::gateway_ingress::state_v1;
 
 fn integration_in(source: String, integration_id: String) -> RpcResult<GatewayIntegration> {
     GatewayIntegration::new(source, integration_id).map_err(invalid)

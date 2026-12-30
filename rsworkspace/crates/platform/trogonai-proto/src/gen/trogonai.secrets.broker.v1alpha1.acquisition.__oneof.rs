@@ -8,7 +8,7 @@ pub mod connector_credential_use {
     pub enum Binding {
         HttpProxy(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
             >,
         ),
         McpSession(
@@ -19,21 +19,12 @@ pub mod connector_credential_use {
     }
     impl ::buffa::Oneof for Binding {}
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
     > for Binding {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
         ) -> Self {
             Self::HttpProxy(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
-    > for ::core::option::Option<Binding> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
-        ) -> Self {
-            Self::Some(Binding::from(v))
         }
     }
     impl From<super::super::super::super::super::exchange::v1alpha1::McpGrantRef>

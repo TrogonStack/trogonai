@@ -566,7 +566,7 @@ pub struct StartConnectPrerequisites {
 pub struct ReadyStartConnect {
     pub reserve_connection: connections_v1::ReserveConnection,
     pub begin: BeginAuthorization,
-    pub connection: resources_v1::ConnectionResourceName,
+    pub connection: types::ConnectionResourceName,
     pub attempt: resources_v1::AuthorizationAttemptResourceName,
 }
 
@@ -740,7 +740,7 @@ impl StartConnectPrerequisites {
             expires_at: self.expires_at.into(),
             resource_parent: self.parent.clone().into(),
         });
-        let connection = resources_v1::ConnectionResourceName {
+        let connection = types::ConnectionResourceName {
             resource_parent: self.parent.clone().into(),
             connection_id: self.connection_id.into(),
         };
@@ -1368,7 +1368,7 @@ where
             .into(),
             action: action.control_action().into(),
             phase: control_v1::ControlRequestPhase::Committed.into(),
-            connection: resources_v1::ConnectionResourceName {
+            connection: types::ConnectionResourceName {
                 resource_parent: parent.clone().into(),
                 connection_id: connection_id.clone().into(),
             }
@@ -1626,7 +1626,7 @@ where
             .into(),
             action: control_v1::ControlAction::CancelConnect.into(),
             phase: control_v1::ControlRequestPhase::Committed.into(),
-            connection: resources_v1::ConnectionResourceName {
+            connection: types::ConnectionResourceName {
                 resource_parent: parent.clone().into(),
                 connection_id: connection_id.into(),
             }

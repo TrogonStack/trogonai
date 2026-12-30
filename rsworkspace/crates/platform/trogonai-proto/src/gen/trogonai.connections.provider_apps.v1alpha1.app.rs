@@ -848,8 +848,10 @@ pub struct GrantClientApp {
     /// Field 2: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// Field 6: `scope_ceiling`
     #[serde(
@@ -859,7 +861,7 @@ pub struct GrantClientApp {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub scope_ceiling: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     #[serde(flatten)]
     pub client_authentication: ::core::option::Option<
@@ -1158,13 +1160,15 @@ impl<'de> ::serde::Deserialize<'de> for GrantClientApp {
                 > = None;
                 let mut __f_issuer: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::Issuer,
-                        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                        >,
                     >,
                 > = None;
                 let mut __f_scope_ceiling: ::core::option::Option<
                     ::buffa::alloc::vec::Vec<
-                        super::super::types::v1alpha1::ProviderScope,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                     >,
                 > = None;
                 let mut __oneof_client_authentication: ::core::option::Option<
@@ -1195,8 +1199,10 @@ impl<'de> ::serde::Deserialize<'de> for GrantClientApp {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::Issuer,
-                                            ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -1206,14 +1212,14 @@ impl<'de> ::serde::Deserialize<'de> for GrantClientApp {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::alloc::vec::Vec<
-                                        super::super::types::v1alpha1::ProviderScope,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::alloc::vec::Vec<
-                                            super::super::types::v1alpha1::ProviderScope,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
                                         >,
                                         D::Error,
                                     > {
@@ -1225,12 +1231,12 @@ impl<'de> ::serde::Deserialize<'de> for GrantClientApp {
                         }
                         "clientSecretBasic" | "client_secret_basic" => {
                             let v: ::core::option::Option<
-                                super::super::super::secrets::v1alpha1::SecretRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::secrets::v1alpha1::SecretRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -1251,12 +1257,12 @@ impl<'de> ::serde::Deserialize<'de> for GrantClientApp {
                         }
                         "clientSecretPost" | "client_secret_post" => {
                             let v: ::core::option::Option<
-                                super::super::super::secrets::v1alpha1::SecretRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::secrets::v1alpha1::SecretRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -1277,12 +1283,12 @@ impl<'de> ::serde::Deserialize<'de> for GrantClientApp {
                         }
                         "signingKey" | "signing_key" => {
                             let v: ::core::option::Option<
-                                super::super::super::secrets::v1alpha1::SecretRef,
+                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::secrets::v1alpha1::SecretRef,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -1370,7 +1376,7 @@ pub struct OAuthClientApp {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub client_authentication_method: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ClientAuthenticationMethod,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
     >,
     /// Field 3: `client_secret`
     #[serde(
@@ -1379,8 +1385,10 @@ pub struct OAuthClientApp {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub client_secret: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// The private key that signs private_key_jwt assertions through SignJwt.
     ///
@@ -1391,8 +1399,10 @@ pub struct OAuthClientApp {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub signing_key: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Exact HTTPS callback URIs registered at the provider, one per
     /// environment on that environment's console host; a loopback HTTP URI only
@@ -1418,7 +1428,7 @@ pub struct OAuthClientApp {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub scope_ceiling: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Compared whole with the release's declared issuer or the discovered one
     /// (ADR#0092 Decision 3, R19).
@@ -1426,8 +1436,10 @@ pub struct OAuthClientApp {
     /// Field 7: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// The authorization server metadata snapshot this client was registered
     /// against, recorded on this stream. Present exactly when the release
@@ -1440,8 +1452,10 @@ pub struct OAuthClientApp {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub discovery_snapshot_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for OAuthClientApp {
@@ -1749,7 +1763,7 @@ pub struct ClientIdMetadataDocumentApp {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub client_authentication_method: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ClientAuthenticationMethod,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
     >,
     /// Field 3: `signing_key`
     #[serde(
@@ -1758,14 +1772,18 @@ pub struct ClientIdMetadataDocumentApp {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub signing_key: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 4: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// The authorization server metadata that advertised
     /// client_id_metadata_document_supported, recorded on this stream.
@@ -1773,8 +1791,10 @@ pub struct ClientIdMetadataDocumentApp {
     /// Field 5: `discovery_snapshot_digest`
     #[serde(rename = "discoverySnapshotDigest", alias = "discovery_snapshot_digest")]
     pub discovery_snapshot_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ClientIdMetadataDocumentApp {
@@ -1996,8 +2016,10 @@ pub struct KeyedApp {
     /// Field 2: `private_key`
     #[serde(rename = "privateKey", alias = "private_key")]
     pub private_key: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// The provider origin the app is registered at, in the issuer position of
     /// the app identity, since a keyed app has no OAuth issuer. The ADR is
@@ -2007,8 +2029,10 @@ pub struct KeyedApp {
     /// Field 3: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
 }
 impl ::core::fmt::Debug for KeyedApp {
@@ -2184,8 +2208,10 @@ pub struct DynamicClient {
     /// Field 2: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
     /// The authorization server metadata whose registration_endpoint was used,
     /// recorded on this stream.
@@ -2193,8 +2219,10 @@ pub struct DynamicClient {
     /// Field 3: `discovery_snapshot_digest`
     #[serde(rename = "discoverySnapshotDigest", alias = "discovery_snapshot_digest")]
     pub discovery_snapshot_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 4: `client_authentication_method`
     #[serde(
@@ -2203,7 +2231,7 @@ pub struct DynamicClient {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub client_authentication_method: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ClientAuthenticationMethod,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ClientAuthenticationMethod,
     >,
     /// Field 5: `client_secret`
     #[serde(
@@ -2212,8 +2240,10 @@ pub struct DynamicClient {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub client_secret: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// Field 6: `signing_key`
     #[serde(
@@ -2222,8 +2252,10 @@ pub struct DynamicClient {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub signing_key: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// The RFC 7592 registration access token; absent when the server issued
     /// none.
@@ -2235,8 +2267,10 @@ pub struct DynamicClient {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub registration_access_token: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     /// The registration_client_uri is capability-bearing and protected
     /// (ADR#0094 Decision 10), so the stream records only how it is held.

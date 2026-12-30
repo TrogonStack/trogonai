@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogonai_proto::connections::control::v1alpha1::{ControlFailureReason, ControlRequestPhase, ControlRequestRecord};
-use trogonai_proto::connections::resources::v1alpha1::ConnectionResourceName;
+use trogonai_proto::connections::types::v1alpha1::ConnectionResourceName;
 use trogonai_proto::connections::types::v1alpha1::{ConnectionId, ConnectionOwner, connection_owner};
 use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
 use trogonai_proto::secrets::v1alpha1::SecretVersionRef;

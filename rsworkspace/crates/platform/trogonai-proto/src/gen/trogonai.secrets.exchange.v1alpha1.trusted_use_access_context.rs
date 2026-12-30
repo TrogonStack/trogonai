@@ -15,8 +15,10 @@ pub struct TrustedUseAccessContext {
     /// Field 1: `request_digest`
     #[serde(rename = "requestDigest", alias = "request_digest")]
     pub request_digest: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 2: `tenant_account`
     #[serde(
@@ -28,8 +30,10 @@ pub struct TrustedUseAccessContext {
     /// Field 3: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// Field 4: `authorization_generation`
     #[serde(
@@ -83,17 +87,17 @@ pub struct TrustedUseAccessContext {
     /// Field 11: `audit_correlation_id`
     #[serde(rename = "auditCorrelationId", alias = "audit_correlation_id")]
     pub audit_correlation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::AuditCorrelationId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuditCorrelationId,
         >,
     >,
     /// Field 12: `credential_role`
     #[serde(rename = "credentialRole", alias = "credential_role")]
     pub credential_role: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::CredentialRoleName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::CredentialRoleName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialRoleName,
         >,
     >,
     /// V1 is admitted only for the Service actor kind, independently authenticated
@@ -102,8 +106,10 @@ pub struct TrustedUseAccessContext {
     /// Field 13: `receiver_principal`
     #[serde(rename = "receiverPrincipal", alias = "receiver_principal")]
     pub receiver_principal: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::PrincipalId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::PrincipalId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        >,
     >,
     /// Field 14: `receiver_xkey`
     #[serde(rename = "receiverXkey", alias = "receiver_xkey")]

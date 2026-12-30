@@ -18,24 +18,26 @@ pub struct StaticCandidateReservation {
     /// Field 2: `operator_id`
     #[serde(rename = "operatorId", alias = "operator_id")]
     pub operator_id: ::buffa::MessageField<
-        super::super::super::super::connections::types::v1alpha1::PrincipalId,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
         ::buffa::Inline<
-            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
         >,
     >,
     /// Field 3: `connection`
     #[serde(rename = "connection")]
     pub connection: ::buffa::MessageField<
-        super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         ::buffa::Inline<
-            super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
         >,
     >,
     /// Field 4: `candidate`
     #[serde(rename = "candidate")]
     pub candidate: ::buffa::MessageField<
-        super::super::super::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
     #[serde(flatten)]
     pub action: ::core::option::Option<
@@ -335,24 +337,26 @@ impl<'de> ::serde::Deserialize<'de> for StaticCandidateReservation {
                 > = None;
                 let mut __f_operator_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                         ::buffa::Inline<
-                            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                         >,
                     >,
                 > = None;
                 let mut __f_connection: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
                         ::buffa::Inline<
-                            super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
                         >,
                     >,
                 > = None;
                 let mut __f_candidate: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::v1alpha1::SecretRef,
-                        ::buffa::Inline<super::super::super::v1alpha1::SecretRef>,
+                        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                        ::buffa::Inline<
+                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                        >,
                     >,
                 > = None;
                 let mut __oneof_action: ::core::option::Option<
@@ -378,9 +382,9 @@ impl<'de> ::serde::Deserialize<'de> for StaticCandidateReservation {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                                             ::buffa::Inline<
-                                                super::super::super::super::connections::types::v1alpha1::PrincipalId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
                                             >,
                                         >,
                                     >()?,
@@ -391,9 +395,9 @@ impl<'de> ::serde::Deserialize<'de> for StaticCandidateReservation {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
                                             ::buffa::Inline<
-                                                super::super::super::super::connections::resources::v1alpha1::ConnectionResourceName,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionResourceName,
                                             >,
                                         >,
                                     >()?,
@@ -404,8 +408,10 @@ impl<'de> ::serde::Deserialize<'de> for StaticCandidateReservation {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::v1alpha1::SecretRef,
-                                            ::buffa::Inline<super::super::super::v1alpha1::SecretRef>,
+                                            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                                            ::buffa::Inline<
+                                                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+                                            >,
                                         >,
                                     >()?,
                             );

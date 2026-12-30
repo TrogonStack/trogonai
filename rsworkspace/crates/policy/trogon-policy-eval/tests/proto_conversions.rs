@@ -66,7 +66,7 @@ fn proto_egress_policy(destinations: &[(&str, u32)]) -> egress::EgressPermission
 
 fn proto_target_agent(value: &str) -> delegation::DelegationTarget {
     delegation::DelegationTarget {
-        target: proto_agent(value).into(),
+        target: Some(proto_agent(value).into()),
     }
 }
 

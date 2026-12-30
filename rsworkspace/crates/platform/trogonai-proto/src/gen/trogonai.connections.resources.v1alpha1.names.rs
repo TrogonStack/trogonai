@@ -16,14 +16,18 @@ pub struct ConnectorReleaseResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
     /// Field 2: `release_id`
     #[serde(rename = "releaseId", alias = "release_id")]
     pub release_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectorReleaseResourceName {
@@ -175,14 +179,18 @@ pub struct ProviderAppResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppParent,
+        >,
     >,
     /// Field 2: `provider_app_id`
     #[serde(rename = "providerAppId", alias = "provider_app_id")]
     pub provider_app_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderAppResourceName {
@@ -326,165 +334,6 @@ pub const __PROVIDER_APP_RESOURCE_NAME_JSON_ANY: ::buffa::type_registry::JsonAny
     from_json: ::buffa::type_registry::any_from_json::<ProviderAppResourceName>,
     is_wkt: false,
 };
-/// projects/{project}/connections/{connection}
-#[derive(Clone, PartialEq, Default)]
-#[derive(::serde::Serialize, ::serde::Deserialize)]
-#[serde(default)]
-pub struct ConnectionResourceName {
-    /// Field 1: `resource_parent`
-    #[serde(rename = "resourceParent", alias = "resource_parent")]
-    pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
-    >,
-    /// Field 2: `connection_id`
-    #[serde(rename = "connectionId", alias = "connection_id")]
-    pub connection_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionId>,
-    >,
-}
-impl ::core::fmt::Debug for ConnectionResourceName {
-    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
-        f.debug_struct("ConnectionResourceName")
-            .field("resource_parent", &self.resource_parent)
-            .field("connection_id", &self.connection_id)
-            .finish()
-    }
-}
-impl ConnectionResourceName {
-    /// Protobuf type URL for this message, for use with `Any::pack` and
-    /// `Any::unpack_if`.
-    ///
-    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
-    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.resources.v1alpha1.ConnectionResourceName";
-}
-::buffa::impl_default_instance!(ConnectionResourceName);
-impl ::buffa::MessageName for ConnectionResourceName {
-    const PACKAGE: &'static str = "trogonai.connections.resources.v1alpha1";
-    const NAME: &'static str = "ConnectionResourceName";
-    const FULL_NAME: &'static str = "trogonai.connections.resources.v1alpha1.ConnectionResourceName";
-    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.connections.resources.v1alpha1.ConnectionResourceName";
-}
-impl ::buffa::Message for ConnectionResourceName {
-    /// Returns the total encoded size in bytes.
-    ///
-    /// Accumulates in `u64` (which cannot overflow for in-memory
-    /// data) and saturates to `u32` at return, so a message whose
-    /// encoded size exceeds the 2 GiB protobuf limit yields a value
-    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
-    /// points reject, never a silently wrapped size.
-    #[allow(clippy::let_and_return)]
-    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        let mut size = 0u64;
-        if self.resource_parent.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.resource_parent.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
-                    + inner_size as u64;
-        }
-        if self.connection_id.is_set() {
-            let __slot = __cache.reserve();
-            let inner_size = self.connection_id.compute_size(__cache);
-            __cache.set(__slot, inner_size);
-            size
-                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
-                    + inner_size as u64;
-        }
-        ::buffa::saturate_size(size)
-    }
-    fn write_to(
-        &self,
-        __cache: &mut ::buffa::SizeCache,
-        buf: &mut impl ::buffa::EncodeSink,
-    ) {
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        if self.resource_parent.is_set() {
-            ::buffa::types::put_len_delimited_header(
-                1u32,
-                u64::from(__cache.consume_next()),
-                buf,
-            );
-            self.resource_parent.write_to(__cache, buf);
-        }
-        if self.connection_id.is_set() {
-            ::buffa::types::put_len_delimited_header(
-                2u32,
-                u64::from(__cache.consume_next()),
-                buf,
-            );
-            self.connection_id.write_to(__cache, buf);
-        }
-    }
-    fn merge_field(
-        &mut self,
-        tag: ::buffa::encoding::Tag,
-        buf: &mut impl ::buffa::bytes::Buf,
-        ctx: ::buffa::DecodeContext<'_>,
-    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
-        #[allow(unused_imports)]
-        use ::buffa::bytes::Buf as _;
-        #[allow(unused_imports)]
-        use ::buffa::Enumeration as _;
-        match tag.field_number() {
-            1u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.resource_parent.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
-            2u32 => {
-                ::buffa::encoding::check_wire_type(
-                    tag,
-                    ::buffa::encoding::WireType::LengthDelimited,
-                )?;
-                ::buffa::Message::merge_length_delimited(
-                    self.connection_id.get_or_insert_default(),
-                    buf,
-                    ctx,
-                )?;
-            }
-            _ => {
-                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
-            }
-        }
-        ::core::result::Result::Ok(())
-    }
-    fn clear(&mut self) {
-        self.resource_parent = ::buffa::MessageField::none();
-        self.connection_id = ::buffa::MessageField::none();
-    }
-}
-impl ::buffa::json_helpers::ProtoElemJson for ConnectionResourceName {
-    fn serialize_proto_json<S: ::serde::Serializer>(
-        v: &Self,
-        s: S,
-    ) -> ::core::result::Result<S::Ok, S::Error> {
-        ::serde::Serialize::serialize(v, s)
-    }
-    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
-        d: D,
-    ) -> ::core::result::Result<Self, D::Error> {
-        <Self as ::serde::Deserialize>::deserialize(d)
-    }
-}
-#[doc(hidden)]
-pub const __CONNECTION_RESOURCE_NAME_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
-    type_url: "type.googleapis.com/trogonai.connections.resources.v1alpha1.ConnectionResourceName",
-    to_json: ::buffa::type_registry::any_to_json::<ConnectionResourceName>,
-    from_json: ::buffa::type_registry::any_from_json::<ConnectionResourceName>,
-    is_wkt: false,
-};
 /// projects/{project}/authorization-attempts/{attempt}. The target Connection
 /// is an association inside this same custody parent, not a naming ancestor.
 #[derive(Clone, PartialEq, Default)]
@@ -494,14 +343,18 @@ pub struct AuthorizationAttemptResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `attempt_id`
     #[serde(rename = "attemptId", alias = "attempt_id")]
     pub attempt_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::AuthorizationAttemptId,
-        ::buffa::Inline<super::super::types::v1alpha1::AuthorizationAttemptId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for AuthorizationAttemptResourceName {
@@ -654,14 +507,18 @@ pub struct ProviderAccountClaimResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `claim_id`
     #[serde(rename = "claimId", alias = "claim_id")]
     pub claim_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountClaimId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountClaimId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountClaimId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ProviderAccountClaimResourceName {
@@ -814,14 +671,18 @@ pub struct ConnectionGrantResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProjectResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::ProjectResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProjectResourceParent,
+        >,
     >,
     /// Field 2: `grant_id`
     #[serde(rename = "grantId", alias = "grant_id")]
     pub grant_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantId,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionGrantResourceName {
@@ -974,14 +835,18 @@ pub struct CredentialResourceName {
     /// Field 1: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::types::v1alpha1::CredentialResourceParent,
-        ::buffa::Inline<super::super::types::v1alpha1::CredentialResourceParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CredentialResourceParent,
+        >,
     >,
     /// Field 2: `secret_ref`
     #[serde(rename = "secretRef", alias = "secret_ref")]
     pub secret_ref: ::buffa::MessageField<
-        super::super::super::secrets::v1alpha1::SecretRef,
-        ::buffa::Inline<super::super::super::secrets::v1alpha1::SecretRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CredentialResourceName {

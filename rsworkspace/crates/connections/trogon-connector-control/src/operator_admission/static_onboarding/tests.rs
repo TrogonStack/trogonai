@@ -237,8 +237,8 @@ fn project_parent(project: &str) -> types::ProjectResourceParent {
     }
 }
 
-fn connection_resource(project: &str, connection: &str) -> resources_v1::ConnectionResourceName {
-    resources_v1::ConnectionResourceName {
+fn connection_resource(project: &str, connection: &str) -> types::ConnectionResourceName {
+    types::ConnectionResourceName {
         resource_parent: project_parent(project).into(),
         connection_id: types::ConnectionId {
             value: connection.to_owned(),

@@ -13,7 +13,7 @@ pub mod registration_material_context {
         ),
         Platform(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PlatformResourceParent,
             >,
         ),
     }
@@ -24,21 +24,12 @@ pub mod registration_material_context {
         }
     }
     impl From<
-        super::super::super::super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PlatformResourceParent,
     > for Namespace {
         fn from(
-            v: super::super::super::super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PlatformResourceParent,
         ) -> Self {
             Self::Platform(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
-    > for ::core::option::Option<Namespace> {
-        fn from(
-            v: super::super::super::super::super::super::super::connections::types::v1alpha1::PlatformResourceParent,
-        ) -> Self {
-            Self::Some(Namespace::from(v))
         }
     }
     impl ::serde::Serialize for Namespace {
@@ -105,7 +96,7 @@ pub mod registration_material_receipt {
         ),
         Prepared(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::v1alpha1::SecretVersionRef,
+                ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
             >,
         ),
         Failed(
@@ -115,20 +106,12 @@ pub mod registration_material_receipt {
         ),
     }
     impl ::buffa::Oneof for Outcome {}
-    impl From<super::super::super::super::super::super::v1alpha1::SecretVersionRef>
+    impl From<::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef>
     for Outcome {
         fn from(
-            v: super::super::super::super::super::super::v1alpha1::SecretVersionRef,
+            v: ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
         ) -> Self {
             Self::Prepared(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<super::super::super::super::super::super::v1alpha1::SecretVersionRef>
-    for ::core::option::Option<Outcome> {
-        fn from(
-            v: super::super::super::super::super::super::v1alpha1::SecretVersionRef,
-        ) -> Self {
-            Self::Some(Outcome::from(v))
         }
     }
     impl From<

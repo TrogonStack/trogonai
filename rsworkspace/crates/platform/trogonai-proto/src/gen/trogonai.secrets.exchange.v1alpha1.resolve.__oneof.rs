@@ -8,7 +8,7 @@ pub mod resolve_for_trusted_use_request {
     pub enum Authorization {
         BindingRef(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
             >,
         ),
         McpGrantRef(::buffa::alloc::boxed::Box<super::super::super::McpGrantRef>),
@@ -16,21 +16,12 @@ pub mod resolve_for_trusted_use_request {
     }
     impl ::buffa::Oneof for Authorization {}
     impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
     > for Authorization {
         fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
+            v: ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingRef,
         ) -> Self {
             Self::BindingRef(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
-    > for ::core::option::Option<Authorization> {
-        fn from(
-            v: super::super::super::super::super::super::connections::types::v1alpha1::ProxyBindingRef,
-        ) -> Self {
-            Self::Some(Authorization::from(v))
         }
     }
     impl From<super::super::super::McpGrantRef> for Authorization {

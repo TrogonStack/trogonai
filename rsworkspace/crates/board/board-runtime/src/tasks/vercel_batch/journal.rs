@@ -6,7 +6,7 @@ use board_domain::{board::ChannelPath, thread::ThreadEvent};
 use buffa::Message;
 use trogon_decider::{EventEncode, EventType};
 use trogon_decider_nats::{CheckpointSequence, ProjectionCheckpointStore, TROGON_EVENT_TYPE};
-use trogonai_proto::board::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
+use trogonai_board_threads_proto::threads::v1::{TaskBatchManifest, TaskBatchReservationAttempt};
 
 use super::{VercelBatchReceipt, admission::Cancellation, manifest::decode_manifest};
 use crate::{Store, board_id, lookup_index::Checkpoint, tasks::TaskQueue};
@@ -61,9 +61,10 @@ impl Store {
                 kind == RESERVATIONS_CANCELLED,
             ))),
             CHUNK => {
-                let chunk =
-                    trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(&record.payload)
-                        .context(InvalidBatchJournalError("invalid batch event payload"))?;
+                let chunk = trogonai_board_threads_proto::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(
+                    &record.payload,
+                )
+                .context(InvalidBatchJournalError("invalid batch event payload"))?;
                 let mut next = 1;
                 while next < record.sequence {
                     let prior = self.stream().get_first_raw_message_by_subject(subject, next).await?;
@@ -146,7 +147,7 @@ impl Store {
                     .is_some_and(|value| value.as_str() == READY),
                 InvalidBatchJournalError("unexpected event after acceptance")
             );
-            let item = trogonai_proto::board::threads::v1::BatchThreadReady::decode_from_slice(&next.payload)
+            let item = trogonai_board_threads_proto::threads::v1::BatchThreadReady::decode_from_slice(&next.payload)
                 .context(InvalidBatchJournalError("invalid readiness payload"))?;
             ensure!(
                 item.index as usize == ready && manifest.thread_ids.get(ready) == Some(&item.thread),
@@ -201,10 +202,11 @@ impl Store {
                         .get(TROGON_EVENT_TYPE)
                         .is_some_and(|v| v.as_str() == CHUNK)
                     {
-                        let chunk = trogonai_proto::board::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(
-                            &prior.payload,
-                        )
-                        .context(InvalidBatchJournalError("invalid batch event payload"))?;
+                        let chunk =
+                            trogonai_board_threads_proto::threads::v1::BatchItemPlanChunkRecorded::decode_from_slice(
+                                &prior.payload,
+                            )
+                            .context(InvalidBatchJournalError("invalid batch event payload"))?;
                         if Some(&chunk.attempt_id) == decision.manifest.reservation_attempt_id.as_ref() {
                             ensure!(
                                 chunk.index as usize == fragments.len(),
@@ -269,7 +271,7 @@ impl Store {
                 self.ready_batch_thread(
                     board,
                     subject,
-                    trogonai_proto::board::threads::v1::BatchThreadReady {
+                    trogonai_board_threads_proto::threads::v1::BatchThreadReady {
                         index: index.try_into()?,
                         thread: item.thread_id.clone(),
                     },

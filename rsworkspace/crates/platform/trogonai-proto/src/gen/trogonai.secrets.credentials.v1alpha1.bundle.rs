@@ -14,8 +14,10 @@ pub struct TokenBundle {
     /// Field 1: `secret_version_ref`
     #[serde(rename = "secretVersionRef", alias = "secret_version_ref")]
     pub secret_version_ref: ::buffa::MessageField<
-        super::super::v1alpha1::SecretVersionRef,
-        ::buffa::Inline<super::super::v1alpha1::SecretVersionRef>,
+        ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::secrets::v1alpha1::SecretVersionRef,
+        >,
     >,
     /// The refresh token expiry, when the provider reports one. Absent means the
     /// provider did not say; a lapse is then learned from invalid_grant.
@@ -37,9 +39,9 @@ pub struct TokenBundle {
     /// Field 4: `granted_authority`
     #[serde(rename = "grantedAuthority", alias = "granted_authority")]
     pub granted_authority: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::GrantedAuthority,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::GrantedAuthority,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::GrantedAuthority,
         >,
     >,
     /// Explicit evidence, never a guessed provider timestamp. Known expiries
@@ -51,8 +53,10 @@ pub struct TokenBundle {
     /// Field 5: `access_expiry`
     #[serde(rename = "accessExpiry", alias = "access_expiry")]
     pub access_expiry: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::AccessExpiry,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::AccessExpiry>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AccessExpiry,
+        >,
     >,
 }
 impl ::core::fmt::Debug for TokenBundle {

@@ -279,8 +279,10 @@ pub struct ConnectorRelease {
     /// Field 1: `release_id`
     #[serde(rename = "releaseId", alias = "release_id")]
     pub release_id: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectorReleaseId,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectorReleaseId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseId,
+        >,
     >,
     /// Field 3: `definition`
     #[serde(rename = "definition")]
@@ -291,8 +293,10 @@ pub struct ConnectorRelease {
     /// Field 4: `definition_digest`
     #[serde(rename = "definitionDigest", alias = "definition_digest")]
     pub definition_digest: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 5: `definition_bytes`
     #[serde(
@@ -326,8 +330,10 @@ pub struct ConnectorRelease {
     /// Field 9: `resource_parent`
     #[serde(rename = "resourceParent", alias = "resource_parent")]
     pub resource_parent: ::buffa::MessageField<
-        super::super::super::types::v1alpha1::ConnectorReleaseParent,
-        ::buffa::Inline<super::super::super::types::v1alpha1::ConnectorReleaseParent>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseParent,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectorRelease {

@@ -15,9 +15,9 @@ pub struct EnsureProviderAccessRequest {
     /// Field 1: `grant_ref`
     #[serde(rename = "grantRef", alias = "grant_ref")]
     pub grant_ref: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectionGrantRef,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::ConnectionGrantRef,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
         >,
     >,
     /// Unique under this grant. Acceptance consumes it; a duplicate never issues
@@ -26,8 +26,10 @@ pub struct EnsureProviderAccessRequest {
     /// Field 2: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// Confirmation-key signature over a length-prefixed sequence of UTF-8
     /// strings: "connection-token-issuance-v1", grant resource_parent.project_id, grant id,
@@ -470,7 +472,7 @@ pub struct ProviderAccessFailure {
     /// Field 1: `result`
     #[serde(rename = "result", with = "::buffa::json_helpers::proto_enum")]
     pub result: ::buffa::EnumValue<
-        super::super::super::connections::types::v1alpha1::ConnectionUseResult,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
     >,
     /// Field 2: `limited_by`
     #[serde(
@@ -481,7 +483,7 @@ pub struct ProviderAccessFailure {
     )]
     pub limited_by: ::core::option::Option<
         ::buffa::EnumValue<
-            super::super::super::connections::types::v1alpha1::ConnectionRateLimitSource,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
         >,
     >,
     /// Field 3: `retry_after`
@@ -519,7 +521,7 @@ impl ProviderAccessFailure {
         mut self,
         value: impl Into<
             ::buffa::EnumValue<
-                super::super::super::connections::types::v1alpha1::ConnectionRateLimitSource,
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
             >,
         >,
     ) -> Self {

@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use async_nats::jetstream::{self, stream::Stream};
 use buffa::Message;
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 static MESSAGES: AtomicU64 = AtomicU64::new(1);
 
@@ -90,11 +90,11 @@ async fn tombstone(js: &jetstream::Context, issue: &board_domain::issue::Issue) 
             id: issue.id.clone(),
             number: issue.number,
             revision: issue.revision + 1,
-            channel: trogonai_proto::board::v1::ChannelPath { value: "dev".into() }.into(),
+            channel: trogonai_board_proto::v1::ChannelPath { value: "dev".into() }.into(),
             actor: "owner".into(),
-            principal: trogonai_proto::board::v1::Principal {
-                kind: Some(trogonai_proto::board::v1::__buffa::oneof::principal::Kind::Person(
-                    Box::new(trogonai_proto::board::v1::PrincipalId { value: "owner".into() }),
+            principal: trogonai_board_proto::v1::Principal {
+                kind: Some(trogonai_board_proto::v1::__buffa::oneof::principal::Kind::Person(
+                    Box::new(trogonai_board_proto::v1::PrincipalId { value: "owner".into() }),
                 )),
             }
             .into(),

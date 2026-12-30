@@ -1,9 +1,9 @@
-use trogonai_proto::board::threads::v1::{
+use trogonai_board_threads_proto::threads::v1::{
     __buffa::oneof::attachment::Source, Attachment, AttachmentLinked, AttachmentUnavailable, Content, Message, Receipt,
     Task, TaskChange, TaskCompletedEvent, TaskEvent, TaskOutputIntent, ThreadChange, TransferFenceAcquired,
     TransferFenceDeclined, TransferFenceReleased,
 };
-use trogonai_proto::files::types_v1alpha1::ClaimCheck;
+use trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck;
 
 use super::*;
 
@@ -103,7 +103,7 @@ fn tasks_and_messages_lose_their_private_fields() {
             attachments: vec![Attachment {
                 id: "att_1".into(),
                 source: Some(Source::Provider(Box::default())),
-                uploader: trogonai_proto::board::v1::Principal::default().into(),
+                uploader: trogonai_board_proto::v1::Principal::default().into(),
                 settled_attempt: 3,
                 ..Default::default()
             }],

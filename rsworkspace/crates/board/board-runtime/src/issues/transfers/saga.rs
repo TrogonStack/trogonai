@@ -4,7 +4,7 @@ use super::errors::Rejection;
 use super::thread_fence::FenceAction;
 use super::*;
 use board_domain::board::source_admission::Outcome;
-use trogonai_proto::issues::v1::TransferStep;
+use trogonai_board_issues_proto::v1::TransferStep;
 
 use super::constants::TRANSFER_LOCK_TIMEOUT_MS;
 

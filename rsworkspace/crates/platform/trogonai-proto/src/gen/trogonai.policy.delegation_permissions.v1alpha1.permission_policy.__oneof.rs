@@ -8,7 +8,7 @@ pub mod delegation_target {
     pub enum Target {
         AgentId(
             ::buffa::alloc::boxed::Box<
-                super::super::super::super::super::super::agents::agents::v1alpha1::AgentId,
+                ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
             >,
         ),
         AgentsUnder(
@@ -18,22 +18,12 @@ pub mod delegation_target {
         ),
     }
     impl ::buffa::Oneof for Target {}
-    impl From<
-        super::super::super::super::super::super::agents::agents::v1alpha1::AgentId,
-    > for Target {
+    impl From<::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId>
+    for Target {
         fn from(
-            v: super::super::super::super::super::super::agents::agents::v1alpha1::AgentId,
+            v: ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
         ) -> Self {
             Self::AgentId(::buffa::alloc::boxed::Box::new(v))
-        }
-    }
-    impl From<
-        super::super::super::super::super::super::agents::agents::v1alpha1::AgentId,
-    > for ::core::option::Option<Target> {
-        fn from(
-            v: super::super::super::super::super::super::agents::agents::v1alpha1::AgentId,
-        ) -> Self {
-            Self::Some(Target::from(v))
         }
     }
     impl From<::trogonai_base_proto::trogon::hierarchy::v1alpha1::NodeId> for Target {

@@ -5,7 +5,7 @@ package trogonai.files.imports.v1alpha1;
 import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "trogonai/files/imports/v1alpha1/abandonment_cause.proto";
-import "trogonai/files/imports/v1alpha1/fetch_failure_reason.proto";
+import "trogonai/files/types/v1alpha1/fetch_failure_reason.proto";
 import "trogonai/files/types/v1alpha1/file_import_id.proto";
 
 // Terminal failure for the named attempt.
@@ -15,7 +15,7 @@ message FileFetchFailed {
     features.field_presence = LEGACY_REQUIRED,
     (buf.validate.field).uint32.gt = 0
   ];
-  FetchFailureReason reason = 3 [features.field_presence = LEGACY_REQUIRED];
+  trogonai.files.types.v1alpha1.FetchFailureReason reason = 3 [features.field_presence = LEGACY_REQUIRED];
   // Whether a user retry can plausibly succeed. It never causes an automatic
   // retry.
   bool retryable = 4 [features.field_presence = LEGACY_REQUIRED];

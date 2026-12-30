@@ -368,8 +368,10 @@ pub struct UserExchangeGrant {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub actor_app_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
     #[serde(flatten)]
     pub subject_source: ::core::option::Option<
@@ -612,8 +614,10 @@ impl<'de> ::serde::Deserialize<'de> for UserExchangeGrant {
             ) -> ::core::result::Result<UserExchangeGrant, A::Error> {
                 let mut __f_actor_app_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ProviderAppRef,
-                        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+                        >,
                     >,
                 > = None;
                 let mut __oneof_subject_source: ::core::option::Option<
@@ -626,9 +630,9 @@ impl<'de> ::serde::Deserialize<'de> for UserExchangeGrant {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ProviderAppRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ProviderAppRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
                                             >,
                                         >,
                                     >()?,
@@ -662,12 +666,12 @@ impl<'de> ::serde::Deserialize<'de> for UserExchangeGrant {
                         }
                         "linkedGrant" | "linked_grant" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::ConnectionRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::ConnectionRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -943,14 +947,18 @@ pub struct McpOAuthAuthorization {
     /// Field 1: `resource_uri`
     #[serde(rename = "resourceUri", alias = "resource_uri")]
     pub resource_uri: ::buffa::MessageField<
-        super::super::types::v1alpha1::CanonicalResourceUri,
-        ::buffa::Inline<super::super::types::v1alpha1::CanonicalResourceUri>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::CanonicalResourceUri,
+        >,
     >,
     /// Field 2: `issuer`
     #[serde(rename = "issuer")]
     pub issuer: ::buffa::MessageField<
-        super::super::types::v1alpha1::Issuer,
-        ::buffa::Inline<super::super::types::v1alpha1::Issuer>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Issuer,
+        >,
     >,
 }
 impl ::core::fmt::Debug for McpOAuthAuthorization {
@@ -1821,8 +1829,10 @@ pub struct ConnectionConfiguration {
     /// Field 2: `connector_release_ref`
     #[serde(rename = "connectorReleaseRef", alias = "connector_release_ref")]
     pub connector_release_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectorReleaseRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectorReleaseRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorReleaseRef,
+        >,
     >,
     /// The client identity presented to the provider. Absent only for methods
     /// that present none, such as an API credential, basic or none.
@@ -1834,8 +1844,10 @@ pub struct ConnectionConfiguration {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_app_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAppRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAppRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAppRef,
+        >,
     >,
     /// The kind of provider subject the connection acts as. A different kind is a
     /// different connection.
@@ -1847,7 +1859,7 @@ pub struct ConnectionConfiguration {
         with = "::buffa::json_helpers::proto_enum"
     )]
     pub actor_subject_kind: ::buffa::EnumValue<
-        super::super::types::v1alpha1::ProviderSubjectKind,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderSubjectKind,
     >,
     /// What the connection asked for. Requested scopes never prove what was
     /// granted; the granted authority is recorded on activation.
@@ -1860,7 +1872,7 @@ pub struct ConnectionConfiguration {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub requested_scopes: ::buffa::alloc::vec::Vec<
-        super::super::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Field 6: `authentication`
     #[serde(rename = "authentication")]
@@ -2114,8 +2126,10 @@ pub struct CommittedConfiguration {
     /// Field 2: `configuration_digest`
     #[serde(rename = "configurationDigest", alias = "configuration_digest")]
     pub configuration_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Field 3: `configuration_bytes`
     #[serde(

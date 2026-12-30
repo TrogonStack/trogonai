@@ -181,12 +181,12 @@ impl<'de> ::serde::Deserialize<'de> for DelegationTarget {
                     match key.as_str() {
                         "agentId" | "agent_id" => {
                             let v: ::core::option::Option<
-                                super::super::super::agents::agents::v1alpha1::AgentId,
+                                ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::agents::agents::v1alpha1::AgentId,
+                                            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
                                         >::new(),
                                     ),
                                 )?;

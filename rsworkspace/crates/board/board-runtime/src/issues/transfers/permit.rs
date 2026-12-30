@@ -7,7 +7,7 @@ use board_domain::{
     issue_book::{IssueLocation, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection},
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
-use trogonai_proto::board::v1::{ChannelPath, TransferPermit};
+use trogonai_board_proto::v1::{ChannelPath, TransferPermit};
 
 use super::ledger::commit_transfer_at;
 use crate::{Family, Store};

@@ -167,8 +167,10 @@ pub struct ConnectionsUnder {
     /// Field 1: `project_id`
     #[serde(rename = "projectId", alias = "project_id")]
     pub project_id: ::buffa::MessageField<
-        super::super::super::projects::projects::v1alpha1::ProjectId,
-        ::buffa::Inline<super::super::super::projects::projects::v1alpha1::ProjectId>,
+        ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::projects::projects::v1alpha1::ProjectId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ConnectionsUnder {
@@ -461,12 +463,12 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionTarget {
                     match key.as_str() {
                         "connectionId" | "connection_id" => {
                             let v: ::core::option::Option<
-                                super::super::super::connections::types::v1alpha1::ConnectionId,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::super::connections::types::v1alpha1::ConnectionId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionId,
                                         >::new(),
                                     ),
                                 )?;
@@ -567,8 +569,10 @@ pub struct ConnectionCeiling {
     /// Field 1: `connector_id`
     #[serde(rename = "connectorId", alias = "connector_id")]
     pub connector_id: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::ConnectorId,
-        ::buffa::Inline<super::super::super::connections::types::v1alpha1::ConnectorId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectorId,
+        >,
     >,
     /// Field 3: `scopes`
     #[serde(
@@ -577,7 +581,7 @@ pub struct ConnectionCeiling {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub scopes: ::buffa::alloc::vec::Vec<
-        super::super::super::connections::types::v1alpha1::ProviderScope,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderScope,
     >,
     /// Field 4: `mcp_tools`
     #[serde(
@@ -587,7 +591,7 @@ pub struct ConnectionCeiling {
         deserialize_with = "::buffa::json_helpers::null_as_default"
     )]
     pub mcp_tools: ::buffa::alloc::vec::Vec<
-        super::super::super::connections::types::v1alpha1::McpToolName,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
     >,
     /// Field 5: `http_requests`
     #[serde(
@@ -596,9 +600,9 @@ pub struct ConnectionCeiling {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub http_requests: ::buffa::MessageField<
-        super::super::super::connections::types::v1alpha1::HttpRequestRestrictions,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
         ::buffa::Inline<
-            super::super::super::connections::types::v1alpha1::HttpRequestRestrictions,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::HttpRequestRestrictions,
         >,
     >,
 }
@@ -851,7 +855,7 @@ pub struct ConnectionPermit {
     )]
     pub modes: ::buffa::alloc::vec::Vec<
         ::buffa::EnumValue<
-            super::super::super::connections::types::v1alpha1::ConnectionUseMode,
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
         >,
     >,
     /// Field 3: `ceiling`

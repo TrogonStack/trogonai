@@ -12,7 +12,7 @@ use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_nats::record_stream_message;
 use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
-use trogonai_proto::issues::v1;
+use trogonai_board_issues_proto::v1;
 
 use super::{TransferEvent, errors::ContentError};
 use crate::{

@@ -10,14 +10,18 @@ pub struct GetFileImportRequest {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `requester_ref`
     #[serde(rename = "requesterRef", alias = "requester_ref")]
     pub requester_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::RequesterRef,
-        ::buffa::Inline<super::super::types::v1alpha1::RequesterRef>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::RequesterRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for GetFileImportRequest {
@@ -168,8 +172,10 @@ pub struct GetFileImportResponse {
     /// Field 1: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Field 2: `status`
     #[serde(rename = "status")]
@@ -770,8 +776,10 @@ pub struct FileImportStoredStatus {
     /// Field 1: `claim_check`
     #[serde(rename = "claimCheck", alias = "claim_check")]
     pub claim_check: ::buffa::MessageField<
-        super::super::types::v1alpha1::ClaimCheck,
-        ::buffa::Inline<super::super::types::v1alpha1::ClaimCheck>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::ClaimCheck,
+        >,
     >,
     /// Field 2: `size`
     #[serde(rename = "size", with = "::buffa::json_helpers::uint64")]
@@ -980,7 +988,9 @@ pub const __FILE_IMPORT_STORED_STATUS_JSON_ANY: ::buffa::type_registry::JsonAnyE
 pub struct FileImportFailedStatus {
     /// Field 1: `reason`
     #[serde(rename = "reason", with = "::buffa::json_helpers::proto_enum")]
-    pub reason: ::buffa::EnumValue<FetchFailureReason>,
+    pub reason: ::buffa::EnumValue<
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FetchFailureReason,
+    >,
     /// Field 2: `retryable`
     #[serde(rename = "retryable", with = "::buffa::json_helpers::proto_bool")]
     pub retryable: bool,

@@ -14,8 +14,10 @@ pub struct CandidateRef {
     /// Field 2: `content_digest`
     #[serde(rename = "contentDigest", alias = "content_digest")]
     pub content_digest: ::buffa::MessageField<
-        super::super::agents::v1alpha1::Digest,
-        ::buffa::Inline<super::super::agents::v1alpha1::Digest>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::Digest,
+        >,
     >,
 }
 impl ::core::fmt::Debug for CandidateRef {

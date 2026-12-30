@@ -11,9 +11,6 @@
 #[cfg(any(
     feature = "domain-codegen",
     feature = "gateway",
-    feature = "board",
-    feature = "board-issues",
-    feature = "tenants",
     feature = "peers",
     feature = "teams",
     feature = "files",
@@ -55,15 +52,8 @@ pub use trogonai_base_proto::convert;
 #[cfg(feature = "gateway")]
 pub mod gateway;
 
-#[cfg(feature = "board")]
-pub mod board;
-
-#[cfg(feature = "board-issues")]
-pub mod issues;
 #[cfg(feature = "schedules")]
 pub mod scheduler;
-#[cfg(feature = "tenants")]
-pub mod tenants;
 
 #[cfg(feature = "decider")]
 pub use trogonai_base_proto::trogonai::decider;
@@ -102,7 +92,7 @@ pub mod google;
 pub use crate::r#gen::trogonai::rex;
 
 #[cfg(any(feature = "policy", feature = "evaluation"))]
-pub use crate::r#gen::trogonai::policy;
+pub mod policy;
 
 #[cfg(feature = "model-access")]
 pub use crate::r#gen::trogonai::model_access;
@@ -110,7 +100,7 @@ pub use crate::r#gen::trogonai::model_access;
 pub use crate::r#gen::trogonai::nats as nats_administration;
 
 #[cfg(any(feature = "audit", feature = "policy"))]
-pub use crate::r#gen::trogonai::platform;
+pub mod platform;
 
 #[cfg(feature = "sealing")]
 pub use crate::r#gen::trogonai::platform::sealing;
@@ -122,16 +112,16 @@ pub use crate::r#gen::trogonai::platform::key_custody;
 pub use crate::r#gen::trogonai::session;
 
 #[cfg(feature = "secrets-exchange")]
-pub use crate::r#gen::trogonai::secrets;
+pub mod secrets;
 
 #[cfg(feature = "evaluation")]
 pub mod evaluation;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "files"))]
-pub use crate::r#gen::trogonai::connections;
+pub mod connections;
 
 #[cfg(feature = "credential-broker")]
-pub use crate::r#gen::trogonai::tools;
+pub use trogonai_identity_proto::trogonai::tools;
 
 #[cfg(any(
     feature = "policy",
@@ -139,13 +129,13 @@ pub use crate::r#gen::trogonai::tools;
     feature = "files",
     feature = "project-memberships"
 ))]
-pub use crate::r#gen::trogonai::projects;
+pub use trogonai_identity_proto::trogonai::projects;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
 pub use trogonai_base_proto::trogon::hierarchy;
 
 #[cfg(any(feature = "policy", feature = "model-access", feature = "evaluation"))]
-pub use crate::r#gen::trogonai::agents;
+pub use trogonai_identity_proto::trogonai::agents;
 
 #[cfg(feature = "grpc-nats-micro")]
 pub use trogonai_base_proto::trogonai::grpc_nats_micro;

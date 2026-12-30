@@ -260,16 +260,20 @@ pub struct GrantedUse {
     /// Field 3: `plan_digest`
     #[serde(rename = "planDigest", alias = "plan_digest")]
     pub plan_digest: ::buffa::MessageField<
-        super::super::types::v1alpha1::Digest,
-        ::buffa::Inline<super::super::types::v1alpha1::Digest>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::Digest,
+        >,
     >,
     /// Includes the Session's project, which can differ from connection custody.
     ///
     /// Field 5: `grant_ref`
     #[serde(rename = "grantRef", alias = "grant_ref")]
     pub grant_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for GrantedUse {
@@ -465,15 +469,17 @@ pub struct WorkloadUse {
     /// Field 1: `grant_ref`
     #[serde(rename = "grantRef", alias = "grant_ref")]
     pub grant_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
+        >,
     >,
     /// Field 2: `principal`
     #[serde(rename = "principal")]
     pub principal: ::buffa::MessageField<
-        super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
         ::buffa::Inline<
-            super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+            ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
         >,
     >,
     /// Field 3: `purpose`
@@ -484,8 +490,10 @@ pub struct WorkloadUse {
     /// Field 4: `file_import_id`
     #[serde(rename = "fileImportId", alias = "file_import_id")]
     pub file_import_id: ::buffa::MessageField<
-        super::super::super::files::types::v1alpha1::FileImportId,
-        ::buffa::Inline<super::super::super::files::types::v1alpha1::FileImportId>,
+        ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::files::types::v1alpha1::FileImportId,
+        >,
     >,
     /// Absent only for an anonymous connection.
     ///
@@ -496,8 +504,10 @@ pub struct WorkloadUse {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub provider_account: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProviderAccountRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ProviderAccountRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderAccountRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for WorkloadUse {
@@ -724,15 +734,17 @@ pub struct ModelInferenceUse {
     /// Field 1: `grant_ref`
     #[serde(rename = "grantRef", alias = "grant_ref")]
     pub grant_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionGrantRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionGrantRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionGrantRef,
+        >,
     >,
     /// Field 2: `principal`
     #[serde(rename = "principal")]
     pub principal: ::buffa::MessageField<
-        super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+        ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
         ::buffa::Inline<
-            super::super::super::platform::workload_identity::v1alpha1::WorkloadPrincipal,
+            ::trogonai_identity_proto::trogonai::platform::workload_identity::v1alpha1::WorkloadPrincipal,
         >,
     >,
     /// Field 3: `purpose`
@@ -913,14 +925,18 @@ pub struct DelegatedUse {
     /// Field 1: `owner`
     #[serde(rename = "owner")]
     pub owner: ::buffa::MessageField<
-        super::super::types::v1alpha1::PrincipalId,
-        ::buffa::Inline<super::super::types::v1alpha1::PrincipalId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        >,
     >,
     /// Field 2: `delegating_permit_ref`
     #[serde(rename = "delegatingPermitRef", alias = "delegating_permit_ref")]
     pub delegating_permit_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
 }
 impl ::core::fmt::Debug for DelegatedUse {
@@ -1096,8 +1112,10 @@ pub struct ConnectionAuditFact {
     /// Field 1: `connection_ref`
     #[serde(rename = "connectionRef", alias = "connection_ref")]
     pub connection_ref: ::buffa::MessageField<
-        super::super::types::v1alpha1::ConnectionRef,
-        ::buffa::Inline<super::super::types::v1alpha1::ConnectionRef>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+        >,
     >,
     /// The tenant node under which the connection's custody project lives.
     ///
@@ -1114,8 +1132,10 @@ pub struct ConnectionAuditFact {
     /// Field 3: `principal`
     #[serde(rename = "principal")]
     pub principal: ::buffa::MessageField<
-        super::super::types::v1alpha1::PrincipalId,
-        ::buffa::Inline<super::super::types::v1alpha1::PrincipalId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+        >,
     >,
     /// The ledger id of the use. Shared by the acceptance and completion facts
     /// of one invocation. It is not permission to retry a provider request.
@@ -1123,8 +1143,10 @@ pub struct ConnectionAuditFact {
     /// Field 4: `invocation_id`
     #[serde(rename = "invocationId", alias = "invocation_id")]
     pub invocation_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::InvocationId,
-        ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+        >,
     >,
     /// Field 5: `occurred_at`
     #[serde(rename = "occurredAt", alias = "occurred_at")]
@@ -1144,8 +1166,10 @@ pub struct ConnectionAuditFact {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub mcp_tool: ::buffa::MessageField<
-        super::super::types::v1alpha1::McpToolName,
-        ::buffa::Inline<super::super::types::v1alpha1::McpToolName>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
+        >,
     >,
     /// The permit whose ceiling admitted the call, at the revision the live check
     /// read. Absent for the identity probe and for a NOT_PERMITTED denial where
@@ -1158,8 +1182,10 @@ pub struct ConnectionAuditFact {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub permit_ref: ::buffa::MessageField<
-        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
-        ::buffa::Inline<super::super::super::policy::subjects::v1alpha1::PolicyRuleRef>,
+        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
+        >,
     >,
     /// Present for a delegated call on a person-owned connection.
     ///
@@ -1179,8 +1205,10 @@ pub struct ConnectionAuditFact {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub proxy_binding_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::ProxyBindingId,
-        ::buffa::Inline<super::super::types::v1alpha1::ProxyBindingId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId,
+        >,
     >,
     /// Field 16: `mode`
     #[serde(
@@ -1189,7 +1217,9 @@ pub struct ConnectionAuditFact {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub mode: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseMode>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
+        >,
     >,
     /// Field 17: `authorization_generation`
     #[serde(
@@ -1206,8 +1236,10 @@ pub struct ConnectionAuditFact {
         skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
     )]
     pub mcp_binding_id: ::buffa::MessageField<
-        super::super::types::v1alpha1::McpBindingId,
-        ::buffa::Inline<super::super::types::v1alpha1::McpBindingId>,
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+        ::buffa::Inline<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+        >,
     >,
     #[serde(flatten)]
     pub authorization: ::core::option::Option<
@@ -1250,7 +1282,9 @@ impl ConnectionAuditFact {
     pub fn with_mode(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseMode>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
+            >,
         >,
     ) -> Self {
         self.mode = Some(value.into());
@@ -1936,8 +1970,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
             ) -> ::core::result::Result<ConnectionAuditFact, A::Error> {
                 let mut __f_connection_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ConnectionRef,
-                        ::buffa::Inline<super::super::types::v1alpha1::ConnectionRef>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
+                        >,
                     >,
                 > = None;
                 let mut __f_tenant: ::core::option::Option<
@@ -1950,14 +1986,18 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                 > = None;
                 let mut __f_principal: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::PrincipalId,
-                        ::buffa::Inline<super::super::types::v1alpha1::PrincipalId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+                        >,
                     >,
                 > = None;
                 let mut __f_invocation_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::InvocationId,
-                        ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+                        >,
                     >,
                 > = None;
                 let mut __f_occurred_at: ::core::option::Option<
@@ -1968,15 +2008,17 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                 > = None;
                 let mut __f_mcp_tool: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::McpToolName,
-                        ::buffa::Inline<super::super::types::v1alpha1::McpToolName>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
+                        >,
                     >,
                 > = None;
                 let mut __f_permit_ref: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                        ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                         ::buffa::Inline<
-                            super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                         >,
                     >,
                 > = None;
@@ -1985,14 +2027,16 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                 > = None;
                 let mut __f_proxy_binding_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::ProxyBindingId,
-                        ::buffa::Inline<super::super::types::v1alpha1::ProxyBindingId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId,
+                        >,
                     >,
                 > = None;
                 let mut __f_mode: ::core::option::Option<
                     ::core::option::Option<
                         ::buffa::EnumValue<
-                            super::super::types::v1alpha1::ConnectionUseMode,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
                         >,
                     >,
                 > = None;
@@ -2001,8 +2045,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                 > = None;
                 let mut __f_mcp_binding_id: ::core::option::Option<
                     ::buffa::MessageField<
-                        super::super::types::v1alpha1::McpBindingId,
-                        ::buffa::Inline<super::super::types::v1alpha1::McpBindingId>,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+                        ::buffa::Inline<
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+                        >,
                     >,
                 > = None;
                 let mut __oneof_authorization: ::core::option::Option<
@@ -2018,9 +2064,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ConnectionRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ConnectionRef,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRef,
                                             >,
                                         >,
                                     >()?,
@@ -2044,8 +2090,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::PrincipalId,
-                                            ::buffa::Inline<super::super::types::v1alpha1::PrincipalId>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::PrincipalId,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -2055,8 +2103,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::InvocationId,
-                                            ::buffa::Inline<super::super::types::v1alpha1::InvocationId>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::InvocationId,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -2077,8 +2127,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::McpToolName,
-                                            ::buffa::Inline<super::super::types::v1alpha1::McpToolName>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpToolName,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -2088,9 +2140,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                                            ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                                             ::buffa::Inline<
-                                                super::super::super::policy::subjects::v1alpha1::PolicyRuleRef,
+                                                ::trogonai_identity_proto::trogonai::policy::subjects::v1alpha1::PolicyRuleRef,
                                             >,
                                         >,
                                     >()?,
@@ -2112,9 +2164,9 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::ProxyBindingId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId,
                                             ::buffa::Inline<
-                                                super::super::types::v1alpha1::ProxyBindingId,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProxyBindingId,
                                             >,
                                         >,
                                     >()?,
@@ -2126,7 +2178,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::core::option::Option<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ConnectionUseMode,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
                                         >,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
@@ -2135,7 +2187,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                     ) -> ::core::result::Result<
                                         ::core::option::Option<
                                             ::buffa::EnumValue<
-                                                super::super::types::v1alpha1::ConnectionUseMode,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseMode,
                                             >,
                                         >,
                                         D::Error,
@@ -2169,8 +2221,10 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                                 map
                                     .next_value::<
                                         ::buffa::MessageField<
-                                            super::super::types::v1alpha1::McpBindingId,
-                                            ::buffa::Inline<super::super::types::v1alpha1::McpBindingId>,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+                                            ::buffa::Inline<
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::McpBindingId,
+                                            >,
                                         >,
                                     >()?,
                             );
@@ -2249,12 +2303,12 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionAuditFact {
                         }
                         "identityProbe" | "identity_probe" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::AuthorizationAttemptRef,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::AuthorizationAttemptRef,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::AuthorizationAttemptRef,
                                         >::new(),
                                     ),
                                 )?;
@@ -2584,7 +2638,9 @@ pub const __CONNECTION_USE_ACCEPTED_JSON_ANY: ::buffa::type_registry::JsonAnyEnt
 pub struct ConnectionUseCompleted {
     /// Field 1: `result`
     #[serde(rename = "result", with = "::buffa::json_helpers::proto_enum")]
-    pub result: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseResult>,
+    pub result: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
+    >,
     /// Present when the provider answered over the relay's HTTP path.
     ///
     /// Field 2: `provider_status_class`
@@ -2595,7 +2651,9 @@ pub struct ConnectionUseCompleted {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub provider_status_class: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::ProviderStatusClass>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderStatusClass,
+        >,
     >,
     /// The bytes read from the provider HTTP response. At the cap
     /// when the result is RESPONSE_TOO_LARGE.
@@ -2639,7 +2697,9 @@ pub struct ConnectionUseCompleted {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub limited_by: ::core::option::Option<
-        ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionRateLimitSource>,
+        ::buffa::EnumValue<
+            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
+        >,
     >,
     /// Actual upstream final status, distinct from a proxy refusal or transport
     /// failure. The full provider response stays HTTP rather than in this fact.
@@ -2685,7 +2745,9 @@ impl ConnectionUseCompleted {
     pub fn with_provider_status_class(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::ProviderStatusClass>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderStatusClass,
+            >,
         >,
     ) -> Self {
         self.provider_status_class = Some(value.into());
@@ -2697,7 +2759,9 @@ impl ConnectionUseCompleted {
     pub fn with_limited_by(
         mut self,
         value: impl Into<
-            ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionRateLimitSource>,
+            ::buffa::EnumValue<
+                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
+            >,
         >,
     ) -> Self {
         self.limited_by = Some(value.into());
@@ -2982,13 +3046,13 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
             ) -> ::core::result::Result<ConnectionUseCompleted, A::Error> {
                 let mut __f_result: ::core::option::Option<
                     ::buffa::EnumValue<
-                        super::super::types::v1alpha1::ConnectionUseResult,
+                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
                     >,
                 > = None;
                 let mut __f_provider_status_class: ::core::option::Option<
                     ::core::option::Option<
                         ::buffa::EnumValue<
-                            super::super::types::v1alpha1::ProviderStatusClass,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderStatusClass,
                         >,
                     >,
                 > = None;
@@ -3008,7 +3072,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                 let mut __f_limited_by: ::core::option::Option<
                     ::core::option::Option<
                         ::buffa::EnumValue<
-                            super::super::types::v1alpha1::ConnectionRateLimitSource,
+                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
                         >,
                     >,
                 > = None;
@@ -3025,14 +3089,14 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                                 struct _S;
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::buffa::EnumValue<
-                                        super::super::types::v1alpha1::ConnectionUseResult,
+                                        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
                                         self,
                                         d: D,
                                     ) -> ::core::result::Result<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ConnectionUseResult,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
                                         >,
                                         D::Error,
                                     > {
@@ -3048,7 +3112,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::core::option::Option<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ProviderStatusClass,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderStatusClass,
                                         >,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
@@ -3057,7 +3121,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                                     ) -> ::core::result::Result<
                                         ::core::option::Option<
                                             ::buffa::EnumValue<
-                                                super::super::types::v1alpha1::ProviderStatusClass,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderStatusClass,
                                             >,
                                         >,
                                         D::Error,
@@ -3111,7 +3175,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                                 impl<'de> ::serde::de::DeserializeSeed<'de> for _S {
                                     type Value = ::core::option::Option<
                                         ::buffa::EnumValue<
-                                            super::super::types::v1alpha1::ConnectionRateLimitSource,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
                                         >,
                                     >;
                                     fn deserialize<D: ::serde::Deserializer<'de>>(
@@ -3120,7 +3184,7 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                                     ) -> ::core::result::Result<
                                         ::core::option::Option<
                                             ::buffa::EnumValue<
-                                                super::super::types::v1alpha1::ConnectionRateLimitSource,
+                                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionRateLimitSource,
                                             >,
                                         >,
                                         D::Error,
@@ -3151,12 +3215,12 @@ impl<'de> ::serde::Deserialize<'de> for ConnectionUseCompleted {
                         }
                         "providerRequestId" | "provider_request_id" => {
                             let v: ::core::option::Option<
-                                super::super::types::v1alpha1::ProviderRequestId,
+                                ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderRequestId,
                             > = map
                                 .next_value_seed(
                                     ::buffa::json_helpers::NullableDeserializeSeed(
                                         ::buffa::json_helpers::DefaultDeserializeSeed::<
-                                            super::super::types::v1alpha1::ProviderRequestId,
+                                            ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ProviderRequestId,
                                         >::new(),
                                     ),
                                 )?;
@@ -3271,7 +3335,9 @@ pub mod connection_use_completed {
 pub struct ConnectionUseDenied {
     /// Field 1: `result`
     #[serde(rename = "result", with = "::buffa::json_helpers::proto_enum")]
-    pub result: ::buffa::EnumValue<super::super::types::v1alpha1::ConnectionUseResult>,
+    pub result: ::buffa::EnumValue<
+        ::trogonai_connection_types_proto::trogonai::connections::types::v1alpha1::ConnectionUseResult,
+    >,
     /// Every budget consulted, in order. The last one is the refusing decision
     /// when the result is PROVIDER_RATE_LIMITED.
     ///

@@ -677,7 +677,7 @@ async fn runtime_persists_release_and_app_streams() {
         &endpoint,
         ContentType::Protobuf,
         &control_v1::GetConnectionStatusRequest {
-            resource: resources_v1::ConnectionResourceName {
+            resource: types::ConnectionResourceName {
                 resource_parent: project.into(),
                 connection_id: connection_id.clone().into(),
             }

@@ -14,8 +14,10 @@ pub struct ActChainEntry {
     /// Field 1: `agent_id`
     #[serde(rename = "agentId", alias = "agent_id")]
     pub agent_id: ::buffa::MessageField<
-        super::super::super::agents::agents::v1alpha1::AgentId,
-        ::buffa::Inline<super::super::super::agents::agents::v1alpha1::AgentId>,
+        ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
+        ::buffa::Inline<
+            ::trogonai_identity_proto::trogonai::agents::agents::v1alpha1::AgentId,
+        >,
     >,
 }
 impl ::core::fmt::Debug for ActChainEntry {
