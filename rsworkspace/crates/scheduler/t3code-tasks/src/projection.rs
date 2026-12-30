@@ -20,7 +20,7 @@ use trogon_decider_runtime::{
 use trogonai_proto::t3code_tasks::projections_v1alpha1::{TaskProjection, task_projection::AcceptedCommand};
 use trogonai_proto::t3code_tasks::{TaskEventCase, state_v1alpha1, v1alpha1};
 
-use crate::commands::domain::{IdError, TaskId, TaskKey, TaskKeyError, owner_row_prefix};
+use crate::commands::domain::{ObjectIdError, TaskId, TaskKey, TaskKeyError, owner_row_prefix};
 use crate::commands::state::TaskStateView;
 use crate::constants::{
     ACCEPTED_COMMANDS, CHECKPOINT_INTERVAL, CHECKPOINT_KEY, FINGERPRINT_HEADER, PROJECTION_CAS_ATTEMPTS, REPLAY_BATCH,
@@ -74,7 +74,7 @@ pub enum EventKeyError {
     #[error("event is not a task event")]
     Foreign,
     #[error(transparent)]
-    Id(#[from] IdError),
+    Id(#[from] ObjectIdError),
     #[error(transparent)]
     Key(#[from] TaskKeyError),
 }

@@ -28,7 +28,7 @@ impl Decider for FinishTaskRun {
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_present()?;
         let active = state.active_run.as_option().map(|run| run.run_id.as_str());
-        if active != Some(command.run_id.as_str()) {
+        if active != Some(command.run_id.to_string().as_str()) {
             return Err(TaskRefusalError::RunNotActive);
         }
         let outcome = if command.succeeded {

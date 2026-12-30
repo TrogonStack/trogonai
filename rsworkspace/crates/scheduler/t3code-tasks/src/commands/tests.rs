@@ -11,13 +11,19 @@ use trogonai_proto::t3code_tasks::{TaskEventCase, TaskRunStartedSource, TimerSta
 use super::domain::*;
 use super::*;
 
+const TASK: &str = "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab";
+const SOURCE_TASK_ID: &str = "scheduled-task:one";
+const RUN_1: &str = "run_0190b6a0-0000-7000-8000-000000000001";
+const RUN_2: &str = "run_0190b6a0-0000-7000-8000-000000000002";
+const RUN_3: &str = "run_0190b6a0-0000-7000-8000-000000000003";
+
 fn owner(id: &str) -> CommandPrincipal {
     let principal = SubjectPrincipal::from_tokens("service", id).unwrap();
     CommandPrincipal::new(principal.kind(), principal.principal_id())
 }
 
 fn key() -> TaskKey {
-    TaskKey::new(owner("alice"), TaskId::parse("task-1").unwrap())
+    TaskKey::new(owner("alice"), TaskId::parse(TASK).unwrap())
 }
 
 fn instant(seconds: i64) -> Instant {
@@ -49,7 +55,7 @@ fn wrap(case: impl Into<TaskEventCase>) -> v1alpha1::TaskEvent {
 }
 
 fn id() -> String {
-    "task-1".to_owned()
+    TASK.to_owned()
 }
 
 fn created(enabled: bool) -> v1alpha1::TaskEvent {
@@ -58,6 +64,7 @@ fn created(enabled: bool) -> v1alpha1::TaskEvent {
         definition: MessageField::some((&definition("first", interval(60))).into()),
         enabled,
         timer_revision: 1,
+        source_task_id: SOURCE_TASK_ID.to_owned(),
     })
 }
 
@@ -129,6 +136,7 @@ fn skipped(occurrence: &Occurrence) -> v1alpha1::TaskEvent {
 
 fn create(enabled: bool) -> CreateTask {
     CreateTask {
+        source_task_id: SourceTaskId::parse(SOURCE_TASK_ID).unwrap(),
         key: key(),
         definition: definition("first", interval(60)),
         enabled,
@@ -232,11 +240,11 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
         .then_error(TaskRefusalError::NotFound);
     TestCase::<StartTaskRun>::new()
         .given([created(true), removed()])
-        .when(start("run-1", RunSource::Manual))
+        .when(start(RUN_1, RunSource::Manual))
         .then_error(TaskRefusalError::Removed);
     TestCase::<FinishTaskRun>::new()
         .given_no_history()
-        .when(finish("run-1"))
+        .when(finish(RUN_1))
         .then_error(TaskRefusalError::NotFound);
     TestCase::<SkipTaskOccurrence>::new()
         .given_no_history()
@@ -293,16 +301,16 @@ fn an_occurrence_of_the_current_timer_starts_a_run() {
     let first = occurrence(1, 1);
     TestCase::<StartTaskRun>::new()
         .given([created(true)])
-        .when(start("run-1", RunSource::Occurrence(first.clone())))
-        .then([started("run-1", Some(&first))]);
+        .when(start(RUN_1, RunSource::Occurrence(first.clone())))
+        .then([started(RUN_1, Some(&first))]);
 }
 
 #[test]
 fn a_redelivered_occurrence_is_refused_whatever_happened_to_it() {
     let first = occurrence(1, 1);
     for history in [
-        vec![created(true), started("run-1", Some(&first))],
-        vec![created(true), started("run-1", Some(&first)), finished("run-1")],
+        vec![created(true), started(RUN_1, Some(&first))],
+        vec![created(true), started(RUN_1, Some(&first)), finished(RUN_1)],
         vec![created(true), skipped(&first)],
         vec![created(true), skipped(&occurrence(1, 2))],
         vec![created(true), skipped(&first), disabled()],
@@ -310,7 +318,7 @@ fn a_redelivered_occurrence_is_refused_whatever_happened_to_it() {
     ] {
         TestCase::<StartTaskRun>::new()
             .given(history.clone())
-            .when(start("run-2", RunSource::Occurrence(first.clone())))
+            .when(start(RUN_2, RunSource::Occurrence(first.clone())))
             .then_error(TaskRefusalError::OccurrenceConsumed);
         TestCase::<SkipTaskOccurrence>::new()
             .given(history)
@@ -325,13 +333,13 @@ fn a_redelivery_stays_refused_after_later_runs_and_edits_that_keep_the_timer() {
     TestCase::<StartTaskRun>::new()
         .given([
             created(true),
-            started("run-1", Some(&occurrence(1, 1))),
-            finished("run-1"),
+            started(RUN_1, Some(&occurrence(1, 1))),
+            finished(RUN_1),
             updated(&renamed, 1, false),
-            started("run-2", None),
-            finished("run-2"),
+            started(RUN_2, None),
+            finished(RUN_2),
         ])
-        .when(start("run-3", RunSource::Occurrence(occurrence(1, 1))))
+        .when(start(RUN_3, RunSource::Occurrence(occurrence(1, 1))))
         .then_error(TaskRefusalError::OccurrenceConsumed);
 }
 
@@ -341,7 +349,7 @@ fn a_replaced_timer_cannot_start_a_run_and_the_new_one_counts_from_the_beginning
     let history = [created(true), skipped(&occurrence(1, 7)), updated(&retimed, 2, true)];
     TestCase::<StartTaskRun>::new()
         .given(history.clone())
-        .when(start("run-1", RunSource::Occurrence(occurrence(1, 8))))
+        .when(start(RUN_1, RunSource::Occurrence(occurrence(1, 8))))
         .then_error(TaskRefusalError::StaleSchedule);
     TestCase::<SkipTaskOccurrence>::new()
         .given(history.clone())
@@ -350,17 +358,17 @@ fn a_replaced_timer_cannot_start_a_run_and_the_new_one_counts_from_the_beginning
     let fresh = occurrence(2, 1);
     TestCase::<StartTaskRun>::new()
         .given(history)
-        .when(start("run-1", RunSource::Occurrence(fresh.clone())))
-        .then([started("run-1", Some(&fresh))]);
+        .when(start(RUN_1, RunSource::Occurrence(fresh.clone())))
+        .then([started(RUN_1, Some(&fresh))]);
 }
 
 #[test]
 fn another_owners_timer_is_stale() {
     let mut foreign = occurrence(1, 1);
-    foreign.schedule_id = TaskKey::new(owner("bob"), TaskId::parse("task-1").unwrap()).schedule_id(1);
+    foreign.schedule_id = TaskKey::new(owner("bob"), TaskId::parse(TASK).unwrap()).schedule_id(1);
     TestCase::<StartTaskRun>::new()
         .given([created(true)])
-        .when(start("run-1", RunSource::Occurrence(foreign)))
+        .when(start(RUN_1, RunSource::Occurrence(foreign)))
         .then_error(TaskRefusalError::StaleSchedule);
     assert!(ScheduleOwner::from_principal(&owner("alice")).owns(&key().schedule_id(1)));
 }
@@ -369,8 +377,8 @@ fn another_owners_timer_is_stale() {
 fn one_run_is_active_at_a_time() {
     for source in [RunSource::Manual, RunSource::Occurrence(occurrence(1, 2))] {
         TestCase::<StartTaskRun>::new()
-            .given([created(true), started("run-1", None)])
-            .when(start("run-2", source))
+            .given([created(true), started(RUN_1, None)])
+            .when(start(RUN_2, source))
             .then_error(TaskRefusalError::RunAlreadyActive);
     }
 }
@@ -379,7 +387,7 @@ fn one_run_is_active_at_a_time() {
 fn a_missed_run_can_be_skipped_while_another_is_active() {
     let second = occurrence(1, 2);
     TestCase::<SkipTaskOccurrence>::new()
-        .given([created(true), started("run-1", None)])
+        .given([created(true), started(RUN_1, None)])
         .when(skip(second.clone()))
         .then([skipped(&second)]);
 }
@@ -387,8 +395,8 @@ fn a_missed_run_can_be_skipped_while_another_is_active() {
 #[test]
 fn the_last_run_id_is_not_reused() {
     TestCase::<StartTaskRun>::new()
-        .given([created(true), started("run-1", None), finished("run-1")])
-        .when(start("run-1", RunSource::Manual))
+        .given([created(true), started(RUN_1, None), finished(RUN_1)])
+        .when(start(RUN_1, RunSource::Manual))
         .then_error(TaskRefusalError::RunIdAlreadyUsed);
 }
 
@@ -396,27 +404,27 @@ fn the_last_run_id_is_not_reused() {
 fn a_disabled_task_runs_by_hand_only() {
     TestCase::<StartTaskRun>::new()
         .given([created(false)])
-        .when(start("run-1", RunSource::Occurrence(occurrence(1, 1))))
+        .when(start(RUN_1, RunSource::Occurrence(occurrence(1, 1))))
         .then_error(TaskRefusalError::Disabled);
     TestCase::<StartTaskRun>::new()
         .given([created(false)])
-        .when(start("run-1", RunSource::Manual))
-        .then([started("run-1", None)]);
+        .when(start(RUN_1, RunSource::Manual))
+        .then([started(RUN_1, None)]);
 }
 
 #[test]
 fn finish_records_only_the_active_run() {
     TestCase::<FinishTaskRun>::new()
-        .given([created(true), started("run-1", None)])
-        .when(finish("run-1"))
-        .then([finished("run-1")]);
+        .given([created(true), started(RUN_1, None)])
+        .when(finish(RUN_1))
+        .then([finished(RUN_1)]);
     TestCase::<FinishTaskRun>::new()
-        .given([created(true), started("run-1", None)])
-        .when(finish("run-2"))
+        .given([created(true), started(RUN_1, None)])
+        .when(finish(RUN_2))
         .then_error(TaskRefusalError::RunNotActive);
     TestCase::<FinishTaskRun>::new()
-        .given([created(true), started("run-1", None), finished("run-1")])
-        .when(finish("run-1"))
+        .given([created(true), started(RUN_1, None), finished(RUN_1)])
+        .when(finish(RUN_1))
         .then_error(TaskRefusalError::RunNotActive);
 }
 
@@ -455,8 +463,20 @@ fn timer_status_applies_to_the_current_timer_once() {
 fn values_outside_their_bounds_are_refused() {
     assert!(Instant::new(59, 999_999_999).is_ok());
     assert!(Instant::new(59, 1_000_000_000).is_err());
-    assert!(TaskId::parse("").is_err());
-    assert!(TaskId::parse("a\nb").is_err());
+    let uuid = TASK.trim_start_matches("tsk_");
+    for foreign in [
+        "",
+        uuid,
+        RUN_1,
+        "tsk_",
+        "tsk_01JGABCDEFGHJKMNPQRSTVWXYZ",
+        &format!("tsk_{}", uuid.replace('-', "")),
+    ] {
+        assert!(TaskId::parse(foreign).is_err(), "{foreign}");
+    }
+    assert_eq!(TaskId::parse(TASK).unwrap().to_string(), TASK);
+    assert!(RunId::parse(TASK).is_err());
+    assert_eq!(RunId::parse(RUN_1).unwrap().to_string(), RUN_1);
     assert!(TaskTitle::parse("  ").is_err());
     assert!(TaskPrompt::parse("x".repeat(64 * 1024 + 1)).is_err());
     assert!(RunError::parse("x".repeat(4 * 1024 + 1)).is_err());
@@ -502,4 +522,25 @@ fn a_definition_survives_the_wire() {
     );
     let wire = v1alpha1::TaskDefinition::from(&original);
     assert_eq!(TaskDefinition::try_from(Some(&wire)).unwrap(), original);
+}
+
+#[test]
+fn a_task_id_is_the_uuid_v5_of_its_source_task_id() {
+    let task = TaskId::parse(TASK).unwrap();
+    // The literal pins the namespace, which clients compute ids with too.
+    assert_eq!(SourceTaskId::parse(SOURCE_TASK_ID).unwrap().task_id(), task);
+    assert_eq!(
+        SourceTaskId::parse_for(SOURCE_TASK_ID, &task).unwrap().as_str(),
+        SOURCE_TASK_ID
+    );
+    assert_eq!(
+        SourceTaskId::parse_for("scheduled-task:other", &task),
+        Err(SourceTaskIdError::Mismatch)
+    );
+    assert_eq!(SourceTaskId::parse(""), Err(SourceTaskIdError::Empty));
+    assert_eq!(
+        SourceTaskId::parse("a\nb"),
+        Err(SourceTaskIdError::ContainsControlCharacter)
+    );
+    assert_eq!(SourceTaskId::parse(&"x".repeat(1025)), Err(SourceTaskIdError::TooLong));
 }

@@ -1,5 +1,8 @@
 use std::fmt;
 
+use trogon_object_id::{ObjectId, ParseError};
+use uuid::Uuid;
+
 use crate::constants::MAX_ID_BYTES;
 
 /// Why an id was refused. Never echoes the value.
@@ -11,6 +14,15 @@ pub enum IdError {
     TooLong { field: &'static str },
     #[error("{field} cannot contain control characters")]
     ContainsControlCharacter { field: &'static str },
+}
+
+/// Why an object id was refused. Never echoes the value.
+#[derive(Debug, thiserror::Error)]
+#[error("id must be written {expected}")]
+pub struct ObjectIdError {
+    expected: &'static str,
+    #[source]
+    source: ParseError,
 }
 
 fn bounded(field: &'static str, raw: &str) -> Result<String, IdError> {
@@ -50,15 +62,44 @@ macro_rules! text_id {
     };
 }
 
-text_id!(
-    /// Chosen by the owner, unique within the owner's namespace.
-    TaskId,
-    "task_id"
-);
 text_id!(ProjectId, "project_id");
 text_id!(ThreadId, "thread_id");
-text_id!(
-    /// Chosen by whoever starts the run.
-    RunId,
-    "run_id"
-);
+
+/// Names a task within its owner's namespace, written `tsk_<uuid>`.
+///
+/// Prefixes are scoped to a bounded context: Board tasks are also `tsk_`, but
+/// followed by a ULID.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, ObjectId)]
+#[object_id(prefix = "tsk")]
+#[repr(transparent)]
+pub struct TaskId(Uuid);
+
+impl TaskId {
+    pub fn parse(raw: &str) -> Result<Self, ObjectIdError> {
+        raw.parse().map_err(|source| ObjectIdError {
+            expected: "tsk_<uuid>",
+            source,
+        })
+    }
+
+    /// The UUID as 32 lowercase hex digits, which names the task in subjects and
+    /// row keys. Changing this form orphans every stored task.
+    pub fn storage_key(&self) -> String {
+        self.0.as_simple().to_string()
+    }
+}
+
+/// Names a run, chosen by whoever starts it and written `run_<uuid>`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, ObjectId)]
+#[object_id(prefix = "run")]
+#[repr(transparent)]
+pub struct RunId(Uuid);
+
+impl RunId {
+    pub fn parse(raw: &str) -> Result<Self, ObjectIdError> {
+        raw.parse().map_err(|source| ObjectIdError {
+            expected: "run_<uuid>",
+            source,
+        })
+    }
+}

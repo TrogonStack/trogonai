@@ -109,6 +109,15 @@ pub struct TaskState {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub run_count: ::core::option::Option<u64>,
+    /// What task_id was derived from.
+    ///
+    /// Field 13: `source_task_id`
+    #[serde(
+        rename = "sourceTaskId",
+        alias = "source_task_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub source_task_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for TaskState {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -125,6 +134,7 @@ impl ::core::fmt::Debug for TaskState {
             .field("active_run", &self.active_run)
             .field("last_run", &self.last_run)
             .field("run_count", &self.run_count)
+            .field("source_task_id", &self.source_task_id)
             .finish()
     }
 }
@@ -196,6 +206,16 @@ impl TaskState {
     ///Sets [`Self::run_count`] to `Some(value)`, consuming and returning `self`.
     pub fn with_run_count(mut self, value: u64) -> Self {
         self.run_count = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::source_task_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_source_task_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.source_task_id = Some(value.into());
         self
     }
 }
@@ -275,6 +295,9 @@ impl ::buffa::Message for TaskState {
         if let Some(v) = self.run_count {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.source_task_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -339,6 +362,9 @@ impl ::buffa::Message for TaskState {
         }
         if let Some(v) = self.run_count {
             ::buffa::types::put_uint64_field(12u32, v, buf);
+        }
+        if let Some(ref v) = self.source_task_id {
+            ::buffa::types::put_string_field(13u32, v, buf);
         }
     }
     fn merge_field(
@@ -469,6 +495,18 @@ impl ::buffa::Message for TaskState {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .source_task_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -488,6 +526,7 @@ impl ::buffa::Message for TaskState {
         self.active_run = ::buffa::MessageField::none();
         self.last_run = ::buffa::MessageField::none();
         self.run_count = ::core::option::Option::None;
+        self.source_task_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskState {

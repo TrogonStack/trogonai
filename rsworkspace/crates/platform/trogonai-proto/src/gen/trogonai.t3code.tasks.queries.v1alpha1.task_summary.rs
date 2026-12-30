@@ -82,6 +82,15 @@ pub struct TaskSummary {
     /// Field 12: `revision`
     #[serde(rename = "revision", with = "::buffa::json_helpers::uint64")]
     pub revision: u64,
+    /// What task_id was derived from.
+    ///
+    /// Field 13: `source_task_id`
+    #[serde(
+        rename = "sourceTaskId",
+        alias = "source_task_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub source_task_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for TaskSummary {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -98,6 +107,7 @@ impl ::core::fmt::Debug for TaskSummary {
             .field("last_run", &self.last_run)
             .field("run_count", &self.run_count)
             .field("revision", &self.revision)
+            .field("source_task_id", &self.source_task_id)
             .finish()
     }
 }
@@ -182,6 +192,7 @@ impl ::buffa::Message for TaskSummary {
         }
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.run_count) as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.revision) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.source_task_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -233,6 +244,7 @@ impl ::buffa::Message for TaskSummary {
         }
         ::buffa::types::put_uint64_field(11u32, self.run_count, buf);
         ::buffa::types::put_uint64_field(12u32, self.revision, buf);
+        ::buffa::types::put_string_field(13u32, &self.source_task_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -350,6 +362,13 @@ impl ::buffa::Message for TaskSummary {
                 )?;
                 self.revision = ::buffa::types::decode_uint64(buf)?;
             }
+            13u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.source_task_id, buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -369,6 +388,7 @@ impl ::buffa::Message for TaskSummary {
         self.last_run = ::buffa::MessageField::none();
         self.run_count = 0u64;
         self.revision = 0u64;
+        self.source_task_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskSummary {

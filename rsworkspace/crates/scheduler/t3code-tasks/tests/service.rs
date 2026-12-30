@@ -20,6 +20,12 @@ use trogonai_proto::scheduler::schedules::queries_v1 as schedule_queries;
 use trogonai_proto::t3code_tasks::queries_v1alpha1 as queries;
 use trogonai_proto::t3code_tasks::{StartTaskRunSource, TimerStatusKind, TriggerKind, v1alpha1 as wire};
 
+const TASK: &str = "tsk_0b84cdde-fedb-579c-8851-72e59ce00dab";
+const SOURCE_TASK_ID: &str = "scheduled-task:one";
+const OTHER_TASK: &str = "tsk_5802b50e-ae17-50e7-8f0b-ffb500b85426";
+const RUN_1: &str = "run_0190b6a0-0000-7000-8000-000000000001";
+const RUN_2: &str = "run_0190b6a0-0000-7000-8000-000000000002";
+
 const BOUND: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 const ERROR_CODE: &str = "Nats-Service-Error-Code";
@@ -285,6 +291,7 @@ fn create(task_id: &str, kind: TriggerKind, enabled: bool) -> wire::CreateTask {
         task_id: task_id.to_owned(),
         definition: MessageField::some(definition("daily", kind)),
         enabled,
+        source_task_id: SOURCE_TASK_ID.to_owned(),
     }
 }
 
@@ -312,15 +319,21 @@ async fn a_due_task_runs_once_end_to_end() {
     let js = server.jetstream().await;
     let mut deliveries = due(&js, "alice").await;
 
-    let command = create("task-1", once(chrono::TimeDelta::seconds(5)), true);
+    let command = create(TASK, once(chrono::TimeDelta::seconds(5)), true);
     let command_id = "0190b6a0-0000-7000-8000-000000000001";
+    let mut mismatched = command.clone();
+    mismatched.source_task_id = "scheduled-task:other".to_owned();
+    assert_eq!(
+        send(&client, "alice", &mismatched, None, None).await.unwrap_err().code,
+        Code::INVALID_ARGUMENT as i32
+    );
     let accepted = send(&client, "alice", &command, Some(command_id), None).await.unwrap();
     // A retry returns the original acceptance, and the same id cannot name other bytes.
     assert_eq!(
         send(&client, "alice", &command, Some(command_id), None).await.unwrap(),
         accepted
     );
-    let other = create("task-1", once(chrono::TimeDelta::hours(1)), true);
+    let other = create(TASK, once(chrono::TimeDelta::hours(1)), true);
     assert_eq!(
         send(&client, "alice", &other, Some(command_id), None)
             .await
@@ -339,7 +352,7 @@ async fn a_due_task_runs_once_end_to_end() {
         .unwrap()
         .unwrap();
     let header = |name: &str| message.headers.as_ref().unwrap().get(name).unwrap().as_str().to_owned();
-    let task = task_where(&client, "alice", "task-1", armed).await;
+    let task = task_where(&client, "alice", TASK, armed).await;
     assert_eq!(header("Trogon-Schedule-Id"), task.schedule_id);
 
     let occurrence = wire::Occurrence {
@@ -348,24 +361,24 @@ async fn a_due_task_runs_once_end_to_end() {
         at: MessageField::some(timestamp(chrono::TimeDelta::zero())),
     };
     let start = |run_id: &str| wire::StartTaskRun {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
         run_id: run_id.to_owned(),
         started_at: MessageField::some(timestamp(chrono::TimeDelta::zero())),
         source: Some(StartTaskRunSource::from(occurrence.clone())),
     };
-    send(&client, "alice", &start("run-1"), None, None).await.unwrap();
+    send(&client, "alice", &start(RUN_1), None, None).await.unwrap();
     assert_eq!(
-        send(&client, "alice", &start("run-2"), None, None).await.unwrap_err(),
+        send(&client, "alice", &start(RUN_2), None, None).await.unwrap_err(),
         refused(Code::FAILED_PRECONDITION, "OCCURRENCE_ALREADY_CONSUMED")
     );
     let finish = wire::FinishTaskRun {
-        task_id: "task-1".to_owned(),
-        run_id: "run-1".to_owned(),
+        task_id: TASK.to_owned(),
+        run_id: RUN_1.to_owned(),
         outcome: wire::RunOutcome::RUN_OUTCOME_FAILED.into(),
         finished_at: MessageField::some(timestamp(chrono::TimeDelta::zero())),
         error: Some("provider unavailable".to_owned()),
     };
-    let revision = get(&client, "alice", "task-1").await.unwrap().revision;
+    let revision = get(&client, "alice", TASK).await.unwrap().revision;
     assert_eq!(
         send(&client, "alice", &finish, None, Some(revision - 1))
             .await
@@ -375,11 +388,13 @@ async fn a_due_task_runs_once_end_to_end() {
     );
     let finished = send(&client, "alice", &finish, None, Some(revision)).await.unwrap();
 
-    let task = get(&client, "alice", "task-1").await.unwrap();
+    let task = get(&client, "alice", TASK).await.unwrap();
     assert_eq!(task.revision, finished.stream_position);
+    assert_eq!(task.source_task_id, SOURCE_TASK_ID);
+    assert_eq!(list(&client, "alice").await[0].source_task_id, SOURCE_TASK_ID);
     assert_eq!(task.run_count, 1);
     assert!(!task.active_run.is_set());
-    assert_eq!(task.last_run.run_id, "run-1");
+    assert_eq!(task.last_run.run_id, RUN_1);
     assert_eq!(task.last_run.error.as_deref(), Some("provider unavailable"));
     assert_eq!(list(&client, "alice").await.len(), 1);
 }
@@ -391,18 +406,18 @@ async fn the_scheduler_timer_follows_the_task() {
     let _scheduler = scheduler_service(&server, &client).await;
     let _tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create("task-1", hourly(3600), false), None, None)
+    send(&client, "alice", &create(TASK, hourly(3600), false), None, None)
         .await
         .unwrap();
-    let first = task_where(&client, "alice", "task-1", armed).await.schedule_id;
+    let first = task_where(&client, "alice", TASK, armed).await.schedule_id;
     // Created disabled, so the timer is paused from the start.
     timer_becomes(&client, "alice", &first, Some(false)).await;
 
     let enable = wire::EnableTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
     };
     let disable = wire::DisableTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
     };
     for _ in 0..2 {
         send(&client, "alice", &enable, None, None).await.unwrap();
@@ -413,17 +428,17 @@ async fn the_scheduler_timer_follows_the_task() {
     send(&client, "alice", &enable, None, None).await.unwrap();
     timer_becomes(&client, "alice", &first, Some(true)).await;
 
-    let current = get(&client, "alice", "task-1").await.unwrap();
+    let current = get(&client, "alice", TASK).await.unwrap();
     let mut renamed = current.definition.as_option().unwrap().clone();
     renamed.title = "renamed".to_owned();
     let update = |definition: wire::TaskDefinition| wire::UpdateTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
         definition: MessageField::some(definition),
     };
     send(&client, "alice", &update(renamed.clone()), None, None)
         .await
         .unwrap();
-    let task = get(&client, "alice", "task-1").await.unwrap();
+    let task = get(&client, "alice", TASK).await.unwrap();
     assert_eq!(task.schedule_id, first);
     assert!(armed(&task));
 
@@ -432,18 +447,18 @@ async fn the_scheduler_timer_follows_the_task() {
         kind: Some(hourly(7200)),
     });
     send(&client, "alice", &update(retimed), None, None).await.unwrap();
-    let second = task_where(&client, "alice", "task-1", armed).await.schedule_id;
+    let second = task_where(&client, "alice", TASK, armed).await.schedule_id;
     assert_ne!(first, second);
     timer_becomes(&client, "alice", &first, None).await;
     timer_becomes(&client, "alice", &second, Some(true)).await;
 
     let remove = wire::RemoveTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
     };
     send(&client, "alice", &remove, None, None).await.unwrap();
     timer_becomes(&client, "alice", &second, None).await;
     assert_eq!(
-        get(&client, "alice", "task-1").await.unwrap_err(),
+        get(&client, "alice", TASK).await.unwrap_err(),
         refused(Code::NOT_FOUND, "TASK_NOT_FOUND")
     );
     assert!(list(&client, "alice").await.is_empty());
@@ -465,10 +480,10 @@ async fn timers_catch_up_after_the_scheduler_and_service_restart() {
         .unwrap();
     let mut tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
         .await
         .unwrap();
-    let pending = get(&client, "alice", "task-1").await.unwrap();
+    let pending = get(&client, "alice", TASK).await.unwrap();
     assert!(!armed(&pending));
 
     // Both the unacknowledged event and the read model must survive losing the process.
@@ -484,7 +499,7 @@ async fn timers_catch_up_after_the_scheduler_and_service_restart() {
     assert_eq!(list(&client, "alice").await.len(), 1);
 
     let _scheduler = scheduler_service(&server, &client).await;
-    let task = task_where(&client, "alice", "task-1", armed).await;
+    let task = task_where(&client, "alice", TASK, armed).await;
     timer_becomes(&client, "alice", &task.schedule_id, Some(true)).await;
 }
 
@@ -494,25 +509,25 @@ async fn owners_see_only_their_own_tasks() {
     let client = server.client().await;
     let _tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
         .await
         .unwrap();
-    let missing = get(&client, "bob", "task-2").await.unwrap_err();
-    assert_eq!(get(&client, "bob", "task-1").await.unwrap_err(), missing);
+    let missing = get(&client, "bob", OTHER_TASK).await.unwrap_err();
+    assert_eq!(get(&client, "bob", TASK).await.unwrap_err(), missing);
     assert!(list(&client, "bob").await.is_empty());
     let remove = wire::RemoveTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
     };
     assert_eq!(
         send(&client, "bob", &remove, None, None).await.unwrap_err(),
         refused(Code::FAILED_PRECONDITION, "TASK_NOT_FOUND")
     );
-    send(&client, "bob", &create("task-1", hourly(7200), true), None, None)
+    send(&client, "bob", &create(TASK, hourly(7200), true), None, None)
         .await
         .unwrap();
     assert_ne!(
-        get(&client, "alice", "task-1").await.unwrap().schedule_id,
-        get(&client, "bob", "task-1").await.unwrap().schedule_id
+        get(&client, "alice", TASK).await.unwrap().schedule_id,
+        get(&client, "bob", TASK).await.unwrap().schedule_id
     );
     // The timer status command has no wire form.
     let unknown = send(&client, "alice", &wire::TaskTimerStatusRecorded::default(), None, None).await;
@@ -565,14 +580,14 @@ async fn a_refused_timer_is_recorded_and_an_unavailable_scheduler_is_retried() {
     fake_scheduler(server.client().await).await;
     let _tasks = tasks_service(&server, &client).await;
 
-    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
         .await
         .unwrap();
-    send(&client, "bob", &create("task-1", hourly(3600), true), None, None)
+    send(&client, "bob", &create(TASK, hourly(3600), true), None, None)
         .await
         .unwrap();
-    task_where(&client, "bob", "task-1", armed).await;
-    let rejected = task_where(&client, "alice", "task-1", |task| {
+    task_where(&client, "bob", TASK, armed).await;
+    let rejected = task_where(&client, "alice", TASK, |task| {
         matches!(
             task.timer_status.as_option().and_then(|status| status.kind.as_ref()),
             Some(TimerStatusKind::Rejected(_))
@@ -592,7 +607,7 @@ async fn an_oversized_error_does_not_stop_the_command_host() {
     let mut tasks = tasks_service(&server, &client).await;
 
     let command_id = "x".repeat(client.server_info().max_payload - 1024);
-    let command = create("task-1", hourly(3600), true);
+    let command = create(TASK, hourly(3600), true);
     let malformed = send(&client, "alice", &command, Some(&command_id), None).await;
     assert_eq!(malformed.unwrap_err().code, Code::INVALID_ARGUMENT as i32);
 
@@ -611,11 +626,11 @@ async fn a_refused_timer_removal_is_retried() {
         .unwrap();
     responder.flush().await.unwrap();
     let _tasks = tasks_service(&server, &client).await;
-    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
         .await
         .unwrap();
     let remove = wire::RemoveTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
     };
 
     let mut removals = 0;
@@ -657,19 +672,19 @@ async fn a_long_history_is_rebuilt_in_batches() {
     let client = server.client().await;
     let js = server.jetstream().await;
     let mut tasks = tasks_service(&server, &client).await;
-    send(&client, "alice", &create("task-1", hourly(3600), true), None, None)
+    send(&client, "alice", &create(TASK, hourly(3600), true), None, None)
         .await
         .unwrap();
-    let mut definition = get(&client, "alice", "task-1").await.unwrap().definition.unwrap();
+    let mut definition = get(&client, "alice", TASK).await.unwrap().definition.unwrap();
     for edit in 0..t3code_tasks::constants::REPLAY_BATCH * 2 {
         definition.title = format!("edit {edit}");
         let update = wire::UpdateTask {
-            task_id: "task-1".to_owned(),
+            task_id: TASK.to_owned(),
             definition: MessageField::some(definition.clone()),
         };
         send(&client, "alice", &update, None, None).await.unwrap();
     }
-    let expected = get(&client, "alice", "task-1").await.unwrap();
+    let expected = get(&client, "alice", TASK).await.unwrap();
 
     tasks.kill().await.unwrap();
     js.get_key_value("T3CODE_TASKS_LEASE")
@@ -684,11 +699,11 @@ async fn a_long_history_is_rebuilt_in_batches() {
     let rows = js.get_key_value("T3CODE_TASKS").await.unwrap();
     let checkpoint = rows.get("checkpoint").await.unwrap().unwrap();
     assert_eq!(checkpoint.as_ref(), expected.revision.to_string().as_bytes());
-    assert_eq!(get(&client, "alice", "task-1").await.unwrap(), expected);
+    assert_eq!(get(&client, "alice", TASK).await.unwrap(), expected);
 
     // The next restart must not replay what a running service already projected.
     let disable = wire::DisableTask {
-        task_id: "task-1".to_owned(),
+        task_id: TASK.to_owned(),
     };
     let accepted = send(&client, "alice", &disable, None, None).await.unwrap();
     timeout(BOUND, async {

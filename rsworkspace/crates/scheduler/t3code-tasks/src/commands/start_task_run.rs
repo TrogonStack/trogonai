@@ -50,7 +50,7 @@ impl Decider for StartTaskRun {
             return Err(TaskRefusalError::RunAlreadyActive);
         }
         let last = state.last_run.as_option().map(|run| run.run_id.as_str());
-        if last == Some(command.run_id.as_str()) {
+        if last == Some(command.run_id.to_string().as_str()) {
             return Err(TaskRefusalError::RunIdAlreadyUsed);
         }
         Ok(Decision::event(event(v1alpha1::TaskRunStarted {

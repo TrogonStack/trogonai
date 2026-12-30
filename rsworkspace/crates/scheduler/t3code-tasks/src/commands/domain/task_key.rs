@@ -31,7 +31,7 @@ pub struct TaskKey {
 
 impl TaskKey {
     pub fn new(owner: CommandPrincipal, task: TaskId) -> Self {
-        let token = hex::encode(Sha256::digest(task.as_str()));
+        let token = task.storage_key();
         let tail = format!("{}.{}.{token}", owner.kind(), owner.id());
         Self { owner, task, tail }
     }
@@ -90,7 +90,7 @@ impl TaskKey {
     /// The timer of one timing revision. A replaced timer never comes back under the same id.
     pub fn schedule_id(&self, timer_revision: u64) -> ScheduleId {
         let digest = Sha256::new()
-            .chain_update(self.task.as_str())
+            .chain_update(self.task.to_string())
             .chain_update([0])
             .chain_update(timer_revision.to_be_bytes())
             .finalize();

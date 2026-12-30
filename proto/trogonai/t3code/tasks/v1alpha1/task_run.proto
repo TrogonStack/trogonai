@@ -2,13 +2,17 @@ edition = "2024";
 
 package trogonai.t3code.tasks.v1alpha1;
 
+import "buf/validate/validate.proto";
 import "google/protobuf/timestamp.proto";
 import "trogonai/t3code/tasks/v1alpha1/occurrence.proto";
 import "trogonai/t3code/tasks/v1alpha1/run_outcome.proto";
 
 // A run of a task. Without an occurrence it was started by hand.
 message TaskRun {
-  string run_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string run_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "run_"
+  ];
   Occurrence occurrence = 2;
   google.protobuf.Timestamp started_at = 3 [features.field_presence = LEGACY_REQUIRED];
   // Unspecified while the run is active.

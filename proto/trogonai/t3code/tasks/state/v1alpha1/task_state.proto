@@ -23,6 +23,8 @@ message TaskState {
   trogonai.t3code.tasks.v1alpha1.TaskRun active_run = 10;
   trogonai.t3code.tasks.v1alpha1.TaskRun last_run = 11;
   uint64 run_count = 12;
+  // What task_id was derived from.
+  string source_task_id = 13;
 
   enum Lifecycle {
     LIFECYCLE_UNSPECIFIED = 0;

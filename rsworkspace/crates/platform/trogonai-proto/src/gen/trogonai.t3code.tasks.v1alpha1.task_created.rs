@@ -28,6 +28,15 @@ pub struct TaskCreated {
         with = "::buffa::json_helpers::uint64"
     )]
     pub timer_revision: u64,
+    /// What task_id was derived from. A UUIDv5 cannot be reversed.
+    ///
+    /// Field 5: `source_task_id`
+    #[serde(
+        rename = "sourceTaskId",
+        alias = "source_task_id",
+        with = "::buffa::json_helpers::proto_string"
+    )]
+    pub source_task_id: ::buffa::alloc::string::String,
 }
 impl ::core::fmt::Debug for TaskCreated {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -36,6 +45,7 @@ impl ::core::fmt::Debug for TaskCreated {
             .field("definition", &self.definition)
             .field("enabled", &self.enabled)
             .field("timer_revision", &self.timer_revision)
+            .field("source_task_id", &self.source_task_id)
             .finish()
     }
 }
@@ -77,6 +87,7 @@ impl ::buffa::Message for TaskCreated {
         }
         size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         size += 1u64 + ::buffa::types::uint64_encoded_len(self.timer_revision) as u64;
+        size += 1u64 + ::buffa::types::string_encoded_len(&self.source_task_id) as u64;
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -97,6 +108,7 @@ impl ::buffa::Message for TaskCreated {
         }
         ::buffa::types::put_bool_field(3u32, self.enabled, buf);
         ::buffa::types::put_uint64_field(4u32, self.timer_revision, buf);
+        ::buffa::types::put_string_field(5u32, &self.source_task_id, buf);
     }
     fn merge_field(
         &mut self,
@@ -141,6 +153,13 @@ impl ::buffa::Message for TaskCreated {
                 )?;
                 self.timer_revision = ::buffa::types::decode_uint64(buf)?;
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(&mut self.source_task_id, buf)?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -152,6 +171,7 @@ impl ::buffa::Message for TaskCreated {
         self.definition = ::buffa::MessageField::none();
         self.enabled = false;
         self.timer_revision = 0u64;
+        self.source_task_id.clear();
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for TaskCreated {

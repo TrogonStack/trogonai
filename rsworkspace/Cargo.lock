@@ -11752,6 +11752,7 @@ dependencies = [
  "trogon-scheduler",
  "trogon-std",
  "trogon-telemetry",
+ "trogon_object_id",
  "trogonai-proto",
  "uuid",
 ]

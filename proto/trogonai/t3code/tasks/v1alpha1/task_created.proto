@@ -2,11 +2,17 @@ edition = "2024";
 
 package trogonai.t3code.tasks.v1alpha1;
 
+import "buf/validate/validate.proto";
 import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
 
 message TaskCreated {
-  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  string task_id = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.prefix = "tsk_"
+  ];
   TaskDefinition definition = 2 [features.field_presence = LEGACY_REQUIRED];
   bool enabled = 3 [features.field_presence = LEGACY_REQUIRED];
   uint64 timer_revision = 4 [features.field_presence = LEGACY_REQUIRED];
+  // What task_id was derived from. A UUIDv5 cannot be reversed.
+  string source_task_id = 5 [features.field_presence = LEGACY_REQUIRED];
 }

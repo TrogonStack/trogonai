@@ -188,6 +188,7 @@ fn view(key: &TaskKey, row: &TaskProjection) -> TaskView {
         last_run: state.last_run.clone(),
         run_count: state.run_count(),
         revision: row.revision,
+        source_task_id: state.source_task_id.clone().unwrap_or_default(),
     }
 }
 
@@ -207,6 +208,7 @@ fn summary(key: &TaskKey, row: &TaskProjection) -> TaskSummary {
         last_run: task.last_run,
         run_count: task.run_count,
         revision: task.revision,
+        source_task_id: task.source_task_id,
     }
 }
 

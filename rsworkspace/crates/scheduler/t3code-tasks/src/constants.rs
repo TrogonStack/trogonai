@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use uuid::Uuid;
+
 pub const PREFIX: &str = "t3code.tasks.v1";
 pub const EVENTS_STREAM: &str = "T3CODE_TASK_EVENTS";
 pub const EVENTS_SUBJECT_ROOT: &str = "t3code.tasks.events.v1";
@@ -26,6 +28,9 @@ pub const DUE_CONTENT_TYPE: &str = "application/json";
 pub const CATCHUP_WINDOW: Duration = Duration::from_secs(10 * 60);
 
 pub const MAX_ID_BYTES: usize = 256;
+pub const MAX_SOURCE_TASK_ID_BYTES: usize = 1024;
+/// Namespace of every task id. Changing it gives existing tasks new ids.
+pub const TASK_ID_NAMESPACE: Uuid = Uuid::from_u128(0xa4e8_d9f2_6c1b_4f0e_9b57_3d2a_81c6_e5f4);
 pub const MAX_TITLE_BYTES: usize = 512;
 pub const MAX_PROMPT_BYTES: usize = 64 * 1024;
 pub const MAX_LAUNCH_BYTES: usize = 32 * 1024;

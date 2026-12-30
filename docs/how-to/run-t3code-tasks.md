@@ -18,8 +18,8 @@ creates `T3CODE_DUE`, which callers consume.
 | `T3CODE_TASKS_LEASE` | KV lease for the active service |
 | `t3code-tasks-timers` | Durable consumer on the event log that drives the scheduler |
 
-`{task-token}` is the lowercase hex SHA-256 of the task id. It is the same token
-that ends the task's `t3code.due.v1.{kind}.{id}.{task-token}` subject.
+`{task-token}` is the task id's UUID as 32 lowercase hex digits. It is the same
+token that ends the task's `t3code.due.v1.{kind}.{id}.{task-token}` subject.
 
 Give the service access to manage the resources above, to reply to client
 inboxes, to subscribe to `t3code.tasks.v1.>` and to publish
@@ -75,7 +75,19 @@ Commands use the same binding as the scheduler. Send a
 | `FinishTaskRun` | Records success or failure of the active run |
 | `SkipTaskOccurrence` | Records a missed run |
 
-Times, time zones and run ids come from the caller. `launch` is stored and
+A task id is written `tsk_<uuid>` and a run id `run_<uuid>`, with the UUID in
+lowercase hyphenated form. Any other form is refused. Project and thread ids are
+T3 Code's own and can be any text.
+
+`CreateTask` also takes a `source_task_id`, T3 Code's own id for the task, such as
+`scheduled-task:<id>`. The task id must be the UUIDv5 of that value in the
+namespace `a4e8d9f2-6c1b-4f0e-9b57-3d2a81c6e5f4`, and any other pair is refused. The
+same source id therefore always gives the same task, so repeating a create or an import
+cannot duplicate one. The hash cannot be reversed, so the service records
+`source_task_id` with the task, never changes it and returns it from `GetTask` and
+`ListTasks`.
+
+Times, time zones, task ids and run ids come from the caller. `launch` is stored and
 returned as sent.
 
 Refusals are `FAILED_PRECONDITION` with `ErrorInfo.domain`
@@ -146,8 +158,8 @@ Removing a task's timer is retried until the scheduler accepts it.
 
 ## Limits
 
-- A title holds 512 bytes, a prompt 64 KiB, `launch` 32 KiB encoded, a run
-  error 4 KiB and each id 256 bytes. An interval is between 60 seconds and 366
+- A source task id holds 1 KiB, a title 512 bytes, a prompt 64 KiB, `launch` 32 KiB encoded, a run
+  error 4 KiB, and a project or thread id 256 bytes. An interval is between 60 seconds and 366
   days.
 - `ListTasks` is not paged. A reply above the NATS payload limit answers
   `TASK_REPLY_TOO_LARGE`. It scans the keys of every owner.

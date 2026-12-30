@@ -137,6 +137,7 @@ fn evolve(mut state: state::TaskState, event: &v1alpha1::TaskEvent) -> Result<st
             enabled: Some(created.enabled),
             timer_revision: Some(created.timer_revision),
             timer_status: pending(),
+            source_task_id: Some(created.source_task_id.clone()),
             ..Default::default()
         });
     }

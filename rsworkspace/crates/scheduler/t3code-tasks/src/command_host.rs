@@ -31,7 +31,9 @@ use trogonai_proto::google::rpc::Status;
 use trogonai_proto::t3code_tasks::{StartTaskRunSource, v1alpha1 as wire};
 use uuid::Uuid;
 
-use crate::commands::domain::{Instant, Occurrence, RunError, RunId, TaskDefinition, TaskId, TaskKey, ThreadId};
+use crate::commands::domain::{
+    Instant, Occurrence, RunError, RunId, SourceTaskId, TaskDefinition, TaskId, TaskKey, ThreadId,
+};
 use crate::commands::state::TaskStateView;
 use crate::commands::{
     BindTaskThread, CreateTask, DisableTask, EnableTask, FinishTaskRun, RemoveTask, RunSource, SkipTaskOccurrence,
@@ -227,8 +229,10 @@ impl Handler {
         let kind = input.command().type_.as_str();
         if is_command!(kind, wire::CreateTask) {
             let message: wire::CreateTask = decode(value)?;
+            let key = key(&message.task_id)?;
             let command = CreateTask {
-                key: key(&message.task_id)?,
+                source_task_id: SourceTaskId::parse_for(&message.source_task_id, key.task_id()).map_err(invalid)?,
+                key,
                 definition: TaskDefinition::try_from(message.definition.as_option()).map_err(invalid)?,
                 enabled: message.enabled,
             };
