@@ -536,10 +536,26 @@ that already exists.
 
 For an owner that issues an exclusive assignment at startup, call
 `MonitoredSessionWriter::run_owned_handoff` with a `MonitoredOwnedHandoff`.
-Use `OwnedHandoffRole::Sender` or `OwnedHandoffRole::Recipient`. Resolve
-each worker's `OwnedSessionAssignment` from its own runtime inventory and
-expiry. Both workers still need separate turn approvals. This path has
-no sender recovery journal.
+Resolve each worker's `OwnedSessionAssignment` from its own runtime
+inventory and expiry. Both workers still need separate turn approvals.
+Use `OwnedHandoffRole::Recipient` on the receiving side. On the sending
+side, choose `OwnedHandoffRole::Sender` for a single exchange or
+`OwnedHandoffRole::JournaledSender` to retain the request and both write
+revisions before dispatch. Both one-shot roles retire the assignment
+and binding when they return. Neither can be resumed afterward.
+
+For connector replacement, supervise the sender inside
+`run_with_owned_session_turn`. Call `turn.retain_owned_sender` before
+the first send and keep that callback open until recovery finishes.
+If the connector stops after sealing its turn, use
+`OwnedHandoffRole::RecoverSender` with a fresh `SenderReconnect`,
+independently resolved sender inventory and the original journal.
+Give the replacement read access to the ACP Session and Team directory
+records. It verifies both sources, the original assignment and the exact
+binding before enrollment and again after confirming the sealed reply.
+Both the supplied expiry and the original capped deadline must remain
+live. Recovery cannot send, run the model, renew ownership or retire
+either record. Preissued and exclusive journals are incompatible.
 
 With preissued assignments, use `run_journaled_session_reply_once` to
 retain the sender's request before dispatch. Bind the recovery journal
@@ -2915,10 +2931,13 @@ Two more checks let each Session owner issue its own assignment and
 binding. Remy answers once autonomously and once after a signed choice.
 The owner must retire both records when its worker stops.
 
-The last check revokes Remy’s assignment while a signed choice is pending.
-The host must reject the late answer. Only the assignment author calls
-the model. Neither Session receives a prompt. Expect eight passes and
-twenty-one completions.
+The suite also drops the exclusive sender connector after its turn and
+replaces the Team host. The replacement must acknowledge the pending
+reply without another model call. A separate check revokes Remy’s
+assignment while a signed choice is pending. The host must reject the
+late answer. Only the assignment author calls the model in that case.
+Neither Session receives a prompt. Expect nine passes and twenty-four
+completions.
 
 The lost-response and withdrawal cases control the sender directly to
 interrupt the exchange. Owner-issued assignments use the separate owner
@@ -3064,6 +3083,11 @@ the reply. Once the reply is committed, an unanswered heartbeat with
 no broker subscriber can retry for up to six seconds. The host checks
 the original attachment and its expiry on every renewal. A timeout,
 denial or expired lease stops the reviewer.
+
+Use `--test_arg=ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss`
+to repeat the signed host replacement with exclusive inventory. Check
+that the original binding revision survives recovery and that the
+supervisor retires both records afterward.
 
 Use `--test_arg=ready_pair_joined_rpc_two_owned_guests` to run the
 autonomous and signed cases without preissued inventory. Both assignment

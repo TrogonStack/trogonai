@@ -113,6 +113,7 @@ fn binding(
     task: tokio::task::JoinHandle<Result<(), TeamBindingError>>,
 ) -> TeamBinding {
     TeamBinding {
+        exclusive: None,
         stop: stop.drop_guard(),
         ended,
         task,

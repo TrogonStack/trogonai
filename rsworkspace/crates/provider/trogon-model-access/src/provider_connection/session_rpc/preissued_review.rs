@@ -158,9 +158,13 @@ struct InstalledTurn<'a> {
 
 struct SenderRetention<'a> {
     journal: &'a SenderRecoveryJournal,
-    access: Arc<ApprovedPrimaryAccess>,
-    inventory: NonZeroU64,
+    inventory: RetainedInventory,
     request: DirectRecovery,
+}
+
+enum RetainedInventory {
+    Preissued(Arc<ApprovedPrimaryAccess>, NonZeroU64),
+    Exclusive,
 }
 
 fn require_turn(turn_id: Uuid) -> Result<(), PreissuedSessionReviewError> {
@@ -170,7 +174,7 @@ fn require_turn(turn_id: Uuid) -> Result<(), PreissuedSessionReviewError> {
     Ok(())
 }
 
-fn require_live_expiry(expires_at_ms: u64) -> Result<(), PreissuedSessionReviewError> {
+pub(super) fn require_live_expiry(expires_at_ms: u64) -> Result<(), PreissuedSessionReviewError> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| TeamBindingError::Assignment)?;
@@ -206,12 +210,16 @@ fn sender_retention<'a>(
     role: &TurnRole<'a>,
     access: Arc<ApprovedPrimaryAccess>,
     launch: &OwnedPeerLaunch,
+    owned: bool,
 ) -> Result<Option<SenderRetention<'a>>, PreissuedSessionReviewError> {
     match role {
         TurnRole::Sender(assignment, Some(journal)) => Ok(Some(SenderRetention {
             journal,
-            access,
-            inventory: launch.preissued_revision()?,
+            inventory: if owned {
+                RetainedInventory::Exclusive
+            } else {
+                RetainedInventory::Preissued(access, launch.preissued_revision()?)
+            },
             request: assignment.recovery(),
         })),
         _ => Ok(None),
@@ -269,8 +277,9 @@ async fn prepare_installed_peer<'a>(
         turn_id,
     } = review;
     let confirm_reply = matches!(&role, TurnRole::Sender(..));
+    let owned = matches!(inventory, LaunchInventory::Owned(_));
     let launch = claim_launch(inventory, ready, broker, js, peer).await?;
-    let retention = sender_retention(&role, access, &launch)?;
+    let retention = sender_retention(&role, access, &launch, owned)?;
     let (launch, run) = assign_enrolled_run(role, launch, acp_prefix, client.clone(), ready)?;
     Ok(PreparedInstalledPeer {
         launch,
@@ -308,14 +317,18 @@ where
     lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
     if let Some(SenderRetention {
         journal,
-        access,
         inventory,
         request,
     }) = retention
     {
-        journal
-            .remember(&access, inventory, revision, turn_id, &request)
-            .await?;
+        match inventory {
+            RetainedInventory::Preissued(access, issued) => {
+                journal.remember(&access, issued, revision, turn_id, &request).await?;
+            }
+            RetainedInventory::Exclusive => {
+                turn.retain_owned_sender(journal, revision, turn_id, &request).await?;
+            }
+        }
         lease.require_live().map_err(|_| TrustedPeerRunError::Assignment)?;
     }
     let invoke = async move |prompt: String| {
@@ -660,6 +673,27 @@ where
             sender,
             LaunchInventory::Owned(inventory),
             TurnRole::Sender(assignment, None),
+            shutdown,
+        )
+        .await
+    }
+
+    pub(super) async fn run_retained_owned_reply(
+        self,
+        nats: &NatsConfig,
+        js: &async_nats::jetstream::Context,
+        sender: PreissuedSessionReview,
+        inventory: OwnedSessionAssignment,
+        retained: (DirectAssignment, &SenderRecoveryJournal),
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        let (assignment, journal) = retained;
+        self.run_installed_turn(
+            nats,
+            js,
+            sender,
+            LaunchInventory::Owned(inventory),
+            TurnRole::Sender(assignment, Some(journal)),
             shutdown,
         )
         .await
