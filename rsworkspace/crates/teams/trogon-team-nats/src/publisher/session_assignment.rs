@@ -41,6 +41,10 @@ impl PreissuedTeamSessionAssignment {
     pub fn revision(&self) -> u64 {
         self.revision
     }
+
+    pub(crate) fn expires_at_ms(&self) -> u64 {
+        self.expires_at_ms
+    }
 }
 
 /// Publishes and revokes Session assignments in the protected inventory.

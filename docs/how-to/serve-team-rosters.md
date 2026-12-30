@@ -897,10 +897,20 @@ authority and dedicated ACP Sessions.
    A second owner cannot adopt a live binding. If either source is
    unavailable, leave the worker stopped.
 
-   To supervise a Peer worker directly against this assignment, use
+   For a Peer worker with independent directory and ACP owners, call
+   `OwnedPeerLaunch::from_preissued_inventory` with the verified Ready
+   route, broker account, open assignment publisher, restricted worker
+   requester, open `TeamRuntimeInventory` and the nonzero revision from
+   the issuer. The owner needs read access to all three buckets. This
+   checks the live assignment before and after resolving both owners.
+   It leaves the worker stopped if any record disagrees or the assignment
+   outlives ACP approval. Keep `--require-runtime-inventory` on the Team
+   host so it checks access again after enrollment.
+
+   Deployments without these two independent records can still use
    `OwnedPeerLaunch::from_preissued` with the verified Ready route,
    broker account, owner JetStream context and restricted worker
-   requester. Pass that launch to `SessionWorker::run_with_owned_peer`.
+   requester. Pass the launch to `SessionWorker::run_with_owned_peer`.
    It claims the binding itself, so skip the separate
    `bind_team_session` call. A different caller, tenant, assignment
    revision or runtime mapping prevents startup. Stopping this worker

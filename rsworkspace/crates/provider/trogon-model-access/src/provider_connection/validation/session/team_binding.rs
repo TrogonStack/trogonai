@@ -20,8 +20,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_peer_nats::{PeerAccount, PeerRequester, PeerRequesterConfig, PeerRpcClient};
 use trogon_session_store::SessionAdmissionLease;
 use trogon_team_nats::{
-    ExclusiveSessionRevisions, PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamSessionAssignmentPublisher,
-    TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedBrokerAccount,
+    ExclusiveSessionRevisions, PreissuedTeamSessionAssignment, ReadyAttemptPin, TeamRuntimeInventory,
+    TeamSessionAssignmentPublisher, TeamSessionPublisher, TrustedTeamSessionRuntime, VerifiedBrokerAccount,
 };
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use trogon_team_rpc::{InputRpcClient, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError};
@@ -153,22 +153,58 @@ impl OwnedPeerLaunch {
         Self::read_preissued(ready, broker, &assignments, peer).await
     }
 
+    /// Confirm the issuer's receipt and both runtime owners before enrollment.
+    ///
+    /// Use the authenticated Ready route and the revision from independent
+    /// provisioning. This only reads inventory. The Team host must still check
+    /// runtime ownership while serving the Session.
+    pub async fn from_preissued_inventory(
+        ready: &super::VerifiedReadyRoute,
+        broker: VerifiedBrokerAccount,
+        assignments: &TeamSessionAssignmentPublisher,
+        peer: PeerRequesterConfig,
+        inventory: &TeamRuntimeInventory,
+        expected_revision: NonZeroU64,
+    ) -> Result<Self, TeamBindingError> {
+        let attempt = Self::preissued_attempt(ready, &broker)?;
+        let issued = inventory
+            .check_nonexclusive(ready.identity(), &broker, &attempt, assignments, expected_revision)
+            .await
+            .map_err(|_| TeamBindingError::Assignment)?;
+        Self::with_preissued(ready, broker, peer, issued)
+    }
+
     pub(in crate::provider_connection) async fn read_preissued(
         ready: &super::VerifiedReadyRoute,
         broker: VerifiedBrokerAccount,
         assignments: &TeamSessionAssignmentPublisher,
         peer: PeerRequesterConfig,
     ) -> Result<Self, TeamBindingError> {
-        let launch = ready.launch();
-        if broker.as_str() != launch.tenant.as_str() {
-            return Err(TeamBindingError::Assignment);
-        }
-        let attempt =
-            ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)?;
+        let attempt = Self::preissued_attempt(ready, &broker)?;
         let issued = assignments
             .read_nonexclusive(ready.identity(), &broker, &attempt)
             .await
             .map_err(|_| TeamBindingError::Assignment)?;
+        Self::with_preissued(ready, broker, peer, issued)
+    }
+
+    fn preissued_attempt(
+        ready: &super::VerifiedReadyRoute,
+        broker: &VerifiedBrokerAccount,
+    ) -> Result<ReadyAttemptPin, TeamBindingError> {
+        let launch = ready.launch();
+        if broker.as_str() != launch.tenant.as_str() {
+            return Err(TeamBindingError::Assignment);
+        }
+        ReadyAttemptPin::new(&launch.attempt, launch.start_digest).map_err(|_| TeamBindingError::Assignment)
+    }
+
+    fn with_preissued(
+        ready: &super::VerifiedReadyRoute,
+        broker: VerifiedBrokerAccount,
+        peer: PeerRequesterConfig,
+        issued: PreissuedTeamSessionAssignment,
+    ) -> Result<Self, TeamBindingError> {
         Self::with_inventory(
             broker,
             peer,

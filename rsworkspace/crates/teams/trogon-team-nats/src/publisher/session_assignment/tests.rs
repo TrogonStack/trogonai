@@ -93,7 +93,7 @@ fn key() -> String {
 }
 
 struct Fixture {
-    _broker: JetStreamTestServer,
+    broker: JetStreamTestServer,
     assignments: TeamSessionAssignmentPublisher,
     sessions: TeamSessionPublisher,
     assignment_bucket: kv::Store,
@@ -122,7 +122,7 @@ async fn open_fixture() -> Result<Fixture, Box<dyn std::error::Error>> {
         sessions: TeamSessionPublisher::open(&js).await?,
         assignment_bucket,
         session_bucket,
-        _broker: broker,
+        broker,
     })
 }
 
@@ -1063,3 +1063,4 @@ async fn check_claimed_once_denies_missing_legacy_stale_revoked_and_retained() -
     Ok(())
 }
 mod exclusive_tests;
+mod runtime_checks_tests;
