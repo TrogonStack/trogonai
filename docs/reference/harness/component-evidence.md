@@ -177,15 +177,20 @@ text-provider prompts and captured images;
 `terminal_tools_acceptance` exercises the shared agent driver through a built
 terminal guest whose file tools are the read, write and edit tool components. It verifies advertised tool dispatch,
 read/write/edit approval, retained mutation previews, exact publication, denial,
-question selection and decline, cancellation, and stale-preview refusal. These
-fixtures do not establish every tool-role journey or terminal child-agent
-completion.
+question selection and decline, cancellation, and stale-preview refusal.
+
+`terminal_mcp_component::turns_tests` runs the built terminal with a native
+session store and a scripted provider. One test starts a child and checks that
+the parent receives exactly one successful result before it answers. The other
+runs `lsp.hover` with a line and column through djs and the LSP component.
+A Python language server fixture returns the symbol at that position. The test
+checks that the provider receives the symbol and that no MCP tool is offered.
 
 `acp_component` and `typed_embedding` separately exercise native-backed child
 completion, parent continuation and sensitive-child Allow, Always, Deny and cancel
 outcomes. The typed surface also covers ordinary child
-create/configure/message/resume and completion replay. Those checks do not
-establish child completion in the terminal profile.
+create/configure/message/resume and completion replay. The terminal completion
+test does not exercise sensitive tool approvals.
 
 Live external-service checks are not automated. Provider streaming is covered
 offline by recorded HTTP fixtures (see the [HTTP recording

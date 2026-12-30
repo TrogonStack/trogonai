@@ -52,7 +52,7 @@ host grant, flag, or additive world), **Restricted** (narrowed by design),
 | --- | --- | --- | --- |
 | Native CLI (`acp`, `ask`) | Supported | Native session store and scheduler; optional git worktree isolation when git/process is available | Children get an isolated plugin hook without excerpts, session hooks or the parent’s approval state. |
 | `core`, `embed`, `durable-embed`, `durable-bound-embed`, `skills-embed` | Supported | `WasmBackendFactory` over WIT `authority-reads`, `scheduler-transactions`, `relationship-records`, `manager-services`, and `session-writers` | `workspace_root` is `None` (no git worktree isolation inside components). |
-| `terminal` | Wired, partially verified | `Children::load` and `TerminalChildTurn` (`WasmBackendFactory` + `ParentRead`) gated on `authority-reads::open`; forwards approvals to `Interaction::approve_child` | The guest renders child status. No built-guest acceptance test yet proves end-to-end terminal child completion. |
+| `terminal` | Child completion verified | `Children::load` and `TerminalChildTurn` (`WasmBackendFactory` + `ParentRead`) gated on `authority-reads::open`; forwards approvals to `Interaction::approve_child` | The built guest delivers one result to the parent. The completion test covers a child that needs no tool approval. |
 | Direct Rust SDK | Not wired | `WasmSessionBackend` constructed without `subagent_backend_factory` and no `subagent_store` | No subagent API or backend factory exposed. |
 | `hosted-acp` (native & WASM) | Intentionally absent | Single volatile turn with `with_composed_tools_only(true)` | Tools and orchestration remain client-owned. |
 
@@ -103,7 +103,7 @@ Capabilities never declared on any active `ComponentProfile`: `OauthStore`,
 - **Contract checker and approver:** `contract_checker` is `None` in `core`, `embed`, `terminal` and `hosted-acp`. The SDK accepts a checker and has no approver.
 - **Model-call plugin:** The `core`, `embed`, `terminal` and `hosted-acp` guests lack the model-call plugin. Hosted history advice has a separate contract.
 - **Lifecycle hooks in non-hosted guests:** `core`, `embed` and `terminal` do not wire WASM lifecycle hooks.
-- **Terminal child completion and seams:** No built-guest acceptance test verifies end-to-end terminal subagent completion; `deferred`, `authority`, `skill_preparer`, `steering`, `semantic`, `checkpoints`, `session_writer`, `TurnAccounting.observation`, and `TurnAccounting.telemetry` remain unset in `trogonai-harness-term`.
+- The terminal guest leaves `deferred`, `authority`, `skill_preparer`, `steering`, `semantic`, `checkpoints`, `session_writer`, `TurnAccounting.observation`, and `TurnAccounting.telemetry` unset.
 - **Semantic search and remaining native built-in tools:** `SearchQuery::Semantic` returns `Unsupported` in `workspace_search`; native CLI `file_info`, `memory`, `semantic_search`, and `read_tool_result` have no independent tool-role components (`open_file` has `desktop-tool`, and `skill` has `skills-embed` / SDK `HostSkillTool`).
 - **Direct Rust SDK scope:** The SDK lacks subagents, MCP, LSP and a script sandbox. Optional policy components do not grant file writes.
 
