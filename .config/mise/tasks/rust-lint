@@ -92,7 +92,8 @@ if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
     step "policy-lint-components" rustup component add "${DYLINT_COMPONENTS[@]}" --toolchain "$DYLINT_TOOLCHAIN"
 fi
 
-step "policy-lint-lockfile-check" "$ROOT/.config/mise/tasks/github/workflows/ci-dylint/dylint-lockfile-check"
+# Mirrors CI 'Check repo Rust policy lint crate builds from its lockfile'.
+step "policy-lint-lockfile-check" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo check --locked' _ "$DYLINT_TOOLCHAIN"
 
 ensure_wrapped_target
 

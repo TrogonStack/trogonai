@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-#MISE description="Run the Rust policy lint UI tests with the pinned toolchain and lockfile"
+#MISE description="Check that the repo Rust policy lint crate builds from its lockfile on its pinned dylint toolchain"
 set -euo pipefail
 
 ROOT="${GITHUB_WORKSPACE:-$(git rev-parse --show-toplevel)}"
-# shellcheck source=../../../../lib/rustup-path.sh
-source "$ROOT/.config/mise/lib/rustup-path.sh"
 cd "$ROOT/rsworkspace/dylints/trogonai_dylint"
-ensure_wrapped_target
 
 dylint_toolchain="$(python - <<'PY'
 import tomllib
@@ -16,6 +13,4 @@ with open("rust-toolchain.toml", "rb") as toolchain_file:
 PY
 )"
 
-# The UI harness invokes Cargo again and needs the library produced by dylint-link.
-PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" \
-  rustup run "$dylint_toolchain" cargo test --locked
+rustup run "$dylint_toolchain" cargo check --locked

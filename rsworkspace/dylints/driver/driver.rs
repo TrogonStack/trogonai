@@ -1,7 +1,7 @@
 //! A `rustc` that registers the Trogon policy lints, for the Bazel Dylint aspect.
 //!
-//! Dylint loads lint libraries into its own driver at run time. Bazel links both
-//! libraries into this binary, so one action compiles a crate and lints it
+//! Dylint loads a lint library into its own driver at run time. Bazel links the
+//! library into this binary instead, so one action compiles a crate and lints it
 //! with nothing to discover at run time.
 
 #![feature(rustc_private)]
@@ -34,7 +34,6 @@ impl rustc_driver::Callbacks for Callbacks {
                 previous(sess, lint_store);
             }
             trogon_dylint_lints::register_lints(sess, lint_store);
-            trogonai_dylint::register(lint_store);
         }));
     }
 }

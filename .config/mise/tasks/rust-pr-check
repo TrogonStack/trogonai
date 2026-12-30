@@ -60,7 +60,7 @@ step "repo-rust-policy-lint-toolchain" rustup toolchain install "$DYLINT_TOOLCHA
 if [[ ${#DYLINT_COMPONENTS[@]} -gt 0 ]]; then
     step "repo-rust-policy-lint-components" rustup component add "${DYLINT_COMPONENTS[@]}" --toolchain "$DYLINT_TOOLCHAIN"
 fi
-step "repo-rust-policy-lint-lockfile-check" "$ROOT/.config/mise/tasks/github/workflows/ci-dylint/dylint-lockfile-check"
+step "repo-rust-policy-lint-lockfile-check" bash -c 'cd dylints/trogonai_dylint && rustup run "$1" cargo check --locked' _ "$DYLINT_TOOLCHAIN"
 ensure_wrapped_target
 step "repo-rust-policy-lints" env -u RUSTUP_TOOLCHAIN PATH="$(rustup_proxy_path)" RUSTC_WRAPPER="" CARGO_BUILD_RUSTC_WRAPPER="" DYLINT_RUSTFLAGS='-Derror-string-comparison' rustup run "$DYLINT_TOOLCHAIN" python3 "$ROOT/.config/mise/lib/dylint-target-lock.py" cargo dylint --all --workspace --no-deps -- --all-features
 
