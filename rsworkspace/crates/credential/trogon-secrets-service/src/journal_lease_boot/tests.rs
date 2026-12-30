@@ -459,10 +459,8 @@ fn url_userinfo_is_refused_without_echoing_the_url() -> std::io::Result<()> {
         &format!("file://{PRIMARY_XKEY_FILE}"),
         &format!("file://{RECOVERY_XKEY_FILE}"),
     );
-    wire.primary_completions.issuer_nats = authenticated_nats(
-        &format!("nats://issuer:{secret}@issuer:4222"),
-        PRIMARY_ISSUER_CREDS,
-    );
+    wire.primary_completions.issuer_nats =
+        authenticated_nats(&format!("nats://issuer:{secret}@issuer:4222"), PRIMARY_ISSUER_CREDS);
     let err = JournalLeaseBootConfig::from_wire(wire, &tenant(), &InMemoryEnv::new(), fs.as_ref()).unwrap_err();
     assert!(matches!(
         err,
