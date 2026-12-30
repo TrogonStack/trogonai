@@ -59,6 +59,12 @@ async fn binary_connect_admits_only_signed_tenant_members_and_rejects_cross_orig
         origin: origin.into(),
         members: BTreeMap::from([("owner".into(), Role::Admin), ("reader".into(), Role::Viewer)]),
     }));
+    let health = router
+        .clone()
+        .oneshot(Request::get("/healthz").body(Body::empty())?)
+        .await?;
+    assert_eq!(health.status(), StatusCode::OK);
+    assert!(to_bytes(health.into_body(), 1).await?.is_empty());
     let post = |method: &str, subject: &str, from: &str, body: Vec<u8>| {
         let now = UNIX_EPOCH.elapsed().unwrap().as_secs();
         let mut header = Header::new(Algorithm::RS256);

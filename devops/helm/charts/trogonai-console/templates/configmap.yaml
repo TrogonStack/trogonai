@@ -9,10 +9,13 @@ data:
   DASHBOARD_TOML: |
     kind = "DashboardFeatures"
     [spec]
-    enabled = ["provider-settings"{{ if .Values.console.board.upstreamUrl }}, "board"{{ end }}{{ if .Values.natsAdministration.enabled }}, "nats-administration"{{ end }}]
+    enabled = ["provider-settings"{{ if .Values.console.board.upstreamUrl }}, "board"{{ end }}{{ if .Values.workflows.enabled }}, "workflows"{{ end }}{{ if .Values.natsAdministration.enabled }}, "nats-administration"{{ end }}]
   VITE_PROVIDER_CONSOLE_ORIGIN: {{ include "trogonai-console.publicUrl" . | quote }}
   TROGONAI_CONSOLE_LISTEN_PORT: {{ .Values.console.listenPort | quote }}
   TROGONAI_PROVIDER_RELAY_PORT: {{ .Values.relay.port | quote }}
+  {{- if .Values.workflows.enabled }}
+  TROGONAI_WORKFLOWS_UPSTREAM_URL: {{ printf "http://127.0.0.1:%d" (int .Values.workflows.port) | quote }}
+  {{- end }}
   {{- if .Values.natsAdministration.enabled }}
   TROGONAI_NATS_ADMINISTRATION_PORT: {{ .Values.natsAdministration.port | quote }}
   {{- end }}

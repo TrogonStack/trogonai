@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { workflowManagement as api } from '@trogonai/proto';
 import { expect, it, vi } from 'vitest';
+import { parse } from 'yaml';
 
 import { starter } from './recipes';
 import { Workflows } from './workflows';
@@ -49,6 +50,23 @@ function open(methods: Partial<ServiceImpl<typeof service>> = {}) {
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }));
 const dialogButton = async (name: string) =>
   fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }));
+
+it('explains schedule binding and saves the scheduled starter with automatic runs off', async () => {
+  const save = vi.fn((_req: api.SaveWorkflowRequest) => ({ workflow }));
+  open({ saveWorkflow: save });
+  await click('New workflow');
+  fireEvent.click(await screen.findByText('Scheduled'));
+  expect(await screen.findByText(/link the schedule ID/)).toBeInTheDocument();
+  expect(screen.getByRole('checkbox', { name: 'Enable automatic event starts' })).not.toBeChecked();
+  await dialogButton('Save workflow');
+  await waitFor(() => expect(save).toHaveBeenCalledOnce());
+  const [request] = save.mock.calls[0];
+  expect(request).toMatchObject({ name: 'daily-report', enabled: false });
+  expect(parse(request.recipe)).toMatchObject({
+    on: { source: 'scheduler.occurrence', inputs: { title: 'data.title', at: 'occurrence_at' } },
+    inputs: { title: 'prompt', at: 'prompt' },
+  });
+});
 
 it('creates a disabled GitHub recipe and keeps the draft on conflict', async () => {
   const save = vi.fn((_req: api.SaveWorkflowRequest) => {
