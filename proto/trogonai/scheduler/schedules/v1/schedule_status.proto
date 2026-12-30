@@ -2,7 +2,11 @@ edition = "2024";
 
 package trogonai.scheduler.schedules.v1;
 
+import option "trogonai/domain/v1alpha1/options.proto";
+
 message ScheduleStatus {
+  option (trogonai.domain.v1alpha1.message).model = MODEL_VALUE_OBJECT;
+
   // A oneof gives each lifecycle state a place to grow without adding fields
   // that are invalid for other states.
   oneof kind {

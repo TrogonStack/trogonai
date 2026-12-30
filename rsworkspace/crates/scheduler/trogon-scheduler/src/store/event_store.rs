@@ -87,7 +87,7 @@ impl StreamAppend<ScheduleId> for EventStore {
     ) -> Result<AppendStreamResponse, Self::Error> {
         let stream_id = request.stream_id;
         let projected_events = request.events.clone();
-        let outcome = self.inner.append_stream(request).await.map_err(SchedulerError::from)?;
+        let outcome = self.inner.append_stream(request).await?;
         let storage_key = stream_id.storage_key();
 
         // The append is the source of truth and has committed. The KV read model

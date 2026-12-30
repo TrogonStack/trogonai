@@ -48,17 +48,17 @@ pub enum RecordScheduleOccurrenceError {
     },
     #[error("schedule occurrence sequence could not advance: {source}")]
     OccurrenceSequence {
-        #[source]
+        #[from]
         source: ScheduleOccurrenceSequenceError,
     },
     #[error("schedule catch-up window is invalid: {source}")]
     CatchupWindow {
-        #[source]
+        #[from]
         source: trogonai_proto::convert::StdDurationConversionError,
     },
     #[error("next recurrence occurrence could not be calculated: {source}")]
     NextOccurrence {
-        #[source]
+        #[from]
         source: RecurrenceError,
     },
     #[error("state value is missing")]
@@ -134,8 +134,7 @@ impl Decider for RecordScheduleOccurrence {
                 }
 
                 let occurrence_sequence =
-                    ScheduleOccurrenceSequence::next_after(state.last_occurrence_sequence.unwrap_or(0))
-                        .map_err(|source| RecordScheduleOccurrenceError::OccurrenceSequence { source })?;
+                    ScheduleOccurrenceSequence::next_after(state.last_occurrence_sequence.unwrap_or(0))?;
 
                 let schedule = state
                     .schedule
@@ -145,8 +144,7 @@ impl Decider for RecordScheduleOccurrence {
                     .catchup_window
                     .as_option()
                     .map(trogonai_proto::convert::std_from_duration)
-                    .transpose()
-                    .map_err(|source| RecordScheduleOccurrenceError::CatchupWindow { source })?
+                    .transpose()?
                     .unwrap_or(crate::constants::DEFAULT_CATCHUP_WINDOW);
                 let expired = (command.recorded_at - command.occurrence_at)
                     .to_std()
@@ -167,11 +165,8 @@ impl Decider for RecordScheduleOccurrence {
                         .into(),
                     ),
                 };
-                let recurrence = Recurrence::try_from(schedule)
-                    .map_err(|source| RecordScheduleOccurrenceError::NextOccurrence { source })?;
-                let step = recurrence
-                    .plan_next(OccurrenceCursor::after(command.occurrence_at))
-                    .map_err(|source| RecordScheduleOccurrenceError::NextOccurrence { source })?;
+                let recurrence = Recurrence::try_from(schedule)?;
+                let step = recurrence.plan_next(OccurrenceCursor::after(command.occurrence_at))?;
 
                 // A paused schedule never arms the next wakeup, but an exhausted
                 // recurrence is still finished: it must still complete, just without
@@ -209,8 +204,7 @@ fn recurrence_event(
 ) -> Result<v1::ScheduleEvent, RecordScheduleOccurrenceError> {
     let event = match step {
         RecurrenceStep::Occurrence { at } => {
-            let sequence = ScheduleOccurrenceSequence::next_after(last_sequence)
-                .map_err(|source| RecordScheduleOccurrenceError::OccurrenceSequence { source })?;
+            let sequence = ScheduleOccurrenceSequence::next_after(last_sequence)?;
             v1::ScheduleOccurrenceScheduled {
                 schedule_id: schedule_id.to_string(),
                 occurrence_sequence: Some(sequence.as_u64()),

@@ -213,6 +213,13 @@ async fn handle_events<Fut: Future<Output = bool>>(
 }
 
 fn decode_event(message: &jetstream::Message) -> Result<StreamEvent, ExecutionRuntimeError> {
+    #[cfg_attr(
+        dylint_lib = "trogon_dylint_lints",
+        expect(
+            redundant_error_mapping,
+            reason = "async_nats::Error is a boxed dyn Error. Only message.info() failures describe delivery metadata"
+        )
+    )]
     let info = message.info().map_err(ExecutionRuntimeError::Metadata)?;
     let id = message
         .subject
