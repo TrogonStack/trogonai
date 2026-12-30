@@ -1,3 +1,5 @@
+use trogon_identity_types::SubjectPrincipal;
+
 use super::{client, server, subscriptions};
 use crate::{McpPeerId, McpPrefix};
 
@@ -175,5 +177,14 @@ fn wildcards_match_acp_export_pattern() {
     assert_eq!(
         subscriptions::OneClientSubject::new(&p("mcp"), &peer("desktop")).to_string(),
         "mcp.v1.client.desktop.>"
+    );
+    let caller = SubjectPrincipal::from_tokens("person", "ana").unwrap();
+    assert_eq!(
+        subscriptions::OnePrincipalClientSubject::new(&p("mcp"), &peer("desktop"), &caller).to_string(),
+        "mcp.v1.client.desktop.person.ana.>"
+    );
+    assert_eq!(
+        subscriptions::OnePrincipalServerSubject::new(&p("mcp"), &peer("filesystem"), &caller).to_string(),
+        "mcp.v1.server.filesystem.person.ana.>"
     );
 }

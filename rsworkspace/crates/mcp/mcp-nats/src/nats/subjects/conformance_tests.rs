@@ -1,15 +1,19 @@
 //! ADR#0055 conformance over the whole MCP subject inventory.
 //!
 //! MCP subjects are generated rather than hand-written: every peer subject is
-//! `PeerSubject` over a method terminal, so iterating [`METHOD_TABLE`] plus both
-//! roles is exhaustive by construction. A method added to the table is covered
-//! here the moment it is added.
+//! `PeerSubject` or `PrincipalPeerSubject` over a method terminal, so iterating
+//! [`METHOD_TABLE`] plus both roles is exhaustive by construction. A method
+//! added to the table is covered here the moment it is added.
 
 use trogon_nats::subject_conformance::{
     looks_like_request_id, validate_binding_version, validate_published_subject, validate_subject_pattern,
 };
 
-use super::{METHOD_TABLE, McpRole, PeerSubject, method_from_suffix, method_suffix, subscriptions};
+use trogon_identity_types::SubjectPrincipal;
+
+use super::{
+    METHOD_TABLE, McpRole, PeerSubject, PrincipalPeerSubject, method_from_suffix, method_suffix, subscriptions,
+};
 use crate::{McpPeerId, McpPrefix};
 
 const PREFIXES: [&str; 2] = ["mcp", "my.multi.part"];
@@ -21,6 +25,10 @@ fn prefix(s: &str) -> McpPrefix {
 
 fn peer() -> McpPeerId {
     McpPeerId::new("peer_01").expect("test peer id")
+}
+
+fn caller() -> SubjectPrincipal {
+    SubjectPrincipal::from_tokens("person", "ana").expect("test caller")
 }
 
 /// Every peer subject the table can produce, plus the escape encoding.
@@ -43,6 +51,19 @@ fn published(p: &McpPrefix) -> Vec<String> {
                 .expect("unknown methods escape rather than fail")
                 .to_string(),
         );
+        let caller = caller();
+        for (method, _) in METHOD_TABLE {
+            out.push(
+                PrincipalPeerSubject::for_method(p, role, &id, &caller, method)
+                    .expect("METHOD_TABLE entry must map")
+                    .to_string(),
+            );
+        }
+        out.push(
+            PrincipalPeerSubject::for_method(p, role, &id, &caller, "vendor/someUnknownMethod")
+                .expect("unknown methods escape rather than fail")
+                .to_string(),
+        );
     }
     out
 }
@@ -54,6 +75,8 @@ fn patterns(p: &McpPrefix) -> Vec<String> {
         subscriptions::AllServerSubject::new(p).to_string(),
         subscriptions::OneClientSubject::new(p, &id).to_string(),
         subscriptions::OneServerSubject::new(p, &id).to_string(),
+        subscriptions::OnePrincipalClientSubject::new(p, &id, &caller()).to_string(),
+        subscriptions::OnePrincipalServerSubject::new(p, &id, &caller()).to_string(),
     ]
 }
 
