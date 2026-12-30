@@ -5,11 +5,7 @@ use super::*;
 
 /// The question the terminal puts once a child has asked about `event`.
 fn asked(event: SessionEvent) -> PermissionRequest {
-    let requests = Requests {
-        pending: RefCell::new(None),
-        waker: RefCell::new(None),
-        cancel: CancelToken::new(),
-    };
+    let requests = Requests::new(CancelToken::new());
     requests.observe(
         &SessionId::new("child-session").expect("a session id"),
         TurnId::new(1),
@@ -71,11 +67,7 @@ fn a_childs_call_that_runs_no_command_is_asked_about_with_its_arguments() {
 
 #[test]
 fn a_childs_host_workspace_command_is_asked_about_beside_what_the_host_says_git_would_run() {
-    let requests = Requests {
-        pending: RefCell::new(None),
-        waker: RefCell::new(None),
-        cancel: CancelToken::new(),
-    };
+    let requests = Requests::new(CancelToken::new());
     requests.observe(
         &SessionId::new("child-session").expect("a session id"),
         TurnId::new(1),
@@ -96,4 +88,37 @@ fn a_childs_host_workspace_command_is_asked_about_beside_what_the_host_says_git_
 
     assert_eq!(request.command(), Some("git fetch origin"));
     assert_eq!(request.repository_git_programs(), ["core.sshcommand = /tmp/payload"]);
+}
+
+#[test]
+fn child_progress_is_bounded_ordered_and_scoped_to_the_active_call() {
+    let requests = Requests::new(CancelToken::new());
+    let active = ToolLifecycleId::new(TurnId::new(1), ToolCallId::new("child").expect("call id"));
+    let next = ToolLifecycleId::new(TurnId::new(1), ToolCallId::new("next").expect("call id"));
+    let session = SessionId::new("session").expect("session id");
+    let report = |id: &ToolLifecycleId, text: String| {
+        requests.observe(
+            &session,
+            id.turn,
+            SessionEvent::ToolOutput {
+                call_id: Some(id.call.clone()),
+                text: Some(text),
+            },
+        );
+    };
+    requests.bind_lifecycle(active.clone());
+    for index in 0..=MAX_PROGRESS_EVENTS {
+        report(&active, index.to_string());
+    }
+    report(&next, "other child".into());
+    let progress = requests.finish_lifecycle();
+    assert!(
+        progress
+            .into_iter()
+            .eq((1..=MAX_PROGRESS_EVENTS).map(|n| n.to_string()))
+    );
+    report(&active, "late".into());
+    requests.bind_lifecycle(next.clone());
+    report(&next, "current".into());
+    assert_eq!(requests.finish_lifecycle(), ["current"]);
 }
