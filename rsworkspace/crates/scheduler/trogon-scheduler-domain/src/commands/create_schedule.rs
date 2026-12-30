@@ -1,7 +1,7 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::convert::DurationConversionError;
 
-use super::domain::{Lifecycle, ScheduleCreated, ScheduleId};
+use super::domain::{Lifecycle, LifecycleError, ScheduleCreated, ScheduleId};
 use super::{CreateSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -15,13 +15,9 @@ pub enum CreateScheduleDecideError {
         #[from]
         source: DurationConversionError,
     },
-    #[error("state value is missing")]
-    MissingStateValue,
-    #[error("unknown state value: {value}")]
-    UnknownStateValue { value: i32 },
+    #[error(transparent)]
+    Lifecycle(#[from] LifecycleError),
 }
-
-super::state::impl_lifecycle_error!(CreateScheduleDecideError);
 
 impl Decider for CreateSchedule {
     type StreamId = ScheduleId;

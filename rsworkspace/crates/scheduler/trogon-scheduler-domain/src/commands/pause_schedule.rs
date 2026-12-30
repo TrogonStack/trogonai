@@ -1,6 +1,6 @@
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
 
-use super::domain::{Lifecycle, ScheduleId, SchedulePaused};
+use super::domain::{Lifecycle, LifecycleError, ScheduleId, SchedulePaused};
 use super::{PauseSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -11,13 +11,9 @@ pub enum PauseScheduleError {
     ScheduleDeleted { id: ScheduleId },
     #[error("schedule '{id}' is already paused")]
     AlreadyPaused { id: ScheduleId },
-    #[error("state value is missing")]
-    MissingStateValue,
-    #[error("unknown state value: {value}")]
-    UnknownStateValue { value: i32 },
+    #[error(transparent)]
+    Lifecycle(#[from] LifecycleError),
 }
-
-super::state::impl_lifecycle_error!(PauseScheduleError);
 
 impl Decider for PauseSchedule {
     type StreamId = ScheduleId;

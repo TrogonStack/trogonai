@@ -13,7 +13,7 @@ use buffa_descriptor::generated::descriptor::{
 use quote::{format_ident, quote};
 use trogonai_proto::domain_codegen::validate;
 
-use crate::context::Output;
+use crate::context::{Output, snake};
 
 /// A oneof of empty messages has the same information as a Rust enum.
 pub(super) fn choice(
@@ -152,6 +152,9 @@ fn constrained_enum(
     let name = descriptor.name.as_deref().context("unnamed enum")?;
     let ty = format_ident!("{name}");
     let error = format_ident!("{name}Error");
+    let label = snake(name).replace('_', " ");
+    let missing = format!("{label} is missing");
+    let unknown = format!("unknown {label}: {{0}}");
     let prefix = format!("{}_", to_shouty_snake_case(name));
     let mut variants = Vec::new();
     let mut wire = Vec::new();
@@ -168,8 +171,13 @@ fn constrained_enum(
     out.model.extend(quote! {
         #[derive(Debug,Clone,Copy,PartialEq,Eq)]
         pub(in crate::commands) enum #ty { #(#variants,)* }
-        #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-        pub(in crate::commands) enum #error { Missing, Unknown(i32) }
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+        pub enum #error {
+            #[error(#missing)]
+            Missing,
+            #[error(#unknown)]
+            Unknown(i32),
+        }
     });
     out.adapters.extend(quote! {
         impl #ty {

@@ -5,22 +5,6 @@ use trogonai_proto::scheduler::schedules::{ScheduleEventCase, ScheduleStatusKind
 
 use super::domain::{Lifecycle, LifecycleError};
 
-macro_rules! impl_lifecycle_error {
-    ($target:ty) => {
-        impl From<$crate::commands::domain::LifecycleError> for $target {
-            fn from(error: $crate::commands::domain::LifecycleError) -> Self {
-                use $crate::commands::domain::LifecycleError;
-                match error {
-                    LifecycleError::Missing => Self::MissingStateValue,
-                    LifecycleError::Unknown(value) => Self::UnknownStateValue { value },
-                }
-            }
-        }
-    };
-}
-
-pub(super) use impl_lifecycle_error;
-
 #[repr(transparent)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduleState(state_v1::State);
@@ -88,8 +72,6 @@ impl StateSnapshot for ScheduleState {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EvolveError {
-    #[error("protobuf state is missing its state value")]
-    MissingStateValue,
     #[error("protobuf schedule created event is missing schedule")]
     MissingSchedule,
     #[error("protobuf schedule created event is missing status")]
@@ -100,11 +82,9 @@ pub enum EvolveError {
     MissingOccurrenceAt,
     #[error("protobuf schedule occurrence event is missing occurrence_sequence")]
     MissingOccurrenceSequence,
-    #[error("protobuf state '{value}' is unknown")]
-    UnknownStateValue { value: i32 },
+    #[error(transparent)]
+    Lifecycle(#[from] LifecycleError),
 }
-
-impl_lifecycle_error!(EvolveError);
 
 pub fn evolve(mut state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
     let current_state = Lifecycle::from_wire(state.state)?;

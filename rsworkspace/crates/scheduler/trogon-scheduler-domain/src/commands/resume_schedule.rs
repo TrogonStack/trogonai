@@ -1,6 +1,6 @@
 use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
 
-use super::domain::{Lifecycle, ScheduleId, ScheduleResumed};
+use super::domain::{Lifecycle, LifecycleError, ScheduleId, ScheduleResumed};
 use super::{ResumeSchedule, ScheduleEvent};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -13,13 +13,9 @@ pub enum ResumeScheduleError {
     AlreadyActive { id: ScheduleId },
     #[error("schedule '{id}' has already completed its recurrence")]
     AlreadyCompleted { id: ScheduleId },
-    #[error("state value is missing")]
-    MissingStateValue,
-    #[error("unknown state value: {value}")]
-    UnknownStateValue { value: i32 },
+    #[error(transparent)]
+    Lifecycle(#[from] LifecycleError),
 }
-
-super::state::impl_lifecycle_error!(ResumeScheduleError);
 
 impl Decider for ResumeSchedule {
     type StreamId = ScheduleId;

@@ -366,6 +366,27 @@ fn enum_membership_comes_from_field_rules_even_when_zero_is_allowed() -> anyhow:
 }
 
 #[test]
+fn closed_enum_exposes_a_typed_conversion_error() -> anyhow::Result<()> {
+    let request = inventory_with_condition(validate::EnumRules {
+        defined_only: Some(true),
+        not_in: vec![0],
+        ..Default::default()
+    });
+    let (model, _) = generate(&request)?;
+    let error = quote! {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+        pub enum ConditionError {
+            #[error("condition is missing")]
+            Missing,
+            #[error("unknown condition: {0}")]
+            Unknown(i32),
+        }
+    };
+    assert!(model.to_string().contains(&error.to_string()));
+    Ok(())
+}
+
+#[test]
 fn open_enum_does_not_become_a_closed_rust_enum() -> anyhow::Result<()> {
     let request = inventory_with_condition(validate::EnumRules {
         not_in: vec![0],

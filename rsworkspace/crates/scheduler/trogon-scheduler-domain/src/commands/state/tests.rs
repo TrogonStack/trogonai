@@ -128,10 +128,10 @@ fn an_unknown_snapshot_lifecycle_preserves_its_number_in_decisions_and_replay() 
     TestCase::<PauseSchedule>::new()
         .given_state(restored.clone())
         .when(PauseSchedule::new(id))
-        .then_error(PauseScheduleError::UnknownStateValue { value: -7 });
+        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Unknown(-7)));
     assert_eq!(
         evolve(restored, &paused()),
-        Err(EvolveError::UnknownStateValue { value: -7 })
+        Err(EvolveError::Lifecycle(LifecycleError::Unknown(-7)))
     );
 }
 
@@ -257,7 +257,7 @@ fn evolve_reports_invalid_state_and_event_shapes() {
             &v1::ScheduleEvent { event: None }
         )
         .unwrap_err(),
-        EvolveError::MissingStateValue
+        EvolveError::Lifecycle(LifecycleError::Missing)
     );
     assert_eq!(
         evolve(
@@ -265,7 +265,7 @@ fn evolve_reports_invalid_state_and_event_shapes() {
             &v1::ScheduleEvent { event: None }
         )
         .unwrap_err(),
-        EvolveError::UnknownStateValue { value: 0 }
+        EvolveError::Lifecycle(LifecycleError::Unknown(0))
     );
     assert_eq!(
         evolve(
@@ -280,12 +280,12 @@ fn evolve_reports_invalid_state_and_event_shapes() {
         "protobuf schedule event is not supported by command state"
     );
     assert_eq!(
-        EvolveError::MissingStateValue.to_string(),
-        "protobuf state is missing its state value"
+        EvolveError::Lifecycle(LifecycleError::Missing).to_string(),
+        "state value is missing"
     );
     assert_eq!(
-        EvolveError::UnknownStateValue { value: 123 }.to_string(),
-        "protobuf state '123' is unknown"
+        EvolveError::Lifecycle(LifecycleError::Unknown(123)).to_string(),
+        "unknown state value: 123"
     );
     assert_eq!(
         evolve(
@@ -300,7 +300,7 @@ fn evolve_reports_invalid_state_and_event_shapes() {
             &v1::ScheduleEvent { event: None }
         )
         .unwrap_err(),
-        EvolveError::UnknownStateValue { value: 123 }
+        EvolveError::Lifecycle(LifecycleError::Unknown(123))
     );
 }
 

@@ -69,8 +69,10 @@ pub(in crate::commands) enum StateValue {
     PresentDisabled,
     Deleted,
 }
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::commands) enum StateValueError {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror :: Error)]
+pub enum StateValueError {
+    #[error("state value is missing")]
     Missing,
+    #[error("unknown state value: {0}")]
     Unknown(i32),
 }
