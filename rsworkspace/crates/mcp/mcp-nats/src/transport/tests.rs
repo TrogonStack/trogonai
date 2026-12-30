@@ -17,6 +17,7 @@ use crate::McpTransportHeaders;
 use crate::nats::subjects::{METHOD_TABLE, method_from_suffix, method_suffix};
 
 mod inbound_route_tests;
+mod principal_tests;
 
 fn wire_payload_client(item: &TxJsonRpcMessage<RoleClient>) -> (HeaderMap, Vec<u8>) {
     let encoded = wire::encode_tx::<RoleClient>(item).expect("wire encode");
