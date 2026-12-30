@@ -5107,6 +5107,40 @@ async fn a_denied_roster_member_is_omitted_without_loading_its_history() -> Test
 }
 
 #[tokio::test]
+async fn denied_roster_member_cannot_be_used_as_a_page_cursor() -> TestResult {
+    let f = Fixture::new().await?;
+    let denied = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    // A one-row catalog page would put the hidden member in the continuation.
+    *f.catalog.peers.lock().map_err(|_| PeerPortError::Unavailable)? = vec![denied.clone()];
+    let app = PeerApplication::new(
+        f.store.clone(),
+        DeniedRosterMemberPolicy {
+            inner: f.policy.clone(),
+            member: denied,
+        },
+        f.clock.clone(),
+        f.content.clone(),
+        f.cache.clone(),
+        f.ids.clone(),
+        f.catalog.clone(),
+    );
+    let reads = f.store.reads.load(Ordering::SeqCst);
+    let result = app
+        .roster(
+            &f.alice,
+            proto::RosterRequest {
+                attachment_ref: f.a.clone().into(),
+                page_size: Some(1),
+                page_token: None,
+            },
+        )
+        .await;
+    assert!(matches!(result, Err(PeerApplicationError::Scope)));
+    assert_eq!(f.store.reads.load(Ordering::SeqCst), reads + 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn roster_rechecks_store_tenant_after_catalog_await_before_loading_a_member() -> TestResult {
     let f = Fixture::new().await?;
     let member = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
