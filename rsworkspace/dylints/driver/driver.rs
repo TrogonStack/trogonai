@@ -43,6 +43,7 @@ fn rustc_args(args: Vec<OsString>) -> Vec<String> {
     if rustc_args.first().is_none_or(|arg| !is_rustc(arg)) {
         rustc_args.insert(0, "rustc".to_string());
     }
+    rustc_args.extend(include_str!("rollout.rustflags").split_whitespace().map(String::from));
     rustc_args
 }
 

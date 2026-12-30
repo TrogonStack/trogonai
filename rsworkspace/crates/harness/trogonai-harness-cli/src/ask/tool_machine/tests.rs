@@ -268,13 +268,6 @@ fn a_tilde_path_argument_resolves_against_the_real_home_when_the_process_has_one
 
 /// This is what makes the positive case mean something: without this half, a bug that resolved every `~` path against some made-up directory regardless of `tool_home` would also pass the test above.
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the refusal must name `HomeNotSet`, and the tool error carries that name only in its message"
-    )
-)]
 fn a_tilde_path_argument_is_refused_when_the_process_has_no_home() {
     with_ask_context(|ctx| {
         open_writable_session(ctx);

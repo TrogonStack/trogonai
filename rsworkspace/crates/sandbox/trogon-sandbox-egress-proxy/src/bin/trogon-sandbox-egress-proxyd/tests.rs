@@ -499,13 +499,6 @@ fn a_malformed_exempt_uid_fails_startup_config() -> TestResult {
 }
 
 #[tokio::test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the failure is an anyhow error whose message is its only distinguishing data"
-    )
-)]
 async fn run_fails_closed_when_the_process_uid_is_not_the_exempt_uid() -> TestResult {
     let get_env = env_map(&[
         (POLICY_FILE_ENV_VAR, "/policy.json"),
