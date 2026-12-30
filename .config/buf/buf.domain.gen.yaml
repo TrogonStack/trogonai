@@ -1,0 +1,10 @@
+version: v2
+inputs:
+  - directory: proto
+    paths:
+      - proto/trogonai/scheduler/schedules/v1
+      - proto/trogonai/scheduler/schedules/state/v1
+plugins:
+  - local: rsworkspace/target/debug/protoc-gen-trogon-domain
+    strategy: all
+    out: rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands

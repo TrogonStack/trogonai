@@ -1,5 +1,6 @@
 exports_files(
     [
+        "buf.domain.gen.yaml",
         "buf.gen.yaml",
         "buf.session.gen.yaml",
     ],
