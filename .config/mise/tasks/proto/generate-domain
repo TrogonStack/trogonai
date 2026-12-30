@@ -8,10 +8,16 @@ case "${1:-}" in
   *) echo 'usage: mise run proto:generate-domain [--check]' >&2; exit 2 ;;
 esac
 
-(cd rsworkspace && cargo build --locked -p protoc-gen-trogon-domain)
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-buf generate --template .config/buf/buf.domain.gen.yaml --output "$work"
+plugin="$(
+  cd rsworkspace
+  cargo build --locked -p protoc-gen-trogon-domain --message-format=json-render-diagnostics |
+    yq -p=json -er 'select(.reason == "compiler-artifact" and .target.name == "protoc-gen-trogon-domain" and .executable != null) | .executable' -
+)"
+DOMAIN_PLUGIN="$plugin" yq '.plugins[0].local = strenv(DOMAIN_PLUGIN)' \
+  .config/buf/buf.domain.gen.yaml > "$work/buf.domain.gen.yaml"
+buf generate --template "$work/buf.domain.gen.yaml" --output "$work"
 for file in "$work"/rsworkspace/crates/*/*/src/commands/{domain,proto_wire}/generated.rs; do
   rustfmt --edition 2024 --config-path rsworkspace/rustfmt.toml "$file"
   dest="${file#"$work"/}"
