@@ -33,6 +33,14 @@ fn invalid(reason: &'static str) -> anyhow::Error {
 
 impl Engine {
     pub fn deliver(&self, event: Event) -> Result<()> {
+        ensure!(
+            !crate::schedule::is_occurrence(&event),
+            invalid("reserved scheduler source")
+        );
+        self.accept(event, None)
+    }
+
+    pub(crate) fn accept(&self, event: Event, workflow: Option<&str>) -> Result<()> {
         let mut conn = self.catalog.lock()?;
         let db = conn.transaction()?;
         let fingerprint = digest(&event)?;
@@ -114,8 +122,9 @@ impl Engine {
             )?;
             catalog::audit(&db, &producer, "signal", &signal.run_id, &decision)?;
         } else {
-            let mut query = db.prepare("SELECT version,plan FROM definitions WHERE enabled=1")?;
-            let mut rows = query.query([])?;
+            let mut query =
+                db.prepare("SELECT version,plan FROM definitions WHERE enabled=1 AND (?1 IS NULL OR name=?1)")?;
+            let mut rows = query.query([workflow])?;
             while let Some(row) = rows.next()? {
                 let version: String = row.get(0)?;
                 let raw: String = row.get(1)?;

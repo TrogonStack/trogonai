@@ -47,6 +47,7 @@ impl Engine {
             .as_ref()
             .is_some_and(|r| r.workflow.as_ref() == Some(&job.plan.name))
             && let Trigger::Delivery(event) = &job.trigger
+            && event.source == "github.pull_request"
             && !output.trim().is_empty()
         {
             let payload = &event.payload;

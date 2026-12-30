@@ -8,9 +8,16 @@ admission coordinator is still a proposal.
 
 ## Start with manual runs
 
-From `rsworkspace`, build the server, agent and recovery CLI.
+For Kubernetes, [run the server alongside the Console](../../../../docs/how-to/board/deploy-the-console.md#run-tenant-workflows-in-the-console-pod).
+To build the same image locally, run `mise run images:build trogon-workflow-server`
+from a clean checkout. The image reads `/var/run/workflows/workflows.json`
+and includes the agent, file tools and recovery CLI.
+
+For a standalone installation, build from the repository root.
 
 ```sh
+mise run harness:file-tool-components harness:component-check-tool
+cd rsworkspace
 mise exec -- cargo build --locked -p trogon-workflow-server -p trogonai-harness-cli -p trogon-workflows
 ```
 
@@ -47,15 +54,21 @@ Use a dedicated OS account. Protect the tenant directory under `state` with
 mode 0700. Sessions, webhook bodies, inputs, outputs and audit records are
 stored in plaintext. Set up the agent's provider and model in
 `team-a/agent/.trogonai-agent/settings.json` under that directory. The agent
-runs in `team-a/agent` with a clean environment, local context and skills
-disabled, and tools denied. It cannot use provider environment variables
-from the parent process. Keep connector credentials outside that directory.
+runs with a clean environment, local context and skills disabled, and tools
+denied by default. It cannot use provider environment variables from the
+parent process. Keep connector credentials outside that directory. A profile
+that [grants file tools](../trogon-workflows/README.md#give-an-agent-a-disposable-workspace)
+runs each step in a fresh workspace separate from the agent's home.
 
 Start the binary with the path to your configuration.
 
 ```sh
 target/debug/trogon-workflow-server --config /etc/trogon/workflows.json
 ```
+
+The loopback endpoint `GET /healthz` returns an empty HTTP 200 response
+when the server is listening. Check the logs separately for subscription
+failures. Each subscription reconnects independently after five seconds.
 
 Add `workflows` to `DashboardFeatures.spec.enabled` and set
 `TROGONAI_WORKFLOWS_UPSTREAM_URL=http://127.0.0.1:8789` on the hosted Console
@@ -81,6 +94,57 @@ For [recipe syntax](../trogon-workflows/README.md#supported-recipe-syntax),
 place trusted includes in `team-a/recipes` and bundled recipes in
 `team-a/bundled`. Saving a recipe resolves and snapshots the full plan.
 The server takes the newest 200 runs for each history query.
+
+## Start a workflow on a schedule
+
+The scheduler owns the timing. The workflow server maps each authorized
+schedule ID to one recipe. Saving a **Scheduled** starter in the Console
+does not create a schedule.
+
+1. [Run the T3 Code scheduler](../../../../docs/how-to/run-t3code-scheduler.md)
+   in the tenant's NATS account. Only the scheduler should be able to publish
+   to the delivery subject. Use a scheduler client authorized as `person.alice`
+   to create a paused interval schedule for task `report`. Set an interval
+   of 86400 seconds, a start time, content type `application/json` and the
+   UTF-8 body `{"title":"Operations"}`. Copy the canonical schedule ID.
+1. On the scheduler's `T3CODE_DUE` stream, create a dedicated durable pull
+   consumer named `reports` with explicit acknowledgements, unlimited
+   redelivery and the single exact filter `t3code.due.v1.person.alice.report`.
+   Configure `NATS_URL` and `NATS_CREDS` on the workflow server. Grant its
+   credentials access to inspect the stream and consumer, pull deliveries
+   and acknowledge them. A separate GitHub `subscription` can use the
+   same NATS connection settings with its own subject and consumer.
+1. Add this top-level field to the server configuration. Replace
+   `sch_<uuid>` with the ID from the scheduler.
+
+   ```json
+   {
+     "schedule_subscription": {
+       "stream": "T3CODE_DUE",
+       "consumer": "reports",
+       "subject": "t3code.due.v1.person.alice.report",
+       "bindings": [
+         {"schedule_id": "sch_<uuid>", "workflow": "daily-report"}
+       ]
+     }
+   }
+   ```
+
+1. Restart the workflow server. In **Workflows**, save and enable the
+   **Scheduled** starter named `daily-report`. Its `reviewer` agent receives
+   the title and intended UTC time. After authorizing that model and
+   payload, resume the schedule. Check run history after the next due time.
+   If you replace the schedule, update the binding and restart the server.
+
+The starter maps `data.title` to `title` and `occurrence_at` to `at` under
+`on.source: scheduler.occurrence`. Recipes can also map `schedule_id`,
+`sequence` and scalar fields from `data`. Send an inline JSON object of
+at most 1 MiB. Scheduled deliveries cannot load claim checks, fetch external
+context or publish reviews.
+
+The server deduplicates by [schedule ID and occurrence sequence](../../../../docs/reference/scheduler.md#delivery-and-recovery)
+across restarts, even if the transport message ID changes. Expired
+occurrences, unbound schedules and disabled recipes do not start runs.
 
 ## Receive verified GitHub deliveries
 

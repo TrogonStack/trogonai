@@ -121,11 +121,18 @@ call one by a guessed name.
 | Value | Offers |
 | --- | --- |
 | `all` | Every registered tool, as the interactive shell does. |
+| `only:name,...` | Exactly the named tools. The run fails before the first model request if any are unavailable. |
 | `+name,-name` | The default set, with each `+name` added back and each `-name` taken out. |
 
 For example, `--tools +web_fetch,+subagent` adds two tools back, and
-`--tools -shell` takes `shell` away. Any other value is `InvalidAskArgs`. A
-name that this run has no tool for is reported on stderr, and the run goes on.
+`--tools -shell` takes `shell` away. If an adjustment names an unknown tool,
+the run reports it on stderr and continues.
+
+Use `--tools only:read_file,write_file` to require exactly those two tools.
+This form disables MCP startup and home directory expansion in file tool
+paths. Permission rules still apply. Restrict paths separately with
+`--deny` and `--allow`. Other forms, empty lists and duplicate names in
+an exact list produce `InvalidAskArgs`.
 The interactive shell, `acp` and the WebAssembly surfaces are unchanged.
 
 ## Child session limits

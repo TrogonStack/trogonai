@@ -54,6 +54,48 @@ trogon-workflows event summary.workflow.yaml --id change-1 \
 JSON
 ```
 
+## Give an agent a disposable workspace
+
+Both the local runner and the managed server deny tools by default. To let
+a step work with files, grant individual Wasm file tools in its trusted
+agent profile. Recipes and event payloads cannot grant tools. For example,
+this reviewer can read the supplied style guide and write a draft.
+
+```json
+{
+  "reviewer": {
+    "system": "Read guides/style.txt. Return the final draft in your answer.",
+    "model": "example/default",
+    "tools": ["read_file", "write_file"],
+    "workspace_files": {"guides/style.txt": "Use short sentences."}
+  }
+}
+```
+
+Use a POSIX host and an agent built with the file components. For a source build, run
+`mise run harness:file-tool-components harness:component-check-tool` at
+the repository root before building `trogonai-agent`. The agent refuses
+the run if a requested tool is missing.
+
+Each invocation starts in a new private directory. The agent receives
+only the listed tools, with access restricted to that directory.
+The caller's working tree, extra directories, skills and MCP servers are
+unavailable to these tools. The agent still uses its private profile for
+model access. The agent process runs with host privileges, so use a
+trusted profile and binary. For local runs, configure the profile at
+`$TROGONAI_AGENT_HOME` or `$HOME/.trogonai-agent`. The runner clears
+ambient environment variables before starting the file-enabled agent.
+
+- Choose from `read_file`, `list_files`, `glob_files`, `grep_files`,
+  `write_file`, `edit_file`, `create_folder`, `delete_file`, `rename_file`
+  and `copy_file`. Duplicate names and other tools are rejected.
+- Optionally seed text files with `workspace_files`. Paths and contents
+  together can use up to 1 MiB. Use relative paths separated by `/`.
+  Each component accepts ASCII letters, digits, underscores, hyphens
+  and periods. Components cannot start with a period.
+- Seed only data the model may receive. The runner removes the directory
+  when the agent exits. Pass results to later steps through the step output.
+
 ## Listen to events
 
 Configure the standard TrogonAI NATS client environment. Provision a dedicated
@@ -256,8 +298,9 @@ IDs must be unique across all branches and included recipes. Each parallel branc
 parallel execution and its own local outputs. Only the root can declare event
 initiation. Step `modelId` and `effortLevel` override
 inherited defaults. Model IDs must match the trusted agent profile or its
-allowlist. The CLI starts a fresh headless agent with a deny-all tool rule for
-each step. Review the profile and runtime environment before using private data.
+allowlist. The CLI starts a fresh headless agent for each step. Review the
+[tool grants](#give-an-agent-a-disposable-workspace) and runtime environment
+before using private data.
 
 Use `step`, `sequence`, `parallel`, `watch`, `include`, and bounded `repeat`.
 `all` and `allSettled` require successful branches. `allSettled` lets

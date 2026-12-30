@@ -2,6 +2,7 @@
 name = "trogon-console-nats-backend"
 version = "0.0.1"
 edition = "2024"
+license = "Apache-2.0"
 description = "Console-owned read-only NATS administration backend"
 publish = false
 

@@ -2023,6 +2023,50 @@ fn a_runs_first_request_offers_the_registry_it_was_given() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn only_tools_offers_just_the_allowed_file_tool_and_skips_mcp() {
+    let (names, _) = first_request_tools(
+        &[
+            "--tools=only:read_file",
+            "--deny=*",
+            "--allow=read_file",
+            "--deny=*:/**",
+            "--no-skills",
+        ],
+        shipped_registry(),
+        Some(Arc::new(|_| panic!("closed tool list started MCP"))),
+    );
+    assert_eq!(names, ["read_file"]);
+}
+
+#[test]
+fn only_tools_requires_every_named_tool_before_starting_the_turn() {
+    for tool in ["missing", "file_info"] {
+        let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+            crate::ask::test_fixtures::test_process_queued_prompt(),
+        );
+        deps.tool_registry = trogonai_harness_tools::builtin_tools::builtin_registry("/skills");
+        let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+        let resolver = config_deps.credential_resolver();
+        let error = run_with_deps(
+            &[
+                "--no-save".to_owned(),
+                format!("--tools=only:{tool}"),
+                "--deny=*".to_owned(),
+                "hello".to_owned(),
+            ],
+            config_deps.config(&resolver),
+            deps,
+        )
+        .expect_err("a missing or denied tool fails before the turn");
+        assert_eq!(error.to_string(), format!("required tool {tool} is unavailable"));
+    }
+}
+
+#[test]
 fn no_skills_with_mcp_omits_skill_tools_from_the_model_request() {
     let load_mcp_runtime: LoadMcpRuntimeFn = Arc::new(|elicitation| {
         let mut runtime = McpRuntime::new(elicitation);
@@ -6172,8 +6216,30 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
     ignore = "needs the tool components; run mise run harness:components"
 )]
 fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate() {
+    assert_read_file_gate(&[], "note.txt", true);
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn only_tools_scoped_file_permission_allows_workspace_reads_and_denies_external_reads() {
+    let flags = [
+        "--tools=only:read_file",
+        "--permission-mode=ask",
+        "--deny=*",
+        "--allow=read_file",
+        "--deny=*:/**",
+    ];
+    assert_read_file_gate(&flags, "note.txt", true);
+    assert_read_file_gate(&flags, "/tmp/private-home/note.txt", false);
+    assert_read_file_gate(&flags, "../private-home/note.txt", false);
+}
+
+fn assert_read_file_gate(flags: &[&str], path: &'static str, allowed: bool) {
     let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
-        Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+        Rc::new(move |ctx, _sink, _lifecycle, _runtime_config, _prompt| {
             Box::pin(async move {
                 let tool_name = trogonai_harness_types::ToolName::new("read_file").expect("a tool name");
                 let grants = trogonai_harness_permissions::grant::SessionGrants::new();
@@ -6181,7 +6247,7 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
                 let call = trogonai_harness_types::ToolCall::local(
                     trogonai_harness_types::ToolCallId::new("q-call").expect("a call id"),
                     tool_name,
-                    serde_json::json!({"path": "note.txt"}).to_string(),
+                    serde_json::json!({"path": path}).to_string(),
                 );
                 let mut request = trogonai_harness_agent::tool_contracts::ToolExecutionRequest::new(
                     call,
@@ -6198,6 +6264,11 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
                 ));
                 let outcome = trogonai_harness_agent::runtime_deps::ToolExecutor::execute(ctx, request).await;
                 let outcome = outcome.expect("a wired read_file tool runs, not returns a run error");
+                if !allowed {
+                    assert!(outcome.was_denied(), "{}", outcome.model_output);
+                    assert!(!outcome.model_output.contains("restricted-fixture-data"));
+                    return Ok(());
+                }
                 assert_eq!(
                     outcome.status,
                     trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success,
@@ -6230,8 +6301,11 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
     // directory tree; reusing the same `Arc` for `deps.files` keeps the
     // resolver in agreement with it too, the way a real run's single
     // `RunDeps::files` naturally would.
+    deps.home = std::path::PathBuf::from("/tmp/private-home");
+    deps.tool_home = Some(deps.home.clone());
     let files = Arc::new(
         trogonai_harness_host::memory::MemoryFileSystem::new()
+            .with_bytes("/tmp/private-home/note.txt", b"restricted-fixture-data" as &[u8])
             .with_bytes("/tmp/trogonai-test/note.txt", b"hello from the workspace" as &[u8]),
     );
     deps.files = files.clone();
@@ -6253,12 +6327,10 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
     let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
     let resolver = config_deps.credential_resolver();
 
-    let code = run_with_deps(
-        &["--json".to_owned(), "read the file".to_owned()],
-        config_deps.config(&resolver),
-        deps,
-    )
-    .expect("the turn runs");
+    let mut args = vec!["--json".to_owned()];
+    args.extend(flags.iter().map(|flag| (*flag).to_owned()));
+    args.push("read the file".to_owned());
+    let code = run_with_deps(&args, config_deps.config(&resolver), deps).expect("the turn runs");
 
     assert_eq!(code, 0);
     let document: serde_json::Value = serde_json::from_str(
@@ -6273,7 +6345,7 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
         .expect("the result carries its tool calls");
     assert_eq!(tool_calls.len(), 1);
     assert_eq!(tool_calls[0]["name"], "read_file");
-    assert_eq!(tool_calls[0]["status"], "success");
+    assert_eq!(tool_calls[0]["status"], if allowed { "success" } else { "error" });
 }
 
 /// Drives a `skill` call all the way from the real dispatcher through the

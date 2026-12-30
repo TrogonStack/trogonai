@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  CalendarClockIcon,
   GitPullRequestIcon,
   PencilIcon,
   PlayIcon,
@@ -32,7 +33,14 @@ function RecipeCard({
 }) {
   const { data: recipe, manual, error } = useMemo(() => readRecipe(workflow.recipe), [workflow.recipe]);
   const source = recipe?.on?.source;
-  const Icon = source === 'github.pull_request' ? GitPullRequestIcon : source ? ZapIcon : WorkflowIcon;
+  const Icon =
+    source === 'scheduler.occurrence'
+      ? CalendarClockIcon
+      : source === 'github.pull_request'
+        ? GitPullRequestIcon
+        : source
+          ? ZapIcon
+          : WorkflowIcon;
   return (
     <li className="bg-card flex min-w-0 flex-col gap-4 rounded-xl border p-4 shadow-xs">
       <div className="flex items-center gap-2">

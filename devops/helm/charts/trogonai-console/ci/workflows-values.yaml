@@ -1,0 +1,8 @@
+workflows:
+  enabled: true
+  image:
+    tag: "0000000000000000000000000000000000000000"
+    digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+  existingClaim: workflow-state
+  configSecret: workflow-config
+  agentSettingsSecret: workflow-agent
