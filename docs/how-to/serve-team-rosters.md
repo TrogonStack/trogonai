@@ -1872,10 +1872,12 @@ participants.
    grant for Remy on Checkout. Refresh activity. Under **Review choice**,
    choose **Find pending reviews** to check up to 100 eligible handoffs
    on the current page. Matches appear as replies arrive, with the
-   earliest deadline first. Check the time remaining beside each match.
-   Opening a match reads the request again and shows the remaining time
-   beside the question. **Cancel search**
-   stops the search without answering a request.
+   earliest deadline first. Check the sender, recipient and time remaining
+   beside each match. Opening a match reads the request again and shows the
+   remaining time beside the question. **Cancel search** stops the search
+   without answering a request. **Back to pending reviews** closes the
+   request and keeps the handoff selected. Choose **Find pending reviews**
+   again for a fresh list.
 1. If you know the handoff, you can select it directly and choose
    **Load review choice**. The fixed question is
    "Which review should run next?". Choose **Correctness**,

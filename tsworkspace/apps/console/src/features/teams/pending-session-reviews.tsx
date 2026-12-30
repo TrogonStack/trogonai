@@ -1,5 +1,5 @@
 import { Code, ConnectError } from '@connectrpc/connect';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 
@@ -30,6 +30,11 @@ export function PendingSessionReviews({ projectId, teamId, choices, client, onOp
   const active = useRef<AbortController | null>(null);
   const [status, setStatus] = useState<'idle' | 'checking' | 'complete' | 'incomplete'>('idle');
   const [matches, setMatches] = useState<Match[]>([]);
+  const eligible = new Map(choices.map((entry) => [entry.handoffId, entry]));
+  const visible = matches.flatMap(({ handoffId, expiresAtMs }) => {
+    const entry = eligible.get(handoffId);
+    return entry ? [{ entry, expiresAtMs }] : [];
+  });
   const earliest = matches[0]?.expiresAtMs;
   const nowMs = useSessionInputNow(earliest);
   const expired = earliest !== undefined && sessionInputExpired(earliest, nowMs);
@@ -105,31 +110,63 @@ export function PendingSessionReviews({ projectId, teamId, choices, client, onOp
         {status === 'checking' && 'Looking for pending reviews…'}
         {status === 'incomplete' && 'Could not check every handoff. Try again or load a handoff directly.'}
         {status === 'complete' &&
-          (matches.length
-            ? `Pending reviews on this page: ${matches.length}`
+          (visible.length
+            ? `Pending reviews on this page: ${visible.length}`
             : 'No pending reviews found on this page.')}
       </p>
-      {matches.map(({ handoffId, expiresAtMs }) => (
-        <div key={handoffId} className="flex max-w-full flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-auto max-w-full wrap-anywhere whitespace-normal"
-            onClick={() => {
-              if (!sessionInputExpired(expiresAtMs, Date.now())) {
-                cancel();
-                onOpen(handoffId);
-              }
-            }}
-          >
-            Open review for {handoffId}
-          </Button>
-          <p className="text-muted-foreground text-sm tabular-nums">
-            {formatSessionInputRemaining(expiresAtMs, nowMs)}
-          </p>
-        </div>
+      {visible.map(({ entry, expiresAtMs }) => (
+        <PendingReview
+          key={entry.handoffId}
+          entry={entry}
+          expiresAtMs={expiresAtMs}
+          nowMs={nowMs}
+          onOpen={(handoffId) => {
+            cancel();
+            onOpen(handoffId);
+          }}
+        />
       ))}
     </section>
+  );
+}
+
+type PendingReviewProps = {
+  entry: HandoffEntry;
+  expiresAtMs: bigint;
+  nowMs: number;
+  onOpen: Props['onOpen'];
+};
+
+function PendingReview({ entry, expiresAtMs, nowMs, onOpen }: PendingReviewProps) {
+  const { handoffId, senderAgentId, recipientAgentId } = entry;
+  const agentsId = useId();
+  const deadlineId = useId();
+  return (
+    <div className="grid max-w-full justify-items-start gap-1">
+      <p id={agentsId} className="text-muted-foreground font-mono text-xs wrap-anywhere">
+        <bdi>{senderAgentId}</bdi>
+        {' → '}
+        <bdi>{recipientAgentId}</bdi>
+      </p>
+      <div className="flex max-w-full flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-auto max-w-full wrap-anywhere whitespace-normal"
+          aria-describedby={`${agentsId} ${deadlineId}`}
+          onClick={() => {
+            if (!sessionInputExpired(expiresAtMs, Date.now())) {
+              onOpen(handoffId);
+            }
+          }}
+        >
+          Open review for {handoffId}
+        </Button>
+        <p id={deadlineId} className="text-muted-foreground text-sm tabular-nums">
+          {formatSessionInputRemaining(expiresAtMs, nowMs)}
+        </p>
+      </div>
+    </div>
   );
 }

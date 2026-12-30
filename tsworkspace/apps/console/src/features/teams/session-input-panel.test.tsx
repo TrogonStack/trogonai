@@ -678,6 +678,10 @@ it('does not revalidate while an answer is in flight', async () => {
   await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
   await advancePoll();
   expect(poll.signal?.aborted).toBe(true);
+  const back = screen.getByRole('button', { name: 'Back to pending reviews' });
+  expect(back).toBeDisabled();
+  fireEvent.click(back);
+  expect(screen.getByRole('region', { name: 'Current review choice' })).toBeVisible();
   expect(client.getSessionInput).toHaveBeenCalledTimes(2);
   expect(client.answerSessionInput).toHaveBeenCalledWith(
     expect.objectContaining({ requestId: 'req-1', expectedRevision: 3n, decision: 'correctness' }),
@@ -818,27 +822,95 @@ it('lists only pending unexpired matches from a mixed scan and opens a fresh rea
   ];
   render(page({ client, entries, onUnauthenticated: signedOut }));
   fireEvent.click(screen.getByRole('button', { name: 'Find pending reviews' }));
-  expect(await screen.findByRole('button', { name: 'Open review for keep-pending' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Open review for also-pending' })).toBeVisible();
+  const keep = await screen.findByRole('button', { name: 'Open review for keep-pending' });
+  const also = screen.getByRole('button', { name: 'Open review for also-pending' });
+  expect(keep).toBeVisible();
+  expect(also).toBeVisible();
+  expect(keep).toHaveAccessibleDescription(/agent:lead → agent:remy/);
+  expect(also).toHaveAccessibleDescription(/agent:i → agent:j/);
   expect(screen.queryByRole('button', { name: 'Open review for missing' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open review for denied' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open review for already-answered' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Open review for already-expired' })).toBeNull();
   expect(screen.queryByRole('region', { name: 'Current review choice' })).toBeNull();
   expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(screen.queryByText('req-keep')).toBeNull();
+  expect(screen.queryByText('req-also')).toBeNull();
   expect(client.answerSessionInput).not.toHaveBeenCalled();
   expect(signedOut).not.toHaveBeenCalled();
   expect(client.getSessionInput).toHaveBeenCalledTimes(6);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Open review for also-pending' }));
+  fireEvent.click(also);
   const current = within(await screen.findByRole('region', { name: 'Current review choice' }));
   expect(await current.findByText(sessionInputQuestion)).toBeVisible();
   expect(current.getByText('req-also')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Back to pending reviews' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Find pending reviews' })).toBeNull();
   expect(client.getSessionInput).toHaveBeenCalledTimes(7);
   expect(client.getSessionInput).toHaveBeenLastCalledWith(
     expect.objectContaining({ projectId, teamId, handoffId: 'also-pending' }),
   );
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+});
+
+it('returns to pending reviews without changing the handoff or starting a new read or decision', async () => {
+  const client = mockClient();
+  render(page({ client, entries: [entry()] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Find pending reviews' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open review for handoff-1' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText('Eligible handoff')).toHaveValue('handoff-1');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Back to pending reviews' }));
+  expect(screen.queryByRole('region', { name: 'Current review choice' })).toBeNull();
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(screen.queryByText('req-1')).toBeNull();
+  expect(screen.queryByRole('button', { name: /Open review for/ })).toBeNull();
+  expect(screen.getByLabelText('Eligible handoff')).toHaveValue('handoff-1');
+  expect(screen.getByRole('button', { name: 'Find pending reviews' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Load review choice' })).toBeEnabled();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+});
+
+it('updates participant labels and clears matches when the eligible page changes', async () => {
+  const client = mockClient();
+  const view = render(page({ client, entries: [entry()] }));
+  fireEvent.click(screen.getByRole('button', { name: 'Find pending reviews' }));
+  const open = await screen.findByRole('button', { name: 'Open review for handoff-1' });
+  expect(open).toHaveAccessibleDescription(/agent:lead → agent:remy/);
+  view.rerender(page({ client, entries: [entry({ senderAgentId: 'agent:quinn', recipientAgentId: 'agent:sage' })] }));
+  expect(open).toHaveAccessibleDescription(/agent:quinn → agent:sage/);
+  view.rerender(page({ client, entries: [entry({ handoffId: 'handoff-2' })] }));
+  expect(screen.queryByRole('button', { name: /Open review for/ })).toBeNull();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(1);
+});
+
+it('cancels a pending read on Back and ignores its late reply after reopening the same handoff', async () => {
+  let release!: (view: SessionInputView) => void;
+  const delayed = new Promise<SessionInputView>((resolve) => {
+    release = resolve;
+  });
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockReturnValueOnce(delayed)
+      .mockResolvedValueOnce(input({ requestId: 'current-id' })),
+  });
+  render(page({ client, entries: [entry()] }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  const { signal } = vi.mocked(client.getSessionInput).mock.calls[0][0];
+  expect(signal?.aborted).toBe(false);
+  fireEvent.click(screen.getByRole('button', { name: 'Back to pending reviews' }));
+  expect(signal?.aborted).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText('current-id')).toBeVisible();
+  await act(async () => release(input({ requestId: 'old-id' })));
+  expect(screen.getByText('current-id')).toBeVisible();
+  expect(screen.queryByText('old-id')).toBeNull();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
   expect(client.answerSessionInput).not.toHaveBeenCalled();
 });
 
@@ -1006,7 +1078,9 @@ it('orders pending reviews by deadline then ID and opens only freshly loaded cho
   await act(async () => {
     release.get('late')?.(input({ handoffId: 'late', expiresAtMs: late }));
   });
-  expect(screen.getByRole('button', { name: 'Open review for late' })).toBeVisible();
+  const lateButton = screen.getByRole('button', { name: 'Open review for late' });
+  const description = lateButton.getAttribute('aria-describedby');
+  expect(lateButton).toBeVisible();
   expect(screen.getByText('5 s remaining')).toBeVisible();
 
   await act(async () => {
@@ -1019,6 +1093,9 @@ it('orders pending reviews by deadline then ID and opens only freshly loaded cho
     'Open review for zeta',
     'Open review for late',
   ]);
+  expect(opens()[0]).toHaveAccessibleDescription(/3 s remaining/);
+  expect(opens()[2]).toHaveAccessibleDescription(/5 s remaining/);
+  expect(opens()[2].getAttribute('aria-describedby')).toBe(description);
   expect(screen.getAllByText('3 s remaining')).toHaveLength(2);
   await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(screen.getAllByText('2 s remaining')).toHaveLength(2);
@@ -1026,6 +1103,7 @@ it('orders pending reviews by deadline then ID and opens only freshly loaded cho
 
   await act(() => vi.advanceTimersByTimeAsync(1_500));
   expect(opens()).toHaveLength(1);
+  expect(opens()[0]).toHaveAccessibleDescription(/3 s remaining/);
   expect(screen.getByText('3 s remaining')).toBeVisible();
   expect(client.getSessionInput).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByRole('button', { name: 'Open review for late' }));
