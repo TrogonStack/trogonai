@@ -1,0 +1,7 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-team-rpc:project-lifecycle-feed",
+    "trogon-team-rpc:agent-placement"
+  ]
+}

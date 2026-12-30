@@ -1,0 +1,7 @@
+apiVersion: v2
+name: trogon-team-hierarchy
+description: Run Project lifecycle and Agent placement hierarchy feeds as separate single-writer processes
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"

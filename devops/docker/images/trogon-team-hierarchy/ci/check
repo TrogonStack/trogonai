@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Use a local image with neither credentials nor network access.
+image="${1:?supply the local Team hierarchy owner image}"
+docker run --rm --pull=never --read-only --network none --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint /bin/sh "$image" -euc '
+  test "$(id -u)" = 65532
+  test -r /etc/ssl/certs/ca-certificates.crt
+  test ! -e /run/secrets
+  test -z "${NATS_URL-}${NATS_CREDS-}${NATS_CA-}${NATS_TLS_DISABLED-}${TROGONAI_PEER_VAULT_KEY_HEX-}${TROGONAI_TEAM_OIDC_CA_PEM-}"
+  project-lifecycle-feed --help >/dev/null
+  agent-placement --help >/dev/null
+  refuse() {
+    binary="$1"
+    if error="$("$binary" 2>&1)"; then
+      echo "$binary started without required options" >&2
+      exit 1
+    fi
+    # clap 4.6: feed uses MissingRequiredArgument; agent-placement (required
+    # options + subcommand) uses DisplayHelpOnMissingArgumentOrSubcommand.
+    case "$error" in
+      *"the following required arguments were not provided"*|*"required arguments"*|*"requires a subcommand"*|*"Usage: ${binary}"*) ;;
+      *)
+        echo "$binary failed before checking required options" >&2
+        exit 1
+        ;;
+    esac
+    case "$error" in
+      *secret*|*token*|*NATS_URL=*|*NATS_CREDS=*|*NATS_CA=*|*TROGONAI_PEER_VAULT_KEY_HEX*|*TROGONAI_TEAM_OIDC_CA_PEM*)
+        echo "$binary refusal echoed ambient credentials" >&2
+        exit 1
+        ;;
+    esac
+  }
+  refuse project-lifecycle-feed
+  refuse agent-placement
+'
+echo "Team hierarchy owner image CLI and refusal checks passed"

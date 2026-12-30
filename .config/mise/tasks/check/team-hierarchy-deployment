@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+#MISE description="Verify Team hierarchy owner commands, isolation and image pins"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+chart=devops/helm/charts/trogon-team-hierarchy
+values="$chart/ci/render-values.yaml"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+manifest="$work/rendered.yaml"
+
+helm lint --strict "$chart" -f "$values"
+helm template ci "$chart" -f "$values" > "$manifest"
+kubeconform -strict -summary "$manifest"
+yq eval-all --exit-status '([.kind] | join(",")) == "Deployment,Deployment"' "$manifest" >/dev/null
+
+# yq evaluates every document. An empty array from the other owner must
+# not satisfy "all" and mask a failed assertion on the selected Deployment.
+check_owner() {
+  OWNER="$1" IDENTITY="$2" ARGS="--operator-nats-file /etc/trogon/operator-nats.toml --tenant render-tenant $3" \
+    yq eval --exit-status '
+      select(.metadata.name == "ci-" + strenv(OWNER)) |
+      .spec | [
+        .replicas == 1, .strategy.type == "Recreate",
+        .selector.matchLabels["app.kubernetes.io/component"] == strenv(OWNER),
+        .template.metadata.labels["app.kubernetes.io/component"] == strenv(OWNER),
+        (.template.spec | (
+          .automountServiceAccountToken == false, .enableServiceLinks == false,
+          .securityContext.runAsNonRoot == true, .securityContext.runAsUser == 65532,
+          .securityContext.runAsGroup == 65532, .securityContext.fsGroup == 65532,
+          .securityContext.seccompProfile.type == "RuntimeDefault",
+          (.volumes | length) == 1, .volumes[0].name == "operator-nats",
+          .volumes[0].secret.secretName == strenv(IDENTITY),
+          .volumes[0].secret.defaultMode == 288,
+          (.initContainers | length) == 0, (.containers | length) == 1,
+          (.containers[0] | (
+            .name == strenv(OWNER),
+            (.image | test("^ghcr[.]io/trogonstack/images/trogonai/trogon-team-hierarchy:[0-9a-f]{40}@sha256:[0-9a-f]{64}$")),
+            (.command | join(" ")) == ("/usr/local/bin/" + strenv(OWNER)),
+            (.args | join(" ")) == strenv(ARGS),
+            (.env | length) == 0, (.envFrom | length) == 0,
+            (.volumeMounts | length) == 1, .volumeMounts[0].name == "operator-nats",
+            .volumeMounts[0].mountPath == "/etc/trogon", .volumeMounts[0].readOnly == true,
+            .securityContext.allowPrivilegeEscalation == false,
+            .securityContext.readOnlyRootFilesystem == true,
+            (.securityContext.capabilities.drop | join(",")) == "ALL"
+          ))
+        ))
+      ] | (length > 0 and all)' "$manifest" >/dev/null
+}
+
+check_owner project-lifecycle-feed existing-project-lifecycle-nats \
+  "--events-stream PROJECT_EVENTS --snapshots-bucket PROJECT_SNAPSHOTS --subject-prefix projects.events --checkpoints-bucket PROJECT_LIFECYCLE_CHECKPOINTS --poll-interval-ms 200"
+check_owner agent-placement existing-agent-placement-nats \
+  "--events-stream AGENT_PLACEMENT_EVENTS --snapshots-bucket AGENT_PLACEMENT_SNAPSHOTS --subject-prefix agents.placement feed --checkpoints-bucket AGENT_PLACEMENT_CHECKPOINTS --cadence continuous --poll-interval-ms 1500"
+
+for invalid in \
+  'serviceImage.tag=latest' 'serviceImage.digest=' 'tenant=' 'tenant=bad*' \
+  'projectLifecycleFeed.operatorNatsSecret=' 'agentPlacement.operatorNatsSecret=existing-project-lifecycle-nats' \
+  'agentPlacement.checkpointsBucket=PROJECT_LIFECYCLE_CHECKPOINTS' 'agentPlacement.checkpointsBucket=PROJECT_SNAPSHOTS' \
+  'projectLifecycleFeed.checkpointsBucket=RESOURCE_HIERARCHY' 'projectLifecycleFeed.eventsStream=AGENT_PLACEMENT_EVENTS' \
+  'agentPlacement.subjectPrefix=projects.events' 'agentPlacement.subjectPrefix=projects.events.inner' \
+  'projectLifecycleFeed.subjectPrefix=agents' 'projectLifecycleFeed.subjectPrefix=events..inner' \
+  'agentPlacement.subjectPrefix=events.>' 'projectLifecycleFeed.pollIntervalMs=99' \
+  'agentPlacement.pollIntervalMs=60001' 'agentPlacement.replicas=2'; do
+  if helm template ci "$chart" -f "$values" --set "$invalid" > /dev/null 2>&1; then
+    echo "unexpectedly accepted $invalid" >&2
+    exit 1
+  fi
+done

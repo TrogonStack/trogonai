@@ -1,0 +1,74 @@
+{{- include "trogon-team-hierarchy.validate" . -}}
+{{- range $name, $feed := dict "agent-placement" .Values.agentPlacement "project-lifecycle-feed" .Values.projectLifecycleFeed }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name $name | trunc 63 | trimSuffix "-" }}
+  labels:
+    {{- include "trogon-team-hierarchy.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: {{ $name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "trogon-team-hierarchy.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: {{ $name }}
+  template:
+    metadata:
+      labels:
+        {{- include "trogon-team-hierarchy.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: {{ $name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        {{- include "trogon-team-hierarchy.podSecurityContext" $ | nindent 8 }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ include "trogon-team-hierarchy.image" $ | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            {{- include "trogon-team-hierarchy.containerSecurityContext" $ | nindent 12 }}
+          command: ["/usr/local/bin/{{ $name }}"]
+          args:
+            - --operator-nats-file
+            - /etc/trogon/operator-nats.toml
+            - --tenant
+            - {{ $.Values.tenant | quote }}
+            - --events-stream
+            - {{ $feed.eventsStream | quote }}
+            - --snapshots-bucket
+            - {{ $feed.snapshotsBucket | quote }}
+            - --subject-prefix
+            - {{ $feed.subjectPrefix | quote }}
+            {{- if eq $name "agent-placement" }}
+            - feed
+            {{- end }}
+            - --checkpoints-bucket
+            - {{ $feed.checkpointsBucket | quote }}
+            {{- if eq $name "agent-placement" }}
+            - --cadence
+            - continuous
+            {{- end }}
+            - --poll-interval-ms
+            - {{ $feed.pollIntervalMs | quote }}
+          volumeMounts:
+            - name: operator-nats
+              mountPath: /etc/trogon
+              readOnly: true
+          resources:
+            {{- toYaml $feed.resources | nindent 12 }}
+      volumes:
+        - name: operator-nats
+          secret:
+            secretName: {{ $feed.operatorNatsSecret | quote }}
+            defaultMode: 288 # 0440
+{{- end }}

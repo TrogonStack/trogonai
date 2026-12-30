@@ -1,0 +1,18 @@
+serviceImage:
+  tag: "0000000000000000000000000000000000000000"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+tenant: render-tenant
+projectLifecycleFeed:
+  operatorNatsSecret: existing-project-lifecycle-nats
+  eventsStream: PROJECT_EVENTS
+  snapshotsBucket: PROJECT_SNAPSHOTS
+  subjectPrefix: projects.events
+  checkpointsBucket: PROJECT_LIFECYCLE_CHECKPOINTS
+  pollIntervalMs: 200
+agentPlacement:
+  operatorNatsSecret: existing-agent-placement-nats
+  eventsStream: AGENT_PLACEMENT_EVENTS
+  snapshotsBucket: AGENT_PLACEMENT_SNAPSHOTS
+  subjectPrefix: agents.placement
+  checkpointsBucket: AGENT_PLACEMENT_CHECKPOINTS
+  pollIntervalMs: 1500

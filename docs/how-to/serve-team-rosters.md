@@ -120,6 +120,47 @@ Reserve writes for their owners. The host also needs read access to the
 Agent registry, access to manage its Team stream and snapshots, and
 permission to serve the tenant's Team RPCs.
 
+## Run both hierarchy feeds on Kubernetes
+
+Use the standalone `trogon-team-hierarchy` chart in place of the two
+continuous feed commands above. Stop the previous writers first. Install
+one release per tenant account. Each feed runs in its own single-replica
+Deployment with the `Recreate` strategy. Keep Team admission closed during
+the transition.
+
+Provision two existing Kubernetes Secrets in the release namespace.
+Give each feed a different NATS identity with access to its own history,
+checkpoints and hierarchy keys. Each Secret must contain
+`operator-nats.toml` and the files it references. The chart mounts that
+Secret read-only at `/etc/trogon`, so use absolute paths under that directory
+for `creds` and any private `ca`. Keep the identities out of the Console
+and the Team host. The chart checks Secret names, so verify separately
+that the credentials belong to different principals.
+
+Set the following values in the release configuration.
+
+| Value | What to supply |
+| --- | --- |
+| `tenant` | Exact tenant ID used by the Team host |
+| `serviceImage.tag` and `serviceImage.digest` | Full build commit and `sha256:` digest of the matching hierarchy image |
+| `projectLifecycleFeed.operatorNatsSecret` and `agentPlacement.operatorNatsSecret` | Names of the two existing Secrets |
+| `eventsStream`, `subjectPrefix` under each feed | Existing stream and concrete subject prefix for that history. The two scopes must be disjoint. |
+| `snapshotsBucket`, `checkpointsBucket` under each feed | Four distinct KV buckets, separate from `RESOURCE_HIERARCHY` |
+| `pollIntervalMs` under each feed | Optional polling interval from 100 to 60000 milliseconds. Defaults to 1000. |
+
+```sh
+chart=devops/helm/charts/trogon-team-hierarchy
+helm lint --strict "$chart" -f "$HIERARCHY_VALUES"
+helm upgrade --install hierarchy "$chart" -n "$NAMESPACE" -f "$HIERARCHY_VALUES"
+kubectl -n "$NAMESPACE" logs deployment/hierarchy-project-lifecycle-feed
+kubectl -n "$NAMESPACE" logs deployment/hierarchy-agent-placement
+```
+
+Verify both checkpoints against their history tails before opening Team
+admission. A running Pod alone cannot confirm catch-up. After rotating a
+Secret, restart its Deployment and verify catch-up again. Use the separate
+placement commands above for changes to Agent ownership.
+
 ## Start the Team host
 
 Run the host on the same machine as the hosted Console. Configure
