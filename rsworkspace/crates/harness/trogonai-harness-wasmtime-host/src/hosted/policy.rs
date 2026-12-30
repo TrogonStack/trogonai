@@ -13,12 +13,7 @@ use super::constants::{POLICY_BYTES, POLICY_FUEL};
 use super::{HostedState, ResourceBudget};
 
 #[allow(missing_docs)]
-mod bindings {
-    wasmtime::component::bindgen!({
-        path: "../../../wit",
-        world: "hosted-policy-plugin",
-    });
-}
+mod bindings;
 
 use bindings::exports::trogonstack::trogonai::hosted_policy as guest;
 use bindings::{HostedPolicyPlugin, HostedPolicyPluginPre};

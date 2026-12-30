@@ -13,7 +13,8 @@ use std::time::{Duration, Instant};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::task::noop_waker_ref;
-use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem, MemoryPrivateDir, OfflineTransport};
+use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem, OfflineTransport};
+use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::{
     CancelToken, Capabilities, Entropy, Host, MapEnvironment, NoSecretStore, NoUrlOpener, Tracer,
 };
@@ -311,7 +312,7 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
 
     #[async_trait]
     impl TurnStartHandler for RecordingLifecycleHook {
-        async fn on_turn_start(&self, _input: TurnStartInput) -> Result<(), HandlerError> {
+        async fn run(&self, _input: TurnStartInput) -> Result<(), HandlerError> {
             self.events.lock().unwrap().push("turn_start".to_owned());
             Ok(())
         }
@@ -319,7 +320,7 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
 
     #[async_trait]
     impl PrepareRequestHandler for RecordingLifecycleHook {
-        async fn on_prepare_request(&self, _input: PrepareRequestInput) -> Result<PrepareRequestAction, HandlerError> {
+        async fn run(&self, _input: PrepareRequestInput) -> Result<PrepareRequestAction, HandlerError> {
             self.events.lock().unwrap().push("prepare_request".to_owned());
             Ok(PrepareRequestAction::Replace {
                 system_prompt: None,
@@ -330,7 +331,7 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
 
     #[async_trait]
     impl PreToolUseHandler for RecordingLifecycleHook {
-        async fn on_pre_tool_use(&self, input: PreToolUseInput) -> Result<PreToolUseAction, HandlerError> {
+        async fn run(&self, input: PreToolUseInput) -> Result<PreToolUseAction, HandlerError> {
             self.events.lock().unwrap().push(format!(
                 "pre_tool_use:{}:{}",
                 input.call_id.as_str(),
@@ -341,7 +342,9 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
                 "block-skill" => Ok(PreToolUseAction::Block {
                     reason: "policy hook blocked this skill call".to_owned(),
                 }),
-                "error-skill" => Err(HandlerError::Failed("hook crashed".to_owned())),
+                "error-skill" => Err(HandlerError::Failed {
+                    message: "hook crashed".to_owned(),
+                }),
                 "rewrite-escape" => Ok(PreToolUseAction::Rewrite {
                     arguments_json: r#"{"name":"review","resource":"../proof.txt"}"#.to_owned(),
                 }),
@@ -352,10 +355,10 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
 
     #[async_trait]
     impl StopHandler for RecordingLifecycleHook {
-        async fn on_stop(&self, _input: StopInput) -> Result<StopAction, HandlerError> {
+        async fn run(&self, _input: StopInput) -> Result<StopAction, HandlerError> {
             self.events.lock().unwrap().push("stop".to_owned());
             if !self.stop_continued.swap(true, Ordering::SeqCst) {
-                Ok(StopAction::Continue {
+                Ok(StopAction::ContinueOnce {
                     context: "verify final line before finishing".to_owned(),
                 })
             } else {
@@ -366,7 +369,7 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
 
     #[async_trait]
     impl PostTurnEndHandler for RecordingLifecycleHook {
-        async fn on_post_turn_end(&self, input: PostTurnEndInput) -> Result<(), HandlerError> {
+        async fn run(&self, input: PostTurnEndInput) -> Result<(), HandlerError> {
             self.events
                 .lock()
                 .unwrap()
@@ -454,11 +457,11 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
         stop_continued: AtomicBool::new(false),
     });
     let mut runtime = HookRuntime::new(Arc::new(Tracer::disabled()));
-    runtime.register_turn_start(Arc::clone(&hook)).unwrap();
-    runtime.register_prepare_request(Arc::clone(&hook)).unwrap();
-    runtime.register_pre_tool_use(Arc::clone(&hook)).unwrap();
-    runtime.register_stop(Arc::clone(&hook)).unwrap();
-    runtime.register_post_turn_end(Arc::clone(&hook)).unwrap();
+    runtime.register_turn_start(hook.clone()).unwrap();
+    runtime.register_prepare_request(hook.clone()).unwrap();
+    runtime.register_pre_tool_use(hook.clone()).unwrap();
+    runtime.register_stop(hook.clone()).unwrap();
+    runtime.register_post_turn_end(hook.clone()).unwrap();
     let view = runtime.freeze();
 
     let catalog =
@@ -937,7 +940,7 @@ fn task_contract_and_checker_enforce_met_retry_tampered_and_fail_closed() {
     assert_eq!(outcome.outcome, TurnPresentationOutcome::Failed);
 
     // 5. Canonical reopen with an active task contract fails closed instead of silently re-baselining.
-    let sessions = Arc::new(MemoryPrivateDir::new());
+    let sessions = MemoryPrivateDir::new();
     let canonical_checker = Arc::new(ScriptedChecker {
         baseline_result: Ok(Baseline::default()),
         verdicts: Mutex::new(VecDeque::from([Ok(ContractVerdict::Met {
@@ -996,7 +999,10 @@ fn opted_in_context_provider_injects_context_and_cleans_up_turn() {
         }
 
         async fn gather_project_context(&self, _input: &InitialContextInput<'_>) -> ProviderContext {
-            ProviderContext::with_content("HOST_INJECTED_PROJECT_CONTEXT")
+            ProviderContext {
+                content: Some("HOST_INJECTED_PROJECT_CONTEXT".to_owned()),
+                ..Default::default()
+            }
         }
 
         fn append_static(&self, input: &StaticContextInput<'_>, messages: &mut Vec<Message>) {

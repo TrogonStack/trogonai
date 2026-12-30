@@ -364,7 +364,7 @@ const CHILD_DONE_TURN: &str = concat!(
 
 struct AppendNote;
 
-#[async_trait]
+#[async_trait(?Send)]
 impl trogonai_harness_host::model_call_plugin::ModelCallConnector for AppendNote {
     async fn before_call(
         &self,

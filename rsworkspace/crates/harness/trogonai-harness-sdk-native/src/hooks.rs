@@ -121,10 +121,10 @@ impl LocalHooks {
         component: &HookComponent,
     ) -> Result<(), HookComponentError> {
         let component = Arc::new(component.clone());
-        runtime.register_session_start(Arc::clone(&component))?;
-        runtime.register_turn_start(Arc::clone(&component))?;
-        runtime.register_attention_required(Arc::clone(&component))?;
-        runtime.register_post_turn_end(Arc::clone(&component))?;
+        runtime.register_session_start(component.clone())?;
+        runtime.register_turn_start(component.clone())?;
+        runtime.register_attention_required(component.clone())?;
+        runtime.register_post_turn_end(component.clone())?;
         runtime.register_session_end(component)?;
         Ok(())
     }
