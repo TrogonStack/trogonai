@@ -7,9 +7,7 @@
 //! material.
 
 use buffa::MessageField;
-use trogon_decider_runtime::{
-    CommandExecution, EventDecodeOutcome, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
-};
+use trogon_decider_runtime::{CommandExecution, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationReceipt, CustodyOperationRef, CustodyRequestFailure, LiveCustodyResult,
 };
@@ -285,15 +283,11 @@ pub(super) async fn read_custody<S: StreamRead<str>>(
     let mut state = CustodyOperationState::default();
     let any = !response.events.is_empty();
     for event in response.events {
-        match event
+        let event = event
             .decode::<CustodyOperationEventEnvelope>()
             .map_err(|_| CustodyRuntimeError::Store)?
-        {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state.evolve(&event).map_err(|_| CustodyRuntimeError::Store)?;
-            }
-            EventDecodeOutcome::Skipped => return Err(CustodyRuntimeError::Store),
-        }
+            .ok_or(CustodyRuntimeError::Store)?;
+        state = state.evolve(&event).map_err(|_| CustodyRuntimeError::Store)?;
     }
     Ok(any.then_some(state))
 }

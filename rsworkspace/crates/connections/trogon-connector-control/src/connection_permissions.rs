@@ -12,7 +12,7 @@ use std::fmt;
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -422,7 +422,7 @@ impl EventEncode for ConnectionPermissionEvent {
 impl EventDecode for ConnectionPermissionEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectionPermissionInitialized::FULL_NAME {
             v1::ConnectionPermissionInitialized::decode_from_slice(event.payload)
                 .map(|event| v1::connection_permission_event::Event::ConnectionPermissionInitialized(Box::new(event)))
@@ -433,12 +433,10 @@ impl EventDecode for ConnectionPermissionEvent {
             v1::ConnectionPermissionCleared::decode_from_slice(event.payload)
                 .map(|event| v1::connection_permission_event::Event::ConnectionPermissionCleared(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(Self(v1::ConnectionPermissionEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(Self(v1::ConnectionPermissionEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }
@@ -538,7 +536,7 @@ impl ConnectionPermissionReader {
             let decoded = event
                 .decode::<ConnectionPermissionEvent>()
                 .map_err(|error| ConnectionPermissionReadError::Decode(error.to_string()))?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            let Some(decoded) = decoded else {
                 return Err(ConnectionPermissionReadError::UnknownEvent(event.event.r#type.clone()));
             };
             state = state

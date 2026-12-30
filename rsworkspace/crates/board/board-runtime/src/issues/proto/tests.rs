@@ -179,7 +179,6 @@ fn round_trip(event: TransferEvent) -> TransferEvent {
     let encoded = EventEncode::encode(&ledger).unwrap();
     let decoded = <LedgerEvent as EventDecode>::decode(EventData::new(ledger.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
     decode_transfer(&decoded).unwrap().unwrap()
 }

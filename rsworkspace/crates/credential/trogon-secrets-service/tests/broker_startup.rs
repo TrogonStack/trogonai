@@ -2,7 +2,7 @@
 
 use buffa::MessageField;
 use nkeys::KeyPair;
-use trogon_decider_runtime::{CommandExecution, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead as _};
+use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead as _};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_secrets_service::broker::admission::{NativeAdmission, UnavailableFacts};
 use trogon_secrets_service::broker::codec::CustodyOperationEventEnvelope;
@@ -223,13 +223,12 @@ async fn refresh_dispatch_links_through_the_protected_custody_store() {
     let [_, link, legacy_link] = history.events.as_slice() else {
         panic!("expected the claim and two links");
     };
-    let EventDecodeOutcome::Decoded(event) = link.decode::<CustodyOperationEventEnvelope>().expect("decode link")
-    else {
+    let Some(event) = link.decode::<CustodyOperationEventEnvelope>().expect("decode link") else {
         panic!("expected the custody refresh event");
     };
     assert_eq!(event.0.operation.as_option(), Some(&operation));
     assert!(matches!(event.0.event, Some(custody_operation_event::Event::RefreshLinked(linked)) if *linked == refresh));
-    let EventDecodeOutcome::Decoded(event) = legacy_link
+    let Some(event) = legacy_link
         .decode::<CustodyOperationEventEnvelope>()
         .expect("decode legacy link")
     else {

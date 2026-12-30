@@ -38,7 +38,7 @@ impl Store {
                 .await?;
             let last = page.events.last().map(|record| record.stream_position);
             for record in page.events {
-                if let Some(event) = record.decode::<ArtifactEvent>()?.into_decoded()
+                if let Some(event) = record.decode::<ArtifactEvent>()?
                     && event.outcome.version()? == (number, media.uploaded_revision)
                     && let Some(file) = event.uploads.into_iter().find(|file| file.name == media.name)
                 {
@@ -152,7 +152,7 @@ impl Store {
                 .await?;
             let last = page.events.last().map(|record| record.stream_position);
             for record in page.events {
-                let Some(event) = record.decode::<ArtifactEvent>()?.into_decoded() else {
+                let Some(event) = record.decode::<ArtifactEvent>()? else {
                     continue;
                 };
                 let Some(outcome) = event.outcome.into_option() else {
@@ -281,10 +281,7 @@ impl Store {
                 if crate::issues::deletion::is_issue_fence(&record.event.r#type) {
                     continue;
                 }
-                let event = record
-                    .decode::<ArtifactEvent>()?
-                    .into_decoded()
-                    .context("unexpected artifact event")?;
+                let event = record.decode::<ArtifactEvent>()?.context("unexpected artifact event")?;
                 if event.outcome.version()? == (number, revision)
                     && event.actor == command.actor
                     && event.receipt.as_option().is_some_and(|r| Some(r.key.as_str()) == key)

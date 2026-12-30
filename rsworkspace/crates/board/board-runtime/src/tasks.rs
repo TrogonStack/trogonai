@@ -233,9 +233,7 @@ impl<'a> TaskQueue<'a> {
                     .context("exhausted transfer fence sequence")?;
                 continue;
             }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("invalid claim event")?;
+            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("invalid claim event")?;
             state = state.evolve(&event)?;
             if event.kind() == "task.claimed"
                 && event.actor == req.actor

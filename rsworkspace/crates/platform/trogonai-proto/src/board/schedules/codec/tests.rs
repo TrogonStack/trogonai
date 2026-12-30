@@ -1,7 +1,7 @@
 use buffa::{EnumValue, MessageField};
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType,
 };
 
 use super::*;
@@ -10,7 +10,6 @@ use crate::board::v1 as board_v1;
 fn decode(event_type: &str, payload: &[u8]) -> v1::ScheduleEvent {
     <v1::ScheduleEvent as EventDecode>::decode(EventData::new(event_type, payload))
         .unwrap()
-        .into_decoded()
         .unwrap()
 }
 
@@ -67,7 +66,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::ScheduleEvent as EventDecode>::decode(EventData::new("trogonai.board.schedules.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

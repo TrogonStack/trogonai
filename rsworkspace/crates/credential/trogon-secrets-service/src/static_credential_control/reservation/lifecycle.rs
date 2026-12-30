@@ -2,8 +2,8 @@ use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType,
-    Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve, Terminal,
+    WritePrecondition,
 };
 use trogonai_proto::connections::control::v1alpha1::{ControlRequestPhase, ControlRequestRecord};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
@@ -293,12 +293,12 @@ pub(super) enum LifecycleDecodeError {
 impl EventDecode for LifecycleEvent {
     type Error = LifecycleDecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded: Self = serde_json::from_slice(event.payload)?;
         if event.event_type != decoded.name() {
             return Err(LifecycleDecodeError::EventTypeMismatch);
         }
-        Ok(EventDecodeOutcome::Decoded(decoded))
+        Ok(Some(decoded))
     }
 }
 

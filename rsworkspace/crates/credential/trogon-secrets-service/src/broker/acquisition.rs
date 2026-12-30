@@ -6,7 +6,7 @@
 
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::secrets::broker::state::v1alpha1::{
     SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
 };
@@ -37,8 +37,7 @@ pub(super) async fn read_acquisition<S: StreamRead<str>>(
     let invalid_event = || acquisition_failure(AcquisitionFailureReason::IntegrityFailure);
     let mut state = AcquisitionState::default();
     for event in response.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<AcquisitionEvent>().map_err(|_| invalid_event())?
-        else {
+        let Some(event) = event.decode::<AcquisitionEvent>().map_err(|_| invalid_event())? else {
             return Err(invalid_event());
         };
         state = state.evolve(&event).map_err(|_| invalid_event())?;

@@ -141,7 +141,7 @@ async fn relationship_events(js: &jetstream::Context, board: &str) -> Result<Vec
             .get(trogon_decider_nats::TROGON_EVENT_TYPE)
             .map(|value| value.as_str())
             .unwrap_or_default();
-        if let Some(mut event) = RelationshipEvent::decode(EventData::new(kind, &message.payload))?.into_decoded() {
+        if let Some(mut event) = RelationshipEvent::decode(EventData::new(kind, &message.payload))? {
             qualify_event(board, &mut event);
             events.push(event);
         }

@@ -1,7 +1,6 @@
 use super::*;
 use async_nats::jetstream::{self, Context};
 use trogon_decider_nats::{ensure_bucket, ensure_stream};
-use trogon_decider_runtime::EventDecodeOutcome;
 use trogon_secrets_service::broker::executor_authority::history::ExecutorRegistrationEvent;
 use trogonai_proto::secrets::credentials::v1alpha1::credential_subject::Subject;
 use zeroize::Zeroizing;
@@ -148,7 +147,7 @@ pub(super) async fn executor_history(
         let [event] = tail.as_slice() else {
             return Err(());
         };
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ExecutorRegistrationEvent>().map_err(|_| ())? else {
+        let Some(event) = event.decode::<ExecutorRegistrationEvent>().map_err(|_| ())? else {
             return Err(());
         };
         Some(event)

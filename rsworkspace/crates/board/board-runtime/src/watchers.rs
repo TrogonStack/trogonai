@@ -158,10 +158,7 @@ impl Watchers {
                 .headers
                 .get(trogon_decider_nats::TROGON_EVENT_TYPE)
                 .context("missing watcher event type")?;
-            match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?
-                .into_decoded()
-                .and_then(|event| event.event)
-            {
+            match BoardEvent::decode(EventData::new(kind.as_str(), &record.payload))?.and_then(|event| event.event) {
                 Some(BoardEventCase::WatcherRegistered(event)) => {
                     let watcher =
                         Watcher::try_from(event.watcher.as_option().context("watcher event missing watcher")?)?;

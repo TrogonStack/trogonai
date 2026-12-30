@@ -23,8 +23,7 @@ use trogon_credential_domain::{
     RuntimeReleaseDeniedError, RuntimeReleasePolicy, RuntimeReleaseRequest, SourceIntegrationId, SourceKind,
 };
 use trogon_decider_runtime::{
-    EventDecodeOutcome, InvalidStreamPositionError, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition,
-    StreamRead,
+    InvalidStreamPositionError, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
 };
 use trogon_nats::jetstream::{JetStreamGetRawMessage, JetStreamGetStreamInfo};
 use trogon_secret_store::{SecretMaterial, SecretStoreError, SecretStoreGet};
@@ -864,11 +863,11 @@ pub async fn refresh_runtime_projections_from_credential_events(
             .decode::<v1::CredentialEvent>()
             .map_err(|source| RuntimeProjectionRefreshError::DecodeEvent { source })?
         {
-            EventDecodeOutcome::Decoded(event) => {
+            Some(event) => {
                 report.decoded_events += 1;
                 streams.entry(stream_id).or_default().push((stream_position, event));
             }
-            EventDecodeOutcome::Skipped => {
+            None => {
                 report.skipped_events += 1;
             }
         }
@@ -920,8 +919,8 @@ where
         let recorded_at = event.recorded_at;
         report.checkpoint_advanced_to = Some(report.checkpoint_advanced_to.unwrap_or(0).max(stream_position));
         let decoded = match event.decode::<v1::CredentialEvent>() {
-            Ok(EventDecodeOutcome::Decoded(decoded)) => decoded,
-            Ok(EventDecodeOutcome::Skipped) => {
+            Ok(Some(decoded)) => decoded,
+            Ok(None) => {
                 report.skipped_events += 1;
                 continue;
             }
@@ -1070,7 +1069,7 @@ where
     let mut last_position = stream.current_position;
     for event in stream.events {
         last_position = last_position.max(Some(event.stream_position));
-        let EventDecodeOutcome::Decoded(event) = event
+        let Some(event) = event
             .decode::<v1::CredentialEvent>()
             .map_err(|source| RuntimeProjectionRefreshError::DecodeEvent { source })?
         else {

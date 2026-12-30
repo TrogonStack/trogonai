@@ -4,9 +4,7 @@ use std::str::FromStr;
 
 use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
-};
+use trogon_decider_runtime::{CommandExecution, CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
 use trogonai_proto::connections::types::v1alpha1::{CredentialResourceParent, credential_resource_parent};
 use trogonai_proto::secrets::broker::material::v1alpha1::{StaticCandidateReservation, static_candidate_reservation};
 use trogonai_proto::secrets::broker::v1alpha1::StaticCredentialKind;
@@ -124,7 +122,7 @@ where
             let decoded = event
                 .decode::<CredentialHistoryEvent>()
                 .map_err(|_| StaticCredentialHistoryError::Integrity)?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            let Some(decoded) = decoded else {
                 return Err(StaticCredentialHistoryError::Integrity);
             };
             match decoded.as_proto().event.as_ref() {

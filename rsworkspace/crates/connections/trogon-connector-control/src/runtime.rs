@@ -15,8 +15,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventId, EventType as _, ReadFrom,
-    ReadStreamRequest, StreamEvent, StreamPosition, StreamRead,
+    CommandExecution, CommandId, EventEncode as _, EventId, EventType as _, ReadFrom, ReadStreamRequest, StreamEvent,
+    StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::catalog::state::v1alpha1::ConnectorRelease;
 use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
@@ -255,7 +255,7 @@ fn expected_position(revision: Option<u64>) -> Result<Option<StreamPosition>, Ru
 fn decode_release_events(events: &[trogon_decider_runtime::StreamEvent]) -> Result<ReleaseState, RuntimeError> {
     let mut state = ReleaseState::default();
     for event in events {
-        if let EventDecodeOutcome::Decoded(event) = event
+        if let Some(event) = event
             .decode::<ReleaseEvent>()
             .map_err(|e| RuntimeError::Decode(e.to_string()))?
         {
@@ -268,7 +268,7 @@ fn decode_release_events(events: &[trogon_decider_runtime::StreamEvent]) -> Resu
 fn decode_app_events(events: &[trogon_decider_runtime::StreamEvent]) -> Result<ProviderAppState, RuntimeError> {
     let mut state = ProviderAppState::default();
     for event in events {
-        if let EventDecodeOutcome::Decoded(event) = event
+        if let Some(event) = event
             .decode::<ProviderAppEvent>()
             .map_err(|e| RuntimeError::Decode(e.to_string()))?
         {
@@ -641,7 +641,7 @@ impl ConnectorRuntime {
         let revision = response.current_position.map(|position| position.as_u64());
         let mut state = ConnectionState::default();
         for event in &response.events {
-            if let EventDecodeOutcome::Decoded(event) = event
+            if let Some(event) = event
                 .decode::<ConnectionEvent>()
                 .map_err(|error| RuntimeError::Decode(error.to_string()))?
             {
@@ -1243,12 +1243,12 @@ fn replay_connection_events(events: &[StreamEvent]) -> Result<ConnectionState, R
             .decode::<ConnectionEvent>()
             .map_err(|error| RuntimeError::Decode(error.to_string()))?
         {
-            EventDecodeOutcome::Decoded(event) => {
+            Some(event) => {
                 state = state
                     .evolve(&event)
                     .map_err(|error| RuntimeError::Evolve(error.to_string()))?;
             }
-            EventDecodeOutcome::Skipped => {
+            None => {
                 return Err(RuntimeError::Decode(
                     "connection history contains an unknown event type".to_owned(),
                 ));

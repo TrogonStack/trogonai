@@ -55,7 +55,7 @@ impl ManagementTestStreamStore {
         let events = self.events.lock().await.clone();
         events
             .into_iter()
-            .filter_map(|event| event.decode::<v1::CredentialEvent>().unwrap().into_decoded())
+            .filter_map(|event| event.decode::<v1::CredentialEvent>().unwrap())
             .collect()
     }
 }

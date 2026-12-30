@@ -128,7 +128,7 @@ pub use act::{Act, ActBuilder};
 pub use act::{ActChain, ActRun, First, Steps, Then};
 pub use decider_state::{Active, DeciderState, Terminal, TerminalError};
 pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
-pub use event::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 pub use events::Events;
 pub use snapshot_cadence::SnapshotCadence;
 pub use state_snapshot::StateSnapshot;

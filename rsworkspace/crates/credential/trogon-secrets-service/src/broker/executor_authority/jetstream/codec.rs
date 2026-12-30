@@ -2,7 +2,7 @@ use std::convert::Infallible;
 use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
-use trogon_decider_runtime::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventType};
 use trogonai_proto::connections::types::v1alpha1::PrincipalId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
@@ -119,13 +119,13 @@ impl EventEncode for ExecutorRegistrationEvent {
 impl EventDecode for ExecutorRegistrationEvent {
     type Error = RegistrationDecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let event_from_registration = match event.event_type {
             ISSUED => Self::Issued,
             WITHDRAWN => Self::Withdrawn,
-            _ => return Ok(EventDecodeOutcome::Skipped),
+            _ => return Ok(None),
         };
         let record = serde_json::from_slice::<RegistrationRecord>(event.payload)?;
-        Ok(EventDecodeOutcome::Decoded(event_from_registration(record.try_into()?)))
+        Ok(Some(event_from_registration(record.try_into()?)))
     }
 }

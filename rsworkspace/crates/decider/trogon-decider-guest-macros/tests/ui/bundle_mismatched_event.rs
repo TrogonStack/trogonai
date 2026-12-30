@@ -1,6 +1,6 @@
 use std::convert::Infallible;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 use trogon_scheduler_domain::{CreateSchedule, ScheduleState};
@@ -35,8 +35,8 @@ impl EventType for WrongEvent {
 impl EventDecode for WrongEvent {
     type Error = Infallible;
 
-    fn decode(_event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Skipped)
+    fn decode(_event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(None)
     }
 }
 
@@ -65,7 +65,7 @@ impl Decider for WrongEventCommand {
         "wrong"
     }
 
-    fn decide(_: trogon_decider::Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_: Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Err(WrongEventDecideError)
     }
 }

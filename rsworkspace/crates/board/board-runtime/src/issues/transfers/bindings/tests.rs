@@ -129,7 +129,7 @@ async fn owner_revision_is_monotonic_across_concurrent_writes_and_retries() -> R
     let subject = format!("trogonai.board.v1.events.{BOARD}.issue_owner.{ROOT}");
     let before = store.stream().get_last_raw_message_by_subject(&subject).await?;
     assert_eq!(
-        Binding::decode(EventData::new("issue.owner", &before.payload))?.into_decoded(),
+        Binding::decode(EventData::new("issue.owner", &before.payload))?,
         Some(owner(4, BOARD))
     );
     store.bind_issue_record(BOARD, "actor", ROOT, owner(4, BOARD)).await?;

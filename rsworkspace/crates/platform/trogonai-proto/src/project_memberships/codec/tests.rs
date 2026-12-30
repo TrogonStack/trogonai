@@ -1,5 +1,5 @@
 use buffa::{Message, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 
 use crate::project_memberships::{
     ProjectMembershipEventCase, ProjectMembershipEventPayloadError, projects_v1alpha1, v1alpha1,
@@ -24,7 +24,6 @@ fn an_event_round_trips_through_the_public_codec() {
         &encoded,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
     assert_eq!(decoded, event);
 }
@@ -33,7 +32,7 @@ fn an_event_round_trips_through_the_public_codec() {
 fn an_event_type_of_another_stream_is_skipped() {
     let outcome =
         <v1alpha1::ProjectMembershipEvent as EventDecode>::decode(EventData::new("other.Event", &[])).unwrap();
-    assert!(matches!(outcome, EventDecodeOutcome::Skipped));
+    assert!(outcome.is_none());
 }
 
 #[test]

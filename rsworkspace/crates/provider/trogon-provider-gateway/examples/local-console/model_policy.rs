@@ -12,9 +12,9 @@ use trogon_decider_nats::{
     ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    Active, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
-    EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition,
-    StreamRead, Terminal, WritePrecondition,
+    Active, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity,
+    EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition, StreamRead,
+    Terminal, WritePrecondition,
 };
 use trogon_policy_eval::{
     Action, AgentId, Chain, Effective, EnforcementMode, Evaluator, InMemoryPolicyView, ModelCeiling, ModelId, Phase,
@@ -97,13 +97,13 @@ impl EventEncode for Event {
 impl EventDecode for Event {
     type Error = WireError;
 
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match data.event_type {
             ModelCeilingSet::FULL_NAME => ModelCeilingSet::decode_from_slice(data.payload).map(Self::Set),
             ModelCeilingCleared::FULL_NAME => ModelCeilingCleared::decode_from_slice(data.payload).map(Self::Cleared),
             other => return Err(EventPayloadError::unknown_event_type(other)),
         }
-        .map(EventDecodeOutcome::Decoded)
+        .map(Some)
         .map_err(EventPayloadError::Decode)
     }
 }
@@ -283,7 +283,7 @@ impl ModelPolicy {
         }
         let mut state = State::Missing;
         for event in history.events {
-            let EventDecodeOutcome::Decoded(event) = event.decode::<Event>().map_err(|_| ())? else {
+            let Some(event) = event.decode::<Event>().map_err(|_| ())? else {
                 return Err(());
             };
             state = state.evolve(&event).map_err(|_| ())?;

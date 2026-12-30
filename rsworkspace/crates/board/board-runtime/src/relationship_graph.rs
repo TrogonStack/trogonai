@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use async_nats::jetstream::stream::RawMessageErrorKind;
 use board_domain::issue_relationships::{IssueGraph, RelationshipEvent};
-use trogon_decider::{EventData, EventDecode, Evolve};
+use trogon_decider::Evolve;
 use trogon_decider_nats::record_stream_message;
 use trogon_decider_runtime::{
     SnapshotPayloadEncode, SnapshotType, StreamPosition,
@@ -60,9 +60,7 @@ impl Store {
                 .context("relationship subject missing board")?
                 .to_owned();
             let record = record_stream_message(record, board.as_str())?;
-            if let Some(mut change) =
-                RelationshipEvent::decode(EventData::new(&record.event.r#type, &record.event.content))?.into_decoded()
-            {
+            if let Some(mut change) = record.decode::<RelationshipEvent>()? {
                 map_references(&mut change, |id| Ok(IssueRef::parse(&board, id)?.qualified()))?;
                 graph = graph.evolve(&change)?;
             }

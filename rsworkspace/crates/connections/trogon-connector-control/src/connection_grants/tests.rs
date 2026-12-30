@@ -1,8 +1,6 @@
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{
-    EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _, Terminal as _,
-};
+use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _, Terminal as _};
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -277,13 +275,13 @@ fn codec_round_trips_each_event_and_rejects_unknown_types() {
         let event_type = event.event_type().expect("event type");
         let payload = event.encode().expect("payload");
         let decoded = ConnectionGrantEvent::decode(EventData::new(event_type, &payload)).expect("decode");
-        let EventDecodeOutcome::Decoded(decoded) = decoded else {
+        let Some(decoded) = decoded else {
             panic!("owned event was skipped")
         };
         assert_eq!(decoded, event);
     }
     let decoded = ConnectionGrantEvent::decode(EventData::new("example.Unknown", &[])).expect("unknown decodes");
-    assert_eq!(decoded, EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
 }
 
 #[test]

@@ -3,10 +3,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use tokio::sync::Notify;
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, Decider, EventData, EventDecode,
-    EventDecodeOutcome, Evolve, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest,
-    ReadStreamResponse, Snapshot, SnapshotRead, SnapshotWrite, StreamAppend, StreamEvent, StreamPosition, StreamRead,
-    StreamWritePrecondition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, Decider, EventData, EventDecode, Evolve,
+    ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse, Snapshot, SnapshotRead,
+    SnapshotWrite, StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
+    TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::{
@@ -51,7 +51,7 @@ impl StreamAppend<ScheduleId> for HeldAppend<'_> {
         let candidate = &request.events[0];
         assert!(matches!(
             v1::ScheduleEvent::decode(EventData::new(&candidate.r#type, &candidate.content)),
-            Ok(EventDecodeOutcome::Decoded(v1::ScheduleEvent {
+            Ok(Some(v1::ScheduleEvent {
                 event: Some(ScheduleEventCase::ScheduleResumed(resume)),
             })) if resume.schedule_id == request.stream_id.to_string()
         ));
@@ -63,10 +63,7 @@ impl StreamAppend<ScheduleId> for HeldAppend<'_> {
 
 fn replay(mut state: ScheduleState, events: &[StreamEvent]) -> Result<ScheduleState> {
     for event in events {
-        let decoded = event
-            .decode::<v1::ScheduleEvent>()?
-            .into_decoded()
-            .context("unexpected event type")?;
+        let decoded = event.decode::<v1::ScheduleEvent>()?.context("unexpected event type")?;
         state = state.evolve(&decoded)?;
     }
     Ok(state)
@@ -179,7 +176,6 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert_eq!(suffix.events.len(), 1);
     let removal = suffix.events[0]
         .decode::<v1::ScheduleEvent>()?
-        .into_decoded()
         .context("missing removal")?;
     assert!(matches!(removal.event, Some(ScheduleEventCase::ScheduleRemoved(_))));
     assert_eq!(suffix.events[0].stream_position, removed_position);

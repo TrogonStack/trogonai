@@ -19,8 +19,8 @@ use buffa::MessageField;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity,
-    EventPayloadError, EventType, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead as _,
+    CommandError, CommandExecution, CommandId, EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError,
+    EventType, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead as _,
 };
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
@@ -105,11 +105,8 @@ impl EventEncode for ConnectionPermissionWriteEvent {
 impl EventDecode for ConnectionPermissionWriteEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(match ConnectionPermissionEvent::decode(event)? {
-            EventDecodeOutcome::Decoded(event) => EventDecodeOutcome::Decoded(ConnectionPermissionWriteEvent(event)),
-            EventDecodeOutcome::Skipped => EventDecodeOutcome::Skipped,
-        })
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(ConnectionPermissionEvent::decode(event)?.map(Self))
     }
 }
 
@@ -1142,7 +1139,7 @@ fn replay(events: &[StreamEvent]) -> Result<ConnectionPermissionWriteState, Conn
         let decoded = event
             .decode::<ConnectionPermissionWriteEvent>()
             .map_err(|error| ConnectionPermissionWriteError::Decode(Box::new(error)))?;
-        let EventDecodeOutcome::Decoded(event) = decoded else {
+        let Some(event) = decoded else {
             return Err(ConnectionPermissionWriteError::UnknownEvent);
         };
         state = state.evolve(&event).map_err(ConnectionPermissionWriteError::Replay)?;

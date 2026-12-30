@@ -313,9 +313,7 @@ fn route(message: &jetstream::Message) -> Option<RoutedEvent> {
             tracing::warn!(%source, "skipping unparseable schedule event during projection");
             return None;
         }
-    };
-    // A foreign or newer-than-this-deploy event type: not part of this read model.
-    let decoded = decoded.into_decoded()?;
+    }?;
     let subject_schedule_id = match schedule_id_from_event_subject(event.stream_id()) {
         Ok(token) => token,
         Err(source) => {

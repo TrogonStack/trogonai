@@ -5,8 +5,7 @@ use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -540,11 +539,11 @@ impl EventEncode for ProjectEvent {
 impl EventDecode for ProjectEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != PROJECTS_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 

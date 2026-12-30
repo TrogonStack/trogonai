@@ -1154,7 +1154,6 @@ async fn claim_profiles(js: &async_nats::jetstream::Context) -> anyhow::Result<V
             continue;
         }
         let event = <ThreadEvent as EventDecode>::decode(EventData::new(kind.as_str(), &message.payload))?
-            .into_decoded()
             .context("thread event")?;
         if event.kind() == "task.claimed" {
             profiles.push(event.actor_profile().map(|profile| profile.name.clone()));

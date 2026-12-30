@@ -4,8 +4,8 @@ use std::time::{Duration as StdDuration, UNIX_EPOCH};
 
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, Event, EventData, EventDecode, EventDecodeOutcome, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamEvent, StreamWritePrecondition,
+    AppendStreamRequest, AppendStreamResponse, Event, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamEvent,
+    StreamWritePrecondition,
 };
 use trogon_std::time::FixedEpochClock;
 
@@ -452,13 +452,5 @@ async fn invalid_payload_is_rejected() {
 }
 
 fn v1_event(stream_event: &StreamEvent) -> trogonai_proto::scheduler::schedules::v1::ScheduleEvent {
-    match trogonai_proto::scheduler::schedules::v1::ScheduleEvent::decode(EventData::new(
-        &stream_event.event.r#type,
-        &stream_event.event.content,
-    ))
-    .unwrap()
-    {
-        EventDecodeOutcome::Decoded(event) => event,
-        EventDecodeOutcome::Skipped => panic!("expected schedule event"),
-    }
+    stream_event.decode().unwrap().expect("expected schedule event")
 }

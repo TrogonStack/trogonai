@@ -48,9 +48,9 @@ the native runtime uses, so a decider's WASM behavior is identical to its native
 
 `Self::Event` must also implement `EventEncode` (`encode(&self) -> Result<Vec<u8>, Error>`),
 `EventType` (`event_type(&self) -> Result<&'static str, Error>`), and `EventDecode`
-(`decode(EventData<'_>) -> Result<EventDecodeOutcome<Self>, Error>`, where `EventDecodeOutcome`
-is `Decoded(event)` or `Skipped` for envelopes outside this decider's event set) so the bridge
-can serialize decided events and replay stored ones.
+(`decode(EventData<'_>) -> Result<Option<Self>, Error>`). During replay, the bridge
+applies `Some(event)` and leaves state unchanged for `None`. A malformed payload for
+an owned event must return an error and stop replay.
 
 ## `export_decider!`
 

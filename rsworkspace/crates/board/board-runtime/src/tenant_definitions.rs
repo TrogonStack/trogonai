@@ -156,7 +156,6 @@ impl Store {
             let record = record_stream_message(record, TENANT_DEFINITIONS_STREAM_ID)?;
             let event =
                 v1::TenantDefinitionsEvent::decode(EventData::new(&record.event.r#type, &record.event.content))?
-                    .into_decoded()
                     .ok_or(IssueError::Invalid("tenant definition event"))?;
             state = state.evolve(&event)?;
         }

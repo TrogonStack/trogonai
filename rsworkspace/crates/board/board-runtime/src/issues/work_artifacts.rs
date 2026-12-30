@@ -202,7 +202,7 @@ impl Store {
                 .await?;
             let last = page.events.last().map(|record| record.stream_position);
             for record in page.events {
-                if let Some(event) = record.decode::<ThreadEvent>()?.into_decoded()
+                if let Some(event) = record.decode::<ThreadEvent>()?
                     && output_intent(&event).is_some()
                     && event
                         .task()

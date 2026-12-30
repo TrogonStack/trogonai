@@ -280,7 +280,6 @@ fn event_codec_uses_the_generated_type_and_public_kind() {
     let encoded = EventEncode::encode(&event).unwrap();
     let decoded = ArtifactEvent::decode(trogon_decider::EventData::new(event.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
 
     assert_eq!(decoded, event);

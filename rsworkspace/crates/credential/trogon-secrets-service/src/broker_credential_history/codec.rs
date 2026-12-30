@@ -1,7 +1,5 @@
 use buffa::{Message as _, MessageName as _};
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_proto::secrets::credentials::v1alpha1::{
     CredentialBundleStaged, CredentialCleanupDebtRecorded, CredentialEstablished, CredentialEvent,
     CredentialInvalidated, CredentialMaterialDestroyed, CredentialMaterialRotated, CredentialProviderRevokeSettled,
@@ -128,7 +126,7 @@ impl EventEncode for CredentialHistoryEvent {
 impl EventDecode for CredentialHistoryEvent {
     type Error = CredentialHistoryPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == CredentialEstablished::FULL_NAME {
             decode_as::<CredentialEstablished>(event.payload).map(credential_event::Event::from)
         } else if event.event_type == CredentialMaterialRotated::FULL_NAME {
@@ -164,10 +162,10 @@ impl EventDecode for CredentialHistoryEvent {
         } else if event.event_type == CredentialStagePromotionProtected::FULL_NAME {
             decode_as::<CredentialStagePromotionProtected>(event.payload).map(credential_event::Event::from)
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         decoded
-            .map(|event| EventDecodeOutcome::Decoded(Self::from_event(event)))
+            .map(|event| Some(Self::from_event(event)))
             .map_err(CredentialHistoryPayloadError::Decode)
     }
 }

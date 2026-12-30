@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve, Terminal};
 use trogon_decider_runtime::EventIdentity;
 
 use super::constants::{GITHUB_AUTOMATION_EVENT_TYPE, MAX_AUDIT_ENTRIES, MAX_NOTIFICATIONS};
@@ -69,11 +69,11 @@ impl EventEncode for GitHubAutomationEvent {
 impl EventDecode for GitHubAutomationEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != GITHUB_AUTOMATION_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 

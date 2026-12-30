@@ -6,8 +6,7 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
 use trogon_decider_runtime::{
@@ -87,8 +86,8 @@ impl EventEncode for Record {
 }
 impl EventDecode for Record {
     type Error = serde_json::Error;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Decoded(serde_json::from_slice(data.payload)?))
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        serde_json::from_slice(data.payload).map(Some)
     }
 }
 

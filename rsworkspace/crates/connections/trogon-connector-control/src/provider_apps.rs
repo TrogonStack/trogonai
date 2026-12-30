@@ -9,9 +9,7 @@ use std::convert::Infallible;
 
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_proto::connections::provider_apps::state::v1alpha1::{self as state_v1, ProviderApp};
 use trogonai_proto::connections::provider_apps::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -729,7 +727,7 @@ impl EventEncode for ProviderAppEvent {
 impl EventDecode for ProviderAppEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ProviderAppReserved::FULL_NAME {
             v1::ProviderAppReserved::decode_from_slice(event.payload)
                 .map(|event| v1::provider_app_event::Event::Reserved(Box::new(event)))
@@ -764,12 +762,10 @@ impl EventDecode for ProviderAppEvent {
             v1::ProviderAppCleanupRecorded::decode_from_slice(event.payload)
                 .map(|event| v1::provider_app_event::Event::CleanupRecorded(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(ProviderAppEvent(v1::ProviderAppEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(ProviderAppEvent(v1::ProviderAppEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }

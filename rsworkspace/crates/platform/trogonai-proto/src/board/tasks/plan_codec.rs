@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 
 use super::v1::{self, __buffa::oneof::task_plan_event::Event};
 use crate::codec::{decode_event_case, event_type};
@@ -33,13 +31,10 @@ impl EventEncode for v1::TaskPlanEvent {
 impl EventDecode for v1::TaskPlanEvent {
     type Error = PayloadError;
 
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, PayloadError> {
-        match decode_event_case::<v1::TaskPlanRecorded, Event>(&data)
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, PayloadError> {
+        Ok(decode_event_case::<v1::TaskPlanRecorded, Event>(&data)
             .transpose()
             .map_err(PayloadError::Decode)?
-        {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(Self { event: Some(event) })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+            .map(|event| Self { event: Some(event) }))
     }
 }

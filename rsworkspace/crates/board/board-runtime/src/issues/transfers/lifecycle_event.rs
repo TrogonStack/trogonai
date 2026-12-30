@@ -1,6 +1,6 @@
 use buffa::Message;
 use std::convert::Infallible;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::EventIdentity;
 use trogonai_proto::issues::v1::{TransferContentCancelled, TransferContentState};
 
@@ -45,11 +45,11 @@ impl EventEncode for LifecycleEvent {
 
 impl EventDecode for LifecycleEvent {
     type Error = buffa::DecodeError;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Decoded(match data.event_type {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(Some(match data.event_type {
             CONTENT_EVENT => Self::Changed(TransferContentState::decode_from_slice(data.payload)?),
             CONTENT_CANCELLED => Self::Cancelled(TransferContentCancelled::decode_from_slice(data.payload)?),
-            _ => return Ok(EventDecodeOutcome::Skipped),
+            _ => return Ok(None),
         }))
     }
 }

@@ -11,8 +11,7 @@ use trogon_decider_nats::{
     require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, EventDecode, EventDecodeOutcome, Evolve, ReadFrom, ReadStreamRequest, StreamAppend,
-    StreamPosition, StreamRead,
+    CommandExecution, EventDecode, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamPosition, StreamRead,
 };
 
 use super::commands::{ClaimInvocation, FenceOwner, RecordAcceptance, RecordSendIntent, RecordTerminal};
@@ -213,7 +212,7 @@ where
             .map_err(|error| RelayJournalError::Read(Box::new(error)))?;
         let mut state = RelayInvocationState::default();
         for event in &response.events {
-            if let EventDecodeOutcome::Decoded(event) = event
+            if let Some(event) = event
                 .decode::<RelayInvocationEvent>()
                 .map_err(|error| RelayJournalError::Decode(Box::new(error)))?
             {

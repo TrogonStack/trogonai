@@ -17,7 +17,7 @@ use async_nats::jetstream;
 use trogon_decider_nats::projector::{
     CatchUpError, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
 };
-use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
+use trogon_decider_runtime::StreamEvent;
 use trogonai_proto::agent_vault::{VaultUseAttemptEventCase, VaultUseGrantEventCase, v1alpha1};
 
 use crate::constants::{ATTEMPT_SUBJECT_PREFIX, GRANT_SUBJECT_PREFIX, ITEM_SUBJECT_PREFIX, VAULT_SUBJECT_PREFIX};
@@ -177,25 +177,19 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
         message: error.to_string(),
     };
     if let Some(vault_id) = subject.strip_prefix(VAULT_SUBJECT_PREFIX) {
-        if let EventDecodeOutcome::Decoded(decoded) =
-            event.decode::<v1alpha1::AgentVaultEvent>().map_err(|e| decode(&e))?
-        {
+        if let Some(decoded) = event.decode::<v1alpha1::AgentVaultEvent>().map_err(|e| decode(&e))? {
             projection
                 .apply_vault(vault_id, std::slice::from_ref(&decoded), at)
                 .map_err(|e| fold(&e))?;
         }
     } else if subject.starts_with(ITEM_SUBJECT_PREFIX) {
-        if let EventDecodeOutcome::Decoded(decoded) =
-            event.decode::<v1alpha1::VaultItemEvent>().map_err(|e| decode(&e))?
-        {
+        if let Some(decoded) = event.decode::<v1alpha1::VaultItemEvent>().map_err(|e| decode(&e))? {
             projection
                 .apply_items(std::slice::from_ref(&decoded), at)
                 .map_err(|e| fold(&e))?;
         }
     } else if let Some(grant_id) = subject.strip_prefix(GRANT_SUBJECT_PREFIX) {
-        if let EventDecodeOutcome::Decoded(decoded) =
-            event.decode::<v1alpha1::VaultUseGrantEvent>().map_err(|e| decode(&e))?
-        {
+        if let Some(decoded) = event.decode::<v1alpha1::VaultUseGrantEvent>().map_err(|e| decode(&e))? {
             if let Some(VaultUseGrantEventCase::VaultUseGranted(granted)) = decoded.event.as_ref()
                 && let Some(vault) = granted.vault_id.as_option()
             {
@@ -209,7 +203,7 @@ fn fold_event(projection: &mut Projection, subject: &str, event: &StreamEvent) -
             }
         }
     } else if let Some(attempt_id) = subject.strip_prefix(ATTEMPT_SUBJECT_PREFIX)
-        && let EventDecodeOutcome::Decoded(decoded) = event
+        && let Some(decoded) = event
             .decode::<v1alpha1::VaultUseAttemptEvent>()
             .map_err(|e| decode(&e))?
     {

@@ -120,7 +120,7 @@ where
             .map_err(LoadError::Read)?;
         let mut state = KeyCustodyState::default();
         for stored in &response.events {
-            if let Some(event) = stored.decode::<KeyBackendEvent>()?.into_decoded() {
+            if let Some(event) = stored.decode::<KeyBackendEvent>()? {
                 state = state.evolve(&event)?;
             }
         }

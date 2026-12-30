@@ -119,7 +119,6 @@ impl Feed {
 fn requalify(event: &mut trogon_decider_runtime::Event, board: &str) -> Result<(), FeedError> {
     let Some(mut change) = RelationshipEvent::decode(EventData::new(&event.r#type, &event.content))
         .map_err(|error| FeedError::Decode(error.to_string()))?
-        .into_decoded()
     else {
         return Ok(());
     };
@@ -186,7 +185,6 @@ impl StreamAppend<str> for Feed {
         let board = self.board.clone();
         let mut change = RelationshipEvent::decode(EventData::new(&event.r#type, &event.content))
             .map_err(|error| FeedError::Decode(error.to_string()))?
-            .into_decoded()
             .ok_or_else(|| FeedError::Decode(format!("unknown relationship event type {}", event.r#type)))?;
         map_references(&mut change, |id| Ok(IssueRef::parse(&board, id)?.relative(&board)))
             .map_err(|error| FeedError::Decode(error.to_string()))?;

@@ -5,9 +5,7 @@
 
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_proto::connections::connections::state::v1alpha1::{self as state_v1, Connection};
 use trogonai_proto::connections::connections::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -453,7 +451,7 @@ impl EventEncode for ConnectionEvent {
 impl EventDecode for ConnectionEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectionReserved::FULL_NAME {
             v1::ConnectionReserved::decode_from_slice(event.payload)
                 .map(|event| v1::connection_event::Event::Reserved(Box::new(event)))
@@ -473,12 +471,10 @@ impl EventDecode for ConnectionEvent {
             v1::ConnectionAborted::decode_from_slice(event.payload)
                 .map(|event| v1::connection_event::Event::Aborted(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(ConnectionEvent(v1::ConnectionEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(ConnectionEvent(v1::ConnectionEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }

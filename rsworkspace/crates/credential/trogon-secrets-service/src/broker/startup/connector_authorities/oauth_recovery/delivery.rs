@@ -7,7 +7,6 @@ use async_nats::jetstream::{AckKind, Message};
 use futures::StreamExt as _;
 use tokio_util::sync::CancellationToken;
 use trogon_decider_nats::record_stream_message;
-use trogon_decider_runtime::EventDecodeOutcome;
 use trogon_secret_store::SecretStoreTokenSetGet;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationRef, custody_operation_event,
@@ -177,7 +176,7 @@ async fn read_link(stream: &Stream, message: &Message) -> Result<Option<RefreshL
     let decoded = stored
         .decode::<CustodyOperationEventEnvelope>()
         .map_err(|_| LinkReadError::Invalid)?;
-    let EventDecodeOutcome::Decoded(event) = decoded else {
+    let Some(event) = decoded else {
         return Err(LinkReadError::Invalid);
     };
     let event = event.into_proto();

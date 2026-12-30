@@ -11,10 +11,9 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{
-    AdmissionLimit, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData, EventDecode,
-    EventDecodeOutcome, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, PrincipalClaim,
-    PrincipalId, PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent,
-    WriteSnapshotResponse,
+    AdmissionLimit, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData, EventDecode, EventEncode,
+    EventIdentity, EventType, InvalidSnapshotTypeNameError, PrincipalClaim, PrincipalId, PrincipalKind,
+    ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent, WriteSnapshotResponse,
 };
 
 fn position(value: u64) -> StreamPosition {
@@ -400,12 +399,12 @@ impl EventEncode for TestEvent {
 impl EventDecode for TestEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type == "ignored" {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
 
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 

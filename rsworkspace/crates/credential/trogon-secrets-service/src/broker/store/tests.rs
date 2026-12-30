@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use trogon_decider::Evolve;
-use trogon_decider_runtime::{CommandExecution, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{CommandExecution, ReadFrom, ReadStreamRequest, StreamRead};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::connections::types::v1alpha1::{
     AuditCorrelationId, ConnectionGrantRef, CredentialOperationId, ProjectResourceParent, ProxyBindingRef,
@@ -116,7 +116,7 @@ async fn appends_and_replays_acquisition_events_through_jetstream() {
     assert_eq!(response.events.len(), 1);
     let mut state = AcquisitionState::default();
     for event in response.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<AcquisitionEvent>().expect("decode") else {
+        let Some(event) = event.decode::<AcquisitionEvent>().expect("decode") else {
             panic!("unexpected event type");
         };
         state = state.evolve(&event).expect("evolve");
@@ -174,8 +174,7 @@ async fn appends_and_replays_custody_events_through_jetstream() {
     assert_eq!(response.events.len(), 1);
     let mut state = CustodyOperationState::default();
     for event in response.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<CustodyOperationEventEnvelope>().expect("decode")
-        else {
+        let Some(event) = event.decode::<CustodyOperationEventEnvelope>().expect("decode") else {
             panic!("unexpected event type");
         };
         state = state.evolve(&event).expect("evolve");

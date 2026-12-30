@@ -6,4 +6,4 @@
 
 mod codec;
 
-pub use codec::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+pub use codec::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};

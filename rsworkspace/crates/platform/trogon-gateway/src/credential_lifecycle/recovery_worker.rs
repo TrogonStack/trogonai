@@ -13,7 +13,7 @@ use trogon_credential_aggregate::CredentialProtoDecodeError;
 use trogon_credential_aggregate::proto::{decode_destroyed, event_key};
 use trogon_credential_domain::{CredentialKey, CredentialVersion};
 use trogon_decider_runtime::{
-    EventDecodeOutcome, ReadFrom, ReadStreamRequest, SnapshotRead, SnapshotWrite, StreamAppend, StreamEvent, StreamRead,
+    ReadFrom, ReadStreamRequest, SnapshotRead, SnapshotWrite, StreamAppend, StreamEvent, StreamRead,
 };
 use trogon_nats::jetstream::{
     JetStreamCreateKeyValue, JetStreamGetKeyValue, JetStreamGetRawMessage, JetStreamGetStreamInfo,
@@ -594,7 +594,7 @@ fn log_invalid_event(stream_sequence: u64, source: &CredentialRecoveryEventError
 }
 
 fn stream_event_stream_id(event: &StreamEvent) -> Result<Option<CredentialKey>, CredentialRecoveryEventError> {
-    let EventDecodeOutcome::Decoded(event) = event
+    let Some(event) = event
         .decode::<v1::CredentialEvent>()
         .map_err(|source| CredentialRecoveryEventError::Decode { source })?
     else {
@@ -641,7 +641,7 @@ where
     let mut state = initial_state();
     let mut destroyed_version = None;
     for event in stream.events {
-        let EventDecodeOutcome::Decoded(event) = event
+        let Some(event) = event
             .decode::<v1::CredentialEvent>()
             .map_err(|source| CredentialRecoveryReplayError::DecodeEvent { source })?
         else {

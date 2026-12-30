@@ -1230,7 +1230,6 @@ impl Store {
             for record in page.events {
                 if let Some(event) = record
                     .decode::<LedgerEvent>()?
-                    .into_decoded()
                     .as_ref()
                     .map(proto::decode_issue)
                     .transpose()?
@@ -1533,7 +1532,6 @@ impl Store {
                     for record in page.events {
                         if let Some(event) = record
                             .decode::<LedgerEvent>()?
-                            .into_decoded()
                             .as_ref()
                             .map(proto::decode_issue)
                             .transpose()?

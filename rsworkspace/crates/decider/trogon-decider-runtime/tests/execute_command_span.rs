@@ -9,8 +9,8 @@ use opentelemetry::trace::TracerProvider;
 use opentelemetry_sdk::trace::{InMemorySpanExporter, SdkTracerProvider};
 use tracing_subscriber::layer::SubscriberExt;
 use trogon_decider_runtime::{
-    CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity,
-    EventType, Evolve, InMemoryStore, WritePrecondition,
+    CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
+    InMemoryStore, WritePrecondition,
 };
 use trogon_semconv::{attribute, span};
 
@@ -89,8 +89,8 @@ impl EventEncode for RecordEvent {
 impl EventDecode for RecordEvent {
     type Error = Infallible;
 
-    fn decode(_event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Decoded(RecordEvent))
+    fn decode(_event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(Some(RecordEvent))
     }
 }
 

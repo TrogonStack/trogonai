@@ -14,8 +14,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::{Message as _, MessageField};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType,
-    Evolve, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal,
+    WritePrecondition,
 };
 use trogon_decider_nats::{
     EnsureStreamError, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
@@ -103,7 +103,7 @@ impl EventEncode for DefaultKeyEvent {
 impl EventDecode for DefaultKeyEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != DEFAULT_KEY_EVENT_TYPE {
             return Err(EventPayloadError::unknown_event_type(event.event_type));
         }
@@ -111,7 +111,7 @@ impl EventDecode for DefaultKeyEvent {
         if decoded.event.is_none() {
             return Err(EventPayloadError::MissingEvent);
         }
-        Ok(EventDecodeOutcome::Decoded(Self(decoded)))
+        Ok(Some(Self(decoded)))
     }
 }
 
@@ -421,7 +421,7 @@ where
         let mut previous = None;
         let mut receipt = None;
         for stored in &response.events {
-            if let Some(event) = stored.decode::<DefaultKeyEvent>()?.into_decoded() {
+            if let Some(event) = stored.decode::<DefaultKeyEvent>()? {
                 state = state.evolve(&event)?;
                 let current = state.current().ok_or(DefaultKeyEvolveError::MissingEvent)?;
                 if default_key_stream_id(&current.tenant, &current.purpose) != stream_id {

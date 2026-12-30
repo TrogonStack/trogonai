@@ -163,7 +163,7 @@ async fn raw_stream(events: impl IntoIterator<Item = Event>) -> MockJetStreamPub
     for event in events {
         let subject = match <v1::CredentialEvent as EventDecode>::decode(EventData::new(&event.r#type, &event.content))
         {
-            Ok(EventDecodeOutcome::Decoded(decoded)) => decoded
+            Ok(Some(decoded)) => decoded
                 .event
                 .as_ref()
                 .and_then(|case| event_key(case).ok())

@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{HandleEventCase, state_v1, v1};
@@ -42,14 +41,14 @@ impl EventEncode for v1::HandleEvent {
 impl EventDecode for v1::HandleEvent {
     type Error = HandleEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::HandleReserved, HandleEventCase>(&event)
             .or_else(|| decode_event_case::<v1::HandleReleased, HandleEventCase>(&event))
         else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         event
-            .map(|event| EventDecodeOutcome::Decoded(v1::HandleEvent { event: Some(event) }))
+            .map(|event| Some(v1::HandleEvent { event: Some(event) }))
             .map_err(HandleEventPayloadError::Decode)
     }
 }

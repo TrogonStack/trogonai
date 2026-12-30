@@ -8,8 +8,7 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 use trogonai_proto::issues::v1;
@@ -150,12 +149,12 @@ impl EventEncode for DeletionStepRecorded {
 impl EventDecode for DeletionStepRecorded {
     type Error = buffa::DecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(step) = DeletionStep::from_event_type(event.event_type) else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         let record = v1::DeletedIssue::decode_from_slice(event.payload)?;
-        Ok(EventDecodeOutcome::Decoded(Self { step, record }))
+        Ok(Some(Self { step, record }))
     }
 }
 

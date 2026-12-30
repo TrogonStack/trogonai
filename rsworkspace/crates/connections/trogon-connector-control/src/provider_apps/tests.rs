@@ -171,9 +171,6 @@ fn codec_round_trips_reservation() {
     let event = decide_event(&ProviderAppState::default(), &reserve());
     let encoded = event.encode().expect("encode");
     let decoded =
-        match ProviderAppEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode") {
-            EventDecodeOutcome::Decoded(decoded) => decoded,
-            other => panic!("unexpected decode outcome: {other:?}"),
-        };
-    assert_eq!(decoded, event);
+        ProviderAppEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode");
+    assert_eq!(decoded, Some(event));
 }

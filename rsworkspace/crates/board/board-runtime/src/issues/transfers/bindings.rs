@@ -5,8 +5,7 @@ use trogonai_proto::issues::v1::TransferStep;
 use anyhow::Result;
 use buffa::Message;
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
 use trogonai_proto::issues::v1;
@@ -70,7 +69,7 @@ pub(super) fn validate_home(home: &v1::IssueLocation) -> Result<(), BindingError
 
 impl EventDecode for Binding {
     type Error = BindingError;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let event = match data.event_type {
             "issue.home" => Self::Home(IssueHomeBindingOutcome {
                 location: v1::IssueLocation::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
@@ -86,7 +85,7 @@ impl EventDecode for Binding {
                 crate::issues::proto::transfer_from_proto(owner).map_err(|_| BindingError::Invalid)?;
             }
         }
-        Ok(EventDecodeOutcome::Decoded(event))
+        Ok(Some(event))
     }
 }
 

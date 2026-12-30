@@ -8,8 +8,8 @@
 //! this crate's `[package.metadata.decider-test] exempt` key, and not consumed by any other crate.
 
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
-    StateSnapshot, Terminal, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, StateSnapshot, Terminal,
+    WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 
@@ -175,18 +175,18 @@ impl EventEncode for PlanEvent {
 impl EventDecode for PlanEvent {
     type Error = StepTwoDecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match event.event_type {
-            constants::STEP_ONE_EVENT_TYPE => Ok(EventDecodeOutcome::Decoded(Self::StepOneApplied)),
+            constants::STEP_ONE_EVENT_TYPE => Ok(Some(Self::StepOneApplied)),
             constants::STEP_TWO_EVENT_TYPE => {
                 let bytes: [u8; 4] = event.payload.try_into().map_err(|_| StepTwoDecodeError {
                     actual: event.payload.len(),
                 })?;
-                Ok(EventDecodeOutcome::Decoded(Self::StepTwoApplied {
+                Ok(Some(Self::StepTwoApplied {
                     steps_observed_before: u32::from_le_bytes(bytes),
                 }))
             }
-            _ => Ok(EventDecodeOutcome::Skipped),
+            _ => Ok(None),
         }
     }
 }

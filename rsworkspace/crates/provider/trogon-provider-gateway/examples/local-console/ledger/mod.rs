@@ -48,7 +48,7 @@ struct Detail {
 }
 
 fn decode<E: EventDecode + EventType>(data: EventData<'_>) -> Option<(E, &'static str)> {
-    let record = E::decode(data).ok()?.into_decoded()?;
+    let record = E::decode(data).ok().flatten()?;
     // Use the codec's static type, never the header. The journal codec accepts
     // multiple variants, so require the envelope and body to agree.
     let kind = record.event_type().ok()?;

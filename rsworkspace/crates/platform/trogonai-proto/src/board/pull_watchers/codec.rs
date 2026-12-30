@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 
 use super::{PullWatcherEventCase, v1};
 use crate::codec::{decode_event_case, event_type};
@@ -22,11 +20,8 @@ impl EventEncode for v1::PullWatcherEvent {
 impl EventDecode for v1::PullWatcherEvent {
     type Error = PullWatcherEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        match decode_case(event)? {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1::PullWatcherEvent { event: Some(event) })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(decode_case(event)?.map(|event| Self { event: Some(event) }))
     }
 }
 

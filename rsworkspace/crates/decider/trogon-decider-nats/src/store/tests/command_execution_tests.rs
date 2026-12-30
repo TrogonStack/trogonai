@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
-    EventIdentity, EventType, ReadFrom, ReadStreamRequest, ReplayLimit, ReplayLimitExceeded, StreamRead,
-    StreamWritePrecondition, WritePrecondition,
+    CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType,
+    ReadFrom, ReadStreamRequest, ReplayLimit, ReplayLimitExceeded, StreamRead, StreamWritePrecondition,
+    WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -58,12 +58,12 @@ impl EventEncode for CreatedEvent {
 impl EventDecode for CreatedEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != CREATED_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
 
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 
@@ -141,12 +141,12 @@ impl EventEncode for AppendedEvent {
 impl EventDecode for AppendedEvent {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != APPENDED_EVENT_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
 
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 

@@ -8,8 +8,8 @@ use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType, ReadFrom,
-    ReadStreamRequest, StreamRead,
+    CommandExecution, EventData, EventDecode, EventEncode, EventIdentity, EventType, ReadFrom, ReadStreamRequest,
+    StreamRead,
 };
 use trogonai_proto::connections::types::v1alpha1::ProvisioningRef;
 
@@ -81,7 +81,7 @@ impl ProvisioningStore {
                 Err(ProvisioningError::History)
             };
         };
-        let EventDecodeOutcome::Decoded(event) = record
+        let Some(event) = record
             .decode::<ProvisioningRecorded>()
             .map_err(ProvisioningError::Decode)?
         else {
@@ -150,13 +150,11 @@ impl EventEncode for ProvisioningRecorded {
 impl EventDecode for ProvisioningRecorded {
     type Error = buffa::DecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, buffa::DecodeError> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, buffa::DecodeError> {
         if event.event_type != ProvisioningRef::FULL_NAME {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        Ok(EventDecodeOutcome::Decoded(Self(ProvisioningRef::decode_from_slice(
-            event.payload,
-        )?)))
+        Ok(Some(Self(ProvisioningRef::decode_from_slice(event.payload)?)))
     }
 }
 

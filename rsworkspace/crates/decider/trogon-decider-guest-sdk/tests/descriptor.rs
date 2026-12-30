@@ -4,8 +4,8 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, SnapshotCadence,
-    StateSnapshot, WritePrecondition,
+    Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, SnapshotCadence, StateSnapshot,
+    WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 use trogonai_proto::scheduler::schedules::{
@@ -132,11 +132,11 @@ impl EventType for PausedEvent {
 impl EventDecode for PausedEvent {
     type Error = buffa::DecodeError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != "trogonai.scheduler.schedules.v1.SchedulePaused" {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        v1::SchedulePaused::decode_from_slice(event.payload).map(|event| EventDecodeOutcome::Decoded(Self(event)))
+        v1::SchedulePaused::decode_from_slice(event.payload).map(|event| Some(Self(event)))
     }
 }
 

@@ -7,8 +7,7 @@
 use std::convert::Infallible;
 
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
 
@@ -89,11 +88,11 @@ impl EventEncode for DeletionFenced {
 impl EventDecode for DeletionFenced {
     type Error = Infallible;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != FENCE_TYPE {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
-        Ok(EventDecodeOutcome::Decoded(Self {
+        Ok(Some(Self {
             payload: event.payload.to_vec(),
         }))
     }

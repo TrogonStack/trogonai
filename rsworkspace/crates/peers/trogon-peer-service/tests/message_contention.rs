@@ -140,7 +140,6 @@ async fn send_rebuilds_its_acceptance_time_after_a_validated_heartbeat_conflict(
         if matches!(
             event
                 .decode::<proto::PeerEvent>()?
-                .into_decoded()
                 .ok_or(PeerPortError::Integrity)?
                 .event,
             Some(trogonai_proto::peers::PeerEventCase::PeerMessageAccepted(_))
@@ -300,7 +299,6 @@ async fn preparation_stops_after_one_retry_and_orphans_both_conflicting_candidat
         assert!(matches!(
             event
                 .decode::<proto::PeerEvent>()?
-                .into_decoded()
                 .ok_or(PeerPortError::Integrity)?
                 .event,
             Some(trogonai_proto::peers::PeerEventCase::PeerHeartbeatRecorded(_))
@@ -353,7 +351,6 @@ async fn reconciliation_revalidates_and_retries_a_recipient_heartbeat_conflict()
     assert!(matches!(
         history.events[3]
             .decode::<proto::PeerEvent>()?
-            .into_decoded()
             .ok_or(PeerPortError::Integrity)?
             .event,
         Some(trogonai_proto::peers::PeerEventCase::PeerMessageIntakeRecorded(_))

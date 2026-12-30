@@ -16,8 +16,8 @@ use trogon_credential_domain::{
     CredentialKey, CredentialRef, CredentialVersion, SourceKind,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandSuccess, EventDecodeOutcome, ReadFrom, ReadStreamRequest, SnapshotRead,
-    SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, CommandSuccess, ReadFrom, ReadStreamRequest, SnapshotRead, SnapshotWrite,
+    StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogon_secret_store::{
     SecretDestroyReason, SecretStoreDestroy, SecretStoreError, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
@@ -1205,7 +1205,7 @@ where
     let current_position = stream.current_position;
     let mut state = initial_state();
     for event in stream.events {
-        let EventDecodeOutcome::Decoded(event) = event
+        let Some(event) = event
             .decode::<v1::CredentialEvent>()
             .map_err(|source| CredentialHandlerError::DecodeState { source })?
         else {

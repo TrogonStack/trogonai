@@ -9,8 +9,7 @@ use board_domain::reservation::{ClaimAction, ReservationError};
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
-    WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity};
 use trogonai_proto::board::threads::v1::{
@@ -70,7 +69,7 @@ pub(super) enum BatchDecodeError {
 
 impl EventDecode for AdmissionEvent {
     type Error = BatchDecodeError;
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let event = match data.event_type {
             RESERVATIONS_STARTED => Self::Started(TaskBatchReservationAttempt::decode_from_slice(data.payload)?),
             RESERVATIONS_CANCELLED => Self::Cancelled(TaskBatchReservationAttempt::decode_from_slice(data.payload)?),
@@ -78,9 +77,9 @@ impl EventDecode for AdmissionEvent {
             super::constants::READY => Self::Ready(BatchThreadReady::decode_from_slice(data.payload)?),
             CREATED => Self::Completed(decode_manifest(data.payload)?),
             ACCEPTED => Self::Accepted(decode_manifest(data.payload)?),
-            _ => return Ok(EventDecodeOutcome::Skipped),
+            _ => return Ok(None),
         };
-        Ok(EventDecodeOutcome::Decoded(event))
+        Ok(Some(event))
     }
 }
 

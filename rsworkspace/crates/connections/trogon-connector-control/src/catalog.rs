@@ -6,9 +6,7 @@
 use buffa::{Message as _, MessageName as _};
 use sha2::{Digest as _, Sha256};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_proto::connections::catalog::state::v1alpha1::{self as state_v1, ConnectorRelease};
 use trogonai_proto::connections::catalog::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -465,7 +463,7 @@ impl EventEncode for ReleaseEvent {
 impl EventDecode for ReleaseEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectorReleasePublished::FULL_NAME {
             v1::ConnectorReleasePublished::decode_from_slice(event.payload)
                 .map(|event| v1::connector_release_event::Event::Published(Box::new(event)))
@@ -476,12 +474,10 @@ impl EventDecode for ReleaseEvent {
             v1::ConnectorReleaseBlocked::decode_from_slice(event.payload)
                 .map(|event| v1::connector_release_event::Event::Blocked(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(ReleaseEvent(v1::ConnectorReleaseEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(ReleaseEvent(v1::ConnectorReleaseEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }

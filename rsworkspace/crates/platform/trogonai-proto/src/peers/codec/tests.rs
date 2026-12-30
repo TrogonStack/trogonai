@@ -1,5 +1,5 @@
 use buffa::{Message, MessageField, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 
 use crate::peers::{PeerEventCase, PeerEventPayloadError, v1alpha1};
 
@@ -18,7 +18,6 @@ where
     assert_eq!(event.event_type().unwrap(), Payload::FULL_NAME);
     let decoded = <v1alpha1::PeerEvent as EventDecode>::decode(EventData::new(Payload::FULL_NAME, &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
     assert_eq!(decoded, event);
 }
@@ -108,7 +107,7 @@ fn absent_event_case_has_typed_encode_and_type_errors() {
 fn unknown_event_types_are_skipped_without_decoding_their_payload() {
     assert!(matches!(
         <v1alpha1::PeerEvent as EventDecode>::decode(EventData::new("example.unknown.Event", b"\0")),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

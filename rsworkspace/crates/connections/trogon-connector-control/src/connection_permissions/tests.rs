@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _};
+use trogon_decider::{EventData, EventDecode as _, EventEncode as _, EventType as _, Evolve as _};
 use trogonai_proto::connections::types::v1alpha1::ConnectionId;
 use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::platform::workload_identity::v1alpha1::WorkloadRole;
@@ -286,11 +286,11 @@ fn codec_round_trips_each_event_and_rejects_unknown_types() {
         let event_type = event.event_type().expect("event type");
         let payload = event.encode().expect("payload");
         let decoded = ConnectionPermissionEvent::decode(EventData::new(event_type, &payload)).expect("decode");
-        let EventDecodeOutcome::Decoded(decoded) = decoded else {
+        let Some(decoded) = decoded else {
             panic!("owned event was skipped")
         };
         assert_eq!(decoded, event);
     }
     let decoded = ConnectionPermissionEvent::decode(EventData::new("example.Unknown", &[])).expect("unknown decodes");
-    assert_eq!(decoded, EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
 }

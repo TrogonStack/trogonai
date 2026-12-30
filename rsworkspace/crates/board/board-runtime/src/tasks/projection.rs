@@ -273,7 +273,6 @@ impl TaskQueue<'_> {
                         }
                     } else if owner == board && kind != "issue.transfer_fence" {
                         let event = <ThreadEvent as EventDecode>::decode(EventData::new(kind, &raw.payload))?
-                            .into_decoded()
                             .context("invalid thread event")?;
                         ensure!(event.thread_id == id, "wrong task event id");
                         self.project_root(board, &event, raw.sequence).await?;

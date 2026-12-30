@@ -29,10 +29,7 @@ fn roundtrip(payload: impl Message + MessageName + Into<Event>) {
     };
     assert_eq!(EventEncode::encode(&event).unwrap(), bytes);
     let data = EventData::new(event.event_type().unwrap(), &bytes);
-    assert_eq!(
-        <TeamEvent as EventDecode>::decode(data).unwrap().into_decoded(),
-        Some(event)
-    );
+    assert_eq!(<TeamEvent as EventDecode>::decode(data).unwrap(), Some(event));
 }
 
 #[test]

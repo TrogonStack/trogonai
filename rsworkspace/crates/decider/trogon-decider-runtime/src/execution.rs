@@ -21,9 +21,9 @@ use crate::stream::{
     ReadStreamResponse, StreamAppend, StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use crate::{
-    ConflictRetryLimit, Decider, Event, EventDecode, EventDecodeOutcome, EventEncode, EventId, EventIdentity,
-    EventType, Events, Evolve, EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit,
-    SnapshotCadence, StreamEvent, WritePrecondition,
+    ConflictRetryLimit, Decider, Event, EventDecode, EventEncode, EventId, EventIdentity, EventType, Events, Evolve,
+    EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, SnapshotCadence, StreamEvent,
+    WritePrecondition,
 };
 use trogon_decider::{DecisionError, StateSnapshot, TerminalOutcome, evaluate_decision};
 use trogon_semconv::{attribute, metric, span};
@@ -2129,17 +2129,12 @@ where
     CommandEventDecodeError<C>: std::error::Error + Send + Sync + 'static,
 {
     for stream_event in stream_events {
-        match stream_event
+        // Foreign envelopes still advance the stream position.
+        if let Some(event) = stream_event
             .decode::<C::Event>()
             .map_err(ReplayStreamError::DecodeEvent)?
         {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state.evolve(&event).map_err(ReplayStreamError::Evolve)?;
-            }
-            // Shared or migrated streams may contain envelopes outside this
-            // decider's event set; those still count toward stream position,
-            // but they must not affect this decider's state.
-            EventDecodeOutcome::Skipped => {}
+            state = state.evolve(&event).map_err(ReplayStreamError::Evolve)?;
         }
     }
 

@@ -6,9 +6,9 @@ use std::num::NonZeroU64;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
-    AppendStreamRequest, CommandExecution, Decider, Decision, Event, EventData, EventDecode, EventDecodeOutcome,
-    EventEncode, EventId, EventIdentity, EventType, Evolve, FrequencySnapshot, Headers, ImmediateSnapshotTaskScheduler,
-    InMemoryStore, InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, ReplayLimit, Snapshot,
+    AppendStreamRequest, CommandExecution, Decider, Decision, Event, EventData, EventDecode, EventEncode, EventId,
+    EventIdentity, EventType, Evolve, FrequencySnapshot, Headers, ImmediateSnapshotTaskScheduler, InMemoryStore,
+    InvalidSnapshotTypeNameError, ReadSnapshotRequest, ReadSnapshotResponse, ReplayLimit, Snapshot,
     SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotRead, SnapshotType, SnapshotTypeName,
     SnapshotWrite, Snapshots, StateSnapshot, StreamAppend, StreamPosition, StreamWritePrecondition, WritePrecondition,
     WriteSnapshotRequest,
@@ -119,8 +119,8 @@ impl EventEncode for Added {
 impl EventDecode for Added {
     type Error = serde_json::Error;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        serde_json::from_slice(event.payload).map(EventDecodeOutcome::Decoded)
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        serde_json::from_slice(event.payload).map(Some)
     }
 }
 

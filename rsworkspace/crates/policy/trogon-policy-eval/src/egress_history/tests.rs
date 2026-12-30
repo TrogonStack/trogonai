@@ -175,7 +175,7 @@ fn accepts_the_concrete_event_wire_contract_and_rejects_unknown_events() {
         let bytes = event.encode().expect("event bytes");
         assert!(matches!(
             EgressPermissionEvent::decode(EventData::new(name, &bytes)).expect("decode stored event"),
-            EventDecodeOutcome::Decoded(decoded) if decoded == event
+            Some(decoded) if decoded == event
         ));
     }
     assert!(matches!(

@@ -59,7 +59,7 @@ impl HandlerTestStreamStore {
     fn decoded_events(&self) -> Vec<v1::CredentialEvent> {
         self.events()
             .into_iter()
-            .map(|event| event.decode::<v1::CredentialEvent>().unwrap().into_decoded().unwrap())
+            .map(|event| event.decode::<v1::CredentialEvent>().unwrap().unwrap())
             .collect()
     }
 

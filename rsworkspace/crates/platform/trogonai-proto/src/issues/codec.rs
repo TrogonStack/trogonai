@@ -1,8 +1,7 @@
 use buffa::Message;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{IssueBookEventCase, constants::ISSUE_BOOK_SNAPSHOT_TYPE, state_v1, v1};
@@ -34,12 +33,12 @@ macro_rules! impl_transfer_content_codec {
         impl EventDecode for $record {
             type Error = TransferContentPayloadError;
 
-            fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+            fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
                 if event.event_type != $event_type {
-                    return Ok(EventDecodeOutcome::Skipped);
+                    return Ok(None);
                 }
                 Self::decode_from_slice(event.payload)
-                    .map(EventDecodeOutcome::Decoded)
+                    .map(Some)
                     .map_err(TransferContentPayloadError::Decode)
             }
         }
@@ -110,7 +109,7 @@ impl EventEncode for v1::IssueBookEvent {
 impl EventDecode for v1::IssueBookEvent {
     type Error = IssueBookEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let event = match event.event_type {
             "issue.root_attempt_started" => {
                 decode_case::<v1::IssueRootAttemptStarted>(event.payload).map(IssueBookEventCase::from)
@@ -155,10 +154,10 @@ impl EventDecode for v1::IssueBookEvent {
             }
             "issue.workflow_changed" => decode_case::<v1::WorkflowChanged>(event.payload).map(IssueBookEventCase::from),
             "issue.triage_changed" => decode_case::<v1::TriageChanged>(event.payload).map(IssueBookEventCase::from),
-            _ => return Ok(EventDecodeOutcome::Skipped),
+            _ => return Ok(None),
         };
         match event {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(v1::IssueBookEvent { event: Some(event) })),
+            Ok(event) => Ok(Some(v1::IssueBookEvent { event: Some(event) })),
             Err(error) => Err(IssueBookEventPayloadError::Decode(error.into())),
         }
     }

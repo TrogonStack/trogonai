@@ -85,8 +85,8 @@ use trogon_decider_nats::{
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandSuccess, ConflictRetryLimit, EventDecode, EventDecodeOutcome, ReadFrom, ReadStreamRequest,
-    SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
+    CommandSuccess, ConflictRetryLimit, EventDecode, ReadFrom, ReadStreamRequest, SnapshotPayloadDecode,
+    SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -810,8 +810,7 @@ impl Store {
                     position = event.stream_position.as_u64();
                     continue;
                 }
-                let EventDecodeOutcome::Decoded(decoded) = event.decode::<E>().context("invalid aggregate event")?
-                else {
+                let Some(decoded) = event.decode::<E>().context("invalid aggregate event")? else {
                     anyhow::bail!("unexpected event type in aggregate stream");
                 };
                 state = state.evolve(&decoded)?;

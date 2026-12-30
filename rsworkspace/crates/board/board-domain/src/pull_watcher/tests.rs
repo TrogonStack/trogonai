@@ -356,7 +356,6 @@ fn stored_events_round_trip_through_protobuf() {
         let encoded = event.encode().unwrap();
         let decoded = PullWatcherEvent::decode(trogon_decider::EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
         assert_eq!(decoded, event);
         replayed = replayed.evolve(&decoded).unwrap();

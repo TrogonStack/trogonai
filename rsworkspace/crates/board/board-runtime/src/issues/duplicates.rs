@@ -117,7 +117,7 @@ impl IssueProjection for DuplicateProjection {
     }
 
     fn apply(&mut self, board: &str, record: EventData<'_>) -> Result<()> {
-        let Some(event) = LedgerEvent::decode(record)?.into_decoded() else {
+        let Some(event) = LedgerEvent::decode(record)? else {
             return Ok(());
         };
         let transfer = match &event.event {

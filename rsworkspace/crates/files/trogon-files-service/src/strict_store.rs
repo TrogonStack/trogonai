@@ -8,8 +8,8 @@
 
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, EventDecodeOutcome, ReadStreamRequest,
-    ReadStreamResponse, StreamAppend, StreamPosition, StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadStreamRequest, ReadStreamResponse, StreamAppend,
+    StreamPosition, StreamRead,
 };
 use trogon_files_domain::domain::FileImportId;
 use trogonai_proto::files::imports::v1alpha1;
@@ -42,7 +42,7 @@ impl StrictImportStore {
 /// the replay, which reports it as a decode failure.
 pub fn reject_foreign(response: ReadStreamResponse) -> Result<ReadStreamResponse, StrictReadError> {
     for event in &response.events {
-        if let Ok(EventDecodeOutcome::Skipped) = event.decode::<v1alpha1::FileImportEvent>() {
+        if let Ok(None) = event.decode::<v1alpha1::FileImportEvent>() {
             return Err(StrictReadError::Foreign {
                 position: event.stream_position,
             });

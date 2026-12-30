@@ -1,8 +1,8 @@
 use std::error::Error as _;
 
 use trogon_decider::{
-    Decider, DecisionError, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, EvolveError,
-    TerminalOutcome, evaluate_decision,
+    Decider, DecisionError, EventData, EventDecode, EventEncode, EventType, Evolve, EvolveError, TerminalOutcome,
+    evaluate_decision,
 };
 
 /// Abstraction over whatever concrete WIT-generated command-envelope type a guest's generated
@@ -200,15 +200,10 @@ where
     A: AnyEnvelopeView,
     E: From<DomainErrorParts>,
 {
-    let decoded = C::Event::decode(EventData::new(envelope.event_type(), envelope.event_payload()))
-        .map_err(|source| into_view(BridgeError::EventDecode(Box::new(source))))?;
-
-    let event = match decoded {
-        EventDecodeOutcome::Decoded(event) => event,
-        // Mirror the native runtime replay (trogon-decider-runtime `execution.rs`): envelopes
-        // outside this decider's event set are skipped without affecting state, so WASM and
-        // native replay fold the same stream to the same state.
-        EventDecodeOutcome::Skipped => return Ok(state),
+    let Some(event) = C::Event::decode(EventData::new(envelope.event_type(), envelope.event_payload()))
+        .map_err(|source| into_view(BridgeError::EventDecode(Box::new(source))))?
+    else {
+        return Ok(state);
     };
 
     state

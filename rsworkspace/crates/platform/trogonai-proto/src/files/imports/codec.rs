@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, StateSnapshot,
-};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, StateSnapshot};
 use trogon_decider_runtime::{
     EventIdentity, InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
     SnapshotType, SnapshotTypeName,
@@ -30,13 +28,8 @@ impl EventEncode for v1alpha1::FileImportEvent {
 impl EventDecode for v1alpha1::FileImportEvent {
     type Error = FileImportEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        match decode_file_import_event_case(event)? {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1alpha1::FileImportEvent {
-                event: Some(event),
-            })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(decode_file_import_event_case(event)?.map(|event| Self { event: Some(event) }))
     }
 }
 

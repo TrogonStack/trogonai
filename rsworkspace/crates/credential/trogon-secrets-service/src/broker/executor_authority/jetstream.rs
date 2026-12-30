@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandExecution, EventDecodeOutcome, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    AppendStreamRequest, AppendStreamResponse, CommandExecution, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamAppend, StreamEvent, StreamPosition, StreamRead,
 };
 
 use super::history::{
@@ -207,8 +207,8 @@ impl StreamAppend<str> for RegistrationHistory {
 
 fn decode(event: &StreamEvent) -> Result<ExecutorRegistrationEvent, ExecutorRegistrationStoreError> {
     match event.decode::<ExecutorRegistrationEvent>() {
-        Ok(EventDecodeOutcome::Decoded(event)) => Ok(event),
-        Ok(EventDecodeOutcome::Skipped) | Err(_) => Err(ExecutorRegistrationStoreError::InvalidHistory),
+        Ok(Some(event)) => Ok(event),
+        Ok(None) | Err(_) => Err(ExecutorRegistrationStoreError::InvalidHistory),
     }
 }
 

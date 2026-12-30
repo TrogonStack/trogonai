@@ -12,7 +12,7 @@ use trogon_decider::{Decider, EvolveError, Terminal};
 use trogon_decider_runtime::EventIdentity;
 use trogon_decider_runtime::{
     AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, CommandSuccess, EventDecode,
-    EventDecodeOutcome, EventEncode, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
+    EventEncode, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
 
 use crate::constants::CONFLICT_RETRIES;
@@ -103,16 +103,13 @@ where
         .map_err(|error| ServiceError::Storage(error.to_string()))?;
     let mut state = K::State::default();
     for stored in &response.events {
-        match stored
+        if let Some(event) = stored
             .decode::<K::Event>()
             .map_err(|error| ServiceError::Internal(error.to_string()))?
         {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state
-                    .evolve(&event)
-                    .map_err(|error| ServiceError::Internal(error.to_string()))?;
-            }
-            EventDecodeOutcome::Skipped => {}
+            state = state
+                .evolve(&event)
+                .map_err(|error| ServiceError::Internal(error.to_string()))?;
         }
     }
     Ok(state)

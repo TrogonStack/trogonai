@@ -76,10 +76,7 @@ async fn history(f: &Fixture, peer: &PeerId) -> TestResult<PeerState> {
         .await?;
     let mut state = trogon_peer::commands::state::initial_state();
     for event in read.events {
-        let event = event
-            .decode::<proto::PeerEvent>()?
-            .into_decoded()
-            .ok_or(PeerPortError::Integrity)?;
+        let event = event.decode::<proto::PeerEvent>()?.ok_or(PeerPortError::Integrity)?;
         state = trogon_peer::commands::state::evolve(state, &event)?;
     }
     Ok(state)

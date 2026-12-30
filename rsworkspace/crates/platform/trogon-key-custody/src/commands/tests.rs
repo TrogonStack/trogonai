@@ -223,5 +223,5 @@ fn event_codec_skips_foreign_types() {
         b"{}",
     ))
     .expect("decode");
-    assert_eq!(decoded, trogon_decider::EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
 }

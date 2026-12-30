@@ -1,5 +1,5 @@
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, EventDecodeOutcome, Evolve, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
+    CommandError, CommandExecution, Evolve, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::control::v1alpha1::ControlRequestRecord;
 
@@ -226,7 +226,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
             .map_err(|_| StaticReservationStoreError::Unavailable)?;
         let mut state = LifecycleState::default();
         for event in &result.events {
-            let EventDecodeOutcome::Decoded(event) = event
+            let Some(event) = event
                 .decode::<LifecycleEvent>()
                 .map_err(|_| StaticReservationStoreError::Codec)?
             else {

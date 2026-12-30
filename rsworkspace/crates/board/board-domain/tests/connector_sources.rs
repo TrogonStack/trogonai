@@ -61,15 +61,14 @@ use board_domain::{
     ConnectorSourceBinding, ConnectorSourceChange,
     board::{Board, BoardAction, BoardError, BoardEvent, ConnectorSyncGrant},
 };
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 fn apply(board: &mut Board, action: BoardAction) {
     let event = board.decide(&action).unwrap();
-    let decoded = BoardEvent::decode(EventData::new(event.event_type().unwrap(), &event.encode().unwrap())).unwrap();
-    let EventDecodeOutcome::Decoded(event) = decoded else {
-        panic!("expected decoded source audit event");
-    };
+    let event = BoardEvent::decode(EventData::new(event.event_type().unwrap(), &event.encode().unwrap()))
+        .unwrap()
+        .expect("expected decoded source audit event");
     board.apply(&event).unwrap();
 }
 
@@ -249,7 +248,7 @@ fn generated_state_and_events_round_trip_without_legacy_json() {
     assert_eq!(event.kind(), "channel.created");
     let encoded = event.encode().unwrap();
     let decoded = BoardEvent::decode(EventData::new(event.event_type().unwrap(), &encoded)).unwrap();
-    assert!(matches!(decoded, EventDecodeOutcome::Decoded(ref value) if value == &event));
+    assert_eq!(decoded, Some(event));
     assert!(
         BoardEvent::decode(EventData::new(
             <trogonai_proto::board::v1::ConnectorSyncChanged as buffa::MessageName>::FULL_NAME,

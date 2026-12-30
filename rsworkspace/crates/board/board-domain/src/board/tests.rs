@@ -104,16 +104,13 @@ fn codec_accepts_only_matching_board_envelopes() {
     let event_type = event.event_type().unwrap();
     let bytes = event.encode().unwrap();
     assert_eq!(
-        BoardEvent::decode(EventData::new(event_type, &bytes))
-            .unwrap()
-            .into_decoded(),
+        BoardEvent::decode(EventData::new(event_type, &bytes)).unwrap(),
         Some(event)
     );
     assert!(BoardEvent::decode(EventData::new(<v1::Revoked as buffa::MessageName>::FULL_NAME, b"\0")).is_err());
     assert!(
         BoardEvent::decode(EventData::new("message.edited", b"unknown"))
             .unwrap()
-            .into_decoded()
             .is_none()
     );
 }

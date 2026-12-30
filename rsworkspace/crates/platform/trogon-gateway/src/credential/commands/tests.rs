@@ -20,9 +20,9 @@ use trogon_decider::Terminal;
 use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::{
     AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandSnapshotPolicy, EventData,
-    EventDecode, EventDecodeOutcome, EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, StreamAppend, StreamEvent, StreamPosition,
-    StreamRead, StreamWritePrecondition,
+    EventDecode, EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
+    SnapshotPayloadDecode, SnapshotPayloadEncode, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    StreamWritePrecondition,
 };
 use trogonai_proto::gateway::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
 
@@ -1035,9 +1035,7 @@ fn event_codec_round_trips_all_events() {
     ] {
         let event_type = event.event_type().unwrap();
         let payload = EventEncode::encode(&event).unwrap();
-        let decoded = <proto::CredentialEvent as EventDecode>::decode(EventData::new(event_type, &payload))
-            .unwrap()
-            .into_decoded();
+        let decoded = <proto::CredentialEvent as EventDecode>::decode(EventData::new(event_type, &payload)).unwrap();
 
         assert_eq!(decoded, Some(event));
     }
@@ -1054,7 +1052,6 @@ fn event_codec_preserves_integration_scope_key() {
     let decoded =
         <proto::CredentialEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &payload))
             .unwrap()
-            .into_decoded()
             .unwrap();
     let Some(CredentialEventCase::WriteRequested(requested)) = decoded.event else {
         panic!("expected write requested event");
@@ -1069,7 +1066,7 @@ fn event_codec_preserves_integration_scope_key() {
 fn event_codec_skips_foreign_event_types() {
     let decoded = <proto::CredentialEvent as EventDecode>::decode(EventData::new("foreign.event.v1", b"{}")).unwrap();
 
-    assert_eq!(decoded, EventDecodeOutcome::Skipped);
+    assert_eq!(decoded, None);
 }
 
 #[test]
@@ -1087,7 +1084,6 @@ fn event_codec_rejects_invalid_persisted_fields() {
         &payload,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
 
     let error = evolve(initial_state(), &decoded).unwrap_err();
@@ -1116,7 +1112,6 @@ fn event_codec_rejects_a_write_request_without_a_scope() {
         &payload,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
 
     assert_eq!(
@@ -1143,7 +1138,6 @@ fn event_codec_rejects_scope_key_that_does_not_match_source() {
         &payload,
     ))
     .unwrap()
-    .into_decoded()
     .unwrap();
 
     let error = evolve(initial_state(), &decoded).unwrap_err();

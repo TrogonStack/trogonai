@@ -36,15 +36,13 @@ impl EventEncode for WidgetEvent {
 impl EventDecode for WidgetEvent {
     type Error = WidgetEventCodecError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        let name = String::from_utf8(event.payload.to_vec()).map_err(|_| WidgetEventCodecError)?;
-        Ok(match event.event_type {
-            "widget.created.v2" => EventDecodeOutcome::Decoded(Self::Created { name }),
-            // Historical alias kept so envelopes written before the v2 rename still replay.
-            "widget.created" => EventDecodeOutcome::Decoded(Self::Created { name }),
-            "widget.renamed" => EventDecodeOutcome::Decoded(Self::Renamed { name }),
-            _ => EventDecodeOutcome::Skipped,
-        })
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        let name = || String::from_utf8(event.payload.to_vec()).map_err(|_| WidgetEventCodecError);
+        match event.event_type {
+            "widget.created.v2" | "widget.created" => Ok(Some(Self::Created { name: name()? })),
+            "widget.renamed" => Ok(Some(Self::Renamed { name: name()? })),
+            _ => Ok(None),
+        }
     }
 }
 
@@ -64,17 +62,20 @@ fn aliased_event_type_decodes_to_the_current_variant() {
 
     assert_eq!(
         decoded,
-        EventDecodeOutcome::Decoded(WidgetEvent::Created {
+        Some(WidgetEvent::Created {
             name: "widget-1".to_string(),
         })
     );
 }
 
 #[test]
-fn unrecognized_event_type_is_skipped_not_errored() {
-    let decoded = WidgetEvent::decode(EventData::new("other.event", b"payload")).unwrap();
-
-    assert_eq!(decoded, EventDecodeOutcome::Skipped);
+fn only_owned_events_require_a_valid_payload() {
+    let payload = &[0xff];
+    assert_eq!(WidgetEvent::decode(EventData::new("other.event", payload)), Ok(None));
+    assert_eq!(
+        WidgetEvent::decode(EventData::new("widget.created", payload)),
+        Err(WidgetEventCodecError)
+    );
 }
 
 #[test]
@@ -101,8 +102,8 @@ fn assert_round_trips_panics_when_decoder_skips_the_event_type() {
     impl EventDecode for AlwaysSkips {
         type Error = WidgetEventCodecError;
 
-        fn decode(_event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-            Ok(EventDecodeOutcome::Skipped)
+        fn decode(_event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+            Ok(None)
         }
     }
 

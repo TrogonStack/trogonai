@@ -4,8 +4,8 @@ use buffa::Message as _;
 use buffa::MessageName as _;
 use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, CommandExecution, CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest,
-    StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    AppendFailure, CommandError, CommandExecution, CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent,
+    StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CredentialResourceParent, StagePromotionProtection,
@@ -138,7 +138,7 @@ where
         let mut protection_revision = None;
         let mut closure_revision = None;
         for event in &response.events {
-            let EventDecodeOutcome::Decoded(decoded) = event
+            let Some(decoded) = event
                 .decode::<CredentialHistoryEvent>()
                 .map_err(|error| StageStoreError::Decode(error.to_string()))?
             else {

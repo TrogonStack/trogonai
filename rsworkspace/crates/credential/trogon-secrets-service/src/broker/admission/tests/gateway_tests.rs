@@ -1,5 +1,5 @@
 use buffa::MessageName as _;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, evaluate_decision};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType, Evolve, evaluate_decision};
 use trogonai_proto::connections::audit::v1alpha1::DelegatedUse;
 use trogonai_proto::connections::catalog::v1alpha1::{CredentialInjection, credential_injection};
 use trogonai_proto::connections::grants::v1alpha1::WorkloadHolder;
@@ -122,8 +122,7 @@ async fn session_and_model_genesis_preserve_distinct_wire_types_and_replay_evide
         let event = events.first();
         assert_eq!(event.event_type().unwrap(), expected);
         let bytes = event.encode().unwrap();
-        let EventDecodeOutcome::Decoded(decoded) = AcquisitionEvent::decode(EventData::new(expected, &bytes)).unwrap()
-        else {
+        let Some(decoded) = AcquisitionEvent::decode(EventData::new(expected, &bytes)).unwrap() else {
             panic!("missing broker genesis");
         };
         let replayed = AcquisitionState::default().evolve(&decoded).unwrap();

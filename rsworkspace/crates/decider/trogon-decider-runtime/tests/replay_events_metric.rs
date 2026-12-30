@@ -7,8 +7,8 @@ use std::time::Duration;
 use opentelemetry_sdk::metrics::data::{AggregatedMetrics, MetricData};
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider, in_memory_exporter::InMemoryMetricExporter};
 use trogon_decider_runtime::{
-    CommandExecution, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity,
-    EventType, Evolve, InMemoryStore, WritePrecondition,
+    CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType, Evolve,
+    InMemoryStore, WritePrecondition,
 };
 use trogon_semconv::metric;
 
@@ -87,8 +87,8 @@ impl EventEncode for RecordEvent {
 impl EventDecode for RecordEvent {
     type Error = Infallible;
 
-    fn decode(_event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        Ok(EventDecodeOutcome::Decoded(RecordEvent))
+    fn decode(_event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(Some(RecordEvent))
     }
 }
 

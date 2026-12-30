@@ -10,9 +10,7 @@ mod constants;
 pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
-use trogon_decider::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve, Terminal,
-};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType, Evolve, Terminal};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -482,7 +480,7 @@ impl EventEncode for ConnectionGrantEvent {
 impl EventDecode for ConnectionGrantEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ConnectionGrantPrepared::FULL_NAME {
             v1::ConnectionGrantPrepared::decode_from_slice(event.payload)
                 .map(|event| v1::connection_grant_event::Event::Prepared(Box::new(event)))
@@ -499,12 +497,10 @@ impl EventDecode for ConnectionGrantEvent {
             v1::ConnectionGrantExpired::decode_from_slice(event.payload)
                 .map(|event| v1::connection_grant_event::Event::Expired(Box::new(event)))
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(Self(v1::ConnectionGrantEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(Self(v1::ConnectionGrantEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }
@@ -590,7 +586,7 @@ impl ConnectionGrantReader {
             let decoded = event
                 .decode::<ConnectionGrantEvent>()
                 .map_err(|error| ConnectionGrantReadError::Decode(error.to_string()))?;
-            let EventDecodeOutcome::Decoded(decoded) = decoded else {
+            let Some(decoded) = decoded else {
                 return Err(ConnectionGrantReadError::UnknownEvent(event.event.r#type.clone()));
             };
             state = state

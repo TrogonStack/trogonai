@@ -24,16 +24,14 @@
 //!
 //! # Event Replay Boundaries
 //!
-//! [`EventDecode`] can return [`EventDecodeOutcome::Skipped`] when a stored
-//! event envelope does not belong to the decider's event set. The runtime treats
-//! that as an ownership boundary, not a corrupt payload: replay applies only the
-//! events the decider can own, while malformed payloads for owned event types
-//! still surface as decode errors.
+//! [`EventDecode::decode`] returns `Ok(Some(event))` for an owned event and
+//! `Ok(None)` for an envelope replay may skip. Both advance the stream
+//! position. Only decoded events change the state. A malformed payload for
+//! an owned event stops replay with a decode error.
 //!
-//! Keeping that decision in the domain codec prevents storage adapters from
-//! knowing every event enum or migration rule. Adapters only preserve the stored
-//! [`EventType`] and bytes; application codecs decide whether those bytes are
-//! part of the current decider's history.
+//! Application codecs own the mapping from stored event names to current
+//! variants, including aliases and migrations. Storage adapters preserve
+//! the original [`EventType`] and bytes.
 //!
 //! # Position Semantics
 //!
@@ -147,4 +145,4 @@ pub use trogon_decider::{
     EvolveError, SnapshotCadence, StateSnapshot, Terminal, TerminalError, TerminalOutcome, WritePrecondition,
     evaluate_decision,
 };
-pub use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+pub use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};

@@ -112,9 +112,8 @@ impl TaskQueue<'_> {
                 .get(TROGON_EVENT_TYPE)
                 .context("claim event missing type")?
                 .as_str();
-            let event = v1::TaskClaimEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("invalid claim event")?;
+            let event =
+                v1::TaskClaimEvent::decode(EventData::new(kind, &raw.payload))?.context("invalid claim event")?;
             state = state.evolve(&event)?;
             last_time_ms = Some(raw.time.unix_timestamp_nanos() / 1_000_000);
             next = raw.sequence.checked_add(1).context("exhausted claim sequence")?;

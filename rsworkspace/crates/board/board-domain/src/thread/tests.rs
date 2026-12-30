@@ -1,5 +1,5 @@
 use super::*;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode};
 
 fn content(markdown: &str) -> Content {
@@ -33,10 +33,7 @@ fn thread_history_without_actor_kind_still_decodes_and_replays() {
     event.actor_is_workload = None;
     let bytes = EventEncode::encode(&event).unwrap();
     let kind = event.event_type().unwrap();
-    let decoded = ThreadEvent::decode(EventData::new(kind, &bytes))
-        .unwrap()
-        .into_decoded()
-        .unwrap();
+    let decoded = ThreadEvent::decode(EventData::new(kind, &bytes)).unwrap().unwrap();
     assert_eq!(decoded.actor_is_workload, None);
     let replayed = initial.evolve(&decoded).unwrap();
     assert_eq!(replayed.root().unwrap().author, "ada");
@@ -425,14 +422,8 @@ fn codec_distinguishes_foreign_events_from_corrupt_thread_events() {
     let event = ThreadState::default().decide(&post()).unwrap().remove(0);
     let bytes = EventEncode::encode(&event).unwrap();
     let kind = event.event_type().unwrap();
-    assert_eq!(
-        ThreadEvent::decode(EventData::new(kind, &bytes)).unwrap(),
-        EventDecodeOutcome::Decoded(event)
-    );
-    assert_eq!(
-        ThreadEvent::decode(EventData::new("grant.added", &[])).unwrap(),
-        EventDecodeOutcome::Skipped
-    );
+    assert_eq!(ThreadEvent::decode(EventData::new(kind, &bytes)).unwrap(), Some(event));
+    assert_eq!(ThreadEvent::decode(EventData::new("grant.added", &[])).unwrap(), None);
     assert!(ThreadEvent::decode(EventData::new(kind, &[])).is_err());
     let mut state = ThreadState::default();
     let posted = state.decide(&post()).unwrap().remove(0);

@@ -3,9 +3,7 @@ use std::convert::Infallible;
 use base64::Engine as _;
 use buffa::{Message as _, MessageName as _};
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 use trogonai_proto::connections::account_claims::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::account_claims::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -145,7 +143,7 @@ impl EventEncode for ProviderAccountClaimEvent {
 impl EventDecode for ProviderAccountClaimEvent {
     type Error = EventPayloadError<buffa::DecodeError>;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = if event.event_type == v1::ProviderAccountHeld::FULL_NAME {
             v1::ProviderAccountHeld::decode_from_slice(event.payload).map(v1::provider_account_claim_event::Event::from)
         } else if event.event_type == v1::ProviderAccountBound::FULL_NAME {
@@ -158,12 +156,10 @@ impl EventDecode for ProviderAccountClaimEvent {
             v1::ProvisionedAccountHeld::decode_from_slice(event.payload)
                 .map(v1::provider_account_claim_event::Event::from)
         } else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         match decoded {
-            Ok(event) => Ok(EventDecodeOutcome::Decoded(Self(v1::ProviderAccountClaimEvent {
-                event: Some(event),
-            }))),
+            Ok(event) => Ok(Some(Self(v1::ProviderAccountClaimEvent { event: Some(event) }))),
             Err(error) => Err(EventPayloadError::Decode(error)),
         }
     }

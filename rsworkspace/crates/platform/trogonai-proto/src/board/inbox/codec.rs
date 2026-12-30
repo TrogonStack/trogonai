@@ -1,7 +1,5 @@
 use buffa::Message as _;
-use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-};
+use trogon_decider_runtime::{EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType};
 
 use super::{InboxEventCase, v1};
 use crate::codec::{decode_event_case, event_type};
@@ -43,7 +41,7 @@ impl EventEncode for v1::InboxEvent {
 impl EventDecode for v1::InboxEvent {
     type Error = InboxEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let decoded = decode_event_case::<v1::InboxAttentionObserved, InboxEventCase>(&event)
             .or_else(|| decode_event_case::<v1::InboxScanAdvanced, InboxEventCase>(&event))
             .or_else(|| decode_event_case::<v1::InboxRead, InboxEventCase>(&event))
@@ -54,9 +52,9 @@ impl EventDecode for v1::InboxEvent {
             .or_else(|| decode_event_case::<v1::InboxReminderSuppressed, InboxEventCase>(&event))
             .or_else(|| decode_event_case::<v1::InboxReviewRetracted, InboxEventCase>(&event));
         match decoded {
-            Some(Ok(event)) => Ok(EventDecodeOutcome::Decoded(v1::InboxEvent { event: Some(event) })),
+            Some(Ok(event)) => Ok(Some(v1::InboxEvent { event: Some(event) })),
             Some(Err(error)) => Err(InboxEventPayloadError::Decode(error)),
-            None => Ok(EventDecodeOutcome::Skipped),
+            None => Ok(None),
         }
     }
 }

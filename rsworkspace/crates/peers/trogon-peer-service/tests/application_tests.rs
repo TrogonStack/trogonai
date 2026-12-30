@@ -706,7 +706,6 @@ async fn service_coverage_public_history(f: &Fixture, peer: &trogon_peer::PeerId
     for event in read.events {
         let decoded = event
             .decode::<proto::PeerEvent>()?
-            .into_decoded()
             .ok_or(trogon_peer_service::PeerPortError::Integrity)?;
         state = trogon_peer::commands::state::evolve(state, &decoded)?;
     }
@@ -1159,7 +1158,6 @@ async fn replay_reconciliation_receipt(store: &StoreFixture, peer: &PeerId) -> T
     for event in history.events {
         let event = event
             .decode::<proto::PeerEvent>()?
-            .into_decoded()
             .ok_or(trogon_peer_service::PeerPortError::Integrity)?;
         state = trogon_peer::commands::state::evolve(state, &event)?;
     }
@@ -3389,7 +3387,6 @@ async fn altered_history_store(
     for recorded in history.events {
         let mut decoded = recorded
             .decode::<proto::PeerEvent>()?
-            .into_decoded()
             .ok_or(trogon_peer_service::PeerPortError::Integrity)?;
         let changed = match (field, decoded.event.as_mut()) {
             (

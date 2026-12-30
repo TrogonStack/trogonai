@@ -3,7 +3,6 @@ use async_nats::jetstream::stream::LastRawMessageErrorKind;
 use trogon_credential_aggregate::{credential_event_subject, evolve_stream, initial_state};
 use trogon_credential_domain::CredentialKey;
 use trogon_decider_nats::record_stream_message;
-use trogon_decider_runtime::EventDecodeOutcome;
 use trogon_nats::jetstream::{JetStreamFirstRawMessageBySubject, JetStreamLastRawMessageBySubject};
 use trogonai_proto::gateway::credentials::state_v1::CredentialStateSnapshot;
 use trogonai_proto::gateway::credentials::v1;
@@ -87,10 +86,10 @@ fn fold(
 ) -> Result<CredentialStateSnapshot, CredentialStateReadError> {
     let event = record_stream_message(message, subject).map_err(undecodable)?;
     match event.decode::<v1::CredentialEvent>().map_err(undecodable)? {
-        EventDecodeOutcome::Decoded(event) => evolve_stream(credential, state, &event).map_err(undecodable),
+        Some(event) => evolve_stream(credential, state, &event).map_err(undecodable),
         // The gateway's projection skips an event type it does not own. A
         // release cannot: the unknown event may be the one that ends it.
-        EventDecodeOutcome::Skipped => Err(CredentialStateReadError::Undecodable {
+        None => Err(CredentialStateReadError::Undecodable {
             message: format!("event type '{}' is not a credential event", event.event.r#type),
         }),
     }

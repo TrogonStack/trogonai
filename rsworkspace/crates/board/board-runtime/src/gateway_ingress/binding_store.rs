@@ -18,8 +18,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, snapshot_key, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, EventDecodeOutcome,
-    FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
+    ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogonai_proto::board::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
@@ -188,8 +188,8 @@ impl Store {
         let events = store.read_stream(ReadStreamRequest { stream_id, from }).await?;
         for record in events.events {
             let event = match record.decode::<GatewayBindingEvent>() {
-                Ok(EventDecodeOutcome::Decoded(event)) => event,
-                Ok(_) => continue,
+                Ok(Some(event)) => event,
+                Ok(None) => continue,
                 Err(error) => return Ok(Err(error.into())),
             };
             state = match state.evolve(&event) {
@@ -213,7 +213,7 @@ impl Store {
         };
         let events = store.read_stream(ReadStreamRequest { stream_id, from }).await?;
         for record in events.events {
-            if let EventDecodeOutcome::Decoded(event) = record.decode::<GatewayIngressEvent>()? {
+            if let Some(event) = record.decode::<GatewayIngressEvent>()? {
                 state = state.evolve(&event)?;
             }
         }
@@ -671,7 +671,7 @@ impl Store {
             .await?;
         let mut kept = None;
         for event in events.events {
-            if let EventDecodeOutcome::Decoded(event) = event.decode::<GatewayIngressEvent>()?
+            if let Some(event) = event.decode::<GatewayIngressEvent>()?
                 && let Some(GatewayIngressEventCase::PoisonRecorded(recorded)) = event.event
                 && recorded.delivery_id == delivery_id
             {
@@ -706,7 +706,7 @@ impl Store {
         if raw.subject.as_str() != subject {
             return Ok(None);
         }
-        let decoded = GatewayIngressEvent::decode(EventData::new(event_type.as_str(), &raw.payload))?.into_decoded();
+        let decoded = GatewayIngressEvent::decode(EventData::new(event_type.as_str(), &raw.payload))?;
         Ok(match decoded.and_then(|event| event.event) {
             Some(GatewayIngressEventCase::PoisonRecorded(recorded)) => Some(*recorded),
             _ => None,

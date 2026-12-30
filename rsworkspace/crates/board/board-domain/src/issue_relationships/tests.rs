@@ -1,7 +1,6 @@
 use super::*;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
 };
 
 fn event(case: RelationshipEventCase) -> RelationshipEvent {
@@ -166,7 +165,7 @@ fn protobuf_event_codec_round_trips_canonical_type_names() {
     let decoded =
         <RelationshipEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded)).unwrap();
 
-    assert_eq!(decoded, EventDecodeOutcome::Decoded(event));
+    assert_eq!(decoded, Some(event));
 }
 
 #[test]

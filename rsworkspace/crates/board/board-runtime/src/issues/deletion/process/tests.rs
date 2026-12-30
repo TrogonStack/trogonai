@@ -80,7 +80,6 @@ fn a_completed_process_rejects_every_step() {
 fn decode_marker(payload: &[u8]) -> DeletionStepRecorded {
     DeletionStepRecorded::decode(EventData::new("issue.deleted", payload))
         .unwrap()
-        .into_decoded()
         .unwrap()
 }
 

@@ -64,9 +64,7 @@ impl TaskQueue<'_> {
             if owner != board || crate::issues::deletion::is_issue_fence(kind) {
                 continue;
             }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("invalid thread event")?;
+            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("invalid thread event")?;
             ensure!(event.thread_id == id, "wrong task event id");
             let after = resume_after.filter(|_| cursor == start + 1);
             let targets = self.reaction_targets(board, &event, after).await?;
@@ -210,9 +208,8 @@ impl TaskQueue<'_> {
                     .get(TROGON_EVENT_TYPE)
                     .context("missing event type")?
                     .as_str();
-                let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                    .into_decoded()
-                    .context("missing reaction source")?;
+                let event =
+                    ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("missing reaction source")?;
                 if target.kind == "outputs" {
                     self.store.materialize_output_records(board, &event).await?;
                 } else if target.kind == "output_work" {

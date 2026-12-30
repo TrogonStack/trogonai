@@ -1,26 +1,21 @@
 use std::fmt::Debug;
 
-use crate::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use crate::{EventData, EventDecode, EventEncode, EventType};
 
 /// Asserts that an event survives a codec round trip: [`EventEncode::encode`] followed
 /// by [`EventDecode::decode`] against the event's own [`EventType::event_type`].
 ///
-/// This exercises the same boundary the storage adapter crosses at runtime, so it
-/// catches codec bugs a pure `evolve`/`decide` test cannot: a decoder that does not
-/// recognize its own encoder's event type, a payload that does not survive
-/// serialization, or a decoder that resolves to [`EventDecodeOutcome::Skipped`]
-/// instead of [`EventDecodeOutcome::Decoded`].
+/// This catches payloads that change during serialization and decoders
+/// that return `Ok(None)` for an event type their own encoder emits.
 ///
-/// It does not exercise aliases, migrations, or upcasters on their own: those map a
-/// *historical* event type string to the current event, so assert them directly by
-/// building [`EventData`] with the historical type and calling
-/// [`EventDecode::decode`].
+/// To check an alias or migration, call [`EventDecode::decode`] directly with
+/// [`EventData`] containing the historical type and payload.
 ///
 /// # Example
 ///
 /// ```
 /// use trogon_decider::testing::assert_round_trips;
-/// use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+/// use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 ///
 /// #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 /// #[error("widget event codec failure")]
@@ -54,15 +49,12 @@ use crate::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 /// impl EventDecode for WidgetEvent {
 ///     type Error = WidgetEventCodecError;
 ///
-///     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+///     fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+///         if !matches!(event.event_type, "widget.created.v2" | "widget.created") {
+///             return Ok(None);
+///         }
 ///         let name = String::from_utf8(event.payload.to_vec()).map_err(|_| WidgetEventCodecError)?;
-///         Ok(match event.event_type {
-///             // Current wire name.
-///             "widget.created.v2" => EventDecodeOutcome::Decoded(Self::Created { name }),
-///             // Historical alias kept so old envelopes still replay.
-///             "widget.created" => EventDecodeOutcome::Decoded(Self::Created { name }),
-///             _ => EventDecodeOutcome::Skipped,
-///         })
+///         Ok(Some(Self::Created { name }))
 ///     }
 /// }
 ///
@@ -70,7 +62,7 @@ use crate::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
 ///
 /// // Aliases are asserted separately, against the historical event type string.
 /// let aliased = WidgetEvent::decode(EventData::new("widget.created", b"widget-1")).unwrap();
-/// assert_eq!(aliased, EventDecodeOutcome::Decoded(WidgetEvent::Created { name: "widget-1".to_string() }));
+/// assert_eq!(aliased, Some(WidgetEvent::Created { name: "widget-1".to_string() }));
 /// ```
 pub fn assert_round_trips<E>(event: E)
 where
@@ -87,7 +79,7 @@ where
 
     assert_eq!(
         decoded,
-        EventDecodeOutcome::Decoded(event),
+        Some(event),
         "assert_round_trips(...) decoded event did not match the original after a codec round trip"
     );
 }

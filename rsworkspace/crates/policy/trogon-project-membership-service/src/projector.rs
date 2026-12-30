@@ -12,7 +12,7 @@ use async_nats::jetstream::{self, kv};
 use trogon_decider_nats::projector::{
     CatchUpError, CatchUpSuccess, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
 };
-use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
+use trogon_decider_runtime::StreamEvent;
 use trogon_project_membership_domain::{PrincipalId, ProjectId, ProjectRole};
 use trogonai_proto::project_memberships::{ProjectMembershipEventCase, v1alpha1};
 
@@ -114,7 +114,7 @@ impl ProjectionApply for Apply<'_> {
                 subject: subject.clone(),
                 message: error.to_string(),
             })?;
-        let EventDecodeOutcome::Decoded(decoded) = decoded else {
+        let Some(decoded) = decoded else {
             return Ok(sequence);
         };
         let invalid = |field| ApplyError::Invalid {

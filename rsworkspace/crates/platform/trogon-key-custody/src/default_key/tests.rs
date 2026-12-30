@@ -172,7 +172,7 @@ fn event_codec_round_trips_and_rejects_foreign_types() {
         &encoded,
     ))
     .expect("decodes");
-    assert_eq!(decoded, EventDecodeOutcome::Decoded(event));
+    assert_eq!(decoded, Some(event));
 
     let error = <DefaultKeyEvent as trogon_decider::EventDecode>::decode(trogon_decider::EventData::new(
         "foreign.event.v1",

@@ -97,7 +97,13 @@ has ended. A raw `&State` fails to compile.
 - When an active stream rejects a particular command, the error is
   `Decide(domain_error)`. Other commands may still succeed.
 
-Replay folds the entire history, including the suffix after a snapshot.
+Replay reads the full history or the suffix after a snapshot.
+`EventDecode::decode` returns `Result<Option<Self>, Self::Error>`. The codec
+returns `Ok(Some(event))` for an event to apply, including a historical alias.
+On a shared stream, `Ok(None)` lets replay advance past an unrelated envelope
+without changing state. A malformed payload for an owned event stops replay
+with `Err`. A codec for an exclusive stream can also reject unexpected types.
+
 An optimistic retry repeats admission against the newly replayed state.
 A creation command with `NoStream` starts from the initial state and relies
 on the store's append guard to detect an existing stream.

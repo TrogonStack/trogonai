@@ -196,11 +196,7 @@ async fn authorized_enrollment_persists_core_events_with_trusted_owner_and_servi
         .await
         .expect("inspect persisted core enrollment");
     assert_eq!(read.events.len(), 2);
-    let enrolled = read.events[0]
-        .decode::<proto::PeerEvent>()
-        .unwrap()
-        .into_decoded()
-        .unwrap();
+    let enrolled = read.events[0].decode::<proto::PeerEvent>().unwrap().unwrap();
     assert!(matches!(
         enrolled.event,
         Some(PeerEventCase::PeerEnrolled(ref fact))
@@ -208,11 +204,7 @@ async fn authorized_enrollment_persists_core_events_with_trusted_owner_and_servi
                 && fact.enrollment.caller_id.as_deref() == Some("caller_alpha")
                 && fact.enrollment.native_session_id.as_deref() == Some("session_alpha")
     ));
-    let attached = read.events[1]
-        .decode::<proto::PeerEvent>()
-        .unwrap()
-        .into_decoded()
-        .unwrap();
+    let attached = read.events[1].decode::<proto::PeerEvent>().unwrap().unwrap();
     assert!(matches!(attached.event, Some(PeerEventCase::PeerAttached(_))));
 }
 
@@ -502,12 +494,7 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
         .unwrap();
     let real_heartbeat = before.events.last().unwrap();
     assert!(matches!(
-        real_heartbeat
-            .decode::<proto::PeerEvent>()
-            .unwrap()
-            .into_decoded()
-            .unwrap()
-            .event,
+        real_heartbeat.decode::<proto::PeerEvent>().unwrap().unwrap().event,
         Some(PeerEventCase::PeerHeartbeatRecorded(_))
     ));
     let padding = 4097usize.checked_sub(before.events.len()).unwrap();
@@ -536,7 +523,7 @@ async fn live_connector_resume_refuses_valid_history_beyond_the_4096_event_ceili
     assert_eq!(full.events.len(), 4097);
     let mut valid_state = trogon_peer::commands::state::initial_state();
     for event in &full.events {
-        let decoded = event.decode::<proto::PeerEvent>().unwrap().into_decoded().unwrap();
+        let decoded = event.decode::<proto::PeerEvent>().unwrap().unwrap();
         valid_state = trogon_peer::commands::state::evolve(valid_state, &decoded).unwrap();
     }
     assert_eq!(valid_state.enrollment.peer_id, enrolled.peer_id);
@@ -611,7 +598,6 @@ async fn live_connector_resume_refuses_an_unknown_authority_event_without_append
             .unwrap()
             .decode::<proto::PeerEvent>()
             .unwrap()
-            .into_decoded()
             .is_none()
     );
     let appends = store.appends.load(Ordering::SeqCst);
@@ -1029,7 +1015,6 @@ async fn expired_resume_unknown_authority_history() -> (ObservedStore, PeerId, R
             .unwrap()
             .decode::<proto::PeerEvent>()
             .unwrap()
-            .into_decoded()
             .is_none()
     );
     (store, peer, history, expiry)
@@ -1140,7 +1125,6 @@ impl UnknownAuthorityAfterHistoryRead {
                     .unwrap()
                     .decode::<proto::PeerEvent>()
                     .unwrap()
-                    .into_decoded()
                     .is_none()
             );
             *self.injected_history.lock().unwrap() = Some(changed);
@@ -1707,7 +1691,6 @@ async fn lifetime_refreshes_observation_after_a_later_heartbeat(detach: bool, be
         .unwrap()
         .decode::<proto::PeerEvent>()
         .unwrap()
-        .into_decoded()
         .unwrap();
     let observed = match last.event.as_ref() {
         Some(PeerEventCase::PeerHeartbeatRecorded(event)) if !detach => event.attachment.observed_at.as_option(),

@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{RelationshipEventCase, state_v1, v1};
@@ -77,13 +76,8 @@ impl EventEncode for v1::RelationshipEvent {
 impl EventDecode for v1::RelationshipEvent {
     type Error = RelationshipEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
-        match decode_relationship_event_case(event)? {
-            Some(event) => Ok(EventDecodeOutcome::Decoded(v1::RelationshipEvent {
-                event: Some(event),
-            })),
-            None => Ok(EventDecodeOutcome::Skipped),
-        }
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
+        Ok(decode_relationship_event_case(event)?.map(|event| Self { event: Some(event) }))
     }
 }
 

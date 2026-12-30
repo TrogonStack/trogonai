@@ -15,8 +15,8 @@ use trogonai_proto::secrets::credentials::v1alpha1::{
 
 use buffa::MessageField;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, EventDecodeOutcome,
-    ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
     StreamWritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -866,7 +866,7 @@ fn codec_round_trips_the_emitted_events() {
         let payload = event.encode().expect("encode");
         let decoded = CredentialHistoryEvent::decode(trogon_decider_runtime::EventData::new(event_type, &payload))
             .expect("decode");
-        let EventDecodeOutcome::Decoded(decoded) = decoded else {
+        let Some(decoded) = decoded else {
             panic!("event was skipped");
         };
         assert_eq!(decoded, event);

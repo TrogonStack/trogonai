@@ -198,10 +198,8 @@ impl Lookups {
             return Ok(());
         }
         let seq = stored.stream_position.as_u64();
-        if let Some(BoardEventCase::ChannelCreated(event)) = stored
-            .decode::<BoardEvent>()?
-            .into_decoded()
-            .and_then(|event| event.event)
+        if let Some(BoardEventCase::ChannelCreated(event)) =
+            stored.decode::<BoardEvent>()?.and_then(|event| event.event)
         {
             let path = ChannelPath::try_from(event.path.as_option().context("channel event missing path")?)?;
             observe(
@@ -210,7 +208,7 @@ impl Lookups {
                 seq,
             )
             .await?;
-        } else if let Some(event) = stored.decode::<ThreadEvent>()?.into_decoded() {
+        } else if let Some(event) = stored.decode::<ThreadEvent>()? {
             let channel = dimension(&event.channel);
             thread_id(&event.thread_id)?;
             let actor_key = format!("v3.{board}.{}.{channel}.{}", dimension(&event.actor), event.thread_id);
@@ -263,7 +261,6 @@ impl Store {
             .get(TROGON_EVENT_TYPE)
             .context("projection target lacks event type")?;
         let event = ThreadEvent::decode(EventData::new(header.as_str(), &record.payload))?
-            .into_decoded()
             .context("projection target is not a thread event")?;
         thread_id(&event.thread_id)?;
         ensure!(

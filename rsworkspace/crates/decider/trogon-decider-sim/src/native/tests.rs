@@ -1,6 +1,4 @@
-use trogon_decider::{
-    Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, WritePrecondition,
-};
+use trogon_decider::{Decider, Decision, EventData, EventDecode, EventEncode, EventType, WritePrecondition};
 use trogon_decider_guest_sdk::DomainErrorParts;
 
 use super::*;
@@ -75,12 +73,12 @@ impl EventType for CounterEvent {
 impl EventDecode for CounterEvent {
     type Error = CounterCodecError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         if event.event_type != "counter.Incremented" {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         }
         let bytes: [u8; 4] = event.payload.try_into().map_err(|_| CounterCodecError)?;
-        Ok(EventDecodeOutcome::Decoded(CounterEvent {
+        Ok(Some(CounterEvent {
             amount: u32::from_le_bytes(bytes),
         }))
     }

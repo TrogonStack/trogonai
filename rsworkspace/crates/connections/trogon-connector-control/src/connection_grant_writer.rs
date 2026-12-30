@@ -25,8 +25,8 @@ use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventId, EventIdentity, EventPayloadError,
-    EventType as _, ReadFrom, ReadStreamRequest, ReplayLimit, StreamEvent, StreamPosition, StreamRead as _,
+    CommandExecution, CommandId, EventEncode as _, EventId, EventIdentity, EventPayloadError, EventType as _, ReadFrom,
+    ReadStreamRequest, ReplayLimit, StreamEvent, StreamPosition, StreamRead as _,
 };
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
@@ -2366,7 +2366,7 @@ fn recorded_prepared_terms(
     history: &ConnectionGrantHistory,
 ) -> Result<Option<v1::ConnectionGrantTerms>, ConnectionGrantWriteError> {
     for event in &history.events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ConnectionGrantEvent>()? else {
+        let Some(event) = event.decode::<ConnectionGrantEvent>()? else {
             continue;
         };
         if let Some(v1::connection_grant_event::Event::Prepared(prepared)) = event.0.event {
@@ -2379,7 +2379,7 @@ fn recorded_prepared_terms(
 fn replay(events: &[StreamEvent]) -> Result<ConnectionGrantState, ConnectionGrantWriteError> {
     let mut state = ConnectionGrantState::default();
     for event in events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ConnectionGrantEvent>()? else {
+        let Some(event) = event.decode::<ConnectionGrantEvent>()? else {
             return Err(ConnectionGrantWriteError::UnknownEvent);
         };
         state = state.evolve(&event)?;

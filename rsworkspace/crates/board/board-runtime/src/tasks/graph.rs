@@ -306,9 +306,7 @@ impl TaskQueue<'_> {
                     .context("exhausted transfer fence sequence")?;
                 continue;
             }
-            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
-                .into_decoded()
-                .context("unknown graph event")?;
+            let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?.context("unknown graph event")?;
             if raw.sequence <= expected {
                 state = state.evolve(&event)?;
             } else {

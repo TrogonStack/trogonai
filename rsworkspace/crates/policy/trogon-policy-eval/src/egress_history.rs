@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use buffa::{Inline, Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
     Active, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode,
-    EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest,
-    StreamAppend, StreamPosition, StreamRead, Terminal, WritePrecondition,
+    EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend,
+    StreamPosition, StreamRead, Terminal, WritePrecondition,
 };
 use trogonai_proto::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionPolicy,
@@ -107,7 +107,7 @@ impl EventEncode for EgressPermissionEvent {
 impl EventDecode for EgressPermissionEvent {
     type Error = WireError;
 
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match data.event_type {
             EgressPermissionInitialized::FULL_NAME => {
                 EgressPermissionInitialized::decode_from_slice(data.payload).map(Self::Initialized)
@@ -118,7 +118,7 @@ impl EventDecode for EgressPermissionEvent {
             }
             other => return Err(EventPayloadError::unknown_event_type(other)),
         }
-        .map(EventDecodeOutcome::Decoded)
+        .map(Some)
         .map_err(EventPayloadError::Decode)
     }
 }

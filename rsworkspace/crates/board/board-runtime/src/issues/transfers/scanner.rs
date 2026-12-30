@@ -47,7 +47,6 @@ impl Store {
                     .ok_or_else(|| InvalidDiscoveryRecordError("missing ledger event type".into()))?;
                 if let Some(event) = LedgerEvent::decode(EventData::new(kind.as_str(), &record.payload))
                     .map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?
-                    .into_decoded()
                     && let Some(IssueBookEventCase::TransferLocked(_)) = event.event.as_ref()
                     && let Some(TransferEvent::Locked(lock)) =
                         proto::decode_transfer(&event).map_err(|err| InvalidDiscoveryRecordError(err.to_string()))?

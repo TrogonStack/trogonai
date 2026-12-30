@@ -194,14 +194,9 @@ fn plan_events_have_stable_type_names_and_little_endian_payloads() -> Result<(),
     ] {
         assert_eq!(event.event_type(), Ok(event_type));
         assert_eq!(event.encode(), Ok(payload.clone()));
-        assert!(
-            matches!(PlanEvent::decode(EventData::new(event_type, &payload))?, EventDecodeOutcome::Decoded(decoded) if decoded == event)
-        );
+        assert_eq!(PlanEvent::decode(EventData::new(event_type, &payload))?, Some(event));
     }
-    assert!(matches!(
-        PlanEvent::decode(EventData::new("future.event", b"\xff"))?,
-        EventDecodeOutcome::Skipped
-    ));
+    assert_eq!(PlanEvent::decode(EventData::new("future.event", b"\xff"))?, None);
     for payload in [b"".as_slice(), b"\x01\x02\x03", b"\x01\x02\x03\x04\x05"] {
         assert_eq!(
             PlanEvent::decode(EventData::new(constants::STEP_TWO_EVENT_TYPE, payload))

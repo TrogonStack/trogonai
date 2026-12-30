@@ -15,9 +15,9 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit}
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::{LastRawMessageErrorKind, RawMessageErrorKind};
 use board_domain::{issue_form::Upload, thread::ThreadEvent};
-use trogon_decider::{EventData, EventDecode};
+use trogon_decider::EventDecode;
 use trogon_decider_nats::record_stream_message;
-use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
+use trogon_decider_runtime::StreamEvent;
 use trogonai_proto::issues::v1;
 
 use crate::{Store, constants::ORIGINAL_RECORDED_AT, issues::deletion::is_issue_fence};
@@ -148,12 +148,8 @@ fn validate_transfer_id(transfer_id: &str) -> Result<()> {
     Ok(())
 }
 
-fn decode_record<T: EventDecode>(event: &StreamEvent) -> Result<Option<T>> {
-    Ok(T::decode(EventData::new(&event.event.r#type, &event.event.content))?.into_decoded())
-}
-
 fn decode_required<T: EventDecode>(event: &StreamEvent) -> Result<T> {
-    decode_record(event)?.context("unexpected transfer content record")
+    event.decode::<T>()?.context("unexpected transfer content record")
 }
 
 pub(crate) async fn content_state(
@@ -345,9 +341,7 @@ async fn read_source_uploads(source: &Store, source_board: &str, issue: &str) ->
     }
     let subject = format!("trogonai.board.v1.events.{source_board}.issue.issues");
     for event in read_subject(source, &subject).await? {
-        let EventDecodeOutcome::Decoded(ledger) =
-            crate::issues::LedgerEvent::decode(EventData::new(&event.event.r#type, &event.event.content))?
-        else {
+        let Some(ledger) = event.decode::<crate::issues::LedgerEvent>()? else {
             continue;
         };
         let Some(issue_event) = crate::issues::proto::decode_issue(&ledger)? else {
@@ -371,7 +365,7 @@ fn is_provider_file(attachment: &trogonai_proto::board::threads::v1::Attachment)
 fn referenced_attachments(events: &[StreamEvent]) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     for event in events {
-        let EventDecodeOutcome::Decoded(event) = event.decode::<ThreadEvent>()? else {
+        let Some(event) = event.decode::<ThreadEvent>()? else {
             continue;
         };
         if let Some(content) = event.message().and_then(|message| message.content.as_option()) {

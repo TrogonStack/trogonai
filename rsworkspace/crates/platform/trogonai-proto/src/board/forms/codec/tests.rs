@@ -1,8 +1,8 @@
 use buffa::MessageField;
 use trogon_decider_runtime::snapshot::{EncodedSnapshot, decode_snapshot};
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamPosition,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType, StreamPosition,
 };
 
 use super::*;
@@ -72,7 +72,6 @@ fn round_trip(event: &v1::IssueFormEvent) -> v1::IssueFormEvent {
     let encoded = EventEncode::encode(event).unwrap();
     <v1::IssueFormEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap()
 }
 
@@ -119,7 +118,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::IssueFormEvent as EventDecode>::decode(EventData::new("trogonai.board.forms.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

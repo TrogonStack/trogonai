@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{ViewCatalogEventCase, state_v1, v1};
@@ -43,15 +42,15 @@ impl EventEncode for v1::ViewCatalogEvent {
 impl EventDecode for v1::ViewCatalogEvent {
     type Error = ViewCatalogEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::ViewSaved, ViewCatalogEventCase>(&event)
             .or_else(|| decode_event_case::<v1::ViewRemoved, ViewCatalogEventCase>(&event))
             .or_else(|| decode_event_case::<v1::ViewPinsReplaced, ViewCatalogEventCase>(&event))
         else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         event
-            .map(|event| EventDecodeOutcome::Decoded(v1::ViewCatalogEvent { event: Some(event) }))
+            .map(|event| Some(v1::ViewCatalogEvent { event: Some(event) }))
             .map_err(ViewCatalogEventPayloadError::Decode)
     }
 }

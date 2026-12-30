@@ -1,8 +1,7 @@
 use buffa::Message as _;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
-    InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
-    SnapshotTypeName, StateSnapshot,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, InvalidSnapshotTypeNameError,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, SnapshotTypeName, StateSnapshot,
 };
 
 use super::{IssueFormEventCase, state_v1, v1};
@@ -42,14 +41,14 @@ impl EventEncode for v1::IssueFormEvent {
 impl EventDecode for v1::IssueFormEvent {
     type Error = IssueFormEventPayloadError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let Some(event) = decode_event_case::<v1::IssueFormSaved, IssueFormEventCase>(&event)
             .or_else(|| decode_event_case::<v1::IssueFormDeleted, IssueFormEventCase>(&event))
         else {
-            return Ok(EventDecodeOutcome::Skipped);
+            return Ok(None);
         };
         event
-            .map(|event| EventDecodeOutcome::Decoded(v1::IssueFormEvent { event: Some(event) }))
+            .map(|event| Some(v1::IssueFormEvent { event: Some(event) }))
             .map_err(IssueFormEventPayloadError::Decode)
     }
 }

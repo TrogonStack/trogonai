@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamEvent, StreamPosition, StreamRead,
+    CommandExecution, CommandId, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamEvent, StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::account_claims::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -461,17 +461,13 @@ impl ProviderAccountClaimStore {
 fn replay(events: &[StreamEvent]) -> Result<ProviderAccountClaimState, ProviderAccountClaimStoreError> {
     let mut state = ProviderAccountClaimState::default();
     for event in events {
-        match event
+        let event = event
             .decode::<ProviderAccountClaimEvent>()
             .map_err(|error| ProviderAccountClaimStoreError::Decode(error.to_string()))?
-        {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state
-                    .evolve(&event)
-                    .map_err(|error| ProviderAccountClaimStoreError::Evolve(error.to_string()))?;
-            }
-            EventDecodeOutcome::Skipped => return Err(ProviderAccountClaimStoreError::UnknownEvent),
-        }
+            .ok_or(ProviderAccountClaimStoreError::UnknownEvent)?;
+        state = state
+            .evolve(&event)
+            .map_err(|error| ProviderAccountClaimStoreError::Evolve(error.to_string()))?;
     }
     Ok(state)
 }

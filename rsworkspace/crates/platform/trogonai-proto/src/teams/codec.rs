@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 
 use super::{Event, MemberAdded, MemberRemoved, TeamCreated, TeamEvent};
 use crate::codec::{decode_event_case, event_type};
@@ -33,12 +33,12 @@ impl EventType for TeamEvent {
 impl EventDecode for TeamEvent {
     type Error = TeamEventPayloadError;
 
-    fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(data: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         let case = decode_event_case::<TeamCreated, Event>(&data)
             .or_else(|| decode_event_case::<MemberAdded, Event>(&data))
             .or_else(|| decode_event_case::<MemberRemoved, Event>(&data));
         match case {
-            Some(Ok(event)) => Ok(EventDecodeOutcome::Decoded(Self { event: Some(event) })),
+            Some(Ok(event)) => Ok(Some(Self { event: Some(event) })),
             Some(Err(error)) => Err(TeamEventPayloadError::Decode(error)),
             None => Err(TeamEventPayloadError::unknown_event_type(data.event_type)),
         }

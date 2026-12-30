@@ -236,10 +236,6 @@ fn codec_round_trips_each_event() {
     let publish = publish();
     let event = decide_event(&ReleaseState::default(), &publish);
     let encoded = event.encode().expect("encode");
-    let decoded =
-        match ReleaseEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode") {
-            EventDecodeOutcome::Decoded(decoded) => decoded,
-            other => panic!("unexpected decode outcome: {other:?}"),
-        };
-    assert_eq!(decoded, event);
+    let decoded = ReleaseEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode");
+    assert_eq!(decoded, Some(event));
 }

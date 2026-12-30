@@ -509,7 +509,7 @@ async fn catch_up_rebuilds_read_model_after_a_multi_event_append() {
         .unwrap()
         .events
         .iter()
-        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded())
+        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap())
         .find_map(|event| match event.event {
             Some(ScheduleEventCase::ScheduleOccurrenceScheduled(scheduled)) => Some(
                 trogonai_proto::convert::datetime_from_timestamp(scheduled.occurrence_at.as_option().unwrap()).unwrap(),
@@ -657,7 +657,7 @@ async fn completed_recurring_schedule_is_marked_completed_in_read_model() {
         .unwrap()
         .events
         .iter()
-        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded())
+        .filter_map(|event| event.decode::<v1::ScheduleEvent>().unwrap())
         .any(|event| matches!(event.event, Some(ScheduleEventCase::ScheduleCompleted(_))));
     assert!(
         completed_event,
@@ -850,7 +850,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     let events = stream
         .events
         .iter()
-        .map(|event| event.decode::<v1::ScheduleEvent>().unwrap().into_decoded().unwrap())
+        .map(|event| event.decode::<v1::ScheduleEvent>().unwrap().unwrap())
         .collect::<Vec<_>>();
     assert!(matches!(&events[0].event, Some(ScheduleEventCase::ScheduleCreated(_))));
     assert!(matches!(&events[1].event, Some(ScheduleEventCase::SchedulePaused(_))));

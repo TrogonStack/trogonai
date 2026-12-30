@@ -1,5 +1,5 @@
 use buffa::{EnumValue, Message, MessageField, MessageName};
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 
 use crate::files::imports::{FileImportEventCase, FileImportEventPayloadError, state_v1alpha1, v1alpha1};
@@ -34,7 +34,6 @@ where
     assert_eq!(event.event_type().unwrap(), Payload::FULL_NAME);
     let decoded = <v1alpha1::FileImportEvent as EventDecode>::decode(EventData::new(Payload::FULL_NAME, &encoded))
         .unwrap()
-        .into_decoded()
         .unwrap();
     assert_eq!(decoded, event);
 }
@@ -98,7 +97,7 @@ fn unknown_event_type_is_skipped() {
         &[],
     ))
     .unwrap();
-    assert!(matches!(outcome, EventDecodeOutcome::Skipped));
+    assert!(outcome.is_none());
 }
 
 #[test]

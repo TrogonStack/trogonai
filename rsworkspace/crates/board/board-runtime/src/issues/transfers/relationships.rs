@@ -339,9 +339,7 @@ async fn previous_copy(destination: &Store, board: &str, id: &str) -> Result<Opt
             .get(TROGON_EVENT_TYPE)
             .map(|value| value.as_str())
             .unwrap_or_default();
-        let Some(event) =
-            <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &message.payload))?.into_decoded()
-        else {
+        let Some(event) = <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &message.payload))? else {
             continue;
         };
         let moves = match &event.event {
@@ -552,8 +550,7 @@ async fn depart_and_capture(
                     .get(TROGON_EVENT_TYPE)
                     .map(|value| value.as_str())
                     .unwrap_or_default();
-                let event =
-                    <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &record.payload))?.into_decoded();
+                let event = <RelationshipEvent as EventDecode>::decode(EventData::new(kind, &record.payload))?;
                 if matches!(event.and_then(|event| event.event), Some(RelationshipEventCase::TransferDecided(receipt)) if receipt.transfer_id == transfer_id && receipt.step == "depart")
                 {
                     break record.sequence;

@@ -3,7 +3,7 @@ use crate::{
     board::{ChannelPattern, GithubIdentity, Permission, Permissions, Principal},
     thread::{ActorProfile, Attachment, Block, Content, Labels},
 };
-use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType};
+use trogon_decider::{EventData, EventDecode, EventEncode, EventType};
 use trogon_decider_runtime::{SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType};
 use trogonai_proto::board::schedules::{state_v1, v1};
 
@@ -126,7 +126,6 @@ fn event_codec_uses_generated_contracts_and_keeps_public_kinds() {
         let encoded = EventEncode::encode(&event).unwrap();
         let decoded = <ScheduleEvent as EventDecode>::decode(EventData::new(event.event_type().unwrap(), &encoded))
             .unwrap()
-            .into_decoded()
             .unwrap();
         assert_eq!(decoded, event);
         assert_ne!(event.event_type().unwrap(), public_kind);
@@ -137,7 +136,7 @@ fn event_codec_uses_generated_contracts_and_keeps_public_kinds() {
 fn event_codec_skips_unknown_types_and_rejects_bad_payloads() {
     assert!(matches!(
         <ScheduleEvent as EventDecode>::decode(EventData::new("schedule.created", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 
     let created_type = <v1::Created as buffa::MessageName>::FULL_NAME;

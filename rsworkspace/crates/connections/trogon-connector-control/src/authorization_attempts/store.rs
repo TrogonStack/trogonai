@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, EventDecodeOutcome, EventEncode as _, EventType as _, ReadFrom,
-    ReadStreamRequest, ReadStreamResponse, StreamEvent, StreamRead,
+    CommandError, CommandExecution, CommandId, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest,
+    ReadStreamResponse, StreamEvent, StreamRead,
 };
 use trogonai_proto::connections::types::v1alpha1 as types;
 
@@ -299,17 +299,13 @@ impl AuthorizationAttemptStore {
 fn replay(events: &[StreamEvent]) -> Result<AuthorizationAttemptState, AuthorizationAttemptStoreError> {
     let mut state = AuthorizationAttemptState::default();
     for event in events {
-        match event
+        let event = event
             .decode::<AuthorizationAttemptEvent>()
             .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?
-        {
-            EventDecodeOutcome::Decoded(event) => {
-                state = state
-                    .evolve(&event)
-                    .map_err(|error| AuthorizationAttemptStoreError::Evolve(error.to_string()))?;
-            }
-            EventDecodeOutcome::Skipped => return Err(AuthorizationAttemptStoreError::UnknownEvent),
-        }
+            .ok_or(AuthorizationAttemptStoreError::UnknownEvent)?;
+        state = state
+            .evolve(&event)
+            .map_err(|error| AuthorizationAttemptStoreError::Evolve(error.to_string()))?;
     }
     Ok(state)
 }

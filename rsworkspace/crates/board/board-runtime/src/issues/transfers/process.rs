@@ -29,7 +29,6 @@ impl Store {
         for record in history.events {
             let event = record
                 .decode::<TransferProcessEvent>()?
-                .into_decoded()
                 .context("unexpected transfer process event")?;
             state = state.evolve(&event)?;
         }

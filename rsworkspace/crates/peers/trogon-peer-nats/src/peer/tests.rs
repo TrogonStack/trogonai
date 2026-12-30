@@ -161,7 +161,7 @@ async fn committed_atomic_batch_survives_a_new_store_handle() {
         events.iter().collect::<Vec<_>>()
     );
     for stored in read.events {
-        assert!(stored.decode::<proto::PeerEvent>().unwrap().into_decoded().is_some());
+        assert!(stored.decode::<proto::PeerEvent>().unwrap().is_some());
     }
 }
 

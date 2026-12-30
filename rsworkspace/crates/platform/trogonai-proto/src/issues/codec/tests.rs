@@ -1,7 +1,7 @@
 use buffa::Message;
 use trogon_decider_runtime::{
-    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode,
-    SnapshotPayloadEncode, SnapshotType, StreamPosition,
+    EventData, EventDecode, EventEncode, EventType, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode,
+    SnapshotType, StreamPosition,
     snapshot::{EncodedSnapshot, SnapshotDecodeError, decode_snapshot},
 };
 
@@ -441,7 +441,6 @@ fn full_state() -> state_v1::IssueBookState {
 fn decode(event_type: &str, payload: &[u8]) -> v1::IssueBookEvent {
     <v1::IssueBookEvent as EventDecode>::decode(EventData::new(event_type, payload))
         .unwrap()
-        .into_decoded()
         .unwrap()
 }
 
@@ -603,7 +602,7 @@ fn event_codec_rejects_missing_case() {
 fn event_decode_skips_unknown_type() {
     assert!(matches!(
         <v1::IssueBookEvent as EventDecode>::decode(EventData::new("trogonai.board.issues.v1.Unknown", &[])),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 
@@ -625,9 +624,7 @@ fn transfer_content_records_round_trip_as_typed_payloads() {
     let encoded = EventEncode::encode(&state).unwrap();
     assert_eq!(EventType::event_type(&state).unwrap(), "issue.transfer_content");
     assert_eq!(
-        <v1::TransferContentState as EventDecode>::decode(EventData::new("issue.transfer_content", &encoded))
-            .unwrap()
-            .into_decoded(),
+        <v1::TransferContentState as EventDecode>::decode(EventData::new("issue.transfer_content", &encoded)).unwrap(),
         Some(state)
     );
 
@@ -637,9 +634,7 @@ fn transfer_content_records_round_trip_as_typed_payloads() {
     let encoded = EventEncode::encode(&fence).unwrap();
     assert_eq!(EventType::event_type(&fence).unwrap(), "issue.transfer_fence");
     assert_eq!(
-        <v1::TransferContentFence as EventDecode>::decode(EventData::new("issue.transfer_fence", &encoded))
-            .unwrap()
-            .into_decoded(),
+        <v1::TransferContentFence as EventDecode>::decode(EventData::new("issue.transfer_fence", &encoded)).unwrap(),
         Some(fence)
     );
 
@@ -655,8 +650,7 @@ fn transfer_content_records_round_trip_as_typed_payloads() {
     assert_eq!(EventType::event_type(&uploads).unwrap(), "issue.attachment_content");
     assert_eq!(
         <v1::TransferContentUploads as EventDecode>::decode(EventData::new("issue.attachment_content", &encoded))
-            .unwrap()
-            .into_decoded(),
+            .unwrap(),
         Some(uploads)
     );
 }
@@ -672,7 +666,7 @@ fn transfer_content_codecs_reject_json_and_wrong_event_types() {
     ));
     assert!(matches!(
         <v1::TransferContentState as EventDecode>::decode(EventData::new("issue.transfer_fence", b"\0")),
-        Ok(EventDecodeOutcome::Skipped)
+        Ok(None)
     ));
 }
 

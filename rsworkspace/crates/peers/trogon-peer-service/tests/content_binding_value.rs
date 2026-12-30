@@ -29,10 +29,7 @@ async fn admitted_content_can_be_rebound_without_bypassing_open_scope_or_parts_v
         .await?;
     let mut state = trogon_peer::commands::state::initial_state();
     for event in read.events {
-        let event = event
-            .decode::<proto::PeerEvent>()?
-            .into_decoded()
-            .ok_or(PeerPortError::Integrity)?;
+        let event = event.decode::<proto::PeerEvent>()?.ok_or(PeerPortError::Integrity)?;
         state = trogon_peer::commands::state::evolve(state, &event)?;
     }
     let evidence = AcceptedMessage::from_sender_history(&state, &message)?;

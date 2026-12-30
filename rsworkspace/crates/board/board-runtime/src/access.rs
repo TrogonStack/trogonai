@@ -214,7 +214,7 @@ impl Store {
             .await?;
         let mut created = None;
         for record in history.events {
-            let EventDecodeOutcome::Decoded(event) = record.decode::<BoardEvent>()? else {
+            let Some(event) = record.decode::<BoardEvent>()? else {
                 continue;
             };
             let position = record.stream_position.as_u64();
@@ -357,7 +357,7 @@ use board_domain::task::{
 use board_domain::thread::{
     ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState, VERCEL_POST_KEY_PREFIX, VercelTaskRoot,
 };
-use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
+use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 
 /// The permission request that a person can still answer at `now_ms`, if the task's live claim has one.
 pub fn pending_permission(task: &Task, now_ms: u64) -> Option<&TaskPermission> {
@@ -1146,7 +1146,7 @@ impl Store {
             })
             .await?;
         for record in history.events {
-            if let EventDecodeOutcome::Decoded(event) = record.decode::<ThreadEvent>()?
+            if let Some(event) = record.decode::<ThreadEvent>()?
                 && event.actor == actor
                 && event.receipt().is_some_and(|r| r.key == key)
             {

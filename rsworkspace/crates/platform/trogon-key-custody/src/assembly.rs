@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use async_nats::jetstream::stream::StorageType;
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{EventDecodeOutcome, EventPayloadError};
+use trogon_decider::EventPayloadError;
 use trogon_decider_nats::{
     EnsureBucketError, JetStreamStore, KvConfigMismatchError, ProtectedHistoryError, StreamConfigMismatchError,
     StreamStoreError, SubjectScopeError, ensure_bucket, read_stream_range,
@@ -166,7 +166,7 @@ impl KeyCustodyStores {
         let events = read_stream_range(stream, 1, tail).await?;
         let mut applied = 0;
         for event in events {
-            if let EventDecodeOutcome::Decoded(event) = event.decode::<KeyBackendEvent>()? {
+            if let Some(event) = event.decode::<KeyBackendEvent>()? {
                 projection.apply(&event).await?;
                 applied += 1;
             }

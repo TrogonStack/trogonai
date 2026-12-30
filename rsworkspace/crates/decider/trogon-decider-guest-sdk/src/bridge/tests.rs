@@ -36,19 +36,19 @@ impl EventType for FixtureEvent {
 impl EventDecode for FixtureEvent {
     type Error = FixtureCodecError;
 
-    fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
+    fn decode(event: EventData<'_>) -> Result<Option<Self>, Self::Error> {
         match event.event_type {
             "fixture.opened" => {
                 let id = String::from_utf8(event.payload.to_vec()).map_err(|_| FixtureCodecError)?;
-                Ok(EventDecodeOutcome::Decoded(Self::Opened { id }))
+                Ok(Some(Self::Opened { id }))
             }
             "fixture.funded" => {
                 let bytes: [u8; 4] = event.payload.try_into().map_err(|_| FixtureCodecError)?;
-                Ok(EventDecodeOutcome::Decoded(Self::Funded {
+                Ok(Some(Self::Funded {
                     amount: u32::from_le_bytes(bytes),
                 }))
             }
-            _ => Ok(EventDecodeOutcome::Skipped),
+            _ => Ok(None),
         }
     }
 }
