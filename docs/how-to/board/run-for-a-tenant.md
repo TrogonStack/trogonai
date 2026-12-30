@@ -24,11 +24,23 @@ starting the service. To try Board on one machine with a single token, see
    creator who will manage grants also needs tenant management permission.
    A newly created board gets an individual wildcard grant for its creator,
    bounded by the creator's current tenant role.
-4. If clients use NATS RPC, materialize the
+4. For each NATS RPC caller, start with the
    [caller ACL template](https://github.com/TrogonStack/trogonai/blob/main/rsworkspace/crates/board/board-server/caller-acl.json)
-   for each caller and use `_INBOX.<caller>` as the custom inbox prefix. The
-   client supplies its Board bearer in RPC metadata as well as authenticating
-   to NATS.
+   and replace the `publish` wildcard with the exact subjects the caller needs.
+   Materialize the template with the caller's ID and use `_INBOX.<caller>`
+   as the custom inbox prefix. Each client authenticates to NATS and supplies
+   its Board bearer in RPC metadata.
+
+The wildcard in `trogonai.board.v1alpha1.*` matches one token, including
+`NarrowHandle`, which issues credentials. Grant that subject only to callers
+that need to narrow handles. Give the
+[Console](/how-to/board/deploy-the-console#optionally-route-board-rpcs-over-nats)
+separate credentials and never grant it the wildcard or `NarrowHandle`.
+
+Grant the subject the client selects. For example, the Console uses
+`trogonai.board.v1alpha1.GetBoard`. A client that selects
+`trogonai.board.v1alpha1.BoardService.GetBoard` needs that exact subject
+in its publish list because the wildcard does not match the extra token.
 
 ## Start the gateway
 

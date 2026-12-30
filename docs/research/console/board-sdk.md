@@ -175,7 +175,8 @@ the request. The same rules apply to `Tail`.
 
 `NarrowHandle` issues credentials. Its method option lists only
 `trogonai.board.v1alpha1.NarrowHandle`, replacing both derived routes.
-The Console excludes this RPC from its allowlist.
+The Console excludes this RPC from its allowlist. Its [NATS permissions](../../how-to/board/run-for-a-tenant.md#provision-access)
+must also exclude the package wildcard, which matches `NarrowHandle`.
 
 The reusable transport has no dependency on `@trogonai/proto`,
 `@trogonai/nats` or the Console's sign-in flow. A native NATS consumer
