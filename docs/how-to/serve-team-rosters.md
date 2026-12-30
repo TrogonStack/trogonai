@@ -578,9 +578,8 @@ assignment receipts and Ready state independently before enrollment.
 
 Enable `trusted-acp-peer` in the gateway library. If you use
 `trogon-model-access` directly, enable both `session-monitor` and
-`trusted-acp-peer`. Run
-`MonitoredSessionWriter::run_preissued_handoff` for each side with a
-`MonitoredHandoff` from the gateway's `monitored_session_writer` module.
+`trusted-acp-peer`. Prepare one `MonitoredHandoff` for each side using
+the gateway's `monitored_session_writer` module.
 Supply the monitor and writer identities described above, a restricted
 Team store connection, Session storage and the worker's managed assignment.
 Each side needs its own Ready Session, preissued assignment and fresh turn
@@ -604,6 +603,20 @@ receipt is stale, reconcile with the issuer before retrying.
   journal and a fresh `SenderReconnect`. Recovery requires the original
   live claim and matching sealed completion. It cannot resend the message
   or run the model.
+
+When one supervisor owns both workers, call
+`MonitoredSessionWriter::run_preissued_handoff_pair` with the sender,
+recipient and a shutdown token. Use `DirectAssignment::when_enrolled`
+so the sender can wait for the recipient to attach. The supervisor checks
+for distinct Sessions and turn IDs in one account. Both workers verify
+their own Ready and inventory records, then compare the Project, Team,
+collaboration and exact sender and recipient Peer identities before either
+enrolls. An error on one side stops the other. The pair returns success
+only after both workers confirm completion.
+
+For separate supervisors, run `MonitoredSessionWriter::run_preissued_handoff`
+on each side. Also use that single-worker entry point for `RecoverSender`.
+Never start another pair to recover an uncertain outcome.
 
 A result of `Ok(Some(()))` confirms the exchange. A signed decline also
 completes the exchange without running the reviewer model. Shutdown takes
@@ -3124,8 +3137,8 @@ back at Quinn. A disposable TLS broker holds Team and Session history.
 A separate three-node TLS cluster serves Session sealing leases. The
 creator and supervisor use different identities. Every replacement
 supervisor opens a fresh invalidation watch before reading the Session.
-For preissued assignments, the autonomous, signed approval and decline
-cases run both agents through `MonitoredSessionWriter::run_preissued_handoff`.
+For preissued assignments, the autonomous, signed approval, decline and
+expiry cases run both agents through `MonitoredSessionWriter::run_preissued_handoff_pair`.
 The owner-issued cases use `MonitoredSessionWriter::run_owned_handoff`.
 The gateway reexports both entry points from Model Access. The key store,
 model policy and identity provider are local test fixtures.

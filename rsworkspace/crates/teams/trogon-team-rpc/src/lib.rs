@@ -39,7 +39,7 @@ pub use constants::{
     TEAM_WORK_SERVICE_NAME,
 };
 pub use enrolled::{
-    DirectAssignment, DirectRecovery, TrustedPeerRun, TrustedPeerRunError, recover_enrolled_sender_once,
+    DirectAssignment, DirectRecovery, HandoffRoute, TrustedPeerRun, TrustedPeerRunError, recover_enrolled_sender_once,
     run_enrolled_attached, run_enrolled_once, run_enrolled_sender_once,
 };
 pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
