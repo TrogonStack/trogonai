@@ -6,9 +6,10 @@
 //! [`crate::HostProfile::with_model_call_hook`] or
 //! [`crate::HostProfile::with_model_call_plugin`].
 //!
-//! [`ModelCallPlugin::new`] withholds conversation excerpts by default and
-//! fails closed to aborting the model call if the connector errors or returns
-//! invalid text.
+//! [`ModelCallPlugin::new`] withholds conversation excerpts by default.
+//! A `before_call` error or invalid append aborts dispatch to the provider.
+//! An `after_call` error or invalid notice suppresses only the plugin notice.
+//! The turn continues.
 
 pub use trogonai_harness_agent::model_call_hook::{
     CallMessages, ModelCallHook, ModelCallIndex, ModelCallReport, ModelStepReport,

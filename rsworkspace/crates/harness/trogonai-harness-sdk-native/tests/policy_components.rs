@@ -354,6 +354,34 @@ fn native_model_call_loader_executes_real_wasm_component_and_enforces_turn_polic
 }
 
 #[test]
+fn a_session_end_conflict_leaves_the_status_hook_unregistered() {
+    // The handler name is available even if the worker cannot compile the bytes.
+    let component = LocalHooks::load_status_hook_bytes("observer", Vec::new(), None).unwrap();
+    let mut runtime = HookRuntime::new(Arc::new(Tracer::disabled()));
+    runtime.register_session_end(Arc::new(component.clone())).unwrap();
+
+    assert!(matches!(
+        LocalHooks::register_status_hook(&mut runtime, &component),
+        Err(HookComponentError::DuplicateHandler(_))
+    ));
+
+    let view = runtime.freeze();
+    assert!(view.has_session_end());
+    assert!(!view.has_session_start());
+    assert!(!view.has_turn_start());
+    assert!(!view.has_attention_required());
+    assert!(!view.has_post_turn_end());
+
+    let fresh = LocalHooks::status_hook_view(&component).unwrap();
+    assert!(fresh.has_session_start());
+    assert!(fresh.has_turn_start());
+    assert!(fresh.has_attention_required());
+    assert!(fresh.has_post_turn_end());
+    assert!(fresh.has_session_end());
+    component.shutdown();
+}
+
+#[test]
 fn native_component_loaders_refuse_relative_paths_and_invalid_bytes() {
     assert!(matches!(
         LocalHooks::load_status_hook_file("relative/hook.wasm", None),

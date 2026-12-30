@@ -83,17 +83,13 @@ impl LocalHooks {
     /// # Errors
     ///
     /// Returns [`HookComponentError::DuplicateHandler`] when `runtime` already
-    /// holds a handler under `component`'s name.
+    /// holds a handler under `component`'s name on any observer event. The
+    /// runtime remains unchanged on failure.
     pub fn register_status_hook(
         runtime: &mut HookRuntime,
         component: &HookComponent,
     ) -> Result<(), HookComponentError> {
-        let component = Arc::new(component.clone());
-        runtime.register_session_start(component.clone())?;
-        runtime.register_turn_start(component.clone())?;
-        runtime.register_attention_required(component.clone())?;
-        runtime.register_post_turn_end(component.clone())?;
-        runtime.register_session_end(component)?;
+        runtime.register_observer(Arc::new(component.clone()))?;
         Ok(())
     }
 }

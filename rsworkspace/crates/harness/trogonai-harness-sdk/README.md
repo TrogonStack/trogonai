@@ -283,8 +283,10 @@ explicitly on `HostProfile` (or on `trogonai_native::LocalHost` before calling
 - **Per-model-call policy (`trogonai::model_call`):** Pass an
   `Arc<dyn ModelCallHook>` to `with_model_call_hook` or a bounded
   `ModelCallPlugin` to `with_model_call_plugin`. `ModelCallPlugin::new`
-  withholds conversation excerpts unless `.with_excerpts()` is opted in, and
-  fails closed to aborting the model call on plugin error. For a native
+  withholds conversation excerpts unless you opt in with `.with_excerpts()`.
+  A `before_call` error or invalid append aborts dispatch to the provider.
+  An `after_call` error or invalid notice suppresses only the plugin notice.
+  The turn continues. For a native
   `model-call-plugin` WASM component, load it via
   `trogonai_native::LocalModelCall::load_component_file` or
   `load_component_bytes` and wrap it with `LocalModelCall::plugin`.
