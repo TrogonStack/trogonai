@@ -27,3 +27,15 @@ pub(super) const META_REVIEW_NONCE: &str = "trogonai/reviewNonce";
 
 /// Exact untitled enum values for [`REVIEW_FIELD`], in declaration order.
 pub(super) const FOCUS_VALUES: [&str; 3] = ["correctness", "security", "performance"];
+
+/// Exact message the closed registered-post form must carry.
+pub(super) const POST_MESSAGE: &str = "Request the registered channel post";
+
+/// Sole required property name on the closed post form schema.
+pub(super) const POST_FIELD: &str = "status";
+
+/// Dedicated request `_meta` binding for the per-turn post nonce.
+pub(super) const META_POST_NONCE: &str = "trogonai/postNonce";
+
+/// Exact untitled enum values for [`POST_FIELD`], in declaration order.
+pub(super) const POST_VALUES: [&str; 1] = ["posted"];

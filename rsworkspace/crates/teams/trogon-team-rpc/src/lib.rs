@@ -22,7 +22,7 @@ mod tool_execution;
 mod work_pool;
 
 pub use acp_client_permissions::{AcpClientPermissions, AcpClientPermissionsError};
-pub use acp_turn::{AcpTurn, ReviewFocus};
+pub use acp_turn::{AcpTurn, ReviewFocus, request_registered_post};
 pub use channel_client::{
     ChannelRpcClient, InputRpcClient, JobRpcClient, ToolPermissionRpcClient, WorkRpcClient, channel_publish_subjects,
     input_publish_subjects, job_publish_subjects, private_role_publish_subjects, tool_permission_publish_subjects,

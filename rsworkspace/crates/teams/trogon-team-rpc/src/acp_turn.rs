@@ -8,10 +8,11 @@
 mod client;
 mod constants;
 mod error;
+mod form_slot;
+mod post_form;
 mod prompt_text;
 mod review_focus;
 mod review_form;
-mod review_slot;
 
 pub(crate) use prompt_text::{peer_message_id, prompt_meta};
 
@@ -26,6 +27,7 @@ use agent_client_protocol::v1::schema::{CancelNotification, ContentBlock, Prompt
 use anyhow::{Result, bail};
 use client::TurnClient;
 use error::{AcpTurnError, redact_agent_error};
+pub use post_form::request_registered_post;
 pub(crate) use prompt_text::{frame_prompt, frame_prompt_with_review};
 pub use review_focus::ReviewFocus;
 use std::time::Duration;
@@ -122,31 +124,74 @@ impl AcpTurn {
         review: impl Future<Output = Result<Option<ReviewFocus>>>,
     ) -> Result<String> {
         let message_id = self.start(message_id)?;
-        let mut window = self.client.review.open();
-        let respond = async {
-            let answer = (&mut window.requested).await.map_err(|_| AcpTurnError::ClientStopped)?;
-            let focus = review.await?;
-            answer.send(focus).map_err(|_| AcpTurnError::ClientStopped)?;
-            Ok::<_, anyhow::Error>(())
-        };
-        let outcome = {
-            let prompt = self.run_prompt(&message_id, frame_prompt(text), Some(&window.nonce));
-            tokio::pin!(prompt);
-            tokio::select! {
-                biased;
-                result = &mut prompt => window.finish_without_answer(result),
-                result = respond => match result {
-                    Ok(()) => prompt.await,
-                    Err(error) => {
-                        self.cleanup_failed_turn().await;
-                        Err(error)
-                    }
-                }
-            }
-        };
-        drop(window);
+        let outcome = self
+            .prompt_with_form(
+                &message_id,
+                text,
+                constants::META_REVIEW_NONCE,
+                self.client.review.open(),
+                review,
+            )
+            .await;
         self.busy = false;
         outcome
+    }
+
+    /// Permit the bound Session to ask once for a registered channel post during
+    /// this prompt. Opt-in only: the post window is separate from review, and
+    /// dispatch is polled only after a valid claim. Failures stay redacted.
+    pub async fn prompt_with_registered_post(
+        &mut self,
+        message_id: &str,
+        text: &str,
+        post: crate::RegisteredChannelPost<'_>,
+    ) -> Result<String> {
+        post.require_turn(self.session_id.as_str(), message_id)?;
+        let message_id = self.start(message_id)?;
+        let outcome = self
+            .prompt_with_form(
+                &message_id,
+                text,
+                constants::META_POST_NONCE,
+                self.client.post.open(),
+                async { Ok(post.post_for_session().await.is_ok()) },
+            )
+            .await;
+        self.busy = false;
+        outcome
+    }
+
+    async fn prompt_with_form<T>(
+        &self,
+        message_id: &MessageId,
+        text: &str,
+        nonce_key: &str,
+        mut window: form_slot::Window<'_, T>,
+        action: impl Future<Output = Result<T>>,
+    ) -> Result<String> {
+        let prompt = self.run_prompt(message_id, frame_prompt(text), Some((nonce_key, &window.nonce)));
+        let respond = async {
+            let answer = (&mut window.requested).await.map_err(|_| AcpTurnError::ClientStopped)?;
+            let value = action.await?;
+            let resume = (window.can_resume)(&value);
+            answer.send(value).map_err(|_| AcpTurnError::ClientStopped)?;
+            if !resume {
+                return Err(AcpTurnError::Failed.into());
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        tokio::pin!(prompt);
+        tokio::select! {
+            biased;
+            result = &mut prompt => window.finish_without_answer(result),
+            result = respond => match result {
+                Ok(()) => prompt.await,
+                Err(error) => {
+                    self.cleanup_failed_turn().await;
+                    Err(error)
+                }
+            }
+        }
     }
 
     fn start(&mut self, message_id: &str) -> Result<MessageId> {
@@ -168,14 +213,11 @@ impl AcpTurn {
         outcome
     }
 
-    async fn run_prompt(&self, message_id: &MessageId, body: String, nonce: Option<&str>) -> Result<String> {
+    async fn run_prompt(&self, message_id: &MessageId, body: String, nonce: Option<(&str, &str)>) -> Result<String> {
         self.client.begin_turn();
         let mut meta = prompt_meta(message_id);
-        if let Some(value) = nonce {
-            meta.insert(
-                constants::META_REVIEW_NONCE.to_owned(),
-                serde_json::Value::String(value.to_owned()),
-            );
+        if let Some((key, value)) = nonce {
+            meta.insert(key.to_owned(), serde_json::Value::String(value.to_owned()));
         }
         let request = PromptRequest::new(
             self.session_id.as_str().to_owned(),

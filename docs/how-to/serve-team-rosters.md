@@ -1656,6 +1656,43 @@ revision on success. A timeout can leave an approval consumed or a post
 committed without a receipt. Check the channel and permission history
 before taking further action. Never retry through ordinary `post`.
 
+### Let an ACP Session request a registered post
+
+A Rust execution owner can offer a single registered channel post during
+one ACP prompt. The Agent can ask to start a review or finish without
+asking. It cannot choose the channel, text, mentions or request ID.
+Ordinary ACP permission requests remain denied.
+
+1. Register the exact post as described above. Keep the attachment and
+   reserved turn live. Give the responder
+   `AgentPermissions::for_assigned_session_with_elicitation` for its own
+   Session and configure the client's restricted reply inbox. Keep the
+   inventory reader and channel credentials in the executor.
+1. Call `ChannelRpcClient::prepare_registered_post` with the read-only
+   inventory, verified broker account, operation ID, registration revision
+   and exact request. Preparation checks the registration without opening
+   a review or posting.
+1. Pass the result to `AcpTurn::prompt_with_registered_post` with the
+   original handoff ID and prompt text. The native Session and handoff
+   must match the registration.
+1. From a Rust responder, call `request_registered_post` with the ACP
+   client, assigned native Session, expected handoff ID and received
+   prompt. The helper checks the Session and both message ID fields
+   before making one request.
+1. For other responders, copy the prompt's
+   `trogonai/postNonce` into the elicitation's only metadata field.
+   Use a Session-scoped form with the message
+   `Request the registered channel post` and one required string property
+   named `status`. Its only enum value is `posted`.
+1. Review the registered operation in the Console. Only a signed one-use
+   approval permits dispatch. The responder receives `status: posted`
+   only after the channel returns the next revision and a valid message ID.
+
+The host cancels the form if it cannot confirm the post. Cancellation
+does not distinguish a refusal from a lost receipt. If the turn stops during
+review or dispatch, check permission history and the channel before
+repeating any action. Ending the prompt cannot undo a committed post.
+
 ### Trace delivery and Work separately
 
 Add `--trace-handoffs` to the Team host alongside `--managed-peers`.

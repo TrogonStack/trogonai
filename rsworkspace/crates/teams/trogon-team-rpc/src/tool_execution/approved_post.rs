@@ -9,8 +9,8 @@ use trogon_team_nats::{ProvisionedToolOperation, ToolOperationInventory};
 use trogonai_proto::teams::{PostToChannelRequest, PostToChannelResponse};
 
 use super::ExactToolExecutionOwner;
-use crate::ChannelRpcClient;
 use crate::constants::POST_TO_CHANNEL as OPERATION;
+use crate::{ChannelRpcClient, ToolPermissionRpcClient};
 
 /// Opaque binding of one registered channel post to a trusted requester.
 ///
@@ -18,6 +18,7 @@ use crate::constants::POST_TO_CHANNEL as OPERATION;
 /// Deliberately omits Debug and field access so operation bytes stay private.
 pub struct RegisteredChannelPost<'a> {
     client: &'a ChannelRpcClient,
+    tools: ToolPermissionRpcClient,
     owner: ExactToolExecutionOwner,
     request: PostToChannelRequest,
 }
@@ -41,7 +42,7 @@ impl ChannelRpcClient {
             request.encode_to_vec(),
         )
         .await?;
-        let (config, _) = self.tool_permission_binding();
+        let (config, tools) = self.tool_permission_binding();
         check_post(
             owner.operation(),
             broker_account,
@@ -51,6 +52,7 @@ impl ChannelRpcClient {
         )?;
         Ok(RegisteredChannelPost {
             client: self,
+            tools,
             owner,
             request,
         })
@@ -80,14 +82,25 @@ impl RegisteredChannelPost<'_> {
         check_turn(self.owner.operation(), native_session, handoff)
     }
 
+    /// Report success to the requesting Session only for a complete receipt.
+    pub(crate) async fn post_for_session(self) -> Result<()> {
+        let expected = self
+            .request
+            .expected_revision
+            .and_then(|rev| rev.checked_add(1))
+            .ok_or_else(|| anyhow!("invalid channel revision"))?;
+        let receipt = self.dispatch().await?;
+        check_receipt(expected, receipt)
+    }
+
     /// Request, wait, consume once, then post the pinned request bytes.
-    pub(crate) async fn dispatch(self) -> Result<PostToChannelResponse> {
+    async fn dispatch(self) -> Result<PostToChannelResponse> {
         let Self {
             client,
+            tools,
             owner,
             request,
         } = self;
-        let (_, tools) = client.tool_permission_binding();
         owner
             .execute(&tools, move |_, arguments| async move {
                 ensure!(arguments == request.encode_to_vec(), "channel arguments changed");
@@ -98,6 +111,17 @@ impl RegisteredChannelPost<'_> {
             })
             .await
     }
+}
+
+fn check_receipt(expected: u64, receipt: PostToChannelResponse) -> Result<()> {
+    ensure!(
+        receipt.revision == Some(expected)
+            && receipt
+                .message_id
+                .is_some_and(|id| trogon_team::MessageId::new(id).is_ok()),
+        "channel post outcome unknown"
+    );
+    Ok(())
 }
 
 fn check_turn(operation: &ProvisionedToolOperation, native_session: &str, handoff: &str) -> Result<()> {
