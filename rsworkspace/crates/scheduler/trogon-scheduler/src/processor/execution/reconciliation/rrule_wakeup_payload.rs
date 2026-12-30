@@ -13,17 +13,17 @@ struct RRuleWakeupPayloadWire {
 pub enum RRuleWakeupPayloadDecodeError {
     #[error("RRULE wakeup payload is invalid JSON: {source}")]
     Json {
-        #[source]
+        #[from]
         source: serde_json::Error,
     },
     #[error("RRULE wakeup schedule id is invalid: {source}")]
     ScheduleId {
-        #[source]
+        #[from]
         source: ScheduleIdError,
     },
     #[error("RRULE wakeup occurrence_at is invalid: {source}")]
     OccurrenceAt {
-        #[source]
+        #[from]
         source: chrono::ParseError,
     },
 }
@@ -68,8 +68,7 @@ impl RRuleWakeupPayload {
     }
 
     pub(crate) fn decode(payload: &[u8]) -> Result<Self, RRuleWakeupPayloadDecodeError> {
-        let wire: RRuleWakeupPayloadWire =
-            serde_json::from_slice(payload).map_err(|source| RRuleWakeupPayloadDecodeError::Json { source })?;
+        let wire: RRuleWakeupPayloadWire = serde_json::from_slice(payload)?;
         wire.try_into()
     }
 }
@@ -78,11 +77,8 @@ impl TryFrom<RRuleWakeupPayloadWire> for RRuleWakeupPayload {
     type Error = RRuleWakeupPayloadDecodeError;
 
     fn try_from(wire: RRuleWakeupPayloadWire) -> Result<Self, Self::Error> {
-        let schedule_id = ScheduleId::from_recorded(&wire.schedule_id)
-            .map_err(|source| RRuleWakeupPayloadDecodeError::ScheduleId { source })?;
-        let occurrence_at = DateTime::parse_from_rfc3339(&wire.occurrence_at)
-            .map(|datetime| datetime.with_timezone(&Utc))
-            .map_err(|source| RRuleWakeupPayloadDecodeError::OccurrenceAt { source })?;
+        let schedule_id = ScheduleId::from_recorded(&wire.schedule_id)?;
+        let occurrence_at = DateTime::parse_from_rfc3339(&wire.occurrence_at)?.with_timezone(&Utc);
         Ok(Self {
             schedule_id,
             occurrence_at,

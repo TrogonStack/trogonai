@@ -1,7 +1,9 @@
-use buffa::MessageField;
+use buffa::{EnumValue, Message, MessageField};
+use trogon_decider::TestCase;
 use trogonai_proto::scheduler::schedules::v1;
 
 use super::*;
+use crate::{PauseSchedule, PauseScheduleError, domain::ScheduleId};
 
 fn state(value: state_v1::StateValue) -> state_v1::State {
     state_v1::State {
@@ -113,6 +115,24 @@ fn occurrence_at() -> chrono::DateTime<chrono::Utc> {
     chrono::DateTime::parse_from_rfc3339("2026-06-15T18:00:00Z")
         .unwrap()
         .with_timezone(&chrono::Utc)
+}
+
+#[test]
+fn an_unknown_snapshot_lifecycle_preserves_its_number_in_decisions_and_replay() {
+    let snapshot = state_v1::State {
+        state: Some(EnumValue::from(-7)),
+        ..Default::default()
+    };
+    let restored = state_v1::State::decode_from_slice(&snapshot.encode_to_vec()).unwrap();
+    let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
+    TestCase::<PauseSchedule>::new()
+        .given_state(restored.clone())
+        .when(PauseSchedule::new(id))
+        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Unknown(-7)));
+    assert_eq!(
+        evolve(restored, &paused()),
+        Err(EvolveError::Lifecycle(LifecycleError::Unknown(-7)))
+    );
 }
 
 #[test]
@@ -237,7 +257,7 @@ fn evolve_reports_invalid_state_and_event_shapes() {
             &v1::ScheduleEvent { event: None }
         )
         .unwrap_err(),
-        EvolveError::MissingStateValue
+        EvolveError::Lifecycle(LifecycleError::Missing)
     );
     assert_eq!(
         evolve(
@@ -245,7 +265,7 @@ fn evolve_reports_invalid_state_and_event_shapes() {
             &v1::ScheduleEvent { event: None }
         )
         .unwrap_err(),
-        EvolveError::UnknownStateValue { value: 0 }
+        EvolveError::Lifecycle(LifecycleError::Unknown(0))
     );
     assert_eq!(
         evolve(
@@ -260,12 +280,12 @@ fn evolve_reports_invalid_state_and_event_shapes() {
         "protobuf schedule event is not supported by command state"
     );
     assert_eq!(
-        EvolveError::MissingStateValue.to_string(),
-        "protobuf state is missing its state value"
+        EvolveError::Lifecycle(LifecycleError::Missing).to_string(),
+        "state value is missing"
     );
     assert_eq!(
-        EvolveError::UnknownStateValue { value: 123 }.to_string(),
-        "protobuf state '123' is unknown"
+        EvolveError::Lifecycle(LifecycleError::Unknown(123)).to_string(),
+        "unknown state value: 123"
     );
     assert_eq!(
         evolve(
@@ -280,7 +300,7 @@ fn evolve_reports_invalid_state_and_event_shapes() {
             &v1::ScheduleEvent { event: None }
         )
         .unwrap_err(),
-        EvolveError::UnknownStateValue { value: 123 }
+        EvolveError::Lifecycle(LifecycleError::Unknown(123))
     );
 }
 
