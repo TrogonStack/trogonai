@@ -8,7 +8,8 @@ use trogon_team_rpc::DirectAssignment;
 
 use super::super::validation::session::{ApprovedLaunch, ReadyEvidenceReader, SenderRecoveryJournal};
 use super::{
-    ManagedSessionWorker, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError, SenderReconnect,
+    ManagedSessionWorker, OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview,
+    PreissuedSessionReviewError, SenderReconnect,
 };
 
 /// Only the deployment owner can select a role and its correlation pins.
@@ -30,6 +31,25 @@ pub enum HandoffRole<'a> {
     RecoverSender {
         journal: &'a SenderRecoveryJournal,
         connection: SenderReconnect,
+    },
+}
+
+/// Owner-issued inventory roles. Distinct from [`HandoffRole`] so preissued
+/// dispatch cannot accept exclusive owner assignments.
+pub enum OwnedHandoffRole<'a> {
+    /// Issue exclusive inventory and send on the enrolled attachment.
+    Sender {
+        rpc: &'a NatsConfig,
+        review: PreissuedSessionReview,
+        inventory: OwnedSessionAssignment,
+        assignment: DirectAssignment,
+    },
+    /// Issue exclusive inventory and consume one original from the assigned sender.
+    Recipient {
+        rpc: &'a NatsConfig,
+        review: PreissuedSessionReview,
+        inventory: OwnedSessionAssignment,
+        assignment: PreissuedAssignment,
     },
 }
 
@@ -73,6 +93,34 @@ where
                     ) => result.map(Some),
                 }
             }
+        }
+    }
+
+    /// Dispatch one owner-issued handoff by typed role. Only `Ok(Some(()))`
+    /// confirms protocol completion, including a signed decline. Cancellation
+    /// can return `Ok(None)` after a durable effect. Reconcile before retrying.
+    pub async fn run_owned_handoff_once(
+        self,
+        team: &async_nats::jetstream::Context,
+        role: OwnedHandoffRole<'_>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        match role {
+            OwnedHandoffRole::Recipient {
+                rpc,
+                review,
+                inventory,
+                assignment,
+            } => {
+                Box::pin(self.run_owned_session_assignment_once(rpc, team, review, inventory, assignment, shutdown))
+                    .await
+            }
+            OwnedHandoffRole::Sender {
+                rpc,
+                review,
+                inventory,
+                assignment,
+            } => Box::pin(self.run_owned_session_reply_once(rpc, team, review, inventory, assignment, shutdown)).await,
         }
     }
 }

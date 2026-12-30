@@ -451,12 +451,19 @@ source access and the plan before dispatch.
    `SessionLeaseClientConfig`. Grant the writer seal and open access to
    `SESSION_EVENTS`. Keep the primary completion and sender recovery journals
    on their own sealing authorities.
-1. Supply the supervisor's service identity in `SupervisedSessionScope`.
-   The signed-in reader is a person. The outcome writer is a service.
-   Build `ManagedAssignment` with independently resolved `ReadyLaunch` and
-   `PrimaryAccessPins`, a read-only approval connection, plan owners, host
-   and measured guest. The worker opens both watches on that connection
-   before opening the Session and checks the lease again after admission.
+1. Have the source owner issue three grants with separate IDs for the
+   same tenant, Session and plan digest. The supervisor and outcome writer
+   must be distinct services. The signed-in reader must be a person.
+1. Use `trogon_model_access::provider_connection::session_rpc` to build
+   `RegistryAssignmentPins` from the supervisor's `SupervisedSessionScope`,
+   the independently resolved `ReadyLaunch` and `PrimaryAccessPins`, and
+   the three `SourceAccessPins` in any order.
+1. Call `ManagedAssignment::from_registry` with those pins, a read-only
+   `AttemptApprovals` handle, the retained `RegistryReadyPlan`, the trusted
+   turn host and the measured guest. It opens the source watches. The
+   worker watches launch and primary approval before opening the Session
+   and checks the lease again after admission. On replacement, reopen
+   the registry and configuration readers and reuse the retained pins.
 1. In the gateway library, call `MonitoredSessionWriter::run_worker` with
    the three broker configurations, lease configuration, `SessionStorage`,
    assignment and shutdown token. It waits for the monitor to catch up,
@@ -475,7 +482,9 @@ source access and the plan before dispatch.
 
 ### Approve both sides of a managed handoff
 
-Enable `trusted-acp-peer` in the gateway library. Run
+Enable `trusted-acp-peer` in the gateway library. If you use
+`trogon-model-access` directly, enable both `session-monitor` and
+`trusted-acp-peer`. Run
 `MonitoredSessionWriter::run_preissued_handoff` for each side with a
 `MonitoredHandoff` from the gateway's `monitored_session_writer` module.
 Supply the monitor and writer identities described above, a restricted
@@ -525,10 +534,12 @@ withdrawn grant ends the turn. A direct RPC call reports busy during the
 reservation. Outside a reservation, RPC calls still require an approval
 that already exists.
 
-For an owner that issues an exclusive assignment at startup, use
-`run_owned_session_assignment_once` and `run_owned_session_reply_once`.
-Supply an `OwnedSessionAssignment` for each worker with that worker's
-runtime and expiry. Both workers still need separate turn approvals.
+For an owner that issues an exclusive assignment at startup, call
+`MonitoredSessionWriter::run_owned_handoff` with a `MonitoredOwnedHandoff`.
+Use `OwnedHandoffRole::Sender` or `OwnedHandoffRole::Recipient`. Resolve
+each worker's `OwnedSessionAssignment` from its own runtime inventory and
+expiry. Both workers still need separate turn approvals. This path has
+no sender recovery journal.
 
 With preissued assignments, use `run_journaled_session_reply_once` to
 retain the sender's request before dispatch. Bind the recovery journal
@@ -2848,7 +2859,17 @@ back at Quinn. A disposable TLS broker holds Team and Session history.
 A separate three-node TLS cluster serves Session sealing leases. The
 creator and supervisor use different identities. Every replacement
 supervisor opens a fresh invalidation watch before reading the Session.
-The key store and identity provider are local test fixtures.
+For preissued assignments, the autonomous, signed approval and decline
+cases run both agents through `MonitoredSessionWriter::run_preissued_handoff`.
+The owner-issued cases use `MonitoredSessionWriter::run_owned_handoff`.
+The gateway reexports both entry points from Model Access. The key store,
+model policy and identity provider are local test fixtures.
+
+Each Session has separate source grants for the supervisor, the person
+reading the Session and the service recording outcomes. Each worker opens
+the Agent revision and configuration again with a dedicated broker identity.
+It must match the retained plan digest and all three principals. A
+replacement uses the existing grants. It cannot issue new ones.
 
 1. Remy answers without operator input.
 2. The Team host passes a signed review choice to Remy before the untrusted
@@ -2863,8 +2884,12 @@ assertion can contain message text. A failed check, missing response or
 duplicate invocation fails the run.
 
 Add `--host-replacement` to stop the sender worker and replace the Team
-host after the model answers. The replacement recovers the sealed result
-without repeating the turn. Expect four passes and twelve adapter completions.
+host after the model answers. The test interrupts the original worker
+directly. The replacement uses the monitored `RecoverSender` role to
+confirm the sealed result without repeating the turn. The check then revokes
+the supervisor's source grant. The old lease must stop working and a fresh
+admission must fail. The other two principals retain their grants. Expect
+four passes and twelve adapter completions.
 
 ```sh
 mise run teams:live-handoff --apple --host-replacement
@@ -2895,9 +2920,11 @@ The host must reject the late answer. Only the assignment author calls
 the model. Neither Session receives a prompt. Expect eight passes and
 twenty-one completions.
 
-The issuer and TLS provider endpoints are local test participants.
-These checks cover delivery and operator control. They do not assess
-answer quality or exercise a deployed identity provider.
+The lost-response and withdrawal cases control the sender directly to
+interrupt the exchange. Owner-issued assignments use the separate owner
+API. The issuer, plan inputs and TLS provider endpoints are local test
+participants. These checks cover delivery and operator control. They do
+not assess answer quality or exercise a deployed identity provider.
 
 ### Check worker recovery and Session ownership
 

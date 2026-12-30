@@ -38,6 +38,10 @@ use trogon_secrets_service::{AdmissionLimit, SessionInvalidationPublisher, Tenan
 use trogon_session_store::LeasedSessionFactCodec;
 use trogon_std::time::SystemClock;
 
+use crate::provider_connection::monitored_session_writer::{
+    HandoffRole, MonitoredHandoff, MonitoredSessionWriter, MonitoredSessionWriterError, OwnedHandoffRole,
+};
+use crate::provider_connection::session_rpc::{ManagedAssignment, PreissuedSessionReviewError, SessionStorage};
 use crate::provider_connection::session_writer::{ManagedSessionFactCodec, ManagedSessionWriter};
 
 use custody::{FakeCurrent, FakeHistory, FakeTiers, FixtureAdmission, SharedKms, install_platform};
@@ -385,6 +389,70 @@ impl LeaseFixture {
             shutdown,
             tasks,
             _cluster: cluster,
+        }
+    }
+
+    /// Exercise the same monitored attachment as the Gateway. Only errors
+    /// from role execution can satisfy a negative handoff assertion.
+    pub(super) async fn run_handoff(
+        &self,
+        team: &async_nats::jetstream::Context,
+        storage: SessionStorage,
+        assignment: ManagedAssignment<super::super::plan::RecoveryOwners>,
+        role: HandoffRole<'_>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        let handoff = self.monitored(team, storage, assignment, role);
+        Self::role_result(
+            Box::pin(MonitoredSessionWriter::run_preissued_handoff(
+                handoff,
+                self.shutdown.child_token(),
+            ))
+            .await,
+        )
+    }
+
+    pub(super) async fn run_owned_handoff(
+        &self,
+        team: &async_nats::jetstream::Context,
+        storage: SessionStorage,
+        assignment: ManagedAssignment<super::super::plan::RecoveryOwners>,
+        role: OwnedHandoffRole<'_>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        let handoff = self.monitored(team, storage, assignment, role);
+        Self::role_result(
+            Box::pin(MonitoredSessionWriter::run_owned_handoff(
+                handoff,
+                self.shutdown.child_token(),
+            ))
+            .await,
+        )
+    }
+
+    fn monitored<'a, R>(
+        &'a self,
+        team: &'a async_nats::jetstream::Context,
+        storage: SessionStorage,
+        assignment: ManagedAssignment<super::super::plan::RecoveryOwners>,
+        role: R,
+    ) -> MonitoredHandoff<'a, super::super::plan::RecoveryOwners, R> {
+        MonitoredHandoff {
+            monitor: &self.monitor,
+            writer: &self.writer_nats,
+            team,
+            lease: self.writer_config.clone(),
+            storage,
+            assignment,
+            role,
+        }
+    }
+
+    fn role_result(
+        result: Result<Option<()>, MonitoredSessionWriterError>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        match result {
+            Ok(result) => Ok(result),
+            Err(MonitoredSessionWriterError::Handoff(error)) => Err(error),
+            Err(error) => panic!("monitored handoff failed outside role execution: {error}"),
         }
     }
 

@@ -121,7 +121,7 @@ fn check_scope(
     Ok(())
 }
 
-fn require_authenticated(nats: &NatsConfig) -> Result<(), ManagedSessionWriterError> {
+pub(super) fn require_authenticated(nats: &NatsConfig) -> Result<(), ManagedSessionWriterError> {
     let Ok(NatsTls::Enabled { client_cert, .. }) = &nats.tls else {
         return Err(ManagedSessionWriterError::Unauthenticated);
     };

@@ -20,6 +20,8 @@ use crate::provider_connection::custody_inventory::ProviderCustodyInventory;
 use crate::provider_connection::history::ProviderConnectionHistory;
 use crate::provider_connection::session_writer::{ManagedSessionFactCodec, ManagedSessionWriter};
 use crate::provider_connection::settings_rpc::SettingsError;
+#[cfg(test)]
+use crate::provider_connection::transport::ProviderTransport;
 use crate::provider_connection::validation::ProviderValidationReceipts;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 use crate::provider_connection::validation::session::ApprovedPrimaryAccess;
@@ -51,6 +53,9 @@ pub struct ManagedAssignment<O> {
     pub owners: Arc<O>,
     pub host: TurnHost,
     pub guest: BoundHost,
+    /// Test-only one-shot TLS transport installed onto Session routes at attach.
+    #[cfg(test)]
+    pub(crate) turn_transport: Option<ProviderTransport>,
 }
 
 impl SessionStorage {
@@ -160,6 +165,8 @@ impl SessionStorage {
             owners,
             host,
             guest,
+            #[cfg(test)]
+            turn_transport,
         } = assignment;
         if scope.tenant != access.tenant || scope.key != access.key {
             return Err(SettingsError::Policy);
@@ -173,6 +180,10 @@ impl SessionStorage {
             .await
             .map_err(|_| SettingsError::History)?;
         let routes = Arc::new(self.provider_routes(launch).await?);
+        #[cfg(test)]
+        if let Some(transport) = turn_transport {
+            routes.set_turn_transport(transport);
+        }
         let (_, lease) = routes
             .authorize_managed_worker(&runtime, &access, &host, guest.component.digest().as_bytes())
             .await

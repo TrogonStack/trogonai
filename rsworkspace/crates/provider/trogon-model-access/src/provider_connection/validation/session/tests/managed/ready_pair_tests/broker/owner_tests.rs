@@ -170,7 +170,7 @@ async fn worker_acp_grants_confine_prompts_and_deny_response_forgery_over_tls() 
 #[tokio::test]
 async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals() {
     let broker = Broker::start().await;
-    let approval_keys = [
+    let authority_keys = [
         &broker.launch_issuer,
         &broker.primary_issuer,
         &broker.scheduler_issuer,
@@ -178,6 +178,7 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
         &broker.source_issuer,
         &broker.turn_issuer,
         &broker.approval_reader,
+        &broker.plan_reader,
     ];
     for separate in [
         &broker.service,
@@ -187,12 +188,12 @@ async fn approval_identities_confine_role_writes_and_host_cannot_forge_approvals
         broker.worker_key("quinn"),
         broker.worker_key("remy"),
     ] {
-        for key in approval_keys {
+        for key in authority_keys {
             assert_ne!(key.public_key(), separate.public_key());
         }
     }
-    for (index, left) in approval_keys.iter().enumerate() {
-        for right in &approval_keys[index + 1..] {
+    for (index, left) in authority_keys.iter().enumerate() {
+        for right in &authority_keys[index + 1..] {
             assert_ne!(left.public_key(), right.public_key());
         }
     }
@@ -380,4 +381,27 @@ async fn agent_clients_keep_assigned_sessions_and_deny_cross_session_use() {
         denied_subscription(&agent, &mut errors, &turn).await;
         denied_publish(&agent, &mut errors, &turn).await;
     }
+}
+
+#[tokio::test]
+async fn plan_reader_cannot_publish_sources_or_read_approval_and_session_history() {
+    let broker = Broker::start().await;
+    let (client, mut errors) = client_with_errors(&broker, &broker.plan_reader).await;
+    for subject in [
+        "fixture.team.registry.probe",
+        "fixture.team.configurations.probe",
+        "$JS.API.STREAM.MSG.GET.PROVIDER_ATTEMPT_APPROVALS",
+        "$JS.API.STREAM.MSG.GET.SESSION_EVENTS",
+        "$JS.API.CONSUMER.CREATE.TEAM_AGENT_CONFIG",
+        "$KV.TEAM_SESSION_ASSIGNMENTS.probe",
+    ] {
+        denied_publish(&client, &mut errors, subject).await;
+    }
+    denied_publish(
+        &client,
+        &mut errors,
+        &format!("{}.model-access.approvals.source.probe", broker.account_id),
+    )
+    .await;
+    denied_subscription(&client, &mut errors, "_INBOX.issuer.>").await;
 }

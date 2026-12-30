@@ -8,6 +8,7 @@ mod joined_tests;
 mod lease_fixture;
 mod peer;
 mod preissued_tests;
+mod source_owners;
 
 pub(in super::super) use broker::Broker;
 use host::Host;

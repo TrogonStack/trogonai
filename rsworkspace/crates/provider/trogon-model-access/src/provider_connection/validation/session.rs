@@ -297,6 +297,13 @@ impl<E: ReadyEvidenceReader, L: ReadyLaunchAuthority> SessionRoutes<E, L> {
         self
     }
 
+    /// Install a one-shot local TLS transport for a measured turn.
+    /// Production code never calls this; attach paths and fixtures own the handoff.
+    #[cfg(test)]
+    pub(crate) fn set_turn_transport(&self, transport: crate::provider_connection::transport::ProviderTransport) {
+        *self.turn_transport.lock().unwrap() = Some(transport);
+    }
+
     /// Install a one-shot gate between the two authorized evidence reads.
     /// Production code never calls this; it exists only for deterministic race tests.
     #[cfg(test)]

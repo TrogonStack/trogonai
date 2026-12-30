@@ -5,6 +5,8 @@ mod client;
 pub use client::{CaptureDecision, DecisionRequest, MessagesEndpoint, native_responses_model};
 mod managed;
 pub use managed::ManagedSessionWorker;
+mod registry_assignment;
+pub use registry_assignment::{RegistryAssignmentPins, RegistryOwners};
 mod storage;
 pub use storage::{ManagedAssignment, SessionStorage};
 #[cfg(any(test, feature = "team-sessions"))]
@@ -20,7 +22,7 @@ mod sender_record;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_recovery;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-pub use handoff::HandoffRole;
+pub use handoff::{HandoffRole, OwnedHandoffRole};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use preissued_review::{
     OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError,

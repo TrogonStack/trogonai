@@ -12,9 +12,8 @@ use trogon_session_plan::{
     AgentProvisionCommand, AgentRevisionAuthorityLease, AgentRevisionHistoryConfig, AgentRevisionPlanSource,
     AgentRevisionReader, AgentRevisionWriter, DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter,
     ManagedPrimaryResolver, ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease,
-    ModelSelectionRuntime, PlanError, PlanOwnerContext, PlanOwners, ReadyPlanOwners, RegisteredPlanDecoder,
-    RegistryReadyPlan, ScopedSessionSource, VerifiedPlanSourceLease, provision_agent_configuration_artifact_stream,
-    provision_agent_revision_history_stream,
+    ModelSelectionRuntime, PlanError, PlanOwnerContext, PlanOwners, RegisteredPlanDecoder, RegistryReadyPlan,
+    VerifiedPlanSourceLease, provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
     wire::{agent, plan},
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
@@ -442,7 +441,7 @@ impl SessionAdmissionLease for Owners {
 }
 
 pub(super) type RecoveryOwners =
-    ReadyPlanOwners<ScopedSessionSource<ApprovalLease>, RegistryReadyPlan<ModelSelectionRuntime, ApprovalLease>>;
+    crate::provider_connection::session_rpc::RegistryOwners<ModelSelectionRuntime, ApprovalLease>;
 
 impl Inventory {
     // Keep only the independently provisioned runtime, project and model pins.

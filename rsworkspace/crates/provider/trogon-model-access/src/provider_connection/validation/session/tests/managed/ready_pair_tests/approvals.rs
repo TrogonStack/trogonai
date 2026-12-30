@@ -4,10 +4,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream::Context;
 
-use super::{Broker, ManagedSession, Routes};
+use super::super::plan;
+use super::{Broker, ManagedSession, Routes, grants::harness::turn};
 use crate::provider_connection::validation::session::{
-    ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, PrimaryAccessPins, ReadyLaunch, TenantAccount,
-    approval_stream_config, tests::AUTHORITY_LIFETIME,
+    ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, PrimaryAccessPins, ReadyLaunch,
+    TenantAccount, TurnAccessPins, approval_stream_config, managed_turn_pins, tests::AUTHORITY_LIFETIME,
 };
 
 pub(super) async fn provision(js: &Context, tenant: &TenantAccount) {
@@ -45,6 +46,7 @@ impl Broker {
 }
 
 pub(super) struct Issued {
+    pub(super) sources: Option<super::source_owners::SourceOwners>,
     launch: ReadyLaunch,
     primary: PrimaryAccessPins,
     execution_revision: u64,
@@ -71,7 +73,13 @@ impl Issued {
         };
         let execution_revision = session.launch_revision.expect("launch approved before Ready");
         let model_revision = models.approve_primary(&primary, expires).await.unwrap();
+        let sources = if broker.leases.is_some() {
+            Some(super::source_owners::SourceOwners::issue(broker, session, routes).await)
+        } else {
+            None
+        };
         Self {
+            sources,
             launch,
             primary,
             execution_revision,
@@ -112,3 +120,38 @@ impl Issued {
 }
 
 mod tests;
+
+pub(super) async fn approve_exact_turn(
+    broker: &Broker,
+    session: &ManagedSession,
+    routes: &Routes,
+    route: &crate::provider_connection::validation::session::VerifiedReadyRoute,
+    turn_id: uuid::Uuid,
+    prompt: &str,
+) {
+    let actor = turn::caller(session, routes);
+    let pins = managed_turn_pins(ManagedTurnDriveParts {
+        actor: &actor,
+        outcome_writer: plan::outcome_writer(),
+        key: session.history.key.clone(),
+        plan_digest: *route.identity().plan_digest(),
+        execution_attempt_id: &route.launch().attempt,
+        started_digest: route.launch().start_digest,
+        request_id: turn_id,
+        prompt_text: prompt,
+    })
+    .unwrap();
+    let issuer = AttemptApprovals::open(&broker.turn_issuer().await, routes.tenant.clone())
+        .await
+        .unwrap();
+    issuer
+        .approve_turn(
+            &TurnAccessPins {
+                tenant: routes.tenant.clone(),
+                pins,
+            },
+            expiry(),
+        )
+        .await
+        .unwrap();
+}
