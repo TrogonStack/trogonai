@@ -7,8 +7,8 @@ use trogonai_harness_contracts::provider::names_quota_exhaustion;
 use trogonai_harness_host::http::HttpResponse;
 use trogonai_harness_types::json::is_strict_document;
 
-use super::Requests;
 use super::constants::MAX_REFUSAL_BYTES;
+use super::{RequestFailure, Requests};
 use crate::jsonrpc::ProviderFailure;
 
 pub(super) fn refusal(response: &mut HttpResponse, requests: &Arc<Requests>) -> ProviderFailure {
@@ -41,7 +41,7 @@ pub(super) fn refusal(response: &mut HttpResponse, requests: &Arc<Requests>) -> 
                 if let Some(reason) = body.take().and_then(|bytes| classify(status, &bytes))
                     && let Ok(mut failure) = requests.failure.lock()
                 {
-                    *failure = Some(reason);
+                    *failure = Some(RequestFailure::Http { status, reason });
                 }
             }
             Poll::Pending => {}

@@ -29,8 +29,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use trogonai_harness_config::{MaxAgentSteps, Registry};
-use trogonai_harness_contracts::HostToolConcurrency;
 use trogonai_harness_contracts::permission::PermissionMode;
+use trogonai_harness_contracts::{HostToolConcurrency, ProviderError};
 use trogonai_harness_tooling::host_tool_runtime::HostToolRuntime;
 use trogonai_harness_types::{
     Credential, CredentialSource, Message, ModelId, ProviderId, ReasoningEffort, ToolCall, ToolName,
@@ -48,6 +48,7 @@ use crate::wasm_sessions::{VolatileStore, WasmSessionBackend};
 use crate::wire::{AcpMethod, InitializeRequest, ProtocolVersion};
 use trogonai_harness_agent::context_contract::{EmptyContextProvider, Registry as ContextRegistry};
 use trogonai_harness_agent::launch_config::LaunchConfig;
+use trogonai_harness_agent::provider_stream_failure::{ProviderStreamFailureKind, is_context_overflow_failure};
 use trogonai_harness_agent::runtime_config::{HistoryStrategy, StepPacing};
 use trogonai_harness_config::PromptPolicy;
 use trogonai_harness_gateway::{ChatUrl, GatewayProvider};
@@ -267,6 +268,7 @@ impl HostedRoute {
                     version: 1,
                     features: &[
                         "structuredHistory",
+                        "autoFitContext",
                         "exportHistory",
                         "trackCorrections",
                         "reconcileTools",
@@ -308,7 +310,21 @@ pub(crate) struct Requests {
     pub(crate) continuation: continuation::Continuation,
     result_pictures: std::sync::OnceLock<pictures::ResultPictures>,
     approved: std::sync::atomic::AtomicBool,
-    failure: Mutex<Option<ProviderFailure>>,
+    failure: Mutex<Option<RequestFailure>>,
+}
+
+#[derive(Clone, Copy)]
+enum RequestFailure {
+    Http { status: u16, reason: ProviderFailure },
+    Other(ProviderFailure),
+}
+
+impl RequestFailure {
+    fn report(self) -> ProviderFailure {
+        match self {
+            Self::Http { reason, .. } | Self::Other(reason) => reason,
+        }
+    }
 }
 
 impl Requests {
@@ -319,7 +335,34 @@ impl Requests {
     pub(crate) fn failure(&self) -> Option<ProviderFailure> {
         self.failure
             .lock()
-            .map_or(Some(ProviderFailure::OutcomeUnknown), |value| *value)
+            .map_or(Some(ProviderFailure::OutcomeUnknown), |value| {
+                value.map(RequestFailure::report)
+            })
+    }
+
+    pub(crate) fn recover_overflow(&self, error: &ProviderError) -> bool {
+        let Ok(mut failure) = self.failure.lock() else {
+            return false;
+        };
+        let Some(RequestFailure::Http {
+            status: 400 | 413 | 422,
+            ..
+        }) = *failure
+        else {
+            return false;
+        };
+        let overflow = match error {
+            ProviderError::Upstream { status: 413, .. } => true,
+            ProviderError::BadRequest(detail) => {
+                is_context_overflow_failure(ProviderStreamFailureKind::InvalidRequest, Some(detail))
+            }
+            _ => false,
+        };
+        if !overflow {
+            return false;
+        }
+        *failure = None;
+        true
     }
 }
 
@@ -361,19 +404,24 @@ impl<T: HttpTransport> HttpTransport for HostedTransport<T> {
             Err(error) => Err(error),
         };
         let failure = match &mut response {
-            Ok(response) if response.is_success() => reported,
-            Ok(response) => Some(failure::refusal(response, &self.requests)),
-            Err(HttpError::Timeout | HttpError::StreamStalled) => Some(ProviderFailure::Timeout),
-            Err(HttpError::Transport {
-                possibly_delivered: false,
-                ..
-            }) => Some(ProviderFailure::ConnectionFailed),
-            Err(HttpError::Transport {
-                possibly_delivered: true,
-                ..
-            }) => Some(ProviderFailure::OutcomeUnknown),
-            Err(HttpError::InvalidRequest(_)) => Some(ProviderFailure::InvalidRequest),
-            Err(HttpError::Cancelled) => None,
+            Ok(response) if response.is_success() => reported.map(RequestFailure::Other),
+            Ok(response) => Some(RequestFailure::Http {
+                status: response.status,
+                reason: failure::refusal(response, &self.requests),
+            }),
+            Err(error) => Some(RequestFailure::Other(match error {
+                HttpError::Timeout | HttpError::StreamStalled => ProviderFailure::Timeout,
+                HttpError::Transport {
+                    possibly_delivered: false,
+                    ..
+                } => ProviderFailure::ConnectionFailed,
+                HttpError::Transport {
+                    possibly_delivered: true,
+                    ..
+                } => ProviderFailure::OutcomeUnknown,
+                HttpError::InvalidRequest(_) => ProviderFailure::InvalidRequest,
+                HttpError::Cancelled => return response,
+            })),
         };
         if let Ok(mut recorded) = self.requests.failure.lock() {
             *recorded = failure;
@@ -389,6 +437,8 @@ struct Options {
     max_steps: NonZeroUsize,
     #[serde(default)]
     history: Vec<HistoryMessage>,
+    #[serde(default)]
+    auto_fit_context: bool,
     #[serde(default)]
     export_history: bool,
     #[serde(default)]
@@ -409,6 +459,7 @@ struct Options {
 pub(crate) struct HostedTurn {
     pub requests: Arc<Requests>,
     pub history: Vec<Message>,
+    pub(crate) auto_fit_context: bool,
     pub batch: Arc<Mutex<Vec<ToolCall>>>,
     pub approvals: Mutex<std::collections::HashMap<trogonai_harness_types::ToolCallId, ToolCall>>,
     pub corrections: Arc<Mutex<Vec<String>>>,
@@ -505,6 +556,7 @@ impl HostedTurn {
             Self {
                 requests,
                 history,
+                auto_fit_context: options.auto_fit_context,
                 exclusive_tools,
                 result_limit,
                 json_responses: options.json_responses,
@@ -617,3 +669,6 @@ pub(crate) fn admit_request<T>(
 
 #[cfg(test)]
 mod v2_tests;
+
+#[cfg(test)]
+mod context_tests;

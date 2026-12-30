@@ -177,6 +177,52 @@ fn missing_receipt_after_dispatch_is_unknown_even_on_cancel() {
 }
 
 #[test]
+fn late_receipt_and_repeated_prompt_cannot_replay_a_cancelled_dispatch() {
+    let provider = Provider::hosted(vec![Reply::Tools(vec![
+        ("sent", "send", json!({"to":"one"})),
+        ("later", "send", json!({"to":"two"})),
+    ])]);
+    let home = tempfile::tempdir().expect("home");
+    let mut client = AcpClient::start(launch(provider.url(), home.path()));
+    let id = session(&mut client, reconciled(3));
+    let request = client.begin_prompt(&id, "Send the message");
+    let deadline = Instant::now() + FRAME_WAIT;
+    let dispatched = loop {
+        let frame = client
+            .frames
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("dispatch");
+        match frame["method"].as_str() {
+            Some("session/request_permission") => client.allow_once(&frame),
+            Some("_libtrogonai/before_model_call" | "_libtrogonai/before_tool_call") => {
+                client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"messages":[]}}));
+            }
+            Some("_libtrogonai/tool_call") => {
+                assert_eq!(frame["params"]["toolCallId"], "sent");
+                break frame["id"].clone();
+            }
+            _ => assert!(frame.get("id").is_none(), "{frame}"),
+        }
+    };
+    client.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}}));
+    let outcome = finish(&mut client, request, |method, _| panic!("unexpected {method}"));
+    let receipt = &outcome["error"]["data"];
+    assert_eq!(receipt["code"], "TOOL_OUTCOME_UNKNOWN", "{outcome}");
+    assert_eq!(
+        receipt["toolBatches"],
+        json!([[
+            {"toolCallId":"sent","name":"send","outcome":"unknown"},
+            {"toolCallId":"later","name":"send","outcome":"not_dispatched"}
+        ]])
+    );
+    client.send(&json!({"jsonrpc":"2.0","id":dispatched,"result":{"toolCallId":"sent","content":"ok"}}));
+    let repeated = client.begin_prompt(&id, "Send the message");
+    let rejected = finish(&mut client, repeated, |method, _| panic!("replayed {method}"));
+    assert_eq!(rejected["error"]["code"], -32602, "{rejected}");
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[test]
 fn correction_marks_only_pending_siblings_and_keeps_the_final_receipt() {
     let provider = Provider::hosted(vec![
         Reply::Tools(vec![

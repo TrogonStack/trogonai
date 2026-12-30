@@ -255,8 +255,12 @@ where
             .flatten()
             .map(|profile| profile.managed_skills_dir())
             .unwrap_or_default();
-        let capability_search = trogonai_harness_tools::capability_search::CapabilitySearchTool::new(managed_skills)
-            .with_symlink_authorities(self.ctx.cfg.skill_symlink_authorities.clone());
+        let mut capability_search =
+            trogonai_harness_tools::capability_search::CapabilitySearchTool::new(managed_skills)
+                .with_symlink_authorities(self.ctx.cfg.skill_symlink_authorities.clone());
+        if self.ctx.no_skills {
+            capability_search = capability_search.without_skills();
+        }
         let file_mutations = self.ctx.deps.host.directories().map(|directories| {
             trogonai_harness_agent::tool_runtime::FileMutationMachine {
                 environment: trogonai_harness_tooling::mutation_commit::ApplyEnvironment {
