@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadStreamRequest, ReadStreamResponse, StreamAppend,
-    StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, ReadStreamRequest, ReadStreamResponse,
+    StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer_service::{PeerApplication, PeerClock, PeerPortError, PeerService};
 use trogonai_proto::peers::v1alpha1 as proto;
@@ -267,7 +267,7 @@ async fn preparation_stops_after_one_retry_and_orphans_both_conflicting_candidat
     assert!(matches!(
         app.prepare_batch(&f.bob, prepare(&f)).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Append(InterleavingError::Store(source))
+            CommandError::Store(StoreError::Append(InterleavingError::Store(source)))
         )) if f.store.classify_append_failure(&source) == AppendFailure::WriteConflict
     ));
     assert_eq!(

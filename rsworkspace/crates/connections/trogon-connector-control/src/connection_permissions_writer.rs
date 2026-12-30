@@ -22,7 +22,7 @@ use trogon_decider::{
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandId, EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError,
-    EventType, ReadFrom, ReadStreamRequest, StreamEvent, StreamPosition, StreamRead as _,
+    EventType, ReadFrom, ReadStreamRequest, StoreError, StreamEvent, StreamPosition, StreamRead as _,
 };
 use trogon_identity_types::{PrincipalId as IdentityPrincipalId, SubjectPrincipalId};
 use trogonai_proto::connections::types::v1alpha1::{self as types, ConnectionUseMode};
@@ -637,8 +637,10 @@ where
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decide(error) => ConnectionPermissionWriteError::Command(error),
-                    CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_)) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
+                        ConnectionPermissionWriteError::Command(error)
+                    }
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
                         ConnectionPermissionWriteError::AlreadyInitialized
                     }
                     other => ConnectionPermissionWriteError::Append(Box::new(other)),
@@ -696,8 +698,10 @@ where
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decide(error) => ConnectionPermissionWriteError::Command(error),
-                    CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_)) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
+                        ConnectionPermissionWriteError::Command(error)
+                    }
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
                         ConnectionPermissionWriteError::RevisionConflict
                     }
                     other => ConnectionPermissionWriteError::Append(Box::new(other)),
@@ -754,8 +758,10 @@ where
                     return Ok(revision);
                 }
                 Err(match error {
-                    CommandError::Decide(error) => ConnectionPermissionWriteError::Command(error),
-                    CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_)) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
+                        ConnectionPermissionWriteError::Command(error)
+                    }
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
                         ConnectionPermissionWriteError::RevisionConflict
                     }
                     other => ConnectionPermissionWriteError::Append(Box::new(other)),

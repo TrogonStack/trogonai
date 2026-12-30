@@ -2,7 +2,7 @@
 
 use std::fmt::Display;
 
-use trogon_decider_runtime::CommandError;
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, StoreError};
 use trogon_project_membership_domain::{
     EstablishProjectMembershipError, GrantProjectRoleError, RevokeProjectRoleError,
 };
@@ -67,14 +67,16 @@ where
     DE: Display,
 {
     match error {
-        CommandError::Decide(refusal) => ServiceError::Refused {
+        CommandError::Decision(DecisionError::Decide(refusal)) => ServiceError::Refused {
             code: refusal.code().to_owned(),
             message: refusal.to_string(),
         },
-        CommandError::Unauthorized(error) => ServiceError::Denied(error.to_string()),
-        CommandError::Overloaded(error) => ServiceError::Overloaded(error.to_string()),
-        CommandError::PreconditionConflict(error) => ServiceError::Conflict(error.to_string()),
-        CommandError::Append(error) => {
+        CommandError::Admission(AdmissionError::Unauthorized(error)) => ServiceError::Denied(error.to_string()),
+        CommandError::Admission(AdmissionError::Overloaded(error)) => ServiceError::Overloaded(error.to_string()),
+        CommandError::Admission(AdmissionError::PreconditionConflict(error)) => {
+            ServiceError::Conflict(error.to_string())
+        }
+        CommandError::Store(StoreError::Append(error)) => {
             let text = error.to_string();
             if is_conflict(&error) {
                 ServiceError::Conflict(text)
@@ -82,8 +84,8 @@ where
                 ServiceError::Storage(text)
             }
         }
-        CommandError::ReadSnapshot(error) => ServiceError::Storage(error.to_string()),
-        CommandError::ReadStream(error) => ServiceError::Storage(error.to_string()),
+        CommandError::Store(StoreError::ReadSnapshot(error)) => ServiceError::Storage(error.to_string()),
+        CommandError::Store(StoreError::ReadStream(error)) => ServiceError::Storage(error.to_string()),
         other => ServiceError::Internal(other.to_string()),
     }
 }

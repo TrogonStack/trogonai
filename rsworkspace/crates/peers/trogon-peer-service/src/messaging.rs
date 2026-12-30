@@ -12,7 +12,7 @@ use crate::{
     scoped_peer_store::ScopedPeerStore,
 };
 use buffa::MessageField;
-use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
+use trogon_decider_runtime::{CommandAuthorizer, CommandError, DecisionError, StreamAppend, StreamRead};
 use trogon_peer::{BatchId, IdempotencyKey, MessageError, MessageId, PeerId, SendMessage, TrustedPeerOwner};
 use trogon_peer_context::PeerContext;
 use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as proto};
@@ -107,9 +107,9 @@ where
                 .and_then(|e| e.message.as_option())
                 .cloned()
                 .ok_or(PeerApplicationError::Scope)?,
-            Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyAccepted(entry)))) => {
-                entry.message.as_option().cloned().ok_or(PeerApplicationError::Scope)?
-            }
+            Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                MessageError::AlreadyAccepted(entry),
+            )))) => entry.message.as_option().cloned().ok_or(PeerApplicationError::Scope)?,
             Err(error) => return Err(error),
         };
         Ok(proto::SendResponse {

@@ -11,8 +11,8 @@ use trogon_decider::{
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, ConflictRetryLimit,
-    EventIdentity, Headers, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition,
-    StreamRead, StreamWritePrecondition,
+    DecisionError, EventIdentity, Headers, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent,
+    StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_proto::issues::v1::TransferStageSeal;
 
@@ -317,11 +317,11 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
             .await
         {
             Ok(_) => continue,
-            Err(CommandError::Decide(PrefixError::Recorded)) => return Ok(()),
-            Err(
-                CommandError::Decide(PrefixError::Divergent)
-                | CommandError::Terminal(IssueTransferPrefixOutcome::Deleted),
-            ) => {
+            Err(CommandError::Decision(DecisionError::Decide(PrefixError::Recorded))) => return Ok(()),
+            Err(CommandError::Decision(
+                DecisionError::Decide(PrefixError::Divergent)
+                | DecisionError::Terminal(IssueTransferPrefixOutcome::Deleted),
+            )) => {
                 return Err(ContentError::Collision.into());
             }
             Err(error) => return Err(error.into()),
@@ -388,10 +388,11 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decide(PrefixError::Recorded)) => Ok(()),
-        Err(
-            CommandError::Decide(PrefixError::Divergent) | CommandError::Terminal(IssueTransferPrefixOutcome::Deleted),
-        ) => Err(ContentError::Collision.into()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Decide(PrefixError::Recorded))) => Ok(()),
+        Err(CommandError::Decision(
+            DecisionError::Decide(PrefixError::Divergent)
+            | DecisionError::Terminal(IssueTransferPrefixOutcome::Deleted),
+        )) => Err(ContentError::Collision.into()),
         Err(error) => Err(error.into()),
     }
 }

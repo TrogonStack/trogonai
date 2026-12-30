@@ -5,7 +5,7 @@ use board_domain::{
     issue::{Issue, IssueStatus, NewIssue},
     issue_relationships::{RelationshipAction, RelationshipCommand, RelationshipEvent, RelationshipEventCase, v1},
 };
-use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
+use trogon_decider_runtime::{CommandError, Headers, StoreError, StreamPosition};
 
 use super::feed::FeedError;
 use crate::{Store, access::Caller, relationship_scope::IssueRef, test_support::Server};
@@ -113,7 +113,7 @@ async fn relationship_write_conflicts_only_with_another_relationship_write() {
         .execute()
         .await;
     assert!(
-        matches!(moved, Err(CommandError::Append(FeedError::Conflict))),
+        matches!(moved, Err(CommandError::Store(StoreError::Append(FeedError::Conflict)))),
         "{moved:?}"
     );
 }

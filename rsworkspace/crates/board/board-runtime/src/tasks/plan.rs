@@ -6,7 +6,7 @@ use board_domain::task_plan::{PlanError, RecordTaskPlan, TaskPlanState, plan_id}
 use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadState};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Headers};
 use trogonai_proto::board::tasks::v1::{TaskPlanEvent, TaskPlanRecorded};
 use ulid::Ulid;
 
@@ -263,7 +263,7 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(Some(command.receipt.threads)),
-            Err(CommandError::Terminal(recorded)) => Ok(Some(command.resolve(recorded)?)),
+            Err(CommandError::Decision(DecisionError::Terminal(recorded))) => Ok(Some(command.resolve(recorded)?)),
             Err(error) => {
                 let error = anyhow::Error::from(error);
                 if is_revision_conflict(&error) {

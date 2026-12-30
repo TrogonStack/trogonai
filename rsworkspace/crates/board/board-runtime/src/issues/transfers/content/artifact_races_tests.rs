@@ -4,7 +4,7 @@ use board_domain::artifact::{
     task_outputs::{SaveTaskOutputs, SaveTaskOutputsError},
 };
 use tokio::sync::Barrier;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 use crate::{Family, Store, test_support::Server};
 
@@ -47,9 +47,9 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     .await
                 {
                     Ok(_) => Ok(true),
-                    Err(CommandError::Decide(SaveTaskOutputsError::Artifact(ArtifactError::TransferFenceConflict))) => {
-                        Ok(false)
-                    }
+                    Err(CommandError::Decision(DecisionError::Decide(SaveTaskOutputsError::Artifact(
+                        ArtifactError::TransferFenceConflict,
+                    )))) => Ok(false),
                     Err(error) => Err(anyhow::Error::from(error)),
                 }
             } else {
@@ -68,7 +68,9 @@ async fn artifact_edits_and_task_outputs_cannot_land_after_a_source_fence() -> R
                     .await
                 {
                     Ok(_) => Ok(true),
-                    Err(CommandError::Decide(ArtifactError::TransferFenceConflict)) => Ok(false),
+                    Err(CommandError::Decision(DecisionError::Decide(ArtifactError::TransferFenceConflict))) => {
+                        Ok(false)
+                    }
                     Err(error) => Err(anyhow::Error::from(error)),
                 }
             }

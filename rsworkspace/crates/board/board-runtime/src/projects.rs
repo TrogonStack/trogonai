@@ -15,7 +15,7 @@ use board_domain::project::{
     ProjectLifecycle, ProjectMembership, ProjectMilestone, ProjectProgress, ProjectState,
 };
 use std::collections::BTreeMap;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReplayError};
 
 pub use board_domain::project::{
     PROJECT_CALCULATION_SCOPE_VISIBLE_MEMBERS, ProjectHealth as Health, ProjectLifecycle as Lifecycle,
@@ -93,8 +93,11 @@ impl Store {
         .await;
         match result {
             Ok(executed) => Ok(executed.state().project(&command.project_id).cloned()),
-            Err(CommandError::Decide(ProjectError::Unchanged)) => Ok(None),
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(ProjectError::Unchanged))) => Ok(None),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

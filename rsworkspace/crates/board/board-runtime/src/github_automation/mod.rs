@@ -13,7 +13,7 @@ pub use board_domain::github_automation::{
 
 use anyhow::Result;
 use board_domain::github_automation::{GitHubAutomationCommand, GitHubAutomationEvent};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReplayError};
 
 use crate::Store;
 
@@ -83,10 +83,13 @@ impl Store {
         .await;
         match result {
             Ok(executed) => Ok(executed.into_state()),
-            Err(CommandError::Decide(GitHubAutomationError::AlreadyApplied)) => {
+            Err(CommandError::Decision(DecisionError::Decide(GitHubAutomationError::AlreadyApplied))) => {
                 self.github_automation_state(board).await
             }
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Err(error.into()),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

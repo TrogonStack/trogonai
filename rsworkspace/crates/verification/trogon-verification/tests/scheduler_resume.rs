@@ -3,10 +3,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use tokio::sync::Notify;
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, Decider, EventData, EventDecode, Evolve,
-    ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse, Snapshot, SnapshotRead,
-    SnapshotWrite, StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
-    TokioSnapshotTaskScheduler, WriteSnapshotRequest,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, Decider, DecisionError, EventData,
+    EventDecode, Evolve, ReadFrom, ReadSnapshotRequest, ReadSnapshotResponse, ReadStreamRequest, ReadStreamResponse,
+    Snapshot, SnapshotRead, SnapshotWrite, StoreError, StreamAppend, StreamEvent, StreamPosition, StreamRead,
+    StreamWritePrecondition, TokioSnapshotTaskScheduler, WriteSnapshotRequest,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::{
@@ -147,11 +147,11 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert_eq!(attempted.observed, Some(paused_position));
     assert!(matches!(
         attempted.result,
-        Err(CommandError::Append(SchedulerError::OptimisticConcurrencyConflict {
+        Err(CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict {
             id: stream_id,
             expected: StreamWritePrecondition::At(previous),
             current_position: Some(current),
-        })) if stream_id == id.to_string() && previous == paused_position && current == removed_position
+        }))) if stream_id == id.to_string() && previous == paused_position && current == removed_position
     ));
 
     let fresh = connect_store(server.client().await).await?.event_store;
@@ -195,7 +195,9 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert_eq!(recovered.observed, Some(removed_position));
     assert!(matches!(
         recovered.result,
-        Err(CommandError::Terminal(ScheduleOutcome::Removed))
+        Err(CommandError::Decision(DecisionError::Terminal(
+            ScheduleOutcome::Removed
+        )))
     ));
     assert_eq!(
         fresh

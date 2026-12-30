@@ -1,6 +1,8 @@
 use async_nats::header::{NATS_EXPECTED_LAST_SUBJECT_SEQUENCE, NATS_MESSAGE_ID};
 use trogon_decider_nats::{StreamSubject, TROGON_EVENT_TYPE, append_stream};
-use trogon_decider_runtime::{CommandError, CommandExecution, ImmediateSnapshotTaskScheduler, SnapshotTypeName};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, DecisionError, ImmediateSnapshotTaskScheduler, SnapshotTypeName, StoreError,
+};
 use trogon_nats::jetstream::mocks::MockJetStreamPublishMessage;
 
 use super::*;
@@ -141,11 +143,11 @@ async fn mock_scheduler_store_covers_crud_and_read_model() {
         .unwrap_err();
     assert!(matches!(
         deleted_error,
-        CommandError::Append(SchedulerError::OptimisticConcurrencyConflict {
+        CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict {
             expected: StreamWritePrecondition::NoStream,
             current_position: Some(_),
             ..
-        })
+        }))
     ));
 }
 
@@ -173,7 +175,7 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
     .unwrap_err();
     assert!(matches!(
         same_state_error,
-        CommandError::Decide(crate::ResumeScheduleError::AlreadyActive { .. })
+        CommandError::Decision(DecisionError::Decide(crate::ResumeScheduleError::AlreadyActive { .. }))
     ));
 
     let missing_error = CommandExecution::new(
@@ -187,7 +189,9 @@ async fn mock_scheduler_store_rejects_invalid_specs_and_state_errors() {
     .unwrap_err();
     assert!(matches!(
         missing_error,
-        CommandError::Decide(crate::PauseScheduleError::ScheduleNotFound { .. })
+        CommandError::Decision(DecisionError::Decide(
+            crate::PauseScheduleError::ScheduleNotFound { .. }
+        ))
     ));
 }
 
@@ -790,7 +794,9 @@ async fn deleted_resume_never_reaches_the_append_boundary() {
         .await;
     assert!(matches!(
         result,
-        Err(CommandError::Terminal(crate::ScheduleOutcome::Removed))
+        Err(CommandError::Decision(DecisionError::Terminal(
+            crate::ScheduleOutcome::Removed
+        )))
     ));
     assert!(probe.requests.into_inner().unwrap().is_empty());
 }

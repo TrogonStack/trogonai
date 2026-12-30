@@ -528,8 +528,8 @@ use std::{
 };
 use trogon_decider::{Active, Decider, Decision, EventDecode, WritePrecondition};
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
-    StreamPosition, StreamRead,
+    AdmissionError, AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StoreError,
+    StreamAppend, StreamPosition, StreamRead,
 };
 
 mod constants;
@@ -1087,12 +1087,12 @@ impl Store {
         };
         match execution.execute().await {
             Ok(_) => Ok(true),
-            Err(CommandError::Append(error))
+            Err(CommandError::Store(StoreError::Append(error)))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
             {
                 Ok(false)
             }
-            Err(CommandError::PreconditionConflict(_)) => Ok(false),
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }
@@ -1117,7 +1117,7 @@ impl Store {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Append(crate::relationship_graph::FeedError::Conflict)) => Ok(false),
+            Err(CommandError::Store(StoreError::Append(crate::relationship_graph::FeedError::Conflict))) => Ok(false),
             Err(error) => Err(error.into()),
         }
     }

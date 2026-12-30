@@ -15,7 +15,7 @@ use trogonai_proto::secrets::credentials::v1alpha1::{
 
 use buffa::MessageField;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, ReadFrom,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError, ReadFrom,
     ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead,
     StreamWritePrecondition,
 };
@@ -392,7 +392,7 @@ async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
         .expect_err("second dispatch must be refused");
     assert!(matches!(
         error,
-        CommandError::Decide(CredentialHistoryCommandError::RefreshPending)
+        CommandError::Decision(DecisionError::Decide(CredentialHistoryCommandError::RefreshPending))
     ));
 
     let error = CommandExecution::new(store.inner(), &dispatch_command("refresh-2", 2))
@@ -401,7 +401,7 @@ async fn refuses_a_second_dispatch_and_a_non_monotonic_fence() {
         .expect_err("stale fence must be refused");
     assert!(matches!(
         error,
-        CommandError::Decide(CredentialHistoryCommandError::StaleFence)
+        CommandError::Decision(DecisionError::Decide(CredentialHistoryCommandError::StaleFence))
     ));
 }
 
@@ -449,7 +449,9 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
     ordinary.command.recovery_settlement = false;
     assert!(matches!(
         CommandExecution::new(store.inner(), &ordinary).execute().await,
-        Err(CommandError::Decide(CredentialHistoryCommandError::RefreshPending))
+        Err(CommandError::Decision(DecisionError::Decide(
+            CredentialHistoryCommandError::RefreshPending
+        )))
     ));
     for version in [1, 3] {
         let mut non_successor = commit.clone();
@@ -457,7 +459,9 @@ async fn outcome_unknown_holds_the_family_until_a_matching_commit() {
         assert!(
             matches!(
                 CommandExecution::new(store.inner(), &non_successor).execute().await,
-                Err(CommandError::Decide(CredentialHistoryCommandError::VersionMismatch))
+                Err(CommandError::Decision(DecisionError::Decide(
+                    CredentialHistoryCommandError::VersionMismatch
+                )))
             ),
             "refresh settlement must require the exact successor store version"
         );
@@ -518,13 +522,17 @@ async fn recovery_unknown_requires_the_exact_generation_after_sender_expiry() {
         CommandExecution::new(store.inner(), &command(before_expiry, 1, 2))
             .execute()
             .await,
-        Err(CommandError::Decide(CredentialHistoryCommandError::SenderActive))
+        Err(CommandError::Decision(DecisionError::Decide(
+            CredentialHistoryCommandError::SenderActive
+        )))
     ));
     assert!(matches!(
         CommandExecution::new(store.inner(), &command(sender_expiry_timestamp(), 1, 3))
             .execute()
             .await,
-        Err(CommandError::Decide(CredentialHistoryCommandError::OperationMismatch))
+        Err(CommandError::Decision(DecisionError::Decide(
+            CredentialHistoryCommandError::OperationMismatch
+        )))
     ));
 
     CommandExecution::new(store.inner(), &command(sender_expiry_timestamp(), 1, 2))
@@ -661,7 +669,7 @@ async fn rejects_a_command_from_another_resource_parent() {
         .expect_err("parent mismatch must be refused");
     assert!(matches!(
         error,
-        CommandError::Decide(CredentialHistoryCommandError::ScopeMismatch)
+        CommandError::Decision(DecisionError::Decide(CredentialHistoryCommandError::ScopeMismatch))
     ));
 }
 
@@ -808,7 +816,9 @@ async fn recovery_dispatch_supersedes_an_unknown_outcome_on_provider_evidence() 
     assert!(
         matches!(
             CommandExecution::new(store.inner(), &replay).execute().await,
-            Err(CommandError::Decide(CredentialHistoryCommandError::AlreadyApplied))
+            Err(CommandError::Decision(DecisionError::Decide(
+                CredentialHistoryCommandError::AlreadyApplied
+            )))
         ),
         "evidence-backed supersession must use a distinct operation id"
     );

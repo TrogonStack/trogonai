@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, AuthorizationDeniedError, CommandAuthorizer,
-    CommandPrincipal, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamRead,
+    CommandError, CommandPrincipal, DecisionError, ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamRead,
 };
 use trogon_peer::{PeerId, SendMessage};
 use trogon_peer_service::{PeerAccess, PeerApplication, PeerClock, PeerPortError, PeerService};
@@ -412,9 +412,9 @@ async fn send_does_not_retry_a_backward_clock_without_a_new_history_revision() -
     assert!(matches!(
         app.send(&f.alice, f.send("backward-clock", "must not append")).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Decide(trogon_peer::MessageError::Guard(
+            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Guard(
                 trogon_peer::HeartbeatError::ClockRegression
-            ))
+            )))
         ))
     ));
     assert_eq!(
@@ -465,9 +465,9 @@ async fn preparation_does_not_retry_a_backward_clock_without_a_new_history_revis
         )
         .await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Decide(trogon_peer::MessageError::Guard(
+            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Guard(
                 trogon_peer::HeartbeatError::ClockRegression
-            ))
+            )))
         ))
     ));
     assert_eq!(

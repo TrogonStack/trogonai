@@ -2,10 +2,12 @@ use chrono::Duration;
 use chrono::TimeZone;
 use chrono::Timelike;
 use std::sync::atomic::Ordering;
+use trogon_decider_runtime::AdmissionError;
 use trogon_decider_runtime::CommandAuthorizer as _;
 use trogon_decider_runtime::CommandError;
 use trogon_decider_runtime::CommandExecution;
 use trogon_decider_runtime::CommandPrincipal;
+use trogon_decider_runtime::DecisionError;
 use trogon_decider_runtime::EventEncode;
 use trogon_decider_runtime::PrincipalId;
 use trogon_decider_runtime::PrincipalKind;
@@ -270,7 +272,7 @@ async fn send_render_admission_keeps_existing_key_semantic_conflicts_owned_by_co
     assert!(matches!(
         f.app().send(&f.alice, f.send("accepted", &"<".repeat(2048))).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Decide(trogon_peer::MessageError::Conflict)
+            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Conflict))
         ))
     ));
     assert_eq!(f.content.calls.load(Ordering::SeqCst), seals + 1);
@@ -619,7 +621,7 @@ async fn denied_detach_preserves_the_attachment_for_a_later_authorized_heartbeat
             )
             .await,
         Err(trogon_peer_service::PeerApplicationError::Detach(
-            trogon_decider_runtime::CommandError::Unauthorized(_)
+            CommandError::Admission(AdmissionError::Unauthorized(_))
         ))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -1292,7 +1294,7 @@ async fn policy_revocation_while_opening_content_prevents_both_intake_and_termin
             )
             .await,
             Err(trogon_peer_service::PeerApplicationError::Message(
-                trogon_decider_runtime::CommandError::Unauthorized(_)
+                CommandError::Admission(AdmissionError::Unauthorized(_))
             ))
         ));
         assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -1462,7 +1464,9 @@ async fn rejected_settlement_preserves_the_authoritative_receipt_for_a_later_aut
         )
         .await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Unauthorized(trogon_decider_runtime::UnauthorizedError::Denied(_))
+            CommandError::Admission(AdmissionError::Unauthorized(
+                trogon_decider_runtime::UnauthorizedError::Denied(_)
+            ))
         ))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends + 1);
@@ -2219,9 +2223,9 @@ async fn preparation_fenced_during_content_open_orphans_only_its_rejected_candid
     assert!(matches!(
         app.prepare_batch(&f.bob, f.prepare()).await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Decide(trogon_peer::MessageError::Guard(
+            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::Guard(
                 trogon_peer::HeartbeatError::Fenced
-            ))
+            )))
         ))
     ));
     assert_eq!(
@@ -2325,7 +2329,7 @@ async fn acknowledging_an_unknown_batch_cannot_release_capacity_or_append_a_rece
             )
             .await,
         Err(trogon_peer_service::PeerApplicationError::Message(
-            trogon_decider_runtime::CommandError::Decide(trogon_peer::MessageError::BatchNotFound)
+            CommandError::Decision(DecisionError::Decide(trogon_peer::MessageError::BatchNotFound))
         ))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
@@ -3955,7 +3959,7 @@ async fn a_full_recipient_defers_only_its_obligation_and_retries_after_capacity_
             .with_replay_limit(ReplayLimit::try_new(4096)?)
             .execute()
             .await,
-        Err(CommandError::Decide(MessageError::DeferIntake))
+        Err(CommandError::Decision(DecisionError::Decide(MessageError::DeferIntake)))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);
     let content_calls = f.content.calls.load(Ordering::SeqCst);
@@ -4180,10 +4184,10 @@ async fn public_preparation_rejects_a_leap_clock_before_allocating_or_opening_co
         .with_replay_limit(ReplayLimit::try_new(4096)?)
         .execute()
         .await,
-        Err(CommandError::Decide(MessageError::InvalidState(
-            EvolveError::TimestampRange {
+        Err(CommandError::Decision(DecisionError::Decide(
+            MessageError::InvalidState(EvolveError::TimestampRange {
                 field: "receipt.decided_at"
-            }
+            })
         )))
     ));
     assert_eq!(f.store.appends.load(Ordering::SeqCst), appends);

@@ -4,8 +4,8 @@ use std::time::{Duration as StdDuration, UNIX_EPOCH};
 
 use chrono::{DateTime, TimeZone, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, Event, ReadFrom, ReadStreamRequest, ReadStreamResponse, StreamEvent,
-    StreamWritePrecondition,
+    AppendStreamRequest, AppendStreamResponse, Event, ReadFrom, ReadStreamRequest, ReadStreamResponse, ReplayError,
+    StreamEvent, StreamWritePrecondition,
 };
 use trogon_std::time::FixedEpochClock;
 
@@ -334,19 +334,26 @@ fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
 
 #[test]
 fn command_storage_errors_are_classified_for_redelivery() {
-    let read =
-        command_error::<MemoryStoreError, MemoryStoreError>(CommandError::ReadStream(MemoryStoreError::Conflict));
+    let read = command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Store(StoreError::ReadStream(
+        MemoryStoreError::Conflict,
+    )));
     assert!(read.is_transient());
     assert!(matches!(read, RRuleWakeupError::CommandTransient { .. }));
 
-    let append = command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Append(MemoryStoreError::Conflict));
+    let append = command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Store(StoreError::Append(
+        MemoryStoreError::Conflict,
+    )));
     assert!(append.is_transient());
     assert!(matches!(append, RRuleWakeupError::CommandTransient { .. }));
 
-    let permanent =
-        command_error::<MemoryStoreError, MemoryStoreError>(CommandError::Evolve(EvolveError::UnsupportedEvent));
-    assert!(!permanent.is_transient());
-    assert!(matches!(permanent, RRuleWakeupError::CommandPermanent { .. }));
+    for error in [
+        CommandError::Replay(ReplayError::Evolve(EvolveError::UnsupportedEvent)),
+        CommandError::Decision(DecisionError::Evolve(EvolveError::UnsupportedEvent)),
+    ] {
+        let permanent = command_error::<MemoryStoreError, MemoryStoreError>(error);
+        assert!(!permanent.is_transient());
+        assert!(matches!(permanent, RRuleWakeupError::CommandPermanent { .. }));
+    }
 }
 
 #[tokio::test]

@@ -7,8 +7,8 @@
 //! goes to the live stream the winner already moved.
 
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, InMemoryStore,
-    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamAppendError, StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, DecisionError,
+    InMemoryStore, ReadStreamRequest, ReadStreamResponse, StoreError, StreamAppend, StreamAppendError, StreamRead,
 };
 
 use super::super::domain::AbandonmentCause;
@@ -95,7 +95,10 @@ async fn sweeper_deciding_on_the_workers_read_position_conflicts() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, CommandError::Append(StreamAppendError::WriteConflict { .. })),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
+        ),
         "unexpected error: {error:?}"
     );
 
@@ -106,7 +109,9 @@ async fn sweeper_deciding_on_the_workers_read_position_conflicts() {
     assert!(
         matches!(
             error,
-            CommandError::Decide(AbandonFileImportAttemptError::AttemptClosed { .. })
+            CommandError::Decision(DecisionError::Decide(
+                AbandonFileImportAttemptError::AttemptClosed { .. }
+            ))
         ),
         "unexpected error: {error:?}"
     );
@@ -131,7 +136,10 @@ async fn worker_deciding_on_the_sweepers_read_position_conflicts() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, CommandError::Append(StreamAppendError::WriteConflict { .. })),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
+        ),
         "unexpected error: {error:?}"
     );
 }
@@ -159,7 +167,10 @@ async fn caller_pinned_read_position_conflicts_after_the_stream_moved() {
         .await
         .unwrap_err();
     assert!(
-        matches!(error, CommandError::Append(StreamAppendError::WriteConflict { .. })),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
+        ),
         "unexpected error: {error:?}"
     );
 }

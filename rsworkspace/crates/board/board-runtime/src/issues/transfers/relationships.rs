@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogon_decider_runtime::{CommandError, ConflictRetryLimit, Headers};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, Headers};
 use trogonai_proto::issues::v1::{
     TransferProcessEvent, TransferRelationshipIntent, transfer_relationship_intent as intent,
 };
@@ -488,7 +488,7 @@ async fn execute_graph_step(
             Some(RelationshipEventCase::TransferDecided(receipt)) => Ok((**receipt).clone()),
             _ => anyhow::bail!("missing transfer graph decision"),
         },
-        Err(CommandError::Decide(TransferGraphError::Recorded(receipt))) => Ok(receipt),
+        Err(CommandError::Decision(DecisionError::Decide(TransferGraphError::Recorded(receipt)))) => Ok(receipt),
         Err(error) => Err(error.into()),
     }
 }
@@ -539,7 +539,7 @@ async fn depart_and_capture(
         .await
     {
         Ok(result) => result.stream_position().as_u64(),
-        Err(CommandError::Decide(TransferGraphError::Recorded(_))) => {
+        Err(CommandError::Decision(DecisionError::Decide(TransferGraphError::Recorded(_)))) => {
             let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
             let mut next = 1;
             loop {
@@ -672,7 +672,7 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
             Some(RelationshipEventCase::TransferDecided(receipt)) => (**receipt).clone(),
             _ => anyhow::bail!("missing relationship copy receipt"),
         },
-        Err(CommandError::Decide(TransferGraphError::Recorded(receipt))) => receipt,
+        Err(CommandError::Decision(DecisionError::Decide(TransferGraphError::Recorded(receipt)))) => receipt,
         Err(error) => return Err(error.into()),
     };
     #[cfg(feature = "test-support")]

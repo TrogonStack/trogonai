@@ -8,7 +8,7 @@ use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::Evolve;
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, ReadFrom, ReadStreamRequest, StreamRead,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReadFrom, ReadStreamRequest, StreamRead,
 };
 use trogonai_proto::board::v1::SourceTransferAdmissionRecorded;
 use trogonai_proto::issues::v1::TransferProcessEvent;
@@ -77,7 +77,7 @@ impl Store {
                     .context("source admission missing")?
                     .outcome
             }
-            Err(CommandError::Decide(AdmissionError::Recorded(outcome))) => outcome,
+            Err(CommandError::Decision(DecisionError::Decide(AdmissionError::Recorded(outcome)))) => outcome,
             Err(error) => return Err(error.into()),
         };
         #[cfg(feature = "test-support")]
@@ -142,8 +142,8 @@ impl Store {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Decide(ProcessError::AlreadyRecorded)) => Ok(false),
-            Err(CommandError::Terminal(_)) => {
+            Err(CommandError::Decision(DecisionError::Decide(ProcessError::AlreadyRecorded))) => Ok(false),
+            Err(CommandError::Decision(DecisionError::Terminal(_))) => {
                 self.transfer_process_state(board, &command.id)
                     .await?
                     .verify_recorded(&command.event)?;

@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use buffa::{Inline, Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
-    Active, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode,
-    EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend,
-    StreamPosition, StreamRead, Terminal, WritePrecondition,
+    Active, AdmissionError, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, DecisionError,
+    EventData, EventDecode, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom,
+    ReadStreamRequest, StoreError, StreamAppend, StreamPosition, StreamRead, Terminal, WritePrecondition,
 };
 use trogonai_proto::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionPolicy,
@@ -188,7 +188,7 @@ impl InitializeEgressHistory {
             .await
         {
             Ok(result) => Ok(result.stream_position()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(EgressPermissionDispatchError::Execution(Box::new(error))),
         }
     }
@@ -262,7 +262,7 @@ impl ChangeEgressHistory {
             .await
         {
             Ok(result) => Ok(result.stream_position()),
-            Err(CommandError::Decide(EgressPermissionError::Unchanged)) => {
+            Err(CommandError::Decision(DecisionError::Decide(EgressPermissionError::Unchanged))) => {
                 // An unchanged decision has no append on which to enforce the original revision.
                 let read = store
                     .read_stream_bounded(
@@ -280,9 +280,11 @@ impl ChangeEgressHistory {
                     Err(EgressPermissionDispatchError::RevisionConflict)
                 }
             }
-            Err(CommandError::Decide(error)) => Err(error.into()),
-            Err(CommandError::PreconditionConflict(_)) => Err(EgressPermissionDispatchError::RevisionConflict),
-            Err(CommandError::Append(ref error))
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => {
+                Err(EgressPermissionDispatchError::RevisionConflict)
+            }
+            Err(CommandError::Store(StoreError::Append(ref error)))
                 if store.classify_append_failure(error) == AppendFailure::WriteConflict =>
             {
                 Err(EgressPermissionDispatchError::RevisionConflict)

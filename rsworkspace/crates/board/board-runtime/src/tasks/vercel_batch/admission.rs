@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use trogon_decider::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity};
 use trogonai_proto::board::threads::v1::{
     BatchItemPlan, BatchItemPlanChunkRecorded, BatchThreadReady, TaskBatchManifest, TaskBatchReservationAttempt,
 };
@@ -495,21 +495,23 @@ impl Store {
                 progress.put(key, position.as_u64(), std::sync::Arc::new(state));
                 Ok(())
             }
-            Err(CommandError::Terminal(TaskBatchAdmissionOutcome { manifest })) => match &command.event {
-                AdmissionEvent::Completed(_) => Ok(()),
-                AdmissionEvent::Ready(ready)
-                    if manifest.thread_ids.get(ready.index as usize) == Some(&ready.thread) =>
-                {
-                    Ok(())
+            Err(CommandError::Decision(DecisionError::Terminal(TaskBatchAdmissionOutcome { manifest }))) => {
+                match &command.event {
+                    AdmissionEvent::Completed(_) => Ok(()),
+                    AdmissionEvent::Ready(ready)
+                        if manifest.thread_ids.get(ready.index as usize) == Some(&ready.thread) =>
+                    {
+                        Ok(())
+                    }
+                    AdmissionEvent::Ready(_) => Err(BatchAdmissionError::Conflict.into()),
+                    AdmissionEvent::Chunk(_) => Err(BatchAdmissionError::Cancelled.into()),
+                    AdmissionEvent::Started(_) | AdmissionEvent::Cancelled(_) | AdmissionEvent::Accepted(_) => {
+                        Err(BatchAdmissionError::Accepted.into())
+                    }
                 }
-                AdmissionEvent::Ready(_) => Err(BatchAdmissionError::Conflict.into()),
-                AdmissionEvent::Chunk(_) => Err(BatchAdmissionError::Cancelled.into()),
-                AdmissionEvent::Started(_) | AdmissionEvent::Cancelled(_) | AdmissionEvent::Accepted(_) => {
-                    Err(BatchAdmissionError::Accepted.into())
-                }
-            },
-            Err(CommandError::Decide(BatchAdmissionError::AlreadyRecorded)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            }
+            Err(CommandError::Decision(DecisionError::Decide(BatchAdmissionError::AlreadyRecorded))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

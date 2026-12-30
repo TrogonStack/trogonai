@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest, ReadStreamResponse,
-    StreamEvent, StreamPosition, StreamRead,
+    CommandError, CommandExecution, CommandId, DecisionError, EventEncode as _, EventType as _, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, StoreError, StreamEvent, StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::account_claims::v1alpha1 as v1;
 use trogonai_proto::connections::types::v1alpha1 as types;
@@ -203,15 +203,15 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(ProviderAccountClaimCommandError::AlreadyHeld) => {
+                    CommandError::Decision(DecisionError::Decide(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => ProviderAccountClaimStoreError::AlreadyHeld,
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        ProviderAccountClaimStoreError::AlreadyHeld
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -249,15 +249,15 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(ProviderAccountClaimCommandError::AlreadyHeld) => {
+                    CommandError::Decision(DecisionError::Decide(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => ProviderAccountClaimStoreError::AlreadyHeld,
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        ProviderAccountClaimStoreError::AlreadyHeld
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -296,27 +296,28 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(ProviderAccountClaimCommandError::AlreadyHeld) => {
+                    CommandError::Decision(DecisionError::Decide(ProviderAccountClaimCommandError::AlreadyHeld)) => {
                         ProviderAccountClaimStoreError::AlreadyHeld
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => match self.load(claim_id).await {
-                        Ok((state, _))
-                            if matches!(
-                                state.lifecycle(),
-                                Some(
-                                    v1::ProviderAccountClaimLifecycle::Held | v1::ProviderAccountClaimLifecycle::Bound
-                                )
-                            ) =>
-                        {
-                            ProviderAccountClaimStoreError::AlreadyHeld
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        match self.load(claim_id).await {
+                            Ok((state, _))
+                                if matches!(
+                                    state.lifecycle(),
+                                    Some(
+                                        v1::ProviderAccountClaimLifecycle::Held
+                                            | v1::ProviderAccountClaimLifecycle::Bound
+                                    )
+                                ) =>
+                            {
+                                ProviderAccountClaimStoreError::AlreadyHeld
+                            }
+                            _ => ProviderAccountClaimStoreError::Conflict,
                         }
-                        _ => ProviderAccountClaimStoreError::Conflict,
-                    },
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }
@@ -355,12 +356,12 @@ impl ProviderAccountClaimStore {
                     return Ok(revision);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Decide(error) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => {
                         ProviderAccountClaimStoreError::Command(error)
                     }
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    ) => ProviderAccountClaimStoreError::Conflict,
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))) => {
+                        ProviderAccountClaimStoreError::Conflict
+                    }
                     other => ProviderAccountClaimStoreError::Append(other.to_string()),
                 })
             }

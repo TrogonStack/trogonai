@@ -1583,7 +1583,9 @@ async fn revoke_rejects_an_already_revoked_credential_with_a_different_ref() {
     assert!(matches!(
         error,
         CredentialHandlerError::Revoke {
-            source: CommandError::Decide(CredentialDecideError::CredentialNotActive { credential_id }),
+            source: CommandError::Decision(DecisionError::Decide(
+                CredentialDecideError::CredentialNotActive { credential_id },
+            )),
         } if credential_id == *credential_ref.id()
     ));
     assert!(secrets.revoked().is_empty());

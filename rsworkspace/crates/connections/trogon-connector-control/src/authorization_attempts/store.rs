@@ -5,8 +5,8 @@ use trogon_decider_nats::{
     SubjectState, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, EventEncode as _, EventType as _, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamEvent, StreamRead,
+    CommandError, CommandExecution, CommandId, DecisionError, EventEncode as _, EventType as _, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, StreamEvent, StreamRead,
 };
 use trogonai_proto::connections::types::v1alpha1 as types;
 
@@ -185,10 +185,12 @@ impl AuthorizationAttemptStore {
                 .recover_command(attempt_id, command_id, command, None)
                 .await?
                 .ok_or_else(|| match error {
-                    CommandError::Terminal(_) => {
+                    CommandError::Decision(DecisionError::Terminal(_)) => {
                         AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
                     }
-                    CommandError::Decide(error) => AuthorizationAttemptStoreError::Command(error),
+                    CommandError::Decision(DecisionError::Decide(error)) => {
+                        AuthorizationAttemptStoreError::Command(error)
+                    }
                     other => AuthorizationAttemptStoreError::Append(other.to_string()),
                 }),
         }
@@ -221,10 +223,12 @@ impl AuthorizationAttemptStore {
                 .recover_command(attempt_id, command_id, command, Some(expected_revision))
                 .await?
                 .ok_or_else(|| match error {
-                    CommandError::Terminal(_) => {
+                    CommandError::Decision(DecisionError::Terminal(_)) => {
                         AuthorizationAttemptStoreError::Command(AuthorizationAttemptCommandError::LifecycleConflict)
                     }
-                    CommandError::Decide(error) => AuthorizationAttemptStoreError::Command(error),
+                    CommandError::Decision(DecisionError::Decide(error)) => {
+                        AuthorizationAttemptStoreError::Command(error)
+                    }
                     other => AuthorizationAttemptStoreError::Append(other.to_string()),
                 }),
         }

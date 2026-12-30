@@ -31,7 +31,7 @@ use board_domain::reservation::{
     ReleaseCommand, ReservationCommand, ReservationError, ReservationState, ShareReservation,
 };
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers};
 use trogonai_proto::board::reservations::v1::ReservationEvent;
 
 use crate::{Family, Store, thread_revision::is_revision_conflict};
@@ -245,9 +245,13 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(ReservationError::AlreadyHeld)) => Ok(Some(Claimed::Held)),
-            Err(CommandError::Decide(ReservationError::AlreadyReserved { .. })) => Ok(Some(Claimed::Taken)),
-            Err(CommandError::Decide(ReservationError::NotHeld)) => Ok(None),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(ReservationError::AlreadyHeld))) => {
+                Ok(Some(Claimed::Held))
+            }
+            Err(CommandError::Decision(DecisionError::Decide(ReservationError::AlreadyReserved { .. }))) => {
+                Ok(Some(Claimed::Taken))
+            }
+            Err(CommandError::Decision(DecisionError::Decide(ReservationError::NotHeld))) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }

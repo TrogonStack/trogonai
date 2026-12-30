@@ -5,7 +5,9 @@ use trogon_decider_nats::{
     CheckpointSequence, JetStreamStore, ProjectionApply, ProjectionCheckpointStore, Projector, StreamSubject,
     TROGON_EVENT_TYPE, subject_current_position,
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, Headers, StreamEvent};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReplayError, StreamEvent,
+};
 use trogonai_proto::issues::v1;
 
 use super::constants::STEP_RETRIES;
@@ -165,11 +167,11 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed or concurrent run already recorded this step.
-            Err(
-                CommandError::Decide(DeletionProcessError::AlreadyRecorded)
-                | CommandError::Terminal(IssueDeletionOutcome::Completed),
-            ) => Ok(()),
-            Err(error @ CommandError::DecodeEvent(_)) => {
+            Err(CommandError::Decision(
+                DecisionError::Decide(DeletionProcessError::AlreadyRecorded)
+                | DecisionError::Terminal(IssueDeletionOutcome::Completed),
+            )) => Ok(()),
+            Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }
             Err(error) => Err(error.into()),
@@ -188,8 +190,8 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
-            Err(CommandError::Terminal(IssueDeletionFenceOutcome::Fenced)) => Ok(()),
-            Err(error @ CommandError::DecodeEvent(_)) => {
+            Err(CommandError::Decision(DecisionError::Terminal(IssueDeletionFenceOutcome::Fenced))) => Ok(()),
+            Err(error @ CommandError::Replay(ReplayError::Decode(_))) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }
             Err(error) => Err(error.into()),

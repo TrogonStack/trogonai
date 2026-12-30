@@ -4,7 +4,7 @@ use crate::{Family, Store};
 use anyhow::Result;
 use std::collections::BTreeSet;
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_proto::issues::v1;
 
 #[derive(Default)]
@@ -152,8 +152,10 @@ pub(super) async fn change_phase(store: &Store, board: &str, issue: &str, next: 
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decide(LifecycleError::Recorded)) => Ok(()),
-        Err(CommandError::Decide(LifecycleError::Conflict)) => Err(super::ContentError::Stale.into()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Recorded))) => Ok(()),
+        Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Conflict))) => {
+            Err(super::ContentError::Stale.into())
+        }
         Err(error) => Err(error.into()),
     }
 }
@@ -197,7 +199,7 @@ pub(super) async fn cancel(store: &Store, board: &str, issue: &str, transfer: &s
         .execute()
         .await
     {
-        Ok(_) | Err(CommandError::Decide(LifecycleError::Recorded)) => Ok(()),
+        Ok(_) | Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Recorded))) => Ok(()),
         Err(error) => Err(error.into()),
     }
 }

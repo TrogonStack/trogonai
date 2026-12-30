@@ -6,7 +6,7 @@ use board_domain::{
     thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_proto::board::requests::v1;
 
 pub(crate) fn reply_id(action: &ThreadAction) -> Option<&str> {
@@ -94,7 +94,7 @@ impl Store {
         .await;
         match result {
             Ok(out) => out.state().binding().cloned().context("missing request binding"),
-            Err(CommandError::Terminal(RequestBindingOutcome::Bound(binding))) => Ok(binding),
+            Err(CommandError::Decision(DecisionError::Terminal(RequestBindingOutcome::Bound(binding)))) => Ok(binding),
             Err(error) => Err(error.into()),
         }
     }

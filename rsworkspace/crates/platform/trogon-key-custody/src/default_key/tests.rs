@@ -4,7 +4,7 @@ use async_nats::jetstream::kv;
 use buffa::MessageField;
 use trogon_decider::evaluate_decision;
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ensure_bucket};
-use trogon_decider_runtime::{CommandError, CommandId, InMemoryStore, StreamAppendError, StreamPosition};
+use trogon_decider_runtime::{CommandError, CommandId, InMemoryStore, StoreError, StreamAppendError, StreamPosition};
 use trogon_key_management::{
     KeyAdmissionView, KeyBinding, KeyOperationError, KeyPurpose, KeyRef, KeyState, KeyUsage, KeyUseDenialReason,
     TenantId,
@@ -221,7 +221,7 @@ async fn repository_creates_then_updates_at_the_expected_revision() {
         .expect_err("stale revision must conflict");
     assert!(matches!(
         stale,
-        CommandError::Append(StreamAppendError::WriteConflict { .. })
+        CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
     ));
     assert_ne!(first.stream_position(), second.stream_position());
 }
@@ -702,7 +702,9 @@ async fn jetstream_default_key_stream_is_protected_and_revisioned() {
         .expect_err("stale revision");
     assert!(matches!(
         stale,
-        CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_))
+        CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            _
+        )))
     ));
 }
 

@@ -12,7 +12,7 @@ use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, VaultItemO
 use trogon_agent_vault_domain::vault::{
     AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
 };
-use trogon_decider_runtime::CommandError;
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, StoreError};
 
 /// A domain refusal carries a stable code within the Agent Vault error domain.
 pub trait Refusal: Display {
@@ -135,12 +135,14 @@ where
     DE: Display,
 {
     match error {
-        CommandError::Terminal(outcome) => outcome.into(),
-        CommandError::Decide(refusal) => ServiceError::refused(&refusal),
-        CommandError::Unauthorized(error) => ServiceError::Denied(error.to_string()),
-        CommandError::Overloaded(error) => ServiceError::Overloaded(error.to_string()),
-        CommandError::PreconditionConflict(error) => ServiceError::Conflict(error.to_string()),
-        CommandError::Append(error) => {
+        CommandError::Decision(DecisionError::Terminal(outcome)) => outcome.into(),
+        CommandError::Decision(DecisionError::Decide(refusal)) => ServiceError::refused(&refusal),
+        CommandError::Admission(AdmissionError::Unauthorized(error)) => ServiceError::Denied(error.to_string()),
+        CommandError::Admission(AdmissionError::Overloaded(error)) => ServiceError::Overloaded(error.to_string()),
+        CommandError::Admission(AdmissionError::PreconditionConflict(error)) => {
+            ServiceError::Conflict(error.to_string())
+        }
+        CommandError::Store(StoreError::Append(error)) => {
             let text = error.to_string();
             if is_conflict(&error) {
                 ServiceError::Conflict(text)
@@ -148,8 +150,8 @@ where
                 ServiceError::Storage(text)
             }
         }
-        CommandError::ReadSnapshot(error) => ServiceError::Storage(error.to_string()),
-        CommandError::ReadStream(error) => ServiceError::Storage(error.to_string()),
+        CommandError::Store(StoreError::ReadSnapshot(error)) => ServiceError::Storage(error.to_string()),
+        CommandError::Store(StoreError::ReadStream(error)) => ServiceError::Storage(error.to_string()),
         other => ServiceError::Internal(other.to_string()),
     }
 }

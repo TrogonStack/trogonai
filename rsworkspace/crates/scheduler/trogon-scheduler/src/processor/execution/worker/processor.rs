@@ -14,7 +14,9 @@ use async_nats::HeaderMap;
 use chrono::{DateTime, Utc};
 use tracing::Instrument;
 use tracing_opentelemetry::OpenTelemetrySpanExt;
-use trogon_decider_runtime::{CommandError, CommandExecution, CommandId, StreamAppend, StreamEvent, StreamRead};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, CommandId, DecisionError, StreamAppend, StreamEvent, StreamRead,
+};
 
 use crate::commands::domain::{Delivery, MessageContent, Schedule, ScheduleHeaders, ScheduleId, ScheduleMessage};
 use crate::commands::{ScheduleNextOccurrence, ScheduleNextOccurrenceError};
@@ -580,8 +582,8 @@ where
             .await
         {
             // A later removal in the stream purges the timer.
-            Ok(_) | Err(CommandError::Terminal(crate::ScheduleOutcome::Removed)) => Ok(()),
-            Err(CommandError::Decide(rejection)) => match rejection {
+            Ok(_) | Err(CommandError::Decision(DecisionError::Terminal(crate::ScheduleOutcome::Removed))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(rejection))) => match rejection {
                 ScheduleNextOccurrenceError::AlreadyArmed { .. }
                 | ScheduleNextOccurrenceError::AlreadyCompleted { .. }
                 | ScheduleNextOccurrenceError::SchedulePaused { .. } => Ok(()),

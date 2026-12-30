@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use board_domain::reservation::ClaimAction;
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError};
 pub(super) use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
 use trogonai_proto::issues::{LedgerEvent, v1};
 pub(super) mod constants;
@@ -92,8 +92,8 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(RootError::Recorded)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(RootError::Recorded))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

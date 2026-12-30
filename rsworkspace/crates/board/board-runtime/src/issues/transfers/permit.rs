@@ -6,7 +6,7 @@ use board_domain::{
     },
     issue_book::{IssueLocation, TransferCommand, TransferDecision, TransferIdentity, TransferLock, TransferRejection},
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_proto::board::v1::{ChannelPath, TransferPermit};
 
 use super::ledger::commit_transfer_at;
@@ -41,8 +41,11 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(PermitError::AlreadyReleased | PermitError::AlreadyHeld)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Decide(
+                PermitError::AlreadyReleased | PermitError::AlreadyHeld,
+            ))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

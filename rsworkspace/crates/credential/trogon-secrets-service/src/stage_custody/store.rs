@@ -4,8 +4,8 @@ use buffa::Message as _;
 use buffa::MessageName as _;
 use trogon_decider::Evolve as _;
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, CommandExecution, CommandId, ReadFrom, ReadStreamRequest, StreamAppend, StreamEvent,
-    StreamPosition, StreamRead,
+    AppendFailure, CommandError, CommandExecution, CommandId, DecisionError, ReadFrom, ReadStreamRequest, StoreError,
+    StreamAppend, StreamEvent, StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CredentialResourceParent, StagePromotionProtection,
@@ -34,12 +34,16 @@ macro_rules! execute_stage {
             .await;
         match result {
             Ok(result) => Ok(result.stream_position().as_u64()),
-            Err(CommandError::Terminal(_)) => Err(StageStoreError::Command(StageCommandError::NotStaged)),
-            Err(CommandError::Decide(error)) => Err(StageStoreError::Command(error)),
-            Err(CommandError::Append(error)) => Err(match $self.history.inner().classify_append_failure(&error) {
-                AppendFailure::WriteConflict => StageStoreError::Conflict,
-                AppendFailure::Fatal => StageStoreError::Append(error.to_string()),
-            }),
+            Err(CommandError::Decision(DecisionError::Terminal(_))) => {
+                Err(StageStoreError::Command(StageCommandError::NotStaged))
+            }
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(StageStoreError::Command(error)),
+            Err(CommandError::Store(StoreError::Append(error))) => {
+                Err(match $self.history.inner().classify_append_failure(&error) {
+                    AppendFailure::WriteConflict => StageStoreError::Conflict,
+                    AppendFailure::Fatal => StageStoreError::Append(error.to_string()),
+                })
+            }
             Err(error) => Err(StageStoreError::Append(error.to_string())),
         }
     }};
@@ -54,11 +58,15 @@ macro_rules! execute_live {
             .await;
         match result {
             Ok(result) => Ok(result.stream_position().as_u64()),
-            Err(CommandError::Decide(error)) => Err(StageStoreError::LiveHistory(error.to_string())),
-            Err(CommandError::Append(error)) => Err(match $self.history.inner().classify_append_failure(&error) {
-                AppendFailure::WriteConflict => StageStoreError::Conflict,
-                AppendFailure::Fatal => StageStoreError::Append(error.to_string()),
-            }),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => {
+                Err(StageStoreError::LiveHistory(error.to_string()))
+            }
+            Err(CommandError::Store(StoreError::Append(error))) => {
+                Err(match $self.history.inner().classify_append_failure(&error) {
+                    AppendFailure::WriteConflict => StageStoreError::Conflict,
+                    AppendFailure::Fatal => StageStoreError::Append(error.to_string()),
+                })
+            }
             Err(error) => Err(StageStoreError::LiveHistory(error.to_string())),
         }
     }};

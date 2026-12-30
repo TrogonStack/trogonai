@@ -8,6 +8,7 @@ use board_domain::{
     task::{TaskCommand, TaskStatusCase},
     task_completion::CompleteTaskWithOutputs,
 };
+use trogon_decider_runtime::DecisionError;
 use trogonai_proto::board::threads::v1::TaskOutputIntent;
 
 mod materialize;
@@ -163,13 +164,13 @@ impl Store {
                 let (_, events, _) = result.into_parts();
                 Ok(events.into_iter().next())
             }
-            Err(CommandError::Append(error))
+            Err(CommandError::Store(StoreError::Append(error)))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
             {
                 Ok(None)
             }
-            Err(CommandError::PreconditionConflict(_)) => Ok(None),
-            Err(CommandError::Decide(error)) => {
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(_))) => Ok(None),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => {
                 if let ThreadAction::Task {
                     command: TaskCommand::Complete { epoch },
                     ..

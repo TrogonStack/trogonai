@@ -1,7 +1,8 @@
 use crate::constants::{CONFLICT_RETRY_LIMIT, PEER_REPLAY_LIMIT};
 use crate::scoped_peer_store::ScopedPeerStore;
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, StreamAppend, StreamRead,
+    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, DecisionError, PrincipalId,
+    PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{
     Attach, AttachError, CollaborationRef, ConnectorId, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId,
@@ -91,7 +92,7 @@ where
             Err(error)
                 if matches!(
                     &error,
-                    trogon_decider_runtime::CommandError::Append(source)
+                    CommandError::Store(StoreError::Append(source))
                         if self.store.classify_append_failure(source) == trogon_decider_runtime::AppendFailure::WriteConflict
                 ) =>
             {
@@ -104,7 +105,7 @@ where
                 self.authorizer
                     .authorize_execution(Some(&principal), &attach)
                     .map_err(|error| {
-                        EnrollServiceError::Attach(trogon_decider_runtime::CommandError::Unauthorized(error))
+                        EnrollServiceError::Attach(CommandError::Admission(AdmissionError::Unauthorized(error)))
                     })?;
                 let (_, validated_position) =
                     crate::history::load_with_position(&self.store, command.identity().peer_id())
@@ -121,7 +122,7 @@ where
                     .await
                 {
                     Ok(result) => result.into_state(),
-                    Err(trogon_decider_runtime::CommandError::Decide(AttachError::AlreadyAttached)) => {
+                    Err(CommandError::Decision(DecisionError::Decide(AttachError::AlreadyAttached))) => {
                         let current = crate::history::load(&self.store, command.identity().peer_id())
                             .await
                             .map_err(EnrollServiceError::History)?;

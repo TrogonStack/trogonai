@@ -22,8 +22,8 @@ use trogon_decider_nats_server::{
     QueryRequest,
 };
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, Snapshots, StreamPosition,
-    TokioSnapshotTaskScheduler, UnauthorizedError,
+    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandId, CommandPrincipal, DecisionError,
+    ReplayError, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler, UnauthorizedError,
 };
 use trogon_files_domain::constants::FILES_ERROR_DOMAIN;
 use trogon_files_domain::domain::{FileImportId, TenantAccount};
@@ -197,29 +197,26 @@ impl FilesHost {
         let execution = execution.execute_observed().await;
         match execution.result {
             Ok(result) => decided(input.command_id, result.stream_position(), result.events().iter()),
-            Err(CommandError::Decide(refusal)) if refusal.is_no_change() => decided(
+            Err(CommandError::Decision(DecisionError::Decide(refusal))) if refusal.is_no_change() => decided(
                 input.command_id,
                 execution.observed.map_or(0, StreamPosition::as_u64),
                 std::iter::empty(),
             ),
-            Err(CommandError::Decide(refusal)) if refusal.is_corrupt_state() => {
+            Err(CommandError::Decision(DecisionError::Decide(refusal))) if refusal.is_corrupt_state() => {
                 FilesReply::faulted(FaultClass::Storage, &refusal)
             }
-            Err(CommandError::Decide(refusal)) => FilesReply::refused(&refusal),
-            Err(CommandError::Unauthorized(error)) => FilesReply::denied(&error),
-            Err(CommandError::Overloaded(error)) => FilesReply::shed(error),
-            Err(error @ CommandError::PreconditionConflict(_)) => {
+            Err(CommandError::Decision(DecisionError::Decide(refusal))) => FilesReply::refused(&refusal),
+            Err(CommandError::Admission(AdmissionError::Unauthorized(error))) => FilesReply::denied(&error),
+            Err(CommandError::Admission(AdmissionError::Overloaded(error))) => FilesReply::shed(error),
+            Err(error @ CommandError::Admission(AdmissionError::PreconditionConflict(_))) => {
                 FilesReply::faulted(FaultClass::UnsatisfiablePrecondition, &error)
             }
-            Err(CommandError::Append(ref append)) if carries_write_conflict(append) => {
+            Err(CommandError::Store(StoreError::Append(ref append))) if carries_write_conflict(append) => {
                 FilesReply::faulted(FaultClass::Conflict, append)
             }
-            Err(
-                error @ (CommandError::ReadSnapshot(_)
-                | CommandError::ReadStream(_)
-                | CommandError::Append(_)
-                | CommandError::DecodeEvent(_)),
-            ) => FilesReply::faulted(FaultClass::Storage, &error),
+            Err(error @ (CommandError::Store(_) | CommandError::Replay(ReplayError::Decode(_)))) => {
+                FilesReply::faulted(FaultClass::Storage, &error)
+            }
             Err(error) => FilesReply::faulted(FaultClass::Internal, &error),
         }
     }

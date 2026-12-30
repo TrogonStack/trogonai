@@ -13,8 +13,8 @@ use trogon_peer_service::test_support::IsolatedEnrollmentFixture;
 mod support;
 use support::*;
 use trogon_decider_runtime::{
-    AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, PrincipalId,
-    PrincipalKind, ReadFrom, ReadStreamRequest, ReplayLimit, StreamRead, UnauthorizedError,
+    AdmissionError, AuthorizationDeniedError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal,
+    PrincipalId, PrincipalKind, ReadFrom, ReadStreamRequest, ReplayLimit, StreamRead, UnauthorizedError,
 };
 use trogon_peer::{
     AcceptedMessage, AcknowledgeBatch, AttachmentRef, AuthoritativeReceipt, BatchId, CollaborationRef, ConnectorId,
@@ -57,7 +57,9 @@ macro_rules! denied_before_storage {
             .await;
         assert!(matches!(
             result,
-            Err(CommandError::Unauthorized(UnauthorizedError::Denied(_)))
+            Err(CommandError::Admission(AdmissionError::Unauthorized(
+                UnauthorizedError::Denied(_)
+            )))
         ));
         assert_eq!(storage_calls($fixture), before, "denied grant reached storage");
     }};

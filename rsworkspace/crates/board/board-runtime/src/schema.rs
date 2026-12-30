@@ -6,7 +6,9 @@ use board_domain::schema_registry::{RegisterSchemaVersion, SchemaDecideError, Sc
 use board_domain::thread::{Block, ThreadAction};
 use serde_json::Value;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{
+    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, StoreError,
+};
 
 use crate::subject_journal::{Journal, JournalError};
 
@@ -105,13 +107,14 @@ impl Schemas {
         let execution =
             CommandExecution::new(&self.journal, &command).with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
         match Box::pin(execution.execute()).await {
-            Ok(_) | Err(CommandError::Decide(SchemaDecideError::AlreadyRegistered)) => Ok(()),
-            Err(CommandError::Decide(SchemaDecideError::DefinitionConflict)) => {
+            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(SchemaDecideError::AlreadyRegistered))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(SchemaDecideError::DefinitionConflict))) => {
                 Err(SchemaError::DefinitionConflict.into())
             }
-            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
-                Err(SchemaError::Contended.into())
-            }
+            Err(
+                CommandError::Store(StoreError::Append(JournalError::Conflict))
+                | CommandError::Admission(AdmissionError::PreconditionConflict(_)),
+            ) => Err(SchemaError::Contended.into()),
             Err(error) => Err(error.into()),
         }
     }

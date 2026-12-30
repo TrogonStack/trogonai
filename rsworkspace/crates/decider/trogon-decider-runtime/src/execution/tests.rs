@@ -11,9 +11,10 @@ use uuid::Uuid;
 
 use super::*;
 use crate::{
-    AdmissionLimit, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData, EventDecode, EventEncode,
-    EventIdentity, EventType, InvalidSnapshotTypeNameError, PrincipalClaim, PrincipalId, PrincipalKind,
-    ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent, WriteSnapshotResponse,
+    AdmissionLimit, AppendStreamResponse, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData,
+    EventDecode, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, PrincipalClaim, PrincipalId,
+    PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent,
+    WriteSnapshotResponse,
 };
 
 fn position(value: u64) -> StreamPosition {
@@ -703,81 +704,80 @@ fn command_errors_preserve_display_and_sources() {
     let decode_error = serde_json::from_slice::<TestEvent>(b"not-json").unwrap_err();
     let read_after_overflow = ReadFrom::after(StreamPosition::try_new(u64::MAX).unwrap()).unwrap_err();
     let read_after_overflow_message = read_after_overflow.to_string();
-    let cases: Vec<(TestExecutionError, String, bool)> = vec![
+    let cases: Vec<(TestExecutionError, String)> = vec![
         (
-            CommandError::Decide(TestDecisionError::Missing),
-            "command decision failed: Missing".to_string(),
-            true,
+            CommandError::Decision(DecisionError::Decide(TestDecisionError::Missing)),
+            "decide failed: Missing".to_string(),
         ),
         (
-            CommandError::Evolve(TestCommandError::Missing),
-            "command state evolution failed: Missing".to_string(),
-            true,
+            CommandError::Decision(DecisionError::Evolve(TestCommandError::Missing)),
+            "evolve failed: Missing".to_string(),
         ),
         (
-            CommandError::ReadSnapshot(TestInfraError::ReadSnapshot),
+            CommandError::Replay(ReplayError::Evolve(TestCommandError::Missing)),
+            "command replay evolution failed: Missing".to_string(),
+        ),
+        (
+            CommandError::Admission(AdmissionError::PreconditionConflict(
+                PreconditionConflictError::CreateWithRevision,
+            )),
+            "command requires an empty stream but the caller supplied an expected revision".to_string(),
+        ),
+        (
+            CommandError::Store(StoreError::ReadSnapshot(TestInfraError::ReadSnapshot)),
             "command snapshot read failed: ReadSnapshot".to_string(),
-            true,
         ),
         (
-            CommandError::ReadStream(TestInfraError::ReadStream),
+            CommandError::Store(StoreError::ReadStream(TestInfraError::ReadStream)),
             "command stream read failed: ReadStream".to_string(),
-            true,
         ),
         (
-            CommandError::Append(TestInfraError::Append),
+            CommandError::Store(StoreError::Append(TestInfraError::Append)),
             "command stream append failed: Append".to_string(),
-            true,
         ),
         (
-            CommandError::EventType(TestInfraError::EventType),
+            CommandError::Encode(EncodeError::EventType(TestInfraError::EventType)),
             "command event type failed: EventType".to_string(),
-            true,
         ),
         (
-            CommandError::EventEncode(TestInfraError::EventEncode),
+            CommandError::Encode(EncodeError::Payload(TestInfraError::EventEncode)),
             "command event encoding failed: EventEncode".to_string(),
-            true,
         ),
         (
-            CommandError::DecodeEvent(decode_error),
+            CommandError::Replay(ReplayError::Decode(decode_error)),
             "command event decoding failed: expected ident at line 1 column 2".to_string(),
-            true,
         ),
         (
-            CommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+            CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
                 snapshot_position: position(3),
                 stream_position: Some(position(2)),
-            }),
+            })),
             "snapshot position 3 is ahead of current stream position 2".to_string(),
-            false,
         ),
         (
-            CommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+            CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
                 snapshot_position: position(1),
                 stream_position: None,
-            }),
+            })),
             "snapshot position 1 exists but the stream has no current position".to_string(),
-            false,
         ),
         (
-            CommandError::ReadAfterOverflow(read_after_overflow),
+            CommandError::Replay(ReplayError::ReadAfterOverflow(read_after_overflow)),
             read_after_overflow_message,
-            true,
         ),
         (
-            CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
                 limit: ReplayLimit::try_new(2).unwrap(),
                 replayed_event_count: 5,
-            }),
+            })),
             "command replay read 5 events, exceeding the configured limit of 2".to_string(),
-            false,
         ),
     ];
 
-    for (error, message, has_source) in cases {
+    for (error, message) in cases {
         assert_eq!(error.to_string(), message);
-        assert_eq!(std::error::Error::source(&error).is_some(), has_source);
+        let stage = std::error::Error::source(&error).expect("command error retains the failing stage");
+        assert!(stage.source().is_some(), "missing cause for {stage}");
     }
 }
 
@@ -1127,10 +1127,10 @@ fn errors_when_snapshot_is_ahead_of_stream() {
 
     assert!(matches!(
         error,
-        CommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
             snapshot_position,
             stream_position: Some(stream_position),
-        }) if snapshot_position == position(3) && stream_position == position(2)
+        })) if snapshot_position == position(3) && stream_position == position(2)
     ));
 }
 
@@ -1152,10 +1152,10 @@ fn errors_when_snapshot_exists_without_stream_history() {
 
     assert!(matches!(
         error,
-        CommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
             snapshot_position,
             stream_position: None,
-        }) if snapshot_position == position(1)
+        })) if snapshot_position == position(1)
     ));
 }
 
@@ -1178,10 +1178,10 @@ fn fail_on_snapshot_failure_policy_still_errors_on_ahead_of_stream() {
 
     assert!(matches!(
         error,
-        CommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
             snapshot_position,
             stream_position: Some(stream_position),
-        }) if snapshot_position == position(3) && stream_position == position(2)
+        })) if snapshot_position == position(3) && stream_position == position(2)
     ));
     assert!(runtime.written_snapshots.lock().unwrap().is_empty());
 }
@@ -1204,7 +1204,7 @@ fn fail_on_snapshot_failure_policy_still_errors_on_read_failure() {
 
     assert!(matches!(
         error,
-        CommandError::ReadSnapshot(TestInfraError::ReadSnapshot)
+        CommandError::Store(StoreError::ReadSnapshot(TestInfraError::ReadSnapshot))
     ));
     assert!(runtime.written_snapshots.lock().unwrap().is_empty());
 }
@@ -1281,10 +1281,10 @@ fn discard_and_replay_recovery_rejects_when_the_full_replay_exceeds_the_limit() 
 
     assert!(matches!(
         error,
-        CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
             limit: error_limit,
             replayed_event_count: 2,
-        }) if error_limit == limit
+        })) if error_limit == limit
     ));
     assert!(
         runtime.written_snapshots.lock().unwrap().is_empty(),
@@ -1374,7 +1374,10 @@ fn propagates_replay_evolve_failures() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::Evolve(TestCommandError::BrokenEvent)));
+    assert!(matches!(
+        error,
+        CommandError::Replay(ReplayError::Evolve(TestCommandError::BrokenEvent))
+    ));
 }
 
 #[test]
@@ -1388,7 +1391,7 @@ fn propagates_stream_decode_failures() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::DecodeEvent(_)));
+    assert!(matches!(error, CommandError::Replay(ReplayError::Decode(_))));
 }
 
 #[test]
@@ -1401,7 +1404,10 @@ fn does_not_append_events_that_cannot_evolve() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::Evolve(TestCommandError::BrokenEvent)));
+    assert!(matches!(
+        error,
+        CommandError::Decision(DecisionError::Evolve(TestCommandError::BrokenEvent))
+    ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
 }
@@ -1416,7 +1422,10 @@ fn propagates_event_type_failures_without_append() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::EventType(TestInfraError::EventType)));
+    assert!(matches!(
+        error,
+        CommandError::Encode(EncodeError::EventType(TestInfraError::EventType))
+    ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
 }
@@ -1431,7 +1440,10 @@ fn propagates_event_encode_failures_without_append() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::EventEncode(TestInfraError::EventEncode)));
+    assert!(matches!(
+        error,
+        CommandError::Encode(EncodeError::Payload(TestInfraError::EventEncode))
+    ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
 }
@@ -1448,7 +1460,7 @@ fn propagates_act_decide_failures_without_append() {
 
     assert!(matches!(
         error,
-        CommandError::Decide(TestDecisionError::AlreadyDisabled)
+        CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyDisabled))
     ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
@@ -1464,7 +1476,10 @@ fn propagates_act_evolve_failures_without_append() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::Evolve(TestCommandError::BrokenEvent)));
+    assert!(matches!(
+        error,
+        CommandError::Decision(DecisionError::Evolve(TestCommandError::BrokenEvent))
+    ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
 }
@@ -1487,7 +1502,7 @@ fn propagates_decision_failures() {
 
     assert!(matches!(
         error,
-        CommandError::Decide(TestDecisionError::AlreadyRegistered)
+        CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyRegistered))
     ));
 }
 
@@ -1508,7 +1523,9 @@ fn reports_the_observed_position_with_a_decision_failure() {
 
     assert!(matches!(
         observed.result,
-        Err(CommandError::Decide(TestDecisionError::AlreadyRegistered))
+        Err(CommandError::Decision(DecisionError::Decide(
+            TestDecisionError::AlreadyRegistered
+        )))
     ));
     assert_eq!(observed.observed, Some(position(3)));
     assert!(runtime.appended_events.lock().unwrap().is_empty());
@@ -1524,7 +1541,10 @@ fn propagates_missing_decision_failures() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::Decide(TestDecisionError::Missing)));
+    assert!(matches!(
+        error,
+        CommandError::Decision(DecisionError::Decide(TestDecisionError::Missing))
+    ));
 }
 
 #[test]
@@ -1545,7 +1565,7 @@ fn propagates_already_disabled_decision_failures() {
 
     assert!(matches!(
         error,
-        CommandError::Decide(TestDecisionError::AlreadyDisabled)
+        CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyDisabled))
     ));
 }
 
@@ -1604,7 +1624,7 @@ fn an_empty_cursor_cannot_be_relaxed_by_a_retry() {
     );
     assert!(matches!(
         result,
-        Err(CommandError::Append(TestInfraError::WriteConflict))
+        Err(CommandError::Store(StoreError::Append(TestInfraError::WriteConflict)))
     ));
     assert_eq!(runtime.attempts(), 1);
     assert!(runtime.reads.lock().unwrap().is_empty());
@@ -1621,9 +1641,9 @@ fn an_empty_cursor_cannot_override_an_existing_stream_requirement() {
     );
     assert!(matches!(
         result,
-        Err(CommandError::PreconditionConflict(
+        Err(CommandError::Admission(AdmissionError::PreconditionConflict(
             PreconditionConflictError::ExistingWithEmptyStream
-        ))
+        )))
     ));
 
     let command = TestCommand::new("alpha", TestAction::Register);
@@ -1634,9 +1654,9 @@ fn an_empty_cursor_cannot_override_an_existing_stream_requirement() {
     ] {
         assert!(matches!(
             block_on(guarded.execute()),
-            Err(CommandError::PreconditionConflict(
+            Err(CommandError::Admission(AdmissionError::PreconditionConflict(
                 PreconditionConflictError::CreateWithRevision
-            ))
+            )))
         ));
     }
     assert!(runtime.reads_from.lock().unwrap().is_empty());
@@ -1660,7 +1680,10 @@ fn no_stream_command_rejects_existing_stream_during_append_without_replay() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::Append(TestInfraError::WriteConflict)));
+    assert!(matches!(
+        error,
+        CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+    ));
     assert!(runtime.reads_from.lock().unwrap().is_empty());
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
@@ -1794,7 +1817,10 @@ fn a_stale_expected_revision_is_rejected_even_though_the_stream_is_unchanged() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Append(TestInfraError::WriteConflict)),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+        ),
         "unexpected error: {error:?}"
     );
     assert_eq!(
@@ -1849,7 +1875,9 @@ fn expected_revision_on_a_creation_command_conflicts_before_any_append() {
     assert!(
         matches!(
             error,
-            CommandError::PreconditionConflict(PreconditionConflictError::CreateWithRevision)
+            CommandError::Admission(AdmissionError::PreconditionConflict(
+                PreconditionConflictError::CreateWithRevision
+            ))
         ),
         "unexpected error: {error:?}"
     );
@@ -1930,7 +1958,9 @@ fn expected_revision_on_a_creation_command_conflicts_before_any_snapshot_read() 
     assert!(
         matches!(
             error,
-            CommandError::PreconditionConflict(PreconditionConflictError::CreateWithRevision)
+            CommandError::Admission(AdmissionError::PreconditionConflict(
+                PreconditionConflictError::CreateWithRevision
+            ))
         ),
         "unexpected error: {error:?}"
     );
@@ -2026,7 +2056,10 @@ fn propagates_stream_read_failures() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::ReadStream(TestInfraError::ReadStream)));
+    assert!(matches!(
+        error,
+        CommandError::Store(StoreError::ReadStream(TestInfraError::ReadStream))
+    ));
 }
 
 #[test]
@@ -2046,7 +2079,7 @@ fn propagates_snapshot_read_failures() {
 
     assert!(matches!(
         error,
-        CommandError::ReadSnapshot(TestInfraError::ReadSnapshot)
+        CommandError::Store(StoreError::ReadSnapshot(TestInfraError::ReadSnapshot))
     ));
 }
 
@@ -2060,7 +2093,10 @@ fn propagates_append_failures() {
 
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
-    assert!(matches!(error, CommandError::Append(TestInfraError::Append)));
+    assert!(matches!(
+        error,
+        CommandError::Store(StoreError::Append(TestInfraError::Append))
+    ));
 }
 
 #[test]
@@ -2330,10 +2366,10 @@ fn replay_limit_exceeded_fails_before_folding_without_snapshot() {
 
     assert!(matches!(
         error,
-        CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
             limit: error_limit,
             replayed_event_count: 3,
-        }) if error_limit == limit
+        })) if error_limit == limit
     ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
@@ -2382,10 +2418,10 @@ fn replay_limit_exceeded_fails_before_folding_with_snapshot() {
 
     assert!(matches!(
         error,
-        CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
             limit: error_limit,
             replayed_event_count: 2,
-        }) if error_limit == limit
+        })) if error_limit == limit
     ));
     assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
     assert!(runtime.appended_events.lock().unwrap().is_empty());
@@ -2445,10 +2481,10 @@ fn replay_limit_exceeded_reads_at_most_limit_plus_one_events() {
 
     assert!(matches!(
         error,
-        CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
             limit: error_limit,
             replayed_event_count: 3,
-        }) if error_limit == limit
+        })) if error_limit == limit
     ));
     assert_eq!(
         runtime.bounded_reads.lock().unwrap().as_slice(),
@@ -2558,7 +2594,7 @@ fn a_shed_command_reads_nothing_and_appends_nothing() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Overloaded(overloaded) if overloaded.limit().as_usize() == 1),
+        matches!(error, CommandError::Admission(AdmissionError::Overloaded(overloaded)) if overloaded.limit().as_usize() == 1),
         "{error}"
     );
     assert!(
@@ -2605,7 +2641,10 @@ fn a_failed_execution_releases_its_admission_slot() {
     )
     .unwrap_err();
 
-    assert!(matches!(error, CommandError::ReadStream(_)), "{error}");
+    assert!(
+        matches!(error, CommandError::Store(StoreError::ReadStream(_))),
+        "{error}"
+    );
     assert_eq!(
         admission.in_flight(),
         0,
@@ -2625,7 +2664,7 @@ fn a_shed_command_is_recorded_as_shed_rather_than_faulted() {
         std::convert::Infallible,
         std::convert::Infallible,
         std::convert::Infallible,
-    > = CommandError::Overloaded(overloaded);
+    > = CommandError::Admission(AdmissionError::Overloaded(overloaded));
 
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Shed);
     assert_eq!(
@@ -2705,7 +2744,7 @@ fn a_denied_command_reads_nothing_and_appends_nothing() {
     assert!(
         matches!(
             error,
-            CommandError::Unauthorized(UnauthorizedError::Denied(ref denied))
+            CommandError::Admission(AdmissionError::Unauthorized(UnauthorizedError::Denied(ref denied)))
                 if denied.reason() == "decider.write is required"
         ),
         "{error}"
@@ -2757,7 +2796,10 @@ fn an_execution_with_an_authorizer_and_no_principal_is_denied() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Unauthorized(UnauthorizedError::MissingPrincipal)),
+        matches!(
+            error,
+            CommandError::Admission(AdmissionError::Unauthorized(UnauthorizedError::MissingPrincipal))
+        ),
         "{error}"
     );
     assert_eq!(
@@ -2802,8 +2844,8 @@ fn a_denied_command_is_recorded_as_denied_rather_than_faulted() {
         std::convert::Infallible,
         std::convert::Infallible,
         std::convert::Infallible,
-    > = CommandError::Unauthorized(UnauthorizedError::Denied(AuthorizationDeniedError::new(
-        "decider.write is required",
+    > = CommandError::Admission(AdmissionError::Unauthorized(UnauthorizedError::Denied(
+        AuthorizationDeniedError::new("decider.write is required"),
     )));
 
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Denied);
@@ -2977,7 +3019,10 @@ fn a_retry_decides_again_from_what_the_other_writer_left() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Decide(TestDecisionError::AlreadyRegistered)),
+        matches!(
+            error,
+            CommandError::Decision(DecisionError::Decide(TestDecisionError::AlreadyRegistered))
+        ),
         "unexpected error: {error:?}"
     );
     assert!(
@@ -2999,7 +3044,10 @@ fn a_conflict_that_outlives_the_budget_reaches_the_caller() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Append(TestInfraError::WriteConflict)),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+        ),
         "unexpected error: {error:?}"
     );
     assert_eq!(
@@ -3017,7 +3065,10 @@ fn without_a_configured_limit_the_first_conflict_is_the_answer() {
     let error = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Append(TestInfraError::WriteConflict)),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+        ),
         "unexpected error: {error:?}"
     );
     assert_eq!(runtime.attempts(), 1);
@@ -3058,7 +3109,10 @@ fn a_store_that_never_classified_its_errors_is_never_retried() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Append(TestInfraError::WriteConflict)),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+        ),
         "unexpected error: {error:?}"
     );
     assert_eq!(
@@ -3081,7 +3135,10 @@ fn a_creation_command_is_not_retried_past_its_own_precondition() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Append(TestInfraError::WriteConflict)),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+        ),
         "unexpected error: {error:?}"
     );
     assert_eq!(
@@ -3113,7 +3170,10 @@ fn a_caller_supplied_revision_is_not_retried_past() {
     .unwrap_err();
 
     assert!(
-        matches!(error, CommandError::Append(TestInfraError::WriteConflict)),
+        matches!(
+            error,
+            CommandError::Store(StoreError::Append(TestInfraError::WriteConflict))
+        ),
         "unexpected error: {error:?}"
     );
     assert_eq!(
@@ -3254,10 +3314,10 @@ fn a_chunk_size_and_a_limit_read_by_whichever_is_tighter() {
     assert!(
         matches!(
             error,
-            CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
                 limit: error_limit,
                 replayed_event_count: 5,
-            }) if error_limit == limit
+            })) if error_limit == limit
         ),
         "unexpected error: {error:?}"
     );
@@ -3415,7 +3475,7 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     assert_eq!(outcome.observed, Some(result.stream_position()));
     let error = outcome.result.unwrap_err();
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
-    assert!(matches!(error, CommandError::Terminal(RemovalOutcome { id }) if id == "alpha"));
+    assert!(matches!(error, CommandError::Decision(DecisionError::Terminal(RemovalOutcome { id })) if id == "alpha"));
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
 }
@@ -3429,7 +3489,9 @@ fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
             .with_conflict_retry(retry_limit(1))
             .execute(),
     );
-    assert!(matches!(result, Err(CommandError::Terminal(RemovalOutcome { id })) if id == "alpha"));
+    assert!(
+        matches!(result, Err(CommandError::Decision(DecisionError::Terminal(RemovalOutcome { id }))) if id == "alpha")
+    );
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
     assert!(runtime.appended_events.lock().unwrap().is_empty());
@@ -3448,8 +3510,40 @@ fn replay_does_not_stop_at_a_terminal_prefix_or_hide_an_evolution_failure() {
     let result = block_on(CommandExecution::new(&runtime, &command).execute());
     assert!(matches!(
         result,
-        Err(CommandError::Evolve(TestCommandError::BrokenEvent))
+        Err(CommandError::Replay(ReplayError::Evolve(TestCommandError::BrokenEvent)))
     ));
     assert_eq!(command.0.load(Ordering::SeqCst), 0);
     assert_eq!(runtime.attempts(), 0);
+}
+
+#[test]
+fn execution_distinguishes_replayed_events_from_proposed_events_with_the_same_failure() {
+    let history = FakeRuntime {
+        current_position: Some(position(1)),
+        stream_events: vec![stream_event(
+            1,
+            TestEvent::Broken {
+                id: "alpha".to_string(),
+            },
+        )],
+        ..Default::default()
+    };
+    let command = TestCommand::new("alpha", TestAction::Register);
+    let replay = block_on(CommandExecution::new(&history, &command).execute()).unwrap_err();
+
+    let empty = FakeRuntime::default();
+    let command = TestCommand::new("alpha", TestAction::EmitBroken);
+    let decision = block_on(CommandExecution::new(&empty, &command).execute()).unwrap_err();
+
+    assert_ne!(std::mem::discriminant(&replay), std::mem::discriminant(&decision));
+    for error in [replay, decision] {
+        let mut cause = std::error::Error::source(&error).unwrap();
+        while let Some(source) = cause.source() {
+            cause = source;
+        }
+        assert_eq!(
+            cause.downcast_ref::<TestCommandError>(),
+            Some(&TestCommandError::BrokenEvent)
+        );
+    }
 }

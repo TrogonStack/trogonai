@@ -25,7 +25,8 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamRead,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, Headers, ReadFrom, ReadStreamRequest,
+    StoreError, StreamRead,
 };
 use trogon_nats::jetstream::ReadConsumer;
 use trogon_scheduler::SchedulerError;
@@ -113,10 +114,10 @@ impl Schedules {
         let command = RemoveSchedule::new(timer_id(board, id, due));
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
             Ok(_)
-            | Err(
-                CommandError::Decide(RemoveScheduleError::ScheduleNotFound { .. })
-                | CommandError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
-            ) => Ok(()),
+            | Err(CommandError::Decision(
+                DecisionError::Decide(RemoveScheduleError::ScheduleNotFound { .. })
+                | DecisionError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
+            )) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -168,7 +169,7 @@ impl Schedules {
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
         match Box::pin(execution.execute()).await {
             Ok(written) => written.into_state().0.context("missing schedule after write"),
-            Err(CommandError::Terminal(_)) => Err(match cmd.event {
+            Err(CommandError::Decision(DecisionError::Terminal(_))) => Err(match cmd.event {
                 ScheduleEvent::Created { .. } => ScheduleError::Exists,
                 _ => ScheduleError::Inactive,
             }
@@ -209,9 +210,11 @@ impl Schedules {
         match Box::pin(CommandExecution::new(&self.timers.event_store, &create).execute()).await {
             Ok(_)
             | Err(
-                CommandError::Decide(CreateScheduleDecideError::AlreadyExists { .. })
-                | CommandError::Terminal(trogon_scheduler::ScheduleOutcome::Removed)
-                | CommandError::Append(SchedulerError::OptimisticConcurrencyConflict { .. }),
+                CommandError::Decision(
+                    DecisionError::Decide(CreateScheduleDecideError::AlreadyExists { .. })
+                    | DecisionError::Terminal(trogon_scheduler::ScheduleOutcome::Removed),
+                )
+                | CommandError::Store(StoreError::Append(SchedulerError::OptimisticConcurrencyConflict { .. })),
             ) => Ok(()),
             Err(error) => Err(error.into()),
         }
@@ -947,9 +950,9 @@ impl Schedules {
             Ok(written) => Ok(Applied::Taken(
                 written.into_state().0.context("missing schedule after write")?,
             )),
-            Err(CommandError::Decide(ScheduleError::Inactive) | CommandError::Terminal(_)) => {
-                Ok(Applied::Refused(Self::load(&self.store, board, id).await?))
-            }
+            Err(CommandError::Decision(
+                DecisionError::Decide(ScheduleError::Inactive) | DecisionError::Terminal(_),
+            )) => Ok(Applied::Refused(Self::load(&self.store, board, id).await?)),
             Err(error) => Err(error.into()),
         }
     }

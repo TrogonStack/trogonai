@@ -93,10 +93,10 @@ same admission path as normal execution.
   Read `success.state().terminal_outcome()` on the native `CommandSuccess`.
 - When a later command encounters that state, domain logic never runs.
   The pure API returns `DecisionError::Terminal(ScheduleOutcome::Removed)`.
-  Native execution returns `CommandError::Terminal(ScheduleOutcome::Removed)`
+  Native execution returns `CommandError::Decision(DecisionError::Terminal(ScheduleOutcome::Removed))`
   without appending events or writing a snapshot.
 - When an active stream rejects a particular command, the error is
-  `Decide(domain_error)`. Other commands may still succeed.
+  `DecisionError::Decide(domain_error)`. Other commands may still succeed.
 
 Replay reads the full history or the suffix after a snapshot.
 `EventDecode::decode` returns `Result<Option<Self>, Self::Error>`. The codec
@@ -294,9 +294,9 @@ command execution may replay. Once a limit is configured, the read itself is cap
 more than the limit through `StreamRead::read_stream_bounded` (a default method that falls
 back to the unbounded `read_stream` for implementations that have not opted into a real
 bound; `trogon-decider-nats` has). If the capped read comes back with more events than the
-limit, the command fails with `CommandError::ReplayLimitExceeded` before any folding happens,
-so a decider that forgets or misconfigures snapshotting fails loudly instead of silently
-growing per-command latency with the stream. A discard-and-replay snapshot recovery is
+limit, the command fails with `CommandError::Replay(ReplayError::LimitExceeded(_))`
+before the runtime folds any events. This makes a missing or misconfigured snapshot policy
+visible before replay latency grows without bound. A discard-and-replay snapshot recovery is
 bounded by the same limit: its full replay from the beginning is otherwise a deliberate
 one-off that ends by overwriting the discarded snapshot, but a stream that has grown far
 beyond the configured limit still fails loudly instead of replaying without bound.
@@ -331,23 +331,45 @@ unchunked replay leaves them.
 One behavior does change with chunking, and only in the failure case: an unchunked replay
 rejects an over-limit stream before folding anything, while a chunked one has already folded
 the earlier chunks by the time the limit is reached. The command still fails with
-`CommandError::ReplayLimitExceeded` and still appends nothing, so nothing observable outside
-the execution differs.
+`CommandError::Replay(ReplayError::LimitExceeded(_))` and appends nothing.
 
-`CommandError<DecideError, EvolveError, ReadSnapshotError, ReadStreamError, AppendStreamError,
-EventTypeError, PayloadEncodeError, DecodeError, Outcome>` normalizes failures by phase
-(`Terminal`, `Decide`, `Evolve`, `ReadSnapshot`, `ReadStream`, `Append`, `EventType`, `EventEncode`,
-`DecodeEvent`, `SnapshotAheadOfStream`, `ReadAfterOverflow`, `ReplayLimitExceeded`,
-`PreconditionConflict`, `Overloaded`) while preserving each phase's concrete source error
-type.
+### Handling a failed command
+
+Match the outer `CommandError` variant to find the stage that failed. The inner
+variant tells you which operation failed and carries its typed cause.
+
+| Stage | What the caller can tell |
+| --- | --- |
+| `Admission` | The runtime ran out of capacity, refused the principal, or could not satisfy a write precondition. |
+| `Store` | The snapshot read, stream read, or append failed. Each operation keeps the adapter's own error type. |
+| `Replay` | A snapshot position, replay limit, decoding error, or state transition prevented the runtime from rebuilding history. |
+| `Decision` | The pure decider found a terminal state, rejected the command, or failed to apply a proposed event. |
+| `Encode` | The runtime could not obtain the event type or encode the payload for append. |
+
+The same `evolve` implementation applies stored events and proposed events.
+The stage tells you which input caused the failure.
+
+```rust
+match error {
+    CommandError::Replay(ReplayError::Evolve(cause)) => {
+        // The event is already in the stream. This attempt never reached the decider.
+        inspect_history(cause)
+    }
+    CommandError::Decision(DecisionError::Evolve(cause)) => {
+        // The proposed event failed before the runtime appended the batch.
+        inspect_decision(cause)
+    }
+    other => handle_other_error(other),
+}
+```
 
 ### Conflict retry
 
 An optimistic-concurrency conflict is not a failure of the command. It says the state the
 decision was made from is no longer the state the append would land on, and the only thing
 that can be done about it is to read the stream again and decide again. By default that round
-is the caller's to run: the conflict surfaces as `CommandError::Append` carrying the store's
-own error and the command is over. `with_conflict_retry(ConflictRetryLimit)` runs it in place
+is the caller's to run. The caller receives the store's own error as
+`CommandError::Store(StoreError::Append(error))`. `with_conflict_retry(ConflictRetryLimit)` runs it in place
 instead, up to that many extra attempts, and the caller only sees a conflict that outlived all
 of them. The limit counts retries rather than attempts, and it is a `NonZeroU32` value object,
 because "no retries" is the absence of a limit rather than a limit of none.
@@ -391,7 +413,8 @@ a limiter behaves exactly as it did before admission control existed.
 
 `admit` is synchronous. An admission decision that can await is a queue, and an unbounded queue
 relocates the memory pressure a limiter exists to bound while hiding it behind latency instead
-of surfacing it as a distinguishable error. A shed command fails with `CommandError::Overloaded`
+of surfacing it as a distinguishable error. A shed command fails with
+`CommandError::Admission(AdmissionError::Overloaded(_))`
 before any work begins and is recorded as `decision_outcome=shed`, distinct from both a domain
 rejection and a fault. A host that wants a bounded wait before shedding owns that wait in its
 own dispatch loop, before it builds the execution.
@@ -418,9 +441,9 @@ The trait has two methods and implementations write only one. An implementation 
 `authorize_execution(&self, principal: Option<&CommandPrincipal>, command: &C)`, whose default
 refuses an absent principal with `UnauthorizedError::MissingPrincipal` before `authorize` is
 consulted. Fail-closed is therefore what an implementation gets by writing nothing. A refused
-command fails with `CommandError::Unauthorized` (`WasmCommandError::Unauthorized` on the WASM
-path) and is recorded as `decision_outcome=denied`, distinct from a shed command, a domain
-rejection, and a fault.
+command fails with `CommandError::Admission(AdmissionError::Unauthorized(_))`
+(`WasmCommandError::Unauthorized` on the WASM path). The runtime records
+`decision_outcome=denied` to distinguish it from a shed command, a domain rejection, and a fault.
 
 `C` is a plain generic parameter rather than a `Decider` bound, which is what lets one trait
 cover both dispatch paths: the WASM path's command is a `CommandEnvelope`, not a `Decider`.

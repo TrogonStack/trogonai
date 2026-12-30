@@ -20,7 +20,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use trogon_decider_nats::{StreamSubject, ensure_stream};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{
+    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, StoreError,
+};
 
 use crate::subject_journal::{Journal, JournalError};
 
@@ -250,11 +252,14 @@ impl BoardSchemas {
                     created: true,
                 });
             }
-            Err(CommandError::Terminal(registrations)) => registrations
+            Err(CommandError::Decision(DecisionError::Terminal(registrations))) => registrations
                 .registration_error(&command.schema)
                 .ok_or(BoardSchemaError::TooMany)?,
-            Err(CommandError::Decide(error)) => error,
-            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
+            Err(CommandError::Decision(DecisionError::Decide(error))) => error,
+            Err(
+                CommandError::Store(StoreError::Append(JournalError::Conflict))
+                | CommandError::Admission(AdmissionError::PreconditionConflict(_)),
+            ) => {
                 return Err(BoardSchemaError::Contended.into());
             }
             Err(error) => return Err(error.into()),

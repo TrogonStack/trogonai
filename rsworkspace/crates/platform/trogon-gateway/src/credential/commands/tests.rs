@@ -19,10 +19,10 @@ use trogon_credential_domain::{
 use trogon_decider::Terminal;
 use trogon_decider::testing::TestCase;
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandSnapshotPolicy, EventData,
-    EventDecode, EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse, SnapshotPayloadData,
-    SnapshotPayloadDecode, SnapshotPayloadEncode, StreamAppend, StreamEvent, StreamPosition, StreamRead,
-    StreamWritePrecondition,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandSnapshotPolicy, DecisionError,
+    EventData, EventDecode, EventEncode, EventType, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, StoreError, StreamAppend, StreamEvent,
+    StreamPosition, StreamRead, StreamWritePrecondition,
 };
 use trogonai_proto::gateway::credentials::{CredentialEventCase, CredentialStateSnapshotCase, state_v1, v1 as proto};
 
@@ -1225,7 +1225,7 @@ async fn command_execution_rejects_duplicate_write_without_appending() {
 
     assert!(matches!(
         error,
-        CommandError::Decide(CredentialDecideError::AlreadyExists { .. })
+        CommandError::Decision(DecisionError::Decide(CredentialDecideError::AlreadyExists { .. }))
     ));
     assert_eq!(store.write_preconditions(), [StreamWritePrecondition::NoStream]);
     assert_eq!(store.events().len(), 1);
@@ -1275,11 +1275,10 @@ async fn command_execution_lets_only_one_concurrent_first_write_succeed() {
 
     let outcomes = [first, second];
     assert_eq!(outcomes.iter().filter(|outcome| outcome.is_ok()).count(), 1);
-    assert!(
-        outcomes
-            .iter()
-            .any(|outcome| matches!(outcome, Err(CommandError::Append(CredentialTestStoreError))))
-    );
+    assert!(outcomes.iter().any(|outcome| matches!(
+        outcome,
+        Err(CommandError::Store(StoreError::Append(CredentialTestStoreError)))
+    )));
     assert_eq!(
         store.inner.write_preconditions(),
         [StreamWritePrecondition::NoStream, StreamWritePrecondition::NoStream]

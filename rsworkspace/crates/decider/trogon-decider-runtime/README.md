@@ -5,8 +5,10 @@ execution machinery built on top of the domain crate; this crate owns the storag
 contracts a backend adapter implements (`StreamRead`, `StreamAppend`, `SnapshotRead`,
 `SnapshotWrite`) and the runtime boundary that drives one command through them:
 `CommandExecution`. `CommandExecution` reads a snapshot (if configured) and stream history,
-folds it through the state's `Evolve<Event>` implementation, calls `Decider::decide`, and appends the resulting events,
-normalizing every phase's failure into one `CommandError`. It also owns snapshotting policy
+folds it through the state's `Evolve<Event>` implementation, runs `evaluate_decision`,
+and appends the resulting events. The outer `CommandError` variant identifies the
+stage that failed (`Admission`, `Store`, `Replay`, `Decision`, or `Encode`). The inner
+error preserves the operation and its typed cause. The runtime also owns snapshotting policy
 (`SnapshotPolicy`, `SnapshotFailurePolicy`), event headers (`Headers`, distinct from event
 payloads), and stream position semantics (`StreamPosition`, `ReadFrom`).
 

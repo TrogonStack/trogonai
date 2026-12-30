@@ -2,7 +2,7 @@ use std::num::NonZeroU64;
 
 use anyhow::Result;
 use board_domain::issue_relationships::{RelationshipCommand, RelationshipError};
-use trogon_decider_runtime::{CommandError, Headers, StreamPosition};
+use trogon_decider_runtime::{AdmissionError, CommandError, DecisionError, Headers, StoreError, StreamPosition};
 
 use super::FeedError;
 use crate::Store;
@@ -35,10 +35,11 @@ impl Store {
         };
         match execution.execute().await {
             Ok(_) => Ok(Guarded::Committed),
-            Err(CommandError::Append(FeedError::Conflict) | CommandError::PreconditionConflict(_)) => {
-                Ok(Guarded::Moved)
-            }
-            Err(CommandError::Decide(error)) => Ok(Guarded::Rejected(error)),
+            Err(
+                CommandError::Store(StoreError::Append(FeedError::Conflict))
+                | CommandError::Admission(AdmissionError::PreconditionConflict(_)),
+            ) => Ok(Guarded::Moved),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Ok(Guarded::Rejected(error)),
             Err(error) => Err(error.into()),
         }
     }

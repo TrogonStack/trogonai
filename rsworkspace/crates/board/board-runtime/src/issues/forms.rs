@@ -18,7 +18,7 @@ use futures_util::TryStreamExt;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use trogon_decider::Decider;
-use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, ReplayError};
 use trogonai_proto::board::forms::v1;
 
 fn form_id(board: &str, id: &str) -> Result<()> {
@@ -53,7 +53,10 @@ impl Store {
         .await;
         match result {
             Ok(out) => Ok(out.into_state()),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

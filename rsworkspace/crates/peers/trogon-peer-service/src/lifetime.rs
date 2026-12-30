@@ -5,8 +5,8 @@ use crate::{
     peer_service::PeerService,
 };
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, PrincipalId, PrincipalKind, StreamAppend,
-    StreamRead,
+    AdmissionError, CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, DecisionError, PrincipalId,
+    PrincipalKind, StoreError, StreamAppend, StreamRead,
 };
 use trogon_peer::{Detach, DetachError, Heartbeat, HeartbeatError, PeerId, PeerObservation, TrustedPeerOwner};
 use trogonai_proto::{
@@ -52,7 +52,9 @@ where
             let command = Heartbeat::new(owner.clone(), reference.clone(), observation.clone(), self.clock.now());
             self.authorizer
                 .authorize_execution(Some(&principal), &command)
-                .map_err(|error| PeerApplicationError::Heartbeat(CommandError::Unauthorized(error)))?;
+                .map_err(|error| {
+                    PeerApplicationError::Heartbeat(CommandError::Admission(AdmissionError::Unauthorized(error)))
+                })?;
             let position = match validated_position.take() {
                 Some(position) => position,
                 None => {
@@ -70,7 +72,14 @@ where
                 .with_replay_limit(PEER_REPLAY_LIMIT)
                 .execute()
                 .await;
-            if retries_left > 0 && matches!(&result, Err(CommandError::Decide(HeartbeatError::ClockRegression))) {
+            if retries_left > 0
+                && matches!(
+                    &result,
+                    Err(CommandError::Decision(DecisionError::Decide(
+                        HeartbeatError::ClockRegression
+                    )))
+                )
+            {
                 let (_, current_position) = crate::history::load_with_position(&self.store, reference.peer_id())
                     .await
                     .map_err(PeerApplicationError::LifetimeHistory)?;
@@ -81,7 +90,7 @@ where
                 }
             }
             if retries_left > 0
-                && matches!(&result, Err(CommandError::Append(error))
+                && matches!(&result, Err(CommandError::Store(StoreError::Append(error)))
                 if self.store.classify_append_failure(error) == trogon_decider_runtime::AppendFailure::WriteConflict)
             {
                 retries_left -= 1;
@@ -112,7 +121,9 @@ where
             let command = Detach::new(owner.clone(), reference.clone(), self.clock.now());
             self.authorizer
                 .authorize_execution(Some(&principal), &command)
-                .map_err(|error| PeerApplicationError::Detach(CommandError::Unauthorized(error)))?;
+                .map_err(|error| {
+                    PeerApplicationError::Detach(CommandError::Admission(AdmissionError::Unauthorized(error)))
+                })?;
             let position = match validated_position.take() {
                 Some(position) => position,
                 None => {
@@ -130,7 +141,14 @@ where
                 .with_replay_limit(PEER_REPLAY_LIMIT)
                 .execute()
                 .await;
-            if retries_left > 0 && matches!(&result, Err(CommandError::Decide(DetachError::ClockRegression))) {
+            if retries_left > 0
+                && matches!(
+                    &result,
+                    Err(CommandError::Decision(DecisionError::Decide(
+                        DetachError::ClockRegression
+                    )))
+                )
+            {
                 let (_, current_position) = crate::history::load_with_position(&self.store, reference.peer_id())
                     .await
                     .map_err(PeerApplicationError::LifetimeHistory)?;
@@ -141,7 +159,7 @@ where
                 }
             }
             if retries_left > 0
-                && matches!(&result, Err(CommandError::Append(error))
+                && matches!(&result, Err(CommandError::Store(StoreError::Append(error)))
                 if self.store.classify_append_failure(error) == trogon_decider_runtime::AppendFailure::WriteConflict)
             {
                 retries_left -= 1;
@@ -151,7 +169,7 @@ where
         };
         match result {
             Ok(_) => Ok(proto::DetachResponse {}),
-            Err(CommandError::Decide(DetachError::AlreadyDetached)) => {
+            Err(CommandError::Decision(DecisionError::Decide(DetachError::AlreadyDetached))) => {
                 crate::history::load(&self.store, reference.peer_id())
                     .await
                     .map_err(PeerApplicationError::LifetimeHistory)?;

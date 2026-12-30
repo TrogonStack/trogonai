@@ -1,7 +1,7 @@
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
-    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandId, ReadStreamRequest,
-    ReadStreamResponse, StreamAppend, StreamRead,
+    AppendStreamRequest, AppendStreamResponse, CommandError, CommandExecution, CommandId, DecisionError,
+    ReadStreamRequest, ReadStreamResponse, StoreError, StreamAppend, StreamRead,
     stream::{AppendRecoveryError, recover_append},
 };
 use trogon_std::time::{EpochClock, SystemClock};
@@ -90,16 +90,20 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position(),
             }),
-            Err(CommandError::Append(source)) => Err(source),
+            Err(CommandError::Store(StoreError::Append(source))) => Err(source),
             Err(error) => {
-                if matches!(error, CommandError::Decide(_) | CommandError::Terminal(_))
-                    && let Some(entry) = self.journal.load(command_id, schedule_id).await?
+                if matches!(
+                    error,
+                    CommandError::Decision(DecisionError::Decide(_) | DecisionError::Terminal(_))
+                ) && let Some(entry) = self.journal.load(command_id, schedule_id).await?
                 {
                     return store.recover(&entry, schedule_id).await.map(recorded);
                 }
                 match error {
-                    CommandError::Terminal(outcome) => Ok(wakeup_outcome_from_terminal(outcome)),
-                    CommandError::Decide(source) => {
+                    CommandError::Decision(DecisionError::Terminal(outcome)) => {
+                        Ok(wakeup_outcome_from_terminal(outcome))
+                    }
+                    CommandError::Decision(DecisionError::Decide(source)) => {
                         wakeup_outcome_from_rejection(source).map_err(DurableWakeupError::Wakeup)
                     }
                     other => Err(DurableWakeupError::Wakeup(command_error(other))),

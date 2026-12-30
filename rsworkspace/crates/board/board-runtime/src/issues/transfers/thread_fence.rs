@@ -4,7 +4,7 @@ use board_domain::{
     thread::{ThreadChange, ThreadChangeCase, ThreadError, ThreadEvent, ThreadState},
 };
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 use trogonai_proto::board::threads::v1::{
     TransferFenceAcquired, TransferFenceDeclined, TransferFenceReleased, transfer_fence_declined::Reason,
 };
@@ -117,8 +117,8 @@ impl Store {
                 Some(prior) => Err(refusal(prior.reason).into()),
                 None => Ok(()),
             },
-            Err(CommandError::Decide(ThreadError::NoChange)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(ThreadError::NoChange))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

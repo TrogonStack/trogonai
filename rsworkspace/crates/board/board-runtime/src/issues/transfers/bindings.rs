@@ -7,7 +7,9 @@ use buffa::Message;
 use trogon_decider::{
     Active, Decider, Decision, EventData, EventDecode, EventEncode, EventType, Evolve, Terminal, WritePrecondition,
 };
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, EventIdentity, Headers,
+};
 use trogonai_proto::issues::v1;
 
 use crate::{Family, Store};
@@ -165,15 +167,18 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(BindingError::AlreadyBound | BindingError::Stale)) => Ok(()),
-            Err(CommandError::Terminal(home)) => {
+            Ok(_)
+            | Err(CommandError::Decision(DecisionError::Decide(BindingError::AlreadyBound | BindingError::Stale))) => {
+                Ok(())
+            }
+            Err(CommandError::Decision(DecisionError::Terminal(home))) => {
                 if command.binding == Binding::Home(home) {
                     Ok(())
                 } else {
                     Err(BindingError::Conflict.into())
                 }
             }
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

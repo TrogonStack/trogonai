@@ -10,7 +10,7 @@ mod lifecycle;
 use crate::Family;
 use board_domain::artifact::{ArtifactError, fence::ChangeTransferFence};
 use std::collections::BTreeSet;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 
 use anyhow::{Context, Result, ensure};
 use async_nats::jetstream::stream::{LastRawMessageErrorKind, RawMessageErrorKind};
@@ -403,8 +403,8 @@ impl Store {
             .execute()
             .await
         {
-            Ok(_) | Err(CommandError::Decide(ArtifactError::AlreadyFenced)) => Ok(()),
-            Err(CommandError::Decide(error)) => Err(error.into()),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(ArtifactError::AlreadyFenced))) => Ok(()),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

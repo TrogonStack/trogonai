@@ -15,7 +15,7 @@ use std::sync::Arc;
 use trogon_decider::{Decider, Evolve};
 use trogon_decider_nats::ensure_stream;
 use trogon_decider_runtime::{
-    CommandError, ConflictRetryLimit, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
+    CommandError, ConflictRetryLimit, DecisionError, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
 };
 
 use crate::{
@@ -173,7 +173,7 @@ impl ProcessManager {
             .with_conflict_retry(ConflictRetryLimit::try_new(CONFLICT_RETRIES)?);
         match Box::pin(execution.execute()).await {
             Ok(_) => Ok(Ok(())),
-            Err(CommandError::Decide(error)) => Ok(Err(error)),
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }

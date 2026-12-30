@@ -27,7 +27,7 @@ use std::{collections::BTreeMap, sync::Arc};
 use tokio::sync::Mutex;
 use trogon_decider::{EventData, EventDecode};
 use trogon_decider_nats::ensure_stream;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError};
 pub use worker::RetryPolicy;
 
 /// One watcher lane step and what it needs to run its command.
@@ -481,7 +481,9 @@ impl Watchers {
         let execution = CommandExecution::new(&self.dead_letters, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(DEAD_LETTER_RETRIES)?);
         match Box::pin(execution.execute()).await {
-            Ok(_) | Err(CommandError::Decide(DeadLetterDecideError::AlreadyDeadLettered)) => Ok(()),
+            Ok(_) | Err(CommandError::Decision(DecisionError::Decide(DeadLetterDecideError::AlreadyDeadLettered))) => {
+                Ok(())
+            }
             Err(error) => Err(error.into()),
         }
     }

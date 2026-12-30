@@ -4,7 +4,9 @@ use std::time::Duration;
 use async_nats::jetstream::consumer::pull;
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, ReplayPolicy};
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{CommandError, CommandExecution, CommandId, StreamAppend, StreamPosition, StreamRead};
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, CommandId, DecisionError, StoreError, StreamAppend, StreamPosition, StreamRead,
+};
 use trogon_std::time::{EpochClock, SystemClock};
 
 use crate::commands::domain::ScheduleId;
@@ -128,8 +130,8 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position(),
             }),
-            Err(CommandError::Terminal(outcome)) => Ok(wakeup_outcome_from_terminal(outcome)),
-            Err(CommandError::Decide(source)) => wakeup_outcome_from_rejection(source),
+            Err(CommandError::Decision(DecisionError::Terminal(outcome))) => Ok(wakeup_outcome_from_terminal(outcome)),
+            Err(CommandError::Decision(DecisionError::Decide(source))) => wakeup_outcome_from_rejection(source),
             Err(error) => Err(command_error(error)),
         }
     }
@@ -222,7 +224,7 @@ where
     AppendStreamError: std::error::Error + Send + Sync + 'static,
 {
     match error {
-        CommandError::ReadStream(_) | CommandError::Append(_) => RRuleWakeupError::CommandTransient {
+        CommandError::Store(StoreError::ReadStream(_) | StoreError::Append(_)) => RRuleWakeupError::CommandTransient {
             source: Box::new(error),
         },
         other => RRuleWakeupError::CommandPermanent {

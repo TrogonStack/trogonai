@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogon_decider_runtime::{CommandError, CommandExecution, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, Headers};
 use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
 use super::{ClaimNext, Claimant, TaskQueue, clock_ms};
@@ -227,7 +227,7 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::Terminal(winner)) => {
+            Err(CommandError::Decision(DecisionError::Terminal(winner))) => {
                 ensure!(winner.request == command.request, ClaimError::KeyConflict);
                 Ok(true)
             }
@@ -258,7 +258,7 @@ impl TaskQueue<'_> {
             .execute()
             .await
         {
-            if let CommandError::Terminal(winner) = error {
+            if let CommandError::Decision(DecisionError::Terminal(winner)) = error {
                 if let Event::Opened(candidate) = &command.transition {
                     ensure!(winner.request == **candidate, ClaimError::KeyConflict);
                 }

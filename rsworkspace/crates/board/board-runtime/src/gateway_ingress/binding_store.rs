@@ -18,8 +18,9 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, TROGON_EVENT_TYPE, read_snapshot, snapshot_key, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
-    ReadFrom, ReadStreamRequest, Snapshots, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
+    FrequencySnapshot, Headers, ReadFrom, ReadStreamRequest, ReplayError, Snapshots, StreamRead,
+    TokioSnapshotTaskScheduler,
 };
 use trogonai_proto::board::gateway_ingress::{GatewayIngressEventCase, state_v1, v1};
 
@@ -130,9 +131,10 @@ macro_rules! execute_gateway_poison {
             .await;
             match result {
                 Ok(executed) => Ok(Some(executed.stream_position().as_u64())),
-                Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => {
-                    Err(PoisonCommandError::Domain(error))
-                }
+                Err(
+                    CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                    | CommandError::Replay(ReplayError::Evolve(error)),
+                ) => Err(PoisonCommandError::Domain(error)),
                 Err(error) => {
                     let error = anyhow::Error::from(error);
                     if is_duplicate_event_id(&error) {
@@ -280,12 +282,15 @@ impl Store {
                 .state()
                 .binding()?
                 .context("gateway binding command did not leave a binding"),
-            Err(CommandError::Decide(GatewayIngressError::AlreadyBound)) => self
+            Err(CommandError::Decision(DecisionError::Decide(GatewayIngressError::AlreadyBound))) => self
                 .gateway_binding(&integration, &location)
                 .await?
                 .filter(|binding| binding.board_id() == board)
                 .ok_or_else(|| GatewayIngressError::AlreadyBound.into()),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -316,8 +321,11 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(true),
-            Err(CommandError::Decide(GatewayIngressError::NotBound)) => Ok(false),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(GatewayIngressError::NotBound))) => Ok(false),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }

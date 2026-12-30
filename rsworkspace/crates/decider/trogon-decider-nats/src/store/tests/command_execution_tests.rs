@@ -10,8 +10,8 @@ use serde_json::json;
 use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
     CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType,
-    ReadFrom, ReadStreamRequest, ReplayLimit, ReplayLimitExceeded, StreamRead, StreamWritePrecondition,
-    WritePrecondition,
+    ReadFrom, ReadStreamRequest, ReplayError, ReplayLimit, ReplayLimitExceeded, StoreError, StreamRead,
+    StreamWritePrecondition, WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_std::env::{ReadEnv, SystemEnv};
@@ -388,13 +388,13 @@ async fn a_no_stream_command_rejects_an_existing_stream_at_append_without_replay
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
                 OptimisticConcurrencyConflictError::WithPosition {
                     stream_id,
                     expected: StreamWritePrecondition::NoStream,
                     current_position,
                 }
-            )) if stream_id == "existing" && *current_position == first_result.stream_position()
+            ))) if stream_id == "existing" && *current_position == first_result.stream_position()
         ),
         "expected an append OCC conflict, got {error:?}"
     );
@@ -421,7 +421,7 @@ async fn concurrent_no_stream_creates_have_one_winner_and_one_append_conflict() 
 
     assert!(matches!(
         conflict,
-        CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+        CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
             OptimisticConcurrencyConflictError::WithPosition {
                 stream_id,
                 expected: StreamWritePrecondition::NoStream,
@@ -430,7 +430,7 @@ async fn concurrent_no_stream_creates_have_one_winner_and_one_append_conflict() 
                 stream_id,
                 expected: StreamWritePrecondition::NoStream,
             }
-        )) if stream_id == "concurrent"
+        ))) if stream_id == "concurrent"
     ));
     assert_eq!(first.observed_states(), [CreateState::Missing]);
     assert_eq!(second.observed_states(), [CreateState::Missing]);
@@ -461,12 +461,12 @@ async fn a_stream_exists_command_rejects_a_missing_stream() {
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
                 OptimisticConcurrencyConflictError::NoPosition {
                     stream_id,
                     expected: StreamWritePrecondition::StreamExists,
                 }
-            )) if stream_id == "stream-exists-missing"
+            ))) if stream_id == "stream-exists-missing"
         ),
         "expected a StreamExists OCC conflict, got {error:?}"
     );
@@ -538,13 +538,13 @@ async fn a_stale_expected_revision_is_rejected() {
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
+            CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(
                 OptimisticConcurrencyConflictError::WithPosition {
                     stream_id,
                     expected: StreamWritePrecondition::At(position),
                     ..
                 }
-            )) if stream_id == "at-precondition-stale" && *position == first_result.stream_position()
+            ))) if stream_id == "at-precondition-stale" && *position == first_result.stream_position()
         ),
         "expected an At OCC conflict, got {error:?}"
     );
@@ -573,10 +573,10 @@ async fn append_with_replay_limit_caps_the_replay_read_below_the_stream_length()
     assert!(
         matches!(
             &error,
-            CommandError::ReplayLimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
                 limit: error_limit,
                 replayed_event_count: 3,
-            }) if *error_limit == limit
+            })) if *error_limit == limit
         ),
         "expected the read to stop at limit + 1 events instead of the full five-event stream, got {error:?}"
     );
@@ -656,7 +656,7 @@ async fn a_resolver_that_leaves_its_declared_scope_is_refused_before_the_append(
     assert!(
         matches!(
             &error,
-            CommandError::Append(JetStreamStoreError::SubjectOutsideScope { subject, scope })
+            CommandError::Store(StoreError::Append(JetStreamStoreError::SubjectOutsideScope { subject, scope }))
                 if subject == "decider.commands.escapee" && scope == "decider.other_tenant.>"
         ),
         "expected a scope escape, got {error:?}"

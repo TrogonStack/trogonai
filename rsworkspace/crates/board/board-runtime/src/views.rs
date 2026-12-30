@@ -13,7 +13,7 @@ use board_domain::{
 };
 use sha2::{Digest, Sha256};
 use trogon_decider::Decider;
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, DecisionError, ReplayError};
 use trogonai_proto::board::views::v1;
 
 #[derive(Debug, thiserror::Error)]
@@ -100,7 +100,10 @@ impl Store {
         .await;
         match result {
             Ok(out) => Ok(Ok(out.into_state())),
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }
     }

@@ -1,5 +1,5 @@
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, Evolve, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
+    CommandError, CommandExecution, DecisionError, Evolve, ReadFrom, ReadStreamRequest, StreamPosition, StreamRead,
 };
 use trogonai_proto::connections::control::v1alpha1::ControlRequestRecord;
 
@@ -145,7 +145,9 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
                 if current.revision != entry.revision
                     || matches!(
                         error,
-                        CommandError::Terminal(_) | CommandError::Decide(LifecycleError::Busy)
+                        CommandError::Decision(
+                            DecisionError::Terminal(_) | DecisionError::Decide(LifecycleError::Busy)
+                        )
                     )
                 {
                     Ok(ReservationClaim::NotClaimed(Box::new(current)))

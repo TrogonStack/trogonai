@@ -11,8 +11,8 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use trogon_decider_nats::{StreamSubject, ensure_stream, subject_current_position};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot,
-    ReplayChunkSize, Snapshots, StreamPosition, TokioSnapshotTaskScheduler,
+    AdmissionError, CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
+    FrequencySnapshot, ReplayChunkSize, Snapshots, StoreError, StreamPosition, TokioSnapshotTaskScheduler,
 };
 
 use crate::snapshot::PAGE;
@@ -209,10 +209,11 @@ impl PullWatchers {
                 self.cache.put(&command.subject, position.as_u64(), state.clone());
                 Ok(Outcome::Applied(state))
             }
-            Err(CommandError::Decide(error)) => Ok(Outcome::Rejected(error)),
-            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
-                Ok(Outcome::Conflict)
-            }
+            Err(CommandError::Decision(DecisionError::Decide(error))) => Ok(Outcome::Rejected(error)),
+            Err(
+                CommandError::Store(StoreError::Append(JournalError::Conflict))
+                | CommandError::Admission(AdmissionError::PreconditionConflict(_)),
+            ) => Ok(Outcome::Conflict),
             Err(error) => Err(error.into()),
         }
     }

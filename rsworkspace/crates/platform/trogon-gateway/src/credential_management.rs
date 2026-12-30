@@ -23,7 +23,9 @@ use trogon_credential_domain::{
     CredentialIdentity, CredentialKey, CredentialKind, CredentialOwnerId, CredentialRef, CredentialScope,
     CredentialStatus, CredentialVersion, SourceIntegrationId, SourceKind,
 };
-use trogon_decider_runtime::{CommandError, SnapshotRead, SnapshotWrite, StreamAppend, StreamPosition, StreamRead};
+use trogon_decider_runtime::{
+    CommandError, DecisionError, SnapshotRead, SnapshotWrite, StreamAppend, StreamPosition, StreamRead,
+};
 use trogon_secret_store::{
     SecretDestroyReason, SecretStoreDestroy, SecretStoreError, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
     SecretStoreRotate,
@@ -2229,7 +2231,7 @@ impl CredentialManagementHttpError {
             CredentialRuntimeHandlerError::Command {
                 source:
                     CredentialHandlerError::RequestDestroy {
-                        source: CommandError::Decide(decide_error),
+                        source: CommandError::Decision(DecisionError::Decide(decide_error)),
                     },
             } => {
                 warn!(error = %decide_error, "credential destroy request rejected");

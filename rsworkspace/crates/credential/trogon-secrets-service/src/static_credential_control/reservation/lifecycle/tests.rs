@@ -1,4 +1,4 @@
-use trogon_decider_runtime::{CommandError, CommandExecution, InMemoryStore, Terminal as _};
+use trogon_decider_runtime::{CommandError, CommandExecution, DecisionError, InMemoryStore, Terminal as _};
 
 use super::{
     AcceptReservation, ControlRequestPhase, ControlRequestRecord, ImportLegacyReservation, LifecycleError,
@@ -50,7 +50,7 @@ async fn expired_claim_cannot_settle_after_takeover() {
         CommandExecution::new(&store, &claim(stream_id, b"second-owner", 129))
             .execute()
             .await,
-        Err(CommandError::Decide(LifecycleError::Busy))
+        Err(CommandError::Decision(DecisionError::Decide(LifecycleError::Busy)))
     ));
     CommandExecution::new(&store, &claim(stream_id, b"second-owner", 130))
         .execute()
@@ -70,7 +70,9 @@ async fn expired_claim_cannot_settle_after_takeover() {
     };
     assert!(matches!(
         CommandExecution::new(&store, &stale_settlement).execute().await,
-        Err(CommandError::Decide(LifecycleError::OwnerMismatch))
+        Err(CommandError::Decision(DecisionError::Decide(
+            LifecycleError::OwnerMismatch
+        )))
     ));
     let settlement = UpdateReservation {
         stream_id: stream_id.to_owned(),
@@ -111,7 +113,9 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
         CommandExecution::new(&store, &claim(stream_id, b"later-owner", 100))
             .execute()
             .await,
-        Err(CommandError::Terminal(StaticCredentialReservationOutcome::Committed))
+        Err(CommandError::Decision(DecisionError::Terminal(
+            StaticCredentialReservationOutcome::Committed
+        )))
     ));
     assert!(CommandExecution::new(&store, &import).execute().await.is_err());
 }

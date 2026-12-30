@@ -25,8 +25,9 @@ use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, EventEncode as _, EventId, EventIdentity, EventPayloadError, EventType as _, ReadFrom,
-    ReadStreamRequest, ReplayLimit, StreamEvent, StreamPosition, StreamRead as _,
+    AdmissionError, CommandError, CommandExecution, CommandId, DecisionError, EventEncode as _, EventId, EventIdentity,
+    EventPayloadError, EventType as _, ReadFrom, ReadStreamRequest, ReplayLimit, StoreError, StreamEvent,
+    StreamPosition, StreamRead as _,
 };
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::admission::v1alpha1::ResolvedConnectionUse;
@@ -1550,14 +1551,12 @@ impl ConnectionGrantWriter {
                     return Ok(write);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::Terminal(_) => {
+                    CommandError::Decision(DecisionError::Terminal(_)) => {
                         ConnectionGrantWriteError::Command(ConnectionGrantCommandError::LifecycleConflict)
                     }
-                    trogon_decider_runtime::CommandError::Decide(error) => ConnectionGrantWriteError::Command(error),
-                    trogon_decider_runtime::CommandError::Append(
-                        JetStreamStoreError::OptimisticConcurrencyConflict(_),
-                    )
-                    | trogon_decider_runtime::CommandError::PreconditionConflict(_) => {
+                    CommandError::Decision(DecisionError::Decide(error)) => ConnectionGrantWriteError::Command(error),
+                    CommandError::Store(StoreError::Append(JetStreamStoreError::OptimisticConcurrencyConflict(_)))
+                    | CommandError::Admission(AdmissionError::PreconditionConflict(_)) => {
                         ConnectionGrantWriteError::RevisionConflict
                     }
                     other => ConnectionGrantWriteError::Execute(Box::new(other)),

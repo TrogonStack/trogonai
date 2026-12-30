@@ -3,8 +3,8 @@ use trogon_decider_runtime::CommandError;
 use trogon_peer::EvolveError;
 use trogonai_proto::peers::PeerEventPayloadError;
 
-pub type ExecutionError<DecisionError, ReadError, AppendError> = CommandError<
-    DecisionError,
+pub type ExecutionError<DecideError, ReadError, AppendError> = CommandError<
+    DecideError,
     EvolveError,
     Infallible,
     ReadError,

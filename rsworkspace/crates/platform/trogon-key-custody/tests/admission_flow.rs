@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use trogon_decider_runtime::{CommandError, InMemoryStore, StreamAppendError, StreamPosition};
+use trogon_decider_runtime::{CommandError, InMemoryStore, StoreError, StreamAppendError, StreamPosition};
 use trogon_key_custody::{
     AdmissionView, BindExternalKeyCommand, InMemoryProjection, KeyCustodyProjection, KeyCustodyRepository, ObservedAt,
     PauseKeyBackendCommand, ProjectedKeyState, ProjectedKeyStateObservation, RegisterKeyBackendCommand,
@@ -304,6 +304,6 @@ async fn a_stale_expected_revision_is_rejected() {
         .expect_err("stale revision must conflict");
     assert!(matches!(
         error,
-        CommandError::Append(StreamAppendError::WriteConflict { .. })
+        CommandError::Store(StoreError::Append(StreamAppendError::WriteConflict { .. }))
     ));
 }

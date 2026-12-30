@@ -17,7 +17,7 @@ use crate::{
     scoped_peer_store::ScopedPeerStore,
 };
 use buffa::MessageField;
-use trogon_decider_runtime::{CommandAuthorizer, CommandError, StreamAppend, StreamRead};
+use trogon_decider_runtime::{CommandAuthorizer, CommandError, DecisionError, StoreError, StreamAppend, StreamRead};
 use trogon_peer::PeerState;
 use trogon_peer::{BatchId, MessageError, MessageId, PeerId, PrepareBatch, TrustedBatchPlan, TrustedPeerOwner};
 use trogon_peer_context::{MAX_MESSAGES, PeerContext, PeerContextError};
@@ -130,7 +130,9 @@ where
                         .ok_or(PeerApplicationError::Scope)?;
                     self.replay(owner, reference.peer_id(), &winner, batch).await
                 }
-                Err(PeerApplicationError::Message(CommandError::Decide(MessageError::AlreadyPrepared(prepared)))) => {
+                Err(PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                    MessageError::AlreadyPrepared(prepared),
+                )))) => {
                     let winning_key = PresentationKey::new(
                         owner.tenant().clone(),
                         reference.peer_id().clone(),
@@ -149,18 +151,20 @@ where
                     self.replay(owner, reference.peer_id(), &winner, batch).await
                 }
                 Err(error)
-                    if matches!(&error, PeerApplicationError::Message(CommandError::Append(source))
+                    if matches!(&error, PeerApplicationError::Message(CommandError::Store(StoreError::Append(source)))
                         if self.store.classify_append_failure(source) == trogon_decider_runtime::AppendFailure::WriteConflict)
                         || matches!(
                             &error,
-                            PeerApplicationError::Message(CommandError::Decide(MessageError::Guard(
-                                trogon_peer::HeartbeatError::ClockRegression
+                            PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(
+                                MessageError::Guard(trogon_peer::HeartbeatError::ClockRegression)
                             )))
                         ) =>
                 {
                     let (winner, current_position) = self.load_with_position(owner, reference.peer_id()).await?;
-                    if matches!(&error, PeerApplicationError::Message(CommandError::Decide(_)))
-                        && current_position <= candidate_position
+                    if matches!(
+                        &error,
+                        PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(_)))
+                    ) && current_position <= candidate_position
                     {
                         self.cache.orphan(&key).await?;
                         return Err(error);
@@ -182,9 +186,9 @@ where
                         Err(error)
                     }
                 }
-                Err(PeerApplicationError::Message(CommandError::Decide(error))) => {
+                Err(error @ PeerApplicationError::Message(CommandError::Decision(DecisionError::Decide(_)))) => {
                     self.cache.orphan(&key).await?;
-                    Err(PeerApplicationError::Message(CommandError::Decide(error)))
+                    Err(error)
                 }
                 Err(error) => Err(error),
             };

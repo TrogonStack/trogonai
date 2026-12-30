@@ -16,8 +16,8 @@ use trogon_credential_domain::{
     CredentialKey, CredentialRef, CredentialVersion, SourceKind,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandSuccess, ReadFrom, ReadStreamRequest, SnapshotRead, SnapshotWrite,
-    StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, CommandSuccess, DecisionError, ReadFrom, ReadStreamRequest, SnapshotRead,
+    SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogon_secret_store::{
     SecretDestroyReason, SecretStoreDestroy, SecretStoreError, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
@@ -860,7 +860,7 @@ where
         revoke
             .ensure_revocable(&state)
             .map_err(|source| CredentialHandlerError::Revoke {
-                source: CommandError::Decide(source),
+                source: CommandError::Decision(DecisionError::Decide(source)),
             })?;
 
         self.secrets.revoke(&command.credential_ref).await.map_err(|source| {

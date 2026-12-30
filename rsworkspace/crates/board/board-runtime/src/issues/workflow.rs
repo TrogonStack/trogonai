@@ -8,7 +8,7 @@ use board_domain::workflow::{GITHUB_AUTOMATION_REFERENCE_KIND, is_github_automat
 use board_domain::workflow::{Workflow, WorkflowError, WorkflowIntent, WorkflowUsage};
 use board_domain::workflow_step::{WorkflowBaseStatus, WorkflowStepId};
 use trogon_decider::{Active, Decider, Decision, WritePrecondition};
-use trogon_decider_runtime::{CommandError, ConflictRetryLimit, Headers};
+use trogon_decider_runtime::{CommandError, ConflictRetryLimit, DecisionError, Headers};
 use trogonai_proto::issues::{IssueBookEventCase, v1};
 
 #[derive(Clone, Debug)]
@@ -305,9 +305,15 @@ impl Store {
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         match Box::pin(execution.execute()).await {
             Ok(result) => Ok(result.into_state().workflow),
-            Err(CommandError::Decide(WorkflowMutationError::Workflow(error))) => Err(error.into()),
-            Err(CommandError::Decide(WorkflowMutationError::Access(error))) => Err(error.into()),
-            Err(CommandError::Decide(WorkflowMutationError::Issue(error))) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(WorkflowMutationError::Workflow(error)))) => {
+                Err(error.into())
+            }
+            Err(CommandError::Decision(DecisionError::Decide(WorkflowMutationError::Access(error)))) => {
+                Err(error.into())
+            }
+            Err(CommandError::Decision(DecisionError::Decide(WorkflowMutationError::Issue(error)))) => {
+                Err(error.into())
+            }
             Err(error) => Err(error.into()),
         }
     }

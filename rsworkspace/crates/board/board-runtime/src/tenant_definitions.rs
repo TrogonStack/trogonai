@@ -19,8 +19,8 @@ use trogon_decider_nats::{
     SubjectScopeError, SubjectState, read_snapshot, record_stream_message, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, ConflictRetryLimit, DiscardAndReplaySnapshotFailure, FrequencySnapshot, Headers,
-    Snapshots, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, ConflictRetryLimit, DecisionError, DiscardAndReplaySnapshotFailure,
+    FrequencySnapshot, Headers, ReplayError, Snapshots, TokioSnapshotTaskScheduler,
 };
 use trogonai_proto::tenants::{TenantDefinitionsEventCase, v1};
 
@@ -121,8 +121,13 @@ impl Store {
         .await;
         match result {
             Ok(_) => Ok(()),
-            Err(CommandError::Decide(IssueError::Invalid(STARTER_ALREADY_INITIALIZED))) => Ok(()),
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(CommandError::Decision(DecisionError::Decide(IssueError::Invalid(STARTER_ALREADY_INITIALIZED)))) => {
+                Ok(())
+            }
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
@@ -233,7 +238,10 @@ impl Store {
                 };
                 Ok(DefinitionEvent::try_from(change.as_ref())?)
             }
-            Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
+            Err(
+                CommandError::Decision(DecisionError::Decide(error) | DecisionError::Evolve(error))
+                | CommandError::Replay(ReplayError::Evolve(error)),
+            ) => Err(error.into()),
             Err(error) => Err(error.into()),
         }
     }
