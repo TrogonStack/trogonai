@@ -2,6 +2,7 @@
 mod cases_tests;
 mod inventory;
 mod peers;
+mod spend;
 
 use trogon_team_rpc::{DirectAssignment, DirectRecovery};
 
@@ -951,6 +952,7 @@ impl ManagedSession {
         }
         assert_eq!(lead_pin.expected.get().is_some(), lead_runs);
         assert_eq!(review_pin.expected.get().is_some(), review_runs);
+        spend::check(self, reviewer, lead_runs, review_runs).await;
         // Read the durable command streams after both workers have stopped.
         for (prefix, runs) in [("checkout_lead", lead_runs), ("checkout_reviewer", review_runs)] {
             if !runs {

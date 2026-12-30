@@ -4,6 +4,7 @@ use trogon_session_store::{SessionError, SessionInspectionState};
 
 pub(super) enum HeadChange {
     Missing,
+    MissingFor(SessionKey),
     Replaced,
     Retired,
 }
@@ -29,6 +30,11 @@ impl StreamRead<SessionKey> for StaleHead<'_> {
         maximum: u64,
     ) -> Result<trogon_decider_runtime::ReadStreamResponse, Self::Error> {
         let reconfirm = matches!(request.from, ReadFrom::Position(_));
+        if let HeadChange::MissingFor(key) = &self.change
+            && request.stream_id != key
+        {
+            return self.harness.store.read_stream_bounded(request, maximum).await;
+        }
         if reconfirm && matches!(self.change, HeadChange::Retired) {
             self.harness
                 .append_lifecycle_fact(request.stream_id, &lifecycle_history_tests::ended("moving", "first"))

@@ -89,6 +89,78 @@ where
             .await
     }
 
+    /// Read a sender and recipient in argument order, releasing both observations
+    /// together. Each distinct Session requires independent source and plan access
+    /// for the same caller. Supply each Session's own runtime because its plan
+    /// owner and codec may be scoped to that key. The caller must verify the
+    /// handoff relationship and account before inspecting the pair.
+    ///
+    /// A missing history, digest mismatch or changed head yields no pair. Both
+    /// leases for each Session must survive the read, including the final head
+    /// checks. Each position identifies a separate observation.
+    pub async fn inspect_spend_pair(
+        &self,
+        caller: &SubjectPrincipal,
+        first: (&SessionKey, &wire::Digest),
+        other: &Self,
+        second: (&SessionKey, &wire::Digest),
+    ) -> Result<Option<[SessionSpend; 2]>, SessionError> {
+        let (first_key, first_digest) = first;
+        let (second_key, second_digest) = second;
+        if first_key == second_key {
+            return Err(SessionError::InvalidKey);
+        }
+        let wire = Wire::new()?;
+        let Some((left, left_plan)) = self
+            .authorize_inspection(caller, first_key, first_digest, &wire)
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some((right, right_plan)) = guarded(
+            &[&left.source, &left_plan],
+            left.deadline,
+            other.authorize_inspection(caller, second_key, second_digest, &wire),
+        )
+        .await?
+        else {
+            return Ok(None);
+        };
+        let leases = [&left.source, &left_plan, &right.source, &right_plan];
+        guarded(&leases, left.deadline.min(right.deadline), async {
+            let sender = SessionSpend::from_history(&wire, &left.history);
+            let recipient = SessionSpend::from_history(&wire, &right.history);
+            for (runtime, key, authorized, plan) in [
+                (self, first_key, &left, &left_plan),
+                (other, second_key, &right, &right_plan),
+            ] {
+                if runtime.confirm_history_head(key, authorized, plan).await? != Some(authorized.history.position) {
+                    return Ok(None);
+                }
+            }
+            Ok(Some([sender?, recipient?]))
+        })
+        .await
+    }
+
+    async fn authorize_inspection(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        plan_digest: &wire::Digest,
+        wire: &Wire,
+    ) -> Result<Option<(AuthorizedHistory<A::Lease>, A::Lease)>, SessionError> {
+        let Some(authorized) = self
+            .read_authorized_history(caller, key, wire)
+            .await?
+            .filter(|state| state.history.started.value.execution_plan.plan_digest.as_option() == Some(plan_digest))
+        else {
+            return Ok(None);
+        };
+        let (_identity, plan_lease) = self.admit_ready_plan(caller, key, &authorized).await?;
+        Ok(Some((authorized, plan_lease)))
+    }
+
     async fn inspect_history<T>(
         &self,
         caller: &SubjectPrincipal,
@@ -97,14 +169,9 @@ where
         project: impl FnOnce(&Wire, &History) -> Result<T, SessionError>,
     ) -> Result<Option<T>, SessionError> {
         let wire = Wire::new()?;
-        let Some(authorized) = self
-            .read_authorized_history(caller, key, &wire)
-            .await?
-            .filter(|state| state.history.started.value.execution_plan.plan_digest.as_option() == Some(plan_digest))
-        else {
+        let Some((authorized, plan_lease)) = self.authorize_inspection(caller, key, plan_digest, &wire).await? else {
             return Ok(None);
         };
-        let (_identity, plan_lease) = self.admit_ready_plan(caller, key, &authorized).await?;
         let result = project(&wire, &authorized.history);
         if self.confirm_history_head(key, &authorized, &plan_lease).await? != Some(authorized.history.position) {
             return Ok(None);

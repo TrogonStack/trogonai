@@ -14,6 +14,8 @@ mod inspection_tests;
 mod lifecycle_history_tests;
 #[path = "delegation_recovery/spend_inspection_tests.rs"]
 mod spend_inspection_tests;
+#[path = "delegation_recovery/spend_lease_tests.rs"]
+mod spend_lease_tests;
 #[path = "delegation_recovery/user_writer_tests.rs"]
 mod user_writer_tests;
 

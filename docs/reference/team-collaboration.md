@@ -377,6 +377,16 @@ message IDs with conflicting or unbound outcomes. Check these counts
 before treating a subtotal as the full cost. A later observation for
 the same Session replaces the earlier one.
 
+For a handoff, `SessionRuntime::inspect_spend_pair` returns separate
+observations in sender and recipient order. The caller must first verify
+that the two Sessions belong to the handoff and account. Supply each
+Session's runtime, key and approved plan digest. The same principal needs
+source and plan access to both Sessions. Revoking either side during
+the read prevents release of both results. The two positions can advance
+independently. Reconcile each Session once, even when it participates in
+several handoffs. These amounts cover the entire Session and can include
+other work. The signed Team Console does not yet expose these readings.
+
 With shared limits enabled, the same read can include `work_usage`.
 The host checks handoff access before and after inspecting private
 delegations. It returns counts only, without Session IDs, routing details
