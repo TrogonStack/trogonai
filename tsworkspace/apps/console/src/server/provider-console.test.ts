@@ -5,6 +5,8 @@ import { connect, createServer as createHttp2Server } from 'node:http2';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
+import { Code } from '@connectrpc/connect';
 import {
   teamChannel,
   teamCollaboration,
@@ -16,6 +18,8 @@ import {
   workflowManagement,
 } from '@trogonai/proto';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+
+import { sessionInputClient } from '@/features/teams/session-input-client';
 
 import { withConsoleHealth, type ConsoleResponse } from './console-http';
 import { dashboardRedirect } from './dashboard-redirect';
@@ -98,7 +102,7 @@ async function consoleClient(relayPort: number, authMode: 'oidc' | 'trusted-prox
 }
 
 function client(port: number, publicOrigin: string) {
-  return async (method: string, path: string, headers: OutgoingHttpHeaders = {}, body = '') => {
+  return async (method: string, path: string, headers: OutgoingHttpHeaders = {}, body: string | Uint8Array = '') => {
     const req = request({
       host: '127.0.0.1',
       port,
@@ -108,9 +112,10 @@ function client(port: number, publicOrigin: string) {
     });
     req.end(body);
     const [reply] = await once(req, 'response');
-    let text = '';
-    for await (const part of reply) text += part;
-    return { status: reply.statusCode, headers: reply.headers, text };
+    const parts: Buffer[] = [];
+    for await (const part of reply) parts.push(part);
+    const bytes = Buffer.concat(parts);
+    return { status: reply.statusCode, headers: reply.headers, text: bytes.toString(), bytes };
   };
 }
 
@@ -1349,6 +1354,16 @@ it.each([
     path: '/' + teamJobService + '/GetJob',
     option: 'teamUpstream',
   },
+  {
+    feature: 'teams',
+    path: '/' + teamInputService + '/GetSessionInput',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamInputService + '/AnswerSessionInput',
+    option: 'teamUpstream',
+  },
 ] as const)(
   'uses only the session credential for $feature $path and rejects a stale tab',
   async ({ feature, path, option }) => {
@@ -1379,6 +1394,118 @@ it.each([
     expect(received).toHaveBeenCalledExactlyOnceWith(authorization, undefined, origin);
   },
 );
+
+it('sends the exact review decision through the hosted Console and stops when the session is lost', async () => {
+  const ref = { projectId: 'shop', teamId: 'checkout', handoffId: 'handoff-1' };
+  const pending = {
+    requestId: 'req-1',
+    handoffId: ref.handoffId,
+    revision: 3n,
+    expiresAtMs: 4102444800000n,
+    state: 'pending',
+  };
+  const answered = { ...pending, state: 'answered', revision: 4n, choice: 'security' };
+  const getPath = '/' + teamInputService + '/GetSessionInput';
+  const answerPath = '/' + teamInputService + '/AnswerSessionInput';
+  const received: Array<{ path?: string; body: Buffer; signed: boolean; privateHeaders: boolean }> = [];
+  const upstream = await listen(async (req, res) => {
+    const parts: Buffer[] = [];
+    for await (const part of req) parts.push(part);
+    received.push({
+      path: req.url,
+      body: Buffer.concat(parts),
+      signed: req.headers.authorization === authorization,
+      privateHeaders: 'cookie' in req.headers || 'trogonai-session' in req.headers,
+    });
+    const response =
+      req.url === answerPath
+        ? toBinary(
+            teamInput.AnswerSessionInputResponseSchema,
+            create(teamInput.AnswerSessionInputResponseSchema, { input: answered }),
+          )
+        : toBinary(
+            teamInput.GetSessionInputResponseSchema,
+            create(teamInput.GetSessionInputResponseSchema, {
+              input: received.length === 1 ? pending : answered,
+            }),
+          );
+    res.writeHead(200, { 'content-type': 'application/proto', 'set-cookie': 'ignored=1' }).end(response);
+  });
+  let active = true;
+  const cookie = '__Host-trogon_console=' + 's'.repeat(43);
+  const relayPort = await listen((req, res) => {
+    if (!active || req.headers.cookie !== cookie || req.headers.origin !== origin) return res.writeHead(401).end();
+    if (req.url === '/auth/session') return res.writeHead(204, { 'x-trogonai-session-seconds': '900' }).end();
+    if (req.url === '/internal/board-credential')
+      return res.writeHead(200).end(JSON.stringify({ token: authorization.slice('Bearer '.length) }));
+    res.writeHead(404).end();
+  });
+  const call = client(
+    await listen(
+      providerConsole({
+        features: new Set(['teams']),
+        dist,
+        origin,
+        relayPort,
+        teamUpstream: 'http://127.0.0.1:' + upstream,
+      }),
+    ),
+    origin,
+  );
+  const tag = (await call('POST', '/auth/session', { origin, cookie })).headers['trogonai-session'];
+  if (typeof tag !== 'string' || !tag) throw new Error('Missing Console session tag');
+
+  // Deliver browser requests over loopback. The gateway still contacts the relay itself.
+  const realFetch = globalThis.fetch;
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+  });
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    const target = new URL(url);
+    if (target.hostname === '127.0.0.1') return realFetch(url, init);
+    expect(target.origin).toBe(window.location.origin);
+    const headers = new Headers(init.headers);
+    expect(headers.get('trogonai-session') === tag).toBe(true);
+    expect(headers.has('authorization')).toBe(false);
+    expect(init.credentials).toBe('same-origin');
+    if (init.method !== 'POST' || !(init.body instanceof Uint8Array)) throw new Error('Expected binary POST');
+    const reply = await call(
+      init.method,
+      target.pathname,
+      { ...Object.fromEntries(headers), origin, cookie },
+      init.body,
+    );
+    expect(reply.headers['set-cookie']).toBeUndefined();
+    return new Response(new Uint8Array(reply.bytes), {
+      status: reply.status,
+      headers: { 'content-type': reply.headers['content-type'] ?? '' },
+    });
+  });
+  const reviews = sessionInputClient(tag);
+  const decision = {
+    ...ref,
+    requestId: pending.requestId,
+    expectedRevision: pending.revision,
+    decision: 'security' as const,
+  };
+  await expect(reviews.getSessionInput(ref)).resolves.toEqual(pending);
+  await expect(reviews.answerSessionInput(decision)).resolves.toEqual(answered);
+  await expect(reviews.getSessionInput(ref)).resolves.toEqual(answered);
+  active = false;
+  await expect(reviews.getSessionInput(ref)).rejects.toMatchObject({ code: Code.Unauthenticated });
+  await expect(reviews.answerSessionInput(decision)).rejects.toMatchObject({ code: Code.Unauthenticated });
+  expect(received.map((request) => request.path)).toEqual([getPath, answerPath, getPath]);
+  for (const request of received) expect(request).toMatchObject({ signed: true, privateHeaders: false });
+  const scope = { projectId: { value: ref.projectId }, teamId: { value: ref.teamId }, handoffId: ref.handoffId };
+  for (const read of [received[0], received[2]]) {
+    expect(fromBinary(teamInput.GetSessionInputRequestSchema, read.body)).toEqual(
+      create(teamInput.GetSessionInputRequestSchema, scope),
+    );
+  }
+  expect(fromBinary(teamInput.AnswerSessionInputRequestSchema, received[1].body)).toEqual(
+    create(teamInput.AnswerSessionInputRequestSchema, { ...decision, ...scope }),
+  );
+});
 
 it('exposes GetTeam, TeamCollaboration, TeamChannel and operator work/job methods only with both teams opt-ins', async () => {
   const service = teams.TeamService;
