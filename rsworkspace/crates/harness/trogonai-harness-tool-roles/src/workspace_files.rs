@@ -166,6 +166,9 @@ pub enum WorkspaceFileError {
     /// Host policy refused the mutation.
     #[error("mutation was denied")]
     Denied,
+    /// The operating system refused a file the host had admitted.
+    #[error("operating system denied access")]
+    OsPermissionDenied,
     /// The file is no longer the one the mutation was approved against.
     #[error("file changed since it was approved")]
     ChangedSinceApproval,
@@ -516,9 +519,9 @@ impl PreparedOpen {
             }
         };
         let (name, parents) = self.components.split_last().ok_or(WorkspaceFileError::WrongKind)?;
-        let mut parent = root.duplicate().await.map_err(map_fs)?;
+        let mut parent = root.duplicate().await.map_err(map_fs_os)?;
         for segment in parents {
-            parent = match parent.open_child(segment).await.map_err(map_fs)? {
+            parent = match parent.open_child(segment).await.map_err(map_fs_os)? {
                 Child::Directory(directory) => directory,
                 Child::SymLink => return Err(WorkspaceFileError::EscapedRoot),
             };
@@ -527,7 +530,7 @@ impl PreparedOpen {
             parent
                 .open_read_only_regular(Path::new(name), FinalSymlinkPolicy::NoFollow)
                 .await
-                .map_err(map_fs)?,
+                .map_err(map_fs_os)?,
         );
         let metadata = metadata_for_opened_async(file.as_ref()).await?;
         Ok((file, metadata))
@@ -2120,7 +2123,7 @@ impl<T: Send> wit_read::HostFileWithStore<T> for WorkspaceFileData {
                 if metadata.revision != prepared.revision {
                     return Err(WorkspaceFileError::Conflict);
                 }
-                let bytes = prepared.file.read_range(offset, limit).await.map_err(map_fs)?;
+                let bytes = prepared.file.read_range(offset, limit).await.map_err(map_fs_os)?;
                 if bytes.len() > limit {
                     return Err(WorkspaceFileError::LimitExceeded);
                 }
@@ -2420,11 +2423,19 @@ fn preview_to_wit(preview: MutationPreview) -> wit_mutate::Preview {
     }
 }
 
+/// Maps a host error to the `workspace-read`/`workspace-mutate` contract.
+///
+/// `PermissionDenied` is the host policy answer: the workspace id is not
+/// admitted, or the root or held file was replaced under the call. The
+/// operating system refusing a file the host did admit arrives as
+/// [`WorkspaceFileError::OsPermissionDenied`] and is mapped to `Failed`, so a
+/// guest can tell a refusal of authority from a refused syscall.
 pub(crate) fn error_to_wit(error: WorkspaceFileError) -> wit_types::WorkspaceError {
     match error {
         WorkspaceFileError::PermissionDenied | WorkspaceFileError::Denied => {
             wit_types::WorkspaceError::PermissionDenied
         }
+        WorkspaceFileError::OsPermissionDenied => wit_types::WorkspaceError::Failed,
         WorkspaceFileError::NotFound => wit_types::WorkspaceError::NotFound,
         WorkspaceFileError::WrongKind => wit_types::WorkspaceError::WrongKind,
         WorkspaceFileError::EscapedRoot => wit_types::WorkspaceError::EscapedRoot,
@@ -2733,6 +2744,16 @@ const fn kind_byte(kind: FileKind) -> u8 {
         FileKind::Directory => 1,
         FileKind::SymLink => 2,
         FileKind::Other => 3,
+    }
+}
+
+/// [`map_fs`] for an operating system answer on a file the host already
+/// admitted: the OS refusing it is reported apart from host policy, which is
+/// what [`WorkspaceFileError::PermissionDenied`] states.
+pub(crate) fn map_fs_os(error: trogonai_harness_host::FsError) -> WorkspaceFileError {
+    match error {
+        trogonai_harness_host::FsError::PermissionDenied(_) => WorkspaceFileError::OsPermissionDenied,
+        other => map_fs(other),
     }
 }
 
