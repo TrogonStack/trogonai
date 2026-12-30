@@ -269,6 +269,18 @@ checks the signed person's Project administrator role on each write.
 
 ## Verify roster access and recovery
 
+Run `mise run check:console-teams` locally with Docker. The check builds
+the Console and Team host, creates a disposable CA and signs in an
+administrator and a member through a loopback OIDC issuer. It uses the
+Console clients to create a Team, add an Agent and exchange channel posts.
+After replacing the host against the same TLS JetStream store, it checks
+both readers' positions and removes the Agent. Stale sessions and revisions
+cannot write. Withdrawing the administrator's Project role blocks their
+reads and writes while the other member can still read the conversation.
+
+This check uses a Node cookie jar and fixture hierarchy records. Verify
+the rendered page, deployed issuer and live Project feed separately.
+
 1. Sign in as a Project member, open `/teams` and enter the Project and
    Team IDs. Choose **View roster** and record the revision and Agent IDs.
 2. With no concurrent edits, replace the Team host against the same

@@ -10,6 +10,7 @@ import type { Person, Stack } from './stack';
 
 // One browser profile: the cookies it holds for one origin.
 export class Browser {
+  private readonly send = globalThis.fetch.bind(globalThis);
   private readonly jar = new Map<string, string>();
 
   constructor(readonly origin: string) {}
@@ -22,7 +23,8 @@ export class Browser {
     const headers = new Headers(init.headers);
     if (this.jar.size > 0) headers.set('Cookie', this.cookie);
     headers.set('Origin', this.origin);
-    const response = await fetch(url, { ...init, headers, redirect: 'manual' });
+    if (new URL(url, this.origin).origin !== this.origin) throw new Error('Unexpected cookie destination');
+    const response = await this.send(new URL(url, this.origin), { ...init, headers, redirect: 'manual' });
     for (const cookie of response.headers.getSetCookie()) {
       const [pair, ...attributes] = cookie.split(/; */);
       const split = pair.indexOf('=');

@@ -21,8 +21,11 @@ impl RunningHost {
 #[ignore = "Bazel supplies the packaged Team host and Peer"]
 async fn packaged_host_signed_remove_denies_paused_member_and_rejects_stale_remove_after_rejoin() -> Result<()> {
     let broker = Broker::start().await?;
-    let mut command = broker.host_process()?.ok_or_else(|| anyhow!("missing packaged host"))?;
-    command.arg("--manage-team-membership");
+    let host_command = || -> Result<Command> {
+        let mut command = broker.host_process()?.ok_or_else(|| anyhow!("missing packaged host"))?;
+        command.arg("--manage-team-membership");
+        Ok(command)
+    };
     let worker = |name| {
         broker
             .peer_process(name)?
@@ -34,7 +37,7 @@ async fn packaged_host_signed_remove_denies_paused_member_and_rejects_stale_remo
         .roles
         .put(&issuer.membership_key(), ProjectRole::Administrator.as_str().into())
         .await?;
-    let mut host = RunningHost::start(command, &setup, &issuer).await?;
+    let mut host = RunningHost::start(host_command()?, &setup, &issuer).await?;
 
     let remy = broker.rpc("remy").await?;
     let remy_peer = remy.enroll(&enrollment("remy", "one")).await?;
@@ -59,6 +62,17 @@ async fn packaged_host_signed_remove_denies_paused_member_and_rejects_stale_remo
     let paused = host.activity(&issuer).await?;
     assert_eq!(paused.entries[0].status.as_deref(), Some("paused"));
 
+    host.process.kill().await?;
+    host = RunningHost::start(host_command()?, &setup, &issuer).await?;
+    let paused = host.activity(&issuer).await?;
+    assert_eq!(paused.entries.len(), 1);
+    assert_eq!(paused.entries[0].handoff_id.as_deref(), Some(id.as_str()));
+    assert_eq!(paused.entries[0].status.as_deref(), Some("paused"));
+    ensure!(
+        !String::from_utf8_lossy(&paused.encode_to_vec()).contains(PRIVATE),
+        "operator received private text"
+    );
+
     let quinn = broker.rpc("quinn").await?;
     let sender = quinn.enroll(&enrollment("quinn", "sender")).await?;
     let remove = RemoveMemberRequest {
@@ -73,6 +87,10 @@ async fn packaged_host_signed_remove_denies_paused_member_and_rejects_stale_remo
     let removed = RemoveMemberResponse::decode_from_slice(&removed)?.team;
     assert_eq!(removed.revision, Some(4));
     assert!(!removed.member_ids.iter().any(|member| member.value == "remy"));
+
+    host.process.kill().await?;
+    host = RunningHost::start(host_command()?, &setup, &issuer).await?;
+    assert_eq!(host.team(&issuer).await?.team, removed);
 
     assert!(
         remy.roster(&peer::RosterRequest {

@@ -85,6 +85,7 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+trogon-project-membership-domain = { workspace = true }
 trogon-key-custody = { workspace = true }
 trogon-audit = { workspace = true }
 hyper-util = { workspace = true }

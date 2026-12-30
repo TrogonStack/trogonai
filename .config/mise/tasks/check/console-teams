@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+#MISE description="Check Console sign-in and Team membership across host replacement and Project revocation"
+#MISE tools={"aqua:FiloSottile/mkcert"="1.4.4"}
+set -euo pipefail
+
+cd "$MISE_PROJECT_ROOT"
+work="$(mktemp -d "${TMPDIR:-/tmp}/trogonai-console-teams.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+# Generate a disposable CA without adding it to the machine's trust store.
+export CAROOT="$work/ca"
+mkcert -cert-file /dev/null -key-file /dev/null localhost
+export TROGONAI_CONSOLE_TEST_DIST="$work/dist"
+pnpm --dir tsworkspace/apps/console exec vite build --outDir "$TROGONAI_CONSOLE_TEST_DIST"
+
+cd rsworkspace
+cargo build --locked -p trogon-team-rpc --bin trogon-team-rpc
+cargo test --locked -p trogon-provider-gateway --bin trogon-provider-gateway \
+  signed_console_team_membership_survives_host_replacement -- --ignored --nocapture | tee "$work/teams.log"
+grep -q 'test result: ok. 1 passed' "$work/teams.log"

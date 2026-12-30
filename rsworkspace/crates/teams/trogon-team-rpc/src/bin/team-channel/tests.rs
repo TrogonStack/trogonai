@@ -281,8 +281,7 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
 fn read_rejects_invalid_pages_before_projecting_posts() {
     let mut missing_sender = joined_open(None);
     missing_sender.posts[0].sender = None;
-    let error = render_read(missing_sender, 32, None).expect_err("missing sender");
-    assert!(!error.to_string().contains("hello"));
+    assert!(render_read(missing_sender, 32, None).is_err_and(|error| !error.to_string().contains("hello")));
 
     let mut invalid = joined_open(None);
     for text in [" \n".to_owned(), "é".repeat(1025)] {

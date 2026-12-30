@@ -60,6 +60,15 @@ mod issuer;
 )]
 #[path = "local_stack_tests/live_tests.rs"]
 mod live_tests;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "keep local stack scenarios grouped under the local-stack test directory"
+    )
+)]
+#[path = "local_stack_tests/teams_tests.rs"]
+mod teams_tests;
 use local_gateway_tests::bus;
 use managed_broker::NativeBrokerFixture;
 use trogon_secrets_service::chatgpt::ChatGpt;
