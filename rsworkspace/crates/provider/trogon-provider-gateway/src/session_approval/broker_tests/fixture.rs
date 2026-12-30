@@ -5,11 +5,13 @@ use ed25519_dalek::VerifyingKey;
 use nkeys::KeyPair;
 use rand_core::OsRng;
 use serde_json::json;
+use trogon_identity_types::SubjectPrincipal;
 use trogon_model_access::provider_connection::validation::session::APPROVAL_STREAM;
 use trogon_model_access::provider_connection::validation::session::ApprovalPermissions;
 use trogon_model_access::provider_connection::validation::session::ApprovalRole;
 use trogon_model_access::provider_connection::validation::session::AttemptApprovals;
 use trogon_model_access::provider_connection::validation::session::GrantError;
+use trogon_model_access::provider_connection::validation::session::RegistryAssignmentPins;
 use trogon_model_access::provider_connection::validation::session::approval_stream_config;
 use trogon_nats::NKeySeed;
 use trogon_nats::NatsAuth;
@@ -33,6 +35,7 @@ pub(super) struct Fixture {
     operator: KeyPair,
     launch_issuer: KeyPair,
     primary_issuer: KeyPair,
+    source_issuer: KeyPair,
     scheduler: KeyPair,
     exit: KeyPair,
     turn: KeyPair,
@@ -64,6 +67,7 @@ impl Fixture {
         let operator = KeyPair::new_user();
         let launch_issuer = KeyPair::new_user();
         let primary_issuer = KeyPair::new_user();
+        let source_issuer = KeyPair::new_user();
         let scheduler = KeyPair::new_user();
         let exit = KeyPair::new_user();
         let turn = KeyPair::new_user();
@@ -72,6 +76,7 @@ impl Fixture {
         let tenant = TenantAccount::parse(&account_id).expect("fixture tenant");
         let launch_grants = ApprovalPermissions::for_role(&tenant, ApprovalRole::Launch).unwrap();
         let primary_grants = ApprovalPermissions::for_role(&tenant, ApprovalRole::Primary).unwrap();
+        let source_grants = ApprovalPermissions::for_role(&tenant, ApprovalRole::Source).unwrap();
         let reader_grants = ApprovalPermissions::for_role(&tenant, ApprovalRole::ReadOnly).unwrap();
         let users = vec![
             json!({
@@ -80,6 +85,7 @@ impl Fixture {
             }),
             approval_user(&launch_issuer, &launch_grants),
             approval_user(&primary_issuer, &primary_grants),
+            approval_user(&source_issuer, &source_grants),
             approval_user(
                 &scheduler,
                 &ApprovalPermissions::for_role(&tenant, ApprovalRole::Scheduler).unwrap(),
@@ -107,6 +113,7 @@ impl Fixture {
             operator,
             launch_issuer,
             primary_issuer,
+            source_issuer,
             scheduler,
             exit,
             turn,
@@ -136,6 +143,10 @@ impl Fixture {
 
     pub(super) async fn primary_approvals(&self) -> AttemptApprovals {
         self.open_role(ApprovalRole::Primary, &self.primary_issuer).await
+    }
+
+    pub(super) async fn source_approvals(&self) -> AttemptApprovals {
+        self.open_role(ApprovalRole::Source, &self.source_issuer).await
     }
 
     pub(super) async fn scheduler_approvals(&self) -> AttemptApprovals {
@@ -183,40 +194,83 @@ impl Fixture {
 
     pub(super) fn launch_json(&self) -> Vec<u8> {
         self.envelope(json!({
-            "launch": {
-                "attempt": ATTEMPT,
-                "execution_subject": "supervisor",
-                "start_digest": hex32(1),
-                "host_artifact_digest": hex32(2),
-                "supervisor_artifact_digest": hex32(3),
-                "product_artifact_digest": hex32(4),
-                "adapter_artifact_digest": hex32(5),
-                "supervisor_key": key_hex(&self.supervisor),
-                "confirmation_key": key_hex(&self.confirmation)
-            }
+            "launch": self.launch_body(ATTEMPT)
         }))
     }
 
     pub(super) fn primary_json(&self) -> Vec<u8> {
         self.envelope(json!({
-            "primary": {
-                "attempt": ATTEMPT,
-                "reader": {"kind": "person", "id": "fixture"},
-                "audience": "model-access",
-                "plan_digest": hex32(9),
-                "model": "gpt-test",
-                "driver": {
-                    "driver_id": "responses",
-                    "version": "1",
-                    "definition_digest": hex32(0x11),
-                    "translation_contract": {
-                        "message_type": "fixture.Translation",
-                        "version": "1",
-                        "definition_digest": hex32(0x12)
-                    }
+            "primary": self.primary_body(ATTEMPT)
+        }))
+    }
+
+    pub(super) fn assignment_json(&self) -> Vec<u8> {
+        self.assignment_record(SESSION_ID, ATTEMPT)
+    }
+
+    pub(super) fn assignment_record(&self, session_id: &str, attempt: &str) -> Vec<u8> {
+        let plan = hex32(9);
+        serde_json::to_vec(&json!({
+            "tenant": self.tenant.as_str(),
+            "namespace": NAMESPACE,
+            "session_id": session_id,
+            "launch": self.launch_body(attempt),
+            "primary": self.primary_body(attempt),
+            "executor": {"kind": "service", "id": "executor"},
+            "outcome_writer": {"kind": "service", "id": "writer"},
+            "sources": {
+                "executor": {
+                    "grant_id": "executor",
+                    "caller": {"kind": "service", "id": "executor"},
+                    "plan_digest": plan
+                },
+                "reader": {
+                    "grant_id": "reader",
+                    "caller": {"kind": "person", "id": "fixture"},
+                    "plan_digest": plan
+                },
+                "outcome_writer": {
+                    "grant_id": "outcome",
+                    "caller": {"kind": "service", "id": "writer"},
+                    "plan_digest": plan
                 }
             }
         }))
+        .unwrap()
+    }
+
+    fn launch_body(&self, attempt: &str) -> serde_json::Value {
+        json!({
+            "attempt": attempt,
+            "execution_subject": "supervisor",
+            "start_digest": hex32(1),
+            "host_artifact_digest": hex32(2),
+            "supervisor_artifact_digest": hex32(3),
+            "product_artifact_digest": hex32(4),
+            "adapter_artifact_digest": hex32(5),
+            "supervisor_key": key_hex(&self.supervisor),
+            "confirmation_key": key_hex(&self.confirmation)
+        })
+    }
+
+    fn primary_body(&self, attempt: &str) -> serde_json::Value {
+        json!({
+            "attempt": attempt,
+            "reader": {"kind": "person", "id": "fixture"},
+            "audience": "model-access",
+            "plan_digest": hex32(9),
+            "model": "gpt-test",
+            "driver": {
+                "driver_id": "responses",
+                "version": "1",
+                "definition_digest": hex32(0x11),
+                "translation_contract": {
+                    "message_type": "fixture.Translation",
+                    "version": "1",
+                    "definition_digest": hex32(0x12)
+                }
+            }
+        })
     }
 
     fn envelope(&self, decision: serde_json::Value) -> Vec<u8> {
@@ -235,6 +289,18 @@ impl Fixture {
 
     pub(super) fn parse_primary(&self) -> Decision {
         pins::parse(&self.primary_json(), &self.tenant, ApprovalRole::Primary).expect("primary pins")
+    }
+
+    pub(super) fn parse_assignment(&self) -> (RegistryAssignmentPins, SubjectPrincipal) {
+        pins::parse_assignment(&self.assignment_json(), &self.tenant).expect("assignment pins")
+    }
+
+    pub(super) fn parse_assignment_record(
+        &self,
+        session_id: &str,
+        attempt: &str,
+    ) -> (RegistryAssignmentPins, SubjectPrincipal) {
+        pins::parse_assignment(&self.assignment_record(session_id, attempt), &self.tenant).expect("assignment pins")
     }
 }
 

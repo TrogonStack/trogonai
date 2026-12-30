@@ -420,6 +420,37 @@ It grants no authority to start a worker. The running owner must keep
 both watches from `AttemptApprovals::watch_worker` and verify Ready,
 source access and the plan before dispatch.
 
+### Check all five approvals for a managed assignment
+
+Before either side of a handoff starts, use the read-only identity to
+check that worker's launch, primary access and three source grants together.
+Run the command once per Session. Start with the same standard input as
+`session-worker-check` and add these fields to the top-level object.
+
+| Field | Supply from trusted inventory |
+| --- | --- |
+| `executor` | The supervising service's `kind` and `id` |
+| `outcome_writer` | A different service's `kind` and `id` |
+| `sources.executor` | The source decision body for `executor` |
+| `sources.reader` | The source decision body for the person in `primary.reader` |
+| `sources.outcome_writer` | The source decision body for `outcome_writer` |
+
+Use a named `sources` object. Each decision body contains `grant_id`,
+`caller` and `plan_digest`. The three IDs must be distinct. Each caller
+must match its named principal and each digest must match `primary.plan_digest`.
+
+```sh
+trogon-provider-gateway session-assignment-check \
+  --tenant "$TENANT_ACCOUNT" --nats-url "$APPROVAL_TLS_URL" \
+  --ca "$BROKER_CA_PATH" --creds "$READER_CREDS_PATH"
+```
+
+The command prints `{"approvals":"live"}` only after checking all five
+decisions. It publishes nothing and drops the watches on exit. A successful
+check cannot start a worker or authorize a turn. The running owner must
+still verify the retained registry plan, installed driver, measured guest,
+Ready evidence and Team assignment, and monitor revocation.
+
 ### Approve one managed turn
 
 1. Grant Session source access separately to the person who submits the

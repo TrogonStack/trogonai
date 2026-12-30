@@ -97,6 +97,8 @@ pub(crate) enum SessionApprovalError {
     InvalidInput,
     #[error("expected matching launch and primary records for one Session attempt (at most 256 KiB)")]
     InvalidWorker,
+    #[error("expected one managed Session assignment with three matching source grants (at most 256 KiB)")]
+    InvalidAssignment,
     #[error("could not write the worker approval check result")]
     CheckOutput,
     #[error("invalid tenant account")]
@@ -167,6 +169,22 @@ pub(crate) async fn check_worker(connection: Connection) -> Result<(), SessionAp
     let (launch, primary) = pins::parse_worker(&bytes, &tenant).map_err(|_| SessionApprovalError::InvalidWorker)?;
     let reader = transport::open_reader(&connection, &tenant).await?;
     let _watches = reader.watch_worker(launch, primary).await?;
+    report_live()
+}
+
+/// Check the owner-supplied inventory for one side of a handoff without
+/// opening the Session, installing a guest or publishing decisions.
+pub(crate) async fn check_assignment(connection: Connection) -> Result<(), SessionApprovalError> {
+    let tenant = TenantAccount::parse(&connection.tenant).map_err(|_| SessionApprovalError::InvalidTenant)?;
+    let bytes = read_record(io::stdin().lock()).map_err(|_| SessionApprovalError::InvalidAssignment)?;
+    let (pins, outcome_writer) =
+        pins::parse_assignment(&bytes, &tenant).map_err(|_| SessionApprovalError::InvalidAssignment)?;
+    let reader = transport::open_reader(&connection, &tenant).await?;
+    reader.check_assignment(pins, &outcome_writer).await?;
+    report_live()
+}
+
+fn report_live() -> Result<(), SessionApprovalError> {
     let mut output = io::stdout().lock();
     output
         .write_all(b"{\"approvals\":\"live\"}\n")

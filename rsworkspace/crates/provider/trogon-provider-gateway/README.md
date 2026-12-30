@@ -2379,7 +2379,10 @@ with `session-approval` over TLS. Keep the original decision, expiry and
 approval revision in the owner's authenticated inventory.
 Use [`session-worker-check`](../../../../docs/how-to/serve-team-rosters.md#check-worker-approvals-before-launch)
 with the separate reader identity to check the launch and primary decisions
-for one attempt. Only the running Session owner retains the watches.
+for one attempt. For a managed handoff, use
+[`session-assignment-check`](../../../../docs/how-to/serve-team-rosters.md#check-all-five-approvals-for-a-managed-assignment)
+to check those decisions together with source access for the supervisor,
+reader and outcome writer. Only the running Session owner retains the watches.
 `AttemptApprovals` stores one digest and absolute expiry per decision.
 The launch digest covers the execution subject, original start
 digest, artifact measurements and both public keys. The primary digest covers

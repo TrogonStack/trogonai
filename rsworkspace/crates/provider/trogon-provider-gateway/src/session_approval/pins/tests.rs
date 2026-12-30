@@ -1,3 +1,5 @@
+mod assignment;
+
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use ed25519_dalek::SigningKey;
@@ -380,19 +382,23 @@ fn command_bytes_respect_the_session_wire_limit() {
     ));
 }
 
-#[test]
-fn worker_check_requires_one_exact_attempt_and_tenant() {
-    let other = tenant();
-    let account = tenant();
+fn worker_input(account: &TenantAccount) -> serde_json::Value {
     let (supervisor, confirmation) = pair();
-    let mut input = json!({
+    json!({
         "tenant": account.as_str(), "namespace": "workspace", "session_id": "session",
         "launch": launch_decision(&supervisor, &confirmation)["launch"],
         "primary": {
             "attempt": "attempt-1", "reader": principal(), "audience": "model-access",
             "plan_digest": hex32(9), "model": "gpt-test", "driver": driver()
         }
-    });
+    })
+}
+
+#[test]
+fn worker_check_requires_one_exact_attempt_and_tenant() {
+    let other = tenant();
+    let account = tenant();
+    let mut input = worker_input(&account);
     let parse = |record: &serde_json::Value, tenant: &TenantAccount| {
         super::parse_worker(&serde_json::to_vec(record).unwrap(), tenant)
     };

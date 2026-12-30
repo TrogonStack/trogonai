@@ -3,10 +3,13 @@
 //! The broker authenticates the publisher. This module checks
 //! that the record is exact for that role and tenant, independent of Ready.
 
+mod assignment;
 mod constants;
 
 #[cfg(test)]
 mod tests;
+
+pub(super) use assignment::parse_assignment;
 
 use std::collections::BTreeSet;
 use std::fmt;

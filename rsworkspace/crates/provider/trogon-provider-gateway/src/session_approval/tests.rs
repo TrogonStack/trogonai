@@ -92,8 +92,8 @@ fn session_approval_rejects_trailing_documents_and_limits_reads() {
 }
 
 #[test]
-fn worker_check_has_no_publisher_options() {
-    let args = [
+fn reader_checks_have_no_publisher_options() {
+    let mut args = [
         "trogon-provider-gateway",
         "session-worker-check",
         "--tenant",
@@ -107,12 +107,20 @@ fn worker_check_has_no_publisher_options() {
         Cli::try_parse_from(args).unwrap().command,
         Some(Command::SessionWorkerCheck(_))
     ));
+    args[1] = "session-assignment-check";
+    assert!(matches!(
+        Cli::try_parse_from(args).unwrap().command,
+        Some(Command::SessionAssignmentCheck(_))
+    ));
     for extra in [
         ["--role", "launch"],
         ["--role", "reader"],
         ["revoke", "--revision"],
         ["approve", "--expires-at-ms"],
     ] {
-        assert!(Cli::try_parse_from(args.into_iter().chain(extra)).is_err());
+        for command in ["session-worker-check", "session-assignment-check"] {
+            args[1] = command;
+            assert!(Cli::try_parse_from(args.into_iter().chain(extra)).is_err());
+        }
     }
 }
