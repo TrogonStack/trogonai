@@ -11,6 +11,8 @@
 
 mod support;
 
+use async_trait::async_trait;
+use futures_util::stream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -19,10 +21,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rustix::fd::OwnedFd;
 use rustix::termios::LocalModes;
+use trogonai_harness_contracts::provider::{
+    EventStream, ProviderAdmission, ProviderError, ProviderRequest, StreamEvent,
+};
 use trogonai_harness_host::terminal_session::TerminalSize;
 use trogonai_harness_host_native::pty::{self, Pty};
+use trogonai_harness_types::{FinishReason, ModelId, ProviderCompletion, ToolCall, ToolCallId, ToolName};
 use trogonai_harness_wasmtime_host::{
-    HostState, HostStores, NativeCapabilityOptions, NativeTerminal, run_terminal_with_state,
+    HostProviderBackend, HostState, HostStores, NativeBootstrapOptions, NativeCapabilityOptions, NativeTerminal,
+    StoreSelection, native_host_state, run_terminal_with_state,
 };
 
 /// Ends a wait on a child that hangs. Every wait returns as soon as the child is ready
@@ -30,6 +37,48 @@ use trogonai_harness_wasmtime_host::{
 /// tighter bound would measure how busy the machine is.
 const HANG_LIMIT: Duration = Duration::from_secs(300);
 const STARTUP_DIAGNOSTIC_ENV: &str = "TROGONAI_AGENT_TERMINAL_STARTUP_DIAGNOSTIC";
+const COMMAND_HELPER_ENV: &str = "TROGONAI_AGENT_TERMINAL_COMMAND_HELPER";
+const COMMAND_SECRET: &str = "TEST_REDACTION_VALUE";
+
+#[derive(Default)]
+struct CommandProvider {
+    requests: std::sync::Mutex<Vec<ProviderRequest>>,
+}
+
+#[async_trait]
+impl HostProviderBackend for CommandProvider {
+    async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
+        Ok(vec![ModelId::new("rust/test1").expect("model id")])
+    }
+
+    async fn stream_admitted(
+        &self,
+        request: ProviderRequest,
+        admission: &dyn ProviderAdmission,
+    ) -> Result<EventStream, ProviderError> {
+        admission
+            .admit()
+            .map_err(|error| ProviderError::Unauthorized(error.to_string()))?;
+        let mut requests = self.requests.lock().expect("provider requests");
+        requests.push(request);
+        assert_eq!(
+            requests.len(),
+            1,
+            "cancelling a command must not ask the provider again"
+        );
+        Ok(Box::pin(stream::iter([Ok(StreamEvent::Finished(Box::new(
+            ProviderCompletion {
+                tool_calls: vec![ToolCall::local(
+                    ToolCallId::new("terminal-command").expect("tool call id"),
+                    ToolName::new("workspace_execute").expect("tool name"),
+                    r#"{"command":"printf '%s\\n' \"$$\" > command-running.pid; printf 'API_KEY='; sleep 1; printf 'TEST_REDACTION_VALUE\nBEFORE_EXIT_OUTPUT\n'; exec sleep 30"}"#.to_owned(),
+                )],
+                finish_reason: Some(FinishReason::ToolCalls),
+                ..Default::default()
+            },
+        )))])))
+    }
+}
 
 fn drain_available(master: &OwnedFd) -> Vec<u8> {
     let mut collected = Vec::new();
@@ -165,6 +214,24 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|window| window == needle)
 }
 
+fn process_is_alive(pid: i32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn wait_for_process_exit(pid: i32) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if !process_is_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    !process_is_alive(pid)
+}
+
 fn wait_for_raw_mode(probe: &OwnedFd, child: &mut ChildGuard, master: &OwnedFd) -> bool {
     let deadline = Instant::now() + HANG_LIMIT;
     while Instant::now() < deadline {
@@ -278,6 +345,31 @@ fn spawn_host(component: &std::path::Path, home: &TempHome, slave: OwnedFd, conf
     ChildGuard(child, Vec::new(), None)
 }
 
+fn run_command_helper() {
+    let mut options = NativeBootstrapOptions::default();
+    options.session_store = StoreSelection::Memory;
+    options.oauth_store = StoreSelection::Memory;
+    options.config_store = StoreSelection::Memory;
+    options.prompt_history = StoreSelection::Memory;
+    options.result_store = StoreSelection::Memory;
+    options.workspace_execute = true;
+    options.terminal = true;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("the command helper runtime can start");
+    let provider = Arc::new(CommandProvider::default());
+    let error = runtime.block_on(async {
+        let state = native_host_state(options)
+            .await
+            .expect("the production native workspace executor can start")
+            .with_provider_service(support::host_provider_service(provider.clone()));
+        run_terminal_with_state(support::required_component("trogonai-term.wasm"), state, None).await
+    });
+    error.expect("the cancelled command terminal exits cleanly");
+    assert_eq!(provider.requests.lock().expect("provider requests").len(), 1);
+}
+
 #[cfg_attr(
     trogonai_skip_component_tests,
     ignore = "TROGONAI_AGENT_SKIP_COMPONENT_TESTS=1 was set when this test binary was built"
@@ -350,6 +442,109 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
         wait_for_eof(&master),
         "the PTY master did not reach EOF after the component host exited"
     );
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "TROGONAI_AGENT_SKIP_COMPONENT_TESTS=1 was set when this test binary was built"
+)]
+#[test]
+fn terminal_component_streams_redacted_command_output_before_exit_and_cancels_it() {
+    if std::env::var_os(COMMAND_HELPER_ENV).is_some() {
+        run_command_helper();
+        return;
+    }
+
+    let home = TempHome::create();
+    let profile = TempHome::create();
+    let workspace = TempHome::create();
+    let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
+    pty::resize_fd(&slave, TerminalSize::new(24, 80)).expect("the PTY can be sized");
+    let probe = rustix::io::dup(&slave).expect("the PTY can be retained for inspection");
+    let stdin = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
+    let stdout = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
+    let mut child = ChildGuard(
+        Command::new(std::env::current_exe().expect("the test executable has a path"))
+            .args([
+                "--exact",
+                "terminal_component_streams_redacted_command_output_before_exit_and_cancels_it",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(COMMAND_HELPER_ENV, "1")
+            .env("HOME", &home.0)
+            .env("TROGONAI_AGENT_HOME", &profile.0)
+            .env("TERM", "xterm-256color")
+            .current_dir(&workspace.0)
+            .stdin(Stdio::from(stdin))
+            .stdout(Stdio::from(stdout))
+            .stderr(Stdio::from(slave))
+            .spawn()
+            .expect("the command helper can be spawned"),
+        Vec::new(),
+        None,
+    );
+
+    if !wait_for_raw_mode(&probe, &mut child, &master) {
+        panic!(
+            "the component never asked the production host to enter raw mode; {}",
+            startup_report(&mut child, &master)
+        );
+    }
+    write_master(&master, b"/model rust/test1\r");
+    let model = read_until(&master, &mut child, |bytes| contains(bytes, b"model: rust/test1"));
+    assert!(contains(&model, b"model: rust/test1"), "the model was not selected");
+    write_master(&master, b"run the command\r");
+    let approval = read_until(&master, &mut child, |bytes| contains(bytes, b"1. Confirm"));
+    assert!(
+        contains(&approval, b"1. Confirm"),
+        "the command approval did not appear"
+    );
+    write_master(&master, b"1");
+    let streamed = read_until(&master, &mut child, |bytes| {
+        contains(bytes, b"[redacted]") && contains(bytes, b"BEFORE_EXIT_OUTPUT")
+    });
+    assert!(
+        contains(&streamed, b"[redacted]"),
+        "the command output was not streamed before the process exited: {:?}",
+        String::from_utf8_lossy(&streamed)
+    );
+    assert!(
+        !contains(&streamed, COMMAND_SECRET.as_bytes()),
+        "the command output leaked its fixture value: {:?}",
+        String::from_utf8_lossy(&streamed)
+    );
+    assert!(contains(&streamed, b"BEFORE_EXIT_OUTPUT"));
+    let command_pid = std::fs::read_to_string(workspace.0.join("command-running.pid"))
+        .expect("the command wrote its PID")
+        .trim()
+        .parse::<i32>()
+        .expect("the command PID is numeric");
+    assert!(
+        process_is_alive(command_pid),
+        "the command exited before both split output chunks were observed"
+    );
+
+    write_master(&master, &[0x03]);
+    let cancelled = read_until(&master, &mut child, |bytes| contains(bytes, b"cancelled"));
+    assert!(
+        contains(&cancelled, b"cancelled"),
+        "cancelling the running command did not repaint the terminal: {:?}",
+        String::from_utf8_lossy(&cancelled)
+    );
+    assert!(!contains(&cancelled, COMMAND_SECRET.as_bytes()));
+    assert!(
+        child.exited().is_none(),
+        "cancelling the command exited the terminal guest"
+    );
+    assert!(
+        wait_for_process_exit(command_pid),
+        "cancelling the command did not reap PID {command_pid}"
+    );
+
+    write_master(&master, &[0x04]);
+    let status = wait_for_exit_while_draining(&mut child, &master).expect("the terminal helper should exit");
+    assert!(status.success(), "the command helper exited with {status}");
 }
 
 #[cfg_attr(

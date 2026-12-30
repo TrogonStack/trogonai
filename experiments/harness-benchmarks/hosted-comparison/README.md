@@ -4,6 +4,8 @@ How long does each fresh process take to deliver its first text? Which requests
 preserve a complete earlier request? How does each harness handle an interrupted
 response?
 
+See the [Linux ARM64 results](results.md) for scripted startup and load measurements.
+
 ## Run with a scripted provider
 
 Use Python 3.11 or newer and Node 22.19 or newer. Point `--pi-root` at a

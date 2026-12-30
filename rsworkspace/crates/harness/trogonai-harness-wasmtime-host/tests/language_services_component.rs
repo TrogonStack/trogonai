@@ -7,6 +7,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -241,11 +242,15 @@ fn a_server_that_never_answers_reports_unavailable_without_holding_the_request()
 }
 
 fn navigate(services: &dyn LanguageServices, query: Query) -> Navigation {
+    navigate_with_deadline(services, query, Duration::from_secs(10))
+}
+
+fn navigate_with_deadline(services: &dyn LanguageServices, query: Query, deadline: Duration) -> Navigation {
     let session = SessionId::new("r-session").unwrap();
     block_on(services.navigate(NavigationRequest {
         session: &session,
         query: &query,
-        deadline: Duration::from_secs(10),
+        deadline,
         cancel: &CancelToken::new(),
     }))
 }
@@ -306,5 +311,92 @@ fn definition_references_and_hover_cross_the_component() {
     );
     assert_eq!(hover, Navigation::Hover("```fake\nfn parse\n```".to_owned()));
     assert_eq!(workspace.starts(), 1);
+    block_on(services.shutdown());
+}
+
+#[test]
+#[ignore = "needs target/components/trogonai-lsp.wasm and an installed rust-analyzer"]
+fn rust_analyzer_navigation_crosses_the_component_in_a_disposable_workspace() {
+    let version = Command::new("rust-analyzer").arg("--version").output().unwrap();
+    assert!(version.status.success(), "rust-analyzer --version failed");
+
+    let workspace = Workspace::new("rust-analyzer");
+    std::fs::write(
+        workspace.file("Cargo.toml"),
+        "[package]\nname = \"navigation_fixture\"\nversion = \"0.0.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let caller = workspace.file("src/main.rs");
+    let callee = workspace.file("src/lib.rs");
+    std::fs::write(&caller, "fn main() {\n    navigation_fixture::parse();\n}\n").unwrap();
+    std::fs::write(&callee, "pub fn parse() {}\n").unwrap();
+
+    let services = workspace.open(ServerSpec {
+        name: "rust-analyzer".to_owned(),
+        program: "rust-analyzer".to_owned(),
+        args: vec!["--stdio".to_owned()],
+        env: Vec::new(),
+        extensions: vec!["rs".to_owned()],
+        root_markers: vec!["Cargo.toml".to_owned()],
+        initialization_options: None,
+        settings: Some(Value::Null),
+        min_severity: Severity::Error,
+    });
+    let at = |line, column| Position { line, column };
+    let definition = navigate_with_deadline(
+        services.as_ref(),
+        Query::Definition {
+            path: caller.clone(),
+            position: at(2, 25),
+        },
+        Duration::from_secs(30),
+    );
+    assert_eq!(
+        definition,
+        Navigation::Locations {
+            locations: vec![Location {
+                path: callee.clone(),
+                start: at(1, 8),
+                end: at(1, 13),
+            }],
+            outside_workspace: 0,
+        }
+    );
+
+    let references = navigate_with_deadline(
+        services.as_ref(),
+        Query::References {
+            path: callee.clone(),
+            position: at(1, 8),
+            include_declaration: true,
+        },
+        Duration::from_secs(30),
+    );
+    let Navigation::Locations { locations, .. } = references else {
+        panic!("expected rust-analyzer references, got {references:?}");
+    };
+    assert!(
+        locations
+            .iter()
+            .any(|location| { location.path == caller && location.start == at(2, 25) })
+    );
+    assert!(
+        locations
+            .iter()
+            .any(|location| { location.path == callee && location.start == at(1, 8) })
+    );
+
+    let hover = navigate_with_deadline(
+        services.as_ref(),
+        Query::Hover {
+            path: workspace.file("src/lib.rs"),
+            position: at(1, 8),
+        },
+        Duration::from_secs(30),
+    );
+    let Navigation::Hover(text) = hover else {
+        panic!("expected rust-analyzer hover, got {hover:?}");
+    };
+    assert!(text.contains("parse"), "rust-analyzer hover omitted the symbol: {text}");
     block_on(services.shutdown());
 }
