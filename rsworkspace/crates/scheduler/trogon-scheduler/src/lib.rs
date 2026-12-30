@@ -1,3 +1,4 @@
+#![cfg_attr(dylint_lib = "trogonai_dylint", deny(manual_thiserror_from))]
 #![cfg_attr(
     any(test, feature = "test-support"),
     allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)

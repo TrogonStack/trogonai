@@ -1,4 +1,5 @@
 //! Wasm-clean scheduler decider domain (commands + shared state).
+#![cfg_attr(dylint_lib = "trogonai_dylint", deny(manual_thiserror_from))]
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 mod commands;

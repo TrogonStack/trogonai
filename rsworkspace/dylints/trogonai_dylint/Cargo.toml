@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 
 [lints.rust]
 warnings = "deny"
-unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)'] }
+unexpected_cfgs = { level = "deny", check-cfg = ['cfg(coverage)', 'cfg(trogonai_bazel_driver)'] }
 
 [lints.clippy]
 all = "deny"
@@ -22,6 +22,10 @@ unwrap_used = "deny"
 [dependencies]
 clippy_utils = { git = "https://github.com/rust-lang/rust-clippy", rev = "f6d310692116e9a527ce6d0b3526c965d9c5d7b9" }
 dylint_linting = "6.0.1"
+
+[dev-dependencies]
+dylint_testing = "=6.0.1"
+thiserror = "=2.0.21"
 
 [package.metadata.rust-analyzer]
 rustc_private = true

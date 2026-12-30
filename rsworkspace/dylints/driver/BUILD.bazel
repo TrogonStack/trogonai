@@ -16,7 +16,8 @@ rust_binary(
     }),
     visibility = ["//visibility:public"],
     deps = [
+        "//rsworkspace/dylints/trogonai_dylint",
         "@dylint_crates//:clippy_utils",
-        "@trogon_dylint_lints//:trogon_dylint_lints",
+        "@trogon_dylint_lints",
     ],
 )
