@@ -84,16 +84,50 @@ impl Approval {
         self.in_workspace(command, shown)
     }
 }
+
+struct ChildObserver {
+    active: RefCell<Option<Rc<Requests>>>,
+    cancel: CancelToken,
+}
+
+impl ChildObserver {
+    fn new(cancel: CancelToken) -> Self {
+        Self {
+            active: RefCell::new(None),
+            cancel,
+        }
+    }
+
+    // ACP emits permission events synchronously with the nested tool's ID,
+    // not the parent subagent call's ID. Only the polling invocation owns them.
+    async fn drive<T>(&self, requests: &Rc<Requests>, execution: impl Future<Output = T>) -> T {
+        let mut execution = std::pin::pin!(execution);
+        poll_fn(|cx| {
+            let previous = self.active.replace(Some(Rc::clone(requests)));
+            let outcome = execution.as_mut().poll(cx);
+            self.active.replace(previous);
+            outcome
+        })
+        .await
+    }
+}
+
 struct Requests {
     pending: RefCell<Option<Approval>>,
     waker: RefCell<Option<Waker>>,
     progress: RefCell<VecDeque<String>>,
     progress_waker: RefCell<Option<Waker>>,
-    lifecycle: RefCell<Option<ToolLifecycleId>>,
-    cancel: CancelToken,
+    lifecycle: ToolLifecycleId,
 }
-impl SessionObserver for Requests {
-    fn observe(&self, _: &SessionId, _: TurnId, event: SessionEvent) {
+impl SessionObserver for ChildObserver {
+    fn observe(&self, _: &SessionId, turn: TurnId, event: SessionEvent) {
+        let active = self.active.borrow();
+        let Some(requests) = active.as_ref().filter(|requests| requests.lifecycle.turn == turn) else {
+            if matches!(event, SessionEvent::PermissionRequested { .. }) {
+                self.cancel.cancel();
+            }
+            return;
+        };
         match event {
             SessionEvent::PermissionRequested {
                 request_id,
@@ -104,36 +138,31 @@ impl SessionObserver for Requests {
                 repository_git_programs,
                 repository_git_programs_incomplete,
             } => {
-                if self.pending.borrow().is_some() {
+                if requests.pending.borrow().is_some() {
                     self.cancel.cancel();
                     return;
                 }
-                *self.pending.borrow_mut() = Some(Approval {
+                *requests.pending.borrow_mut() = Some(Approval {
                     id: request_id,
                     call: ToolCall::local(call_id, tool_name, arguments_json),
                     command,
                     repository_git_programs,
                     repository_git_programs_incomplete,
                 });
-                if let Some(waker) = self.waker.borrow_mut().take() {
+                if let Some(waker) = requests.waker.borrow_mut().take() {
                     waker.wake();
                 }
             }
             SessionEvent::ToolOutput {
                 call_id,
                 text: Some(text),
-            } if self
-                .lifecycle
-                .borrow()
-                .as_ref()
-                .is_some_and(|lifecycle| call_id.as_ref() == Some(&lifecycle.call)) =>
-            {
-                let mut progress = self.progress.borrow_mut();
+            } if call_id.as_ref() == Some(&requests.lifecycle.call) => {
+                let mut progress = requests.progress.borrow_mut();
                 if progress.len() == MAX_PROGRESS_EVENTS {
                     progress.pop_front();
                 }
                 progress.push_back(text);
-                if let Some(waker) = self.progress_waker.borrow_mut().take() {
+                if let Some(waker) = requests.progress_waker.borrow_mut().take() {
                     waker.wake();
                 }
             }
@@ -142,14 +171,13 @@ impl SessionObserver for Requests {
     }
 }
 impl Requests {
-    fn new(cancel: CancelToken) -> Self {
+    fn new(lifecycle: ToolLifecycleId) -> Self {
         Self {
             pending: RefCell::new(None),
             waker: RefCell::new(None),
             progress: RefCell::new(VecDeque::new()),
             progress_waker: RefCell::new(None),
-            lifecycle: RefCell::new(None),
-            cancel,
+            lifecycle,
         }
     }
 
@@ -162,18 +190,6 @@ impl Requests {
             Poll::Pending
         })
         .await
-    }
-
-    fn bind_lifecycle(&self, lifecycle: ToolLifecycleId) {
-        *self.lifecycle.borrow_mut() = Some(lifecycle);
-    }
-
-    fn finish_lifecycle(&self) -> VecDeque<String> {
-        self.lifecycle.borrow_mut().take();
-        self.progress_waker.borrow_mut().take();
-        self.waker.borrow_mut().take();
-        self.pending.borrow_mut().take();
-        self.progress.take()
     }
 
     async fn next_progress(&self) -> String {
@@ -201,7 +217,7 @@ pub(crate) struct ParentTurn<'a> {
 pub(crate) struct Children {
     binding: TerminalChildTurn,
     pub tool: Arc<dyn Tool>,
-    requests: Rc<Requests>,
+    observer: Rc<ChildObserver>,
 }
 impl Children {
     pub async fn load(parent: ParentTurn<'_>, cancel: CancelToken) -> Result<Option<Self>, String> {
@@ -220,8 +236,8 @@ impl Children {
             Err(error) => return Err(format!("child authority admission: {error:?}")),
         }
         let binding = TerminalChildTurn::load(session, model, turn, permission, settings, rules, grants).await?;
-        let requests = Rc::new(Requests::new(cancel));
-        binding.observe(requests.clone()).await;
+        let observer = Rc::new(ChildObserver::new(cancel));
+        binding.observe(observer.clone()).await;
         #[allow(
             clippy::arc_with_non_send_sync,
             reason = "the terminal and typed child provider use one guest executor"
@@ -230,7 +246,7 @@ impl Children {
         Ok(Some(Self {
             binding,
             tool,
-            requests,
+            observer,
         }))
     }
     pub async fn execute(
@@ -251,13 +267,13 @@ impl Children {
             .ok_or_else(|| ToolRunError::Failed("child call has no lifecycle identity".into()))?;
         let arguments = serde_json::from_str(&request.call.arguments_json)
             .map_err(|error| ToolRunError::Failed(error.to_string()))?;
-        self.requests.bind_lifecycle(lifecycle.clone());
+        let requests = Rc::new(Requests::new(lifecycle.clone()));
         let provider = self.binding.provider();
         let invocation = provider.enter_invocation(&request.call, lifecycle.clone());
-        let execution = self.tool.call(arguments, context);
+        let execution = self.observer.drive(&requests, self.tool.call(arguments, context));
         let approvals = async {
             loop {
-                let approval = self.requests.next().await.about_host_workspace(host_tools).await;
+                let approval = requests.next().await.about_host_workspace(host_tools).await;
                 let answer = match approval.question() {
                     Some(question) => interaction.approve_child(question, &context.cancel).await,
                     None => None,
@@ -281,7 +297,7 @@ impl Children {
         let approvals = approvals.fuse();
         futures_util::pin_mut!(cancelled, execution, approvals);
         let result = loop {
-            let progress = self.requests.next_progress().fuse();
+            let progress = requests.next_progress().fuse();
             futures_util::pin_mut!(progress);
             futures_util::select_biased! {
                 _ = cancelled => {
@@ -306,7 +322,7 @@ impl Children {
                 }
             }
         };
-        for text in self.requests.finish_lifecycle() {
+        for text in requests.progress.take() {
             let _ = feedback.push(ToolLifecycleEvent::Progress {
                 id: lifecycle.clone(),
                 text,
