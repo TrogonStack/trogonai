@@ -217,6 +217,8 @@ pub enum ProviderFailure {
     InvalidRequest,
     /// The route declined the request due to throttling.
     RateLimited,
+    /// The account ran out of credit or reached a spend cap.
+    QuotaExhausted,
     /// The model request exceeded its deadline.
     Timeout,
     /// The request could not reach the route.
@@ -242,6 +244,7 @@ impl ProviderFailure {
         match self {
             Self::InvalidRequest => "PROVIDER_INVALID_REQUEST",
             Self::RateLimited => "PROVIDER_RATE_LIMITED",
+            Self::QuotaExhausted => "PROVIDER_QUOTA_EXHAUSTED",
             Self::Timeout => "PROVIDER_TIMEOUT",
             Self::ConnectionFailed => "PROVIDER_CONNECTION_FAILED",
             Self::OutcomeUnknown => "PROVIDER_OUTCOME_UNKNOWN",
@@ -259,6 +262,7 @@ impl ProviderFailure {
         match self {
             Self::InvalidRequest => "the model provider rejected the supplied request",
             Self::RateLimited => "the model provider rate limited the request",
+            Self::QuotaExhausted => "the model provider account exhausted its quota",
             Self::Timeout => "the request timed out and may already have been served",
             Self::ConnectionFailed => "the request did not reach the model provider",
             Self::OutcomeUnknown => "the request may already have been served",
