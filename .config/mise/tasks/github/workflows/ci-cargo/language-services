@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Verify language services with rust-analyzer and fixture servers"
+set -euo pipefail
+
+exec "$(dirname "$0")/component-tests" --language-services
