@@ -59,7 +59,15 @@ import { createClient } from '@connectrpc/connect'
 import { board } from '@trogonai/proto'
 import { createNatsTransport } from '@trogonstack/connect-nats'
 
-const transport = createNatsTransport({ connection, inboxPrefix, allowedHeaders: ['authorization'] })
+const transport = createNatsTransport({
+  connection,
+  inboxPrefix,
+  allowedHeaders: ['authorization'],
+  selectSubject(method, subjects) {
+    if (subjects.length === 1) return undefined
+    return `${method.parent.file.proto.package}.${method.name}`
+  },
+})
 const natsClient = createClient(board.BoardService, transport)
 const snapshot = await natsClient.getBoard({ boardId }, { headers: { authorization } })
 ```
@@ -144,19 +152,30 @@ or try a second subject after a timeout. Check grants against the final subject.
 
 ### How Board declares its subjects
 
-Board uses the routing options from `trogon-proto` v0.19.0 to describe
-the subjects its server already registers. Every method inherits the
-package layout, so `GetBoard` resolves to `trogonai.board.v1alpha1.GetBoard`
-and `Tail` to `trogonai.board.v1alpha1.Tail`. The HTTP annotations stay
-on the same methods.
+The Rust responder reads the Board service and method options from the
+protobuf descriptor. Both subjects for an RPC share one handler and one
+concurrency limit. For example, `GetBoard` accepts requests on
+`trogonai.board.v1alpha1.GetBoard` and
+`trogonai.board.v1alpha1.BoardService.GetBoard`. The HTTP paths stay the same.
 
 ```protobuf
 option (trogon.nats.micro.v1alpha1.service) = {
   version: "0.1.0"
   description: "Board coordination API"
-  subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD]
+  subject_layouts: [SUBJECT_LAYOUT_PACKAGE_METHOD, SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD]
 };
 ```
+
+The Console selects the existing package and method subject by name so
+it can call older responders. A direct client using the new descriptor
+must also choose one subject when both are available. Choose the
+service-qualified subject only when the responder and broker permissions
+support it. A missing or undeclared choice fails before the client sends
+the request. The same rules apply to `Tail`.
+
+`NarrowHandle` issues credentials. Its method option lists only
+`trogonai.board.v1alpha1.NarrowHandle`, replacing both derived routes.
+The Console excludes this RPC from its allowlist.
 
 The reusable transport has no dependency on `@trogonai/proto`,
 `@trogonai/nats` or the Console's sign-in flow. A native NATS consumer

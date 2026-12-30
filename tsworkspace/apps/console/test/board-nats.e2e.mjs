@@ -4,8 +4,9 @@ import { createServer } from 'node:http';
 
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
 import { createConnectTransport } from '@connectrpc/connect-node';
+import { RequestError } from '@nats-io/nats-core';
 import { connect } from '@nats-io/transport-node';
-import { createNatsTransport } from '@trogonstack/connect-nats';
+import { createNatsTransport, resolveSubjects } from '@trogonstack/connect-nats';
 import { createJiti } from 'jiti';
 
 import { boardNatsRoutes } from '../server/dist/board-nats.js';
@@ -17,12 +18,61 @@ assert.ok(boardId && BOARD_OWNER && BOARD_PENDING && NATS_URL, 'Run mise run che
 
 const connection = await connect({ servers: NATS_URL, reconnect: false });
 try {
+  const packageName = 'trogonai.board.v1alpha1';
+  const serviceName = `${packageName}.BoardService`;
+  for (const selectSubject of [undefined, () => `${serviceName}.Undeclared`]) {
+    const invalid = createClient(
+      board.BoardService,
+      createNatsTransport({ connection, selectSubject, timeoutMs: 5_000 }),
+    );
+    await assert.rejects(invalid.getBoard({ boardId }), (error) => {
+      assert.ok(error instanceof ConnectError);
+      assert.equal(error.code, Code.InvalidArgument);
+      return true;
+    });
+    assert.equal(connection.stats().outMsgs, 0);
+  }
+
+  const info = (await connection.request('$SRV.INFO.BoardService')).json();
+  const expected = board.BoardService.methods.flatMap((method) => resolveSubjects(method));
+  assert.deepEqual(info.endpoints.map(({ subject }) => subject).sort(), expected.sort());
+
+  // Probe before subscribing to the wildcard so the observer cannot mask a missing responder.
+  await assert.rejects(
+    connection.request(`${serviceName}.NarrowHandle`),
+    (error) => error instanceof RequestError && error.isNoResponders(),
+  );
+
+  const inboxPrefix = '_INBOX.test';
+  const directRequests = [];
+  const consoleRequests = [];
+  // The reply prefix identifies the caller even when both Tail streams are running.
+  connection.subscribe(`${packageName}.>`, {
+    callback(error, message) {
+      assert.ifError(error);
+      const requests = message.reply?.startsWith(`${inboxPrefix}.`) ? consoleRequests : directRequests;
+      requests.push(message.subject);
+    },
+  });
+  async function expectRequests({ direct = [], forwarded = [] }) {
+    await connection.flush();
+    assert.deepEqual(directRequests.splice(0), direct);
+    assert.deepEqual(consoleRequests.splice(0), forwarded);
+  }
+
   const transport = createNatsTransport({
     connection,
+    selectSubject: (method, subjects) => (subjects.length > 1 ? `${serviceName}.${method.name}` : undefined),
     allowedHeaders: ['authorization', 'Board-Stream-End'],
     timeoutMs: 5_000,
   });
   const client = createClient(board.BoardService, transport);
+  await assert.rejects(
+    client.narrowHandle({ boardId }),
+    (error) => error instanceof ConnectError && error.code === Code.Unauthenticated,
+  );
+  await expectRequests({ direct: [`${packageName}.NarrowHandle`] });
+
   const headers = { authorization: `Bearer ${BOARD_OWNER}` };
   const created = await client.mutateBoard({ boardId, action: { case: 'createName', value: 'Interop' } }, { headers });
   const receipt = await client.writeMessage(
@@ -35,6 +85,9 @@ try {
   const snapshot = await client.getBoard({ boardId }, { headers });
   assert.equal(snapshot.id, boardId);
   assert.deepEqual(snapshot.channels, ['dev/check']);
+  await expectRequests({
+    direct: [`${serviceName}.MutateBoard`, `${serviceName}.WriteMessage`, `${serviceName}.GetBoard`],
+  });
 
   function pendingChange(error) {
     assert.ok(error instanceof ConnectError);
@@ -55,6 +108,7 @@ try {
     assert.equal(error.metadata.get('Board-Stream-End'), 'true');
     return true;
   });
+  await expectRequests({ direct: [`${serviceName}.GetBoard`, `${serviceName}.Tail`] });
 
   let session = BOARD_PENDING;
   const gateway = boardGateway({
@@ -62,7 +116,7 @@ try {
     credentials: 'oidc',
     sessionToken: async () => session,
     nats: {
-      routes: boardNatsRoutes(connection, boardMethods, { inboxPrefix: '_INBOX.test', tail: true }),
+      routes: boardNatsRoutes(connection, boardMethods, { inboxPrefix, tail: true }),
       close: () => connection.close(),
     },
     sameOrigin: (req) => req.headers.origin === 'https://console.example.test',
@@ -84,7 +138,10 @@ try {
     const options = { headers: { origin: 'https://console.example.test', authorization: 'untrusted' } };
     await assert.rejects(viaConsole.getBoard({ boardId }, options), pendingChange);
     session = BOARD_OWNER;
-    assert.equal((await viaConsole.getBoard({ boardId }, options)).id, boardId);
+    const forwardedSnapshot = await viaConsole.getBoard({ boardId }, options);
+    assert.equal(forwardedSnapshot.id, snapshot.id);
+    assert.deepEqual(forwardedSnapshot.channels, snapshot.channels);
+    await expectRequests({ forwarded: [`${packageName}.GetBoard`, `${packageName}.GetBoard`] });
     // Board ends the feed after 60 seconds. Consume the terminator even after receiving the expected event.
     const query = { boardId, after: created.cursor, filter: { mention: 'owner' } };
     let end;
@@ -103,6 +160,7 @@ try {
       );
     }
     assert.equal(end, 'true');
+    await expectRequests({ direct: [`${serviceName}.Tail`], forwarded: [`${packageName}.Tail`] });
   } finally {
     await server[Symbol.asyncDispose]();
   }

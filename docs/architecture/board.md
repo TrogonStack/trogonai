@@ -130,8 +130,13 @@ The native service exposes ConnectRPC, gRPC, resource HTTP endpoints, and
 NATS RPC. The CLI and stdio MCP server use the same native API. The Console
 uses a same-origin ConnectRPC client for Board calls.
 
-Board's NATS subjects combine the protobuf package and RPC name, as in
-`trogonai.board.v1alpha1.GetBoard`. The `Tail` RPC sends events to the
+Board accepts both `trogonai.board.v1alpha1.GetBoard` and
+`trogonai.board.v1alpha1.BoardService.GetBoard` on the same handler.
+The [service layouts](../research/console/board-sdk.md#how-board-declares-its-subjects)
+apply to every RPC except `NarrowHandle`, which keeps its single credential
+route. The Console selects the package and method name for each allowed RPC.
+
+The `Tail` RPC sends events to the
 caller's reply inbox. For compatibility with existing clients, Board marks
 the final reply with `Board-Stream-End: true` on both success and failure.
 
