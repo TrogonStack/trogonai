@@ -50,6 +50,9 @@ With `--lsp-component`, the terminal offers the `lsp` tool when the host opens
 a language session for the workspace. Definition, references and hover accept
 one-based lines and character columns from symbol results. The language server
 reads the files. The terminal checks diagnostics after successful writes and edits.
+With `--native`, the `core`, `terminal` and `headless` runners accept
+`--script-sandbox <path.wasm>`. The terminal can offer `run_script` with
+a language session even when no MCP broker is available.
 The native launcher grants a journal to one resumed session with
 `terminal <component> --native --terminal-journal --configuration '{"resume":{"id":"session-7"}}'`.
 The session must exist in the native session store. The host selects the journal
@@ -148,12 +151,11 @@ embedding host with a suitable broker owner. Embedders can create a channel
 with `McpBrokerHandle::channel`, install the handle with
 `HostState::with_mcp_broker` and run a native task to answer requests.
 
-`trogonai-harness-wasmtime-host core --provider-component <path.wasm>` installs a
-`stream-provider` component as the guest's provider in place of the host's
-gateway provider. The component is granted exactly one model, the
-`defaultModel` named in `--configuration`, and the host refuses any other model
-it advertises; the flag is refused without that key and for the `terminal`
-world. It does not need `--native`. With
+The `core`, `terminal` and `headless` runners accept
+`--provider-component <path.wasm>` with or without `--native`. The selected
+`stream-provider` replaces the host's gateway provider. The host grants only
+the `defaultModel` named in `--configuration`. It rejects a missing model
+or a component that advertises another model. With
 `rsworkspace/target/components/trogonai-reference-provider.wasm` and
 `{"defaultModel":"reference/offline"}` a headless ACP turn runs with no network
 grant and no credential.
@@ -612,8 +614,9 @@ durability or recovery from every crash point; see
   loaders before they ship.
 - The `language-server` role is served by `trogonai-harness-host-native`
   (`language_services::LspComponent`, selected by `TROGONAI_AGENT_LSP_COMPONENT`)
-  and by the native `core` and `terminal` runners through `--lsp-component`.
-  Both runners use the native adapter to supply `language-sessions` to the guest.
+  and by the `core`, `terminal` and `headless` runners through
+  `--native --lsp-component <path.wasm>`.
+  The runners use the native adapter to supply `language-sessions` to the guest.
   The generic role loader refuses this selection. Its `process`
   import is a separate policy from `process-tool`'s: only commands exactly equal
   to the host's own configured servers start, in a directory inside a workspace
