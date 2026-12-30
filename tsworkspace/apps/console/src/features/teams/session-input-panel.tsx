@@ -1,7 +1,7 @@
 import { Code, ConnectError } from '@connectrpc/connect';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ListChecksIcon, RefreshCwIcon } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { NativeSelect } from '@/components/field';
 import { Badge } from '@/components/ui/badge';
@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 
-import type { HandoffEntry } from './activity-client';
+import { activityKey, type HandoffEntry } from './activity-client';
 import {
   sessionInputClient,
   sessionInputDecisions,
@@ -33,6 +33,10 @@ const eligibleStatuses = new Set(['prepared', 'turns_exhausted']);
 
 function inputKey(tag: string, projectId: string, teamId: string, handoffId: string) {
   return ['team-session-input', tag, projectId, teamId, handoffId] as const;
+}
+
+function isUnavailableCode(code: Code | null) {
+  return code === Code.PermissionDenied || code === Code.NotFound;
 }
 
 function handoffLabel(entry: HandoffEntry) {
@@ -99,6 +103,14 @@ function SessionInputPanelView({ project, teamId, tag, entries, onUnauthenticate
   const selected = choices.find((entry) => entry.handoffId === selection);
   const [loaded, setLoaded] = useState(false);
   const [signedOut, setSignedOut] = useState(false);
+  const [reviewUnavailable, setReviewUnavailable] = useState(false);
+
+  const clearLoadedReview = useCallback(() => {
+    setLoaded(false);
+    select('');
+    setReviewUnavailable(true);
+    void queries.invalidateQueries({ queryKey: activityKey(tag, project, teamId) });
+  }, [queries, tag, project, teamId]);
 
   useEffect(() => {
     if (!selected) {
@@ -134,6 +146,11 @@ function SessionInputPanelView({ project, teamId, tag, entries, onUnauthenticate
         <p className="text-muted-foreground text-sm">
           Choose the next review for a prepared handoff. This does not change permissions.
         </p>
+        {reviewUnavailable ? (
+          <p role="status" className="text-muted-foreground text-sm">
+            This review is no longer available. Select a handoff to check for a current request.
+          </p>
+        ) : null}
         {!choices.length ? (
           <p role="status">No prepared or exhausted handoffs on this page.</p>
         ) : (
@@ -153,6 +170,7 @@ function SessionInputPanelView({ project, teamId, tag, entries, onUnauthenticate
                   ]}
                   onChange={(value) => {
                     unload();
+                    setReviewUnavailable(false);
                     select(value);
                   }}
                 />
@@ -174,6 +192,7 @@ function SessionInputPanelView({ project, teamId, tag, entries, onUnauthenticate
                   setSignedOut(true);
                   onUnauthenticated();
                 }}
+                onUnavailableAfterLoad={clearLoadedReview}
               />
             )}
           </>
@@ -190,13 +209,23 @@ type ReaderProps = {
   handoffId: string;
   client: SessionInputClient;
   onUnauthenticated: () => void;
+  onUnavailableAfterLoad: () => void;
 };
 
-function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnauthenticated }: ReaderProps) {
+function SessionInputReader({
+  tag,
+  projectId,
+  teamId,
+  handoffId,
+  client,
+  onUnauthenticated,
+  onUnavailableAfterLoad,
+}: ReaderProps) {
   const queries = useQueryClient();
   const key = useMemo(() => inputKey(tag, projectId, teamId, handoffId), [tag, projectId, teamId, handoffId]);
   const [reviewing, setReviewing] = useState(false);
   const [loadGeneration, setLoadGeneration] = useState(0);
+  const wasPending = useRef(false);
   const scope = useMemo(() => ({ projectId, teamId, handoffId }), [projectId, teamId, handoffId]);
 
   const answer = useTeamMutation({
@@ -246,8 +275,18 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
   const answerCode = answer.error && ConnectError.from(answer.error).code;
 
   useEffect(() => {
-    if (queryCode === Code.Unauthenticated || answerCode === Code.Unauthenticated) onUnauthenticated();
-  }, [queryCode, answerCode, onUnauthenticated]);
+    if (queryCode === Code.Unauthenticated || answerCode === Code.Unauthenticated) {
+      onUnauthenticated();
+      return;
+    }
+    // A detached worker and a lost grant can both make the request unreadable.
+    if (wasPending.current && (isUnavailableCode(queryCode) || isUnavailableCode(answerCode))) {
+      wasPending.current = false;
+      onUnavailableAfterLoad();
+    } else if (query.data && !query.error) {
+      wasPending.current = query.data.handoffId === handoffId && query.data.state === 'pending';
+    }
+  }, [queryCode, answerCode, query.data, query.error, handoffId, onUnauthenticated, onUnavailableAfterLoad]);
 
   const mismatch = !!query.data && query.data.handoffId !== handoffId;
   const expired = useSessionInputExpired(query.data?.expiresAtMs);
