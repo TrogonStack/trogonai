@@ -25,6 +25,13 @@ pub mod strict_kv;
 pub mod traits;
 
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "mock server replies exercise the async-nats deserializers without duplicating their wire types"
+    )
+)]
 pub mod mocks;
 
 pub use crate::constants::{DEFAULT_CLAIM_BUCKET, HEADER_CLAIM_BUCKET, HEADER_CLAIM_CHECK, HEADER_CLAIM_KEY};

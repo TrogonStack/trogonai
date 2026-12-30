@@ -429,13 +429,6 @@ fn a_provider_with_nothing_saved_accepts_the_run_model() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the guidance a person reads when no model is selected is the contract under test"
-    )
-)]
 fn a_missing_model_tells_the_user_both_ways_to_recover() {
     for (error, names) in [
         (
@@ -677,13 +670,6 @@ fn startup_keeps_direct_review_authority_separate_from_the_turn_credential() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the guidance a person reads when no model is selected is the contract under test"
-    )
-)]
 fn a_run_on_a_provider_with_nothing_saved_and_no_run_model_is_refused_with_guidance() {
     for environment in [
         MapEnvironment::new().with("TROGONAI_AGENT_PROVIDER", "codex"),

@@ -55,13 +55,6 @@ async fn serving_stops_when_shutdown_completes() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the property under test is that the rendered message omits the secret"
-    )
-)]
 fn a_rejected_kms_key_is_not_echoed_in_the_error() -> Result<(), Box<dyn Error>> {
     for key in ["near-miss-root-key-not-base64!", "c2hvcnQta2V5LTEyMzQ1Njc4OQ=="] {
         let Err(err) = BrokerArgs::try_parse_from(["broker", "--kms-key", key]) else {

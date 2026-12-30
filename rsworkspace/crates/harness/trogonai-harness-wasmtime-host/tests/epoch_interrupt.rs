@@ -83,13 +83,6 @@ impl Drop for InterruptOnGuestRunClock {
     }
 }
 
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the interruption message the run reports is the contract under test"
-    )
-)]
 #[tokio::test]
 async fn an_epoch_interrupted_runner_preserves_the_run_trap_as_its_primary_cause() -> anyhow::Result<()> {
     let directory = tempfile::tempdir()?;

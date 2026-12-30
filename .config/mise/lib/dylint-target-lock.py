@@ -217,6 +217,18 @@ def read_marker(marker):
     return data["hash"], artifacts
 
 
+def pinned_dylint(command, workspace_root):
+    # Cargo searches CARGO_HOME/bin before PATH for subcommands. A global
+    # installation there can silently select an older driver than mise pins.
+    def binary(name):
+        return subprocess.check_output(["mise", "which", name], text=True).strip()
+
+    flags = (workspace_root / "dylints/driver/rollout.rustflags").read_text().split()
+    os.environ["DYLINT_RUSTFLAGS"] = " ".join([*flags, os.environ.get("DYLINT_RUSTFLAGS", "")]).strip()
+    os.environ["PATH"] = str(Path(binary("dylint-link")).parent) + os.pathsep + os.environ["PATH"]
+    return [binary("cargo-dylint"), *command[1:]]
+
+
 def main():
     command = sys.argv[1:]
     if not command:
@@ -230,6 +242,8 @@ def main():
         sys.exit(error.returncode)
     except (KeyError, TypeError) as error:
         sys.exit(f"invalid cargo metadata: {error}")
+    if command[:2] == ["cargo", "dylint"]:
+        command = pinned_dylint(command, workspace_root)
     directory = target / "dylint"
     directory.mkdir(parents=True, exist_ok=True)
     lock = os.open(directory / ".run-lock", os.O_RDWR | os.O_CREAT, 0o666)

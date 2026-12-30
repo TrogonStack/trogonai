@@ -31,7 +31,7 @@ CodeQL, title validation, DCO and the FOSSA license scan keep their own checks.
 
 | Workflow | Check | Why it is not a Bazel target |
 | --- | --- | --- |
-| `CI Dylint` | Repository Rust policy lints, and that their crate builds from its lockfile | The lint library links `rustc_private` crates from a pinned nightly with `rustc-dev`, which the Bazel Rust toolchain lacks. |
+| `CI Dylint` | Cargo policy lints and the local lint crate’s lockfile | Cargo loads both libraries. The Bazel aspect links the shared library directly into its nightly driver. |
 | `CI Cargo` | Rust tests tagged `manual` or skipped in a `BUILD.bazel` | They shell out to Cargo, load components built by `cargo component`, or read files outside their Bazel package. |
 | `CI Buf Breaking` | `buf breaking` against the base branch | It compares against another revision of the repository. |
 | `CI pnpm Lockfiles` | `pnpm install --frozen-lockfile` for `docs` and `tsworkspace` | Bazel reads the lockfiles; it does not check them against each `package.json`. |
@@ -172,11 +172,17 @@ do under Cargo. Tests that scan sources outside their package, load wasm
 components built by `cargo component`, or shell out to Cargo (`trybuild`, the
 WIT feature build) are tagged `manual` and run in the `CI Cargo` workflow.
 
-The dylint library in `rsworkspace/dylints/trogonai_dylint` has no Bazel
-target. It is a separate Cargo workspace with its own lockfile that links
-`rustc_private` crates from a pinned nightly toolchain with `rustc-dev`, which
-the Bazel Rust toolchain does not provide; the `CI Dylint` workflow checks that
-it builds from that lockfile.
+The `--config=dylint` aspect selects a nightly toolchain with `rustc-dev`.
+Its driver in `rsworkspace/dylints/driver` links the shared policy library at
+the tag pinned in `rsworkspace/Cargo.toml`. The local lint crate in
+`rsworkspace/dylints/trogonai_dylint` has a separate Cargo workspace and
+lockfile. CI checks that crate with Cargo.
+
+Both drivers read `rsworkspace/dylints/driver/rollout.rustflags`. The new rules
+and the stricter test file naming convention report warnings during adoption,
+even for crates that deny warnings. The exception is `redundant_error_mapping`, which crates enable
+with `#![cfg_attr(dylint_lib = "trogon_dylint_lints", deny(redundant_error_mapping))]`.
+Remove a rule from the file when the workspace is ready for its default level.
 
 ## Inspect dependencies
 
