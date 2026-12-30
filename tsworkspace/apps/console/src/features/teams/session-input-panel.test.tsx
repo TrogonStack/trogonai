@@ -767,6 +767,119 @@ it('requires a fresh click after an offline answer failure once back online', as
   expect(await screen.findByText('Answered with Security.')).toBeVisible();
 });
 
+it('recovers a lost decision response with an authoritative read and never retries the answer', async () => {
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'answered', choice: 'security' })),
+    answerSessionInput: vi.fn(async () => {
+      throw new ConnectError('timeout', Code.DeadlineExceeded);
+    }),
+  });
+  await loadHandoff(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText('Answered with Security.')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(client.answerSessionInput).toHaveBeenCalledTimes(1);
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a still-pending request after an uncertain answer and requires a fresh click', async () => {
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'answered', choice: 'correctness' })),
+    answerSessionInput: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('lost', Code.Unknown))
+      .mockResolvedValueOnce(input({ revision: 4n, state: 'answered', choice: 'correctness' })),
+  });
+  await loadHandoff(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Correctness' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent('This request is still pending');
+  expect(screen.getByRole('button', { name: 'Correctness' })).toBeEnabled();
+  expect(client.answerSessionInput).toHaveBeenCalledTimes(1);
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Correctness' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText('Answered with Correctness.')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('drops decisions when access is lost during recovery after a delivered answer', async () => {
+  const signedOut = vi.fn();
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+    answerSessionInput: vi.fn(async () => {
+      throw new ConnectError('cut off', Code.Unavailable);
+    }),
+  });
+  render(page({ client, onUnauthenticated: signedOut }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('do not have access'));
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(screen.queryByText('Answered with')).toBeNull();
+  expect(screen.queryByText(/confirm delivery/i)).toBeNull();
+  expect(signedOut).not.toHaveBeenCalled();
+  expect(client.answerSessionInput).toHaveBeenCalledTimes(1);
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+});
+
+it('hides decision controls when access is revoked on the authoritative read after a successful answer', async () => {
+  const signedOut = vi.fn();
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
+    answerSessionInput: vi.fn(async () => input({ revision: 4n, state: 'answered', choice: 'performance' })),
+  });
+  render(page({ client, onUnauthenticated: signedOut }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Performance' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledTimes(1));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText('Answered with Performance.')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Performance' })).toBeNull();
+  expect(signedOut).not.toHaveBeenCalled();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the delivery warning scoped to the submitted request', async () => {
+  const client = mockClient({
+    getSessionInput: vi
+      .fn()
+      .mockResolvedValueOnce(input())
+      .mockResolvedValueOnce(input({ requestId: 'replacement' })),
+    answerSessionInput: vi.fn().mockRejectedValueOnce(new ConnectError('invalid response', Code.DataLoss)),
+  });
+  await loadHandoff(client);
+  fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+  expect(await screen.findByText('replacement')).toBeVisible();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(client.answerSessionInput).toHaveBeenCalledTimes(1);
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+});
+
 function eligiblePageEntries(count: number): HandoffEntry[] {
   return Array.from({ length: count }, (_, index) =>
     entry({

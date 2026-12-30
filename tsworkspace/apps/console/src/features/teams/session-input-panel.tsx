@@ -223,17 +223,32 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onBack,
   const key = useMemo(() => inputKey(tag, projectId, teamId, handoffId), [tag, projectId, teamId, handoffId]);
   const [reviewing, setReviewing] = useState(false);
   const [loadGeneration, setLoadGeneration] = useState(0);
+  const [unconfirmed, setUnconfirmed] = useState<{ requestId: string; revision: bigint }>();
   const scope = useMemo(() => ({ projectId, teamId, handoffId }), [projectId, teamId, handoffId]);
 
+  const reread = () => {
+    setReviewing(true);
+    setLoadGeneration((generation) => generation + 1);
+  };
+
   const answer = useTeamMutation({
-    // Pin the decision to the exact request displayed when the operator clicked.
-    mutationFn: (input: Parameters<SessionInputClient['answerSessionInput']>[0]) => client.answerSessionInput(input),
+    mutationFn: async (input: Parameters<SessionInputClient['answerSessionInput']>[0]) => {
+      // The offline guard runs before dispatch. Only a dispatched decision can have a lost reply.
+      try {
+        await client.answerSessionInput(input);
+        return undefined;
+      } catch (error) {
+        const code = ConnectError.from(error).code;
+        if (![Code.Unavailable, Code.DeadlineExceeded, Code.Unknown, Code.DataLoss].includes(code)) throw error;
+        return { requestId: input.requestId, revision: input.expectedRevision };
+      }
+    },
     onMutate: () => queries.cancelQueries({ queryKey: key }),
-    onSuccess: () => {
-      // Never keep a mutation result as the only view of the request; read again.
+    onSuccess: (uncertain) => {
+      // Ask the host what happened without replaying the decision.
+      setUnconfirmed(uncertain);
       answer.reset();
-      setReviewing(true);
-      setLoadGeneration((generation) => generation + 1);
+      reread();
     },
   });
 
@@ -293,8 +308,7 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onBack,
   const refresh = () => {
     if (busy) return;
     answer.reset();
-    setReviewing(true);
-    setLoadGeneration((generation) => generation + 1);
+    reread();
   };
 
   const alertCode = mismatch
@@ -323,6 +337,15 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onBack,
           <RefreshCwIcon aria-hidden /> Refresh request
         </Button>
       </div>
+      {canAnswer &&
+      !alertCode &&
+      unconfirmed &&
+      snapshot.requestId === unconfirmed.requestId &&
+      snapshot.revision === unconfirmed.revision ? (
+        <p role="alert" className="text-danger-ink text-sm">
+          We couldn't confirm delivery. This request is still pending. Choose again to submit a decision.
+        </p>
+      ) : null}
       {loading ? (
         <p role="status" className="text-sm">
           Loading review choice…
