@@ -269,7 +269,7 @@ impl ManagedSession {
                         reviewer.model_policy.send_replace(true);
                     }
                     Stop::Archived => archive_reviewer(js, &registry, &reviewer.agent_revision.agent_id).await,
-                    Stop::Retired => reviewer.history.terminate_attempt(broker).await,
+                    Stop::Retired => reviewer.history.terminate_attempt(broker, review_ready.launch()).await,
                     Stop::Launch => issued.revoke_launch(broker).await,
                     Stop::Primary => issued.revoke_primary(broker).await,
                     Stop::Inventory => inventory

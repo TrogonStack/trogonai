@@ -58,7 +58,8 @@ async function control(stack: Stack, action: 'replace' | 'revoke' | 'archive' | 
 }
 
 function useConsoleFetch(browser: Browser) {
-  vi.stubGlobal('window', { location: { origin: browser.origin } });
+  // Keep the jsdom document; only route Connect through this browser's cookie jar.
+  expect(window.location.origin).toBe(new URL(browser.origin).origin);
   vi.stubGlobal('fetch', (url: string | URL, init?: RequestInit) => browser.fetch(url, init));
 }
 
@@ -170,7 +171,7 @@ describe('teams through Console against real services', () => {
     ).toBe('Aborted');
     expect(await roster(PROJECT, TEAM, AbortSignal.timeout(15_000))).toEqual(emptied);
 
-    await control(stack, 'revoke');
+    await channel.revokeWhileReading(() => control(stack, 'revoke'));
     await channel.afterRevocation();
     asOwner();
     const stillSignedIn = await browser.fetch(`${stack.console}/auth/session`, { method: 'POST' });

@@ -31,6 +31,10 @@ mod preissued;
 pub use preissued::{HandoffRole, MonitoredHandoff, MonitoredOwnedHandoff, OwnedHandoffRole};
 
 #[cfg(any(test, feature = "trusted-acp-peer"))]
+mod deployment;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use deployment::{HandoffWorkerDeployment, open_handoff_workers};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
 mod journaled_pair;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod preissued_prepare;

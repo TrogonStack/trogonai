@@ -33,6 +33,8 @@ pub use authority::{
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub(in crate::provider_connection) use execute::TurnInventory;
 pub use execute::{ManagedTurnCall, TurnError, TurnHost, TurnReply, TurnRequest};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use execution::HandoffReady;
 pub use execution::{IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisedSession};
 #[cfg(test)]
 pub(crate) use grant::CompletionGate;

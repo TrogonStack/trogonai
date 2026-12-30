@@ -1,6 +1,6 @@
 use super::super::super::{
-    AttemptConfirmationKey, JetStreamReadyEvidencePublisher, ReadyConfiguration, ReadyLaunch, RecoveredExitPins,
-    SourceAccessPins, SupervisedSessionScope, VerifiedReadyRoute,
+    AttemptConfirmationKey, GrantError, JetStreamReadyEvidencePublisher, ReadyConfiguration, ReadyLaunch,
+    RecoveredExitPins, SourceAccessPins, SupervisedSessionScope, VerifiedReadyRoute,
 };
 use super::super::managed::Routes;
 use super::super::{Check, Endpoint, StartedDigest, run_managed_session};
@@ -99,6 +99,13 @@ impl History {
         let Schedule::Broker { pins, revision, .. } = self.schedule else {
             panic!("missing broker scheduler")
         };
+        let handoff = self.handoff.expect("broker-scheduled Ready");
+        // Launch withdrawal must fence the handle even while the execution owner is alive.
+        assert!(supervisor.upgrade().is_some());
+        assert!(matches!(
+            handoff.supervisor_for(&pins.caller, verified.launch()),
+            Err(GrantError::Revoked)
+        ));
         let inventory = self.owners.inventory.clone();
         let decisions = Decisions::issue(broker, &pins.tenant, &self.key, &self.caller, inventory.plan_digest).await;
         drop(self.execution);
@@ -107,6 +114,10 @@ impl History {
         drop(self.owners);
         drop(self.store);
         assert!(supervisor.upgrade().is_none());
+        assert!(matches!(
+            handoff.supervisor_for(&pins.caller, verified.launch()),
+            Err(GrantError::Revoked)
+        ));
         let tenant = &pins.tenant;
         let scheduler = AttemptApprovals::open(&broker.scheduler().await, tenant.clone())
             .await

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use trogon_session_plan::ModelSelectionRuntime;
 use trogon_team_nats::VerifiedBrokerAccount;
 use trogonai_harness_host::memory::FixedClock;
 use trogonai_harness_session::layout::WorkspaceRoot;
@@ -12,25 +11,25 @@ use super::super::grants::harness::{host, turn};
 use super::approvals;
 use super::plan;
 use super::*;
-use crate::provider_connection::monitored_session_writer::{JournaledHandoffWorker, ManagedHandoffHost};
+use crate::provider_connection::monitored_session_writer::HandoffWorkerDeployment;
 use crate::provider_connection::session_rpc::{ManagedRelease, PreissuedSessionReview, RegistryAssignmentPins};
-use crate::provider_connection::validation::session::{ApprovalLease, AttemptApprovals, SupervisedSessionScope};
+use crate::provider_connection::transport::ProviderTransport;
+use crate::provider_connection::validation::session::{AttemptApprovals, SupervisedSessionScope};
 
-/// Issue approvals, reopen the live registry plan, and assemble journaled
-/// worker inputs with independent monitor/writer connections and measured
-/// release bytes. Installation stays with the journaled pair entry point.
+/// Issue once per Session. Reuse the same pins for refused startup checks
+/// without copying the single-use model transport.
 pub(super) async fn prepare<'a>(
     session: &'a ManagedSession,
     routes: &Arc<Routes>,
     broker: &'a Broker,
-    custody: &SessionCustody,
+    custody: &'a SessionCustody,
     model: &str,
     caller: &str,
     prefix: &str,
 ) -> (
-    JournaledHandoffWorker<'a, ModelSelectionRuntime, ApprovalLease>,
+    impl Fn() -> HandoffWorkerDeployment<'a> + use<'a>,
     PreissuedSessionReview,
-    Upstream,
+    (Upstream, ProviderTransport),
     PinnedSessionTurn,
 ) {
     let ready = session.verify(routes).await.unwrap();
@@ -53,48 +52,35 @@ pub(super) async fn prepare<'a>(
     let reader = AttemptApprovals::open(&broker.approval_reader().await, pins.scope.tenant.clone())
         .await
         .unwrap();
-    let js = broker.plan_reader().await;
-    let registry_plan = reader
-        .reopen_registry_plan(
-            &js,
-            &pins,
-            &outcome_writer,
-            &inventory.deployment(),
-            &inventory.resolver,
-        )
-        .await
-        .unwrap();
     let row = super::super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
-    let (upstream, transport) = Upstream::prepare(row).await.unwrap();
+    let upstream = Upstream::prepare(row).await.unwrap();
     let (monitor, writer, lease) = broker.leases.as_ref().unwrap().writer_inputs();
     let path = crate::guest_artifacts::required_component("trogonai-durable-bound-embed.wasm");
-    let bytes = std::fs::read(path).unwrap();
-    let release = ManagedRelease {
-        bytes: Arc::from(bytes),
-        lease: host::lease(),
-        clock: Arc::new(FixedClock::new()),
-        root: WorkspaceRoot::new("/workspace").unwrap(),
-    };
-    let turn_host = ManagedHandoffHost {
-        outcome_writer,
+    let bytes: Arc<[u8]> = std::fs::read(path).unwrap().into();
+    let registry = broker.plan_reader().await;
+    let worker = move || HandoffWorkerDeployment {
+        pins: pins.clone(),
+        approvals: reader.clone(),
+        registry: registry.clone(),
+        inventory: inventory.deployment(),
+        resolver: &inventory.resolver,
+        ready: session.history.handoff.as_ref().expect("broker-scheduled Ready"),
+        outcome_writer: outcome_writer.clone(),
         installed_driver: session.driver.clone(),
         audience: trogon_nats::NatsToken::new("model-access").unwrap(),
-        supervisor: session.supervisor.clone(),
         custody: custody.client(),
-    };
-    let worker = JournaledHandoffWorker {
-        pins,
-        approvals: reader,
-        plan: registry_plan,
-        host: turn_host,
-        release,
+        release: ManagedRelease {
+            bytes: bytes.clone(),
+            lease: host::lease(),
+            clock: Arc::new(FixedClock::new()),
+            root: WorkspaceRoot::new("/workspace").unwrap(),
+        },
         monitor,
         writer,
         team: &session.js,
-        lease,
+        lease: lease.clone(),
         storage: turn::storage(session),
-        #[cfg(test)]
-        turn_transport: Some(transport),
+        turn_transport: None,
     };
     let revision = turn::revision(routes, &ready).await;
     let pinned = PinnedSessionTurn {
