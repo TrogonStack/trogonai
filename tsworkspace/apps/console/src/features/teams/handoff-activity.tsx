@@ -18,6 +18,7 @@ import { Textarea } from '@/components/ui/textarea';
 
 import {
   activityClient,
+  activityKey,
   type ActivityClient,
   canRetireHandoff,
   type HandoffAction,
@@ -58,12 +59,6 @@ const labels = {
   approve_turn_2: 'Approve turn 2',
   approve_turn_3: 'Approve turn 3',
 } as const;
-
-function activityKey(tag: string, project: string, teamId: string, beforeHandoffId?: string) {
-  return beforeHandoffId === undefined
-    ? (['handoff-activity', tag, project, teamId] as const)
-    : (['handoff-activity', tag, project, teamId, beforeHandoffId] as const);
-}
 
 function historyKey(tag: string, project: string, teamId: string, handoffId: string) {
   return ['handoff-history', tag, project, teamId, handoffId] as const;

@@ -5,6 +5,12 @@ import { z } from 'zod';
 
 import { teamTransport } from './team-transport';
 
+export function activityKey(tag: string, project: string, teamId: string, beforeHandoffId?: string) {
+  return beforeHandoffId === undefined
+    ? (['handoff-activity', tag, project, teamId] as const)
+    : (['handoff-activity', tag, project, teamId, beforeHandoffId] as const);
+}
+
 export type HandoffRequestedWork = {
   roleId: string;
   budget: bigint;

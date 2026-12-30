@@ -73,6 +73,7 @@ function mockClient(partial: Partial<SessionInputClient> = {}): SessionInputClie
 }
 
 function page({
+  queries = new QueryClient(),
   client = mockClient(),
   project = projectId,
   team = teamId,
@@ -80,6 +81,7 @@ function page({
   entries = [entry(), entry({ handoffId: 'handoff-2', senderAgentId: 'agent:sage', status: 'turns_exhausted' })],
   onUnauthenticated = vi.fn(),
 }: {
+  queries?: QueryClient;
   client?: SessionInputClient;
   project?: string;
   team?: string;
@@ -88,7 +90,7 @@ function page({
   onUnauthenticated?: () => void;
 } = {}) {
   return (
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={queries}>
       <SessionInputPanel
         project={project}
         teamId={team}
@@ -631,28 +633,111 @@ it('removes withdrawn decisions and stops revalidation', async () => {
   expect(client.getSessionInput).toHaveBeenCalledTimes(callsAfterWithdrawn);
 });
 
-it('removes decisions when a later poll loses access and stops revalidation', async () => {
+it.each([Code.PermissionDenied, Code.NotFound])('clears the pending request on poll error %s', async (code) => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
   const signedOut = vi.fn();
-  const client = mockClient({
-    getSessionInput: vi
-      .fn()
-      .mockResolvedValueOnce(input())
-      .mockRejectedValueOnce(new ConnectError('denied', Code.PermissionDenied)),
-  });
-  render(page({ client, onUnauthenticated: signedOut }));
+  const queries = new QueryClient();
+  const invalidate = vi.spyOn(queries, 'invalidateQueries');
+  const client = mockClient();
+  vi.mocked(client.getSessionInput)
+    .mockResolvedValueOnce(input())
+    .mockRejectedValueOnce(new ConnectError('closed', code));
+  render(page({ client, queries, onUnauthenticated: signedOut }));
   fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
   fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
   expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
   await advancePoll();
-  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
-  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(await screen.findByText(/review is no longer available/i)).toBeVisible();
+  expect(screen.queryByRole('region', { name: 'Current review choice' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(screen.getByLabelText('Eligible handoff')).toHaveValue('');
+  expect(screen.getByRole('button', { name: 'Load review choice' })).toBeDisabled();
+  expect(
+    queries.getQueriesData({ queryKey: ['team-session-input', 'current', projectId, teamId, 'handoff-1'] }),
+  ).toEqual([]);
   expect(signedOut).not.toHaveBeenCalled();
-  const callsAfterDenied = vi.mocked(client.getSessionInput).mock.calls.length;
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['handoff-activity', 'current', projectId, teamId] });
   await advancePoll();
-  expect(client.getSessionInput).toHaveBeenCalledTimes(callsAfterDenied);
+  expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+});
+
+it.each([Code.PermissionDenied, Code.NotFound])(
+  'requires a fresh load after answer error %s without replaying the decision',
+  async (code) => {
+    const client = mockClient();
+    vi.mocked(client.answerSessionInput).mockRejectedValueOnce(new ConnectError('closed', code));
+    await loadHandoff(client);
+    fireEvent.click(screen.getByRole('button', { name: 'Security' }));
+    expect(await screen.findByText(/review is no longer available/i)).toBeVisible();
+    expect(screen.getByLabelText('Eligible handoff')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+    expect(client.getSessionInput).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+    expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+    expect(client.getSessionInput).toHaveBeenCalledTimes(2);
+    expect(client.answerSessionInput).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('can load another handoff after a review becomes unavailable', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  let handoff1Reads = 0;
+  const client = mockClient({
+    getSessionInput: vi.fn(async (request) => {
+      if (request.handoffId === 'handoff-1') {
+        handoff1Reads += 1;
+        if (handoff1Reads === 1) return input();
+        throw new ConnectError('denied', Code.PermissionDenied);
+      }
+      return input({ handoffId: 'handoff-2', requestId: 'req-2' });
+    }),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText(sessionInputQuestion)).toBeVisible();
+  await advancePoll();
+  expect(await screen.findByText(/review is no longer available/i)).toBeVisible();
+  expect(screen.getByLabelText('Eligible handoff')).toHaveValue('');
+
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-2' } });
+  expect(screen.queryByRole('region', { name: 'Current review choice' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByText('req-2')).toBeVisible();
+  expect(screen.getByText(sessionInputQuestion)).toBeVisible();
+  expect(screen.queryByText(/review is no longer available/i)).toBeNull();
+
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  expect(screen.queryByRole('region', { name: 'Current review choice' })).toBeNull();
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('do not have access');
+  expect(screen.queryByText(/review is no longer available/i)).toBeNull();
+});
+
+it('ignores a late denial after the signed context changes', async () => {
+  const queries = new QueryClient();
+  const invalidate = vi.spyOn(queries, 'invalidateQueries');
+  const client = mockClient();
+  let deny!: () => void;
+  vi.mocked(client.answerSessionInput).mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        deny = () => reject(new ConnectError('closed', Code.PermissionDenied));
+      }),
+  );
+  const view = render(page({ client, queries }));
+  fireEvent.change(screen.getByLabelText('Eligible handoff'), { target: { value: 'handoff-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Load review choice' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Security' }));
+  await waitFor(() => expect(client.answerSessionInput).toHaveBeenCalledOnce());
+  view.rerender(page({ client, queries, tag: 'session-b' }));
+  await act(async () => deny());
+  expect(screen.queryByText(/review is no longer available/i)).toBeNull();
+  expect(invalidate).not.toHaveBeenCalled();
 });
 
 it('does not revalidate while an answer is in flight', async () => {
