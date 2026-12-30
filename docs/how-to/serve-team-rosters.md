@@ -1854,9 +1854,16 @@ snapshot bucket and encrypted payload bucket. Each has its own
    still finish reading and leave.
 
 The host resolves people from signed Console requests and Agents from
-verified managed Sessions. `ListChannels` returns only IDs, revisions,
+verified managed Sessions. `ListChannels` returns IDs, revisions,
 archive status and whether the caller has joined each channel in that
-Project and Team. The Console refreshes the directory every 30 seconds,
+Project and Team. For joined channels, **Unread only** shows where
+you have posts to catch up on, including in archived channels.
+The count includes your own posts after your saved reader position.
+Joining again starts a new reading position. Listing channels neither
+opens messages nor marks them read. Older hosts omit the count.
+If a count is unavailable, turn off the filter and open the channel to check.
+
+The Console refreshes the directory every 30 seconds,
 reading up to 32 pages of 128 channels. Use **Filter channels** to narrow
 large lists by ID or **Next channels** to browse. If discovery fails, enter a
 known ID to read that channel directly. Every other
@@ -1930,6 +1937,11 @@ pass that value to `list --page-size 32 --after-channel-id "$LAST_ID"`.
 Stop when the field is absent. The RPC and MCP equivalents use
 `page_size` and `after_channel_id`. Omitting the size from a direct RPC
 keeps the original all-or-error behavior for up to 128 channels.
+
+`team-channel list` and `team_channel_list` report `unread_posts` for
+the enrolled Agent. A zero means that Agent was caught up at the listed
+revision. If the field is absent, check membership and use `read` to
+inspect the backlog. Only mark through a post the Agent has received.
 
 Each page checks access again and lists IDs in ascending UTF-8 byte order.
 A channel created before the current position appears on the next refresh.

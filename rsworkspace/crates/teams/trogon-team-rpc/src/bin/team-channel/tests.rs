@@ -27,6 +27,7 @@ fn summary(id: &str, revision: u64, archived: bool) -> ChannelSummary {
         revision: Some(revision),
         joined: Some(false),
         archived: Some(archived),
+        unread_posts: None,
     }
 }
 
@@ -125,6 +126,7 @@ fn list_rejects_ignored_or_mismatched_continuations() -> Result<()> {
             revision: Some(1),
             joined: Some(false),
             archived: Some(false),
+            unread_posts: None,
         }],
         next_after_channel_id: None,
     };
@@ -142,6 +144,70 @@ fn list_rejects_ignored_or_mismatched_continuations() -> Result<()> {
         summaries(response, 1, Some("alpha"))?["next_after_channel_id"],
         "release"
     );
+    Ok(())
+}
+
+#[test]
+fn list_projects_member_unread_posts_and_rejects_impossible_counts() -> Result<()> {
+    let joined = |revision, archived, unread_posts| ChannelSummary {
+        channel_id: Some("reviews".into()),
+        revision: Some(revision),
+        joined: Some(true),
+        archived: Some(archived),
+        unread_posts,
+    };
+    let page = summaries(
+        ListChannelsResponse {
+            channels: vec![
+                joined(5, false, Some(2)),
+                ChannelSummary {
+                    channel_id: Some("stale".into()),
+                    revision: Some(3),
+                    joined: Some(true),
+                    archived: Some(true),
+                    unread_posts: Some(0),
+                },
+                ChannelSummary {
+                    channel_id: Some("unknown".into()),
+                    revision: Some(4),
+                    joined: Some(true),
+                    archived: Some(false),
+                    unread_posts: None,
+                },
+            ],
+            next_after_channel_id: None,
+        },
+        3,
+        None,
+    )?;
+    assert_eq!(page["channels"][0]["unread_posts"], 2);
+    assert_eq!(page["channels"][1]["unread_posts"], 0);
+    assert!(page["channels"][2].get("unread_posts").is_none());
+
+    for invalid in [
+        ChannelSummary {
+            channel_id: Some("outsider".into()),
+            revision: Some(5),
+            joined: Some(false),
+            archived: Some(false),
+            unread_posts: Some(0),
+        },
+        joined(5, false, Some(4)),
+        joined(2, false, Some(1)),
+        joined(3, true, Some(1)),
+    ] {
+        assert!(
+            summaries(
+                ListChannelsResponse {
+                    channels: vec![invalid],
+                    next_after_channel_id: None,
+                },
+                1,
+                None,
+            )
+            .is_err()
+        );
+    }
     Ok(())
 }
 

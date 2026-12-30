@@ -53,6 +53,20 @@ fn listing(reason: ChannelListError) -> Error {
     }
 }
 
+/// Count visible posts from replay metadata without opening sealed payloads.
+pub(super) fn count_unread_posts(state: &ChannelState, member: &ChannelPrincipal) -> Result<Option<u32>, Error> {
+    let Some(joined) = state.join_revision(member) else {
+        return Ok(None);
+    };
+    let cursor = state.cursor(member).ok_or(Error::InvalidHistory)?;
+    let snapshot = state.snapshot();
+    if cursor < joined || cursor > snapshot.revision.ok_or(Error::InvalidHistory)? {
+        return Err(Error::InvalidHistory);
+    }
+    let count = snapshot.posts.values().filter(|post| post.revision > cursor).count();
+    Ok(Some(u32::try_from(count).map_err(|_| Error::InvalidHistory)?))
+}
+
 macro_rules! commit {
     ($host:ident, $actor:ident, $response:ident, $command:expr) => {{
         let revision = $host.commit($actor, $command).await?;
@@ -185,6 +199,7 @@ impl Channels {
                 revision: Some(revision),
                 joined: Some(state.is_member(&actor.member)),
                 archived: Some(state.snapshot().archived),
+                unread_posts: count_unread_posts(&state, &actor.member)?,
             });
         }
         Ok(wire::ListChannelsResponse {

@@ -52,6 +52,7 @@ fn channel_list_response() -> ListChannelsResponse {
             revision: Some(FIXTURE_CHANNEL_REVISION),
             joined: Some(true),
             archived: Some(false),
+            unread_posts: Some(0),
         }],
         next_after_channel_id: None,
     }
@@ -320,6 +321,7 @@ async fn executable_opted_in_team_lists_reject_before_binding_and_succeed_after_
     assert_eq!(channels["channels"].as_array().ok_or("channels")?.len(), 1);
     assert_eq!(channels["channels"][0]["channel_id"], FIXTURE_CHANNEL_ID);
     assert_eq!(channels["channels"][0]["revision"], FIXTURE_CHANNEL_REVISION);
+    assert_eq!(channels["channels"][0]["unread_posts"], 0);
     let offers = peer.call("team_work_list", json!({})).await?;
     assert_eq!(offers["offers"].as_array().ok_or("offers")?.len(), 1);
     assert_eq!(offers["offers"][0]["task_id"], FIXTURE_TASK_ID);

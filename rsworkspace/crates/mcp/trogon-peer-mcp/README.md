@@ -120,6 +120,9 @@ When enabled, channel tools are `team_channel_list`, `team_channel_read`,
 They reuse authenticated `ChannelRpcClient`, `WorkRpcClient` and `JobRpcClient` with the connector's
 requester identity. Tool arguments never accept caller, actor, project, team,
 tenant or connection overrides. Both lists return summaries without message content.
+For joined channels, `team_channel_list` can return `unread_posts`, including
+your own posts after the saved cursor. Archived channels retain this count.
+An absent count means the host did not supply one. Listing never advances the cursor.
 For `team_channel_list` and `team_work_list`, use `{}` for the legacy full list of
 at most 128 entries, or request a page with `{"page_size":32}`. If the response
 includes `next_after_channel_id` or `next_after_task_id`, pass its value as

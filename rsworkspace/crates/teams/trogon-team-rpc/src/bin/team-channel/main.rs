@@ -196,6 +196,17 @@ fn validate_channel_page(
             !id.is_empty() && previous.is_none_or(|cursor| cursor < id),
             "unordered channel page"
         );
+        if let Some(count) = channel.unread_posts {
+            let archived = channel.archived.ok_or_else(|| anyhow!("missing archive status"))?;
+            let minimum = if archived { 3 } else { 2 };
+            ensure!(
+                channel.joined == Some(true)
+                    && channel
+                        .revision
+                        .is_some_and(|revision| revision >= u64::from(count) + minimum),
+                "invalid channel metadata"
+            );
+        }
         previous = Some(id);
     }
     if let Some(next) = response.next_after_channel_id.as_deref() {
@@ -212,12 +223,16 @@ fn summaries(response: ListChannelsResponse, size: u32, after: Option<&str>) -> 
     let channels = channels
         .into_iter()
         .map(|channel| {
-            Value::Object(Map::from_iter([
+            let mut row = Map::from_iter([
                 ("channel_id".into(), channel.channel_id.into()),
                 ("revision".into(), channel.revision.into()),
                 ("joined".into(), channel.joined.into()),
                 ("archived".into(), channel.archived.into()),
-            ]))
+            ]);
+            if let Some(count) = channel.unread_posts {
+                row.insert("unread_posts".into(), count.into());
+            }
+            Value::Object(row)
         })
         .collect();
     let mut page = Map::from_iter([("channels".into(), Value::Array(channels))]);

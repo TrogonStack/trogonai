@@ -1,7 +1,9 @@
 use buffa::EnumValue;
-use trogonai_proto::teams::{ChannelPost, ChannelPostCapacity, ReadChannelResponse};
+use trogonai_proto::teams::{
+    ChannelPost, ChannelPostCapacity, ChannelSummary, ListChannelsResponse, ReadChannelResponse,
+};
 
-use super::{channel_page, channel_post_capacity};
+use super::{channel_page, channel_post_capacity, channel_summaries};
 use crate::PeerMcpError;
 
 fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
@@ -78,5 +80,52 @@ fn channel_post_capacity_fails_closed_on_unknown_unspecified_or_contradiction() 
             ),
             "joined={joined:?} archived={archived:?}"
         );
+    }
+}
+
+fn summary(channel_id: &str, revision: u64, joined: bool, archived: bool, unread_posts: Option<u32>) -> ChannelSummary {
+    ChannelSummary {
+        channel_id: Some(channel_id.into()),
+        revision: Some(revision),
+        joined: Some(joined),
+        archived: Some(archived),
+        unread_posts,
+    }
+}
+
+#[test]
+fn channel_summaries_project_member_unread_posts_and_omit_unknown() -> Result<(), PeerMcpError> {
+    let page = channel_summaries(ListChannelsResponse {
+        channels: vec![
+            summary("alpha", 5, true, false, Some(2)),
+            summary("beta", 3, true, true, Some(0)),
+            summary("gamma", 4, true, false, None),
+            summary("zeta", 3, false, false, None),
+        ],
+        next_after_channel_id: None,
+    })?;
+    assert_eq!(page["channels"][0]["unread_posts"], 2);
+    assert_eq!(page["channels"][1]["unread_posts"], 0);
+    assert!(page["channels"][2].get("unread_posts").is_none());
+    assert!(page["channels"][3].get("unread_posts").is_none());
+    Ok(())
+}
+
+#[test]
+fn channel_summaries_reject_nonmember_or_impossible_unread_posts() {
+    for channel in [
+        summary("outsider", 5, false, false, Some(0)),
+        summary("outsider", 5, false, false, Some(1)),
+        summary("full", 5, true, false, Some(4)),
+        summary("fresh", 2, true, false, Some(1)),
+        summary("closed", 3, true, true, Some(1)),
+    ] {
+        assert!(matches!(
+            channel_summaries(ListChannelsResponse {
+                channels: vec![channel],
+                next_after_channel_id: None,
+            }),
+            Err(PeerMcpError::InvalidMetadata)
+        ));
     }
 }

@@ -1,3 +1,5 @@
+mod signed_readers_tests;
+
 use super::super::denied;
 use super::*;
 use crate::console::constants::CHANNEL;
@@ -44,7 +46,7 @@ fn list() -> ListChannelsRequest {
     }
 }
 
-async fn listed(app: &Router, operator: &Operator) -> Result<ListChannelsResponse> {
+pub(super) async fn listed(app: &Router, operator: &Operator) -> Result<ListChannelsResponse> {
     Ok(ListChannelsResponse::decode_from_slice(
         &invoke(app, operator, "ListChannels", &list(), StatusCode::OK).await?,
     )?)
@@ -235,6 +237,8 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
     assert_eq!(view.posts[0].message_id, receipt.message_id);
     assert_eq!(view.posts[0].mentions, ["agent:remy"]);
     assert_eq!(view.posts[0].text.as_deref(), Some("Can we retry?"));
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(1));
+    assert_eq!(agent.list_channels(&list()).await?.channels[0].unread_posts, Some(1));
     let reply = PostToChannelRequest {
         expected_revision: view.revision,
         text: Some("Retry released".into()),
@@ -246,6 +250,8 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
     assert_ne!(response.message_id, receipt.message_id);
     assert_eq!(response.revision, Some(5));
     assert_eq!(agent.post_to_channel(&reply).await?, response);
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(2));
+    assert_eq!(agent.list_channels(&list()).await?.channels[0].unread_posts, Some(2));
     let mark = AdvanceReaderCursorRequest {
         project_id: setup::project().into(),
         team_id: setup::team().into(),
@@ -260,6 +266,8 @@ async fn signed_person_and_managed_agent_share_only_current_channel_posts() -> R
     assert_eq!(visible.posts[0].reply_to, receipt.message_id);
     assert_eq!(visible.posts[0].text, reply.text);
     assert_eq!(agent.read_channel(&read()).await?.posts, view.posts);
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(1));
+    assert_eq!(agent.list_channels(&list()).await?.channels[0].unread_posts, Some(2));
     let batch = remy
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: reviewer.attachment.attachment_ref.clone(),
@@ -317,12 +325,13 @@ async fn signed_person_and_managed_agent_list_authorized_channel_summaries() -> 
                 channel.channel_id.as_deref(),
                 channel.revision,
                 channel.joined,
-                channel.archived
+                channel.archived,
+                channel.unread_posts
             ))
             .collect::<Vec<_>>(),
         [
-            (Some("alpha"), Some(1), Some(false), Some(false)),
-            (Some("zeta"), Some(1), Some(false), Some(false)),
+            (Some("alpha"), Some(1), Some(false), Some(false), None),
+            (Some("zeta"), Some(1), Some(false), Some(false), None),
         ]
     );
     let join = JoinChannelRequest {
@@ -354,12 +363,13 @@ async fn signed_person_and_managed_agent_list_authorized_channel_summaries() -> 
                 channel.channel_id.as_deref(),
                 channel.revision,
                 channel.joined,
-                channel.archived
+                channel.archived,
+                channel.unread_posts
             ))
             .collect::<Vec<_>>(),
         [
-            (Some("alpha"), Some(2), Some(false), Some(false)),
-            (Some("zeta"), Some(1), Some(false), Some(false)),
+            (Some("alpha"), Some(2), Some(false), Some(false), None),
+            (Some("zeta"), Some(1), Some(false), Some(false), None),
         ]
     );
     assert_eq!(
@@ -367,9 +377,9 @@ async fn signed_person_and_managed_agent_list_authorized_channel_summaries() -> 
             .await?
             .channels
             .iter()
-            .map(|channel| (channel.channel_id.as_deref(), channel.joined))
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.unread_posts))
             .collect::<Vec<_>>(),
-        [(Some("alpha"), Some(true)), (Some("zeta"), Some(false))]
+        [(Some("alpha"), Some(true), Some(0)), (Some("zeta"), Some(false), None),]
     );
     setup.roles.delete(&operator.key).await?;
     invoke(&app, &operator, "ListChannels", &list(), StatusCode::FORBIDDEN).await?;
@@ -389,11 +399,18 @@ async fn signed_person_and_managed_agent_list_authorized_channel_summaries() -> 
             .await?
             .channels
             .iter()
-            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.archived))
+            .map(|channel| {
+                (
+                    channel.channel_id.as_deref(),
+                    channel.joined,
+                    channel.archived,
+                    channel.unread_posts,
+                )
+            })
             .collect::<Vec<_>>(),
         [
-            (Some("alpha"), Some(true), Some(false)),
-            (Some("zeta"), Some(false), Some(true)),
+            (Some("alpha"), Some(true), Some(false), Some(0)),
+            (Some("zeta"), Some(false), Some(true), None),
         ]
     );
     setup.remove_remy().await?;
@@ -558,6 +575,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
         };
         invoke(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
     }
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(3));
     let first = page(&app, &operator).await?;
     assert_eq!(first.cursor, Some(2));
     assert_eq!(first.posts.len(), 1);
@@ -604,6 +622,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
     )?;
     assert_eq!(beyond.cursor, Some(2));
     assert!(beyond.posts.is_empty());
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(3));
     let still_first = page(&app, &operator).await?;
     assert_eq!(still_first.cursor, Some(2));
     assert_eq!(still_first.posts[0].text.as_deref(), Some("first"));
@@ -624,6 +643,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
     let after_ack = page(&app, &operator).await?;
     assert_eq!(after_ack.cursor, Some(first_revision));
     assert_eq!(after_ack.posts[0].text.as_deref(), Some("second"));
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(2));
     let replay = ReadChannelResponse::decode_from_slice(
         &invoke(
             &app,
@@ -652,6 +672,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, None);
     let left_revision = after_ack
         .revision
         .ok_or_else(|| anyhow::anyhow!("revision after leave"))?
@@ -670,6 +691,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
         StatusCode::OK,
     )
     .await?;
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(0));
     let post_revision = left_revision
         .checked_add(1)
         .ok_or_else(|| anyhow::anyhow!("rejoin post revision overflow"))?;
@@ -686,6 +708,7 @@ async fn read_pages_without_advancing_the_durable_cursor() -> Result<()> {
     let rejoined = page(&app, &operator).await?;
     assert_eq!(rejoined.posts.len(), 1);
     assert_eq!(rejoined.posts[0].text.as_deref(), Some("after-rejoin"));
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(1));
     let before_rejoin = ReadChannelResponse::decode_from_slice(
         &invoke(
             &app,
@@ -901,11 +924,18 @@ async fn archived_readers_drain_old_history_and_opt_into_successor_across_host_r
         remy_directory
             .channels
             .iter()
-            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.archived))
+            .map(|channel| {
+                (
+                    channel.channel_id.as_deref(),
+                    channel.joined,
+                    channel.archived,
+                    channel.unread_posts,
+                )
+            })
             .collect::<Vec<_>>(),
         [
-            (Some(OLD), Some(true), Some(true)),
-            (Some(NEXT), Some(false), Some(false)),
+            (Some(OLD), Some(true), Some(true), Some(0)),
+            (Some(NEXT), Some(false), Some(false), None),
         ]
     );
     assert_eq!(remy_directory.channels, quinn_directory.channels);
@@ -917,9 +947,9 @@ async fn archived_readers_drain_old_history_and_opt_into_successor_across_host_r
             .await?
             .channels
             .iter()
-            .map(|channel| (channel.channel_id.as_deref(), channel.joined))
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.unread_posts))
             .collect::<Vec<_>>(),
-        [(Some(OLD), Some(true)), (Some(NEXT), Some(true))]
+        [(Some(OLD), Some(true), Some(0)), (Some(NEXT), Some(true), Some(0)),]
     );
     assert_eq!(
         quinn
@@ -927,9 +957,9 @@ async fn archived_readers_drain_old_history_and_opt_into_successor_across_host_r
             .await?
             .channels
             .iter()
-            .map(|channel| (channel.channel_id.as_deref(), channel.joined))
+            .map(|channel| (channel.channel_id.as_deref(), channel.joined, channel.unread_posts))
             .collect::<Vec<_>>(),
-        [(Some(OLD), Some(true)), (Some(NEXT), Some(false))]
+        [(Some(OLD), Some(true), Some(0)), (Some(NEXT), Some(false), None),]
     );
     let unjoined = quinn.read_channel(&read(NEXT, None)).await?;
     assert_eq!((unjoined.joined, unjoined.archived), (Some(false), Some(false)));
@@ -965,6 +995,34 @@ async fn archived_readers_drain_old_history_and_opt_into_successor_across_host_r
     assert_eq!(quinn_successor.joined, Some(true));
     assert_eq!(quinn_successor.posts.len(), 1);
     assert_eq!(quinn_successor.posts[0].text.as_deref(), Some("carry forward"));
+    assert_eq!(
+        remy.list_channels(&list())
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.unread_posts))
+            .collect::<Vec<_>>(),
+        [(Some(OLD), Some(0)), (Some(NEXT), Some(1))]
+    );
+    assert_eq!(
+        quinn
+            .list_channels(&list())
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.unread_posts))
+            .collect::<Vec<_>>(),
+        [(Some(OLD), Some(0)), (Some(NEXT), Some(1))]
+    );
+    assert_eq!(
+        listed(&app, &operator)
+            .await?
+            .channels
+            .iter()
+            .map(|channel| (channel.channel_id.as_deref(), channel.unread_posts))
+            .collect::<Vec<_>>(),
+        [(Some(OLD), Some(3)), (Some(NEXT), Some(1))]
+    );
 
     setup.roles.delete(&operator.key).await?;
     invoke(

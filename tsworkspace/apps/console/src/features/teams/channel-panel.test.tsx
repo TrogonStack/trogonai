@@ -549,7 +549,7 @@ it('marks read through the last displayed post revision', async () => {
   const client = mockClient({
     readChannel: vi
       .fn()
-      .mockResolvedValueOnce(snapshot({ cursor: 2n, posts: [{ ...snapshot().posts[0], revision: 5n }] }))
+      .mockResolvedValueOnce(snapshot())
       .mockResolvedValueOnce(snapshot({ cursor: 5n, posts: [] })),
   });
   await openChannel(client);
@@ -1139,4 +1139,125 @@ it('browses and filters a large directory without opening a channel until select
   await waitFor(() =>
     expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'room-128' })),
   );
+});
+
+it('shows unread badges only for known positive counts and offers Unread only when any count is known', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [
+      summary({ channelId: 'one', unreadPosts: 1 }),
+      summary({ channelId: 'many', unreadPosts: 2 }),
+      summary({ channelId: 'caught-up', unreadPosts: 0 }),
+      summary({ channelId: 'legacy' }),
+    ]),
+  });
+  render(page({ client }));
+  const discovered = await screen.findByRole('list', { name: 'Discovered channels' });
+  expect(within(discovered).getByLabelText('1 unread post')).toBeVisible();
+  expect(within(discovered).getByLabelText('2 unread posts')).toBeVisible();
+  expect(within(discovered).queryByLabelText('0 unread posts')).toBeNull();
+  expect(within(discovered).queryByLabelText('0 unread post')).toBeNull();
+  expect(screen.getByRole('checkbox', { name: 'Unread only' })).toBeVisible();
+  expect(client.readChannel).not.toHaveBeenCalled();
+});
+
+it('filters Unread only to joined positives including archived without speculative reads', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [
+      summary({ channelId: 'inbox', joined: true, archived: false, unreadPosts: 2 }),
+      summary({ channelId: 'cold', joined: true, archived: true, unreadPosts: 1 }),
+      summary({ channelId: 'done', joined: true, archived: false, unreadPosts: 0 }),
+      summary({ channelId: 'opaque', joined: true, archived: false }),
+      summary({ channelId: 'spectator', joined: false, archived: false }),
+    ]),
+  });
+  render(page({ client }));
+  const discovered = await screen.findByRole('list', { name: 'Discovered channels' });
+  expect(within(discovered).getByRole('button', { name: 'inbox' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'cold' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'done' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'opaque' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'spectator' })).toBeVisible();
+  expect(client.readChannel).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Unread only' }));
+  expect(within(discovered).getByRole('button', { name: 'inbox' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'cold' })).toBeVisible();
+  expect(within(discovered).getByLabelText('2 unread posts')).toBeVisible();
+  expect(within(discovered).getByLabelText('1 unread post')).toBeVisible();
+  expect(within(discovered).queryByRole('button', { name: 'done' })).toBeNull();
+  expect(within(discovered).queryByRole('button', { name: 'opaque' })).toBeNull();
+  expect(screen.getByText('Channels with unavailable unread counts are hidden.')).toBeVisible();
+  expect(within(discovered).queryByRole('button', { name: 'spectator' })).toBeNull();
+  expect(client.readChannel).not.toHaveBeenCalled();
+
+  fireEvent.click(within(discovered).getByRole('button', { name: 'cold' }));
+  await waitFor(() => expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'cold' })));
+  expect(client.readChannel).toHaveBeenCalledTimes(1);
+});
+
+it('invalidates discovery after mark read so refresh does not keep a stale unread badge', async () => {
+  const client = mockClient({
+    listChannels: vi
+      .fn()
+      .mockResolvedValueOnce([summary({ channelId, joined: true, unreadPosts: 2 })])
+      .mockResolvedValue([summary({ channelId, joined: true, unreadPosts: 0 })]),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot())
+      .mockResolvedValue(snapshot({ cursor: 5n, posts: [] })),
+  });
+  render(page({ client }));
+  const discovered = await screen.findByRole('list', { name: 'Discovered channels' });
+  expect(within(discovered).getByLabelText('2 unread posts')).toBeVisible();
+  fireEvent.click(within(discovered).getByRole('button', { name: channelId }));
+  await screen.findByRole('list', { name: 'Channel posts' });
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read through 5' }));
+  await waitFor(() => expect(client.advanceReaderCursor).toHaveBeenCalled());
+  await waitFor(() => expect(client.listChannels).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(screen.queryByLabelText('2 unread posts')).toBeNull());
+  expect(screen.queryByLabelText(/unread post/)).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  await waitFor(() => expect(client.listChannels).toHaveBeenCalledTimes(3));
+  expect(screen.queryByLabelText(/unread post/)).toBeNull();
+  expect(await screen.findByRole('checkbox', { name: 'Unread only' })).toBeVisible();
+});
+
+it('keeps discovery usable when an older host omits unread counts', async () => {
+  const client = mockClient({
+    listChannels: vi.fn(async () => [
+      summary({ channelId: 'releases', joined: true, archived: false }),
+      summary({ channelId: 'ops', joined: false, archived: true }),
+    ]),
+  });
+  render(page({ client }));
+  const discovered = await screen.findByRole('list', { name: 'Discovered channels' });
+  expect(screen.queryByRole('checkbox', { name: 'Unread only' })).toBeNull();
+  expect(within(discovered).queryByLabelText(/unread post/)).toBeNull();
+  expect(within(discovered).getByRole('button', { name: 'releases' })).toBeVisible();
+  expect(within(discovered).getByRole('button', { name: 'ops' })).toBeVisible();
+  expect(client.readChannel).not.toHaveBeenCalled();
+  fireEvent.click(within(discovered).getByRole('button', { name: 'releases' }));
+  await waitFor(() =>
+    expect(client.readChannel).toHaveBeenCalledWith(expect.objectContaining({ channelId: 'releases' })),
+  );
+});
+
+it('drops the unread count after leave even while the new directory is pending', async () => {
+  const client = mockClient({
+    listChannels: vi
+      .fn()
+      .mockResolvedValueOnce([summary({ revision: 5n, unreadPosts: 1 })])
+      .mockImplementation(() => new Promise(() => {})),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ revision: 5n }))
+      .mockResolvedValue(snapshot({ revision: 6n, joined: false, cursor: 0n, posts: [] })),
+    leaveChannel: vi.fn(async () => ({ revision: 6n })),
+  });
+  await openChannel(client);
+  expect(await screen.findByLabelText('1 unread post')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+  expect(await screen.findByRole('button', { name: 'Join' })).toBeVisible();
+  expect(client.listChannels).toHaveBeenCalledTimes(2);
+  expect(screen.queryByLabelText('1 unread post')).toBeNull();
 });

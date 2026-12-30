@@ -3564,6 +3564,18 @@ pub struct ChannelSummary {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub archived: ::core::option::Option<bool>,
+    /// Posts visible after the caller's saved cursor at this revision, including
+    /// their own posts. Only current members receive a count, even after archive.
+    /// Older hosts omit it. An absent count does not mean zero.
+    ///
+    /// Field 5: `unread_posts`
+    #[serde(
+        rename = "unreadPosts",
+        alias = "unread_posts",
+        with = "::buffa::json_helpers::opt_uint32",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub unread_posts: ::core::option::Option<u32>,
 }
 impl ::core::fmt::Debug for ChannelSummary {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3572,6 +3584,7 @@ impl ::core::fmt::Debug for ChannelSummary {
             .field("revision", &self.revision)
             .field("joined", &self.joined)
             .field("archived", &self.archived)
+            .field("unread_posts", &self.unread_posts)
             .finish()
     }
 }
@@ -3614,6 +3627,13 @@ impl ChannelSummary {
         self.archived = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::unread_posts`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_unread_posts(mut self, value: u32) -> Self {
+        self.unread_posts = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(ChannelSummary);
 impl ::buffa::MessageName for ChannelSummary {
@@ -3647,6 +3667,9 @@ impl ::buffa::Message for ChannelSummary {
         if self.archived.is_some() {
             size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
         }
+        if let Some(v) = self.unread_posts {
+            size += 1u64 + ::buffa::types::uint32_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3667,6 +3690,9 @@ impl ::buffa::Message for ChannelSummary {
         }
         if let Some(v) = self.archived {
             ::buffa::types::put_bool_field(4u32, v, buf);
+        }
+        if let Some(v) = self.unread_posts {
+            ::buffa::types::put_uint32_field(5u32, v, buf);
         }
     }
     fn merge_field(
@@ -3719,6 +3745,15 @@ impl ::buffa::Message for ChannelSummary {
                     ::buffa::types::decode_bool(buf)?,
                 );
             }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.unread_posts = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint32(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3730,6 +3765,7 @@ impl ::buffa::Message for ChannelSummary {
         self.revision = ::core::option::Option::None;
         self.joined = ::core::option::Option::None;
         self.archived = ::core::option::Option::None;
+        self.unread_posts = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ChannelSummary {

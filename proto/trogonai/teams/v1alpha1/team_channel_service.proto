@@ -154,6 +154,10 @@ message ChannelSummary {
   uint64 revision = 2;
   bool joined = 3;
   bool archived = 4;
+  // Posts visible after the caller's saved cursor at this revision, including
+  // their own posts. Only current members receive a count, even after archive.
+  // Older hosts omit it. An absent count does not mean zero.
+  uint32 unread_posts = 5;
 }
 
 message ListChannelsResponse {

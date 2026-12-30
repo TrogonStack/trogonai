@@ -326,9 +326,17 @@ function ChannelView({
     onError: (err) => {
       onAuthFailure(ConnectError.from(err).code);
     },
-    onSuccess: () => {
+    onSuccess: ({ revision }) => {
       clearPrivateState();
       queries.removeQueries({ queryKey: key });
+      // A slow directory refresh must not keep showing the former membership's count.
+      queries.setQueryData<ChannelSummary[]>(listKey, (rows) =>
+        rows?.map((row) =>
+          row.channelId === channelId && row.revision <= revision
+            ? { channelId, revision, joined: false, archived: row.archived }
+            : row,
+        ),
+      );
       void query.refetch();
       void queries.invalidateQueries({ queryKey: listKey });
     },
@@ -376,6 +384,7 @@ function ChannelView({
       clearCompose();
       setAfterRevision(undefined);
       void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: listKey });
     },
   });
 
@@ -388,6 +397,7 @@ function ChannelView({
     onSuccess: () => {
       setAfterRevision(undefined);
       void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: listKey });
     },
   });
 
@@ -898,6 +908,10 @@ function ChannelView({
   );
 }
 
+function unreadPostsLabel(count: number) {
+  return count === 1 ? '1 unread post' : `${count} unread posts`;
+}
+
 function ChannelDirectory({
   channels,
   channelId,
@@ -911,14 +925,22 @@ function ChannelDirectory({
 }) {
   const pageSize = 12;
   const [filter, setFilter] = useState('');
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(0);
+  const countsAvailable = channels.some((row) => row.unreadPosts !== undefined);
+  const filteringUnread = unreadOnly && countsAvailable;
   const search = filter.trim().toLowerCase();
-  const matches = search ? channels.filter((row) => row.channelId.toLowerCase().includes(search)) : channels;
+  const matches = channels.filter(
+    (row) =>
+      (!filteringUnread || (row.unreadPosts !== undefined && row.unreadPosts > 0)) &&
+      row.channelId.toLowerCase().includes(search),
+  );
   const current = Math.min(page, Math.max(0, Math.ceil(matches.length / pageSize) - 1));
   const start = current * pageSize;
+  const showControls = channels.length > pageSize || filter.length > 0 || countsAvailable;
   return (
     <>
-      {(channels.length > pageSize || filter) && (
+      {showControls && (
         <div className="flex flex-wrap items-center gap-2">
           <Input
             type="search"
@@ -931,6 +953,19 @@ function ChannelDirectory({
               setPage(0);
             }}
           />
+          {countsAvailable ? (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={filteringUnread}
+                onChange={(event) => {
+                  setUnreadOnly(event.currentTarget.checked);
+                  setPage(0);
+                }}
+              />
+              Unread only
+            </label>
+          ) : null}
           {matches.length > 0 && (
             <span className="text-muted-foreground text-sm">
               {start + 1} to {Math.min(start + pageSize, matches.length)} of {matches.length}
@@ -960,6 +995,9 @@ function ChannelDirectory({
           )}
         </div>
       )}
+      {filteringUnread && channels.some((row) => row.joined && row.unreadPosts === undefined) && (
+        <p className="text-muted-foreground text-sm">Channels with unavailable unread counts are hidden.</p>
+      )}
       {matches.length ? (
         <ul className="divide-y rounded-md border" aria-label="Discovered channels">
           {matches.slice(start, start + pageSize).map((item) => (
@@ -976,6 +1014,11 @@ function ChannelDirectory({
               <Badge variant="secondary">rev {item.revision.toString()}</Badge>
               {item.joined && <Badge variant="secondary">Joined</Badge>}
               {item.archived && <Badge variant="secondary">Archived</Badge>}
+              {item.unreadPosts !== undefined && item.unreadPosts > 0 ? (
+                <Badge variant="secondary" aria-label={unreadPostsLabel(item.unreadPosts)}>
+                  {item.unreadPosts} unread
+                </Badge>
+              ) : null}
             </li>
           ))}
         </ul>

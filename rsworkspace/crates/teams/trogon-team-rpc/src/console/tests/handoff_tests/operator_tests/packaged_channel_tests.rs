@@ -1,4 +1,4 @@
-use super::channel_tests::invoke as console;
+use super::channel_tests::{invoke as console, listed};
 use super::run_command as invoke;
 use super::*;
 use anyhow::{anyhow, ensure};
@@ -46,6 +46,21 @@ fn page(output: &Output) -> Result<ChannelPage> {
 fn receipt(output: &Output) -> Result<ChannelRevision> {
     ensure!(output.status.success(), "packaged team-channel exited unsuccessfully");
     Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+async fn unread(broker: &Broker, caller: &str) -> Result<u64> {
+    let mut command = broker
+        .channel_process(caller)?
+        .ok_or_else(|| anyhow!("missing packaged team-channel"))?;
+    command.arg("list");
+    let output = invoke(command, None).await?;
+    ensure!(output.status.success(), "packaged team-channel list failed");
+    let directory: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let row = &directory["channels"][0];
+    ensure!(row["channel_id"] == CHANNEL_ID, "missing channel");
+    row["unread_posts"]
+        .as_u64()
+        .ok_or_else(|| anyhow!("missing unread count"))
 }
 
 #[tokio::test]
@@ -161,6 +176,10 @@ async fn packaged_agents_keep_independent_cursors_across_host_replacement() -> R
     remy.args(["mark-read", "--revision", "6", "--cursor", &person_revision.to_string()]);
     assert_eq!(receipt(&invoke(remy, None).await?)?.revision, Some(7));
 
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(2));
+    assert_eq!(unread(&broker, "remy").await?, 1);
+    assert_eq!(unread(&broker, "quinn").await?, 2);
+
     channels.stop().await.map_err(|_| anyhow!("stop channels"))?;
     peers.stop().await.map_err(|_| anyhow!("stop peers"))?;
     drop(app);
@@ -189,6 +208,10 @@ async fn packaged_agents_keep_independent_cursors_across_host_replacement() -> R
     assert_eq!(quinn_view.posts[0].message_id.as_deref(), Some(person_id.as_str()));
     assert_eq!(quinn_view.posts[1].message_id.as_deref(), Some(reply_id.as_str()));
     assert!(quinn_view.cursor.is_none_or(|cursor| cursor < person_revision));
+
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(2));
+    assert_eq!(unread(&broker, "remy").await?, 1);
+    assert_eq!(unread(&broker, "quinn").await?, 2);
 
     setup.remove_remy().await?;
     let mut remy = channel("remy")?;
@@ -296,6 +319,9 @@ async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<(
         };
         console(&app, &operator, "PostToChannel", &post, StatusCode::OK).await?;
     }
+
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(3));
+    assert_eq!(unread(&broker, "remy").await?, 3);
 
     let read = |after_revision| ReadChannelRequest {
         project_id: setup::project().into(),
@@ -415,6 +441,9 @@ async fn packaged_agents_page_unread_posts_across_host_replacement() -> Result<(
     let caught_up = page(&invoke(remy, None).await?)?;
     assert_eq!(caught_up.cursor, Some(third_revision));
     assert!(caught_up.posts.is_empty());
+
+    assert_eq!(listed(&app, &operator).await?.channels[0].unread_posts, Some(3));
+    assert_eq!(unread(&broker, "remy").await?, 0);
 
     setup.remove_remy().await?;
     let mut remy = channel("remy")?;
