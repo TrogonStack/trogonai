@@ -1,7 +1,7 @@
 use trogon_decider_nats::JetStreamStoreError;
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, EventId, Headers, OverloadedError, PreconditionConflictError,
-    RevisionAheadOfStream, SnapshotAheadOfStream, StreamWritePrecondition, UnauthorizedError,
+    RevisionAheadOfStream, SnapshotAheadOfStreamError, StreamWritePrecondition, UnauthorizedError,
 };
 use trogonai_proto::google::rpc::{Code, DebugInfo, ErrorInfo};
 use uuid::Uuid;
@@ -365,7 +365,7 @@ fn a_guest_fault_keeps_the_details_the_guest_attached() {
 fn a_host_fault_and_a_guest_fault_are_both_internal_but_not_the_same_reason() {
     let host = CommandReply::from_command_error(
         &module(),
-        &TestCommandError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        &TestCommandError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
             snapshot_position: position(9),
             stream_position: Some(position(4)),
         }),

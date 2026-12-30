@@ -10,7 +10,7 @@ use serde_json::json;
 use trogon_decider_runtime::store_contract::assert_store_contract;
 use trogon_decider_runtime::{
     CommandError, CommandExecution, Decider, Decision, EventData, EventDecode, EventEncode, EventIdentity, EventType,
-    ReadFrom, ReadStreamRequest, ReplayError, ReplayLimit, ReplayLimitExceeded, StoreError, StreamRead,
+    ReadFrom, ReadStreamRequest, ReplayError, ReplayLimit, ReplayLimitExceededError, StoreError, StreamRead,
     StreamWritePrecondition, WritePrecondition,
 };
 use trogon_nats::test_support::JetStreamTestServer;
@@ -573,7 +573,7 @@ async fn append_with_replay_limit_caps_the_replay_read_below_the_stream_length()
     assert!(
         matches!(
             &error,
-            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
                 limit: error_limit,
                 replayed_event_count: 3,
             })) if *error_limit == limit

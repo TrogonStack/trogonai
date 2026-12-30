@@ -12,9 +12,9 @@ use uuid::Uuid;
 use super::*;
 use crate::{
     AdmissionLimit, AppendStreamResponse, AuthorizationDeniedError, ConcurrencyAdmission, Decision, EventData,
-    EventDecode, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, PrincipalClaim, PrincipalId,
-    PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent,
-    WriteSnapshotResponse,
+    EventDecode, EventEncode, EventIdentity, EventType, InvalidSnapshotTypeNameError, OverloadedError, PrincipalClaim,
+    PrincipalId, PrincipalKind, ReadSnapshotResponse, ReadStreamResponse, SnapshotType, SnapshotTypeName, StreamEvent,
+    UnauthorizedError, WriteSnapshotResponse,
 };
 
 fn position(value: u64) -> StreamPosition {
@@ -748,14 +748,14 @@ fn command_errors_preserve_display_and_sources() {
             "command event decoding failed: expected ident at line 1 column 2".to_string(),
         ),
         (
-            CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+            CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
                 snapshot_position: position(3),
                 stream_position: Some(position(2)),
             })),
             "snapshot position 3 is ahead of current stream position 2".to_string(),
         ),
         (
-            CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+            CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
                 snapshot_position: position(1),
                 stream_position: None,
             })),
@@ -766,7 +766,7 @@ fn command_errors_preserve_display_and_sources() {
             read_after_overflow_message,
         ),
         (
-            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
                 limit: ReplayLimit::try_new(2).unwrap(),
                 replayed_event_count: 5,
             })),
@@ -1127,7 +1127,7 @@ fn errors_when_snapshot_is_ahead_of_stream() {
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
             snapshot_position,
             stream_position: Some(stream_position),
         })) if snapshot_position == position(3) && stream_position == position(2)
@@ -1152,7 +1152,7 @@ fn errors_when_snapshot_exists_without_stream_history() {
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
             snapshot_position,
             stream_position: None,
         })) if snapshot_position == position(1)
@@ -1178,7 +1178,7 @@ fn fail_on_snapshot_failure_policy_still_errors_on_ahead_of_stream() {
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStream {
+        CommandError::Replay(ReplayError::SnapshotAheadOfStream(SnapshotAheadOfStreamError {
             snapshot_position,
             stream_position: Some(stream_position),
         })) if snapshot_position == position(3) && stream_position == position(2)
@@ -1281,7 +1281,7 @@ fn discard_and_replay_recovery_rejects_when_the_full_replay_exceeds_the_limit() 
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
             limit: error_limit,
             replayed_event_count: 2,
         })) if error_limit == limit
@@ -2327,7 +2327,7 @@ fn resolves_stream_id_once() {
 
 #[test]
 fn replay_limit_exceeded_fails_before_folding_without_snapshot() {
-    // The final event fails evolution, so getting ReplayLimitExceeded instead
+    // The final event fails evolution, so getting ReplayLimitExceededError instead
     // of Evolve(BrokenEvent) proves the limit is enforced before folding.
     let runtime = FakeRuntime {
         current_position: Some(position(3)),
@@ -2366,7 +2366,7 @@ fn replay_limit_exceeded_fails_before_folding_without_snapshot() {
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
             limit: error_limit,
             replayed_event_count: 3,
         })) if error_limit == limit
@@ -2377,7 +2377,7 @@ fn replay_limit_exceeded_fails_before_folding_without_snapshot() {
 
 #[test]
 fn replay_limit_exceeded_fails_before_folding_with_snapshot() {
-    // The final event fails evolution, so getting ReplayLimitExceeded instead
+    // The final event fails evolution, so getting ReplayLimitExceededError instead
     // of Evolve(BrokenEvent) proves the limit is enforced before folding.
     let runtime = FakeRuntime {
         snapshot: Some(Snapshot::new(position(1), TestState::Present { enabled: true })),
@@ -2418,7 +2418,7 @@ fn replay_limit_exceeded_fails_before_folding_with_snapshot() {
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
             limit: error_limit,
             replayed_event_count: 2,
         })) if error_limit == limit
@@ -2481,7 +2481,7 @@ fn replay_limit_exceeded_reads_at_most_limit_plus_one_events() {
 
     assert!(matches!(
         error,
-        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+        CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
             limit: error_limit,
             replayed_event_count: 3,
         })) if error_limit == limit
@@ -3314,7 +3314,7 @@ fn a_chunk_size_and_a_limit_read_by_whichever_is_tighter() {
     assert!(
         matches!(
             error,
-            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceeded {
+            CommandError::Replay(ReplayError::LimitExceeded(ReplayLimitExceededError {
                 limit: error_limit,
                 replayed_event_count: 5,
             })) if error_limit == limit

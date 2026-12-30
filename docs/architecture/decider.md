@@ -304,8 +304,8 @@ beyond the configured limit still fails loudly instead of replaying without boun
 What the limit bounds depends on the store. The loud failure and the skipped fold hold for
 every `StreamRead` implementation. The I/O and memory bound holds only for implementations
 that override `read_stream_bounded` with a real capped fetch: a store still on the default
-fallback reads the whole stream first and only then discovers it exceeded the limit, so
-`ReplayLimitExceeded` protects folding time but not wire traffic or peak memory there.
+fallback reads the whole stream first. In that case `ReplayError::LimitExceeded` bounds
+folding time, while wire traffic and peak memory still grow with the stream.
 Nothing forces the override when a limit is configured, so "a stream far past the limit is
 never read in full" is a property of the store, not of `ReplayLimit`. The default is
 unlimited.
@@ -746,8 +746,8 @@ planning and optimistic concurrency cannot disagree about precedence.
 `with_principal`, and `with_authorizer`
 mirror their native
 counterparts, including the bounded read: a configured `ReplayLimit` caps the read at one past the limit through
-`StreamRead::read_stream_bounded` on both the store-less and the snapshot-resumed path, and a
-`ReplayLimitExceeded` command fails before any of that history reaches the guest. A limiter
+`StreamRead::read_stream_bounded` on both the store-less and the snapshot-resumed path.
+`WasmCommandError::ReplayLimitExceeded` stops execution before any history reaches the guest. A limiter
 that cannot admit fails the command with `WasmCommandError::Overloaded` before a wasm store
 exists at all, which is what makes `limit x max_memory_bytes` a real bound on the host's
 worst-case guest memory rather than an estimate. An authorizer that refuses fails the command

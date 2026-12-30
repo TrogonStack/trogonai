@@ -36,8 +36,8 @@ use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, CommandAdmission, CommandAuthorizer, CommandId, CommandPrincipal,
     ConflictRetryLimit, DiscardAndReplaySnapshotFailure, Event, EventId, FailOnSnapshotFailure, Headers,
     OverloadedError, PreconditionConflictError, ReadAfterOverflowError, ReadFrom, ReadSnapshotRequest,
-    ReadStreamRequest, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, ReplayLimitExceeded, Snapshot,
-    SnapshotAheadOfStream, SnapshotCadence, SnapshotFailure, SnapshotFailureDecision, SnapshotRead,
+    ReadStreamRequest, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit, ReplayLimitExceededError, Snapshot,
+    SnapshotAheadOfStreamError, SnapshotCadence, SnapshotFailure, SnapshotFailureDecision, SnapshotRead,
     SnapshotTaskScheduler, SnapshotWrite, StreamAppend, StreamEvent, StreamPosition, StreamRead, UnauthorizedError,
     WithoutAdmission, WithoutAuthorization, WritePrecondition, WriteSnapshotRequest, ensure_replay_within_limit,
     read_stream_for_execution, resolve_write_precondition,
@@ -214,14 +214,14 @@ pub enum WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>
     Append(#[source] AppendStreamError),
     /// The loaded snapshot claims a position newer than the stream can prove.
     #[error("{0}")]
-    SnapshotAheadOfStream(SnapshotAheadOfStream),
+    SnapshotAheadOfStream(SnapshotAheadOfStreamError),
     /// The snapshot's recorded position cannot be advanced (u64 overflow).
     #[error("{0}")]
     ReadAfterOverflow(#[source] ReadAfterOverflowError),
     /// The stream read for this command returned more events than the
     /// configured [`ReplayLimit`] allows to replay into the guest session.
     #[error("{0}")]
-    ReplayLimitExceeded(ReplayLimitExceeded),
+    ReplayLimitExceeded(ReplayLimitExceededError),
     /// The caller's expected revision cannot be reconciled with the write
     /// precondition the module declares for this command.
     #[error("{0}")]
@@ -672,7 +672,7 @@ pub enum WasmLoadReplayError<ReadSnapshotError, ReadStreamError> {
     ReadStream(#[source] ReadStreamError),
     /// A snapshot claimed a position the stream cannot prove, and the failure policy chose to fail.
     #[error("{0}")]
-    SnapshotAheadOfStream(SnapshotAheadOfStream),
+    SnapshotAheadOfStream(SnapshotAheadOfStreamError),
     /// A snapshot's position cannot be advanced to the first event after it.
     #[error("{0}")]
     ReadAfterOverflow(#[source] ReadAfterOverflowError),
@@ -1678,10 +1678,10 @@ fn command_spec<'a>(module: &'a WasmDeciderModule, command_type: &str) -> Option
 fn ensure_snapshot_not_ahead(
     snapshot_position: StreamPosition,
     current_position: Option<StreamPosition>,
-) -> Result<(), SnapshotAheadOfStream> {
+) -> Result<(), SnapshotAheadOfStreamError> {
     match current_position {
         Some(stream_position) if snapshot_position <= stream_position => Ok(()),
-        stream_position => Err(SnapshotAheadOfStream {
+        stream_position => Err(SnapshotAheadOfStreamError {
             snapshot_position,
             stream_position,
         }),

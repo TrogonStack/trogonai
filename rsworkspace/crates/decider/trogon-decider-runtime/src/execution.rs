@@ -12,8 +12,18 @@
 //! failure, codec failure, and storage failure without losing the concrete
 //! source error.
 
-use crate::admission::{CommandAdmission, OverloadedError, WithoutAdmission};
-use crate::authorization::{CommandAuthorizer, CommandPrincipal, UnauthorizedError, WithoutAuthorization};
+mod admission_error;
+mod encode_error;
+mod replay_error;
+mod store_error;
+
+pub use admission_error::AdmissionError;
+pub use encode_error::EncodeError;
+pub use replay_error::ReplayError;
+pub use store_error::StoreError;
+
+use crate::admission::{CommandAdmission, WithoutAdmission};
+use crate::authorization::{CommandAuthorizer, CommandPrincipal, WithoutAuthorization};
 use crate::constants::METER_NAME;
 use crate::snapshot::{ReadSnapshotRequest, Snapshot, SnapshotRead, SnapshotType, SnapshotWrite, WriteSnapshotRequest};
 use crate::stream::{
@@ -555,65 +565,6 @@ pub enum CommandError<
     Encode(#[from] EncodeError<EventTypeError, PayloadEncodeError>),
 }
 
-/// Why the runtime could not admit a command for execution.
-#[derive(Debug, thiserror::Error)]
-pub enum AdmissionError {
-    /// The limiter had no capacity.
-    #[error("{0}")]
-    Overloaded(#[source] OverloadedError),
-    /// The principal was missing or the authorizer refused the command.
-    #[error("{0}")]
-    Unauthorized(#[source] UnauthorizedError),
-    /// The caller's write condition conflicts with the command or observed stream.
-    #[error("{0}")]
-    PreconditionConflict(#[source] PreconditionConflictError),
-}
-
-/// The storage operation that failed during command execution.
-#[derive(Debug, thiserror::Error)]
-pub enum StoreError<ReadSnapshotError, ReadStreamError, AppendStreamError> {
-    /// The runtime could not load the snapshot.
-    #[error("command snapshot read failed: {0}")]
-    ReadSnapshot(#[source] ReadSnapshotError),
-    /// The runtime could not read a chunk of history.
-    #[error("command stream read failed: {0}")]
-    ReadStream(#[source] ReadStreamError),
-    /// The store failed to append the decided batch.
-    #[error("command stream append failed: {0}")]
-    Append(#[source] AppendStreamError),
-}
-
-/// Why recorded history could not be replayed.
-#[derive(Debug, thiserror::Error)]
-pub enum ReplayError<EvolveError, DecodeError> {
-    /// A stored event could not be decoded.
-    #[error("command event decoding failed: {0}")]
-    Decode(#[source] DecodeError),
-    /// A stored event could not be applied to the replayed state.
-    #[error("command replay evolution failed: {0}")]
-    Evolve(#[source] EvolveError),
-    /// The snapshot claims a position newer than the stream can prove.
-    #[error("{0}")]
-    SnapshotAheadOfStream(#[source] SnapshotAheadOfStream),
-    /// The next stream position cannot be represented.
-    #[error("{0}")]
-    ReadAfterOverflow(#[source] ReadAfterOverflowError),
-    /// The history exceeded the configured [`ReplayLimit`].
-    #[error("{0}")]
-    LimitExceeded(#[source] ReplayLimitExceeded),
-}
-
-/// Why a proposed event could not be encoded for append.
-#[derive(Debug, thiserror::Error)]
-pub enum EncodeError<EventTypeError, PayloadEncodeError> {
-    /// A decided event could not provide its stored event type.
-    #[error("command event type failed: {0}")]
-    EventType(#[source] EventTypeError),
-    /// A decided event could not encode its payload.
-    #[error("command event encoding failed: {0}")]
-    Payload(#[source] PayloadEncodeError),
-}
-
 /// A caller-supplied stream condition that the command cannot satisfy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PreconditionConflictError {
@@ -680,7 +631,7 @@ impl std::fmt::Display for RevisionAheadOfStream {
 /// cannot prove happened, for example after the stream was truncated or
 /// replaced without clearing its snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub struct SnapshotAheadOfStream {
+pub struct SnapshotAheadOfStreamError {
     /// Position recorded on the loaded snapshot.
     pub snapshot_position: StreamPosition,
     /// Stream high-watermark observed when the snapshot was checked, or
@@ -688,7 +639,7 @@ pub struct SnapshotAheadOfStream {
     pub stream_position: Option<StreamPosition>,
 }
 
-impl std::fmt::Display for SnapshotAheadOfStream {
+impl std::fmt::Display for SnapshotAheadOfStreamError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.stream_position {
             Some(stream_position) => write!(
@@ -708,7 +659,7 @@ impl std::fmt::Display for SnapshotAheadOfStream {
 /// Error detail for a command execution whose stream read returned more
 /// events than its configured [`ReplayLimit`] allowed to replay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub struct ReplayLimitExceeded {
+pub struct ReplayLimitExceededError {
     /// The replay limit configured for this execution.
     pub limit: ReplayLimit,
     /// The number of stream events the read returned.
@@ -719,7 +670,7 @@ pub struct ReplayLimitExceeded {
     pub replayed_event_count: u64,
 }
 
-impl std::fmt::Display for ReplayLimitExceeded {
+impl std::fmt::Display for ReplayLimitExceededError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
@@ -735,7 +686,7 @@ impl std::fmt::Display for ReplayLimitExceeded {
 #[derive(Debug)]
 pub enum SnapshotFailure<'a, ReadSnapshotError> {
     /// The loaded snapshot claims a position newer than the stream can prove.
-    AheadOfStream(SnapshotAheadOfStream),
+    AheadOfStream(SnapshotAheadOfStreamError),
     /// Reading the snapshot failed, which also covers a snapshot payload that
     /// failed to decode, since the read adapter folds decode failures into
     /// its own error type.
@@ -838,7 +789,7 @@ pub enum LoadReplayError<ReadSnapshotError, ReadStreamError> {
     ReadStream(#[source] ReadStreamError),
     /// A snapshot claimed a position the stream cannot prove, and the failure policy chose to fail.
     #[error("{0}")]
-    SnapshotAheadOfStream(SnapshotAheadOfStream),
+    SnapshotAheadOfStream(#[source] SnapshotAheadOfStreamError),
     /// A snapshot's position cannot be advanced to the first event after it.
     #[error("{0}")]
     ReadAfterOverflow(#[source] ReadAfterOverflowError),
@@ -1530,7 +1481,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
     ///
     /// Setting this without an authorizer configured changes nothing, and
     /// configuring an authorizer without setting this fails every execution
-    /// with [`UnauthorizedError::MissingPrincipal`].
+    /// with [`crate::UnauthorizedError::MissingPrincipal`].
     pub fn with_principal<P>(mut self, principal: P) -> Self
     where
         P: Into<Option<CommandPrincipal>>,
@@ -1893,9 +1844,9 @@ where
 pub fn ensure_replay_within_limit(
     replay_limit: Option<ReplayLimit>,
     replayed_event_count: u64,
-) -> Result<(), ReplayLimitExceeded> {
+) -> Result<(), ReplayLimitExceededError> {
     match replay_limit {
-        Some(limit) if replayed_event_count > limit.as_u64() => Err(ReplayLimitExceeded {
+        Some(limit) if replayed_event_count > limit.as_u64() => Err(ReplayLimitExceededError {
             limit,
             replayed_event_count,
         }),
@@ -1932,10 +1883,10 @@ where
 pub fn ensure_snapshot_not_ahead(
     snapshot_position: StreamPosition,
     current_position: Option<StreamPosition>,
-) -> Result<(), SnapshotAheadOfStream> {
+) -> Result<(), SnapshotAheadOfStreamError> {
     match current_position {
         Some(stream_position) if snapshot_position <= stream_position => Ok(()),
-        stream_position => Err(SnapshotAheadOfStream {
+        stream_position => Err(SnapshotAheadOfStreamError {
             snapshot_position,
             stream_position,
         }),
