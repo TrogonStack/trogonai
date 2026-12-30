@@ -9,14 +9,16 @@ descriptor with different prefixes, so each transport keeps its own mapping.
 Construction captures the routing settings, encoding choice and metadata
 allowlist. A direct client can call methods from different services, so
 the transport prepares each method on its first call. It reads the service
-and method annotations, checks the subject and stores the subject, URL and
-encoding. Later calls reuse that entry. Changing these settings requires a
-new transport.
+and method annotations and validates all candidate subjects. If several
+distinct subjects remain, the transport calls the configured
+[`selectSubject`](../reference/routing.md#client-selection) callback to
+choose one. Later calls reuse the selected subject, URL and encoding.
+Changing the choice requires a new transport.
 
-The responder knows all its methods at registration. It prepares the
-endpoints and the service's encoding policy then, so incoming requests
-need only a content-type check against that policy. A missing request
-content type means binary protobuf.
+The responder knows all its methods at registration. It registers the
+same handler on every distinct subject for a method and prepares the
+service's encoding policy. A missing request content type means binary
+protobuf.
 
 ## Per call
 

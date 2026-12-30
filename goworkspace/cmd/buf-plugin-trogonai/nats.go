@@ -2,7 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"strings"
+	"unicode"
 
 	"buf.build/go/bufplugin/check"
 	"buf.build/go/bufplugin/check/checkutil"
@@ -77,14 +78,36 @@ func checkSubjectList(options protoreflect.Message, name protoreflect.Name) stri
 		return ""
 	}
 	list := options.Get(field).List()
-	if list.Len() > 1 {
-		return fmt.Sprintf("%s accepts at most one value", name)
+	for i := range list.Len() {
+		value := list.Get(i)
+		switch name {
+		case "subject_layouts":
+			if field.Enum().Values().ByNumber(value.Enum()) == nil {
+				return "subject_layouts contains an unknown layout"
+			}
+		case "endpoint_subjects":
+			if problem := checkLiteralSubject(value.String()); problem != "" {
+				return problem
+			}
+		}
 	}
-	if name == "endpoint_subjects" && list.Get(0).String() == "" {
+	return ""
+}
+
+func checkLiteralSubject(subject string) string {
+	if subject == "" {
 		return "endpoint_subjects contains an empty subject"
 	}
-	if name == "subject_layouts" && field.Enum().Values().ByNumber(list.Get(0).Enum()) == nil {
-		return "subject_layouts contains an unknown layout"
+	// Match the published-subject limits in trogon-nats and connect-nats.
+	tokens := strings.Count(subject, ".") + 1
+	if tokens < 2 || tokens > 16 || len(subject) > 256 {
+		return "endpoint_subjects requires 2 to 16 tokens and at most 256 bytes per subject"
+	}
+	if strings.HasPrefix(subject, ".") || strings.HasSuffix(subject, ".") || strings.Contains(subject, "..") ||
+		strings.ContainsFunc(subject, func(r rune) bool {
+			return r == '*' || r == '>' || unicode.IsSpace(r) || unicode.IsControl(r)
+		}) {
+		return "endpoint_subjects contains an invalid literal subject"
 	}
 	return ""
 }

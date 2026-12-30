@@ -125,16 +125,15 @@ or `SUBJECT_LAYOUT_UNSPECIFIED` uses the deployment's convention.
 TrogonAI uses [ADR 0016](../../adr/0016-protobuf-rpc-over-nats-micro-binding.md)
 for that fallback.
 
-The shared schema uses lists so a binding can support aliases without
-changing the generated API later. TrogonAI's `NATS_RPC_SINGLE_SUBJECT`
-Buf rule allows at most one entry per list today. The transport must also
-reject ambiguous routes before sending, even for descriptors that bypass
-lint. Never pick the first entry by position.
+The `NATS_RPC_SUBJECTS` Buf rule checks each layout and literal subject.
+The server subscribes once to each distinct subject for the method.
+Clients use a sole route automatically. When several remain, the client
+must choose one by value before publishing. Order carries no priority.
 
-For example, a future migration could list `["echo.say", "legacy.echo.say"]`.
-The server could route both subjects to the same handler while a client
-explicitly selects `echo.say` at setup. This would require relaxing the
-local lint rule and granting access to each active subject.
+For example, during a migration a method can declare
+`["echo.say", "legacy.echo.say"]`. Both subjects reach the same handler.
+New clients can select `echo.say` while old clients continue to publish
+to `legacy.echo.say`. Grant access to each active subject.
 
 Validate the **resolved** subject on both ends. TrogonAI's subject validator
 requires 2 to 16 tokens and at most 256 bytes. These are local limits. Use a short
@@ -428,5 +427,5 @@ operator can tell which carried the read and which delivered the update.
 | Gateway status | One publication reaches both authorized tabs. A denied tab receives nothing. |
 | Group removal | The removed member can neither send nor receive for that group. Check what happens to other subscriptions during reconnect. |
 | Transport reuse | Resolve the same Connect and gRPC method to one subject using only registered descriptors. Exercise both layouts and a short override without any TrogonAI packages. |
-| Subject checks | Verify that empty lists inherit and a short override rescues an overlong derived name. Reject multiple entries, an empty string, a wildcard, an overlong subject and a collision before publishing. |
+| Subject checks | Verify inheritance and literal overrides. Send to each declared route independently. Reject ambiguous client choices, undeclared subjects, empty tokens, wildcards, overlong subjects and collisions. |
 | Dependencies | Build an HTTP client without NATS and a native NATS consumer without Connect. The RPC bridge uses both. |

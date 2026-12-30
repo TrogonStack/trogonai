@@ -35,7 +35,7 @@ where
     Reply(#[from] ReplyError),
 }
 
-/// Send `request` to `endpoint`'s subject and decode the reply, per ADR 0016.
+/// Send one request to the concrete destination selected by [`crate::ServiceBinding::endpoint`].
 ///
 /// Mirrors `jsonrpc_request_with_timeout`'s shape: the timeout covers the
 /// full round trip, and the response is decoded through the micro
