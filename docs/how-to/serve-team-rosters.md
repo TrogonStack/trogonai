@@ -1898,6 +1898,10 @@ participants.
    field. Answering never grants tools, changes tool approval or
    authorizes delivery. Delivery reviews and heartbeat wait conditions
    remain separate.
+1. If the Console loses the response, it reads the request again without
+   resending your answer. Check the current state. If the same request
+   and revision are still pending, choose again to submit a decision.
+   If the read fails, select **Refresh request** after access returns.
 1. Preserve the request ID, expected revision and decision for retries.
    An exact answer returns the closed state. A different decision at the
    same revision conflicts. After the exclusive deadline the state is
