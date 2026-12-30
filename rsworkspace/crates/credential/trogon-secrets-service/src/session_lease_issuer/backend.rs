@@ -33,10 +33,8 @@ use crate::session_generation_custody::{SessionGenerationCustody, SessionGenerat
 
 use super::SessionLeaseBackendReconciliation;
 
-/// Upper bound on the interval between backend checks.
-const MAX_RECONCILE_INTERVAL: Duration = Duration::from_secs(54);
-const DEFAULT_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
-const DEFAULT_RECONCILE_TIMEOUT: Duration = Duration::from_secs(5);
+mod constants;
+use constants::{DEFAULT_RECONCILE_INTERVAL, DEFAULT_RECONCILE_TIMEOUT, MAX_RECONCILE_INTERVAL};
 
 /// Live Key Custody proof that the Session series' current generation still unwraps.
 ///

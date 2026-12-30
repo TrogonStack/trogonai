@@ -419,4 +419,4 @@ async fn archived_agent_loses_access_even_when_pinned_revision_still_exists() ->
     Ok(())
 }
 
-mod placement_feed;
+mod placement_feed_tests;

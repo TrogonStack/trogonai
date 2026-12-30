@@ -101,16 +101,7 @@ pub mod project_memberships;
 /// Re-exported under this name because `trogonai_proto::hierarchy` already
 /// means `trogon.hierarchy` (`NodeId`).
 #[cfg(feature = "hierarchy-agent-placements")]
-pub mod hierarchy_agent_placements {
-    pub use crate::r#gen::trogon::hierarchy::v1alpha1 as hierarchy_v1alpha1;
-    pub use crate::r#gen::trogonai::agents::agents::v1alpha1 as agents_v1alpha1;
-    pub use crate::r#gen::trogonai::hierarchy::agent_placements::state::v1alpha1 as state_v1alpha1;
-    pub use crate::r#gen::trogonai::hierarchy::agent_placements::v1alpha1;
-    pub use crate::r#gen::trogonai::projects::projects::v1alpha1 as projects_v1alpha1;
-
-    pub use state_v1alpha1::__buffa::oneof::state::State as AgentPlacementStateCase;
-    pub use v1alpha1::__buffa::oneof::agent_placement_event::Event as AgentPlacementEventCase;
-}
+pub mod hierarchy_agent_placements;
 
 #[cfg(feature = "schedules")]
 pub use crate::r#gen::trogon::content;
@@ -142,9 +133,8 @@ pub use crate::r#gen::trogonai::platform;
 #[cfg(feature = "sealing")]
 pub use crate::r#gen::trogonai::platform::sealing;
 
-/// Descriptor set shared by Session lease issuers and holders for wire preflight.
 #[cfg(feature = "sealing")]
-pub const SESSION_LEASE_DESCRIPTOR: &[u8] = include_bytes!("session-lease-descriptor.json");
+pub use constants::SESSION_LEASE_DESCRIPTOR;
 
 #[cfg(feature = "key-custody")]
 pub use crate::r#gen::trogonai::platform::key_custody;

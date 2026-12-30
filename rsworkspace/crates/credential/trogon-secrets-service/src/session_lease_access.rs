@@ -19,6 +19,7 @@
 //! health generation and re-check that watch on every install, retain, and
 //! live fence so coalesced Unhealthy→Ready resumes cannot keep prior grants.
 
+mod constants;
 mod grants;
 mod operation;
 mod scope;
@@ -26,11 +27,9 @@ mod scope;
 #[cfg(test)]
 mod tests;
 
+pub use constants::SESSION_EVENTS_STORE;
 pub use grants::{
     LiveSessionLease, SessionLeaseAccessError, SessionLeaseGrantHandle, SessionLeaseGrants, SessionLeaseNotGranted,
 };
 pub use operation::{SessionLeaseOperation, SessionLeaseOperationError};
 pub use scope::{SessionLeaseScope, SessionLeaseScopeError};
-
-/// Literal store token in both the lease subject and the series id.
-pub const SESSION_EVENTS_STORE: &str = "SESSION_EVENTS";

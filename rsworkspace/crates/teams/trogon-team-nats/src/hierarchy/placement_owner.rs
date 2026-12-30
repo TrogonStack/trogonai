@@ -56,13 +56,9 @@ use super::ObservationGate;
 use super::{exact_id, project_key};
 use crate::{authority::Authority, constants::RESOURCE_HIERARCHY, profile::isolated};
 
-use constants::{COMMAND_NAMESPACE, HISTORY_LIMIT, OWNER_SERVICE};
+use super::constants::LIVE;
+use constants::{COMMAND_NAMESPACE, HISTORY_LIMIT, OWNER_SERVICE, REMOVAL_RESERVE};
 use subjects::{PlacementSubjectError, PlacementSubjects};
-
-const LIVE: &[u8] = b"live";
-
-/// Slots kept free after place/move so a later removal can still append.
-const REMOVAL_RESERVE: u64 = 1;
 
 /// Existing protected Agent placement history the hierarchy owner may write.
 #[derive(Clone, Debug, PartialEq, Eq)]

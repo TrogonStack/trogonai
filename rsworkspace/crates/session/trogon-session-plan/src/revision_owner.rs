@@ -1282,10 +1282,13 @@ async fn replay_registry(
         let EventDecodeOutcome::Decoded(decoded) = decoded else {
             return Err(AgentRevisionReadError::UnknownEvent(event.event.r#type.clone()));
         };
-        use agent::__buffa::oneof::agent_event::Event;
         match &decoded.0.event {
-            Some(Event::AgentProvisioned(genesis)) => parent = Some(genesis.parent.clone()),
-            Some(Event::AgentArchived(_)) => last_archive = event.stream_position.as_u64(),
+            Some(agent::__buffa::oneof::agent_event::Event::AgentProvisioned(genesis)) => {
+                parent = Some(genesis.parent.clone())
+            }
+            Some(agent::__buffa::oneof::agent_event::Event::AgentArchived(_)) => {
+                last_archive = event.stream_position.as_u64()
+            }
             _ => {}
         }
         state = state

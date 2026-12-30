@@ -1,4 +1,10 @@
-use super::{Congestion, Willingness, grant_covers, willingness_matches};
+use super::{Binding, Congestion, Member, Willingness, available, grant_covers, willingness_matches};
+use trogon_peer::{
+    CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, NativeSessionId, PeerHistory, PrivateRoleTarget,
+    TenantId, TrustedPeerOwner,
+};
+use trogon_peer_service::MAX_HISTORY_EVENTS;
+use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as peer};
 
 #[test]
 fn willingness_requires_exact_role_and_enough_budget() {
@@ -87,14 +93,6 @@ fn congestion_blocks_any_busy_signal() {
 
 #[test]
 fn private_worker_capacity_tracks_verified_heartbeats_before_selection_and_claim() -> anyhow::Result<()> {
-    use super::{Binding, Member, available};
-    use trogon_peer::{
-        CallerId, CollaborationRef, EnrollmentIdentity, InstallationId, NativeSessionId, PeerHistory,
-        PrivateRoleTarget, TenantId, TrustedPeerOwner,
-    };
-    use trogon_peer_service::MAX_HISTORY_EVENTS;
-    use trogonai_proto::{convert::timestamp_from_datetime, peers::v1alpha1 as peer};
-
     let identity = EnrollmentIdentity::new(
         TrustedPeerOwner::new(TenantId::new("tenant")?, CallerId::new("caller")?),
         InstallationId::new("installation")?,

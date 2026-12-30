@@ -1,10 +1,14 @@
-mod tls;
+mod tls_tests;
 
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
+use async_nats::jetstream;
 use clap::Parser;
 use clap::error::ErrorKind;
+use trogon_nats::NatsAuth;
+use trogon_nats::test_support::TlsTestServer;
+use trogon_team_nats::{LiveTeamHierarchy, ResourceHierarchyProjection, TeamHierarchy};
 
 use super::*;
 
@@ -311,15 +315,20 @@ fn invalid_tenant_agent_or_history_args_fail_closed_before_connect() -> Result<(
 }
 
 #[test]
-fn projection_after_commit_error_names_reconcile_not_retry() {
+fn projection_after_commit_error_names_reconcile_not_retry() -> Result<()> {
     let error = ProjectionAfterCommitError {
         revision: 7,
         source: TeamServiceError::Conflict,
     };
-    let message = error.to_string();
+    assert_eq!(error.revision, 7);
+    assert!(matches!(error.source, TeamServiceError::Conflict));
+    let mut output = Vec::new();
+    write_failure(&mut output, &error.into())?;
+    let message = String::from_utf8(output)?;
     assert!(message.contains("revision=7"));
     assert!(message.contains("reconcile"));
     assert!(message.contains("do not retry the mutation"));
+    Ok(())
 }
 
 #[test]
@@ -330,25 +339,28 @@ fn conflict_mapping_refuses_automatic_retry() {
 }
 
 #[test]
-fn print_view_and_outcome_keep_empty_fields_explicit() {
+fn print_view_and_outcome_keep_empty_fields_explicit() -> Result<()> {
     let view = PlacementView {
         tenant: TenantId { value: "demo".into() },
         agent: AgentId { value: "worker".into() },
         project: None,
         revision: None,
     };
-    // Smoke the formatters; they write stdout and must not panic on virgin state.
-    print_view(&view);
-    print_outcome(&view, 0);
+    let mut output = Vec::new();
+    write_view(&mut output, &view, None)?;
+    write_view(&mut output, &view, Some(0))?;
+    assert_eq!(
+        String::from_utf8(output)?,
+        concat!(
+            "tenant=demo agent=worker project= revision=\n",
+            "tenant=demo agent=worker project= revision= hierarchy_revision=0\n",
+        )
+    );
+    Ok(())
 }
 
 #[tokio::test]
 async fn feed_one_shot_places_then_exits_and_continuous_stops_on_authority_loss() -> Result<()> {
-    use async_nats::jetstream;
-    use trogon_nats::NatsAuth;
-    use trogon_nats::test_support::TlsTestServer;
-    use trogon_team_nats::{LiveTeamHierarchy, ResourceHierarchyProjection, TeamHierarchy};
-
     let broker = TlsTestServer::start_jetstream_verifying_clients().await;
     let client = broker
         .connect_options(NatsAuth::None)

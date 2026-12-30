@@ -1,3 +1,5 @@
+use std::io::Write as _;
+
 use super::*;
 
 #[test]
@@ -47,10 +49,11 @@ fn map_initialize_preserves_tombstone_and_already_initialized() {
 }
 
 #[test]
-fn post_create_verification_advises_inspection_without_sources_or_retry() {
+fn post_create_verification_advises_inspection_without_sources_or_retry() -> std::io::Result<()> {
     let error = SessionSeriesOperatorError::PostCreateVerification;
-    let display = error.to_string();
-    assert!(display.contains("Inspect"));
-    assert!(display.contains("do not retry automatically"));
+    let mut diagnostic = Vec::new();
+    write!(diagnostic, "{error}")?;
+    assert_eq!(diagnostic, b"Session series creation is uncertain. Inspect the registry and retained history and do not retry automatically");
     assert!(std::error::Error::source(&error).is_none());
+    Ok(())
 }

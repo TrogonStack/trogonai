@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -418,7 +419,6 @@ fn inbox_prefix_is_caller_scoped_under_inbox_for_production_transport() {
 
 #[tokio::test]
 async fn watch_must_be_connected_before_send_and_after_receipt() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     struct Watch(AtomicBool);
     impl crate::SessionInvalidationWatermark for Watch {
         fn applied_revision(&self, _: &trogon_sealing::SeriesId) -> Option<u64> {

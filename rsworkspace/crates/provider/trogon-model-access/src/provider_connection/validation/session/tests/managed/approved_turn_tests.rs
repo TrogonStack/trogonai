@@ -6,10 +6,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use buffa::Message as _;
+use futures_util::StreamExt as _;
+use grpc_nats_micro::{ContentType, ReplyError, status_codec::decode_reply};
 use tokio::io::AsyncWriteExt;
 use tokio::time::timeout;
 use tokio_rustls::rustls::pki_types::ServerName;
 use trogon_session_store::SessionStreamProfile;
+use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
 use uuid::Uuid;
 
 use super::super::{Check, Endpoint, run_managed_session};
@@ -17,7 +21,7 @@ use super::{
     ApprovedPrimaryAccess as Policy, Broker, ManagedSession, Routes, grants, plan, provider_wire::ProviderWire, *,
 };
 use crate::provider_connection::{
-    session_rpc::Caller,
+    session_rpc::{Caller, ManagedSessionWorker},
     transport::{ProviderTransport, tests::custody_tests::SessionCustody, tests::read_request},
     validation::{
         issuer::tests::local_tls_fixture,
@@ -57,10 +61,6 @@ async fn rpc_turn(
     turn: TurnRequest<'_>,
     text: &str,
 ) -> Result<String, grpc_nats_micro::ReplyError> {
-    use buffa::Message as _;
-    use futures_util::StreamExt as _;
-    use grpc_nats_micro::{ContentType, status_codec::decode_reply};
-    use trogonai_proto::model_access::provider_management::v1alpha1::{RunSessionTurnRequest, RunSessionTurnResponse};
     let query = RunSessionTurnRequest {
         parent_node_id: turn.project.into(),
         connection_id: turn.connection.into(),
@@ -216,8 +216,6 @@ pub(super) async fn check(
         tls.shutdown().await.unwrap();
     };
     if let Some(component) = &session.guest {
-        use crate::provider_connection::session_rpc::ManagedSessionWorker;
-        use grpc_nats_micro::ReplyError;
         let config = broker.owner_config();
         let client = trogon_nats::connect_once(&config, config.auth.clone(), Duration::from_secs(5))
             .await

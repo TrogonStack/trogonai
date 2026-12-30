@@ -1,11 +1,15 @@
 use super::*;
+use async_nats::jetstream::stream::{Config, DiscardPolicy, StorageType};
+use futures_util::StreamExt as _;
 use nkeys::{KeyPair, XKey};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_nats::NatsToken;
-use trogon_sealing::SeriesId;
-use trogon_secrets_client::{RuntimeService, ServiceXkey, SessionLeasePermission, TenantAccount};
+use trogon_nats::{NatsToken, connect_once, test_support::TlsJetStreamCluster};
+use trogon_sealing::{LeaseForSeal, SealingUnits, SeriesId};
+use trogon_secrets_client::{RuntimeService, ServiceXkey, SessionLeaseError, SessionLeasePermission, TenantAccount};
 
 struct Monitor(SeriesId, AtomicBool);
 impl SessionInvalidationWatermark for Monitor {
@@ -80,13 +84,6 @@ async fn no_unauthenticated_or_open_only_writer() {
 
 #[tokio::test]
 async fn scoped_writer_opens_protected_storage_and_stops_on_monitor_loss() {
-    use async_nats::jetstream::stream::{Config, DiscardPolicy, StorageType};
-    use futures_util::StreamExt as _;
-    use serde_json::json;
-    use std::time::Duration;
-    use trogon_nats::{connect_once, test_support::TlsJetStreamCluster};
-    use trogon_sealing::{LeaseForSeal, SealingUnits};
-    use trogon_secrets_client::SessionLeaseError;
     let config = binding(SessionLeasePermission::Writer);
     let prefix = config.inbox_prefix().unwrap();
     let workload = NatsToken::new("writer").unwrap();

@@ -1,6 +1,9 @@
+pub use SessionInvalidationAccessError as SessionInvalidationDenied;
+pub use SessionInvalidationHealthError as SessionInvalidationUnhealthy;
+
 /// Why a Session invalidation watch cannot authorize leases.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SessionInvalidationUnhealthy {
+pub enum SessionInvalidationHealthError {
     #[error("the Session invalidation watch ended")]
     WatchLost,
     #[error("the Session invalidation watch lost its NATS connection")]
@@ -24,7 +27,7 @@ pub enum SessionInvalidationHealth {
 
 /// Why a lease or grant request is refused by the watch.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SessionInvalidationDenied {
+pub enum SessionInvalidationAccessError {
     #[error("the Session invalidation watch has not finished catch-up")]
     NotReady,
     #[error(transparent)]

@@ -1,3 +1,4 @@
+use std::io::Write as _;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -296,7 +297,7 @@ fn shared_issuer_and_monitor_credentials_are_refused() {
 }
 
 #[test]
-fn url_userinfo_is_refused_without_echoing_the_url() {
+fn url_userinfo_is_refused_without_echoing_the_url() -> std::io::Result<()> {
     let seed = private_seed();
     let fs = files(&seed);
     let secret = "redaction-test-secret";
@@ -308,10 +309,11 @@ fn url_userinfo_is_refused_without_echoing_the_url() {
     let err = SessionLeaseBootConfig::from_wire(wire, &InMemoryEnv::new(), fs.as_ref()).unwrap_err();
     assert!(matches!(err, SessionLeaseBootError::UrlUserinfo { role: "issuer" }));
     let shown = format!("{err:?}");
-    let display = err.to_string();
     assert!(!shown.contains(secret));
-    assert!(!display.contains(secret));
-    assert!(!display.contains("issuer.internal"));
+    let mut diagnostic = Vec::new();
+    write!(diagnostic, "{err}")?;
+    assert_eq!(diagnostic, b"session lease issuer NATS url must not carry userinfo");
+    Ok(())
 }
 
 #[test]

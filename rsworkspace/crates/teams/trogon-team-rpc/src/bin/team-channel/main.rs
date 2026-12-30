@@ -1,8 +1,10 @@
+mod constants;
 #[path = "../common/report.rs"]
 mod report;
 
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
+use constants::{DIRECTORY_LIMIT, PAGE_SIZE};
 use serde_json::{Map, Value};
 use std::io::Read;
 use std::num::NonZeroU64;
@@ -269,9 +271,6 @@ fn rotate_preflight_report(
         ("blockers".into(), blockers.into()),
     ])))
 }
-
-const DIRECTORY_LIMIT: usize = 4096;
-const PAGE_SIZE: u32 = 128;
 
 async fn rotation_preflight(
     rpc: &ChannelRpcClient,

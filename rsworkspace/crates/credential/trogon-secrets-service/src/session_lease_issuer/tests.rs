@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod permissions;
+mod permissions_tests;
 
 use std::convert::Infallible;
 

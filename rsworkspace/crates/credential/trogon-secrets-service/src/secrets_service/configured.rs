@@ -6,6 +6,8 @@ use tokio_util::sync::CancellationToken;
 use trogon_std::{ReadFile, env::ReadEnv};
 
 use super::{SecretsService, SecretsServiceError};
+#[cfg(feature = "connector-authority")]
+use crate::{NativeSessionLeaseIssuer, SessionInvalidationPublisher, SessionLeaseBootConfig};
 use crate::{SessionLeaseStartup, broker};
 
 impl SecretsService {
@@ -39,7 +41,6 @@ impl SecretsService {
                 }
                 #[cfg(feature = "connector-authority")]
                 {
-                    use crate::{NativeSessionLeaseIssuer, SessionInvalidationPublisher, SessionLeaseBootConfig};
                     if !self.config.broker.enabled {
                         return Err(SecretsServiceError::SessionLeaseBrokerRequired);
                     }

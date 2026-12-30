@@ -1,4 +1,4 @@
-mod native_issuer;
+mod native_issuer_tests;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;

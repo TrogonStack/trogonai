@@ -11,11 +11,14 @@ use trogon_team_service::TeamServiceError;
 use trogonai_proto::projects::projects::v1alpha1::{
     ProjectAccessPreset, ProjectArchived, ProjectCreated, ProjectEvent, ProjectUnarchived, project_event::Event,
 };
-use trogonai_proto::teams::{ProjectId, TenantId};
+use trogonai_proto::teams::{AgentId, ProjectId, TeamScope, TenantId};
 use uuid::Uuid;
 
 use super::{ProjectHistoryConfig, ProjectLifecycle, ProjectLifecyclePublisher};
-use crate::{LiveTeamHierarchy, TeamHierarchy, constants::RESOURCE_HIERARCHY};
+use crate::{LiveTeamHierarchy, ProjectTeamPolicy, TeamHierarchy, constants::RESOURCE_HIERARCHY};
+use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
+use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
+use trogon_team_service::{TeamOperation, TeamPolicy};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -468,12 +471,6 @@ async fn replaced_history_at_same_head_cannot_reauthorize_a_project() -> TestRes
 
 #[tokio::test]
 async fn archived_project_blocks_current_administrator_until_reinstated() -> TestResult {
-    use crate::ProjectTeamPolicy;
-    use trogon_decider_runtime::{CommandPrincipal, PrincipalId, PrincipalKind};
-    use trogon_project_membership_domain::{PROJECT_MEMBERSHIP_BUCKET, ProjectRole, membership_key_for};
-    use trogon_team_service::{TeamOperation, TeamPolicy};
-    use trogonai_proto::teams::{AgentId, TeamScope};
-
     let fixture = open_fixture().await?;
     let members = fixture
         .js

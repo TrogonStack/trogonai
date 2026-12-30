@@ -1,9 +1,18 @@
 use std::path::PathBuf;
 
 use anyhow::Context as _;
+use async_nats::{HeaderMap, jetstream};
+use buffa::{Message as _, MessageName as _};
 use clap::Parser;
 use clap::error::ErrorKind;
+use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_nats::NatsAuth;
+use trogon_nats::test_support::TlsTestServer;
+use trogon_team_nats::{LiveTeamHierarchy, TeamHierarchy};
+use trogonai_proto::projects::projects::v1alpha1::{
+    ProjectAccessPreset, ProjectArchived, ProjectCreated, ProjectEvent, project_event::Event,
+};
+use trogonai_proto::teams::ProjectId;
 
 use super::*;
 
@@ -120,16 +129,6 @@ fn invalid_tenant_or_history_args_fail_closed_before_connect() -> Result<()> {
 
 #[tokio::test]
 async fn driver_publishes_then_withdraws_project_access_and_stops_on_authority_loss() -> Result<()> {
-    use async_nats::{HeaderMap, jetstream};
-    use buffa::{Message as _, MessageName as _};
-    use trogon_decider_nats::TROGON_EVENT_TYPE;
-    use trogon_nats::test_support::TlsTestServer;
-    use trogon_team_nats::{LiveTeamHierarchy, TeamHierarchy};
-    use trogonai_proto::projects::projects::v1alpha1::{
-        ProjectAccessPreset, ProjectArchived, ProjectCreated, ProjectEvent, project_event::Event,
-    };
-    use trogonai_proto::teams::ProjectId;
-
     let broker = TlsTestServer::start_jetstream_verifying_clients().await;
     let client = broker
         .connect_options(NatsAuth::None)

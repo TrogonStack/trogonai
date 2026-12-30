@@ -64,7 +64,7 @@ pub enum SessionSeriesOperatorError {
 
 /// Fail-closed restore/resurrection outcomes distinct from a clean first series.
 #[derive(Debug, thiserror::Error)]
-pub enum UnsafeSessionSeriesRestore {
+pub enum UnsafeSessionSeriesRestoreError {
     #[error("the Session series registry entry is a tombstone and cannot be resurrected")]
     Tombstone,
     #[error("SESSION_EVENTS already retains sealed facts for this series")]
@@ -72,6 +72,8 @@ pub enum UnsafeSessionSeriesRestore {
     #[error(transparent)]
     History(OldestRetainedSessionGenerationError),
 }
+
+pub use UnsafeSessionSeriesRestoreError as UnsafeSessionSeriesRestore;
 
 impl NativeConnectorStartup {
     /// Creates generation 1 for one explicit tenant after independent proofs.

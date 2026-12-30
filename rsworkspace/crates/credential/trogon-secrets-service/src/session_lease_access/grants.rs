@@ -402,7 +402,7 @@ pub enum SessionLeaseAccessError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-pub enum SessionLeaseNotGranted {
+pub enum SessionLeaseNotGrantedError {
     #[error("session lease subject is not an exact SESSION_EVENTS lease scope")]
     Subject,
     #[error("session lease scope has no live grant")]
@@ -414,3 +414,5 @@ pub enum SessionLeaseNotGranted {
     #[error("session lease invalidation revision lags the series watermark")]
     InvalidationRevision,
 }
+
+pub use SessionLeaseNotGrantedError as SessionLeaseNotGranted;

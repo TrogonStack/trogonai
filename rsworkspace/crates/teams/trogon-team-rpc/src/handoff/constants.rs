@@ -19,3 +19,7 @@ pub(super) const CHANNEL_SCAN_LIMIT: usize = 4_096;
 
 pub(super) const REVIEW_PREFIX: &str = "cycle-review-";
 pub(super) const PENDING_SCAN_LIMIT: usize = 4_096;
+
+// run_claimed records a busy heartbeat, preparation, a turn reservation,
+// a reply and acknowledgment. Periodic heartbeats and retries cost extra.
+pub(super) const PRIVATE_PROCESSING_EVENTS: u64 = 5;

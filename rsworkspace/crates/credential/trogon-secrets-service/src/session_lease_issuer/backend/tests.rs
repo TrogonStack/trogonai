@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
-mod retained;
+mod retained_tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;

@@ -29,9 +29,8 @@ use crate::{authority::Authority, constants::RESOURCE_HIERARCHY};
 
 use super::super::checkpoint::{CONFLICT_RETRIES, KvCheckpoint, decode_exact_id, hex};
 use super::super::exact_id;
+use super::constants::CHECKPOINT_VERSION;
 use super::{AgentPlacementProjection, PlacementHistoryConfig};
-
-const CHECKPOINT_VERSION: &str = "agent-placement-hierarchy/v1";
 
 use super::super::checkpoint::CheckpointError;
 

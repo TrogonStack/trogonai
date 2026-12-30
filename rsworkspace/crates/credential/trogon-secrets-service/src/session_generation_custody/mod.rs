@@ -12,6 +12,8 @@
 //! invalidation for the trusted series before the refusal returns. A publish
 //! failure fails closed and is never reported as a successful denial.
 
+mod constants;
+
 #[cfg(test)]
 mod tests;
 
@@ -40,7 +42,7 @@ use crate::session_invalidation_publisher::{
 #[cfg(test)]
 use crate::session_invalidation_publisher::NoSessionInvalidation;
 
-const SESSION_EVENTS: &str = "SESSION_EVENTS";
+use constants::SESSION_EVENTS;
 
 /// Why Session generation custody or lease issuance refused a request.
 #[derive(Debug, thiserror::Error)]

@@ -25,11 +25,12 @@ use crate::session_lease_access::SessionLeaseOperation as Grant;
 use crate::session_lease_access::{LiveSessionLease, SessionLeaseGrants, SessionLeaseScope};
 use crate::session_lease_wire::{SessionLeaseOperation as Request, SessionLeaseWire, encode_refusal};
 
+mod constants;
+
 #[cfg(test)]
 mod tests;
 
-const CALL_LIMIT: Duration = Duration::from_secs(5);
-const QUEUE: &str = "session-event-leases";
+use constants::{CALL_LIMIT, QUEUE};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionLeaseServerError {

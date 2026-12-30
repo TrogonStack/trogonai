@@ -13,6 +13,7 @@ use agent_client_protocol::v1::schema::{
 use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 use trogon_peer::MessageId;
+use trogon_std::log_capture::{CapturedEvents, LevelFilter};
 
 use super::ManagedPromptAgent;
 use crate::acp_turn::prompt_meta;
@@ -322,8 +323,6 @@ async fn reserved_prompt_rejects_substituted_text_without_consuming_the_turn() {
 
 #[tokio::test]
 async fn trace_only_admits_the_matching_prompt_once_even_when_the_turn_fails() {
-    use trogon_std::log_capture::{CapturedEvents, LevelFilter};
-
     let capture = CapturedEvents::new();
     let _guard = capture.install(LevelFilter::INFO);
     let agent = bind(RecordingClient::default(), |_| async { Err(()) });

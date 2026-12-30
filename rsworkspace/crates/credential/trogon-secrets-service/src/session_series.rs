@@ -20,7 +20,7 @@ use trogon_sealing::SeriesId;
 use trogon_std::env::SystemEnv;
 use trogon_std::fs::SystemFs;
 
-use crate::broker::startup::{SessionSeriesOperatorError, prepare};
+use crate::broker::startup::{BrokerStartupError, SessionSeriesOperatorError, prepare};
 use crate::constants::NATS_CONNECT_TIMEOUT;
 use crate::operator_nats::{OperatorNatsError, load_operator_nats};
 use crate::session_lease_access::SESSION_EVENTS_STORE;
@@ -148,8 +148,7 @@ pub enum SessionSeriesCommandError {
     Operator(#[from] SessionSeriesOperatorError),
 }
 
-fn map_prepare_error(error: crate::broker::startup::BrokerStartupError) -> SessionSeriesCommandError {
-    use crate::broker::startup::BrokerStartupError;
+fn map_prepare_error(error: BrokerStartupError) -> SessionSeriesCommandError {
     match error {
         BrokerStartupError::RestoreFence(error) => {
             SessionSeriesCommandError::Operator(SessionSeriesOperatorError::RestoreFence(error))
