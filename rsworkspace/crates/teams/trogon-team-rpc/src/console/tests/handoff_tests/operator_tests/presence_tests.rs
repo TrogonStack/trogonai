@@ -45,6 +45,7 @@ async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presen
     assert_eq!(agent.agent_id.as_deref(), Some("remy"));
     assert_eq!(agent.agent_revision, Some(1));
     assert_eq!(agent.availability.as_deref(), Some("blocked"));
+    assert_eq!(agent.history_capacity.as_deref(), Some("available"));
     assert_eq!(agent.condition.as_deref(), Some("approval"));
     assert_eq!(agent.delivery_capability.as_deref(), Some("autonomous_idle_wake"));
     without_private_role(agent);
@@ -66,6 +67,7 @@ async fn signed_activity_shows_authorized_agent_revisions_and_drops_stale_presen
     assert_eq!(offline.agents.len(), 1);
     let agent = &offline.agents[0];
     assert_eq!(agent.availability.as_deref(), Some("offline"));
+    assert_eq!(agent.history_capacity.as_deref(), Some("available"));
     assert_eq!(agent.expires_at_ms, Some(0));
     assert!(agent.condition.is_none());
     assert!(agent.delivery_capability.is_none());

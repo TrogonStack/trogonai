@@ -138,6 +138,7 @@ const presence = z
     expiresAtMs: z.bigint().nonnegative().max(8640000000000000n),
     privateRoleId: z.string().optional(),
     privateMaxBudget: z.bigint().optional(),
+    historyCapacity: z.enum(['available', 'low', 'exhausted']).optional(),
   })
   .refine((agent) =>
     agent.availability === 'offline'
@@ -481,6 +482,7 @@ export function activityClient(tag: string): ActivityClient {
           expiresAtMs: agent.expiresAtMs,
           ...(isFieldSet(agent, fields.privateRoleId) && { privateRoleId: agent.privateRoleId }),
           ...(isFieldSet(agent, fields.privateMaxBudget) && { privateMaxBudget: agent.privateMaxBudget }),
+          ...(isFieldSet(agent, fields.historyCapacity) && { historyCapacity: agent.historyCapacity }),
         })),
       );
       if (!agents.success) throw new ConnectError('Invalid Agent presence.', Code.DataLoss);

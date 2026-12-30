@@ -657,6 +657,16 @@ pub struct ManagedAgentPresence {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub private_max_budget: ::core::option::Option<u64>,
+    /// Replay capacity for this Peer, including while offline. Low means
+    /// 1 to 128 events remain. Older hosts omit this observation.
+    ///
+    /// Field 9: `history_capacity`
+    #[serde(
+        rename = "historyCapacity",
+        alias = "history_capacity",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub history_capacity: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ManagedAgentPresence {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -669,6 +679,7 @@ impl ::core::fmt::Debug for ManagedAgentPresence {
             .field("expires_at_ms", &self.expires_at_ms)
             .field("private_role_id", &self.private_role_id)
             .field("private_max_budget", &self.private_max_budget)
+            .field("history_capacity", &self.history_capacity)
             .finish()
     }
 }
@@ -751,6 +762,16 @@ impl ManagedAgentPresence {
         self.private_max_budget = Some(value);
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::history_capacity`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_history_capacity(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.history_capacity = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ManagedAgentPresence);
 impl ::buffa::MessageName for ManagedAgentPresence {
@@ -796,6 +817,9 @@ impl ::buffa::Message for ManagedAgentPresence {
         if let Some(v) = self.private_max_budget {
             size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
         }
+        if let Some(ref v) = self.history_capacity {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -828,6 +852,9 @@ impl ::buffa::Message for ManagedAgentPresence {
         }
         if let Some(v) = self.private_max_budget {
             ::buffa::types::put_uint64_field(8u32, v, buf);
+        }
+        if let Some(ref v) = self.history_capacity {
+            ::buffa::types::put_string_field(9u32, v, buf);
         }
     }
     fn merge_field(
@@ -928,6 +955,18 @@ impl ::buffa::Message for ManagedAgentPresence {
                     ::buffa::types::decode_uint64(buf)?,
                 );
             }
+            9u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .history_capacity
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -943,6 +982,7 @@ impl ::buffa::Message for ManagedAgentPresence {
         self.expires_at_ms = ::core::option::Option::None;
         self.private_role_id = ::core::option::Option::None;
         self.private_max_budget = ::core::option::Option::None;
+        self.history_capacity = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ManagedAgentPresence {

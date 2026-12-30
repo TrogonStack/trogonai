@@ -135,6 +135,7 @@ export function AgentPresenceList({ agents, grants }: { agents: readonly AgentPr
           const offline = live.availability === 'offline';
           const terms = advertisedTerms(agent, live);
           const inspectionOpen = !!key && key === active;
+          const capacity = agent.historyCapacity;
           return (
             <li
               key={JSON.stringify([agent.agentId, agent.agentRevision.toString(), index])}
@@ -190,6 +191,17 @@ export function AgentPresenceList({ agents, grants }: { agents: readonly AgentPr
                   {inspectionOpen ? 'Hide grant' : 'Inspect grant'}
                 </Button>
               )}
+              {capacity === 'low' || capacity === 'exhausted' ? (
+                <p
+                  role="status"
+                  aria-label={capacity === 'low' ? 'History capacity low' : 'History capacity exhausted'}
+                  className={cn('w-full text-xs', capacity === 'exhausted' ? 'text-danger-ink' : 'text-warning-ink')}
+                >
+                  {capacity === 'low'
+                    ? 'Peer history is almost full. Finish pending work and move to a fresh Session.'
+                    : 'Peer history is full. Send new assignments to a fresh Session.'}
+                </p>
+              ) : null}
               {grants && inspectionOpen && (
                 <div className="w-full">
                   <AgentGrantInspection

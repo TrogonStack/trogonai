@@ -71,6 +71,15 @@ message ManagedAgentPresence {
     max_bytes: 128
   }];
   uint64 private_max_budget = 8 [(buf.validate.field).uint64.gt = 0];
+  // Replay capacity for this Peer, including while offline. Low means
+  // 1 to 128 events remain. Older hosts omit this observation.
+  string history_capacity = 9 [(buf.validate.field).string = {
+    in: [
+      "available",
+      "low",
+      "exhausted"
+    ]
+  }];
 }
 
 message HandoffActivity {

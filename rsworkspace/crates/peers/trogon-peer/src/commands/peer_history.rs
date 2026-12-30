@@ -11,6 +11,7 @@ pub struct PeerHistory {
     enrollment: Option<EnrollmentFacts>,
     accepted: Vec<AcceptedOutbox>,
     inbox: Vec<IntakenMessage>,
+    event_count: u64,
 }
 
 impl PeerHistory {
@@ -20,6 +21,7 @@ impl PeerHistory {
             enrollment: None,
             accepted: Vec::new(),
             inbox: Vec::new(),
+            event_count: 0,
         }
     }
 
@@ -45,11 +47,17 @@ impl PeerHistory {
             enrollment,
             accepted,
             inbox,
+            event_count: self.event_count + 1,
         })
     }
 
     pub fn state(&self) -> &PeerState {
         &self.state
+    }
+
+    /// Number of facts replayed for this Peer, independent of broker sequence.
+    pub fn event_count(&self) -> u64 {
+        self.event_count
     }
 
     pub fn enrollment(&self) -> Option<&EnrollmentFacts> {

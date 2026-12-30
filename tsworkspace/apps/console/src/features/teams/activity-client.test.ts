@@ -216,6 +216,9 @@ it('rejects unpinned, unrecognized and contradictory Agent observations', async 
     { availability: 'active' },
     { condition: 'unexpected' },
     { deliveryCapability: 'unverified' },
+    { historyCapacity: '' },
+    { historyCapacity: 'unknown' },
+    { historyCapacity: ' low' },
     { deliveryCapability: 'private_role_worker', privateRoleId: 'reviewer' },
     { deliveryCapability: 'private_role_worker', privateMaxBudget: 3n },
     { deliveryCapability: 'private_role_worker', privateRoleId: 'reviewer', privateMaxBudget: 0n },
@@ -258,8 +261,11 @@ it.each([
     privateRoleId: 'reviewer',
     privateMaxBudget: 9_007_199_254_740_995n,
   },
+  { availability: 'ready', deliveryCapability: 'on_user_prompt', expiresAtMs: 42n, historyCapacity: 'available' },
+  { availability: 'ready', deliveryCapability: 'on_user_prompt', expiresAtMs: 42n, historyCapacity: 'low' },
+  { availability: 'offline', deliveryCapability: '', expiresAtMs: 0n, historyCapacity: 'exhausted' },
   { availability: 'offline', deliveryCapability: '', expiresAtMs: 0n },
-])('decodes $availability role worker presence without granting permissions', async (observation) => {
+])('decodes $availability Agent presence without granting permissions', async (observation) => {
   const schema = teamCollaboration.GetActivityResponseSchema;
   const agent = { agentId: 'agent:remy', agentRevision: 3n, condition: '', ...observation };
   const bytes = toBinary(schema, create(schema, { agents: [agent] }));

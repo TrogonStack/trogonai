@@ -196,6 +196,8 @@ async fn enrolled_lists_deterministic_peer_ids_and_fails_closed_on_overflow() {
             .enrollment()
             .is_some()
     );
+    // The second Peer shares the broker stream but has only its own enrollment.
+    assert_eq!(store.history(&second).await.expect("second history").event_count(), 1);
     let listed = store.enrolled(8).await.expect("list enrolled");
     let mut expected = vec![first.clone(), second.clone()];
     expected.sort_by(|left, right| left.as_str().cmp(right.as_str()));
