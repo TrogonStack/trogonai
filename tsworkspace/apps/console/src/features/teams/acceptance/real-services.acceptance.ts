@@ -50,7 +50,7 @@ async function outcome<T>(call: Promise<T>): Promise<T | string> {
   }
 }
 
-async function control(stack: Stack, action: 'replace' | 'revoke') {
+async function control(stack: Stack, action: 'replace' | 'revoke' | 'archive' | 'reopen') {
   const response = await rawFetch(`${stack.control.replace(/\/$/, '')}/${action}`, { method: 'POST' });
   expect(response.status).toBe(204);
   expect(response.headers.getSetCookie()).toHaveLength(0);
@@ -191,5 +191,18 @@ describe('teams through Console against real services', () => {
         }),
       ),
     ).toBe('PermissionDenied');
+
+    await control(stack, 'archive');
+    const remainingReader = rosterClient(asMember());
+    expect(await outcome(remainingReader(PROJECT, TEAM, AbortSignal.timeout(15_000)))).toBe('PermissionDenied');
+    await channel.whileArchived();
+
+    // Reopening restores the member's access without reinstating the revoked administrator.
+    await control(stack, 'reopen');
+    asMember();
+    expect(await remainingReader(PROJECT, TEAM, AbortSignal.timeout(15_000))).toEqual(emptied);
+    await channel.afterRevocation();
+    asOwner();
+    expect(await outcome(roster(PROJECT, TEAM, AbortSignal.timeout(15_000)))).toBe('PermissionDenied');
   });
 });

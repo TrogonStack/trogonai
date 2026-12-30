@@ -278,8 +278,14 @@ both readers' positions and removes the Agent. Stale sessions and revisions
 cannot write. Withdrawing the administrator's Project role blocks their
 reads and writes while the other member can still read the conversation.
 
-This check uses a Node cookie jar and fixture hierarchy records. Verify
-the rendered page, deployed issuer and live Project feed separately.
+The check grants and revokes roles through the Project membership service.
+It sends local Project history and Agent placement decisions through the
+checkpointed hierarchy feeds. Archiving the Project blocks the remaining
+member's reads and posts. Reopening it restores that member's conversation
+without restoring the administrator's revoked role.
+
+The clients use Node cookie jars. Verify the rendered page, deployed
+issuer and independently operated feeds separately.
 
 1. Sign in as a Project member, open `/teams` and enter the Project and
    Team IDs. Choose **View roster** and record the revision and Agent IDs.

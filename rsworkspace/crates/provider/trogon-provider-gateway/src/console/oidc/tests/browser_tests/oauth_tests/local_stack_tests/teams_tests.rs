@@ -8,6 +8,15 @@
 )]
 #[path = "teams_tests/inventory.rs"]
 mod inventory;
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "the parent is included by path in the local stack suite"
+    )
+)]
+#[path = "teams_tests/membership.rs"]
+mod membership;
 
 use super::board_issuer::{BoardIssuer, Registration};
 use super::board_tests::{binary, caller, console_app};
@@ -41,6 +50,7 @@ async fn acceptance() {
     let tenant = tenant();
     let person = caller(&tenant, &issuer.issuer, "owner.example");
     let member = caller(&tenant, &issuer.issuer, "member.example");
+    let administrator = caller(&tenant, &issuer.issuer, "administrator.example");
     let broker = TlsTestServer::start_jetstream_verifying_clients().await;
     let client = broker
         .connect_options(trogon_nats::NatsAuth::None)
@@ -50,8 +60,9 @@ async fn acceptance() {
         .connect(broker.address())
         .await
         .unwrap();
-    let js = async_nats::jetstream::new(client);
-    let (roles, key) = inventory::provision(&js, tenant.as_str(), &person, &member).await;
+    let js = async_nats::jetstream::new(client.clone());
+    let mut shop = inventory::provision(&js, tenant.as_str()).await;
+    let roles = membership::Membership::start(client, administrator, &person, &member).await;
     let mut vault = zeroize::Zeroizing::new([0u8; 32]);
     OsRng.fill_bytes(&mut *vault);
     let mut host = Command::new(binary("trogon-team-rpc"));
@@ -125,8 +136,7 @@ async fn acceptance() {
         .kill_on_drop(true)
         .spawn()
         .unwrap();
-    let mut replaced = false;
-    let mut revoked = false;
+    let mut expected = [Action::Replace, Action::Revoke, Action::Archive, Action::Reopen].into_iter();
     loop {
         tokio::select! {
             status = tests.wait() => {
@@ -135,26 +145,24 @@ async fn acceptance() {
             }
             action = actions.recv() => {
                 let (action, done) = action.unwrap();
+                assert_eq!(expected.next(), Some(action));
                 match action {
                     Action::Replace => {
-                        assert!(!replaced && !revoked);
                         team.kill().await.unwrap();
                         team = start_host(&mut host, &address).await;
-                        replaced = true;
                     }
-                    Action::Revoke => {
-                        assert!(replaced && !revoked);
-                        roles.delete(&key).await.unwrap();
-                        revoked = true;
-                    }
+                    Action::Revoke => roles.revoke().await,
+                    Action::Archive => shop.archive(&js).await,
+                    Action::Reopen => shop.reopen(&js).await,
                 }
                 done.send(()).unwrap();
             }
         }
     }
-    assert!(replaced && revoked);
+    assert_eq!(expected.next(), None);
     team.kill().await.unwrap();
     console.kill().await.unwrap();
+    roles.stop().await;
 }
 
 async fn start_host(command: &mut Command, address: &str) -> Child {
@@ -213,22 +221,29 @@ async fn trust_loopback(path: &Path, issuer: &str) {
     tokio::fs::write(path, format!("{console}\n{issuer}")).await.unwrap();
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Replace,
     Revoke,
+    Archive,
+    Reopen,
 }
 
 type RequestAction = (Action, oneshot::Sender<()>);
 
-// Only this loopback test fixture can replace its own process and withdraw its own Project grant.
+// Only the test client receives this loopback control URL.
 async fn controls() -> (String, mpsc::Receiver<RequestAction>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let (send, receive) = mpsc::channel(1);
     let path = format!("/{}", uuid::Uuid::new_v4());
     let endpoint = format!("http://{}{path}", listener.local_addr().unwrap());
     let mut app = Router::new();
-    for (name, action) in [("replace", Action::Replace), ("revoke", Action::Revoke)] {
+    for (name, action) in [
+        ("replace", Action::Replace),
+        ("revoke", Action::Revoke),
+        ("archive", Action::Archive),
+        ("reopen", Action::Reopen),
+    ] {
         let sender = send.clone();
         app = app.route(
             &format!("{path}/{name}"),

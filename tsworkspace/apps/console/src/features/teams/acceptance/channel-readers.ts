@@ -120,6 +120,13 @@ export async function prepareChannel(asOwner: () => string, asMember: () => stri
       ]);
     },
 
+    async whileArchived() {
+      expect(await outcome(client(asMember).readChannel(ref))).toBe('PermissionDenied');
+      expect(
+        await outcome(client(asMember).postToChannel({ ...note, expectedRevision: 6n, requestId: 'while-archived' })),
+      ).toBe('PermissionDenied');
+    },
+
     async afterRevocation() {
       expect(await outcome(client(asOwner).listChannels({ project: PROJECT, teamId: TEAM }))).toBe('PermissionDenied');
       expect(await outcome(client(asOwner).readChannel(ref))).toBe('PermissionDenied');
