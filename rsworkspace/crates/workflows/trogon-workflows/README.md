@@ -72,10 +72,10 @@ this reviewer can read the supplied style guide and write a draft.
 }
 ```
 
-Use a POSIX host and an agent built with the file components. For a source build, run
-`mise run harness:file-tool-components harness:component-check-tool` at
-the repository root before building `trogonai-agent`. The agent refuses
-the run if a requested tool is missing.
+Use a POSIX host and an agent built with the file components. For a source
+build, run `mise run harness:file-tool-components` at the repository root
+before building `trogonai-agent`. The agent refuses the run if a requested
+tool is missing.
 
 Each invocation starts in a new private directory. The agent receives
 only the listed tools, with access restricted to that directory.

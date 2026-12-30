@@ -16,7 +16,7 @@ and includes the agent, file tools and recovery CLI.
 For a standalone installation, build from the repository root.
 
 ```sh
-mise run harness:file-tool-components harness:component-check-tool
+mise run harness:file-tool-components
 cd rsworkspace
 mise exec -- cargo build --locked -p trogon-workflow-server -p trogonai-harness-cli -p trogon-workflows
 ```
