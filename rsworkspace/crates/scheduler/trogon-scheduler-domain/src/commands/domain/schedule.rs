@@ -555,7 +555,6 @@ pub enum ScheduleHeadersError {
     #[error("{source}")]
     MessageHeaders {
         #[from]
-        #[source]
         source: MessageHeadersError,
     },
     #[error("header name '{name}' is reserved")]
@@ -569,7 +568,7 @@ impl ScheduleHeaders {
         N: Into<String>,
         V: Into<String>,
     {
-        let headers = MessageHeaders::new(headers).map_err(|source| ScheduleHeadersError::MessageHeaders { source })?;
+        let headers = MessageHeaders::new(headers)?;
         Self::try_from(headers)
     }
 

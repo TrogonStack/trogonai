@@ -1,5 +1,6 @@
 use buffa::{EnumValue, MessageField};
 use trogon_decider::testing::TestCase;
+use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::*;
 use crate::commands::domain::{
@@ -130,11 +131,11 @@ fn decide_errors_display_user_facing_messages() {
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' is already paused"
     );
     assert_eq!(
-        PauseScheduleError::MissingStateValue.to_string(),
+        PauseScheduleError::Lifecycle(LifecycleError::Missing).to_string(),
         "state value is missing"
     );
     assert_eq!(
-        PauseScheduleError::UnknownStateValue { value: 42 }.to_string(),
+        PauseScheduleError::Lifecycle(LifecycleError::Unknown(42)).to_string(),
         "unknown state value: 42"
     );
 }
@@ -151,7 +152,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(pause_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(PauseScheduleError::MissingStateValue);
+        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Missing));
 
     TestCase::<PauseSchedule>::new()
         .given_state(state_v1::State {
@@ -163,7 +164,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(pause_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(PauseScheduleError::UnknownStateValue { value: 123 });
+        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Unknown(123)));
 
     TestCase::<PauseSchedule>::new()
         .given_state(state_v1::State {
@@ -175,5 +176,5 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(pause_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(PauseScheduleError::UnknownStateValue { value: 0 });
+        .then_error(PauseScheduleError::Lifecycle(LifecycleError::Unknown(0)));
 }
