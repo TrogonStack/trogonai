@@ -2,6 +2,8 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+#[path = "hosted_acp/policy.rs"]
+mod policy;
 mod support;
 
 use std::collections::VecDeque;
@@ -109,13 +111,17 @@ impl Client {
     }
 
     async fn open(&mut self) -> String {
+        self.open_with(json!({"version":1,"maxSteps":3})).await
+    }
+
+    async fn open_with(&mut self, options: Value) -> String {
         let id = self
             .request(
                 "initialize",
                 json!({"protocolVersion":1,"clientCapabilities":{"_meta":{"libtrogonai":{
                     "instructions":"Be brief.",
                     "tools":[{"name":"lookup","description":"Find an order.","inputSchema":{"type":"object"}}],
-                    "hosted":{"version":1,"maxSteps":3}}}}}),
+                    "hosted":options}}}}),
             )
             .await;
         let opened = self.answer(id, |method, _| panic!("unexpected {method}")).await;
