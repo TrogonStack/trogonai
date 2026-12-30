@@ -10,5 +10,6 @@ rust_library(
     deps = [
         "@dylint_crates//:clippy_utils",
         "@dylint_crates//:dylint_linting",
+        "@dylint_crates//:serde",
     ],
 )

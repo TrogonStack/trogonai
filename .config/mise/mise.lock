@@ -320,9 +320,9 @@ backend = "cargo:cargo-deny"
 specifiers = ["0.19.8"]
 
 [[tools."cargo:cargo-dylint"]]
-version = "6.0.1"
+version = "6.3.0"
 backend = "cargo:cargo-dylint"
-specifiers = ["6.0.1"]
+specifiers = ["6.3.0"]
 
 [[tools."cargo:cargo-fuzz"]]
 version = "0.13.2"
@@ -330,9 +330,9 @@ backend = "cargo:cargo-fuzz"
 specifiers = ["0.13.2"]
 
 [[tools."cargo:dylint-link"]]
-version = "6.0.1"
+version = "6.3.0"
 backend = "cargo:dylint-link"
-specifiers = ["6.0.1"]
+specifiers = ["6.3.0"]
 
 [[tools."cargo:protoc-gen-buffa"]]
 version = "0.9.2"

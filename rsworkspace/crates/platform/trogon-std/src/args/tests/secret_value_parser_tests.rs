@@ -33,13 +33,6 @@ fn an_accepted_value_parses() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the property under test is that the rendered message gives the reason and omits the value"
-    )
-)]
 fn a_rejected_value_is_reported_without_quoting_it() {
     let Err(error) = parse("98765") else {
         panic!("a five-digit pin was accepted");
