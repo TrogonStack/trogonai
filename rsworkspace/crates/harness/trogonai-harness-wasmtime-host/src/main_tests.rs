@@ -35,9 +35,10 @@ fn a_headless_run_reads_its_rules_prompt_and_native_bootstrap() {
 }
 
 #[test]
-fn a_headless_run_refuses_what_only_another_world_can_use_and_a_session_to_reopen() {
+fn a_headless_run_refuses_native_only_components_without_native_and_a_session_to_reopen() {
     for raw in [
-        &["--native", "--script-sandbox", "s.wasm", "--", "hi"][..],
+        &["--script-sandbox", "s.wasm", "--", "hi"][..],
+        &["--lsp-component", "lsp.wasm", "--", "hi"][..],
         &["--session", "s-1", "--", "hi"],
         &["--native", "--session", "s-1", "--", "hi"],
         &["--", "   "],
@@ -45,6 +46,28 @@ fn a_headless_run_refuses_what_only_another_world_can_use_and_a_session_to_reope
     ] {
         assert!(prepare_headless(owned(raw)).is_err(), "{raw:?}");
     }
+}
+
+#[test]
+fn a_headless_run_carries_code_and_language_components_with_native_mode() {
+    let PreparedHeadless {
+        native,
+        script_sandbox,
+        lsp_component,
+        ..
+    } = prepare_headless(owned(&[
+        "--native",
+        "--script-sandbox",
+        "sandbox.wasm",
+        "--lsp-component",
+        "language.wasm",
+        "--",
+        "hi",
+    ]))
+    .expect("native code and language components");
+    assert!(native.is_some());
+    assert_eq!(script_sandbox.as_deref(), Some(std::path::Path::new("sandbox.wasm")));
+    assert_eq!(lsp_component.as_deref(), Some(std::path::Path::new("language.wasm")));
 }
 
 #[test]

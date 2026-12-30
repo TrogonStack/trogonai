@@ -313,7 +313,13 @@ fn wait_for_eof(master: &OwnedFd) -> bool {
     false
 }
 
-fn spawn_host(component: &std::path::Path, home: &TempHome, slave: OwnedFd, configuration: Option<&str>) -> ChildGuard {
+fn spawn_host(
+    component: &std::path::Path,
+    home: &TempHome,
+    slave: OwnedFd,
+    configuration: Option<&str>,
+    provider_component: Option<&std::path::Path>,
+) -> ChildGuard {
     let stdin = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
     let stdout = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
     let mut command = Command::new(host_executable());
@@ -334,6 +340,14 @@ fn spawn_host(component: &std::path::Path, home: &TempHome, slave: OwnedFd, conf
     ]);
     if let Some(configuration) = configuration {
         command.args(["--configuration", configuration]);
+    }
+    if let Some(provider_component) = provider_component {
+        command.args([
+            "--provider-component",
+            provider_component
+                .to_str()
+                .expect("the provider component path is UTF-8"),
+        ]);
     }
     let child = command
         .env("HOME", &home.0)
@@ -384,7 +398,7 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
     pty::resize_fd(&slave, TerminalSize::new(24, 80)).expect("the PTY can be sized");
     let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
     let original = rustix::termios::tcgetattr(&probe).expect("the PTY has terminal attributes");
-    let mut child = spawn_host(&component, &home, slave, None);
+    let mut child = spawn_host(&component, &home, slave, None, None);
 
     if !wait_for_raw_mode(&probe, &mut child, &master) {
         panic!(
@@ -444,6 +458,46 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
         wait_for_eof(&master),
         "the PTY master did not reach EOF after the component host exited"
     );
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "TROGONAI_AGENT_SKIP_COMPONENT_TESTS=1 was set when this test binary was built"
+)]
+#[test]
+fn terminal_component_answers_a_prompt_through_a_provider_component_on_a_real_pty() {
+    let component = support::required_component("trogonai-term.wasm");
+    let provider = support::required_component("trogonai-reference-provider.wasm");
+    let home = TempHome::create();
+    let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
+    pty::resize_fd(&slave, TerminalSize::new(24, 80)).expect("the PTY can be sized");
+    let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
+    let mut child = spawn_host(
+        &component,
+        &home,
+        slave,
+        Some(r#"{"defaultModel":"reference/offline"}"#),
+        Some(&provider),
+    );
+
+    if !wait_for_raw_mode(&probe, &mut child, &master) {
+        panic!(
+            "the component never asked the production host to enter raw mode; {}",
+            startup_report(&mut child, &master)
+        );
+    }
+    write_master(&master, b"hello\r");
+    let reply = read_until(&master, &mut child, |bytes| contains(bytes, b"offline reference"));
+    assert!(
+        contains(&reply, b"offline reference"),
+        "the provider component's reply never reached the terminal: {:?}",
+        String::from_utf8_lossy(&reply)
+    );
+
+    write_master(&master, &[0x04]);
+    let status = wait_for_exit_while_draining(&mut child, &master)
+        .expect("Ctrl-D on an empty draft should end the component host");
+    assert!(status.success(), "the component host exited with {status}");
 }
 
 #[cfg_attr(
@@ -561,7 +615,7 @@ fn terminal_component_leaves_the_terminal_cooked_when_startup_fails() {
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
     let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
     let original = rustix::termios::tcgetattr(&probe).expect("the PTY has terminal attributes");
-    let mut child = spawn_host(&component, &home, slave, Some("not-json"));
+    let mut child = spawn_host(&component, &home, slave, Some("not-json"), None);
 
     let status = wait_for_exit_while_draining(&mut child, &master).unwrap_or_else(|| {
         panic!(

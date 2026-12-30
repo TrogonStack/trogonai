@@ -42,6 +42,27 @@ fn with_script_sandbox(state: HostState, path: Option<&std::path::Path>) -> anyh
     ))
 }
 
+/// The host state with the language-server component named by
+/// `--lsp-component`, when one was.
+fn with_language_component(state: HostState, path: Option<&std::path::Path>) -> anyhow::Result<HostState> {
+    let Some(path) = path else {
+        return Ok(state);
+    };
+    let language = trogonai_harness_host_native::language_services::LspComponent::from_file(path)
+        .with_context(|| format!("loading the language-server component {}", path.display()))?;
+    let workspace = env::current_dir().context("language servers need a current directory to admit")?;
+    Ok(state.with_language_sessions(settings_language_opener(language)?, workspace))
+}
+
+fn with_code_and_language_components(
+    state: HostState,
+    script_sandbox: Option<&std::path::Path>,
+    lsp_component: Option<&std::path::Path>,
+) -> anyhow::Result<HostState> {
+    let state = with_script_sandbox(state, script_sandbox)?;
+    with_language_component(state, lsp_component)
+}
+
 /// This process's telemetry exporter, when the environment asks for one.
 ///
 /// The runner reads the same variables as `trogonai-agent`; see
@@ -116,30 +137,18 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
     }
     let configuration = options.configuration.take();
     let provider_component = options.provider_component.take();
-    if world != "core" && provider_component.is_some() {
-        bail!("--provider-component only applies to the core world");
-    }
-
     match (world.as_str(), native) {
-        ("core", false) => {
-            trogonai_harness_wasmtime_host::run_core_with_state(
-                component,
-                with_provider_component(
-                    with_telemetry(denied_with_process_stdio(), export),
-                    provider_component,
-                    configuration.as_deref(),
-                )?,
-                configuration,
-            )
-            .await
-        }
-        ("terminal", false) => {
-            trogonai_harness_wasmtime_host::run_terminal_with_state(
-                component,
+        ("core" | "terminal", false) => {
+            let state = with_provider_component(
                 with_telemetry(denied_with_process_stdio(), export),
-                configuration,
-            )
-            .await
+                provider_component,
+                configuration.as_deref(),
+            )?;
+            if world == "terminal" {
+                trogonai_harness_wasmtime_host::run_terminal_with_state(component, state, configuration).await
+            } else {
+                trogonai_harness_wasmtime_host::run_core_with_state(component, state, configuration).await
+            }
         }
         ("core" | "terminal", true) => {
             options.bootstrap.terminal = world == "terminal";
@@ -149,13 +158,11 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
             } else {
                 native_host_state(options.bootstrap).await?
             };
-            let mut state = with_script_sandbox(state, options.script_sandbox.as_deref())?;
-            if let Some(path) = options.lsp_component {
-                let language = trogonai_harness_host_native::language_services::LspComponent::from_file(&path)
-                    .with_context(|| format!("loading the language-server component {}", path.display()))?;
-                let workspace = env::current_dir().context("language servers need a current directory to admit")?;
-                state = state.with_language_sessions(settings_language_opener(language)?, workspace);
-            }
+            let state = with_code_and_language_components(
+                state,
+                options.script_sandbox.as_deref(),
+                options.lsp_component.as_deref(),
+            )?;
             let state = with_provider_component(
                 with_telemetry(state, export),
                 provider_component,
@@ -190,6 +197,8 @@ async fn run_headless_world(
         mcp_stdio_config,
         native,
         provider,
+        script_sandbox,
+        lsp_component,
     } = match prepare_headless(arguments) {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -223,6 +232,13 @@ async fn run_headless_world(
             }
         },
         None => state,
+    };
+    let state = match with_code_and_language_components(state, script_sandbox.as_deref(), lsp_component.as_deref()) {
+        Ok(state) => state,
+        Err(error) => {
+            let message = format!("the native host could not start: {error:#}");
+            return fail_before_run(&run, &message, &mut out, &mut err);
+        }
     };
     let state = with_telemetry(state, export);
     let model = run.model.clone();
@@ -288,6 +304,10 @@ struct PreparedHeadless {
     native: Option<NativeBootstrapOptions>,
     /// The `--provider-component` path and the one model it is granted.
     provider: Option<(std::path::PathBuf, trogonai_harness_types::ModelId)>,
+    /// The script-sandbox component code-mode programs run in.
+    script_sandbox: Option<std::path::PathBuf>,
+    /// The language-server component the guest's language sessions run in.
+    lsp_component: Option<std::path::PathBuf>,
 }
 
 /// Reads a headless run's flags and prompt, the native bootstrap when
@@ -298,11 +318,6 @@ fn prepare_headless(arguments: Vec<String>) -> Result<PreparedHeadless, headless
     let (native, mut options) = parse_native_options(rest).map_err(|error| usage(format!("{error:#}")))?;
     if options.terminal_journal {
         return Err(usage("--terminal-journal only applies to the terminal world".into()));
-    }
-    if options.script_sandbox.is_some() || options.lsp_component.is_some() {
-        return Err(usage(
-            "--script-sandbox and --lsp-component only apply to the core and terminal worlds".to_owned(),
-        ));
     }
     let prompt = match flags.prompt {
         Some(prompt) => prompt,
@@ -340,6 +355,8 @@ fn prepare_headless(arguments: Vec<String>) -> Result<PreparedHeadless, headless
         native: native.then_some(options.bootstrap),
         mcp_stdio_config: options.mcp_stdio_config,
         provider,
+        script_sandbox: options.script_sandbox,
+        lsp_component: options.lsp_component,
     })
 }
 

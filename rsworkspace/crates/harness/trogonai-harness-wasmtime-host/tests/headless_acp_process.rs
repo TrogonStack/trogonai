@@ -119,19 +119,6 @@ fn host_command(home: &Path) -> Command {
     command
 }
 
-/// Runs the host to its exit and returns what it wrote to stderr, having
-/// checked that it refused to start.
-fn refusal(arguments: &[&str]) -> String {
-    let home = tempfile::tempdir_in(support::temp_dir()).expect("a test home can be created");
-    let output = host_command(home.path())
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .expect("the component host can be spawned");
-    assert!(!output.status.success());
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
 fn initialize_at_protocol_v1(runner: &mut Runner) {
     let (initialized, _) = runner.call_within(
         support::HANG_GUARD,
@@ -217,20 +204,6 @@ fn a_default_deny_run_answers_initialize_and_names_the_missing_session_store() {
     );
 
     assert!(runner.finish().success());
-}
-
-// The world check sits in `main` itself, past what the unit tests of the
-// option parser reach. Neither path is opened: the refusal comes first.
-#[test]
-fn a_provider_component_is_refused_outside_the_core_world() {
-    let stderr = refusal(&[
-        "terminal",
-        "unused.wasm",
-        "--provider-component",
-        "unused-provider.wasm",
-    ]);
-
-    assert!(stderr.contains("only applies to the core world"), "{stderr}");
 }
 
 /// Bazel bakes the binary in as a path relative to the runfiles root, so it is
