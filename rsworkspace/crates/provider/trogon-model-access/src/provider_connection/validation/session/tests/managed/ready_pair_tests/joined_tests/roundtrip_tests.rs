@@ -10,13 +10,14 @@ use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
+    monitored_session_writer::MonitoredSessionWriterError,
     session_rpc::{HandoffRole, OwnedHandoffRole, PreissuedSenderRecovery, RegistryAssignmentPins, SenderReconnect},
     validation::session::{
         ApprovedLaunch, ApprovedPrimaryAccess, SENDER_RECOVERY_STREAM, SenderRecoveryJournal, SupervisedSessionScope,
         sender_recovery_subjects, tests::history::sealing_authority,
     },
 };
-use peers::{ChangeDuringOpen, PreparedPeer, assert_relay_busy, pending_reply, wait_past_enrollment};
+use peers::{ChangeDuringOpen, PairRefusal, PreparedPeer, assert_relay_busy, pending_reply, wait_past_enrollment};
 
 macro_rules! with_worker {
     ($peer:expr, |$worker:ident| $body:expr) => {
@@ -243,21 +244,25 @@ impl ManagedSession {
         if matches!(case, JoinedRpc::ManagedAssignedBothAutonomous) {
             // A mismatched issuer receipt must fail through the monitored entry
             // point before enrollment. The matching attempt can still run below.
-            let (launch, policy) = review_approvals.read(broker).await;
-            let PreparedPeer::Monitored(inputs) = Box::pin(prepare_worker(
-                reviewer,
-                review_routes,
-                &review_approvals,
-                launch,
-                policy,
-                turn::completions_authority(&review_routes.tenant),
-                true,
-                None,
-            ))
-            .await
-            else {
-                unreachable!()
+            let prepare_attempt = async |session: &ManagedSession, routes: &Arc<Routes>, issued: &approvals::Issued| {
+                let (launch, policy) = issued.read(broker).await;
+                let PreparedPeer::Monitored(inputs) = Box::pin(prepare_worker(
+                    session,
+                    routes,
+                    issued,
+                    launch,
+                    policy,
+                    turn::completions_authority(&routes.tenant),
+                    true,
+                    None,
+                ))
+                .await
+                else {
+                    unreachable!()
+                };
+                inputs
             };
+            let inputs = prepare_attempt(reviewer, review_routes, &review_approvals).await;
             let role = HandoffRole::Recipient {
                 rpc: &owner,
                 review: peers::repeat_connection(&review_config),
@@ -278,6 +283,78 @@ impl ManagedSession {
                 )))
             ));
             assert!(sessions.entry(&binding_key(&review_runtime)).await.unwrap().is_none());
+            assert_eq!(custody.audit.releases().len(), releases);
+
+            for refusal in [
+                PairRefusal::DuplicateTurn,
+                PairRefusal::MissingTurn,
+                PairRefusal::OtherBroker,
+                PairRefusal::OtherAttempt,
+                PairRefusal::Recovery,
+                PairRefusal::OtherInstallation,
+            ] {
+                let lead = prepare_attempt(self, routes, &sender_approvals).await;
+                let receiver = prepare_attempt(reviewer, review_routes, &review_approvals).await;
+                let fixture = issuer_fixture();
+                let mut candidate = fixture.monitored(
+                    js,
+                    lead.0,
+                    lead.1,
+                    HandoffRole::Sender {
+                        rpc: &owner,
+                        review: peers::repeat_connection(&lead_config),
+                        assignment: DirectAssignment::for_session(&review_runtime, "review-installed", "task".into())
+                            .unwrap()
+                            .when_enrolled(),
+                        journal: &journal,
+                        inventory: &sources,
+                        expected_revision: std::num::NonZeroU64::new(inventory[0].4.unwrap()).unwrap(),
+                    },
+                );
+                let intended = fixture.monitored(
+                    js,
+                    receiver.0,
+                    receiver.1,
+                    HandoffRole::Recipient {
+                        rpc: &owner,
+                        review: peers::repeat_connection(&review_config),
+                        assignment: PreissuedAssignment::Autonomous(
+                            ExpectedAssignment::for_session(&lead_runtime).unwrap(),
+                        ),
+                        inventory: &sources,
+                        expected_revision: std::num::NonZeroU64::new(inventory[1].4.unwrap()).unwrap(),
+                    },
+                );
+                refusal.substitute(&mut candidate, review_turn, &review_runtime);
+                if !matches!(refusal, PairRefusal::OtherInstallation) {
+                    // All local pin failures must be returned without waiting on either broker.
+                    let denied = futures_util::FutureExt::now_or_never(Box::pin(fixture.run_pair(candidate, intended)));
+                    assert!(
+                        matches!(denied, Some(Err(MonitoredSessionWriterError::Pair))),
+                        "{refusal:?}"
+                    );
+                    continue;
+                }
+                // A valid but nonreciprocal pin can only be detected after both inventory reads.
+                let denied =
+                    tokio::time::timeout(Duration::from_secs(30), Box::pin(fixture.run_pair(candidate, intended)))
+                        .await
+                        .unwrap();
+                assert!(
+                    matches!(
+                        denied,
+                        Err(MonitoredSessionWriterError::Handoff(
+                            PreissuedSessionReviewError::Review(TrustedPeerRunError::Assignment)
+                        ))
+                    ),
+                    "{denied:?}"
+                );
+            }
+            for runtime in [&lead_runtime, &review_runtime] {
+                assert!(sessions.entry(&binding_key(runtime)).await.unwrap().is_none());
+            }
+            assert_eq!(sender_stream.get_info().await.unwrap().state.messages, 0);
+            assert!(host.activity().await.unwrap().entries.is_empty());
             assert_eq!(custody.audit.releases().len(), releases);
         }
         let task = peer::assignment_text().await.unwrap();
@@ -391,6 +468,42 @@ impl ManagedSession {
             assert!(give_host.send(host).is_ok());
         };
         let run = async {
+            if !owned && matches!(sender, PreparedPeer::Monitored(_)) {
+                let (PreparedPeer::Monitored(lead), PreparedPeer::Monitored(receiver)) = (sender, review_worker) else {
+                    unreachable!("a monitored preissued sender requires a monitored recipient")
+                };
+                let fixture = issuer_fixture();
+                let sender = fixture.monitored(
+                    js,
+                    lead.0,
+                    lead.1,
+                    HandoffRole::Sender {
+                        rpc: &owner,
+                        review: lead_config,
+                        assignment,
+                        journal: &journal,
+                        inventory: &sources,
+                        expected_revision: std::num::NonZeroU64::new(inventory[0].4.unwrap()).unwrap(),
+                    },
+                );
+                let recipient = fixture.monitored(
+                    js,
+                    receiver.0,
+                    receiver.1,
+                    HandoffRole::Recipient {
+                        rpc: &owner,
+                        review: review_config,
+                        assignment: mode,
+                        inventory: &sources,
+                        expected_revision: std::num::NonZeroU64::new(inventory[1].4.unwrap()).unwrap(),
+                    },
+                );
+                let pair = async {
+                    assert_eq!(fixture.run_pair(sender, recipient).await.unwrap(), Some(()));
+                };
+                tokio::join!(Box::pin(pair), Box::pin(operate));
+                return take_host.await.unwrap();
+            }
             let review = async {
                 let result = if owned {
                     let inventory = OwnedSessionAssignment::from_inventory(&review, &review_config, &sources, u64::MAX)
@@ -517,17 +630,7 @@ impl ManagedSession {
                             }
                         };
                         match sender {
-                            PreparedPeer::Monitored(inputs) => {
-                                let role = HandoffRole::Sender {
-                                    rpc: &owner,
-                                    review: lead_config,
-                                    assignment,
-                                    journal: &journal,
-                                    inventory: &sources,
-                                    expected_revision: std::num::NonZeroU64::new(inventory[0].4.unwrap()).unwrap(),
-                                };
-                                Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role)).await
-                            }
+                            PreparedPeer::Monitored(_) => unreachable!("the paired supervisor runs both roles"),
                             PreparedPeer::Managed(worker) => {
                                 assert!(withdrawn);
                                 let role = HandoffRole::Sender {

@@ -11,6 +11,7 @@ use super::{
     DirectAssignment, DirectRecovery, TrustedPeerRun, TrustedPeerRunError, accept_direct_receipt,
     accept_recovery_receipt, require_assignment_text, require_direct_key, require_pending,
 };
+use crate::connector::ExpectedAssignment;
 
 const SENDER: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REVIEWER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -360,6 +361,49 @@ fn direct_recovery_refuses_out_of_scope_runs() -> Result<(), TrustedPeerRunError
         let other_pin = DirectRecovery::for_session(&other, "review-installed", 4)?;
         assert_eq!(other_pin.require_scope(&run()?), Err(TrustedPeerRunError::Assignment));
     }
+    Ok(())
+}
+
+#[test]
+fn direct_assignment_shares_route_with_matching_receiver_pin() -> Result<(), TrustedPeerRunError> {
+    let assignment = DirectAssignment::for_session(&recovery_target(), "review-installed", "task".into())?;
+    let expected = ExpectedAssignment::for_session(&mapping())?;
+    assert!(assignment.shares_route_with(&expected));
+    assert!(!assignment.shares_route_with(&ExpectedAssignment::for_session(&recovery_target())?));
+
+    for field in ["team", "collaboration", "tenant"] {
+        let mut other = mapping();
+        match field {
+            "team" => other.team_id = "other".into(),
+            "collaboration" => other.collaboration_ref = "other".into(),
+            _ => other.tenant_id = "other".into(),
+        }
+        assert!(!assignment.shares_route_with(&ExpectedAssignment::for_session(&other)?));
+    }
+    Ok(())
+}
+
+#[test]
+fn paired_routes_require_both_exact_peer_identities() -> Result<(), TrustedPeerRunError> {
+    let sender = run()?.with_direct_assignment(DirectAssignment::for_session(
+        &recovery_target(),
+        "review-installed",
+        "task".into(),
+    )?)?;
+    let recipient = |target, source| {
+        TrustedPeerRun::new(target, "checkout_review", NonZeroU32::MIN)?
+            .with_expected_assignment(ExpectedAssignment::for_session(&source)?)?
+            .handoff_route()
+    };
+    let route = sender.handoff_route()?;
+    assert!(route == recipient(recovery_target(), mapping())?);
+    let mut other = recovery_target();
+    other.native_session_id = "session-other".into();
+    assert!(route != recipient(other, mapping())?);
+    let mut other = mapping();
+    other.installation_id = "other-installation".into();
+    assert!(route != recipient(recovery_target(), other)?);
+    assert!(run()?.handoff_route().is_err());
     Ok(())
 }
 

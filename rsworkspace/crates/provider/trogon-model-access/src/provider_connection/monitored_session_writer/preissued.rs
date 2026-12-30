@@ -1,12 +1,14 @@
 //! One preissued or owner-issued Team handoff under the writer's invalidation watch.
 
+mod pair;
+
 use async_nats::jetstream::Context;
 use tokio_util::sync::CancellationToken;
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::SessionLeaseClientConfig;
 use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
 
-use super::super::session_rpc::{ManagedAssignment, SessionStorage};
+use super::super::session_rpc::{ManagedAssignment, PairGate, SessionStorage};
 use super::{MonitoredSessionWriter, MonitoredSessionWriterError};
 
 pub use super::super::session_rpc::{HandoffRole, OwnedHandoffRole};
@@ -28,7 +30,7 @@ pub struct MonitoredHandoff<'a, O, R = HandoffRole<'a>> {
 pub type MonitoredOwnedHandoff<'a, O> = MonitoredHandoff<'a, O, OwnedHandoffRole<'a>>;
 
 enum Dispatch<'a> {
-    Preissued(HandoffRole<'a>),
+    Preissued(HandoffRole<'a>, Option<PairGate>),
     Owned(OwnedHandoffRole<'a>),
 }
 
@@ -44,7 +46,36 @@ impl MonitoredSessionWriter {
     where
         O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
     {
-        handoff.run(shutdown, Dispatch::Preissued).await
+        handoff.run(shutdown, |role| Dispatch::Preissued(role, None)).await
+    }
+
+    /// Serve complementary fresh Sender and Recipient preissued handoffs under
+    /// independent invalidation watches. Rejects recovery roles, mismatched
+    /// tenants, shared Sessions and incoherent direct routes before any I/O.
+    /// Both workers compare the Project and exact directed Peer identities
+    /// from the two verified assignments before either can enroll.
+    /// Cancellation or either failure stops the sibling promptly. Only both
+    /// confirmed completions count as success. Never retries or detaches work.
+    pub async fn run_preissued_handoff_pair<O>(
+        left: MonitoredHandoff<'_, O>,
+        right: MonitoredHandoff<'_, O>,
+        shutdown: CancellationToken,
+    ) -> Result<Option<()>, MonitoredSessionWriterError>
+    where
+        O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+    {
+        pair::require_preissued_pair(&left, &right)?;
+        let (left_gate, right_gate) = PairGate::channel();
+        let left_stop = shutdown.child_token();
+        let right_stop = shutdown.child_token();
+        pair::confirm_both(
+            Box::pin(left.run(left_stop.clone(), |role| Dispatch::Preissued(role, Some(left_gate)))),
+            Box::pin(right.run(right_stop.clone(), |role| Dispatch::Preissued(role, Some(right_gate)))),
+            shutdown,
+            left_stop,
+            right_stop,
+        )
+        .await
     }
 
     /// Serve one owner-issued handoff under the same invalidation watch as
@@ -69,7 +100,7 @@ where
     async fn run(
         self,
         shutdown: CancellationToken,
-        dispatch: fn(R) -> Dispatch<'a>,
+        dispatch: impl FnOnce(R) -> Dispatch<'a>,
     ) -> Result<Option<()>, MonitoredSessionWriterError> {
         let Self {
             monitor,
@@ -87,7 +118,9 @@ where
                 .await
                 .map_err(|_| MonitoredSessionWriterError::Attach)?;
             match dispatch(role) {
-                Dispatch::Preissued(role) => Box::pin(worker.run_handoff_once(team, role, stop.cancelled())).await,
+                Dispatch::Preissued(role, gate) => {
+                    Box::pin(worker.run_handoff_with_gate(team, role, gate, stop.cancelled())).await
+                }
                 Dispatch::Owned(role) => Box::pin(worker.run_owned_handoff_once(team, role, stop.cancelled())).await,
             }
             .map_err(MonitoredSessionWriterError::Handoff)

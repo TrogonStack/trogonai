@@ -16,6 +16,8 @@ pub use owned::{OwnedSessionReply, OwnedSessionTurn};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod handoff;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
+mod pair_gate;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
 mod preissued_review;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_record;
@@ -23,6 +25,8 @@ mod sender_record;
 mod sender_recovery;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use handoff::{HandoffRole, OwnedHandoffRole};
+#[cfg(any(test, all(feature = "trusted-acp-peer", feature = "session-monitor")))]
+pub(super) use pair_gate::PairGate;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use preissued_review::{
     OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError,

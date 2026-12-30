@@ -13,7 +13,7 @@ mod recovery;
 mod tests;
 
 use direct::Sender;
-pub use direct::{DirectAssignment, DirectRecovery};
+pub use direct::{DirectAssignment, DirectRecovery, HandoffRoute};
 pub use one_shot::{run_enrolled_once, run_enrolled_sender_once};
 pub use recovery::recover_enrolled_sender_once;
 

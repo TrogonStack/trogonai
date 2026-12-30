@@ -140,6 +140,7 @@ pub(super) enum LaunchInventory<'a> {
     Preissued,
     /// Confirm the issuer receipt and both runtime owners at a pinned revision.
     Checked {
+        gate: Option<super::pair_gate::PairGate>,
         inventory: &'a TeamRuntimeInventory,
         expected_revision: NonZeroU64,
     },
@@ -202,6 +203,7 @@ async fn claim_launch(
     match inventory {
         LaunchInventory::Preissued => Ok(OwnedPeerLaunch::from_preissued(ready, broker, js, peer).await?),
         LaunchInventory::Checked {
+            gate: _,
             inventory,
             expected_revision,
         } => {
@@ -284,7 +286,7 @@ fn assign_enrolled_run(
 }
 
 async fn prepare_installed_peer<'a>(
-    inventory: LaunchInventory<'_>,
+    mut inventory: LaunchInventory<'_>,
     role: TurnRole<'a>,
     ready: &VerifiedReadyRoute,
     access: Arc<ApprovedPrimaryAccess>,
@@ -302,9 +304,16 @@ async fn prepare_installed_peer<'a>(
     } = review;
     let confirm_reply = matches!(&role, TurnRole::Sender(..));
     let owned = matches!(inventory, LaunchInventory::Owned(_));
+    let gate = match &mut inventory {
+        LaunchInventory::Checked { gate, .. } => gate.take(),
+        _ => None,
+    };
     let launch = claim_launch(inventory, ready, broker, js, peer).await?;
     let retention = sender_retention(&role, access, &launch, owned)?;
     let (launch, run) = assign_enrolled_run(role, launch, acp_prefix, client.clone(), ready)?;
+    if let Some(gate) = gate {
+        gate.confirm(&ready.identity().project_id().value, &run).await?;
+    }
     Ok(PreparedInstalledPeer {
         launch,
         turn: InstalledTurn {

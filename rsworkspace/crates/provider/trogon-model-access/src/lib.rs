@@ -5,6 +5,10 @@
 #[path = "../../../harness/trogonai-harness-wasmtime-host/tests/support/artifacts.rs"]
 mod guest_artifacts;
 
+#[cfg(test)]
+#[path = "../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
+mod session_lease_custody;
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_registration;
 

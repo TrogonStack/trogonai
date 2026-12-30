@@ -10,6 +10,7 @@ use trogon_team_nats::TeamRuntimeInventory;
 use trogon_team_rpc::DirectAssignment;
 
 use super::super::validation::session::{ApprovedLaunch, ReadyEvidenceReader, SenderRecoveryJournal};
+use super::pair_gate::PairGate;
 use super::preissued_review::{LaunchInventory, TurnRole};
 use super::{
     ManagedSessionWorker, OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview,
@@ -93,6 +94,16 @@ where
         role: HandoffRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        self.run_handoff_with_gate(team, role, None, shutdown).await
+    }
+
+    pub(in crate::provider_connection) async fn run_handoff_with_gate(
+        self,
+        team: &async_nats::jetstream::Context,
+        role: HandoffRole<'_>,
+        gate: Option<PairGate>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
         let (rpc, review, inventory, expected_revision, turn) = match role {
             HandoffRole::Recipient {
                 rpc,
@@ -127,6 +138,7 @@ where
             }
         };
         let checked = LaunchInventory::Checked {
+            gate,
             inventory,
             expected_revision,
         };

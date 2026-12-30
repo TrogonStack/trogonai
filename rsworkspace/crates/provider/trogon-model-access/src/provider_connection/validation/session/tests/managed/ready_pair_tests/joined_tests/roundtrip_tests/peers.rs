@@ -86,3 +86,58 @@ pub(super) fn repeat_connection(source: &PreissuedSessionReview) -> PreissuedSes
         turn_id: source.turn_id,
     }
 }
+
+#[derive(Debug)]
+pub(super) enum PairRefusal {
+    DuplicateTurn,
+    MissingTurn,
+    OtherBroker,
+    OtherAttempt,
+    Recovery,
+    OtherInstallation,
+}
+
+impl PairRefusal {
+    pub(super) fn substitute(
+        &self,
+        sender: &mut crate::provider_connection::monitored_session_writer::MonitoredHandoff<'_, plan::RecoveryOwners>,
+        recipient_turn: uuid::Uuid,
+        target: &trogon_team_nats::TrustedTeamSessionRuntime,
+    ) {
+        let HandoffRole::Sender {
+            review,
+            journal,
+            assignment,
+            ..
+        } = &mut sender.role
+        else {
+            unreachable!()
+        };
+        match self {
+            Self::DuplicateTurn => review.turn_id = recipient_turn,
+            Self::MissingTurn => review.turn_id = uuid::Uuid::nil(),
+            Self::OtherBroker => review.broker = VerifiedBrokerAccount::from_verified("another-account").unwrap(),
+            Self::OtherAttempt => sender.assignment.access.attempt.push_str("-other"),
+            Self::Recovery => {
+                let journal = *journal;
+                sender.role = HandoffRole::RecoverSender {
+                    journal,
+                    connection: SenderReconnect {
+                        broker: review.broker.clone(),
+                        peer: review.peer.clone(),
+                        client: review.client.clone(),
+                        acp_prefix: review.acp_prefix.clone(),
+                        reviewer: target.clone(),
+                    },
+                };
+            }
+            Self::OtherInstallation => {
+                let mut other = target.clone();
+                other.installation_id = "replaced-installation".into();
+                *assignment = DirectAssignment::for_session(&other, "review-installed", "task".into())
+                    .unwrap()
+                    .when_enrolled();
+            }
+        }
+    }
+}

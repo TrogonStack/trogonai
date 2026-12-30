@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use trogon_peer::{IdempotencyKey, MessageId, PeerId};
+use trogon_peer::{CollaborationRef, IdempotencyKey, MessageId, PeerId};
 use trogon_peer_context::MAX_MESSAGE_BYTES;
 use trogon_peer_nats::PeerRpcClient;
 use trogon_team_nats::TrustedTeamSessionRuntime;
@@ -12,7 +12,7 @@ use trogonai_proto::peers::v1alpha1::{
 };
 
 use super::{TrustedPeerRun, TrustedPeerRunError, enrollment_identity};
-use crate::connector::ExpectedReply;
+use crate::connector::{ExpectedAssignment, ExpectedReply};
 
 /// Identify a prior direct send without retaining its private text.
 ///
@@ -158,8 +158,49 @@ impl DirectAssignment {
         self
     }
 
+    /// Check only the common scope and distinct destination and source pins.
+    /// This cannot prove either pin matches its intended worker. Compare
+    /// [`TrustedPeerRun::handoff_route`] on both sides after resolving inventory.
+    pub fn shares_route_with(&self, expected: &ExpectedAssignment) -> bool {
+        self.recovery.tenant == expected.tenant
+            && self.recovery.team == expected.team
+            && self.recovery.collaboration == expected.collaboration
+            && self.recovery.reviewer != expected.sender
+    }
+
     pub(super) fn require_scope(&self, run: &TrustedPeerRun) -> Result<(), TrustedPeerRunError> {
         self.recovery.require_scope(run)
+    }
+}
+
+/// Opaque directed route for comparing two verified enrollment mappings.
+/// Contains no assignment text, request key or connection credentials.
+#[derive(Clone, Eq, PartialEq)]
+pub struct HandoffRoute {
+    sender: PeerId,
+    recipient: PeerId,
+    tenant: String,
+    team: String,
+    collaboration: CollaborationRef,
+}
+
+impl TrustedPeerRun {
+    /// Derive both endpoints from this run's verified identity and its
+    /// opposite pin. A recovery or an unpinned run cannot start a pair.
+    pub fn handoff_route(&self) -> Result<HandoffRoute, TrustedPeerRunError> {
+        let own = self.identity.peer_id();
+        let (sender, recipient) = match (&self.sender, &self.assignment) {
+            (Some(Sender::Direct(request)), None) => (own, request.recovery.reviewer()),
+            (None, Some(expected)) => (&expected.sender, own),
+            _ => return Err(TrustedPeerRunError::Assignment),
+        };
+        Ok(HandoffRoute {
+            sender: sender.clone(),
+            recipient: recipient.clone(),
+            tenant: self.identity.owner().tenant().as_str().to_owned(),
+            team: self.team.value.clone().ok_or(TrustedPeerRunError::Assignment)?,
+            collaboration: self.collaboration.clone(),
+        })
     }
 }
 

@@ -3,11 +3,10 @@
 //! key custody. Only the scheduler can approve the retained start command.
 
 mod cluster;
-#[path = "../../../../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
-mod custody;
 mod history;
 mod plan;
 
+use crate::session_lease_custody as custody;
 use std::cell::Cell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 

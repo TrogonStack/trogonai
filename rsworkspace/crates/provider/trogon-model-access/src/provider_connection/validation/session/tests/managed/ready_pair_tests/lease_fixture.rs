@@ -3,9 +3,6 @@
 //! seals the initial history. Each supervisor connects again on replacement.
 //! Only the key custody adapters are in memory.
 
-#[path = "../../../../../../../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
-mod custody;
-
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -44,7 +41,9 @@ use crate::provider_connection::monitored_session_writer::{
 use crate::provider_connection::session_rpc::{ManagedAssignment, PreissuedSessionReviewError, SessionStorage};
 use crate::provider_connection::session_writer::{ManagedSessionFactCodec, ManagedSessionWriter};
 
-use custody::{FakeCurrent, FakeHistory, FakeTiers, FixtureAdmission, SharedKms, install_platform};
+use crate::session_lease_custody::{
+    FakeCurrent, FakeHistory, FakeTiers, FixtureAdmission, SharedKms, install_platform,
+};
 
 /// Catch-up and shutdown bound for fixture watches and the lease server.
 const WAIT: Duration = Duration::from_secs(15);
@@ -428,7 +427,15 @@ impl LeaseFixture {
         )
     }
 
-    fn monitored<'a, R>(
+    pub(super) async fn run_pair(
+        &self,
+        sender: MonitoredHandoff<'_, super::super::plan::RecoveryOwners>,
+        recipient: MonitoredHandoff<'_, super::super::plan::RecoveryOwners>,
+    ) -> Result<Option<()>, MonitoredSessionWriterError> {
+        MonitoredSessionWriter::run_preissued_handoff_pair(sender, recipient, self.shutdown.child_token()).await
+    }
+
+    pub(super) fn monitored<'a, R>(
         &'a self,
         team: &'a async_nats::jetstream::Context,
         storage: SessionStorage,

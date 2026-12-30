@@ -42,6 +42,9 @@ pub enum MonitoredSessionWriterError {
     #[cfg(any(test, feature = "trusted-acp-peer"))]
     #[error("managed Session handoff failed")]
     Handoff(#[source] super::session_rpc::PreissuedSessionReviewError),
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    #[error("managed Session handoff pair was refused")]
+    Pair,
     #[error("Session writer monitor could not connect")]
     MonitorConnection,
     #[error("Session invalidation monitor did not catch up before the startup deadline")]
