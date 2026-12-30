@@ -15,6 +15,7 @@ pub(super) fn refusal(response: &mut HttpResponse, requests: &Arc<Requests>) -> 
     let status = response.status;
     let fallback = match status {
         400 | 422 => ProviderFailure::InvalidRequest,
+        402 => ProviderFailure::HttpError,
         429 => ProviderFailure::RateLimited,
         408 | 504 => return ProviderFailure::Timeout,
         _ => return ProviderFailure::HttpError,
@@ -61,7 +62,7 @@ fn classify(status: u16, bytes: &[u8]) -> Option<ProviderFailure> {
         400 | 422 if body["error"]["code"] == "context_length_exceeded" => {
             Some(ProviderFailure::ContextCapacityExceeded)
         }
-        429 if names_quota_exhaustion(body.as_object()?) => Some(ProviderFailure::QuotaExhausted),
+        402 | 429 if names_quota_exhaustion(body.as_object()?) => Some(ProviderFailure::QuotaExhausted),
         _ => None,
     }
 }

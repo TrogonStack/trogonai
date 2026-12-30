@@ -43,6 +43,10 @@ impl Turn {
         } else {
             "openai-chat-completions"
         };
+        Self::start_with_protocol(window, options, script, protocol)
+    }
+
+    fn start_with_protocol(window: usize, options: Value, script: ScriptedTransport, protocol: &str) -> Self {
         let registry = Registry::parse_json(&json!({"localproxy":{
             "protocol":protocol,"base_url":"http://127.0.0.1:8123/v1",
             "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
@@ -130,6 +134,49 @@ impl Turn {
     fn body(&self, index: usize) -> Value {
         serde_json::from_slice(self.proxy.sent()[index].body.as_deref().unwrap()).unwrap()
     }
+}
+
+fn assert_refusal(protocol: &str, reply: ScriptedReply, expected: &str) {
+    let mut turn = Turn::start_with_protocol(
+        4096,
+        json!({"version":1,"maxSteps":1}),
+        ScriptedTransport::new().answering(reply),
+        protocol,
+    );
+    turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert_eq!(turn.last()["error"]["data"]["code"], expected);
+}
+
+#[test]
+fn hosted_refusal_recognizes_only_explicit_billing_errors_on_messages_402() {
+    let billing = br#"{"type":"error","error":{"type":"billing_error","message":"Billing issue."}}"#;
+    let other = br#"{"type":"error","error":{"type":"other","message":"billing_error"}}"#;
+    assert_refusal(
+        "anthropic-messages",
+        ScriptedReply::new(402).body(billing),
+        "PROVIDER_QUOTA_EXHAUSTED",
+    );
+    assert_refusal(
+        "anthropic-messages",
+        ScriptedReply::new(402).body(other),
+        "PROVIDER_HTTP_ERROR",
+    );
+}
+
+#[test]
+fn hosted_refusal_requires_a_complete_quota_body_at_the_byte_limit() {
+    let mut quota = br#"{"error":{"code":"insufficient_quota"}}"#.to_vec();
+    quota.resize(64 * 1024, b' ');
+    let complete = ScriptedReply::new(429).body(&quota);
+    let oversized = ScriptedReply::new(429).chunks([quota.into(), " ".into()]);
+    assert_refusal("openai-chat-completions", complete.clone(), "PROVIDER_QUOTA_EXHAUSTED");
+    assert_refusal("openai-chat-completions", oversized, "PROVIDER_RATE_LIMITED");
+    assert_refusal(
+        "openai-chat-completions",
+        complete.failing_body(HttpError::StreamStalled),
+        "PROVIDER_RATE_LIMITED",
+    );
 }
 
 fn completion(delta: Value, finish: &str) -> ScriptedReply {

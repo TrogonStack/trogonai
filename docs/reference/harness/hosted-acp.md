@@ -367,10 +367,11 @@ The launcher omits the provider's diagnostic text.
 
 | Code | Host action |
 | --- | --- |
-| `CONTEXT_CAPACITY_EXCEEDED` | Rebuild a shorter history, keeping tool calls and their results together. This covers local overflow and a provider's explicit `context_length_exceeded`. |
+| `CONTEXT_CAPACITY_EXCEEDED` | Rebuild a shorter history, keeping tool calls and their results together. This covers local overflow and `context_length_exceeded` in an HTTP 400 or 422 body or a failed Responses envelope returned over HTTP 2xx. |
 | `PROVIDER_INVALID_REQUEST` | Correct the request before another attempt. |
 | `PROVIDER_RATE_LIMITED` | Check the proxy's retry policy and wait for capacity. |
 | `PROVIDER_QUOTA_EXHAUSTED` | Check the account balance or spending limit. Waiting for the rate limit to reset cannot restore credit. |
+| `PROVIDER_HTTP_ERROR` | Check the proxy logs for the HTTP status and any completed actions before retrying. For HTTP 413, check the request size limit. |
 | `PROVIDER_TIMEOUT`, `PROVIDER_OUTCOME_UNKNOWN`, `PROVIDER_STREAM_INTERRUPTED` | Reconcile previous actions and proxy receipts before retrying. |
 
 Other [provider failures](protocols.md) include `PROVIDER_CONNECTION_FAILED`
