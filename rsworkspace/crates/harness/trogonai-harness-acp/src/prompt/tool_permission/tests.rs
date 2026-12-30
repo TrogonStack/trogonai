@@ -65,14 +65,14 @@ fn advertised(names: &[&str]) -> Vec<ToolName> {
 }
 
 struct ReviewTurn {
-    tool_calls: [ToolCall; 1],
+    call: ToolCall,
     root_message: String,
 }
 
 impl ReviewTurn {
     fn init(root_text: &str, call: ToolCall) -> Self {
         Self {
-            tool_calls: [call],
+            call,
             root_message: root_text.to_owned(),
         }
     }
@@ -81,7 +81,7 @@ impl ReviewTurn {
         ReviewTurnContext {
             model,
             pending_assistant,
-            target_call_id: &self.tool_calls[0].id,
+            target_call_id: &self.call.id,
             origin: ReviewOrigin::Root,
             review_attempt_available: true,
             trusted_root_context: &self.root_message,
