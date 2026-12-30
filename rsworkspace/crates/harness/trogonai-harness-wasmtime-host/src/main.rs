@@ -142,6 +142,7 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
             let state = with_provider_component(
                 with_telemetry(denied_with_process_stdio(), export),
                 provider_component,
+                &world,
                 configuration.as_deref(),
             )?;
             if world == "terminal" {
@@ -166,6 +167,7 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
             let state = with_provider_component(
                 with_telemetry(state, export),
                 provider_component,
+                &world,
                 configuration.as_deref(),
             )?;
             native_mcp::run(options.mcp_stdio_config.as_deref(), state, async |state| {
@@ -335,7 +337,7 @@ fn prepare_headless(arguments: Vec<String>) -> Result<PreparedHeadless, headless
     // one is a flag error, reported before the component is loaded.
     let provider = match options.provider_component.take() {
         Some(path) => {
-            let model = provider_component_model(options.configuration.as_deref())
+            let model = provider_component_model("headless", options.configuration.as_deref())
                 .map_err(|error| usage(format!("{error:#}")))?;
             Some((path, model))
         }
@@ -405,20 +407,28 @@ fn denied_with_process_stdio() -> HostState {
     HostState::denied_with_wasi(wasmtime_wasi::WasiCtx::builder().inherit_stdio().build())
 }
 
-/// The one model a provider component is granted: the guest's `defaultModel`.
-///
-/// The grant binds a single model and the host refuses any other the component
-/// advertises, so the model the guest will ask for is the one to grant.
-fn provider_component_model(configuration: Option<&[u8]>) -> anyhow::Result<trogonai_harness_types::ModelId> {
+/// The terminal decodes a launch document. Core and headless decode session defaults.
+fn provider_component_model(
+    world: &str,
+    configuration: Option<&[u8]>,
+) -> anyhow::Result<trogonai_harness_types::ModelId> {
+    let field = match world {
+        "terminal" => "model",
+        "core" | "headless" => "defaultModel",
+        _ => bail!("unknown provider world {world:?}"),
+    };
     let model = configuration
         .map(serde_json::from_slice::<serde_json::Value>)
         .transpose()
         .context("--configuration is not a JSON document")?
         .as_ref()
-        .and_then(|value| value.get("defaultModel"))
+        .and_then(|value| value.get(field))
         .and_then(serde_json::Value::as_str)
+        .map(|name| if world == "terminal" { name.trim() } else { name })
         .map(str::to_owned)
-        .context("--provider-component needs --configuration with a \"defaultModel\" the component serves")?;
+        .with_context(|| {
+            format!("--provider-component needs --configuration with a \"{field}\" the component serves")
+        })?;
     Ok(trogonai_harness_types::ModelId::new(model)?)
 }
 
@@ -469,12 +479,13 @@ fn load_provider_service(
 fn with_provider_component(
     state: HostState,
     path: Option<std::path::PathBuf>,
+    world: &str,
     configuration: Option<&[u8]>,
 ) -> anyhow::Result<HostState> {
     let Some(path) = path else {
         return Ok(state);
     };
-    let model = provider_component_model(configuration)?;
+    let model = provider_component_model(world, configuration)?;
     let service = load_provider_service(&path, model)?;
     Ok(state.with_provider_service(std::sync::Arc::new(service)))
 }

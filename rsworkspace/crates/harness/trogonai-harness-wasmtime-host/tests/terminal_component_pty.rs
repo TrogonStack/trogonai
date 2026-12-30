@@ -476,7 +476,7 @@ fn terminal_component_answers_a_prompt_through_a_provider_component_on_a_real_pt
         &component,
         &home,
         slave,
-        Some(r#"{"defaultModel":"reference/offline"}"#),
+        Some(r#"{"model":"reference/offline"}"#),
         Some(&provider),
     );
 

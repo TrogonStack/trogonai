@@ -154,7 +154,8 @@ with `McpBrokerHandle::channel`, install the handle with
 The `core`, `terminal` and `headless` runners accept
 `--provider-component <path.wasm>` with or without `--native`. The selected
 `stream-provider` replaces the host's gateway provider. The host grants only
-the `defaultModel` named in `--configuration`. It rejects a missing model
+the model named in `--configuration`. Use `model` for the terminal launch document
+and `defaultModel` for core and headless sessions. It rejects a missing model
 or a component that advertises another model. With
 `rsworkspace/target/components/trogonai-reference-provider.wasm` and
 `{"defaultModel":"reference/offline"}` a headless ACP turn runs with no network

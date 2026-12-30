@@ -197,14 +197,25 @@ fn a_provider_component_is_named_once_and_does_not_need_native_mode() {
 }
 
 #[test]
+fn terminal_provider_grants_follow_the_launch_document_model() {
+    let launch = br#"{"model":" reference/offline "}"#;
+    let model = provider_component_model("terminal", Some(launch)).expect("a terminal model");
+    assert_eq!(model.as_str(), "reference/offline");
+    assert!(provider_component_model("terminal", Some(br#"{"defaultModel":"reference/offline"}"#)).is_err());
+    assert!(provider_component_model("terminal", None).is_err());
+    assert!(provider_component_model("headless", Some(launch)).is_err());
+}
+
+#[test]
 fn a_provider_component_is_granted_the_configured_default_model() {
-    let model = provider_component_model(Some(br#"{"defaultModel":"reference/offline"}"#)).expect("a default model");
+    let model =
+        provider_component_model("core", Some(br#"{"defaultModel":"reference/offline"}"#)).expect("a default model");
     assert_eq!(model.as_str(), "reference/offline");
 
-    assert!(provider_component_model(None).is_err());
-    assert!(provider_component_model(Some(b"not json")).is_err());
-    assert!(provider_component_model(Some(br#"{"model":"reference/offline"}"#)).is_err());
-    assert!(provider_component_model(Some(br#"{"defaultModel":7}"#)).is_err());
+    assert!(provider_component_model("core", None).is_err());
+    assert!(provider_component_model("core", Some(b"not json")).is_err());
+    assert!(provider_component_model("core", Some(br#"{"model":"reference/offline"}"#)).is_err());
+    assert!(provider_component_model("core", Some(br#"{"defaultModel":7}"#)).is_err());
 }
 
 #[test]

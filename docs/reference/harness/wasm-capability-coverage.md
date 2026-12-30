@@ -83,7 +83,7 @@ Capabilities never declared on any active `ComponentProfile`: `OauthStore`,
 - **Runner (`trogonai-harness-wasmtime-host`) flag scope:**
   - `--script-sandbox`, `--lsp-component` and `--mcp-stdio-config` require `--native` on `core`, `terminal` and `headless`.
   - `--terminal-journal`: `terminal` only (refused on `core` and `headless`).
-  - `--provider-component` requires a configured `defaultModel` on `core`, `terminal` and `headless`. It can run without `--native`.
+  - `--provider-component` requires `model` on `terminal` and `defaultModel` on `core` and `headless`. It can run without `--native`.
   - `--tool-component` and `--allow-workspace-files`: require `--native`; refuse duplicate tool names including collisions with native `workspace_execute`.
 
 ## Intentional restrictions vs missing wiring
