@@ -32,7 +32,7 @@ pub const BOUNDARY_INVENTORY: &[BoundaryOwnership] = &[
     active(Boundary::DesktopOpen, Location::RoleComponent, Location::NativeHost),
     active(Boundary::OutboundHttp, Location::EmbedGuest, Location::NativeHost),
     unsupported(Boundary::Authentication, Location::EmbedGuest, Location::NativeHost),
-    unsupported(Boundary::McpClient, Location::EmbedGuest, Location::NativeHost),
+    active(Boundary::McpClient, Location::EmbedGuest, Location::NativeHost),
     unsupported(Boundary::McpInteraction, Location::NativeHost, Location::EmbedGuest),
     active(Boundary::RequestContext, Location::EmbedGuest, Location::NativeHost),
     active(Boundary::Instructions, Location::EmbedGuest, Location::NativeHost),

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Check hosted comparison accounting and worker isolation prerequisites"
+set -euo pipefail
+
+cd "${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}/experiments/harness-benchmarks/hosted-comparison"
+bash -n linux-worker
+python3 -B -m unittest
+node --test test_preflight.mjs

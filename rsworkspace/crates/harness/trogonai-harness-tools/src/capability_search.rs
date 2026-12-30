@@ -373,6 +373,7 @@ pub struct CapabilitySearchTool {
     catalog: Option<Arc<dyn DynamicToolCatalog>>,
     max_tool_result_bytes: usize,
     authorities: SharedSymlinkAuthorities,
+    no_skills: bool,
 }
 
 impl std::fmt::Debug for CapabilitySearchTool {
@@ -414,6 +415,7 @@ impl CapabilitySearchTool {
             catalog: None,
             max_tool_result_bytes: OutputLimit::DEFAULT.max_bytes,
             authorities: SharedSymlinkAuthorities::default(),
+            no_skills: false,
         }
     }
 
@@ -444,6 +446,14 @@ impl CapabilitySearchTool {
         self.max_tool_result_bytes = max_bytes;
         self
     }
+
+    /// Search MCP tools only. Skill files stay unread and the skill side is empty.
+    #[must_use]
+    pub fn without_skills(mut self) -> Self {
+        self.no_skills = true;
+        self
+    }
+
     /// Searches with the caller's captured MCP authority and existing skill configuration.
     ///
     /// # Errors
@@ -458,7 +468,8 @@ impl CapabilitySearchTool {
         let input = decode(&arguments).map_err(ToolError::Failed)?;
         let output_cap = self.max_tool_result_bytes.min(LARGE_RESULT_THRESHOLD_BYTES);
         let request = input.request();
-        let searches_skills = request.includes(trogonai_harness_tooling::capability_retrieval::Domain::Skill);
+        let searches_skills =
+            !self.no_skills && request.includes(trogonai_harness_tooling::capability_retrieval::Domain::Skill);
         let searches_mcp = request.includes(trogonai_harness_tooling::capability_retrieval::Domain::Mcp);
         let domain_cap = if searches_skills && searches_mcp && output_cap > 512 {
             (output_cap - 512) / 2

@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import errno
 import hashlib
 import http.client
 import json
@@ -157,6 +158,34 @@ def hosted_environment(url, model, component):
     return env
 
 
+def isolated_worker():
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
+    loopback = {name for _, name in socket.if_nameindex()} == {"lo"}
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.settimeout(1)
+        # TEST-NET-1 has no public service. Only a local routing refusal counts.
+        try:
+            blocked = loopback and probe.connect_ex(("192.0.2.1", 443)) == errno.ENETUNREACH
+        except OSError:
+            blocked = False
+    return dict(non_root=os.geteuid() != 0, no_capabilities=int(status["CapEff"], 16) == 0,
+                no_new_privileges=status["NoNewPrivs"].strip() == "1",
+                read_only_root=bool(os.statvfs("/").f_flag & os.ST_RDONLY),
+                loopback_only=loopback,
+                outbound_unreachable=blocked)
+
+
+def remaining_worker_processes():
+    # The private PID namespace contains only Docker init and the driver between batches.
+    deadline = time.monotonic() + 1
+    while True:
+        remaining = sum(entry.name.isdecimal() and int(entry.name) not in (1, os.getpid())
+                        for entry in Path("/proc").iterdir())
+        if not remaining or time.monotonic() >= deadline:
+            return remaining
+        time.sleep(0.01)
+
+
 def verify_supervisor(args):
     env = hosted_environment("http://127.0.0.1:1/v1", args.model, args.component or "embedded")
     budget_ms = 100
@@ -268,6 +297,7 @@ def run_process(args, server, name, history, prompt):
                     if trial["case"] == "cancel" and name != "pi" and not output:
                         send(jsonrpc="2.0", method="session/cancel", params=dict(sessionId=session))
                     output += text
+            trial["terminal"] = time.monotonic()
             if not process.stdin.closed:
                 process.stdin.close()
             if process.wait(timeout=max(0, deadline - time.monotonic())) or list(Path(home).iterdir()):
@@ -299,15 +329,17 @@ def trial(args, name, case, history, prompt, initial, index):
             ok = run_process(args, server, name, history, prompt)
             row["passed"] = ok and state.get("matched", False) and state["attempts"] == 1
         except (KeyError, ValueError, OSError, subprocess.TimeoutExpired, queue.Empty) as error:
-            row["failure"] = type(error).__name__
+            row["failure"] = "timeout" if isinstance(error, (queue.Empty, subprocess.TimeoutExpired)) else type(error).__name__
         finally:
             server.shutdown()
             worker.join()
     for timestamp, field in [("initialized", "initialize_ms"), ("request_time", "request_ms"),
-                             ("first_text_time", "first_text_ms"), ("end", "exit_ms")]:
+                             ("first_text_time", "first_text_ms"), ("terminal", "terminal_ms"), ("end", "exit_ms")]:
         if timestamp in state:
             row[field] = round(1000 * (state[timestamp] - state["start"]), 2)
     row["attempts"] = state.get("attempts", 0)
+    if case == "cancel" and "terminal" in state and "first_text_time" in state:
+        row["cancel_to_terminal_ms"] = round(1000 * (state["terminal"] - state["first_text_time"]), 2)
     if "pi_versions" in state:
         row["pi_versions"] = state["pi_versions"]
     if "request" in state:
@@ -333,11 +365,34 @@ def totals(runs):
         return None
 
     passed = sum(row["passed"] for row in runs)
+    prompt, cached = total("input_tokens"), total("cached_tokens")
     cost = total("priced_usd")
     return dict(trials=len(runs), passed=passed,
-                input_tokens=total("input_tokens"), cached_tokens=total("cached_tokens"),
+                input_tokens=prompt, cached_tokens=cached,
+                uncached_tokens=prompt - cached if prompt is not None and cached is not None else None,
+                cache_read_fraction=cached / prompt if prompt and cached is not None else None,
                 output_tokens=total("output_tokens"),
                 usd_per_success=cost / passed if cost is not None and passed else None)
+
+
+def distribution(rows, field):
+    values = sorted(row[field] for row in rows if field in row and row["passed"])
+    return dict(samples=len(values), median_ms=statistics.median(values) if values else None,
+                p95_ms=values[math.ceil(len(values) * 0.95) - 1] if values else None)
+
+
+def summarize(runs):
+    answers = [r for r in runs if r["case"] in ("initial", "extended", "edited", "trimmed")]
+    batches = {(r["round"], r["case"]): r["batch_seconds"] for r in answers}
+    elapsed = sum(batches.values())
+    return dict(**totals(runs), **distribution(answers, "first_text_ms"),
+                startup=distribution(answers, "initialize_ms"),
+                completion=distribution(answers, "terminal_ms"),
+                shutdown_included=distribution(answers, "exit_ms"),
+                cancellation=distribution(runs, "cancel_to_terminal_ms"),
+                answers_per_active_second=sum(r["passed"] for r in answers) / elapsed if elapsed else None,
+                by_case={case: totals([r for r in runs if r["case"] == case])
+                         for case in sorted({r["case"] for r in runs})})
 
 
 def run_trials(args, names):
@@ -345,7 +400,8 @@ def run_trials(args, names):
     with ThreadPoolExecutor(max_workers=args.concurrency) as pool:
         for index in range(args.rounds):
             previous = {}
-            order = names if index % 2 == 0 else names[::-1]
+            offset = index % len(names)
+            order = names[offset:] + names[:offset]
             inputs = {}
             seeds = {}
             for condition, name in enumerate(names):
@@ -356,13 +412,19 @@ def run_trials(args, names):
                     inputs[name, client] = workloads(seed) + ([] if args.live_port else faults)
             for position in range(len(inputs[names[0], 0])):
                 for name in order:
+                    batch_start = time.monotonic()
                     futures = []
                     for client in range(args.concurrency):
                         case, history, prompt = inputs[name, client][position]
                         futures.append(pool.submit(trial, args, name, case, history, prompt,
                                                    previous.get((name, client)), index))
-                    for client, future in enumerate(futures):
-                        row, request = future.result()
+                    results = [future.result() for future in futures]
+                    batch_seconds = time.monotonic() - batch_start
+                    remaining = remaining_worker_processes() if args.isolated_image else None
+                    for client, (row, request) in enumerate(results):
+                        if remaining is not None:
+                            row["remaining_processes_after_batch"] = remaining
+                        row["batch_seconds"] = batch_seconds
                         row["client"] = client
                         row["workload_seed"] = seeds[name, client]
                         if row["case"] == "initial":
@@ -379,6 +441,8 @@ def main():
     parser.add_argument("--baseline-agent", type=Path, help="another launcher for the same --component file")
     parser.add_argument("--embedded", action="store_true", help="also run the bundled hosted guest")
     parser.add_argument("--verify-supervisor", action="store_true")
+    parser.add_argument("--isolated-image", help="require the Linux container isolation checks")
+    parser.add_argument("--require-usage", action="store_true", help="fail closed on missing cache or price evidence")
     parser.add_argument("--model", default="sample")
     parser.add_argument("--concurrency", type=int, default=1)
     parser.add_argument("--rounds", type=int, default=3)
@@ -386,6 +450,17 @@ def main():
     parser.add_argument("--live-port", type=int)
     parser.add_argument("--prices", nargs=3, type=float, metavar=("INPUT", "CACHED", "OUTPUT"))
     args = parser.parse_args()
+    if args.isolated_image:
+        if args.live_port is not None:
+            parser.error("isolated workers cannot use a live route")
+        checks = isolated_worker()
+        print(json.dumps(dict(case="isolation", image=args.isolated_image, checks=checks, passed=all(checks.values()))), flush=True)
+        if not all(checks.values()):
+            return 1
+    if args.require_usage and (not args.live_port or not args.prices):
+        parser.error("--require-usage needs a live route and prices")
+    if args.pi_root and not shutil.which("node"):
+        parser.error("Pi requires Node on PATH")
     if not 1 <= args.concurrency <= 32:
         parser.error("use between 1 and 32 concurrent clients")
     if args.baseline_agent and not args.component:
@@ -409,7 +484,9 @@ def main():
             return hashlib.file_digest(file, "sha256").hexdigest()
 
     print(json.dumps(dict(started=datetime.now(timezone.utc).isoformat(), concurrency=args.concurrency,
-                          timeout_seconds=args.timeout, platform=platform.platform(), live=bool(args.live_port), prices=args.prices,
+                          timeout_seconds=args.timeout, platform=platform.platform(),
+                          node=subprocess.check_output(["node", "--version"], text=True).strip() if args.pi_root else None,
+                          live=bool(args.live_port), prices=args.prices,
                           model=args.model, rounds=args.rounds, agent_sha256=digest(args.agent),
                           baseline_sha256=digest(args.baseline_agent) if args.baseline_agent else None,
                           component_sha256=digest(args.component) if args.component else None)))
@@ -417,12 +494,10 @@ def main():
     rows = list(run_trials(args, names))
     for name in names:
         runs = [r for r in rows if r["harness"] == name]
-        samples = sorted(r["first_text_ms"] for r in runs if r["passed"] and r["case"] in
-                         ("initial", "extended", "edited", "trimmed") and "first_text_ms" in r)
-        print(json.dumps(dict(harness=name, **totals(runs),
-                              samples=len(samples), median_ms=statistics.median(samples) if samples else None,
-                              p95_ms=samples[math.ceil(len(samples)*0.95)-1] if samples else None)))
-    return int(not startup_ok or not all(row["passed"] for row in rows))
+        print(json.dumps(dict(harness=name, **summarize(runs))))
+    usage_ok = not args.require_usage or all(row.get("priced_usd") is not None for row in rows)
+    clean = all(row.get("remaining_processes_after_batch", 0) == 0 for row in rows)
+    return int(not startup_ok or not usage_ok or not clean or not all(row["passed"] for row in rows))
 
 
 if __name__ == "__main__":
