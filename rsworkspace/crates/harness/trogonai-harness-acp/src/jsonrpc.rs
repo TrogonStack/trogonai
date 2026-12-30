@@ -287,7 +287,7 @@ impl RpcError {
         fields.retain(|key, _| {
             matches!(
                 key.as_str(),
-                "toolBatches" | "receivedMessageIds" | "pendingMessageIds" | "calls"
+                "toolBatches" | "receivedMessageIds" | "pendingMessageIds" | "calls" | "omittedHistoryMessages"
             )
         });
         let mut data = self.data.as_ref().map_or_else(

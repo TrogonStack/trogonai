@@ -33,6 +33,7 @@ on:
       - 'rsworkspace/rust-toolchain.toml'
       - 'experiments/harness-benchmarks/thresholds.tsv'
       - 'experiments/harness-benchmarks/sealed.py'
+      - 'experiments/harness-benchmarks/hosted-comparison/**'
       - '.config/mise/tasks/harness/sealed'
       - '.config/mise/tasks/check/harness-sealed'
       - '.config/mise/lib/harness-sealed/**'
@@ -111,10 +112,13 @@ jobs:
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
-          install-args: rust python cargo:cargo-deny github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:crate-ci/typos
+          install-args: rust python node cargo:cargo-deny github:bytecodealliance/wasm-tools github:open-telemetry/weaver github:crate-ci/typos
 
       - name: Spell check
         run: mise run --skip-tools github:workflows:ci-harness:typos
+
+      - name: Check hosted comparison and worker preflight
+        run: mise run --skip-tools github:workflows:ci-harness:hosted-comparison
 
       - name: Validate the WIT graph
         run: mise run --skip-tools github:workflows:ci-harness:wit-check

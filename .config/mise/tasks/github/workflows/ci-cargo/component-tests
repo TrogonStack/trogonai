@@ -3,12 +3,19 @@
 set -euo pipefail
 
 # Bazel skips these tests because they load rsworkspace/target/components,
-# which only `mise run harness:components` produces. Extra args go to libtest.
+# which only `mise run harness:components` produces. The language suite also needs rust-analyzer.
 root="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
 source "$root/.config/mise/lib/test-umask.sh"
 cd "$root/rsworkspace"
-exec cargo test --locked --no-fail-fast -p trogonai-harness-wasmtime-host --all-features \
-  --config 'profile.test.package."*".opt-level=3' \
-  --config 'profile.test.debug-assertions=true' \
-  --config 'profile.test.overflow-checks=true' \
-  -- "$@"
+tests=(test --locked --no-fail-fast -p trogonai-harness-wasmtime-host --all-features
+  --config 'profile.test.package."*".opt-level=3'
+  --config 'profile.test.debug-assertions=true'
+  --config 'profile.test.overflow-checks=true'
+)
+if [[ ${1:-} == --language-services ]]; then
+  shift
+  rustup component add rust-analyzer
+  rust-analyzer --version
+  exec cargo "${tests[@]}" --test language_services_component -- --include-ignored --test-threads=1 "$@"
+fi
+exec cargo "${tests[@]}" -- "$@"

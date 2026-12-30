@@ -202,7 +202,9 @@ const pythonTasks = new Set([
 
 function assertOwnedTask(run, kind, owner, where) {
   const pattern = new RegExp(`^mise run (?:--skip-tools )?(github:${kind}:${owner.replace(/[.-]/g, '\\$&')}:[a-z0-9-]+)$`);
-  const match = run.match(pattern);
+  const componentTests = 'mise run --skip-tools github:workflows:ci-cargo:component-tests';
+  const command = run === `${componentTests} -- --language-services` ? componentTests : run;
+  const match = command.match(pattern);
   assert.ok(match, `${where} must run one github:${kind}:${owner} task, got ${JSON.stringify(run)}`);
   const file = `.config/mise/tasks/${match[1].replaceAll(':', '/')}`;
   assert.ok(fs.existsSync(path.join(root, file)), `${where} runs missing task ${file}`);
