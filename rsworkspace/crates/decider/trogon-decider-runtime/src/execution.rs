@@ -416,6 +416,17 @@ impl<C: Decider> SnapshotPolicy<C> for FrequencySnapshot {
 }
 
 /// Successful outcome of one command execution.
+///
+/// The state, events and position describe the same append. A caller cannot
+/// replace one of them while retaining the result.
+///
+/// ```compile_fail,E0616
+/// use trogon_decider_runtime::ExecutionResult;
+///
+/// fn rewrite(mut result: ExecutionResult<u64, u64>) {
+///     result.state = 42;
+/// }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionResult<State, Event> {
     /// The stream high-watermark after the command append completed.
