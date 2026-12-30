@@ -99,6 +99,8 @@ pub(crate) enum SessionApprovalError {
     InvalidWorker,
     #[error("expected one managed Session assignment with three matching source grants (at most 256 KiB)")]
     InvalidAssignment,
+    #[error("expected sender and recipient Session assignments with distinct keys (at most 256 KiB)")]
+    InvalidHandoff,
     #[error("could not write the worker approval check result")]
     CheckOutput,
     #[error("invalid tenant account")]
@@ -181,6 +183,17 @@ pub(crate) async fn check_assignment(connection: Connection) -> Result<(), Sessi
         pins::parse_assignment(&bytes, &tenant).map_err(|_| SessionApprovalError::InvalidAssignment)?;
     let reader = transport::open_reader(&connection, &tenant).await?;
     reader.check_assignment(pins, &outcome_writer).await?;
+    report_live()
+}
+
+/// Check both sides of a managed handoff from owner inventory without
+/// opening either Session, installing a guest or publishing decisions.
+pub(crate) async fn check_handoff(connection: Connection) -> Result<(), SessionApprovalError> {
+    let tenant = TenantAccount::parse(&connection.tenant).map_err(|_| SessionApprovalError::InvalidTenant)?;
+    let bytes = read_record(io::stdin().lock()).map_err(|_| SessionApprovalError::InvalidHandoff)?;
+    let (sender, recipient) = pins::parse_handoff(&bytes, &tenant).map_err(|_| SessionApprovalError::InvalidHandoff)?;
+    let reader = transport::open_reader(&connection, &tenant).await?;
+    reader.check_handoff(sender, recipient).await?;
     report_live()
 }
 

@@ -1,4 +1,4 @@
-//! Decode one operator-supplied registry assignment inventory from stdin JSON.
+//! Decode a worker or handoff inventory from the operator's JSON input.
 //!
 //! Named source fields bind each grant to an independently pinned principal.
 //! [`RegistryAssignmentPins::validate_principals`] checks kinds, distinct
@@ -13,6 +13,8 @@ use super::{
     LaunchBody, PrimaryBody, PrincipalBody, SourceBody, invalid, launch, primary, principal, reject_duplicates,
     session_key, source,
 };
+
+type CheckedAssignment = (RegistryAssignmentPins, SubjectPrincipal);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -35,13 +37,45 @@ struct NamedSources {
     outcome_writer: SourceBody,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Handoff {
+    sender: Assignment,
+    recipient: Assignment,
+}
+
 /// Parse one exact registry assignment record for the authenticated CLI tenant.
 pub(in crate::session_approval) fn parse_assignment(
     input: &[u8],
     tenant: &TenantAccount,
-) -> Result<(RegistryAssignmentPins, SubjectPrincipal), super::super::SessionApprovalError> {
+) -> Result<CheckedAssignment, super::super::SessionApprovalError> {
     reject_duplicates(input)?;
     let body: Assignment = serde_json::from_slice(input).map_err(|_| invalid())?;
+    assignment_pins(body, tenant)
+}
+
+/// Parse sender and recipient assignment records for one managed handoff.
+///
+/// Both sides must satisfy assignment validation for the authenticated tenant
+/// and must use distinct Session keys.
+pub(in crate::session_approval) fn parse_handoff(
+    input: &[u8],
+    tenant: &TenantAccount,
+) -> Result<(CheckedAssignment, CheckedAssignment), super::super::SessionApprovalError> {
+    reject_duplicates(input)?;
+    let body: Handoff = serde_json::from_slice(input).map_err(|_| invalid())?;
+    let sender = assignment_pins(body.sender, tenant)?;
+    let recipient = assignment_pins(body.recipient, tenant)?;
+    if sender.0.scope.key == recipient.0.scope.key {
+        return Err(invalid());
+    }
+    Ok((sender, recipient))
+}
+
+fn assignment_pins(
+    body: Assignment,
+    tenant: &TenantAccount,
+) -> Result<CheckedAssignment, super::super::SessionApprovalError> {
     if body.tenant != tenant.as_str() {
         return Err(invalid());
     }

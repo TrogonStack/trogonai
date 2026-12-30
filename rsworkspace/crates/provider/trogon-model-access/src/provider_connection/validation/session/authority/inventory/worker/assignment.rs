@@ -1,8 +1,11 @@
-//! Check all five independent decisions for one managed Session assignment.
+//! Check the five independent decisions for each managed Session assignment.
 
 use trogon_identity_types::{PrincipalKind, SubjectPrincipal};
 
-use super::{AttemptApprovals, GrantError, PrimaryAccessPins, ReadyLaunch, assembly_live};
+use super::super::ApprovedSourceAccess;
+use super::{
+    ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, GrantError, PrimaryAccessPins, ReadyLaunch, assembly_live,
+};
 use crate::provider_connection::validation::session::{SourceAccessPins, SupervisedSessionScope};
 
 /// Trusted deployment inventory for one Session attempt.
@@ -59,6 +62,13 @@ impl RegistryAssignmentPins {
     }
 }
 
+/// One assignment's five live approval watches. Dropping this ends them.
+struct AssembledAssignment {
+    launch: ApprovedLaunch,
+    primary: ApprovedPrimaryAccess,
+    sources: [ApprovedSourceAccess; 3],
+}
+
 impl AttemptApprovals {
     /// Read-only snapshot for operators. The running worker still needs the
     /// registry lease, installed host, live watches and Ready verification.
@@ -71,6 +81,39 @@ impl AttemptApprovals {
         if pins.scope.tenant != self.tenant {
             return Err(GrantError::Denied);
         }
+        self.confirm_assignment(&self.watch_assignment(pins).await?)
+    }
+
+    /// Read-only snapshot for both sides of a managed handoff. Validates the
+    /// shared tenant and distinct Session keys before any inventory I/O, then
+    /// keeps all ten watches alive until both assemblies finish. Principals
+    /// need not match across Sessions. This grants no access.
+    pub async fn check_handoff(
+        &self,
+        sender: (RegistryAssignmentPins, SubjectPrincipal),
+        recipient: (RegistryAssignmentPins, SubjectPrincipal),
+    ) -> Result<(), GrantError> {
+        let (sender_pins, sender_outcome) = sender;
+        let (recipient_pins, recipient_outcome) = recipient;
+        sender_pins.validate_principals(&sender_outcome)?;
+        recipient_pins.validate_principals(&recipient_outcome)?;
+        if sender_pins.scope.tenant != self.tenant
+            || recipient_pins.scope.tenant != self.tenant
+            || sender_pins.scope.key == recipient_pins.scope.key
+        {
+            return Err(GrantError::Denied);
+        }
+
+        let (sender, recipient) = tokio::try_join!(
+            self.watch_assignment(sender_pins),
+            self.watch_assignment(recipient_pins),
+        )?;
+        // Keep both groups alive through the last liveness check.
+        self.confirm_assignment(&sender)?;
+        self.confirm_assignment(&recipient)
+    }
+
+    async fn watch_assignment(&self, pins: RegistryAssignmentPins) -> Result<AssembledAssignment, GrantError> {
         let [a, b, c] = pins.sources;
         let ((launch, primary), first, second, third) = tokio::try_join!(
             self.watch_worker(pins.launch, pins.access),
@@ -78,11 +121,23 @@ impl AttemptApprovals {
             self.watch_source(b),
             self.watch_source(c),
         )?;
+        Ok(AssembledAssignment {
+            launch,
+            primary,
+            sources: [first, second, third],
+        })
+    }
 
+    fn confirm_assignment(&self, assembled: &AssembledAssignment) -> Result<(), GrantError> {
+        let AssembledAssignment {
+            launch,
+            primary,
+            sources,
+        } = assembled;
         // Keep every watch through the slowest read. Any generation change
         // or deadline reached while assembling the snapshot invalidates it.
-        for source in [first, second, third] {
-            source.into_authorized(&self.tenant, &primary.key, &primary.plan_digest)?;
+        for source in sources {
+            source.require_authorized(&self.tenant, &primary.key, &primary.plan_digest)?;
         }
         assembly_live(&launch.live, launch.deadline)?;
         assembly_live(&primary.live, primary.deadline)

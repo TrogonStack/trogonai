@@ -1,4 +1,5 @@
 mod assignment_tests;
+mod handoff_tests;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;

@@ -9,7 +9,7 @@ mod constants;
 #[cfg(test)]
 mod tests;
 
-pub(super) use assignment::parse_assignment;
+pub(super) use assignment::{parse_assignment, parse_handoff};
 
 use std::collections::BTreeSet;
 use std::fmt;

@@ -112,13 +112,22 @@ fn reader_checks_have_no_publisher_options() {
         Cli::try_parse_from(args).unwrap().command,
         Some(Command::SessionAssignmentCheck(_))
     ));
+    args[1] = "session-handoff-check";
+    assert!(matches!(
+        Cli::try_parse_from(args).unwrap().command,
+        Some(Command::SessionHandoffCheck(_))
+    ));
     for extra in [
         ["--role", "launch"],
         ["--role", "reader"],
         ["revoke", "--revision"],
         ["approve", "--expires-at-ms"],
     ] {
-        for command in ["session-worker-check", "session-assignment-check"] {
+        for command in [
+            "session-worker-check",
+            "session-assignment-check",
+            "session-handoff-check",
+        ] {
             args[1] = command;
             assert!(Cli::try_parse_from(args.into_iter().chain(extra)).is_err());
         }
