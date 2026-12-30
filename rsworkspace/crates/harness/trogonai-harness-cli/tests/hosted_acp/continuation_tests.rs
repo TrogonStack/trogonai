@@ -23,8 +23,8 @@ fn scoped(names: &[&str]) -> Value {
     init
 }
 
-fn start() -> Value {
-    let (command, _home, server) = responses_tests::fixture(vec![stored_answer()]);
+fn store(answer: Value) -> Value {
+    let (command, _home, server) = responses_tests::fixture(vec![answer]);
     let mut client = AcpClient::start(command);
     let id = session(&mut client, scoped(&[]));
     let result = run(&mut client, &id, |method, _| {
@@ -33,9 +33,14 @@ fn start() -> Value {
     });
     let requests = server.join().expect("provider");
     assert_eq!(requests[0]["store"], true);
-    let meta = &result["result"]["_meta"]["libtrogonai"]["hosted"];
-    assert_eq!(meta["responseCheckpoint"]["responseId"], "resp_initial", "{result}");
-    meta.clone()
+    assert_eq!(result["result"]["stopReason"], "end_turn", "{result}");
+    result["result"]["_meta"]["libtrogonai"]["hosted"].clone()
+}
+
+fn start() -> Value {
+    let meta = store(stored_answer());
+    assert_eq!(meta["responseCheckpoint"]["responseId"], "resp_initial");
+    meta
 }
 
 #[test]
@@ -96,6 +101,7 @@ fn a_changed_parent_scope_history_or_instructions_cannot_reuse_a_response() {
 fn a_tool_result_can_continue_only_with_another_host_approval() {
     let (command, _home, server) = responses_tests::fixture(vec![
         json!({"id":"resp_call","status":"completed","store":true,"output":[
+            {"id":"msg_lead","type":"message","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"Checking."}]},
             {"id":"fc_lookup","type":"function_call","name":"lookup","call_id":"call_lookup","arguments":"{\"to\":\"name\"}"}
         ]}),
         stored_answer(),
@@ -116,6 +122,12 @@ fn a_tool_result_can_continue_only_with_another_host_approval() {
         _ => panic!("unexpected method {method}"),
     });
     assert_eq!(result["result"]["stopReason"], "end_turn", "{result}");
+    let history = result["result"]["_meta"]["libtrogonai"]["hosted"]["history"]
+        .as_array()
+        .expect("history");
+    let lead = &history[history.len() - 3];
+    assert_eq!(lead["phase"], "commentary");
+    assert_eq!(lead["toolCalls"][0]["id"], "call_lookup");
     let requests = server.join().expect("provider");
     assert_eq!(requests[1]["previous_response_id"], "resp_call");
     assert_eq!(
@@ -151,4 +163,69 @@ fn storage_requires_an_explicit_unexpired_grant_and_provider_confirmation() {
             .is_none()
     );
     assert_eq!(server.join().expect("provider")[0]["store"], true);
+}
+
+#[test]
+fn hosted_replay_preserves_phases_with_and_without_a_stored_parent() {
+    let mut answer = stored_answer();
+    answer["output"][0]["phase"] = json!("final_answer");
+    answer["output"][0]["content"][0]["logprobs"] = json!([]);
+    answer["output"].as_array_mut().expect("output").insert(
+        0,
+        json!({
+            "type":"message","id":"msg_first","role":"assistant","phase":"commentary",
+            "content":[{"type":"output_text","text":"أتحقق."}]
+        }),
+    );
+    let meta = store(answer);
+    let history = meta["history"].as_array().expect("exported history");
+    let commentary = &history[history.len() - 2];
+    assert_eq!(commentary["phase"], "commentary");
+    assert_eq!(commentary["text"], "أتحقق.");
+    assert_eq!(history.last().expect("answer")["phase"], "final_answer");
+    assert_eq!(meta["responseCheckpoint"]["responseId"], "resp_initial");
+    for reuse in [false, true] {
+        let mut init = scoped(&[]);
+        init["clientCapabilities"]["_meta"]["libtrogonai"]["hosted"]["history"] = meta["history"].clone();
+        let (command, _home, server) = responses_tests::fixture(vec![stored_answer()]);
+        let mut client = AcpClient::start(command);
+        let id = session(&mut client, init);
+        let result = run(&mut client, &id, |_, _| {
+            if reuse {
+                json!({"messages":[],"responses":{"store":false,"parent":meta["responseCheckpoint"]}})
+            } else {
+                json!({"messages":[]})
+            }
+        });
+        assert_eq!(result["result"]["stopReason"], "end_turn", "{result}");
+        let request = &server.join().expect("provider")[0];
+        let input = request["input"].as_array().expect("input");
+        if reuse {
+            assert_eq!(request["previous_response_id"], "resp_initial");
+            assert_eq!(input.len(), 1);
+        } else {
+            assert_eq!(input[input.len() - 3]["phase"], "commentary");
+            assert_eq!(input[input.len() - 2]["phase"], "final_answer");
+            assert_eq!(input[input.len() - 3]["content"][0]["text"], "أتحقق.");
+        }
+    }
+}
+
+#[test]
+fn hosted_replay_withholds_parents_for_lossy_messages() {
+    let mut multipart = stored_answer();
+    multipart["output"][0]["content"]
+        .as_array_mut()
+        .expect("parts")
+        .push(json!({"type":"output_text","text":" Next."}));
+    let meta = store(multipart);
+    assert!(meta.get("responseCheckpoint").is_none(), "{meta}");
+    assert_eq!(
+        meta["history"].as_array().expect("history").last().expect("answer")["text"],
+        "The result is ready. Next."
+    );
+    let mut annotated = stored_answer();
+    annotated["output"][0]["content"][0]["annotations"] = json!([{"type":"url_citation"}]);
+    let meta = store(annotated);
+    assert!(meta.get("responseCheckpoint").is_none(), "{meta}");
 }
