@@ -1681,7 +1681,11 @@ participants.
    and returns a fixed reply to the sender. Withdrawal and denied RPCs fail closed.
 1. Sign in as a Project administrator who holds a live `review_focus`
    grant for Remy on Checkout. Refresh activity. Under **Review choice**,
-   select the prepared or turns-exhausted handoff and choose
+   choose **Find pending reviews** to check up to 100 eligible handoffs
+   on the current page. Open a match as soon as it appears. The Console
+   reads the request again before showing the choices. **Cancel search**
+   stops the search without answering a request.
+1. If you know the handoff, you can select it directly and choose
    **Load review choice**. The fixed question is
    "Which review should run next?". Choose **Correctness**,
    **Security**, **Performance** or **Decline**. There is no free-text

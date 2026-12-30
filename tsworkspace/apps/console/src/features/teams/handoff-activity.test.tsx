@@ -1246,6 +1246,23 @@ it('shows review choice only while the signed host enables session input', async
   expect(await screen.findByText('Review choice')).toBeVisible();
 });
 
+it('rechecks a discovered review through the signed reader after the worker detaches', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(activityReply({ entries: [preparedInputEntry()], sessionInputEnabled: true }))
+    .mockResolvedValueOnce(sessionInputReply())
+    .mockResolvedValueOnce(sessionInputReply({ state: 'withdrawn', revision: 4n }));
+  vi.stubGlobal('fetch', request);
+  render(page());
+  fireEvent.click(await screen.findByRole('button', { name: 'Find pending reviews' }));
+  const match = await screen.findByRole('button', { name: 'Open review for handoff-prepared' });
+  expect(screen.queryByText('req-1')).toBeNull();
+  fireEvent.click(match);
+  expect(await screen.findByText(/withdrawn and cannot be answered/i)).toBeVisible();
+  expect(screen.queryByText(sessionInputQuestion)).toBeNull();
+  expect(request.mock.calls.map(([url]) => String(url))).toEqual([activityRoute, sessionInputRoute, sessionInputRoute]);
+});
+
 it('keeps a loaded review choice through a brief activity refresh', async () => {
   const entries = [preparedInputEntry()];
   let finishRefresh!: (value: Response) => void;
