@@ -363,6 +363,34 @@ test('streaming-input methods register on the allowlist and keep HTTP POST-only 
   assert.equal(connection.stats().outMsgs, before);
 });
 
+test('the gateway prepares one subject per allowed RPC and checks all candidates across batches', async (t) => {
+  const connection = await startNats(t);
+  const descriptor = fixture({ subjects: ['echo.say', 'legacy.echo.say'] });
+  const service = await registerNatsService({ connection }, descriptor, {
+    say(_, context) {
+      return { value: context.url };
+    },
+  });
+  t.after(() => service.stop());
+  const router = createConnectRouter();
+  const methods = [descriptor.method.say];
+  for (const selectSubject of [undefined, () => 'unknown.say']) {
+    assert.throws(() => registerNatsRoutes(router, methods, { connection, selectSubject }), {
+      code: Code.InvalidArgument,
+    });
+    assert.equal(router.handlers.length, 0);
+  }
+  const options = { connection, selectSubject: () => 'legacy.echo.say' };
+  registerNatsRoutes(router, methods, options);
+  const other = fixture({ name: 'Other' });
+  assert.throws(() => registerNatsRoutes(router, [other.method.say], { connection }), { code: Code.InvalidArgument });
+  assert.equal(router.handlers.length, 1);
+  const http = await gateway(t, options, methods);
+  const client = createClient(descriptor, createConnectTransport(http));
+  assert.equal((await client.say({})).value, 'nats:///legacy.echo.say');
+  await assert.rejects(Array.fromAsync(client.watch({})), { code: Code.Unimplemented });
+});
+
 test('adding another HTTP route cannot reuse a subject registered in a previous batch', async (t) => {
   const connection = await startNats(t);
   const router = createConnectRouter();

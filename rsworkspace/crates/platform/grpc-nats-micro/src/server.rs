@@ -1,8 +1,7 @@
 //! Registers a [`ServiceBinding`] as a NATS micro service (ADR 0016 §1, §5):
 //! discovery, versioning, and per-endpoint stats come from `async_nats`'s
 //! `service` feature. Only the error reply path (§3) bypasses micro's own
-//! `respond`, because micro's error-respond helper cannot carry a body (see
-//! [`reply_error`]).
+//! `respond`, because micro's error helper cannot carry a status body.
 //!
 //! [`answer`] is the same negotiation and reply encoding for a service that
 //! takes its requests from a subscription of its own instead of a micro
@@ -30,8 +29,8 @@ pub use crate::endpoint_handler::EndpointHandler;
 
 #[derive(Debug, Error)]
 pub enum ServeError {
-    #[error("binding declares {endpoints} endpoints but {handlers} handlers were supplied")]
-    HandlerCount { endpoints: usize, handlers: usize },
+    #[error("binding declares {methods} RPC methods but {handlers} handlers were supplied")]
+    HandlerCount { methods: usize, handlers: usize },
     #[error("failed to start NATS micro service: {0}")]
     Start(#[source] async_nats::Error),
     #[error("failed to register endpoint {subject}: {source}")]
@@ -42,22 +41,42 @@ pub enum ServeError {
     },
 }
 
-/// Serve a [`ServiceBinding`] as a NATS micro service, dispatching each
-/// endpoint's requests to its handler on a dedicated task until the returned
-/// [`async_nats::service::Service`] is stopped or dropped.
-///
-/// `content_type_policy` is the service's `ServiceOptions.content_type`
-/// restriction (ADR 0016 §4); every endpoint negotiates against the same
-/// policy. `handlers` must have exactly one entry per
-/// `binding.endpoints()`, in the same order.
+/// Register every distinct subject for each RPC with the same handler.
+/// Supply one handler per [`ServiceBinding::methods`] entry, in declaration order.
 pub async fn serve(
     client: &Client,
     binding: &ServiceBinding,
-    content_type_policy: ServiceOptions,
     handlers: Vec<Box<dyn EndpointHandler>>,
 ) -> Result<async_nats::service::Service, ServeError> {
-    let handlers = handlers.into_iter().map(RegisteredHandler::Legacy).collect();
-    serve_registered(client, binding, content_type_policy, handlers).await
+    check_handler_count(binding, handlers.len())?;
+    let mut endpoints = Vec::new();
+    for (method, handler) in binding.methods().iter().zip(handlers) {
+        let handler: Arc<dyn EndpointHandler> = handler.into();
+        for (index, subject) in method.subjects().iter().enumerate() {
+            // async-nats keys discovery and statistics by name. A hyphen
+            // cannot occur in a protobuf method name.
+            let name = if method.subjects().len() == 1 {
+                method.method_name().to_string()
+            } else {
+                format!("{}-{}", method.method_name(), index + 1)
+            };
+            endpoints.push(RegisteredEndpoint {
+                name,
+                metadata: method.metadata().clone(),
+                subject: subject.to_string(),
+                handler: RegisteredHandler::Direct(handler.clone()),
+            });
+        }
+    }
+    serve_endpoints(client, binding.descriptor(), binding.policy().clone(), endpoints).await
+}
+
+fn check_handler_count(binding: &ServiceBinding, handlers: usize) -> Result<(), ServeError> {
+    let methods = binding.methods().len();
+    if methods != handlers {
+        return Err(ServeError::HandlerCount { methods, handlers });
+    }
+    Ok(())
 }
 
 pub struct AdmittedEndpoint {
@@ -73,25 +92,38 @@ pub struct NamedAdmittedEndpoint {
 }
 
 struct RegisteredEndpoint {
-    method_name: MethodName,
+    name: String,
     metadata: DiscoveryMetadata,
     subject: String,
     handler: RegisteredHandler,
 }
 
 enum RegisteredHandler {
-    Legacy(Box<dyn EndpointHandler>),
-    Admitted(AdmittedEndpoint),
+    Direct(Arc<dyn EndpointHandler>),
+    Admitted(Box<dyn crate::EndpointAdmission>),
 }
 
+/// Register an explicit admission pattern per method in place of the concrete
+/// routes. Every request passes through the supplied admission policy.
 pub async fn serve_admitted(
     client: &Client,
     binding: &ServiceBinding,
     content_type_policy: ServiceOptions,
     endpoints: Vec<AdmittedEndpoint>,
 ) -> Result<async_nats::service::Service, ServeError> {
-    let handlers = endpoints.into_iter().map(RegisteredHandler::Admitted).collect();
-    serve_registered(client, binding, content_type_policy, handlers).await
+    check_handler_count(binding, endpoints.len())?;
+    let named = binding
+        .methods()
+        .iter()
+        .zip(endpoints)
+        .map(|(method, endpoint)| NamedAdmittedEndpoint {
+            method_name: method.method_name().clone(),
+            metadata: method.metadata().clone(),
+            subject: endpoint.subject,
+            admission: endpoint.admission,
+        })
+        .collect();
+    serve_named_admitted(client, binding.descriptor(), content_type_policy, named).await
 }
 
 /// Register named admitted endpoints on their validated subscription patterns.
@@ -105,46 +137,13 @@ pub async fn serve_named_admitted(
     let endpoints = endpoints
         .into_iter()
         .map(|endpoint| RegisteredEndpoint {
-            method_name: endpoint.method_name,
+            name: endpoint.method_name.to_string(),
             metadata: endpoint.metadata,
             subject: endpoint.subject.as_str().to_owned(),
-            handler: RegisteredHandler::Admitted(AdmittedEndpoint {
-                subject: endpoint.subject,
-                admission: endpoint.admission,
-            }),
+            handler: RegisteredHandler::Admitted(endpoint.admission),
         })
         .collect();
     serve_endpoints(client, descriptor, content_type_policy, endpoints).await
-}
-
-async fn serve_registered(
-    client: &Client,
-    binding: &ServiceBinding,
-    content_type_policy: ServiceOptions,
-    handlers: Vec<RegisteredHandler>,
-) -> Result<async_nats::service::Service, ServeError> {
-    if binding.endpoints().len() != handlers.len() {
-        return Err(ServeError::HandlerCount {
-            endpoints: binding.endpoints().len(),
-            handlers: handlers.len(),
-        });
-    }
-    let endpoints = binding
-        .endpoints()
-        .iter()
-        .zip(handlers)
-        .map(|(endpoint, handler)| RegisteredEndpoint {
-            method_name: endpoint.method_name().clone(),
-            metadata: endpoint.metadata().clone(),
-            subject: match &handler {
-                RegisteredHandler::Legacy(_) => endpoint.subject().as_str(),
-                RegisteredHandler::Admitted(endpoint) => endpoint.subject.as_str(),
-            }
-            .to_owned(),
-            handler,
-        })
-        .collect();
-    serve_endpoints(client, binding.descriptor(), content_type_policy, endpoints).await
 }
 
 // Dropping async-nats' handle detaches its discovery task. Retire that
@@ -184,16 +183,12 @@ async fn serve_endpoints(
     let content_type_policy = Arc::new(content_type_policy);
     for endpoint in endpoints {
         let RegisteredEndpoint {
-            method_name,
+            name,
             metadata,
             subject,
             handler,
         } = endpoint;
-        // Name the endpoint after the rpc method (ADR 0016 §2). Micro
-        // otherwise derives the name from the full subject, so `$SRV.INFO`
-        // and `$SRV.STATS` would report the dotted subject instead of the
-        // method the binding declared.
-        let mut endpoint_builder = service.endpoint_builder().name(method_name.as_str());
+        let mut endpoint_builder = service.endpoint_builder().name(name);
         if !metadata.is_empty() {
             endpoint_builder = endpoint_builder.metadata(metadata.entries().clone());
         }
@@ -205,11 +200,11 @@ async fn serve_endpoints(
         tokio::spawn(async move {
             while let Some(request) = micro_endpoint.next().await {
                 match &handler {
-                    RegisteredHandler::Legacy(handler) => {
+                    RegisteredHandler::Direct(handler) => {
                         dispatch(&client, &request, &content_type_policy, handler.as_ref()).await
                     }
-                    RegisteredHandler::Admitted(endpoint) => {
-                        if let Some(admitted) = admit_request(&request.message, endpoint.admission.as_ref()) {
+                    RegisteredHandler::Admitted(admission) => {
+                        if let Some(admitted) = admit_request(&request.message, admission.as_ref()) {
                             dispatch(&client, &request, &content_type_policy, admitted.handler.as_ref()).await;
                         }
                     }

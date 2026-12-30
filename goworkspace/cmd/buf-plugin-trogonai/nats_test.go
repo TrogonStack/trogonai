@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/prototext"
@@ -12,6 +13,7 @@ import (
 )
 
 func TestNATSSubjectOptions(t *testing.T) {
+	const limit = "endpoint_subjects requires 2 to 16 tokens and at most 256 bytes per subject"
 	const schema = `
 		name: "options.proto" package: "trogon.nats.micro.v1alpha1" syntax: "proto3"
 		dependency: "google/protobuf/descriptor.proto"
@@ -46,12 +48,27 @@ func TestNATSSubjectOptions(t *testing.T) {
 		{"service", "", ""},
 		{"service", "subject_layouts: [UNSPECIFIED]", ""},
 		{"service", "subject_layouts: [PACKAGE_METHOD]", ""},
-		{"service", "subject_layouts: [PREFIX_SERVICE_METHOD, PACKAGE_METHOD]", "subject_layouts accepts at most one value"},
+		{"service", "subject_layouts: [PREFIX_SERVICE_METHOD, PACKAGE_METHOD]", ""},
+		{"service", "subject_layouts: [PACKAGE_METHOD, UNSPECIFIED, PACKAGE_METHOD]", ""},
 		{"service", "subject_layouts: [42]", "subject_layouts contains an unknown layout"},
+		{"service", "subject_layouts: [PACKAGE_METHOD, 42]", "subject_layouts contains an unknown layout"},
 		{"method", "", ""},
 		{"method", `endpoint_subjects: ["x.get"]`, ""},
+		{"method", `endpoint_subjects: ["x.get", "y.get", "x.get"]`, ""},
+		{"method", `endpoint_subjects: ["x.get", "flat"]`, limit},
+		{"method", `endpoint_subjects: ["x.get", "` + strings.Repeat("x.", 15) + `get"]`, ""},
+		{"method", `endpoint_subjects: ["x.get", "` + strings.Repeat("x.", 16) + `get"]`, limit},
+		{"method", `endpoint_subjects: ["x.get", "y.` + strings.Repeat("é", 127) + `"]`, ""},
+		{"method", `endpoint_subjects: ["x.get", "y.` + strings.Repeat("é", 128) + `"]`, limit},
 		{"method", `endpoint_subjects: [""]`, "endpoint_subjects contains an empty subject"},
-		{"method", `endpoint_subjects: ["x.get", "y.get"]`, "endpoint_subjects accepts at most one value"},
+		{"method", `endpoint_subjects: ["x.get", ""]`, "endpoint_subjects contains an empty subject"},
+		{"method", `endpoint_subjects: ["x.get", "y.*"]`, "endpoint_subjects contains an invalid literal subject"},
+		{"method", `endpoint_subjects: ["x.get", "y.g>et"]`, "endpoint_subjects contains an invalid literal subject"},
+		{"method", `endpoint_subjects: ["x.get", ".y"]`, "endpoint_subjects contains an invalid literal subject"},
+		{"method", `endpoint_subjects: ["x.get", "y."]`, "endpoint_subjects contains an invalid literal subject"},
+		{"method", `endpoint_subjects: ["x.get", "y..get"]`, "endpoint_subjects contains an invalid literal subject"},
+		{"method", `endpoint_subjects: ["x.get", "y.get now"]`, "endpoint_subjects contains an invalid literal subject"},
+		{"method", `endpoint_subjects: ["x.get", "y.\000get"]`, "endpoint_subjects contains an invalid literal subject"},
 	} {
 		var opts proto.Message = &descriptorpb.ServiceOptions{}
 		if tc.option == "method" {

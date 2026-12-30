@@ -514,14 +514,16 @@ for (const read of [false, true]) {
   );
 }
 
-test('cancel after the responder subscribes but before ack closes the call', { timeout: 5000 }, async (t) => {
+test('cancel before ack on a secondary subject frees the shared slot', { timeout: 5000 }, async (t) => {
   const say = t.mock.fn(async () => ({ value: 'ok' }));
   const server = await startNats(t);
   const subscribe = t.mock.method(server, 'subscribe');
-  await serve(t, { say }, { connection: server, maxConcurrentStreams: 1 });
+  const multi = fixture({ streamingInput: true, subjects: ['echo.say', 'legacy.echo.say'] });
+  const service = await registerNatsService({ connection: server, maxConcurrentStreams: 1 }, multi, { say });
+  t.after(() => service.stop());
   const connection = await connect({ servers: server.getServer() });
   t.after(() => connection.close());
-  const client = createClient(descriptor, createNatsTransport({ connection }));
+  const client = createClient(multi, createNatsTransport({ connection, selectSubject: () => 'legacy.echo.say' }));
 
   // Let the broker confirm the call subscription, then hold the responder's ack.
   const bound = Promise.withResolvers();
@@ -543,7 +545,8 @@ test('cancel after the responder subscribes but before ack closes the call', { t
   const first = client.say(createAsyncIterable([]), { signal: abort.signal });
   await bound.promise;
   const calls = subscribe.mock.calls.filter(
-    ({ arguments: [subject] }) => subject.startsWith('echo.say._rpc.') && subject !== 'echo.say._rpc.cancel',
+    ({ arguments: [subject] }) =>
+      subject.startsWith('legacy.echo.say._rpc.') && subject !== 'legacy.echo.say._rpc.cancel',
   );
   assert.equal(calls.length, 1);
   const call = calls[0].result;
@@ -553,7 +556,8 @@ test('cancel after the responder subscribes but before ack closes the call', { t
   await call.closed;
   assert.equal(say.mock.callCount(), 0);
   resume.resolve();
-  assert.equal((await client.say(createAsyncIterable([]))).value, 'ok');
+  const other = createClient(multi, createNatsTransport({ connection, selectSubject: () => 'echo.say' }));
+  assert.equal((await other.say(createAsyncIterable([]))).value, 'ok');
   assert.equal(say.mock.callCount(), 1);
 });
 
