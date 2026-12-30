@@ -53,6 +53,7 @@ pub(in super::super::super) enum JoinedRpc {
     ManagedAssignedBoth,
     ManagedAssignedBothAutonomous,
     ManagedAssignedDecline,
+    ManagedAssignedExpired,
     ManagedAssignedWithdrawn,
     ManagedOwnedBoth,
     ManagedOwnedBothAutonomous,
@@ -105,6 +106,7 @@ impl JoinedRpc {
             JoinedRpc::AssignedBoth
                 | JoinedRpc::ManagedAssignedBoth
                 | JoinedRpc::ManagedAssignedDecline
+                | JoinedRpc::ManagedAssignedExpired
                 | JoinedRpc::ManagedAssignedWithdrawn
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::OwnedBoth
@@ -131,6 +133,7 @@ impl JoinedRpc {
                 | JoinedRpc::ManagedAssignedBoth
                 | JoinedRpc::ManagedAssignedBothAutonomous
                 | JoinedRpc::ManagedAssignedDecline
+                | JoinedRpc::ManagedAssignedExpired
                 | JoinedRpc::ManagedAssignedWithdrawn
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::ManagedOwnedBothAutonomous
@@ -149,6 +152,7 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::AssignedBoth
             | JoinedRpc::ManagedAssignedBoth
             | JoinedRpc::ManagedAssignedDecline
+            | JoinedRpc::ManagedAssignedExpired
             | JoinedRpc::ManagedAssignedWithdrawn
             | JoinedRpc::ManagedOwnedBoth
             | JoinedRpc::OwnedBoth
@@ -336,6 +340,7 @@ impl ManagedSession {
             | JoinedRpc::ManagedAssignedBoth
             | JoinedRpc::ManagedAssignedBothAutonomous
             | JoinedRpc::ManagedAssignedDecline
+            | JoinedRpc::ManagedAssignedExpired
             | JoinedRpc::ManagedAssignedWithdrawn
             | JoinedRpc::ManagedOwnedBoth
             | JoinedRpc::ManagedOwnedBothAutonomous

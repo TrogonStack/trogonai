@@ -26,6 +26,7 @@ HYBRID_FILTERS = [
     "three_agents_hybrid_review_selects_sage_by_standing_private_role",
 ]
 DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
+EXPIRY_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls"
 WITHDRAWN_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls"
 OWNED_RECOVERY_FILTER = (
     "ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss_across_host_replacement_managed_over_tls"
@@ -70,6 +71,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "usage_apple": "false",
             "usage_all": "false",
             "usage_decline": "false",
+            "usage_expiry": "false",
             "usage_host_replacement": "false",
             "usage_hybrid": "false",
         }
@@ -164,7 +166,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "            if case.endswith('_managed_withdrawn_over_tls'):\n"
             "                if role == 'session-remy' and mode != 'withdrawn-review': continue\n"
             "                if role == 'session-quinn' and mode != 'withdrawn-lead': continue\n"
-            "            if case.endswith('_managed_decline_over_tls'):\n"
+            "            if case.endswith(('_managed_decline_over_tls', '_managed_expired_over_tls')):\n"
             "                if role == 'session-remy' and mode != 'unexpected-review': continue\n"
             "                if role == 'session-quinn' and mode == 'missing-lead': continue\n"
             "            if mode == 'misplaced' and i == 1 and role == 'author': continue\n"
@@ -317,6 +319,20 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn(DECLINE_FILTER, result.stderr)
 
+    def test_unanswered_review_requires_sender_receipt_and_no_reviewer_turn(self):
+        env = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_expiry": "true"}
+        result = self.run_task(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.bazel_call()["argv"]
+        self.assertIn(f"--test_arg={EXPIRY_FILTER}", argv)
+        self.assertNotIn(f"--test_arg={DECLINE_FILTER}", argv)
+        self.assertIn("Passed all 4 handoffs with 11 local adapter completions", result.stdout)
+        for mode in ("unexpected-review", "missing-lead"):
+            with self.subTest(mode=mode):
+                result = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": mode})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(EXPIRY_FILTER, result.stderr)
+
     def test_decline_and_host_replacement_can_run_together(self):
         result = self.run_task(extra_env={
             "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
@@ -334,6 +350,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                     "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
                     "usage_all": "true",
                     "usage_decline": redundant,
+                    "usage_expiry": redundant,
                     "usage_host_replacement": redundant,
                 })
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -343,9 +360,9 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                     if arg.startswith("--test_arg=ready_pair")
                 ]
                 self.assertCountEqual(
-                    filters, [*FILTERS, *OWNED_FILTERS, HOST_REPLACEMENT_FILTER, DECLINE_FILTER, WITHDRAWN_FILTER]
+                    filters, [*FILTERS, *OWNED_FILTERS, HOST_REPLACEMENT_FILTER, DECLINE_FILTER, EXPIRY_FILTER, WITHDRAWN_FILTER]
                 )
-                self.assertIn("Passed all 9 handoffs with 24 local adapter completions", result.stdout)
+                self.assertIn("Passed all 10 handoffs with 26 local adapter completions", result.stdout)
 
     def test_owned_recovery_refuses_a_second_sender_completion(self):
         result = self.run_task(extra_env={
@@ -508,7 +525,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
 
     def test_hybrid_refuses_incompatible_flags(self):
         base = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_hybrid": "true"}
-        for flag in ("usage_all", "usage_decline", "usage_host_replacement"):
+        for flag in ("usage_all", "usage_decline", "usage_expiry", "usage_host_replacement"):
             with self.subTest(flag=flag):
                 self.calls.unlink(missing_ok=True)
                 result = self.run_task(extra_env={**base, flag: "true"})

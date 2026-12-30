@@ -34,6 +34,12 @@ async fn ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls() {
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls() {
+    check(JoinedRpc::ManagedAssignedExpired).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls() {
     check(JoinedRpc::ManagedAssignedWithdrawn).await;
 }
