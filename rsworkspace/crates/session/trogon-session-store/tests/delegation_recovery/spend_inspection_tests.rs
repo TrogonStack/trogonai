@@ -1,3 +1,5 @@
+mod spend_pair_tests;
+
 use super::assistant_outcome_tests::outcome_writer;
 use super::assistant_starts_tests::append;
 use super::assistant_writer_tests::{command, seed_ready};
