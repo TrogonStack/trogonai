@@ -20,7 +20,7 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Active, Decider, Decision, Evolve as _, Terminal as _, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve as _, Terminal as _, WritePrecondition, evaluate_decision};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
@@ -1625,7 +1625,11 @@ impl ConnectionGrantWriter {
             return Err(ConnectionGrantWriteError::CommandIdConflict);
         }
         let before = replay(&history.events[..*index])?;
-        let expected = decided_event(&before, command)?;
+        let (_, events) =
+            evaluate_decision(before, command).map_err(|_| ConnectionGrantWriteError::CommandIdConflict)?;
+        let [expected] = events.as_slice() else {
+            return Err(ConnectionGrantWriteError::CommandIdConflict);
+        };
         let event_type = expected.event_type()?;
         let content = expected.encode()?;
         if recorded.event.r#type != event_type || recorded.event.content != content {
@@ -2385,28 +2389,6 @@ fn replay(events: &[StreamEvent]) -> Result<ConnectionGrantState, ConnectionGran
         state = state.evolve(&event)?;
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "stable-id recovery must re-decide the recorded prefix"
-)]
-fn decided_event<C>(
-    state: &ConnectionGrantState,
-    command: &C,
-) -> Result<ConnectionGrantEvent, ConnectionGrantWriteError>
-where
-    C: Decider<State = ConnectionGrantState, Event = ConnectionGrantEvent, DecideError = ConnectionGrantCommandError>,
-{
-    let state = trogon_decider::Active::try_new(state).map_err(|_| ConnectionGrantWriteError::CommandIdConflict)?;
-    match C::decide(state, command) {
-        Ok(Decision::Events(events)) if events.len() == 1 => Ok(events
-            .into_iter()
-            .next()
-            .unwrap_or_else(|| unreachable!("one event was present"))),
-        Ok(_) => Err(ConnectionGrantWriteError::CommandIdConflict),
-        Err(_) => Err(ConnectionGrantWriteError::CommandIdConflict),
-    }
 }
 
 fn derive_scoped_id(command_id: CommandId, tenant: &[u8], project: &[u8], grant_id: &[u8]) -> CommandId {

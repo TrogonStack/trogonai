@@ -1,4 +1,4 @@
-#![allow(clippy::disallowed_methods, clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+#![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::{str::FromStr as _, sync::Mutex};
 use trogonai_proto::connections::catalog::v1alpha1 as catalog;
@@ -8,7 +8,7 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Decision, WritePrecondition};
+use trogon_decider::{DecisionError, WritePrecondition, evaluate_decision};
 use trogon_decider_runtime::CommandId;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::agents::agents::v1alpha1::{AgentConfigurationRef, AgentRevisionRef};
@@ -529,14 +529,10 @@ fn command_id(value: u128) -> CommandId {
     CommandId::from_str(&format!("00000000-0000-4000-8000-{value:012x}")).unwrap()
 }
 
-fn decided<C>(state: &C::State, command: &C) -> C::Event
-where
-    C: Decider,
-{
-    match C::decide(trogon_decider::Active::try_new(state).expect("active state"), command).expect("command decides") {
-        Decision::Events(events) => events.into_iter().next().expect("one event"),
-        _ => panic!("unexpected deferred decision"),
-    }
+fn apply<C: Decider>(state: C::State, command: &C) -> C::State {
+    let (state, events) = evaluate_decision(state, command).expect("command succeeds");
+    assert_eq!(events.len(), 1);
+    state
 }
 
 async fn fixture(
@@ -591,22 +587,19 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         WritePrecondition::StreamUnchanged
     );
 
-    let prepared_event = decided(&ConnectionGrantState::default(), &prepare_command("grant-1"));
-    let prepared = ConnectionGrantState::default().evolve(&prepared_event).unwrap();
+    let prepared = apply(ConnectionGrantState::default(), &prepare_command("grant-1"));
     assert_eq!(
         prepared.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Prepared)
     );
 
-    let activated_event = decided(&prepared, &activate_command("grant-1"));
-    let activated = prepared.clone().evolve(&activated_event).unwrap();
+    let activated = apply(prepared.clone(), &activate_command("grant-1"));
     assert_eq!(
         activated.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Activated)
     );
 
-    let renewed_event = decided(&activated, &renew_command("grant-1", NOW + 120));
-    let renewed = activated.evolve(&renewed_event).unwrap();
+    let renewed = apply(activated, &renew_command("grant-1", NOW + 120));
     assert_eq!(
         renewed
             .present()
@@ -618,25 +611,22 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         Some(NOW + 120)
     );
 
-    let revoked_event = decided(
-        &renewed,
+    let revoked = apply(
+        renewed,
         &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::ConnectionRevoked),
     );
-    let revoked = renewed.evolve(&revoked_event).unwrap();
     assert_eq!(
         revoked.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Revoked)
     );
 
-    let expired_event = decided(&prepared, &expire_command("grant-1"));
-    let expired = prepared.clone().evolve(&expired_event).unwrap();
+    let expired = apply(prepared.clone(), &expire_command("grant-1"));
     assert_eq!(
         expired.present().unwrap().lifecycle.as_known(),
         Some(v1::ConnectionGrantLifecycle::Expired)
     );
 
-    let orphaned_event = decided(&prepared, &orphan_command("grant-1"));
-    let orphaned = prepared.clone().evolve(&orphaned_event).unwrap();
+    let orphaned = apply(prepared.clone(), &orphan_command("grant-1"));
     assert_eq!(
         orphaned
             .present()
@@ -647,14 +637,15 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
         Some(v1::ConnectionGrantRevocationReason::Orphaned)
     );
 
-    assert_eq!(
-        RevokeConnectionGrant::decide(
-            trogon_decider::Active::try_new(&prepared).expect("active state"),
+    assert!(matches!(
+        evaluate_decision(
+            prepared,
             &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::Orphaned)
-        )
-        .err(),
-        Some(ConnectionGrantCommandError::Invalid("revocation reason is invalid"))
-    );
+        ),
+        Err(DecisionError::Decide(ConnectionGrantCommandError::Invalid(
+            "revocation reason is invalid"
+        )))
+    ));
 }
 
 #[tokio::test]

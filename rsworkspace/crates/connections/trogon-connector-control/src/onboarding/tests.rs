@@ -2,12 +2,10 @@ use catalog_v1::user_exchange_profile::{Protocol, SubjectSource};
 
 use super::*;
 use crate::admin::{AdminNamespace, AllowAll, InMemoryAdminRequests};
-use crate::connections::{
-    ConnectionState, ReserveConnection as ReserveConnectionCommand, UpdateConnection as UpdateConnectionCommand,
-};
+use crate::connections::ConnectionState;
 use std::collections::HashMap;
 use std::sync::Mutex;
-use trogon_decider::{Decider as _, Evolve as _};
+use trogon_decider::evaluate_decision;
 use trogonai_proto::connections::catalog::v1alpha1 as catalog_v1;
 
 struct FixedClock;
@@ -231,17 +229,8 @@ impl OnboardingStore for FakeStore {
             .as_option()
             .map(|id| id.value.clone())
             .unwrap_or_default();
-        let state = ConnectionState::default();
-        let event = match ReserveConnectionCommand::decide(
-            trogon_decider::Active::try_new(&state).expect("active state"),
-            &command,
-        )
-        .expect("decide")
-        {
-            trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-            _ => panic!("unexpected act"),
-        };
-        let state = state.evolve(&event).expect("evolve");
+        let (state, events) = evaluate_decision(ConnectionState::default(), &command).expect("decide");
+        assert_eq!(events.len(), 1);
         let connection = state.present().cloned().expect("present");
         self.connections
             .lock()
@@ -270,16 +259,8 @@ impl OnboardingStore for FakeStore {
                 )),
             ),
         });
-        let event = match UpdateConnectionCommand::decide(
-            trogon_decider::Active::try_new(&state).expect("active state"),
-            &command,
-        )
-        .expect("decide")
-        {
-            trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-            _ => panic!("unexpected act"),
-        };
-        let state = state.evolve(&event).expect("evolve");
+        let (state, events) = evaluate_decision(state, &command).expect("decide");
+        assert_eq!(events.len(), 1);
         *connection = state.present().cloned().expect("present");
         *revision += 1;
         Ok(*revision)

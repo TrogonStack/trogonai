@@ -20,19 +20,19 @@ pub trait DeciderState<Event>: Default + Evolve<Event> + Terminal {}
 
 impl<S, Event> DeciderState<Event> for S where S: Default + Evolve<Event> + Terminal {}
 
-/// A command cannot be admitted because the stream has ended.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("stream already terminal")]
-pub struct TerminalError<O> {
-    /// The outcome recorded by the state before this command.
-    pub outcome: O,
-}
-
 /// A state checked for admission to a single decision.
 ///
-/// The checked borrow is the only way to pass state to [`crate::Decider::decide`].
-/// Use [`crate::evaluate_decision`] to run the whole decision, including any
-/// [`crate::Act`] steps, with one admission check.
+/// [`crate::evaluate_decision`] creates this borrow after checking admission
+/// once for the entire decision, including any [`crate::Act`] steps.
+/// Callers cannot wrap an unchecked state themselves.
+///
+/// ```compile_fail,E0451
+/// use trogon_decider::Active;
+///
+/// fn unchecked<S>(state: &S) -> Active<S> {
+///     Active { state }
+/// }
+/// ```
 ///
 /// A decision can read the checked state but cannot mutate it.
 ///
@@ -49,12 +49,9 @@ pub struct Active<'a, S> {
 }
 
 impl<'a, S: Terminal> Active<'a, S> {
-    /// Checks the state and returns its existing outcome if it has ended.
-    pub fn try_new(state: &'a S) -> Result<Self, TerminalError<S::Outcome>> {
+    pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
         match state.terminal_outcome() {
-            Some(outcome) => Err(TerminalError {
-                outcome: outcome.clone(),
-            }),
+            Some(outcome) => Err(outcome.clone()),
             None => Ok(Self { state }),
         }
     }

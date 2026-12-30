@@ -43,13 +43,13 @@ pub type DecisionResult<C> = Result<
 /// command sees [`DecisionError::Terminal`] before its domain logic runs.
 #[allow(
     clippy::disallowed_methods,
-    reason = "decider runtime entry point; the disallowed_methods rule targets test code calling decide/evolve directly"
+    reason = "this entry point checks admission before calling decide"
 )]
 pub fn evaluate_decision<C>(state: C::State, command: &C) -> DecisionResult<C>
 where
     C: Decider,
 {
-    let active = Active::try_new(&state).map_err(|error| DecisionError::Terminal(error.outcome))?;
+    let active = Active::try_new(&state).map_err(DecisionError::Terminal)?;
     C::decide(active, command)
         .map_err(DecisionError::Decide)?
         .handle(state, command)
@@ -135,10 +135,6 @@ where
         ActBuilder::new()
     }
 
-    #[allow(
-        clippy::disallowed_methods,
-        reason = "decider runtime entry point; the disallowed_methods rule targets test code calling decide/evolve directly"
-    )]
     pub(crate) fn handle(self, mut state: C::State, command: &C) -> DecisionResult<C> {
         match self {
             Self::Events(events) => {

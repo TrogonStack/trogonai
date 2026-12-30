@@ -83,10 +83,11 @@ schedule. Only a removed schedule yields `Some(&ScheduleOutcome::Removed)`.
 Board schedules have a different lifecycle. Finishing, cancellation and
 revoked access each end a Board schedule.
 
-`evaluate_decision(state, &command)` checks the outcome once at the start of
-each attempt. `Active::try_new(&state)` returns the checked borrow that
-`Decider::decide` requires or a `TerminalError { outcome }` if the stream
-has ended. A raw `&State` fails to compile.
+Call `evaluate_decision(state, &command)` to run a decision in memory.
+It checks `terminal_outcome()` once at the start of each attempt. Only
+`trogon-decider` can construct the `Active<State>` borrow that
+`Decider::decide` requires. This keeps tests and command recovery on the
+same admission path as normal execution.
 
 - When removal succeeds, the caller receives the events and resulting state.
   Read `success.state().terminal_outcome()` on the native `CommandSuccess`.

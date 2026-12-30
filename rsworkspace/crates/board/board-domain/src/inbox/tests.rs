@@ -1,7 +1,5 @@
-#![allow(clippy::disallowed_methods)]
-
 use super::*;
-use trogon_decider::evaluate_decision;
+use trogon_decider::{DecisionError, evaluate_decision};
 
 fn owner() -> InboxOwner {
     InboxOwner {
@@ -70,11 +68,10 @@ fn scan_advance_requires_the_matching_predecessor_without_ordering_opaque_tokens
         expected_cursor: Some("zzz-opaque".into()),
         cursor: "mmm-opaque".into(),
     };
-    assert_eq!(
-        AdvanceInboxScan::decide(Active::try_new(&state).unwrap(), &stale).unwrap_err(),
-        InboxError::ScanConflict
-    );
-    assert_eq!(state.cursor.as_deref(), Some("aaa-opaque"));
+    assert!(matches!(
+        evaluate_decision(state, &stale),
+        Err(DecisionError::Decide(InboxError::ScanConflict))
+    ));
 }
 
 #[test]
@@ -102,16 +99,15 @@ fn stale_scan_observations_cannot_replay_old_attention() {
             cursor: "scan-2".into(),
         },
     );
-    let before = state.clone();
+    assert_eq!(state.items["iss_1"].revision, 1);
     let stale = ObserveScannedInbox {
         expected_cursor: Some("scan-1".into()),
         observation: observe("event-2", "cursor-2"),
     };
-    assert_eq!(
-        ObserveScannedInbox::decide(Active::try_new(&state).unwrap(), &stale).unwrap_err(),
-        InboxError::ScanConflict
-    );
-    assert_eq!(state, before);
+    assert!(matches!(
+        evaluate_decision(state, &stale),
+        Err(DecisionError::Decide(InboxError::ScanConflict))
+    ));
 }
 
 #[test]
@@ -132,7 +128,7 @@ fn repeated_source_delivery_is_deduplicated() {
     let command = observe("event-1", "cursor-1");
     assert!(matches!(
         evaluate_decision(first, &command),
-        Err(trogon_decider::DecisionError::Decide(InboxError::AlreadyObserved))
+        Err(DecisionError::Decide(InboxError::AlreadyObserved))
     ));
 }
 
@@ -249,19 +245,19 @@ fn retracted_review_revision_cannot_be_resurrected_by_a_stale_observation() {
     };
     assert!(matches!(
         evaluate_decision(state.clone(), &retry),
-        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+        Err(DecisionError::Decide(InboxError::NoAttention))
     ));
 
     let stale = observation("review-4-replay", 4);
     assert!(matches!(
         evaluate_decision(state.clone(), &stale),
-        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+        Err(DecisionError::Decide(InboxError::NoAttention))
     ));
 
     state = apply(state, &observation("review-5", 5));
     assert!(matches!(
         evaluate_decision(state.clone(), &retry),
-        Err(trogon_decider::DecisionError::Decide(InboxError::NoAttention))
+        Err(DecisionError::Decide(InboxError::NoAttention))
     ));
     assert!(state.items["iss_1"].reasons.contains_key("review:triage:tre_1"));
     assert_eq!(state.items["iss_1"].review_revisions.get("triage:tre_1"), Some(&5));
@@ -299,6 +295,6 @@ fn reminder_surfaces_once_after_its_due_time() {
     };
     assert!(matches!(
         evaluate_decision(state, &retry),
-        Err(trogon_decider::DecisionError::Decide(InboxError::ReminderMissing))
+        Err(DecisionError::Decide(InboxError::ReminderMissing))
     ));
 }

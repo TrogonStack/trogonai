@@ -1,0 +1,10 @@
+error[E0624]: associated function `try_new` is private
+ --> tests/ui/fail/construct_active.rs:8:21
+  |
+8 |     let _ = Active::try_new(&TestState::Missing);
+  |                     ^^^^^^^ private associated function
+  |
+ ::: src/decider_state.rs
+  |
+  |     pub(crate) fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
+  |     --------------------------------------------------------------- private associated function defined here

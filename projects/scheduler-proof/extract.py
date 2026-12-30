@@ -27,19 +27,19 @@ ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
 # The domain LLBC calls into the generic Decider library through opaque methods.
 # Bind each trusted behavior to its reviewed, whitespace-normalized Rust definition.
 ADMISSION_CONTRACTS = (
-    (ADMISSION, "try_new", "return a TerminalError with the existing outcome or wrap the active state",
-     "6527652563f3e0f76d0c7b20d6dced7a2f3bb294f122733c9e02412871a33ca3"),
+    (ADMISSION, "try_new", "restrict construction to the crate and return the existing outcome or a checked borrow",
+     "a84ba94280cc64dfe295c362cb6bc19a009c265f047522c724af733793cba3d5"),
     (ADMISSION, "deref", "borrow the original checked state",
      "4674edcdd39cdbff4ea6197a7ed21010aa7eecefecacbe50d39a806e2ad242f9"),
     (EVALUATE, "evaluate_decision", "check admission once before deciding and handling the decision",
-     "16a99417814a73ae2f01c1d5a4a2f1b75f798c4fd405446921653911ffe2e45b"),
+     "51e55ca7d4fc809b3eff7c8c67a16b6e3da6c6c71b4c784be1506109c6f1440d"),
 )
 
 
 def check_admission(workspace):
     for path, method, contract, expected in ADMISSION_CONTRACTS:
         source = (workspace / path).read_text()
-        pattern = rf"^([ \t]*)(?:pub )?fn {method}[<(].*?^\1\}}$"
+        pattern = rf"^([ \t]*)(?:pub(?:\(crate\))? )?fn {method}[<(].*?^\1\}}$"
         definitions = list(re.finditer(pattern, source, re.MULTILINE | re.DOTALL))
         if len(definitions) != 1:
             raise ValueError(f"Expected one {method} definition in {path}")

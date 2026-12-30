@@ -5,7 +5,7 @@ use crate::admin_requests::InMemoryAdminMutations;
 use crate::provider_apps::ProviderAppState;
 use buffa_types::google::protobuf::Timestamp;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use trogon_decider::{Decider as _, Evolve as _};
+use trogon_decider::evaluate_decision;
 
 struct FixedClock;
 
@@ -91,26 +91,14 @@ impl AdminMutationStore for BarrierMutations {
 }
 
 fn release_state(command: &PublishRelease) -> ConnectorRelease {
-    let state = crate::catalog::ReleaseState::default();
-    let event = match PublishRelease::decide(trogon_decider::Active::try_new(&state).expect("active state"), command)
-        .expect("decide")
-    {
-        trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-        _ => panic!("unexpected act"),
-    };
-    let state = state.evolve(&event).expect("evolve");
+    let (state, events) = evaluate_decision(crate::catalog::ReleaseState::default(), command).expect("decide");
+    assert_eq!(events.len(), 1);
     state.present().cloned().expect("present")
 }
 
 fn app_state(command: &ReserveApp) -> ProviderApp {
-    let state = ProviderAppState::default();
-    let event = match ReserveApp::decide(trogon_decider::Active::try_new(&state).expect("active state"), command)
-        .expect("decide")
-    {
-        trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-        _ => panic!("unexpected act"),
-    };
-    let state = state.evolve(&event).expect("evolve");
+    let (state, events) = evaluate_decision(ProviderAppState::default(), command).expect("decide");
+    assert_eq!(events.len(), 1);
     state.present().cloned().expect("present")
 }
 
@@ -314,13 +302,8 @@ impl AdminStore for MemoryStore {
                 )),
             ),
         });
-        let event = match UpdateApp::decide(trogon_decider::Active::try_new(&state).expect("active state"), &command)
-            .expect("decide")
-        {
-            trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
-            _ => panic!("unexpected act"),
-        };
-        let state = state.evolve(&event).expect("evolve");
+        let (state, events) = evaluate_decision(state, &command).expect("decide");
+        assert_eq!(events.len(), 1);
         *app = state.present().cloned().expect("present");
         *revision += 1;
         let parent_key = format!("{parent:?}");

@@ -1,5 +1,5 @@
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{Decider, Evolve as _};
+use trogon_decider::{Decider, Evolve as _, evaluate_decision};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -434,7 +434,10 @@ impl ProviderAccountClaimStore {
             return Err(ProviderAccountClaimStoreError::Conflict);
         }
         let before = replay(preceding)?;
-        let expected = decided_event(&before, command).map_err(|_| ProviderAccountClaimStoreError::Conflict)?;
+        let (_, events) = evaluate_decision(before, command).map_err(|_| ProviderAccountClaimStoreError::Conflict)?;
+        let [expected] = events.as_slice() else {
+            return Err(ProviderAccountClaimStoreError::Conflict);
+        };
         let event_type = expected
             .event_type()
             .map_err(|error| ProviderAccountClaimStoreError::Decode(error.to_string()))?;
@@ -470,30 +473,4 @@ fn replay(events: &[StreamEvent]) -> Result<ProviderAccountClaimState, ProviderA
             .map_err(|error| ProviderAccountClaimStoreError::Evolve(error.to_string()))?;
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "recovery must re-decide the recorded prefix to prove the same command produced the event"
-)]
-fn decided_event<C>(
-    state: &ProviderAccountClaimState,
-    command: &C,
-) -> Result<ProviderAccountClaimEvent, ProviderAccountClaimStoreError>
-where
-    C: Decider<
-            State = ProviderAccountClaimState,
-            Event = ProviderAccountClaimEvent,
-            DecideError = ProviderAccountClaimCommandError,
-        >,
-{
-    let state = trogon_decider::Active::try_new(state).unwrap_or_else(|error| match error.outcome {});
-    match C::decide(state, command)? {
-        trogon_decider::Decision::Events(events) => events
-            .into_vec()
-            .into_iter()
-            .next()
-            .ok_or(ProviderAccountClaimStoreError::Conflict),
-        _ => Err(ProviderAccountClaimStoreError::Conflict),
-    }
 }

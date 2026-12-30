@@ -1,4 +1,5 @@
 use super::*;
+use trogon_decider::{DecisionError, evaluate_decision};
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 fn parent() -> types::ProviderAppParent {
@@ -64,22 +65,10 @@ fn activate() -> UpdateApp {
     })
 }
 
-fn decide_event<C: Decider<State = ProviderAppState, Event = ProviderAppEvent>>(
-    state: &ProviderAppState,
-    command: &C,
-) -> ProviderAppEvent {
-    match C::decide(trogon_decider::Active::try_new(state).expect("active state"), command).expect("decide") {
-        Decision::Events(events) => events.into_iter().next().expect("one event"),
-        _ => panic!("unexpected act decision"),
-    }
-}
-
 fn active_state() -> ProviderAppState {
-    let state = ProviderAppState::default();
-    let event = decide_event(&state, &reserve());
-    let state = state.evolve(&event).expect("reserved");
-    let event = decide_event(&state, &activate());
-    state.evolve(&event).expect("activated")
+    let (state, _) = evaluate_decision(ProviderAppState::default(), &reserve()).expect("reserved");
+    let (state, _) = evaluate_decision(state, &activate()).expect("activated");
+    state
 }
 
 #[test]
@@ -100,8 +89,7 @@ fn disable_enable_and_rotate_keep_identity() {
         .into(),
         resource_parent: parent().into(),
     });
-    let event = decide_event(&state, &disable);
-    let state = state.evolve(&event).expect("disabled");
+    let (state, _) = evaluate_decision(state, &disable).expect("disabled");
     let enable = UpdateApp::Enable(v1::EnableProviderApp {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
@@ -109,8 +97,7 @@ fn disable_enable_and_rotate_keep_identity() {
         .into(),
         resource_parent: parent().into(),
     });
-    let event = decide_event(&state, &enable);
-    let state = state.evolve(&event).expect("enabled");
+    let (state, _) = evaluate_decision(state, &enable).expect("enabled");
     let rotate = UpdateApp::RotateCredential(v1::RotateProviderAppCredential {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
@@ -123,8 +110,7 @@ fn disable_enable_and_rotate_keep_identity() {
         .into(),
         resource_parent: parent().into(),
     });
-    let event = decide_event(&state, &rotate);
-    let state = state.evolve(&event).expect("rotated");
+    let (state, _) = evaluate_decision(state, &rotate).expect("rotated");
     let app = state.present().expect("present app");
     let Some(v1::provider_app_kind::Kind::OauthClient(client)) = app.kind.as_option().and_then(|k| k.kind.as_ref())
     else {
@@ -144,8 +130,7 @@ fn revokes_and_records_cleanup_once() {
         reason: v1::ProviderAppRevocationReason::IdentityAbandoned.into(),
         resource_parent: parent().into(),
     });
-    let event = decide_event(&state, &revoke);
-    let state = state.evolve(&event).expect("revoked");
+    let (state, _) = evaluate_decision(state, &revoke).expect("revoked");
     let cleanup = UpdateApp::RecordCleanup(v1::RecordProviderAppCleanup {
         provider_app_id: types::ProviderAppId {
             value: "app".to_owned(),
@@ -156,19 +141,19 @@ fn revokes_and_records_cleanup_once() {
         obligation: Default::default(),
         resource_parent: parent().into(),
     });
-    let event = decide_event(&state, &cleanup);
-    let state = state.evolve(&event).expect("cleanup");
+    let (state, _) = evaluate_decision(state, &cleanup).expect("cleanup");
     let app = state.present().expect("present app");
     assert_eq!(app.cleanup.len(), 1);
-    let error =
-        <UpdateApp as Decider>::decide(trogon_decider::Active::try_new(&state).expect("active state"), &cleanup)
-            .expect_err("duplicate cleanup");
-    assert_eq!(error, ProviderAppDecideError::CleanupAlreadyRecorded);
+    assert!(matches!(
+        evaluate_decision(state, &cleanup),
+        Err(DecisionError::Decide(ProviderAppDecideError::CleanupAlreadyRecorded))
+    ));
 }
 
 #[test]
 fn codec_round_trips_reservation() {
-    let event = decide_event(&ProviderAppState::default(), &reserve());
+    let (_, events) = evaluate_decision(ProviderAppState::default(), &reserve()).expect("reserve app");
+    let [event]: [_; 1] = events.into_vec().try_into().expect("one reservation event");
     let encoded = event.encode().expect("encode");
     let decoded =
         ProviderAppEvent::decode(EventData::new(event.event_type().expect("type"), &encoded)).expect("decode");

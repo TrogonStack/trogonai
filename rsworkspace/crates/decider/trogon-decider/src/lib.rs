@@ -27,7 +27,7 @@
 //!
 //! ```
 //! use trogon_decider::{
-//!     Active, Decider, Decision, DecisionError, Evolve, Terminal, TerminalError, WritePrecondition, evaluate_decision,
+//!     Active, Decider, Decision, DecisionError, Evolve, Terminal, WritePrecondition, evaluate_decision,
 //! };
 //!
 //! struct PlaceOrder {
@@ -108,7 +108,6 @@
 //! let (placed, _) = evaluate_decision(state, &command).unwrap();
 //! let outcome = OrderOutcome::Placed { customer_id: "alice".into() };
 //! assert_eq!(placed.terminal_outcome(), Some(&outcome));
-//! assert_eq!(Active::try_new(&placed).unwrap_err(), TerminalError { outcome: outcome.clone() });
 //! assert_eq!(evaluate_decision(placed, &command), Err(DecisionError::Terminal(outcome)));
 //! ```
 
@@ -126,7 +125,7 @@ mod write_precondition;
 pub use act::{Act, ActBuilder};
 #[doc(hidden)]
 pub use act::{ActChain, ActRun, First, Steps, Then};
-pub use decider_state::{Active, DeciderState, Terminal, TerminalError};
+pub use decider_state::{Active, DeciderState, Terminal};
 pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use event::{EventData, EventDecode, EventEncode, EventPayloadError, EventType};
 pub use events::Events;
@@ -185,7 +184,8 @@ pub trait Decider: Sized {
     /// Returns the stream identifier this command targets.
     fn stream_id(&self) -> &Self::StreamId;
 
-    /// Decides which events the command produces against the current state.
+    /// Decides which events an admitted command produces.
+    /// Call [`evaluate_decision`] to run this command against a state.
     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 

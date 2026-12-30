@@ -25,6 +25,7 @@ class AdmissionTests(unittest.TestCase):
                 shutil.copyfile(WORKSPACE / source, workspace / source)
             check_admission(workspace)
             for source, original, changed, method in (
+                (ADMISSION, "pub(crate) fn try_new", "pub fn try_new", "try_new"),
                 (ADMISSION, "state.terminal_outcome()", "None::<&S::Outcome>", "try_new"),
                 (ADMISSION, "self.state", "unreachable!()", "deref"),
                 (EVALUATE, "DecisionError::Terminal", "DecisionError::Decide", "evaluate_decision"),

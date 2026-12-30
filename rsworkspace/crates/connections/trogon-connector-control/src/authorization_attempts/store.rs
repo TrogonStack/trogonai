@@ -1,5 +1,5 @@
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{Decider, Evolve as _};
+use trogon_decider::{Decider, Evolve as _, evaluate_decision};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectScopeError,
     SubjectState, require_protected_history, subject_current_position,
@@ -272,7 +272,10 @@ impl AuthorizationAttemptStore {
             return Err(AuthorizationAttemptStoreError::Conflict);
         }
         let before = replay(preceding)?;
-        let expected = decided_event(&before, command).map_err(|_| AuthorizationAttemptStoreError::Conflict)?;
+        let (_, events) = evaluate_decision(before, command).map_err(|_| AuthorizationAttemptStoreError::Conflict)?;
+        let [expected] = events.as_slice() else {
+            return Err(AuthorizationAttemptStoreError::Conflict);
+        };
         let event_type = expected
             .event_type()
             .map_err(|error| AuthorizationAttemptStoreError::Decode(error.to_string()))?;
@@ -308,32 +311,6 @@ fn replay(events: &[StreamEvent]) -> Result<AuthorizationAttemptState, Authoriza
             .map_err(|error| AuthorizationAttemptStoreError::Evolve(error.to_string()))?;
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "recovery must re-decide the recorded prefix to prove the same command produced the event"
-)]
-fn decided_event<C>(
-    state: &AuthorizationAttemptState,
-    command: &C,
-) -> Result<AuthorizationAttemptEvent, AuthorizationAttemptStoreError>
-where
-    C: Decider<
-            State = AuthorizationAttemptState,
-            Event = AuthorizationAttemptEvent,
-            DecideError = AuthorizationAttemptCommandError,
-        >,
-{
-    let state = trogon_decider::Active::try_new(state).map_err(|_| AuthorizationAttemptStoreError::Conflict)?;
-    match C::decide(state, command)? {
-        trogon_decider::Decision::Events(events) => events
-            .into_vec()
-            .into_iter()
-            .next()
-            .ok_or(AuthorizationAttemptStoreError::Conflict),
-        _ => Err(AuthorizationAttemptStoreError::Conflict),
-    }
 }
 
 pub trait AttemptStore {

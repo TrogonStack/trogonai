@@ -9,7 +9,7 @@ use futures::TryStreamExt as _;
 use std::collections::HashSet;
 
 use async_nats::jetstream::{self, kv};
-use trogon_decider::{Decider, Decision, Evolve};
+use trogon_decider::{Decider, DecisionError, Evolve, evaluate_decision};
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
     SubjectScopeError, SubjectState, require_protected_history, subject_current_position,
@@ -830,7 +830,14 @@ impl ConnectorRuntime {
             return Err(RuntimeError::CommandConflict);
         }
         let before = replay_connection_events(preceding)?;
-        let expected = decided_connection_event(&before, command)?;
+        let (_, events) = evaluate_decision(before, command).map_err(|error| match error {
+            DecisionError::Terminal(_) => RuntimeError::CommandConflict,
+            DecisionError::Decide(error) => RuntimeError::Command(error.to_string()),
+            DecisionError::Evolve(error) => RuntimeError::Evolve(error.to_string()),
+        })?;
+        let [expected] = events.as_slice() else {
+            return Err(RuntimeError::CommandConflict);
+        };
         let event_type = expected
             .event_type()
             .map_err(|error| RuntimeError::Decode(error.to_string()))?;
@@ -1256,27 +1263,6 @@ fn replay_connection_events(events: &[StreamEvent]) -> Result<ConnectionState, R
         }
     }
     Ok(state)
-}
-
-#[allow(
-    clippy::disallowed_methods,
-    reason = "recovery must re-decide the recorded prefix to prove the same command produced the event"
-)]
-fn decided_connection_event<C>(state: &ConnectionState, command: &C) -> Result<ConnectionEvent, RuntimeError>
-where
-    C: Decider<State = ConnectionState, Event = ConnectionEvent, DecideError = ConnectionDecideError>,
-{
-    let state = trogon_decider::Active::try_new(state).map_err(|_| RuntimeError::CommandConflict)?;
-    match C::decide(state, command).map_err(|error| RuntimeError::Command(error.to_string()))? {
-        Decision::Events(events) => {
-            let mut events = events.into_vec();
-            if events.len() != 1 {
-                return Err(RuntimeError::CommandConflict);
-            }
-            Ok(events.remove(0))
-        }
-        _ => Err(RuntimeError::CommandConflict),
-    }
 }
 
 impl OnboardingStore for ConnectorRuntime {

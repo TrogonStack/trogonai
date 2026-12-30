@@ -486,5 +486,4 @@ impl EventDecode for ReleaseEvent {
 impl EventIdentity for ReleaseEvent {}
 
 #[cfg(test)]
-#[allow(clippy::disallowed_methods)]
 mod tests;
