@@ -2382,7 +2382,10 @@ with the separate reader identity to check the launch and primary decisions
 for one attempt. For a managed handoff, use
 [`session-assignment-check`](../../../../docs/how-to/serve-team-rosters.md#check-all-five-approvals-for-a-managed-assignment)
 to check those decisions together with source access for the supervisor,
-reader and outcome writer. Only the running Session owner retains the watches.
+reader and outcome writer. Use
+[`session-handoff-check`](../../../../docs/how-to/serve-team-rosters.md#check-sender-and-recipient-approvals-together)
+to check both assignments together when one could change during the
+other lookup. Only the running Session owner retains the watches.
 `AttemptApprovals` stores one digest and absolute expiry per decision.
 The launch digest covers the execution subject, original start
 digest, artifact measurements and both public keys. The primary digest covers

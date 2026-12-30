@@ -27,6 +27,31 @@ async fn approve_assignment(
 }
 
 #[tokio::test]
+async fn handoff_checks_both_sessions_and_rejects_a_withdrawal_on_either_side() {
+    let fixture = Fixture::start().await;
+    let launch = fixture.launch_approvals().await;
+    let primary = fixture.primary_approvals().await;
+    let source = fixture.source_approvals().await;
+    let reader = fixture.reader_approvals().await;
+    let sender = fixture.parse_assignment_record("sender", "first");
+    let recipient = fixture.parse_assignment_record("recipient", "second");
+
+    assert_watch_denied(reader.check_handoff(sender.clone(), sender.clone()).await);
+    approve_assignment(&launch, &primary, &source, &recipient.0).await;
+    assert_watch_denied(reader.check_handoff(sender.clone(), recipient.clone()).await);
+    let (_, _, revisions) = approve_assignment(&launch, &primary, &source, &sender.0).await;
+    reader.check_handoff(sender.clone(), recipient.clone()).await.unwrap();
+    let mut spliced = recipient.clone();
+    spliced.0.sources[1] = sender.0.sources[1].clone();
+    assert_watch_denied(reader.check_handoff(sender.clone(), spliced).await);
+
+    source.revoke_source(&sender.0.sources[1], revisions[1]).await.unwrap();
+    assert_watch_closed(reader.check_handoff(sender.clone(), recipient.clone()).await);
+    assert_watch_closed(reader.check_handoff(recipient.clone(), sender).await);
+    reader.check_assignment(recipient.0, &recipient.1).await.unwrap();
+}
+
+#[tokio::test]
 async fn assignment_requires_five_exact_live_grants_and_denies_reader_authority() {
     let fixture = Fixture::start().await;
     let launch_issuer = fixture.launch_approvals().await;

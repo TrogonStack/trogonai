@@ -424,7 +424,7 @@ source access and the plan before dispatch.
 
 Before either side of a handoff starts, use the read-only identity to
 check that worker's launch, primary access and three source grants together.
-Run the command once per Session. Start with the same standard input as
+For one Session, start with the same standard input as
 `session-worker-check` and add these fields to the top-level object.
 
 | Field | Supply from trusted inventory |
@@ -450,6 +450,27 @@ decisions. It publishes nothing and drops the watches on exit. A successful
 check cannot start a worker or authorize a turn. The running owner must
 still verify the retained registry plan, installed driver, measured guest,
 Ready evidence and Team assignment, and monitor revocation.
+
+### Check sender and recipient approvals together
+
+Use `session-handoff-check` when a sender could lose approval while you
+check the recipient. Supply one JSON object on standard input. Set
+`sender` and `recipient` to the full assignment objects described above.
+The combined input must fit in 256 KiB. Both Sessions must belong to the
+authenticated tenant and have distinct namespace and Session ID pairs.
+Each side can have its own executor, reader, outcome writer and plan.
+
+```sh
+trogon-provider-gateway session-handoff-check \
+  --tenant "$TENANT_ACCOUNT" --nats-url "$APPROVAL_TLS_URL" \
+  --ca "$BROKER_CA_PATH" --creds "$READER_CREDS_PATH"
+```
+
+The reader keeps all ten watches open through the final checks. It
+prints `{"approvals":"live"}` only if every decision passes. A missing
+approval or observed withdrawal on either side fails the whole check.
+This snapshot grants no ongoing access. Verify the Team route,
+assignment receipts and Ready state independently before enrollment.
 
 ### Approve one managed turn
 

@@ -134,14 +134,25 @@ impl ApprovedSourceAccess {
         key: &SessionKey,
         plan_digest: &[u8; 32],
     ) -> Result<(SubjectPrincipal, ApprovalLease), GrantError> {
+        self.require_authorized(tenant, key, plan_digest)?;
+        Ok((self.pins.caller, self.lease))
+    }
+
+    /// Borrow the retained watch so the caller can check the entire group
+    /// before releasing any of its source decisions.
+    fn require_authorized(
+        &self,
+        tenant: &TenantAccount,
+        key: &SessionKey,
+        plan_digest: &[u8; 32],
+    ) -> Result<(), GrantError> {
         if &self.pins.tenant != tenant || &self.pins.key != key || &self.pins.plan_digest != plan_digest {
             return Err(GrantError::Denied);
         }
         if Instant::now() >= SessionAdmissionLease::deadline(&self.lease) {
             return Err(GrantError::Expired);
         }
-        self.lease.require_live().map_err(|_| GrantError::Revoked)?;
-        Ok((self.pins.caller, self.lease))
+        self.lease.require_live().map_err(|_| GrantError::Revoked)
     }
 }
 
