@@ -10,14 +10,14 @@ use board_domain::{
 use std::collections::BTreeSet;
 use trogon_decider::{EventData, EventDecode, Events, Evolve};
 use trogon_decider_nats::{TROGON_EVENT_TYPE, subject_current_position};
-use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult, Headers, StreamPosition};
+use trogon_decider_runtime::{CommandSuccess, ConflictRetryLimit, Headers, StreamPosition};
 use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_graph_event::Event};
 
 fn graph_error(error: &anyhow::Error) -> Option<&GraphError> {
     error.chain().find_map(|cause| cause.downcast_ref::<GraphError>())
 }
 
-type ThreadResult = ExecutionResult<ThreadState, ThreadEvent>;
+type ThreadResult = CommandSuccess<ThreadState, ThreadEvent>;
 
 impl TaskQueue<'_> {
     async fn record_graph(&self, board: &str, event: impl Into<Event>) -> Result<()> {
@@ -319,7 +319,7 @@ impl TaskQueue<'_> {
                     });
                 batch.push(event);
                 if found {
-                    return Ok(Some(ExecutionResult::recover(
+                    return Ok(Some(CommandSuccess::recover(
                         state,
                         Events::from_vec(batch).context("missing graph command events")?,
                         StreamPosition::try_new(raw.sequence)?,

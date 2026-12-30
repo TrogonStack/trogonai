@@ -415,26 +415,26 @@ impl<C: Decider> SnapshotPolicy<C> for FrequencySnapshot {
     }
 }
 
-/// Successful outcome of one command execution.
+/// The success value of [`CommandResult`].
 ///
 /// The state, events and position describe the same append. A caller cannot
 /// replace one of them while retaining the result.
 ///
 /// ```compile_fail,E0616
-/// use trogon_decider_runtime::ExecutionResult;
+/// use trogon_decider_runtime::CommandSuccess;
 ///
-/// fn rewrite(mut result: ExecutionResult<u64, u64>) {
+/// fn rewrite(mut result: CommandSuccess<u64, u64>) {
 ///     result.state = 42;
 /// }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExecutionResult<State, Event> {
+pub struct CommandSuccess<State, Event> {
     stream_position: StreamPosition,
     events: Events<Event>,
     state: State,
 }
 
-impl<State, Event> ExecutionResult<State, Event> {
+impl<State, Event> CommandSuccess<State, Event> {
     /// Recovers an acknowledged append by replaying its batch from the prior state.
     ///
     /// The caller identifies the stored batch and its final position. Recovery
@@ -497,14 +497,14 @@ pub struct ObservedExecution<R> {
     pub observed: Option<StreamPosition>,
 }
 
-/// Result returned by command execution.
+/// [`CommandExecution::execute`] returns either a [`CommandSuccess`] or a [`CommandError`].
 ///
 /// Command execution is the first layer that knows which phase failed, so this
 /// type keeps phase information here instead of forcing storage traits to wrap
 /// their own errors. The operation errors stay concrete and separate to preserve
 /// compiler diagnostics and avoid boxing or a lossy shared infrastructure enum.
 pub type CommandResult<C, ReadSnapshotError, ReadStreamError, AppendStreamError> = Result<
-    ExecutionResult<<C as Decider>::State, <C as Decider>::Event>,
+    CommandSuccess<<C as Decider>::State, <C as Decider>::Event>,
     CommandError<
         <C as Decider>::DecideError,
         EvolveError<C>,
@@ -1983,7 +1983,7 @@ where
             },
         );
 
-        Ok(ExecutionResult {
+        Ok(CommandSuccess {
             stream_position: append_outcome.stream_position,
             events,
             state,

@@ -89,7 +89,7 @@ each attempt. `Active::try_new(&state)` returns the checked borrow that
 has ended. A raw `&State` fails to compile.
 
 - When removal succeeds, the caller receives the events and resulting state.
-  Read `result.state().terminal_outcome()` on the native execution result.
+  Read `success.state().terminal_outcome()` on the native `CommandSuccess`.
 - When a later command encounters that state, domain logic never runs.
   The pure API returns `DecisionError::Terminal(ScheduleOutcome::Removed)`.
   Native execution returns `CommandError::Terminal(ScheduleOutcome::Removed)`
@@ -224,7 +224,7 @@ Build one with `CommandExecution::new` and configure it with builder methods bef
 `execute`:
 
 ```rust
-CommandExecution::new(&event_store, &command)
+let execution = CommandExecution::new(&event_store, &command)
     .with_expected_revision(revision)        // strengthens C::WRITE_PRECONDITION to At(revision)
     .with_headers(headers)
     .with_command_id(command_id)             // derives deterministic event ids for a redelivery
@@ -237,19 +237,26 @@ CommandExecution::new(&event_store, &command)
     .with_authorizer(&authorizer)            // optional authorization gate, off by default
     .with_snapshot(snapshot_store)           // moves to the snapshot-enabled type state
     .with_task_runtime(scheduler)
-    .with_snapshot_failure_policy(policy)
-    .execute()
-    .await
+    .with_snapshot_failure_policy(policy);
 ```
 
-The native `ExecutionResult` keeps the state, batch and stream position together.
-Use `result.state()`, `result.events()` and `result.stream_position()` to inspect
-them. Use `into_state()` to keep just the state or `into_parts()` to take
-`(position, events, state)` without copying. A background snapshot write
-owns a separate payload only when the runtime schedules a write.
+Native `execute().await` returns a `CommandResult`. Applying `?` propagates a
+`CommandError` or gives the caller a `CommandSuccess` containing the state,
+events and stream position from the same append.
+
+```rust
+let success = execution.execute().await?;
+let state = success.state();
+let events = success.events();
+let position = success.stream_position();
+```
+
+Use `into_state()` to keep just the state or `into_parts()` to take
+`(position, events, state)` without copying. A background snapshot write owns
+a separate payload only when the runtime schedules a write.
 
 When a host recovers a previously acknowledged write, it can use
-`ExecutionResult::recover(prior_state, events, position)`. The host identifies
+`CommandSuccess::recover(prior_state, events, position)`. The host identifies
 the stored batch and its final position. Replay derives the resulting state
 without running command admission or deciding again.
 
@@ -733,6 +740,9 @@ the complete event batch. When a snapshot is due, the host asks the guest to
 serialize that state directly. The host persists the bytes at the acknowledged
 position only after a successful append. A conflict discards the attempt,
 including any snapshot bytes.
+
+On the host, `execute().await?` yields a `WasmCommandSuccess` with the appended
+events and stream position. The domain state stays in the guest.
 
 Rebuild guests and hosts together with `mise run artifacts:wasm-components`
 and the host build. The 0.3.0 host replayed new events before snapshotting.

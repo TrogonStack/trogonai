@@ -15,7 +15,7 @@ use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_nats::OptimisticConcurrencyConflictError;
 use trogon_decider_runtime::{Event, StreamPosition};
-use trogon_decider_wasm_runtime::{GuestDomainError, ModuleName, WasmCommandError, WasmExecutionResult};
+use trogon_decider_wasm_runtime::{GuestDomainError, ModuleName, WasmCommandError, WasmCommandSuccess};
 use trogon_semconv::attribute::DecisionOutcome;
 use trogonai_proto::decider::v1;
 use trogonai_proto::google::rpc::Status;
@@ -41,7 +41,7 @@ enum ReplyBody {
 
 impl CommandReply {
     /// The command was decided and its events appended.
-    pub fn decided(result: WasmExecutionResult) -> Self {
+    pub fn decided(result: WasmCommandSuccess) -> Self {
         let (position, events) = result.into_parts();
         Self::decided_batch(position, events)
     }

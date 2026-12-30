@@ -16,7 +16,7 @@ use trogon_credential_domain::{
     CredentialKey, CredentialRef, CredentialVersion, SourceKind,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, SnapshotRead,
+    CommandError, CommandExecution, CommandSuccess, EventDecodeOutcome, ReadFrom, ReadStreamRequest, SnapshotRead,
     SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogon_secret_store::{
@@ -234,8 +234,8 @@ pub(crate) struct CredentialHandlerOutcome {
     stream_position: StreamPosition,
 }
 
-impl From<ExecutionResult<CredentialState, v1::CredentialEvent>> for CredentialHandlerOutcome {
-    fn from(result: ExecutionResult<CredentialState, v1::CredentialEvent>) -> Self {
+impl From<CommandSuccess<CredentialState, v1::CredentialEvent>> for CredentialHandlerOutcome {
+    fn from(result: CommandSuccess<CredentialState, v1::CredentialEvent>) -> Self {
         let (stream_position, _, state) = result.into_parts();
         Self::new(state, stream_position)
     }

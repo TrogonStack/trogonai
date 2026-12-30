@@ -7,7 +7,7 @@ use board_domain::board::{
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogon_decider_nats::JetStreamStoreError;
-use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
+use trogon_decider_runtime::{CommandSuccess, ConflictRetryLimit};
 
 use crate::{Family, Store};
 
@@ -164,7 +164,7 @@ impl Store {
         change: GrantChange,
         scope: Option<GrantScope>,
         allow_lockout: bool,
-    ) -> Result<Option<ExecutionResult<Board, BoardEvent>>> {
+    ) -> Result<Option<CommandSuccess<Board, BoardEvent>>> {
         let adapter = self.aggregate(board, Family::Board)?;
         let headers = caller.actor_headers()?;
         let command = GrantMutation {
@@ -291,7 +291,7 @@ impl Store {
         board: &str,
         caller: &Caller,
         action: BoardAction,
-    ) -> Result<ExecutionResult<Board, BoardEvent>> {
+    ) -> Result<CommandSuccess<Board, BoardEvent>> {
         let mut action = action;
         if let BoardAction::RegisterWatcher(watcher) = &mut action {
             if let Some(thread) = &mut watcher.filter.thread {
@@ -334,7 +334,7 @@ impl Store {
         }
     }
 
-    async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<ExecutionResult<Board, BoardEvent>> {
+    async fn execute_board_mutation(&self, cmd: BoardMutation) -> Result<CommandSuccess<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board, Family::Board)?;
         let headers = cmd.caller.actor_headers()?;
         let snapshots = self.snapshot(&cmd.board);
@@ -1157,7 +1157,7 @@ impl Store {
     }
 }
 
-fn ensure_change_completed(result: &ExecutionResult<Board, BoardEvent>) -> Result<(), BoardError> {
+fn ensure_change_completed(result: &CommandSuccess<Board, BoardEvent>) -> Result<(), BoardError> {
     for event in result.events().iter() {
         if let Some(BoardEventCase::AuthorizationChangePending(change)) = &event.event {
             return Err(BoardError::AuthorizationChangePending(change.change_id));

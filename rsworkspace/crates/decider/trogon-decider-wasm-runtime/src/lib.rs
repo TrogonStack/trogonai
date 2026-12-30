@@ -93,7 +93,7 @@ pub use constants::{
 pub use domain_error_detail::GuestDomainError;
 pub use engine::{WasmDeciderEngine, WasmEngineConfig, WasmEngineError};
 pub use execution::{
-    ReplayContext, WasmCommandError, WasmCommandExecution, WasmExecutionResult, WasmExecutionSnapshots,
+    ReplayContext, WasmCommandError, WasmCommandExecution, WasmCommandSuccess, WasmExecutionSnapshots,
     WasmLoadReplayError, WasmLoadReplayResult, WasmSnapshotFailureContext, WasmSnapshotFailurePolicy,
     WithSnapshotStore, WithoutSnapshotStore,
 };

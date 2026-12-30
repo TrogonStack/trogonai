@@ -13,7 +13,7 @@ use crate::projection::{AuthoritativeRegistration, AuthoritativeRegistrationRead
 use crate::state::{EvolveError, KeyCustodyState};
 use trogon_decider::{Decider, EventPayloadError, Events, Evolve};
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, ExecutionResult, ReadFrom, ReadStreamRequest, StreamAppend,
+    CommandError, CommandExecution, CommandId, CommandSuccess, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,
 };
 
@@ -31,7 +31,7 @@ pub type CustodyCommandError<ReadError, AppendError> = CommandError<
 >;
 
 /// Successful command execution result.
-pub type CustodyExecution = ExecutionResult<KeyCustodyState, KeyBackendEvent>;
+pub type CustodyExecution = CommandSuccess<KeyCustodyState, KeyBackendEvent>;
 
 #[derive(Clone, Debug)]
 pub struct KeyCustodyRepository<S> {

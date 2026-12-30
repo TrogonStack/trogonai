@@ -1577,7 +1577,7 @@ fn an_empty_cursor_guards_the_entire_act_without_loading_history() {
     assert!(runtime.reads_from.lock().unwrap().is_empty());
     assert!(runtime.loaded_stream_ids.lock().unwrap().is_empty());
     let (position, events, state) = result.into_parts();
-    let recovered = ExecutionResult::recover(TestState::default(), events, position).unwrap();
+    let recovered = CommandSuccess::recover(TestState::default(), events, position).unwrap();
     assert_eq!(recovered.into_state(), state);
 }
 
@@ -1588,7 +1588,7 @@ fn recovery_cannot_return_a_result_for_a_batch_that_failed_to_evolve() {
         vec![TestEvent::Broken { id: "alpha".into() }],
     );
     assert!(matches!(
-        ExecutionResult::recover(TestState::default(), batch, position(2)),
+        CommandSuccess::recover(TestState::default(), batch, position(2)),
         Err(TestCommandError::BrokenEvent)
     ));
 }

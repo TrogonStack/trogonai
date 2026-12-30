@@ -115,14 +115,13 @@ pub use event::{Event, EventId, EventIdentity, StreamEvent};
 #[cfg(any(test, feature = "test-support"))]
 pub use execution::ImmediateSnapshotTaskScheduler;
 pub use execution::{
-    CommandError, CommandExecution, CommandResult, CommandSnapshotPolicy, DecideSnapshot,
-    DiscardAndReplaySnapshotFailure, DrainableSnapshotTaskScheduler, ExecutionResult, ExecutionSnapshots,
-    FailOnSnapshotFailure, FrequencySnapshot, LoadReplayError, LoadReplayResult, NoSnapshot, ObservedExecution,
-    PreconditionConflictError, ReplayContext, ReplayLimitExceeded, RevisionAheadOfStream, SnapshotAheadOfStream,
-    SnapshotDecision, SnapshotFailure, SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy,
-    SnapshotPolicy, SnapshotTaskScheduler, Snapshots, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler,
-    WithoutSnapshots, ensure_replay_within_limit, ensure_snapshot_not_ahead, read_stream_for_execution,
-    resolve_write_precondition,
+    CommandError, CommandExecution, CommandResult, CommandSnapshotPolicy, CommandSuccess, DecideSnapshot,
+    DiscardAndReplaySnapshotFailure, DrainableSnapshotTaskScheduler, ExecutionSnapshots, FailOnSnapshotFailure,
+    FrequencySnapshot, LoadReplayError, LoadReplayResult, NoSnapshot, ObservedExecution, PreconditionConflictError,
+    ReplayContext, ReplayLimitExceeded, RevisionAheadOfStream, SnapshotAheadOfStream, SnapshotDecision,
+    SnapshotFailure, SnapshotFailureContext, SnapshotFailureDecision, SnapshotFailurePolicy, SnapshotPolicy,
+    SnapshotTaskScheduler, Snapshots, TokioSnapshotTaskScheduler, WithoutSnapshotTaskScheduler, WithoutSnapshots,
+    ensure_replay_within_limit, ensure_snapshot_not_ahead, read_stream_for_execution, resolve_write_precondition,
 };
 pub use headers::{FromEntriesError, HeaderName, HeaderNameError, HeaderValue, HeaderValueError, Headers};
 #[cfg(feature = "test-support")]

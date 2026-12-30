@@ -85,7 +85,7 @@ use trogon_decider_nats::{
     ensure_stream, subject_current_position,
 };
 use trogon_decider_runtime::{
-    ConflictRetryLimit, EventDecode, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest,
+    CommandSuccess, ConflictRetryLimit, EventDecode, EventDecodeOutcome, ReadFrom, ReadStreamRequest,
     SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType, StreamRead,
 };
 
@@ -530,14 +530,14 @@ impl Store {
         }
     }
 
-    pub async fn board(&self, cmd: &BoardCommand) -> Result<ExecutionResult<Board, BoardEvent>> {
+    pub async fn board(&self, cmd: &BoardCommand) -> Result<CommandSuccess<Board, BoardEvent>> {
         let adapter = self.aggregate(&cmd.board_id, Family::Board)?;
         let snapshots = self.snapshot(&cmd.board_id);
         let execution = snapshots.command(&adapter, cmd);
         Ok(Box::pin(execution.execute()).await?)
     }
 
-    pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    pub async fn thread(&self, board: &str, cmd: &ThreadCommand) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         thread_id(&cmd.thread_id)?;
         ensure!(
             !matches!(
@@ -575,7 +575,7 @@ impl Store {
         board: &str,
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         Box::pin(self.append_thread_recorded(board, cmd, expected, None)).await
     }
 
@@ -587,7 +587,7 @@ impl Store {
         cmd: &ThreadCommand,
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         self.append_thread_recorded_with_ids(
             board,
             cmd,
@@ -605,7 +605,7 @@ impl Store {
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         if matches!(
             &cmd.action,
             board_domain::thread::ThreadAction::Post { .. }
@@ -631,7 +631,7 @@ impl Store {
         expected: Option<trogon_decider_runtime::StreamPosition>,
         recorded_actor: Option<&str>,
         ids: connector_write::ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         if !self.supervision_writes
             && matches!(
                 &cmd.action,

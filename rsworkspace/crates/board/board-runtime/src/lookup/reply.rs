@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, ensure};
 use board_domain::thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState};
-use trogon_decider_runtime::ExecutionResult;
+use trogon_decider_runtime::CommandSuccess;
 
 use super::Lookups;
 use crate::{
@@ -16,7 +16,7 @@ use crate::{
 #[cfg(test)]
 pub(crate) mod race_test_hook;
 
-type Outcome = ExecutionResult<ThreadState, ThreadEvent>;
+type Outcome = CommandSuccess<ThreadState, ThreadEvent>;
 
 #[derive(Clone, Copy)]
 struct ConnectorGuard<'a> {

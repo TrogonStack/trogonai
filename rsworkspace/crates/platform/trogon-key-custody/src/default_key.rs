@@ -22,7 +22,7 @@ use trogon_decider_nats::{
     SubjectState, ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, CommandId, EventId, ExecutionResult, ReadFrom, ReadStreamRequest, StreamAppend,
+    CommandError, CommandExecution, CommandId, CommandSuccess, EventId, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,
 };
 use trogon_key_management::{
@@ -343,7 +343,7 @@ pub type DefaultKeyCommandError<ReadError, AppendError> = CommandError<
 >;
 
 /// Successful default-key command execution result.
-pub type DefaultKeyExecution = ExecutionResult<DefaultKeyState, DefaultKeyEvent>;
+pub type DefaultKeyExecution = CommandSuccess<DefaultKeyState, DefaultKeyEvent>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct LoadedDefaultKey {

@@ -3,7 +3,7 @@ use board_domain::{
     board::ChannelPath,
     thread::{ThreadAction, ThreadCommand, ThreadError, ThreadEvent, ThreadState},
 };
-use trogon_decider_runtime::{ExecutionResult, StreamPosition};
+use trogon_decider_runtime::{CommandSuccess, StreamPosition};
 
 use crate::{
     Store,
@@ -29,7 +29,7 @@ impl Store {
         caller: &Caller,
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         self.append_connector_import_with_ids(board, caller, command, expected, ConnectorWriteIds::default())
             .await
     }
@@ -41,7 +41,7 @@ impl Store {
         command: &ThreadCommand,
         expected: Option<StreamPosition>,
         ids: ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         Box::pin(self.append_connector_import_scoped(board, caller, command, expected, None, ids)).await
     }
 
@@ -53,7 +53,7 @@ impl Store {
         expected: Option<StreamPosition>,
         intake: Option<&ConnectorIntake>,
         ids: ConnectorWriteIds,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         ensure!(
             command.actor_is_workload && caller.authored_message(&command.actor),
             AccessError::Denied
@@ -83,7 +83,7 @@ impl Store {
         expected: Option<StreamPosition>,
         intake: Option<&ConnectorIntake>,
         attempt: &mut ImportAttempt,
-    ) -> Result<ExecutionResult<ThreadState, ThreadEvent>> {
+    ) -> Result<CommandSuccess<ThreadState, ThreadEvent>> {
         for _ in 0..crate::constants::THREAD_WRITE_ATTEMPTS {
             let seen = self.observe_thread(board, &command.thread_id).await?;
             ensure!(

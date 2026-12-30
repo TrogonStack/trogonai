@@ -11,8 +11,8 @@ use trogon_agent_vault_domain::vault::VaultState;
 use trogon_decider::{Decider, EvolveError, Terminal};
 use trogon_decider_runtime::EventIdentity;
 use trogon_decider_runtime::{
-    AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, EventDecode, EventDecodeOutcome,
-    EventEncode, EventType, Evolve, ExecutionResult, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
+    AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, CommandSuccess, EventDecode,
+    EventDecodeOutcome, EventEncode, EventType, Evolve, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
 
 use crate::constants::CONFLICT_RETRIES;
@@ -127,7 +127,7 @@ pub(crate) async fn run<S, C>(
     command: &C,
     principal: &CommandPrincipal,
     command_id: Option<CommandId>,
-) -> Result<ExecutionResult<C::State, C::Event>, ServiceError>
+) -> Result<CommandSuccess<C::State, C::Event>, ServiceError>
 where
     C: Decider + Sync + crate::authorization::VaultCommand,
     C::State: Send,

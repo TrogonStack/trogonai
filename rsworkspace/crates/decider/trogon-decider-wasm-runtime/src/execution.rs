@@ -140,14 +140,14 @@ fn trap_classification(error: &wasmtime::Error) -> attribute::TrapClassification
     }
 }
 
-/// Result of a successful WASM command execution.
+/// The appended events and stream position returned by [`WasmCommandExecution::execute`] on success.
 #[derive(Debug, Clone)]
-pub struct WasmExecutionResult {
+pub struct WasmCommandSuccess {
     stream_position: StreamPosition,
     events: Vec<Event>,
 }
 
-impl WasmExecutionResult {
+impl WasmCommandSuccess {
     /// The stream high-watermark after the append.
     pub fn stream_position(&self) -> StreamPosition {
         self.stream_position
@@ -936,7 +936,7 @@ where
     pub async fn execute(
         self,
     ) -> Result<
-        WasmExecutionResult,
+        WasmCommandSuccess,
         WasmCommandError<Sn::ReadError, <E as StreamRead<str>>::Error, <E as StreamAppend<str>>::Error>,
     > {
         // Held until this execution ends, so the slot covers the guest store's linear memory for
@@ -1001,7 +1001,7 @@ where
     async fn attempt(
         &self,
     ) -> Result<
-        WasmExecutionResult,
+        WasmCommandSuccess,
         WasmCommandError<Sn::ReadError, <E as StreamRead<str>>::Error, <E as StreamAppend<str>>::Error>,
     > {
         let engine = self.module.engine().clone();
@@ -1192,7 +1192,7 @@ where
                 .store(self.module, stream_id.as_str(), append_response.stream_position, bytes);
         }
 
-        Ok(WasmExecutionResult {
+        Ok(WasmCommandSuccess {
             stream_position: append_response.stream_position,
             events,
         })
