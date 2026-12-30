@@ -1,13 +1,14 @@
+mod constants;
+
 use anyhow::Context;
 use buffa::{ExtensionSet, Message};
 use buffa_descriptor::generated::descriptor::FileDescriptorProto;
+use constants::DESCRIPTOR;
 use grpc_nats_micro::{
     MethodName, MethodNameInput, ProtobufPackage, ServiceBinding, ServiceName, ServiceNameInput, ServiceVersion,
     ServiceVersionInput,
 };
 use trogonai_proto::nats::micro::v1alpha1::{METHOD, SERVICE};
-
-const DESCRIPTOR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/board-service.binpb"));
 
 pub(super) fn board_service() -> anyhow::Result<ServiceBinding> {
     bind(&FileDescriptorProto::decode_from_slice(DESCRIPTOR)?)
