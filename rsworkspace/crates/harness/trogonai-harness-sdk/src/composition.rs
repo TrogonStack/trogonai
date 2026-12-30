@@ -19,8 +19,9 @@ use trogonai_harness_host::memory::OfflineTransport;
 use trogonai_harness_host::{CancelToken, NoSecretStore, Tracer};
 use trogonai_harness_tooling::{
     Mode, Modes, OutputLimit, Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError,
-    WebSearchPolicy,
+    WebSearchPolicy, WebSearchRuntime,
 };
+use trogonai_harness_tools::WebSearchTool;
 use trogonai_harness_types::ModeId;
 
 use crate::canonical::SelectedStore;
@@ -72,6 +73,9 @@ impl Prepared {
 }
 
 pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Result<Prepared, Error> {
+    if reopen.is_some() && system.profile.task_contract.is_some() {
+        return Err(Error::NotImplemented("canonical reopen with an active task contract"));
+    }
     let capabilities = system.profile.factory.open()?;
     let files = capabilities.platform.file_system();
     let workspace = files
@@ -104,7 +108,8 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         Arc::clone(&clock),
         Arc::clone(&tracer),
     )?;
-    let (read_only, prompt_policy) = if let Some(catalog) = system.profile.skills.as_ref() {
+    let mut admitted_extra = Vec::new();
+    let prompt_policy = if let Some(catalog) = system.profile.skills.as_ref() {
         let skill_tool = Arc::new(crate::skills::HostSkillTool::new(catalog.clone()));
         let skill_denied = system.profile.permission_mode != trogonai_harness_contracts::PermissionMode::Yolo
             && system
@@ -115,27 +120,41 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         tools
             .register(skill_tool)
             .map_err(|error| Error::Runtime(format!("host skill tool: {error}")))?;
-        let mut admitted: Vec<trogonai_harness_types::ToolName> =
-            trogonai_harness_tools::builtin_tools::read_only_tools()
-                .names()
-                .cloned()
-                .collect();
-        admitted.push(const { trogonai_harness_types::ToolName::from_static("skill") });
+        admitted_extra.push(const { trogonai_harness_types::ToolName::from_static("skill") });
         let prompt = if skill_denied {
             String::new()
         } else {
             catalog.prompt_section()
         };
-        (
-            trogonai_harness_tooling::ReadOnlyTools::only(admitted),
-            PromptPolicy::new(prompt),
-        )
+        PromptPolicy::new(prompt)
     } else {
-        (
-            trogonai_harness_tools::builtin_tools::read_only_tools(),
-            PromptPolicy::new(""),
-        )
+        PromptPolicy::new("")
     };
+    let search: Arc<dyn SearchProvider> = if let Some(provider) = system.profile.search_provider.as_ref() {
+        let runtime = Arc::new(WebSearchRuntime::new(Arc::clone(provider), Arc::clone(&tracer)));
+        tools
+            .register(Arc::new(WebSearchTool::new().searching_with(runtime)))
+            .map_err(|error| Error::Runtime(format!("host web_search tool: {error}")))?;
+        admitted_extra.push(const { trogonai_harness_types::ToolName::from_static("web_search") });
+        Arc::clone(provider)
+    } else {
+        Arc::new(NoSearch::default())
+    };
+    let read_only = if admitted_extra.is_empty() {
+        trogonai_harness_tools::builtin_tools::read_only_tools()
+    } else {
+        let mut admitted: Vec<trogonai_harness_types::ToolName> =
+            trogonai_harness_tools::builtin_tools::read_only_tools()
+                .names()
+                .cloned()
+                .collect();
+        admitted.extend(admitted_extra);
+        trogonai_harness_tooling::ReadOnlyTools::only(admitted)
+    };
+    let context_registry = system.profile.context_provider.as_ref().map_or_else(
+        || ContextRegistry::new(Arc::new(EmptyContextProvider)),
+        |provider| ContextRegistry::new(Arc::clone(provider)),
+    );
     let mode = const { ModeId::from_static("sdk-read-only") };
     let modes = Modes::new(
         mode.clone(),
@@ -155,7 +174,7 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         gateway,
         Box::new(NoSecretStore),
         prompt_policy,
-        ContextRegistry::new(Arc::new(EmptyContextProvider)),
+        context_registry,
         modes,
         200,
         1024 * 1024,
@@ -171,6 +190,9 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
     .with_tool_registry(tools)
     .with_allow_acp_mcp(false)
     .with_composed_tools_only(true);
+    if let Some(hook) = system.profile.model_call_hook.as_ref() {
+        cfg = cfg.with_model_call_hook(Arc::clone(hook));
+    }
     cfg.provider_override = Some(trogonai_harness_types::ProviderId::Gateway);
     cfg.permission_override = Some(system.profile.permission_mode);
     cfg.permission_rules_override = system.profile.permission_rules.clone();
@@ -184,14 +206,14 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         cancel: CancelToken::new(),
         tracer,
         home: None,
-        search: Arc::new(NoSearch::default()),
+        search,
         log_options: trogonai_harness_session::log::Options::default(),
         platform: capabilities.platform,
         managed_executions,
         login_shell: None,
         usage_ledger: None,
         language: None,
-        contract_checker: None,
+        contract_checker: system.profile.contract_checker.clone(),
         telemetry: None,
     };
     let store = if system.profile.canonical_sessions {
@@ -208,6 +230,9 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
         store.admit_reopen(id, &workspace, &system.model).await?;
     }
     let state = ServerState::new_with_resolved_credential(cfg, Box::new(NoFrames), host, resolved);
+    if let Some(hooks) = system.profile.lifecycle_hooks.as_ref() {
+        state.connection.borrow_mut().lifecycle_view = hooks.clone();
+    }
     if let Some(metadata) = &system.model_metadata {
         state.connection.borrow_mut().capability_resolver.adopt(
             vec![metadata.clone()],
@@ -220,6 +245,7 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
     let handler = Rc::new(RecordingPrompt {
         stop: stop.clone(),
         store: store.clone(),
+        task_contract: system.profile.task_contract.clone(),
     });
     let backend = Rc::new(WasmSessionBackend::new(store.clone()));
     Ok(Prepared {
@@ -260,6 +286,7 @@ async fn compose(system: &System, reopen: Option<&SessionId>) -> Result<Session,
 struct RecordingPrompt {
     stop: Rc<RefCell<Option<Rc<Observations>>>>,
     store: SelectedStore,
+    task_contract: Option<crate::contract::TaskContract>,
 }
 
 #[async_trait(?Send)]
@@ -274,6 +301,12 @@ impl PromptHandler<OfflineTransport> for RecordingPrompt {
                 error_code::INTERNAL_ERROR,
                 "canonical session writer is unavailable",
             )));
+        }
+        if let Some(contract) = self.task_contract.as_ref()
+            && !handles.session.contract_started.get()
+            && handles.session.contract_request.borrow().is_none()
+        {
+            *handles.session.contract_request.borrow_mut() = Some(contract.clone());
         }
         let outcome = AcpPromptHandler.handle_prompt(handles, request).await?;
         let stop = match &outcome {

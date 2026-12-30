@@ -18,7 +18,7 @@ trogonai-harness-tool-roles = { workspace = true }
 trogonai-harness-tooling = { workspace = true }
 
 [dev-dependencies]
-trogonai-harness-host = { workspace = true, features = ["memory"] }
+trogonai-harness-host = { workspace = true, features = ["memory", "test-support"] }
 
 [lints.rust]
 unsafe_code = "deny"
