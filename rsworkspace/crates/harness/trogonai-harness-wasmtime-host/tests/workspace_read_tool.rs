@@ -672,13 +672,6 @@ async fn a_guest_that_cannot_grow_inside_its_budget_traps_and_the_host_stays_usa
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the refusal message names the forbidden import and is the contract under test"
-    )
-)]
 fn a_tool_component_importing_filesystem_is_refused_at_load() -> anyhow::Result<()> {
     let root = TempRoot::new("denied");
     let path = wat_component(

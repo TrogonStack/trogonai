@@ -370,13 +370,6 @@ fn a_view() -> View {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the refusal text is what lets a caller tell this case from a failed walk, and it is the contract under test"
-    )
-)]
 fn a_turn_with_no_mcp_runtime_is_refused_rather_than_shown_an_empty_view() {
     let refused = resolved_view(None, 7).expect_err("there is no view to resolve to");
     assert!(

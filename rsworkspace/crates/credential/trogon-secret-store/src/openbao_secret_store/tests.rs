@@ -1291,13 +1291,6 @@ fn metadata_with_one_active_version() -> Value {
 }
 
 #[tokio::test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "display redaction is the contract under test; typed variants separately prove error classification"
-    )
-)]
 async fn a_malformed_read_never_quotes_the_secret_in_its_error() {
     // A value stored with the wrong type still holds the secret; serde's own
     // message for it is "invalid type: integer `739182465`, expected a string".

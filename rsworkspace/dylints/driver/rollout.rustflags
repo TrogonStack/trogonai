@@ -1,0 +1,17 @@
+--force-warn=blocking-call-in-async
+--force-warn=discarded-error-source
+--force-warn=discarded-task-handle
+--force-warn=doc-hidden-access
+--force-warn=iterator-chain-in-for-header
+--force-warn=literal-template-replace
+--force-warn=multi-module-use
+--force-warn=multiple-types-per-file
+--force-warn=new-instead-of-from
+--force-warn=options-struct-without-default
+--force-warn=policy-lint-suppression-without-reason
+--force-warn=prefer-integration-tests
+--force-warn=process-global-mutation-in-tests
+--force-warn=redundant-field-getter
+--force-warn=secret-exposure-in-diagnostics
+--force-warn=test-module-naming
+-Aredundant-error-mapping

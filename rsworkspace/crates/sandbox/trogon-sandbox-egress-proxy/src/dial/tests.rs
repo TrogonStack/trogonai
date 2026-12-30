@@ -275,13 +275,6 @@ async fn an_ipv6_literal_is_bracketed_in_the_authority() -> TestResult {
 }
 
 #[tokio::test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the refusal is an io::Error whose message is its only distinguishing data"
-    )
-)]
 async fn a_refusal_from_the_proxy_is_an_error() -> TestResult {
     let (mut client, mut server) = pair();
     let proxy = tokio::spawn(async move {
@@ -296,13 +289,6 @@ async fn a_refusal_from_the_proxy_is_an_error() -> TestResult {
 }
 
 #[tokio::test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the refusal is an io::Error whose message is its only distinguishing data"
-    )
-)]
 async fn an_oversized_response_head_is_an_error() -> TestResult {
     let (mut client, mut server) = pair();
     tokio::spawn(async move {
