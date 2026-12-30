@@ -110,7 +110,7 @@ impl AuditStream {
 
     /// Checks that `actual` keeps every guarantee in the module docs, naming the
     /// first field that does not.
-    pub(crate) fn validate(self, replicas: NonZeroUsize, actual: &Config) -> Result<(), AuditStreamMismatchError> {
+    pub fn validate(self, replicas: NonZeroUsize, actual: &Config) -> Result<(), AuditStreamMismatchError> {
         let stream = self.name();
         if actual.storage != StorageType::File {
             return Err(AuditStreamMismatchError::Storage { stream });

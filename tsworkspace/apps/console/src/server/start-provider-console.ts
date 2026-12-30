@@ -5,6 +5,7 @@ import { boardTerminalUpstream, boardUpstream } from './board-gateway.ts';
 import { startBoardNats, type BoardNats } from './board-nats-config.ts';
 import { createConsoleServer } from './console-http.ts';
 import { DashboardConfigError, dashboardOptions } from './dashboard-features.ts';
+import { refuseScheduler, SchedulerSetupError } from './hosted-scheduler.ts';
 import { localhostTLS } from './localhost-tls.ts';
 import { providerConsole } from './provider-console.ts';
 import { RelayStartupError, checkProviderRelay, consoleListener } from './provider-relay.ts';
@@ -32,9 +33,13 @@ let boardNats: BoardNats | undefined;
 
 async function start() {
   const { features, development } = dashboardOptions(process.argv.slice(2), { allowMkcert: true });
+  refuseScheduler(process.env);
   const defaultOrigin = 'https://localhost:8443';
   const origin = development ? defaultOrigin : (process.env.VITE_PROVIDER_CONSOLE_ORIGIN ?? defaultOrigin);
-  const { authMode, relayPort, port, host, proxyCAFile } = consoleListener(origin, process.env);
+  const { authMode, relayPort, natsAdministrationPort, port, host, proxyCAFile } = consoleListener(origin, process.env);
+  if (features.has('nats-administration') && natsAdministrationPort === undefined) {
+    throw new RelayStartupError('Set TROGONAI_NATS_ADMINISTRATION_PORT when nats-administration is enabled.');
+  }
   if (development) await checkProviderRelay(relayPort, origin);
   const board = boardUpstream(process.env.TROGONAI_BOARD_UPSTREAM_URL);
   boardNats = await startBoardNats(process.env, features.has('board'));
@@ -43,6 +48,7 @@ async function start() {
     dist: resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort,
+    natsAdministrationPort,
     authMode,
     proxyCAFile,
     boardUpstream: board,
@@ -77,7 +83,7 @@ try {
 } catch (error) {
   await boardNats?.close();
   console.error(
-    error instanceof RelayStartupError || error instanceof DashboardConfigError
+    error instanceof RelayStartupError || error instanceof DashboardConfigError || error instanceof SchedulerSetupError
       ? error.message
       : process.argv.includes('--mkcert')
         ? 'Cannot start managed Provider Settings. Check the Console build and the mkcert development CA.'

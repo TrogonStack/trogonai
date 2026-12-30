@@ -516,24 +516,25 @@ def _crate_targets(
     elif wasm:
         # Only buildable for wasm32; `bazel build //...` on the host skips it.
         wasm_rule = rust_shared_library if crate["component"] else rust_library
-        wasm_rule(
-            name = name + "_wasm",
-            aliases = wasm["aliases"],
-            srcs = library_srcs,
-            compile_data = compile_data,
-            crate_features = wasm["crate_features"],
-            crate_name = library["crate_name"],
-            crate_root = library_root,
-            edition = edition,
-            proc_macro_deps = wasm["proc_macro_deps"],
-            rustc_env = rustc_env,
-            lint_config = lint_config,
-            rustc_flags = _RUSTC_FLAGS,
-            target_compatible_with = ["@platforms//cpu:wasm32"],
-            version = version,
-            visibility = ["//visibility:public"],
-            deps = wasm["deps"] + build_script_deps,
-        )
+        for variant, settings in crate.get("wasm_variants", {"": wasm}).items():
+            wasm_rule(
+                name = name + "_wasm" + variant,
+                aliases = settings["aliases"],
+                srcs = library_srcs,
+                compile_data = compile_data,
+                crate_features = settings["crate_features"],
+                crate_name = library["crate_name"],
+                crate_root = library_root,
+                edition = edition,
+                proc_macro_deps = settings["proc_macro_deps"],
+                rustc_env = rustc_env,
+                lint_config = lint_config,
+                rustc_flags = _RUSTC_FLAGS,
+                target_compatible_with = ["@platforms//cpu:wasm32"],
+                version = version,
+                visibility = ["//visibility:public"],
+                deps = settings["deps"] + build_script_deps,
+            )
         if crate["component"]:
             decider_component(name = name, crate_name = library["crate_name"])
 

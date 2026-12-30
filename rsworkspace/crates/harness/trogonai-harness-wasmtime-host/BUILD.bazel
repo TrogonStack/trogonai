@@ -30,7 +30,6 @@ workspace_crate(
         "//rsworkspace:wit",
         "//rsworkspace/crates/harness:components",
     ],
-    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
     integration_tests = {
         # These embed WIT and source files with include_str!, which resolves the
         # path against the source file unless the manifest directory is absolute.
@@ -41,12 +40,8 @@ workspace_crate(
         "hook_trace_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
         "mcp_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
         "provider_contract": {"rustc_env": {"CARGO_MANIFEST_DIR": "$${pwd}/{package}"}},
-        # These load built guest components and do not yet pass under Bazel. The
-        # unoptimized wasmtime of a Bazel test build runs them past the test
-        # timeout, and the terminal tests link a component that imports
-        # host-provider-binding because the durable-bound-worker feature of the
-        # core component leaks into the shared guest runtime build. They pass
-        # under `cargo test` and stay in the Cargo-only component test run.
+        # Unoptimized Wasmtime can exceed the Bazel test timeout. Cargo
+        # runs these tests against the built guest components.
         "acp_component": {"tags": ["manual"]},
         "acp_mcp_component": {"tags": ["manual"]},
         "denial_status_replay": {"tags": ["manual"]},
@@ -90,6 +85,7 @@ workspace_crate(
         # this package. It passes under `cargo test`.
         "component_provenance": {"tags": ["manual"]},
     },
+    rustc_env = {"CARGO_MANIFEST_DIR": "{package}"},
     unit_test_args = [
         # This looks up the identity of a running process by id, which the Bazel
         # sandbox on macOS refuses. It passes under `cargo test`.

@@ -360,8 +360,16 @@ impl Rendering {
                 | ToolLifecycleEvent::AuthoritativeStarted(_)
                 | ToolLifecycleEvent::Progress { .. }
         );
-        let mut output = None;
+        let mut output = match &event {
+            ToolLifecycleEvent::Terminal(finished)
+                if self.transcript.open_command_output_lifecycle_id() == Some(&finished.id) =>
+            {
+                Some(finished.id.clone())
+            }
+            _ => None,
+        };
         if let ToolLifecycleEvent::Terminal(finished) = &event
+            && output.is_none()
             && ran_command
             && !cancelled
             && matches!(
@@ -408,6 +416,25 @@ impl Rendering {
             }
             self.transcript.render_requests.request(Reason::Footer);
         }
+        Ok(())
+    }
+
+    pub(crate) fn stream_command_output(
+        &mut self,
+        id: &ToolLifecycleId,
+        stream: Stream,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        if let Some(open) = self.transcript.open_command_output_lifecycle_id().cloned()
+            && &open != id
+        {
+            self.complete_command_output(&open)?;
+        }
+        let styles = self.styles();
+        self.transcript
+            .write_recorded_command_output_chunk_atomic(styles, Some(id), stream, bytes)
+            .map_err(|error| error.to_string())?;
+        self.transcript.render_requests.request(Reason::Transcript);
         Ok(())
     }
 

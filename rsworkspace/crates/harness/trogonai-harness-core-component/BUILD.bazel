@@ -1,16 +1,70 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
+_SKILLS = "import trogonstack:trogonai/host-skills@0.1.0"
+
+_JOURNAL = "import trogonstack:trogonai/durable-journal-v1@0.1.0"
+
+_BINDING = "import trogonstack:trogonai-provider/host-provider-binding@0.1.0"
+
+_AGENT = "export trogonstack:trogonai/agent@0.1.0"
+
 workspace_crate(
     # The hosted guest generates its own bindings and includes the shared
     # guest sources by path.
-    compile_data = ["//rsworkspace:wasm_shared", "//rsworkspace:wit"],
+    compile_data = [
+        "//rsworkspace:wasm_shared",
+        "//rsworkspace:wit",
+    ],
     guest_components = {
-        "trogonai-durable-bound-embed": {"require": ["import trogonstack:trogonai-provider/host-provider-binding@0.1.0"]},
+        "trogonai-core": {"forbid": [
+            _AGENT,
+            _SKILLS,
+            _JOURNAL,
+            _BINDING,
+        ]},
+        "trogonai-durable-bound-embed": {
+            "forbid": [_SKILLS],
+            "require": [
+                _AGENT,
+                _JOURNAL,
+                _BINDING,
+            ],
+        },
+        "trogonai-durable-embed": {
+            "forbid": [
+                _SKILLS,
+                _BINDING,
+            ],
+            "require": [
+                _AGENT,
+                _JOURNAL,
+            ],
+        },
+        "trogonai-embed": {
+            "forbid": [
+                _SKILLS,
+                _JOURNAL,
+                _BINDING,
+            ],
+            "require": [_AGENT],
+        },
         # Keep in step with the allowed imports in `mise run harness:component-hosted-acp`.
         "trogonai-hosted-acp": {
-            "allow_imports": r"^\s*import (wasi:(cli/(stdin|stdout|types)|clocks/(system-clock|monotonic-clock|types)|random/random)|trogonstack:trogonai/(types|hosted-model))@",
-            "require": ["import trogonstack:trogonai/hosted-model@0.1.0"],
+            "allow_imports": r"^\s*import (wasi:(cli/(stdin|stdout|types)|clocks/(system-clock|monotonic-clock|types)|random/random)|trogonstack:trogonai/(types|hosted-model|hosted-hooks)|trogonstack:trogonai-hook/types)@",
+            "require": [
+                "import trogonstack:trogonai/hosted-model@0.1.0",
+                "import trogonstack:trogonai/hosted-hooks@0.1.0",
+            ],
         },
-        "trogonai-skills-embed": {"require": ["import trogonstack:trogonai/host-skills@0.1.0"]},
+        "trogonai-skills-embed": {
+            "forbid": [
+                _JOURNAL,
+                _BINDING,
+            ],
+            "require": [
+                _AGENT,
+                _SKILLS,
+            ],
+        },
     },
 )

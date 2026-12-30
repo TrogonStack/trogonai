@@ -6,7 +6,14 @@ owns the conversation, the tools and every approval.
 
 ## Turn it on
 
-Build the component, then name it by absolute path in the launch environment.
+With a release binary, select the bundled guest to skip reading a file.
+
+```sh
+export TROGONAI_HOSTED_COMPONENT=embedded
+```
+
+A build without that guest rejects `embedded`. To use a separate guest,
+build it and supply its absolute path.
 
 ```sh
 mise run harness:component-hosted-acp
@@ -19,11 +26,30 @@ launch. With `TROGONAI_HOSTED_COMPONENT` unset, the turn runs natively.
 A named component that is missing, malformed or asks for more than the
 `hosted-acp` world ends the process with a failure status and a reason on
 standard error. The launcher never retries the turn natively. An empty value and
-a relative path are failures too. So is a launch that also sets
-`TROGONAI_HOSTED_HOOK_COMPONENT`, because the guest cannot run lifecycle hooks.
+a relative path are failures too.
 
-The launcher compiles the component on every start and keeps no cache. Allow
-for that delay before the `initialize` response.
+For [lifecycle hooks](hosted-acp.md#select-a-turn-component-and-lifecycle-hook),
+also set `TROGONAI_HOSTED_HOOK_COMPONENT` to an absolute path. The launcher
+requires the guest to import the full `hosted-hooks` interface when a hook
+is selected. An older guest without that interface can still run alone.
+The hook runs in a separate store with no multiplexer grant. It sees the
+instructions, tool arguments and assistant text for the events it handles.
+The hook cannot change tool arguments or approve a call.
+
+## Startup cost
+
+`mise run harness:release` and optimized Bazel builds carry both the portable
+guest and native code compiled with Wasmtime fuel accounting. This increases
+binary size and moves compilation to the release build. A file path uses
+the same code only when the file matches the bundled guest byte for byte.
+A different guest or incompatible native code requires compilation before
+`initialize`. The launcher never loads native code from a user-supplied file
+or writes a cache to the worker's home.
+
+Rust hosts can prepare a `HostedGuest` once and call `serve` for each
+connection. Only compiled code is shared. Each connection gets a fresh
+store, model route, approvals, fuel budget and deadline. The launcher loads
+a separately selected lifecycle hook independently.
 
 Use a component built from the same revision as the launcher. The launcher does
 not check who built the file, so give it a path only trusted users can write.
@@ -36,6 +62,7 @@ not check who built the file, so give it a path only trusted users can write.
 | `wasi:clocks/system-clock`, `wasi:clocks/monotonic-clock` | Deadlines |
 | `wasi:random/random` | Session identifiers |
 | `trogonstack:trogonai/hosted-model` | One POST to the model route the host pinned |
+| `trogonstack:trogonai/hosted-hooks` | Events handled by the launcher's hook, empty by default |
 
 The guest has no network, filesystem, environment, process, profile, store or
 native tool import. The build task refuses a component that lists any other
@@ -58,8 +85,42 @@ import, and the launcher links nothing else.
 - **Effects.** Tool calls reach the client as ACP requests. The component has no
   way to perform one itself.
 - **Resources.** Linear memory is limited to 1 GiB, and a request body to 8 MiB.
-  The transport deadline is the native one. The host does not limit CPU time or
-  turn duration. Enforce those by ending the process.
+  The model transport retains its own deadline. The guest also has one fuel
+  budget and one deadline for the entire connection.
+
+## Limit guest execution
+
+The launcher sets these limits before it instantiates the guest. Initialization,
+input waits, model calls, tool approvals and shutdown share the same deadline.
+Waiting consumes elapsed time but does not burn guest instruction fuel.
+
+| Launcher variable | Default | Unit |
+| --- | ---: | --- |
+| `TROGONAI_HOSTED_COMPONENT_FUEL` | 100000000000 | Wasmtime fuel units |
+| `TROGONAI_HOSTED_COMPONENT_TIMEOUT_MS` | 900000 | Milliseconds |
+
+Both overrides require `TROGONAI_HOSTED_COMPONENT`. Use positive decimal integers.
+An empty, invalid or zero value stops the launch. Neither a prompt nor a tool
+result can raise a limit. Rust hosts can pass `HostedLimits` to
+`run_hosted_with_limits` or `run_hosted_stdio_with_limits`.
+
+Fuel limits guest instructions. It does not measure the host's CPU time.
+The guest deadline starts after the host loads the component.
+
+The dedicated CLI starts a separate watchdog before it loads any guest or
+hook. It covers synchronous compilation, input, model waits and shutdown.
+The default for a component or hook launch is 1,200,000 milliseconds
+(20 minutes). Set `TROGONAI_HOSTED_PROCESS_TIMEOUT_MS` to a positive decimal
+integer to change it or to supervise a native launch. The earlier deadline
+wins. Allow enough time for compilation when setting both limits.
+
+The watchdog exits with status 124, even if the client cannot read another
+frame. It does not wait for a receipt or retry. The Rust library functions
+leave process supervision to their caller.
+
+When a limit expires, the host drops the guest and any pending model request
+without retrying the turn. An already dispatched request may have reached the
+provider. Reconcile that request before starting a replacement turn.
 
 A guest trap ends the process with a failure status, possibly before the prompt
 is answered. Treat it as a crash and reconcile outstanding operations as the
@@ -76,7 +137,7 @@ mise run github:workflows:ci-cargo:hosted-acp-tests
 ```
 
 The task checks ACP v1, ACP v2, history reuse and concurrent reads on both
-paths. It also checks launcher refusal and lifecycle hooks on the native
-path. The tests use a scripted local proxy. They check the requests the
-provider receives, including the order and contents of earlier messages.
+paths. It checks launcher refusal and hook selection on both paths.
+The tests use a scripted local proxy. They check the requests the provider
+receives, including the order and contents of earlier messages.
 Cache hits depend on the deployed provider.

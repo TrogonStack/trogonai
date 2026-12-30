@@ -56,7 +56,7 @@ use trogonai_harness_types::{
     ToolName, UnixMillis,
 };
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::{
-    config_store, host_tools, prompt_history, result_store, session_store, workspace,
+    config_store, guest_journal, host_tools, prompt_history, result_store, session_store, workspace,
 };
 use trogonai_harness_wasmtime_host::core::trogonstack::trogonai_tool::types as tool_types;
 use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogonai::agent::{
@@ -67,13 +67,14 @@ use trogonai_harness_wasmtime_host::durable_embed::exports::trogonstack::trogona
 };
 use trogonai_harness_wasmtime_host::durable_embed::trogonstack::trogonai::durable_journal_v1 as journal;
 use trogonai_harness_wasmtime_host::durable_journal::JournalGrant;
+use trogonai_harness_wasmtime_host::guest_journal::JournalAuthority;
 use trogonai_harness_wasmtime_host::{
     Capability, HostPolicy, HostProviderBackend, HostState, StoreScope, durable_embed, durable_embed_linker, engine,
     store,
 };
 use wasmtime::StoreContextMut;
 use wasmtime::component::Resource;
-use wasmtime::component::{Component, ResourceAny, Source, StreamConsumer, StreamResult};
+use wasmtime::component::{Component, HasSelf, ResourceAny, Source, StreamConsumer, StreamResult};
 
 const OPEN: &[u8] = br#"{"defaultModel":"rust/test1"}"#;
 const ARGUMENTS: &str = r#"{"request":"exact read-only request"}"#;
@@ -1175,10 +1176,6 @@ async fn assert_live_resource_blocks_transfer(
     storage: &StoreFixture,
     claim: &WorkerClaim,
 ) {
-    use trogonai_harness_wasmtime_host::core::trogonstack::trogonai::guest_journal;
-    use trogonai_harness_wasmtime_host::guest_journal::JournalAuthority;
-    use wasmtime::component::HasSelf;
-
     let authority = JournalAuthority::new(harness.scope.clone(), id.clone(), storage.store.clone(), journal_id())
         .await
         .unwrap();

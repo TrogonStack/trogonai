@@ -29,6 +29,7 @@ use trogonai_harness_tooling::hooks::{HookRuntime, HookRuntimeView};
 use trogonai_harness_wasmtime_host::component_roles::RoleLimits;
 use trogonai_harness_wasmtime_host::component_roles::hook::HookComponent;
 use trogonai_harness_wasmtime_host::component_roles::hook_native;
+use trogonai_harness_wasmtime_host::hosted::HostedHook;
 
 pub use super::constants::HOSTED_VARIABLE;
 use super::constants::{HOSTED_CALL_DEADLINE, HOSTED_HANDLER_NAME, HOSTED_REWRITE_REFUSED};
@@ -55,16 +56,31 @@ impl HostedHooks {
 /// Returns the message to print when the variable is set but names no absolute
 /// path, or a component that cannot run or handles no event of a hosted turn.
 pub fn select(environment: &dyn Environment) -> Result<Option<HostedHooks>, String> {
+    selected_path(environment)?
+        .map(|path| load(Path::new(&path)))
+        .transpose()
+        .map_err(|reason| format!("{HOSTED_VARIABLE}: {reason}"))
+}
+
+pub(crate) async fn select_for_guest(environment: &dyn Environment) -> Result<Option<HostedHook>, String> {
+    let Some(path) = selected_path(environment)? else {
+        return Ok(None);
+    };
+    HostedHook::load(Path::new(&path), HOSTED_CALL_DEADLINE)
+        .await
+        .map(Some)
+        .map_err(|reason| format!("{HOSTED_VARIABLE}: {reason:#}"))
+}
+
+fn selected_path(environment: &dyn Environment) -> Result<Option<String>, String> {
     if !environment.contains(HOSTED_VARIABLE) {
         return Ok(None);
     }
     environment
         .var(HOSTED_VARIABLE)
         .filter(|path| Path::new(path).is_absolute())
-        .ok_or_else(|| "expected an absolute component path".to_owned())
-        .and_then(|path| load(Path::new(&path)))
         .map(Some)
-        .map_err(|reason| format!("{HOSTED_VARIABLE}: {reason}"))
+        .ok_or_else(|| format!("{HOSTED_VARIABLE}: expected an absolute component path"))
 }
 
 fn load(path: &Path) -> Result<HostedHooks, String> {

@@ -10,7 +10,7 @@ use agent_client_protocol_schema::v2::{
 use async_trait::async_trait;
 use futures_util::stream;
 use trogonai_harness_contracts::provider::{EventStream, ProviderError, ProviderRequest, StreamEvent, StreamProvider};
-use trogonai_harness_types::{FinishReason, ProviderCompletion};
+use trogonai_harness_types::{FinishReason, ProviderCompletion, ProviderFailureCause};
 
 use super::*;
 use crate::prompt::handle_prompt::AcpPromptHandler;
@@ -42,13 +42,26 @@ impl StreamProvider for Answers {
     }
 }
 
-/// Refuses every request, so the turn fails after its message was accepted.
-struct Refuses;
+enum FailedReply {
+    BadRequest,
+    Finished(FinishReason),
+}
 
 #[async_trait]
-impl StreamProvider for Refuses {
+impl StreamProvider for FailedReply {
     async fn stream(&self, _request: ProviderRequest) -> Result<EventStream, ProviderError> {
-        Err(ProviderError::BadRequest("no".to_owned()))
+        let Self::Finished(reason) = self else {
+            return Err(ProviderError::BadRequest("no".to_owned()));
+        };
+        let completion = ProviderCompletion {
+            finish_reason: Some(*reason),
+            provider_failure_cause: (*reason == FinishReason::ProviderError)
+                .then_some(ProviderFailureCause::NonRetryable),
+            ..ProviderCompletion::default()
+        };
+        Ok(Box::pin(stream::iter([Ok(StreamEvent::Finished(Box::new(
+            completion,
+        )))])))
     }
 
     async fn models(&self) -> Result<Vec<ModelId>, ProviderError> {
@@ -316,7 +329,7 @@ fn a_version_two_prompt_refused_before_acceptance_is_an_error_and_never_echoed()
 
 #[test]
 fn a_version_two_turn_the_provider_fails_ends_idle_with_an_error_not_a_refusal() {
-    let (mut state, sink, backend) = connection(ProtocolVersion::V2, Arc::new(Refuses));
+    let (mut state, sink, backend) = connection(ProtocolVersion::V2, Arc::new(FailedReply::BadRequest));
 
     let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
 
@@ -333,6 +346,52 @@ fn a_version_two_turn_the_provider_fails_ends_idle_with_an_error_not_a_refusal()
         crate::jsonrpc::ProviderFailure::HttpError.code(),
         "{ended:#}"
     );
+}
+
+#[test]
+fn provider_error_reaches_the_wire_on_both_revisions() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(FailedReply::Finished(FinishReason::ProviderError));
+        let (mut state, sink, backend) = connection(version, provider);
+        let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        let error = match version {
+            ProtocolVersion::V1 => {
+                assert!(answers[0].get("result").is_none(), "{frames:#?}");
+                &answers[0]["error"]
+            }
+            ProtocolVersion::V2 => {
+                assert!(answers[0].get("error").is_none(), "{frames:#?}");
+                assert!(answers[0]["result"]["messageId"].is_string(), "{frames:#?}");
+                let end = &frames.last().expect("the turn reports its end")["params"]["update"];
+                assert_eq!(end["sessionUpdate"], "state_update", "{frames:#?}");
+                assert_eq!(end["state"], "idle", "{frames:#?}");
+                assert_eq!(end["stopReason"], "error", "{frames:#?}");
+                &end["error"]
+            }
+        };
+        assert_eq!(error["data"]["code"], "PROVIDER_ERROR", "{version:?}: {frames:#?}");
+    }
+}
+
+#[test]
+fn a_filtered_completion_still_reports_refusal_on_both_revisions() {
+    for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
+        let provider = Arc::new(FailedReply::Finished(FinishReason::ContentFilter));
+        let (mut state, sink, backend) = connection(version, provider);
+        let frames = prompt(&mut state, &sink, &backend, json!([{"type": "text", "text": "hello"}]));
+
+        let answers = answers_to_prompt(&frames);
+        assert_eq!(answers.len(), 1, "{version:?}: {frames:#?}");
+        let end = match version {
+            ProtocolVersion::V1 => &answers[0]["result"],
+            ProtocolVersion::V2 => &frames.last().expect("the turn reports its end")["params"]["update"],
+        };
+        assert_eq!(end["stopReason"], "refusal", "{version:?}: {frames:#?}");
+        assert!(end.get("error").is_none(), "{version:?}: {frames:#?}");
+    }
 }
 
 /// [`Answers`], counting every request that reached the model.

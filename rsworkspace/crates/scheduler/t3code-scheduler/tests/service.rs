@@ -5,6 +5,8 @@ use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 use trogon_nats::test_support::JetStreamTestServer;
 
+#[path = "service/postgres_tests.rs"]
+mod postgres_tests;
 #[path = "service/verified_tests.rs"]
 mod verified_tests;
 

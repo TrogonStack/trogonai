@@ -38,6 +38,7 @@ filegroup(
         "tsr.config.json",
         "vite.board-nats.config.ts",
         "vite.config.ts",
+        "vite.server.config.ts",
     ] + glob(["public/**"]),
 )
 
@@ -64,6 +65,7 @@ ts_project(
     srcs = [
         "vite.board-nats.config.ts",
         "vite.config.ts",
+        "vite.server.config.ts",
         ":routes",
         ":sources",
     ],
@@ -108,6 +110,26 @@ vite_bin.vite(
     ],
     chdir = package_name(),
     out_dirs = ["server/dist"],
+)
+
+# The scheduler bridge for the Console server, which `pnpm build` writes after
+# the browser build. It has its own output because no browser may load it.
+vite_bin.vite(
+    name = "build_server",
+    srcs = [
+        ":app_config",
+        ":node_modules",
+        ":sources",
+    ],
+    args = [
+        "build",
+        "--config",
+        "vite.server.config.ts",
+    ],
+    chdir = package_name(),
+    # The same Rolldown path mismatch as in :build.
+    execution_requirements = {"no-sandbox": "1"},
+    out_dirs = ["dist-server"],
 )
 
 # Shared input copies must not inherit the test action's CPU reservation.
@@ -221,6 +243,7 @@ js_library(
         exclude = [
             "coverage/**",
             "dist/**",
+            "dist-server/**",
             "src/routeTree.gen.ts",
         ],
     ),

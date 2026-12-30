@@ -1,4 +1,11 @@
 //! Host admission of model and tool calls in a single hosted turn.
+#![cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "The checkpoint payload is assembled from dynamic call state."
+    )
+)]
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -113,17 +120,19 @@ impl HostedCall {
         }
     }
 
-    fn interrupt(&self) -> CallMessages {
-        self.cancelled.store(true, Ordering::SeqCst);
+    fn refuse(&self) -> CallMessages {
+        if let Some(turn) = &self.turn {
+            turn.model_call_refused.store(true, Ordering::SeqCst);
+        }
         CallMessages::Abort
     }
 
     fn layout(&self, assembled: &[Message], mut latest: Vec<String>) -> CallMessages {
         let Ok(mut queued) = self.corrections.lock() else {
-            return self.interrupt();
+            return self.refuse();
         };
         let Ok(mut corrections) = self.before_reply.lock() else {
-            return self.interrupt();
+            return self.refuse();
         };
         if self.history.is_empty() && corrections.is_empty() && queued.is_empty() && latest.is_empty() {
             return CallMessages::Keep;
@@ -147,7 +156,7 @@ impl HostedCall {
             .last_key_value()
             .is_some_and(|(&position, _)| position > replies)
         {
-            return self.interrupt();
+            return self.refuse();
         }
         if !queued.is_empty() || !latest.is_empty() {
             let current = corrections.entry(replies).or_default();
@@ -165,7 +174,9 @@ impl HostedCall {
 impl ModelCallHook for HostedCall {
     async fn before_call(&self, call: ModelCallIndex, assembled: &[Message]) -> CallMessages {
         if self.turn.as_ref().is_some_and(|turn| {
-            turn.requests.failure().is_some() || turn.tool_state.as_ref().is_some_and(|state| state.blocked())
+            turn.model_call_refused.load(Ordering::SeqCst)
+                || turn.requests.failure().is_some()
+                || turn.tool_state.as_ref().is_some_and(|state| state.blocked())
         }) {
             return CallMessages::Abort;
         }
@@ -190,18 +201,14 @@ impl ModelCallHook for HostedCall {
         )
         .await
         else {
-            return self.interrupt();
+            return self.refuse();
         };
         let layout = self.layout(assembled, messages);
         if !matches!(layout, CallMessages::Abort)
             && let Some(turn) = &self.turn
             && !turn.requests.admit()
         {
-            return if turn.requests.failure().is_some() {
-                CallMessages::Abort
-            } else {
-                self.interrupt()
-            };
+            return self.refuse();
         }
         layout
     }
@@ -210,14 +217,15 @@ impl ModelCallHook for HostedCall {
         if let Ok(mut batch) = self.batch.lock() {
             batch.clone_from(&report.reply.tool_calls);
         } else {
-            self.cancelled.store(true, Ordering::SeqCst);
+            self.refuse();
+            return None;
         }
         if let Some(turn) = &self.turn {
             if let Some(state) = &turn.tool_state {
                 state.begin_batch(&report.reply.tool_calls, &turn.exclusive_tools);
             }
             let Some(received) = turn.record.answered(report) else {
-                self.cancelled.store(true, Ordering::SeqCst);
+                self.refuse();
                 return None;
             };
             turn.requests.continuation.accepted();
@@ -255,7 +263,7 @@ impl ModelCallHook for HostedCall {
                     }
                     queued.extend(messages);
                 } else {
-                    self.cancelled.store(true, Ordering::SeqCst);
+                    self.refuse();
                 }
             }
         }

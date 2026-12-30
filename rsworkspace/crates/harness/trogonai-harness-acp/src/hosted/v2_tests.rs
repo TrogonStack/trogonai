@@ -1,15 +1,18 @@
 use super::*;
 use crate::fixture::{Collected, server_host};
+use crate::prompt_lifecycle::PromptAnswer;
 use crate::prompt_seam::{NoPromptHandler, PromptHandler, TerminalOutcome};
 use crate::schema_conformance_tests::lost_paths;
-use crate::server::dispatch;
+use crate::server::{SharedWriter, dispatch};
 use crate::session_backend::SessionBackend;
 use crate::wasm_sessions::WasmSessionStore;
 use crate::wire::StopReason;
+use crate::wire::v2::TurnState;
 use agent_client_protocol_schema::v2 as schema;
 use futures_executor::block_on;
 use serde_json::json;
 use trogonai_harness_host::memory::OfflineTransport;
+use trogonai_harness_types::{ProviderUsage, ToolCallId};
 
 fn route() -> HostedRoute {
     let registry = Registry::parse_json(&json!({"localproxy":{
@@ -58,8 +61,6 @@ fn initialize_v1(policy: Option<Value>) -> Arc<HostedTurn> {
 
 #[test]
 fn hosted_v1_bounded_reads_fence_duplicates_and_lost_callbacks_without_reconcile_tools() {
-    use trogonai_harness_types::ToolCallId;
-
     for policy in [
         json!({"effect":"read_only","replay":"idempotent"}),
         json!({"effect":"read_only","replay":"never","concurrency":{"boundedRead":2}}),
@@ -164,11 +165,6 @@ fn hosted_v2_negotiates_the_isolated_backend_and_preserves_the_upstream_schema()
 
 #[test]
 fn hosted_v2_bounds_terminal_metadata_and_keeps_usage_and_the_actual_stop_reason() {
-    use crate::prompt_lifecycle::PromptAnswer;
-    use crate::server::SharedWriter;
-    use crate::wire::v2::TurnState;
-    use trogonai_harness_types::ProviderUsage;
-
     let frames = Collected::default();
     let answer = PromptAnswer::Report {
         session_id: "local-session".to_owned(),

@@ -37,6 +37,7 @@ harness_components(
         "//rsworkspace/crates/harness/trogonai-harness-reference-hook:trogonai-reference-hook_component",
         "//rsworkspace/crates/harness/trogonai-harness-reference-mcp-server:trogonai-reference-mcp-server_component",
         "//rsworkspace/crates/harness/trogonai-harness-reference-provider:trogonai-reference-provider_component",
+        "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-candidates-tool_component",
         "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-glob-tool_component",
         "//rsworkspace/crates/harness/trogonai-harness-search-tool:trogonai-grep-tool_component",
         "//rsworkspace/crates/harness/trogonai-harness-term:trogonai-term_component",
@@ -95,7 +96,10 @@ harness_component_directory(
 # same components the release embeds, so the binary can trust it as its own.
 harness_precompiled_components(
     name = "release_precompiled_tool_components",
-    components = ":release_tool_components",
+    components = [
+        ":release_tool_components",
+        "//rsworkspace/crates/harness/trogonai-harness-core-component:trogonai-hosted-acp_component",
+    ],
     visibility = ["//rsworkspace/crates/harness/trogonai-harness-cli:__pkg__"],
 )
 

@@ -437,6 +437,37 @@ fn host_binary(args: &[&str]) -> std::process::Output {
 }
 
 #[test]
+fn native_mcp_startup_failure_reports_the_configured_model() {
+    let directory = tempfile::tempdir().expect("temporary native home");
+    let home = directory.path().canonicalize().expect("resolved native home");
+    let invalid_config = tempfile::NamedTempFile::new_in(&home).expect("empty MCP configuration");
+    let output = std::process::Command::new(host_executable())
+        .env_clear()
+        .env("HOME", &home)
+        .current_dir(&home)
+        .args([
+            "headless",
+            "unused.wasm",
+            "--native",
+            "--configuration",
+            r#"{"defaultModel":"reference/offline"}"#,
+            "--mcp-stdio-config",
+        ])
+        .arg(invalid_config.path())
+        .args(["--json", "--", "hi"])
+        .output()
+        .expect("the host binary runs");
+    assert_eq!(output.status.code(), Some(1));
+    let result = last_result(&output);
+    assert_eq!(result["error"], "Failed", "{result}");
+    assert_eq!(
+        result["error_message"],
+        "native MCP startup failed: invalid MCP configuration"
+    );
+    assert_eq!(result["model"], "reference/offline", "{result}");
+}
+
+#[test]
 fn a_flag_the_headless_world_cannot_use_exits_2_in_the_shape_asked_for() {
     for flags in [
         &["--max-duration", "0", "--", "hi"][..],

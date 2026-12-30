@@ -271,7 +271,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
     let (_container, store) = start().await;
     let timezone = MessageField::some(trogonai_proto::google::r#type::TimeZone {
         id: "America/New_York".to_string(),
-        ..Default::default()
+        version: "2025b".to_string(),
     });
     let definitions = [
         projections_v1::Schedule {
@@ -310,10 +310,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
             catchup_window: Default::default(),
             kind: Some(
                 projections_v1::schedule::Every {
-                    every: MessageField::some(Duration {
-                        seconds: 30,
-                        ..Default::default()
-                    }),
+                    every: MessageField::some(Duration::from_secs_nanos(0, 250_000_001)),
                     starts_at: MessageField::none(),
                 }
                 .into(),
@@ -331,10 +328,7 @@ async fn replacing_schedule_variants_preserves_the_complete_projection() {
         kind: Some(
             projections_v1::delivery::NatsMessage {
                 subject: "agent.run".to_string(),
-                ttl: MessageField::some(Duration {
-                    seconds: 60,
-                    ..Default::default()
-                }),
+                ttl: MessageField::some(Duration::from_secs_nanos(60, 500_000_000)),
                 source: MessageField::some(projections_v1::delivery::nats_message::Source {
                     kind: Some(
                         projections_v1::delivery::nats_message::LatestFromSubject {

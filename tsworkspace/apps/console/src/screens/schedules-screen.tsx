@@ -12,17 +12,21 @@ import { Stat, StatStrip } from '@/components/stat-strip';
 import { Badge } from '@/components/ui/badge';
 import { buttonVariants } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { LiveScheduleNotice } from '@/features/schedules/components/live-notice';
+import { useSchedulerService } from '@/features/schedules/context';
 import { strategyLabels, strategyOptions } from '@/features/schedules/draft';
+import { isSignedOut } from '@/features/schedules/faults';
 import {
   definitionSummary,
   deliverySubject,
   instantLabel,
+  nextOccurrenceLabel,
   scheduleKind,
   statusLabel,
 } from '@/features/schedules/model';
 import { useSchedulesQuery } from '@/features/schedules/queries';
 
-const columns: ColumnDef<ScheduleProjection>[] = [
+const columnsFor = (live: boolean): ColumnDef<ScheduleProjection>[] => [
   {
     accessorKey: 'scheduleId',
     header: 'Schedule',
@@ -68,25 +72,22 @@ const columns: ColumnDef<ScheduleProjection>[] = [
     header: 'Next occurrence (UTC)',
     accessorFn: (row) => (row.nextOccurrenceAt ? instantLabel(row.nextOccurrenceAt) : ''),
     cell: ({ row }) => (
-      <span className="text-muted-foreground font-mono text-xs">
-        {row.original.completed
-          ? 'Exhausted'
-          : row.original.status?.kind.case === 'paused'
-            ? 'Paused'
-            : row.original.nextOccurrenceAt
-              ? instantLabel(row.original.nextOccurrenceAt)
-              : 'Not armed in mock'}
-      </span>
+      <span className="text-muted-foreground font-mono text-xs">{nextOccurrenceLabel(row.original, live)}</span>
     ),
   },
 ];
+const demoColumns = columnsFor(false);
+const liveColumns = columnsFor(true);
 export function SchedulesScreen() {
+  const live = useSchedulerService() !== undefined;
   const query = useSchedulesQuery();
   const navigate = useNavigate();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('all');
   const [kind, setKind] = useState('all');
-  const rows = query.data ?? [];
+  // Someone who signed out must not keep reading the schedules shown before.
+  const data = isSignedOut(query.error) ? undefined : query.data;
+  const rows = data ?? [];
   const filtered = rows.filter(
     (row) =>
       (!search ||
@@ -102,7 +103,7 @@ export function SchedulesScreen() {
       <PageHeader
         eyebrow="Automation"
         title="Schedules"
-        badge={<Badge variant="outline">Preview</Badge>}
+        badge={live ? undefined : <Badge variant="outline">Preview</Badge>}
         description="Decide when messages arrive. One-shot, interval, cron and recurrence schedules in one place."
         actions={
           <Link to="/schedules/new" className={buttonVariants()}>
@@ -111,18 +112,22 @@ export function SchedulesScreen() {
           </Link>
         }
       />
-      <div
-        role="note"
-        className="border-border bg-surface-deep/50 text-muted-foreground rounded-lg border px-4 py-3 text-xs"
-      >
-        In-memory scheduling demo. Occurrence timestamps are illustrative fixtures. No messages are published and no
-        recurrence rules are executed.
-      </div>
-      {query.error ? (
-        <FaultAlert error={query.error} title="Could not load schedules" />
-      ) : query.isPending ? (
-        <TableSkeleton label="Loading schedules" />
+      {live ? (
+        !isSignedOut(query.error) && <LiveScheduleNotice />
       ) : (
+        <div
+          role="note"
+          className="border-border bg-surface-deep/50 text-muted-foreground rounded-lg border px-4 py-3 text-xs"
+        >
+          In-memory scheduling demo. Occurrence timestamps are illustrative fixtures. No messages are published and no
+          recurrence rules are executed.
+        </div>
+      )}
+      {query.error ? (
+        <FaultAlert error={query.error} title={data ? 'Could not refresh schedules' : 'Could not load schedules'} />
+      ) : null}
+      {query.isPending ? <TableSkeleton label="Loading schedules" /> : null}
+      {data ? (
         <>
           <StatStrip label="Schedules summary">
             <Stat
@@ -156,7 +161,7 @@ export function SchedulesScreen() {
           </StatStrip>
           <DataTable
             data={filtered}
-            columns={columns}
+            columns={live ? liveColumns : demoColumns}
             onOpen={(row) => void navigate({ to: '/schedules/$scheduleId', params: { scheduleId: row.scheduleId } })}
             toolbar={
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_10rem_11rem]">
@@ -201,7 +206,7 @@ export function SchedulesScreen() {
             footer={<TableFooter shown={filtered.length} total={rows.length} noun="schedule" />}
           />
         </>
-      )}
+      ) : null}
     </div>
   );
 }

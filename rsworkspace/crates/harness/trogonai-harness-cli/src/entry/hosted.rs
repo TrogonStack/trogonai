@@ -4,17 +4,19 @@
 //! in. A named component that cannot run ends the launch; it is never replaced
 //! by the native path.
 
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use trogonai_harness_acp::hosted::HostedRoute;
 use trogonai_harness_acp::jsonrpc::Reader;
 use trogonai_harness_acp::prompt::handle_prompt::AcpPromptHandler;
 use trogonai_harness_acp::server::{ServerHost, current_target_os};
-use trogonai_harness_acp::wasm_sessions::{VolatileStore, WasmSessionBackend};
+use trogonai_harness_acp::session_backend::NoSessionBackend;
 use trogonai_harness_config::{Auth, Registry};
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host_on};
 use trogonai_harness_host::{CancelToken, Environment, NoEnvironment, Tracer};
@@ -24,9 +26,11 @@ use trogonai_harness_tooling::{
     Progress, ProviderRequest, ProviderResponse, SearchProvider, SearchProviderError, WebSearchPolicy,
 };
 use trogonai_harness_types::Credential;
-use trogonai_harness_wasmtime_host::hosted::{HostedModel, run_hosted_stdio};
+use trogonai_harness_wasmtime_host::hosted::{HostedGuest, HostedLimits, HostedModel};
 
-use super::constants::{HOSTED_COMPONENT_VARIABLE, HOSTED_PROXY_KEY_VARIABLE};
+use super::constants::{
+    HOSTED_COMPONENT_VARIABLE, HOSTED_FUEL_VARIABLE, HOSTED_GUEST, HOSTED_PROXY_KEY_VARIABLE, HOSTED_TIMEOUT_VARIABLE,
+};
 use super::{AcpStandardStreams, NativeAcpStreams};
 use crate::hook_component_selection;
 
@@ -58,16 +62,16 @@ fn serve() -> Result<(), String> {
         .ok_or("missing proxy credential")?;
     let credential = Credential::new(&key).map_err(|_| "invalid proxy credential")?;
     if ProcessEnvironment.contains(HOSTED_COMPONENT_VARIABLE) {
-        if ProcessEnvironment.contains(hook_component_selection::hosted::HOSTED_VARIABLE) {
-            return Err("a turn in a component cannot run lifecycle hooks".to_owned());
-        }
         let component = ProcessEnvironment
             .var(HOSTED_COMPONENT_VARIABLE)
-            .filter(|path| Path::new(path).is_absolute())
-            .ok_or("expected an absolute component path")?;
+            .filter(|path| path == "embedded" || Path::new(path).is_absolute())
+            .ok_or("expected an absolute component path or embedded")?;
         let model =
             HostedModel::new(definition, &credential, Arc::new(transport)).map_err(|error| error.to_string())?;
-        return serve_component(Path::new(&component), raw, model);
+        return serve_component(&component, raw, model);
+    }
+    if ProcessEnvironment.contains(HOSTED_FUEL_VARIABLE) || ProcessEnvironment.contains(HOSTED_TIMEOUT_VARIABLE) {
+        return Err(format!("component limits require {HOSTED_COMPONENT_VARIABLE}"));
     }
     let hooks = hook_component_selection::hosted::select(&ProcessEnvironment)?;
     let route = HostedRoute::new(registry, credential)?;
@@ -76,10 +80,13 @@ fn serve() -> Result<(), String> {
     if let Some(hooks) = &hooks {
         state.connection.borrow_mut().lifecycle_view = hooks.view();
     }
-    let backend = Rc::new(WasmSessionBackend::new(VolatileStore::default()));
     futures_executor::block_on(async {
         state
-            .serve_async(Reader::new(reader), backend, Rc::new(AcpPromptHandler))
+            .serve_async(
+                Reader::new(reader),
+                Rc::new(NoSessionBackend),
+                Rc::new(AcpPromptHandler),
+            )
             .await;
         state.shutdown().await;
     });
@@ -88,13 +95,47 @@ fn serve() -> Result<(), String> {
     Ok(())
 }
 
-fn serve_component(component: &Path, registry: String, model: HostedModel) -> Result<(), String> {
+fn component_limits(environment: &dyn Environment) -> Result<HostedLimits, String> {
+    let read = |name: &str| -> Result<Option<NonZeroU64>, String> {
+        if !environment.contains(name) {
+            return Ok(None);
+        }
+        environment
+            .var(name)
+            .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+            .and_then(|value| value.parse().ok())
+            .map(Some)
+            .ok_or_else(|| format!("{name} must be a positive integer"))
+    };
+    let mut limits = HostedLimits::default();
+    if let Some(fuel) = read(HOSTED_FUEL_VARIABLE)? {
+        limits.fuel = fuel;
+    }
+    if let Some(millis) = read(HOSTED_TIMEOUT_VARIABLE)? {
+        limits.timeout = Duration::from_millis(millis.get());
+    }
+    Ok(limits)
+}
+
+fn serve_component(component: &str, registry: String, model: HostedModel) -> Result<(), String> {
+    let limits = component_limits(&ProcessEnvironment)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()
         .build()
         .map_err(|_| "could not start the component host")?;
-    let served = runtime.block_on(run_hosted_stdio(component, registry.into_bytes(), model));
+    let hook = runtime.block_on(hook_component_selection::hosted::select_for_guest(&ProcessEnvironment))?;
+    let guest = if component == "embedded" {
+        HostedGuest::embedded(
+            HOSTED_GUEST
+                .as_ref()
+                .ok_or("this build has no embedded hosted component")?,
+        )
+    } else {
+        HostedGuest::from_path(Path::new(component), HOSTED_GUEST.as_ref())
+    }
+    .map_err(|error| format!("component: {error:#}"))?;
+    let served = runtime.block_on(guest.serve_stdio(registry.into_bytes(), model, limits, hook));
     // A guest that ended early leaves a blocked stdin read behind, which an
     // orderly shutdown would wait on.
     runtime.shutdown_background();
@@ -147,4 +188,12 @@ impl SearchProvider for NoSearch {
     ) -> Result<ProviderResponse, SearchProviderError> {
         Err(SearchProviderError::Unavailable)
     }
+}
+
+#[cfg(all(test, trogonai_embedded_hosted_acp, trogonai_embedded_precompiled_tool_components))]
+#[test]
+fn the_release_guest_loads_without_compilation() {
+    let guest = HOSTED_GUEST.expect("release guest");
+    let engine = trogonai_harness_tool_roles::metered_engine().expect("metered engine");
+    assert!(guest.load_precompiled(&engine).is_some());
 }

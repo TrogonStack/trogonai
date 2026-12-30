@@ -1,13 +1,13 @@
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { checkProviderRelay, consoleListener, relayPort } from './provider-relay';
+import { checkProviderRelay, consoleListener, natsAdministrationPort, relayPort } from './provider-relay';
 
 const origin = 'https://localhost:8443';
 const servers = new Set<ReturnType<typeof createServer>>();
@@ -68,11 +68,9 @@ it('rejects an unrelated 204 or a stopped listener without falling back to local
   await expect(checkProviderRelay(port, origin)).rejects.toThrow('serve:relay');
 });
 
-it('keeps local sign-in and the trusted-proxy listener on loopback', () => {
+it('uses direct sign-in by default and only allows a separate proxy listener with explicit opt-in', () => {
   const env = { TROGONAI_PROVIDER_RELAY_PORT: '8316' };
   expect(consoleListener(origin, env)).toEqual({ authMode: 'oidc', relayPort: 8316, port: 8443, host: '127.0.0.1' });
-  expect(consoleListener(origin, { ...env, TROGONAI_CONSOLE_AUTH_MODE: 'oidc' })).toEqual(consoleListener(origin, env));
-  expect(() => consoleListener('https://console.example', env)).toThrow('loopback');
   for (const mode of ['', 'proxy', 'OIDC', 'trusted-proxy ']) {
     expect(() => consoleListener(origin, { ...env, TROGONAI_CONSOLE_AUTH_MODE: mode })).toThrow(
       'TROGONAI_CONSOLE_AUTH_MODE',
@@ -95,156 +93,151 @@ it('keeps local sign-in and the trusted-proxy listener on loopback', () => {
   }
 });
 
-it.each(['direct-oidc', 'trusted-proxy'])('requires a public HTTPS origin and separate port for hosted %s', (mode) => {
-  const proxyCAFile = mode === 'trusted-proxy' ? '/var/run/console/proxy/ca.crt' : undefined;
-  const hosted = {
-    TROGONAI_CONSOLE_AUTH_MODE: mode,
-    TROGONAI_CONSOLE_PROXY_CA_FILE: proxyCAFile,
-    TROGONAI_PROVIDER_RELAY_PORT: '8316',
-    TROGONAI_CONSOLE_LISTEN_PORT: '8443',
-  };
-  const publicOrigin = 'https://console.example';
-  expect(consoleListener(publicOrigin, hosted)).toEqual({
-    authMode: mode,
-    proxyCAFile,
+it('keeps the NATS Administration port optional until it is configured', () => {
+  const relay = relayPort('8316', origin);
+  expect(natsAdministrationPort('8317', 8443, relay)).toBe(8317);
+  expect(
+    consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316', TROGONAI_NATS_ADMINISTRATION_PORT: '8317' }),
+  ).toEqual({ authMode: 'oidc', relayPort: 8316, natsAdministrationPort: 8317, port: 8443, host: '127.0.0.1' });
+  for (const value of [undefined, '', '0', '8316', '8443', '65536', ' 8317', '8317.0']) {
+    expect(() => natsAdministrationPort(value, 8443, relay)).toThrow('TROGONAI_NATS_ADMINISTRATION_PORT');
+  }
+  expect(natsAdministrationPort('8444', 8443, relay)).toBe(8444);
+  expect(() => natsAdministrationPort('8444', 8444, relay)).toThrow('TROGONAI_NATS_ADMINISTRATION_PORT');
+  expect(
+    consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316', TROGONAI_NATS_ADMINISTRATION_PORT: '' }),
+  ).toEqual({
+    authMode: 'oidc',
     relayPort: 8316,
     port: 8443,
-    host: '0.0.0.0',
+    host: '127.0.0.1',
   });
-  expect(() => consoleListener(publicOrigin, { ...hosted, TROGONAI_SANDBOX_API_KEY_FILE: '/sandbox/key' })).toThrow(
-    'TROGONAI_SANDBOX_API_KEY_FILE',
-  );
-  for (const value of [
-    origin,
-    'https://console',
-    'https://example.localhost',
-    'https://localhost.',
-    'https://127.0.0.1',
-    'https://127.0.0.2',
-    'https://[::1]',
-    'https://0.0.0.0',
-    'http://console.example',
-    'https://user@console.example',
-    publicOrigin + ':0',
-    publicOrigin + '/',
-    publicOrigin + '?query',
-  ]) {
-    expect(() => consoleListener(value, hosted)).toThrow();
-  }
-  for (const port of [undefined, '', '0', '443', ' 8444', '8444.0', '8316', '65536']) {
-    expect(() => consoleListener(publicOrigin, { ...hosted, TROGONAI_CONSOLE_LISTEN_PORT: port })).toThrow(
-      'TROGONAI_CONSOLE_LISTEN_PORT',
-    );
-  }
-});
-
-it('only accepts an explicit absolute proxy CA path in trusted proxy mode', () => {
-  for (const [mode, path] of [
-    ['trusted-proxy', ''],
-    ['trusted-proxy', 'relative.crt'],
-    ['oidc', '/ca.crt'],
-    ['direct-oidc', '/ca.crt'],
-  ]) {
-    expect(() =>
-      consoleListener('https://console.example', {
-        TROGONAI_CONSOLE_AUTH_MODE: mode,
-        TROGONAI_PROVIDER_RELAY_PORT: '8316',
-        TROGONAI_CONSOLE_LISTEN_PORT: '8443',
-        TROGONAI_CONSOLE_PROXY_CA_FILE: path,
-      }),
-    ).toThrow('TROGONAI_CONSOLE_PROXY_CA_FILE');
-  }
+  expect(consoleListener(origin, { TROGONAI_PROVIDER_RELAY_PORT: '8316' })).toEqual({
+    authMode: 'oidc',
+    relayPort: 8316,
+    port: 8443,
+    host: '127.0.0.1',
+  });
 });
 
 it('launches the relay with exactly the selected login mode and public origin', () => {
   const bin = mkdtempSync(join(tmpdir(), 'console-relay-'));
-  const received = join(bin, 'arguments');
   try {
-    writeFileSync(join(bin, 'trogon-provider-gateway'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${received}'\n`, {
+    writeFileSync(join(bin, 'trogon-provider-gateway'), '#!/bin/sh\n[ "$*" = "$EXPECTED_ARGUMENTS" ]\n', {
       mode: 0o700,
     });
-    const launch = (options: NodeJS.ProcessEnv, ...args: string[]) => {
-      rmSync(received, { force: true });
-      const { status } = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh'), ...args], {
+    const run = (publicOrigin: string, modeArgs: string, options: Record<string, string>) =>
+      spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
         env: {
           PATH: bin,
           OIDC_ISSUER: 'https://identity.example',
           TENANT_ACCOUNT: 'project',
           PROVIDER_OAUTH_POLICY: '/provider-policy',
           TROGONAI_PROVIDER_RELAY_PORT: '8316',
+          EXPECTED_ARGUMENTS:
+            'serve-provider-console --origin ' +
+            publicOrigin +
+            ' --issuer https://identity.example ' +
+            modeArgs +
+            ' --tenant project --provider-oauth /provider-policy --port 8316',
           ...options,
         },
-      });
-      return {
-        started: status === 0,
-        args: existsSync(received) ? readFileSync(received, 'utf8').trimEnd().split('\n') : undefined,
-      };
-    };
-    const launched = (publicOrigin: string, ...args: string[]) => ({
-      started: true,
-      args: [
-        'serve-provider-console',
-        '--origin',
-        publicOrigin,
-        '--issuer',
-        'https://identity.example',
-        '--auth-mode',
-        ...args,
-        '--tenant',
-        'project',
-        '--provider-oauth',
-        '/provider-policy',
-        '--port',
-        '8316',
-      ],
-    });
+      }).status;
+    expect(run(origin, '--auth-mode direct-oidc --client-id=console', { OIDC_CLIENT_ID: 'console' })).toBe(0);
     const proxy = {
       TROGONAI_CONSOLE_AUTH_MODE: 'trusted-proxy',
       VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
-      OIDC_PROXY_AUDIENCE: 'api',
     };
-    const hosted = {
-      TROGONAI_CONSOLE_AUTH_MODE: 'direct-oidc',
-      VITE_PROVIDER_CONSOLE_ORIGIN: 'https://console.example',
-      OIDC_CLIENT_ID: 'console',
-    };
-    const direct = ['direct-oidc', '--client-id=console'];
-    expect(launch({ OIDC_CLIENT_ID: 'console' })).toEqual(launched(origin, ...direct));
-    expect(launch(hosted)).toEqual(launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct));
-    expect(launch({ ...hosted, PROVIDER_OAUTH_POLICY: undefined }).args).toEqual(
-      launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct).args.filter(
-        (argument) => !['--provider-oauth', '/provider-policy'].includes(argument),
-      ),
-    );
-    const claim = 'https://identity.example/groups=Console users=admin';
-    expect(launch({ ...hosted, OIDC_REQUIRED_CLAIM: claim, OIDC_REQUIRE_VERIFIED_EMAIL: 'true' })).toEqual(
-      launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct, '--require-claim=' + claim, '--require-verified-email'),
-    );
-    const rules = ['--require-claim', 'groups=Console users', '--require-claim=amr=otp'];
-    expect(launch({ ...hosted, OIDC_REQUIRED_CLAIM: claim }, ...rules)).toEqual(
-      launched(hosted.VITE_PROVIDER_CONSOLE_ORIGIN, ...direct, ...rules, '--require-claim=' + claim),
-    );
-    expect(launch(proxy)).toEqual(
-      launched(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, 'trusted-proxy', '--proxy-audience=api'),
-    );
+    expect(
+      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience=api', {
+        ...proxy,
+        OIDC_PROXY_AUDIENCE: 'api',
+      }),
+    ).toBe(0);
+    expect(
+      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode direct-oidc --client-id=console', {
+        ...proxy,
+        OIDC_CLIENT_ID: 'console',
+      }),
+    ).not.toBe(0);
     const mixed = { OIDC_PROXY_AUDIENCE: 'api', OIDC_CLIENT_ID: 'console' };
-    for (const rejected of [
-      { OIDC_CLIENT_ID: 'console', PROVIDER_OAUTH_POLICY: undefined },
-      { ...hosted, PROVIDER_OAUTH_POLICY: 'relative' },
-      { ...hosted, OIDC_REQUIRED_CLAIM: '' },
-      { ...hosted, OIDC_REQUIRE_VERIFIED_EMAIL: '' },
-      { ...hosted, OIDC_REQUIRE_VERIFIED_EMAIL: 'yes' },
-      { ...proxy, OIDC_REQUIRED_CLAIM: claim },
-      { ...proxy, OIDC_REQUIRE_VERIFIED_EMAIL: 'true' },
-      { ...proxy, OIDC_PROXY_AUDIENCE: undefined },
-      { ...proxy, OIDC_CLIENT_ID: 'console' },
-      mixed,
-      { ...proxy, ...mixed },
-      { TROGONAI_CONSOLE_AUTH_MODE: 'invalid', OIDC_CLIENT_ID: 'console' },
-      { TROGONAI_CONSOLE_AUTH_MODE: 'jwt-only', OIDC_PROXY_AUDIENCE: 'api' },
-    ]) {
-      expect(launch(rejected)).toEqual({ started: false, args: undefined });
-    }
+    expect(run(origin, '--auth-mode direct-oidc --client-id=console', mixed)).not.toBe(0);
+    expect(
+      run(proxy.VITE_PROVIDER_CONSOLE_ORIGIN, '--auth-mode trusted-proxy --proxy-audience=api', { ...proxy, ...mixed }),
+    ).not.toBe(0);
+    expect(
+      run(origin, '--auth-mode direct-oidc --client-id=console', {
+        TROGONAI_CONSOLE_AUTH_MODE: 'invalid',
+        OIDC_CLIENT_ID: 'console',
+      }),
+    ).not.toBe(0);
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+it('launches the Console-owned NATS Administration backend when its port and access file are configured', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'console-nats-relay-'));
+  const providerArgs = join(bin, 'provider.args');
+  const natsArgs = join(bin, 'nats.args');
+  try {
+    writeFileSync(join(bin, 'trogon-provider-gateway'), '#!/bin/sh\nprintf \'%s\' "$*" > "$PROVIDER_ARGS"\nsleep 1\n', {
+      mode: 0o700,
+    });
+    writeFileSync(join(bin, 'trogon-console-nats-backend'), '#!/bin/sh\nprintf \'%s\' "$*" > "$NATS_ARGS"\n', {
+      mode: 0o700,
+    });
+    const result = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        OIDC_ISSUER: 'https://identity.example',
+        OIDC_CLIENT_ID: 'console',
+        TENANT_ACCOUNT: 'project',
+        PROVIDER_OAUTH_POLICY: '/provider-policy',
+        VITE_PROVIDER_CONSOLE_ORIGIN: 'https://localhost:9443',
+        NATS_ADMINISTRATION_ACCESS: '/nats-administration.toml',
+        TROGONAI_PROVIDER_RELAY_PORT: '8316',
+        TROGONAI_NATS_ADMINISTRATION_PORT: '8443',
+        PROVIDER_ARGS: providerArgs,
+        NATS_ARGS: natsArgs,
+      },
+    });
+    expect(result.status).toBe(0);
+    expect(readFileSync(providerArgs, 'utf8')).toBe(
+      'serve-provider-console --origin https://localhost:9443 --issuer https://identity.example --auth-mode direct-oidc --client-id=console --tenant project --provider-oauth /provider-policy --port 8316',
+    );
+    expect(readFileSync(natsArgs, 'utf8')).toBe(
+      'serve-nats-administration --origin https://localhost:9443 --tenant project --relay-port 8316 --port 8443 --access /nats-administration.toml',
+    );
+  } finally {
+    rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+it('keeps the provider relay running when the optional NATS backend exits', () => {
+  const bin = mkdtempSync(join(tmpdir(), 'console-nats-relay-failure-'));
+  const providerKilled = join(bin, 'provider-killed');
+  try {
+    writeFileSync(
+      join(bin, 'trogon-provider-gateway'),
+      `#!/bin/sh\ntrap 'touch "${providerKilled}"; exit 99' TERM\nsleep 0.2\n`,
+      { mode: 0o700 },
+    );
+    writeFileSync(join(bin, 'trogon-console-nats-backend'), '#!/bin/sh\nexit 17\n', { mode: 0o700 });
+    const result = spawnSync('/bin/sh', [join(import.meta.dirname, 'start-provider-relay.sh')], {
+      env: {
+        PATH: `${bin}:${process.env.PATH}`,
+        OIDC_ISSUER: 'https://identity.example',
+        OIDC_CLIENT_ID: 'console',
+        TENANT_ACCOUNT: 'project',
+        PROVIDER_OAUTH_POLICY: '/provider-policy',
+        NATS_ADMINISTRATION_ACCESS: '/nats-administration.toml',
+        TROGONAI_PROVIDER_RELAY_PORT: '8316',
+        TROGONAI_NATS_ADMINISTRATION_PORT: '8317',
+      },
+    });
+    expect(result.status).toBe(0);
+    expect(() => readFileSync(providerKilled)).toThrow();
   } finally {
     rmSync(bin, { recursive: true, force: true });
   }

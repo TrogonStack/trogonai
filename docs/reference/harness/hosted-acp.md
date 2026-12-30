@@ -36,13 +36,15 @@ The host enforces network isolation, per-call budgets, first-output and
 whole-turn deadlines, and timeouts on callbacks. On timeout cancel the
 session, reap the child and reconcile outstanding operations before retrying.
 
-## Select a turn component or a hook
+## Select a turn component and lifecycle hook
 
-For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`.
-For a native turn with a WebAssembly lifecycle hook, set
+For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`
+to `embedded` for the release guest or to an absolute path for a guest file.
+To add a WebAssembly lifecycle hook to either a native turn or a guest, set
 `TROGONAI_HOSTED_HOOK_COMPONENT` to the absolute path of a trusted hook.
-Leave both unset for the default native turn. The launcher refuses a launch
-that selects both, an invalid component or a hook with no supported event.
+Leave both unset for the default native turn. The launcher refuses invalid
+components, hooks with no supported event, and guests without the hook
+interface when a hook is selected.
 The client manifest, local profiles and `TROGONAI_AGENT_HOOK_COMPONENT` cannot
 select a hosted hook.
 
@@ -237,7 +239,8 @@ does not guarantee a hit after proxy translation.
 Answer each request using its JSON-RPC ID. By default a checkpoint accepts only
 `{"messages":[]}` or `{"messages":["new user input"]}` with nonblank strings
 in arrival order. A missing field, an error or a malformed answer cannot
-authorize a call. Cancel the turn if the host cannot check for new messages.
+authorize a call. A failed model checkpoint ends the turn with `refusal`.
+Send `session/cancel` to cancel the turn if the host cannot check for new messages.
 
 | Request | Host responsibility |
 | --- | --- |

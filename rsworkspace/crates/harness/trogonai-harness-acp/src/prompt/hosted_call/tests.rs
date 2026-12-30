@@ -129,16 +129,19 @@ fn only_an_explicit_checkpoint_approval_allows_an_unchanged_request() {
     ] {
         let (hook, frames) = hosted(vec![]);
         assert_eq!(answer(&hook, &frames, call, &live, malformed), CallMessages::Abort);
-        assert!(hook.cancelled.load(Ordering::SeqCst));
+        assert!(!hook.cancelled.load(Ordering::SeqCst));
     }
 }
 
 #[test]
 fn failed_cancelled_and_dropped_host_checks_release_their_outbound_slots() {
-    let (hook, _) = hosted(vec![]);
+    let mut server = crate::fixture::server_state();
+    server.active_session = Some(active_session());
+    let handles = server.prompt_handles().expect("active session");
+    let hook = HostedCall::new(&handles, vec![], Arc::default(), Arc::default());
     let live = [Message::user("question")];
     let mut previous = None;
-    for mode in ["unknown method", "cancelled", "dropped", "late cancellation"] {
+    for mode in ["unknown method", "withdrawn checkpoint", "dropped", "late cancellation"] {
         let mut pending = Box::pin(hook.before_call(index(1, 1), &live));
         assert!(
             pending
@@ -153,23 +156,28 @@ fn failed_cancelled_and_dropped_host_checks_release_their_outbound_slots() {
         previous = Some(id);
         match mode {
             "unknown method" => assert!(hook.outbound.deliver(id, None, Some(json!({"code":-32601})))),
-            "cancelled" => hook.outbound.cancel_all(),
+            "withdrawn checkpoint" => hook.outbound.cancel_all(),
             "dropped" => {
                 drop(pending);
+                assert!(!hook.cancelled.load(Ordering::SeqCst));
                 assert!(hook.outbound.pending_ids().is_empty());
                 continue;
             }
             _ => {
                 assert!(hook.outbound.deliver(id, Some(json!({"messages":[]})), None));
-                hook.cancelled.store(true, Ordering::SeqCst);
+                server.handle_cancel();
             }
         }
         assert_eq!(block_on(pending), CallMessages::Abort);
-        assert!(hook.cancelled.swap(false, Ordering::SeqCst));
+        assert_eq!(
+            hook.cancelled.load(Ordering::SeqCst),
+            mode == "late cancellation",
+            "{mode}"
+        );
         assert!(hook.outbound.pending_ids().is_empty());
     }
-    hook.cancelled.store(true, Ordering::SeqCst);
     assert_eq!(block_on(hook.before_call(index(1, 1), &live)), CallMessages::Abort);
+    assert!(hook.cancelled.load(Ordering::SeqCst));
     assert!(hook.outbound.pending_ids().is_empty());
 }
 
@@ -184,6 +192,7 @@ fn a_broken_host_connection_cannot_admit_a_model_call() {
     let (mut hook, _) = hosted(vec![]);
     hook.writer = SharedWriter::new(Box::new(Disconnected));
     assert_eq!(block_on(hook.before_call(index(1, 1), &[])), CallMessages::Abort);
+    assert!(!hook.cancelled.load(Ordering::SeqCst));
     assert!(hook.outbound.pending_ids().is_empty());
 }
 
@@ -194,6 +203,7 @@ fn a_full_table_blocks_the_call_without_disturbing_other_questions() {
         .map(|_| hook.outbound.begin_permission_request().expect("a free slot"))
         .collect();
     assert_eq!(block_on(hook.before_call(index(1, 1), &[])), CallMessages::Abort);
+    assert!(!hook.cancelled.load(Ordering::SeqCst));
     assert_eq!(hook.outbound.pending_ids(), ids);
     assert!(frames.frames().is_empty());
 }

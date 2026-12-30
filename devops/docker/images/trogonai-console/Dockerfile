@@ -42,7 +42,9 @@ RUN --mount=type=bind,source=rsworkspace,target=/src,rw \
     --mount=type=cache,id=trogonai-console-rust-1.100.1-${TARGETARCH},target=/src/target,sharing=locked \
     find . -path ./target -prune -o -type f -exec touch {} + \
     && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-provider-gateway --bin trogon-provider-gateway \
-    && install -D /src/target/release/trogon-provider-gateway /out/trogon-provider-gateway
+    && CARGO_PROFILE_RELEASE_STRIP=symbols cargo build --locked --release --package trogon-console-nats-backend --bin trogon-console-nats-backend \
+    && install -D /src/target/release/trogon-provider-gateway /out/trogon-provider-gateway \
+    && install -D /src/target/release/trogon-console-nats-backend /out/trogon-console-nats-backend
 
 # The runtime glibc must support binaries built on the native CI runners.
 FROM debian:trixie-20261104-slim AS base
@@ -60,7 +62,7 @@ WORKDIR /app
 COPY --from=web /build/apps/console/package.json /build/apps/console/dashboard.toml ./
 COPY --from=web /build/apps/console/node_modules/smol-toml/ node_modules/smol-toml/
 COPY --from=web /build/apps/console/dist dist
-COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts src/lib/
+COPY --from=web /build/apps/console/src/lib/dashboard-path.ts /build/apps/console/src/lib/dashboard-features.ts /build/apps/console/src/lib/service-bridge.ts src/lib/
 COPY --from=web /build/apps/console/src/server src/server
 COPY --from=web /build/apps/console/server/dist server/dist
 
@@ -78,7 +80,9 @@ FROM base AS prebuilt
 
 ARG TARGETARCH
 COPY --from=binaries --chmod=0755 ${TARGETARCH}/trogon-provider-gateway /usr/local/bin/trogon-provider-gateway
+COPY --from=binaries --chmod=0755 ${TARGETARCH}/trogon-console-nats-backend /usr/local/bin/trogon-console-nats-backend
 
 FROM base AS runtime
 
 COPY --from=builder /out/trogon-provider-gateway /usr/local/bin/trogon-provider-gateway
+COPY --from=builder /out/trogon-console-nats-backend /usr/local/bin/trogon-console-nats-backend

@@ -68,7 +68,7 @@ pub enum ToolRoleWorld {
     Pure,
     /// `workspace-read-tool`: reads admitted files by handle.
     WorkspaceRead,
-    /// `search-tool`: greps and globs the admitted workspace.
+    /// `search-tool`: searches contents or lists paths in the admitted workspace.
     Search,
     /// `workspace-mutation-tool`: reads, then stages changes the host commits.
     WorkspaceMutation,

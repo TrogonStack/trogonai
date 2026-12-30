@@ -11699,13 +11699,20 @@ dependencies = [
  "anyhow",
  "async-nats",
  "axum",
+ "buffa",
+ "buffa-types",
+ "bytes",
+ "chrono",
  "clap",
+ "futures",
  "hex",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "sqlx",
  "tempfile",
+ "testcontainers-modules",
  "tokio",
  "tracing",
  "trogon-decider-runtime",
@@ -11713,6 +11720,8 @@ dependencies = [
  "trogon-scheduler",
  "trogon-std",
  "trogon-telemetry",
+ "trogonai-proto",
+ "uuid",
 ]
 
 [[package]]
@@ -12912,6 +12921,40 @@ dependencies = [
  "trogonai-proto",
  "uuid",
  "zeroize",
+]
+
+[[package]]
+name = "trogon-console-nats-backend"
+version = "0.0.1"
+dependencies = [
+ "async-nats",
+ "axum",
+ "base64 0.23.1",
+ "buffa",
+ "bytes",
+ "clap",
+ "connectrpc",
+ "futures-util",
+ "grpc-nats-micro",
+ "nkeys",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "testcontainers-modules",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "trogon-audit",
+ "trogon-identity-types",
+ "trogon-model-access",
+ "trogon-nats",
+ "trogon-secrets-client",
+ "trogon-std",
+ "trogonai-proto",
+ "url",
 ]
 
 [[package]]
@@ -16665,6 +16708,7 @@ dependencies = [
  "futures-util",
  "trogonai-harness-acp",
  "trogonai-harness-config",
+ "trogonai-harness-contracts",
  "trogonai-harness-guest-runtime",
  "trogonai-harness-host",
  "trogonai-harness-session",

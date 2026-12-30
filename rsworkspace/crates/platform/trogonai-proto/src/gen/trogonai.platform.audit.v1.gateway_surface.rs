@@ -15,6 +15,8 @@ pub enum GatewaySurface {
     /// The secrets service deciding whether a runtime service receives a
     /// credential.
     GATEWAY_SURFACE_SECRETS_RELEASE = 3i32,
+    /// The NATS administration backend admitting a scoped inventory read.
+    GATEWAY_SURFACE_NATS_ADMINISTRATION = 4i32,
 }
 impl GatewaySurface {
     ///Idiomatic alias for [`Self::GATEWAY_SURFACE_UNSPECIFIED`]; `Debug` prints the variant name.
@@ -29,6 +31,9 @@ impl GatewaySurface {
     ///Idiomatic alias for [`Self::GATEWAY_SURFACE_SECRETS_RELEASE`]; `Debug` prints the variant name.
     #[allow(non_upper_case_globals)]
     pub const SecretsRelease: Self = Self::GATEWAY_SURFACE_SECRETS_RELEASE;
+    ///Idiomatic alias for [`Self::GATEWAY_SURFACE_NATS_ADMINISTRATION`]; `Debug` prints the variant name.
+    #[allow(non_upper_case_globals)]
+    pub const NatsAdministration: Self = Self::GATEWAY_SURFACE_NATS_ADMINISTRATION;
 }
 impl ::core::default::Default for GatewaySurface {
     fn default() -> Self {
@@ -130,6 +135,9 @@ impl ::buffa::Enumeration for GatewaySurface {
             1i32 => ::core::option::Option::Some(Self::GATEWAY_SURFACE_A2A_INGRESS),
             2i32 => ::core::option::Option::Some(Self::GATEWAY_SURFACE_EGRESS),
             3i32 => ::core::option::Option::Some(Self::GATEWAY_SURFACE_SECRETS_RELEASE),
+            4i32 => {
+                ::core::option::Option::Some(Self::GATEWAY_SURFACE_NATS_ADMINISTRATION)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -142,6 +150,9 @@ impl ::buffa::Enumeration for GatewaySurface {
             Self::GATEWAY_SURFACE_A2A_INGRESS => "GATEWAY_SURFACE_A2A_INGRESS",
             Self::GATEWAY_SURFACE_EGRESS => "GATEWAY_SURFACE_EGRESS",
             Self::GATEWAY_SURFACE_SECRETS_RELEASE => "GATEWAY_SURFACE_SECRETS_RELEASE",
+            Self::GATEWAY_SURFACE_NATS_ADMINISTRATION => {
+                "GATEWAY_SURFACE_NATS_ADMINISTRATION"
+            }
         }
     }
     fn from_proto_name(name: &str) -> ::core::option::Option<Self> {
@@ -158,6 +169,9 @@ impl ::buffa::Enumeration for GatewaySurface {
             "GATEWAY_SURFACE_SECRETS_RELEASE" => {
                 ::core::option::Option::Some(Self::GATEWAY_SURFACE_SECRETS_RELEASE)
             }
+            "GATEWAY_SURFACE_NATS_ADMINISTRATION" => {
+                ::core::option::Option::Some(Self::GATEWAY_SURFACE_NATS_ADMINISTRATION)
+            }
             _ => ::core::option::Option::None,
         }
     }
@@ -167,6 +181,7 @@ impl ::buffa::Enumeration for GatewaySurface {
             Self::GATEWAY_SURFACE_A2A_INGRESS,
             Self::GATEWAY_SURFACE_EGRESS,
             Self::GATEWAY_SURFACE_SECRETS_RELEASE,
+            Self::GATEWAY_SURFACE_NATS_ADMINISTRATION,
         ]
     }
 }

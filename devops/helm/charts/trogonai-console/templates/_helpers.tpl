@@ -101,6 +101,11 @@ trusted-proxy
 {{- if eq (int .Values.console.listenPort) (int .Values.relay.port) -}}
 {{- fail "console.listenPort and relay.port must differ" -}}
 {{- end -}}
+{{- if .Values.natsAdministration.enabled -}}
+{{- if or (eq (int .Values.natsAdministration.port) (int .Values.console.listenPort)) (eq (int .Values.natsAdministration.port) (int .Values.relay.port)) -}}
+{{- fail "natsAdministration.port must differ from console.listenPort and relay.port" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{- define "trogonai-console.natsIdentity" -}}
@@ -117,5 +122,22 @@ credentials
 client-certificate
 {{- else -}}
 {{- fail "set exactly one NATS identity: relay.nats.credentialsSecret.name or natsTLS.existingSecret" -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "trogonai-console.natsAdministrationIdentity" -}}
+{{- $credentials := .Values.natsAdministration.nats.credentialsSecret.name -}}
+{{- $tls := .Values.natsAdministration.tls.existingSecret -}}
+{{- if and $credentials $tls -}}
+{{- fail "set exactly one NATS Administration identity: natsAdministration.nats.credentialsSecret.name or natsAdministration.tls.existingSecret, not both" -}}
+{{- else if $credentials -}}
+credentials
+{{- else if $tls -}}
+{{- if not (regexMatch "^/" (required "natsAdministration.tls.mountPath is required with natsAdministration.tls.existingSecret" .Values.natsAdministration.tls.mountPath)) -}}
+{{- fail "natsAdministration.tls.mountPath must be an absolute path" -}}
+{{- end -}}
+tls
+{{- else -}}
+{{- fail "set a dedicated NATS Administration identity: natsAdministration.nats.credentialsSecret.name or natsAdministration.tls.existingSecret" -}}
 {{- end -}}
 {{- end -}}

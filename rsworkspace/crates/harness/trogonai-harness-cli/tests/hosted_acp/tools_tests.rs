@@ -1,6 +1,17 @@
 use std::io::Write;
 
 use super::*;
+use Interruption::*;
+
+enum Interruption {
+    Cancel,
+    RpcError,
+    NoResult,
+    DuplicateStatus,
+    WrongId,
+    Oversize,
+    Disconnect,
+}
 
 fn reconciled(steps: usize) -> Value {
     let mut init = initialize(&["send", "reply"], steps);
@@ -114,7 +125,7 @@ fn invalid_or_unknown_dispatched_result_stops_all_remaining_work() {
 
 #[test]
 fn missing_receipt_after_dispatch_is_unknown_even_on_cancel() {
-    enum Interruption {
+    for interruption in [
         Cancel,
         RpcError,
         NoResult,
@@ -122,15 +133,6 @@ fn missing_receipt_after_dispatch_is_unknown_even_on_cancel() {
         WrongId,
         Oversize,
         Disconnect,
-    }
-    for interruption in [
-        Interruption::Cancel,
-        Interruption::RpcError,
-        Interruption::NoResult,
-        Interruption::DuplicateStatus,
-        Interruption::WrongId,
-        Interruption::Oversize,
-        Interruption::Disconnect,
     ] {
         let provider = Provider::hosted(vec![tool("sent", "send", json!({}))]);
         let home = tempfile::tempdir().expect("home");
@@ -150,17 +152,17 @@ fn missing_receipt_after_dispatch_is_unknown_even_on_cancel() {
                 }
                 Some("_libtrogonai/tool_call") => {
                     match interruption {
-                        Interruption::Cancel => client.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})),
-                        Interruption::RpcError => client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32603,"message":"unavailable"}})),
-                        Interruption::NoResult => client.send(&json!({"jsonrpc":"2.0","id":frame["id"]})),
-                        Interruption::DuplicateStatus => {
+                        Cancel => client.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}})),
+                        RpcError => client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"error":{"code":-32603,"message":"unavailable"}})),
+                        NoResult => client.send(&json!({"jsonrpc":"2.0","id":frame["id"]})),
+                        DuplicateStatus => {
                             let input=client.input.as_mut().expect("open input");
                             writeln!(input, r#"{{"jsonrpc":"2.0","id":{},"result":{{"toolCallId":"sent","content":"ok","isError":true,"isError":false}}}}"#,frame["id"]).expect("ambiguous receipt");
                             input.flush().expect("flush");
                         }
-                        Interruption::WrongId => client.send(&json!({"jsonrpc":"2.0","id":"wrong","result":{"toolCallId":"sent","content":"ok"}})),
-                        Interruption::Oversize => client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"toolCallId":"sent","content":"a".repeat(8*1024*1024)}})),
-                        Interruption::Disconnect => drop(client.input.take()),
+                        WrongId => client.send(&json!({"jsonrpc":"2.0","id":"wrong","result":{"toolCallId":"sent","content":"ok"}})),
+                        Oversize => client.send(&json!({"jsonrpc":"2.0","id":frame["id"],"result":{"toolCallId":"sent","content":"a".repeat(8*1024*1024)}})),
+                        Disconnect => drop(client.input.take()),
                     }
                     break;
                 }
