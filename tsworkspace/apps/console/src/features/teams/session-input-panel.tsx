@@ -20,6 +20,7 @@ import {
 } from './session-input-client';
 import {
   formatSessionInputExpiry,
+  formatSessionInputRemaining,
   sessionInputChoiceLabels,
   sessionInputDecisionLabels,
   sessionInputExpired,
@@ -27,6 +28,7 @@ import {
   sessionInputQuestion,
   sessionInputStateLabels,
   useSessionInputExpired,
+  useSessionInputNow,
 } from './session-input-display';
 import { useTeamMutation } from './use-team-mutation';
 
@@ -354,6 +356,15 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
   );
 }
 
+function ReviewCountdown({ expiresAtMs }: { expiresAtMs: bigint }) {
+  const now = useSessionInputNow(expiresAtMs);
+  return (
+    <span role="timer" aria-live="off" className="text-muted-foreground text-sm tabular-nums">
+      {formatSessionInputRemaining(expiresAtMs, now)}
+    </span>
+  );
+}
+
 function RequestBody({
   snapshot,
   canAnswer,
@@ -403,7 +414,10 @@ function RequestBody({
       </dl>
       {snapshot.state === 'pending' ? (
         <div className="grid gap-3 rounded-md border border-dashed p-3">
-          <p className="text-sm font-medium">{sessionInputQuestion}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-medium">{sessionInputQuestion}</p>
+            <ReviewCountdown expiresAtMs={snapshot.expiresAtMs} />
+          </div>
           <div role="group" aria-label={sessionInputQuestion} className="flex flex-wrap gap-2">
             {sessionInputDecisions.map((decision) => (
               <Button
