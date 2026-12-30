@@ -1,6 +1,5 @@
 mod codec;
 mod read_snapshot;
-mod snapshot_type;
 mod write_snapshot;
 
 use crate::StreamPosition;
@@ -11,7 +10,7 @@ pub use codec::{
     encode_snapshot,
 };
 pub use read_snapshot::{ReadSnapshotRequest, ReadSnapshotResponse, SnapshotRead};
-pub use snapshot_type::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
+pub use trogon_decider_codec::{InvalidSnapshotTypeNameError, SnapshotType, SnapshotTypeName};
 pub use write_snapshot::{SnapshotWrite, WriteSnapshotRequest, WriteSnapshotResponse};
 
 /// A point-in-time capture of decider state, tagged with the stream position

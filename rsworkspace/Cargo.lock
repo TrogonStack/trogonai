@@ -13003,7 +13003,19 @@ name = "trogon-decider"
 version = "0.1.0"
 dependencies = [
  "thiserror 2.0.21",
+ "trogon-decider-codec",
  "trybuild",
+]
+
+[[package]]
+name = "trogon-decider-codec"
+version = "0.1.0"
+dependencies = [
+ "buffa",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "uuid",
 ]
 
 [[package]]
@@ -13120,6 +13132,7 @@ dependencies = [
  "tracing-opentelemetry",
  "tracing-subscriber",
  "trogon-decider",
+ "trogon-decider-codec",
  "trogon-identity-types",
  "trogon-semconv",
  "trogon-std",

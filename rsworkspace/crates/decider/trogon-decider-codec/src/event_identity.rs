@@ -1,4 +1,4 @@
-use super::EventId;
+use crate::EventId;
 
 /// Optional identity supplied by a domain event before it is enveloped.
 ///
