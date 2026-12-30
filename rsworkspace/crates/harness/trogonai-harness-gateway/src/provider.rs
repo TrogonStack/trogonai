@@ -969,7 +969,10 @@ async fn collect_body(body: ResponseBody, limit: usize) -> Result<String, HttpEr
 
 /// Reads a body that is only useful whole, so one longer than `limit` is an
 /// error rather than a silently cut document.
-async fn collect_whole_body(body: ResponseBody, limit: usize) -> Result<Result<String, BodyTooLarge>, HttpError> {
+pub(super) async fn collect_whole_body(
+    body: ResponseBody,
+    limit: usize,
+) -> Result<Result<String, BodyTooLarge>, HttpError> {
     let (collected, truncated) = collect_bytes(body, limit).await?;
     if truncated {
         return Ok(Err(BodyTooLarge));
@@ -977,7 +980,7 @@ async fn collect_whole_body(body: ResponseBody, limit: usize) -> Result<Result<S
     Ok(Ok(String::from_utf8_lossy(&collected).into_owned()))
 }
 
-struct BodyTooLarge;
+pub(super) struct BodyTooLarge;
 
 async fn collect_bytes(mut body: ResponseBody, limit: usize) -> Result<(Vec<u8>, bool), HttpError> {
     let mut collected = Vec::new();

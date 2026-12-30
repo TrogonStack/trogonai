@@ -16,6 +16,8 @@ use trogon_nats::mocks::MockError;
 use crate::McpTransportHeaders;
 use crate::nats::subjects::{METHOD_TABLE, method_from_suffix, method_suffix};
 
+mod inbound_route_tests;
+
 fn wire_payload_client(item: &TxJsonRpcMessage<RoleClient>) -> (HeaderMap, Vec<u8>) {
     let encoded = wire::encode_tx::<RoleClient>(item).expect("wire encode");
     (encoded.headers, encoded.body.to_vec())
@@ -58,8 +60,12 @@ fn message_with_reply_wire_client(subject: &str, reply: &str, item: &TxJsonRpcMe
 }
 
 fn config() -> Config {
+    config_with_prefix("mcp")
+}
+
+fn config_with_prefix(prefix: &str) -> Config {
     Config::new(
-        McpPrefix::new("mcp").unwrap(),
+        McpPrefix::new(prefix).unwrap(),
         trogon_nats::NatsConfig::new(vec!["localhost:4222".to_string()], trogon_nats::NatsAuth::None),
     )
 }
