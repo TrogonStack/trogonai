@@ -518,7 +518,7 @@ fn read_flags<'a>(unread: &mut std::slice::Iter<'a, String>, flags: &mut FlagsRe
             };
             opts.offered_tools = super::offered_tools::OfferedTools::parse(value).map_err(|_| {
                 invalid(format!(
-                    "--tools: expected all, or a comma-separated list of +name and -name, got {value:?}"
+                    "--tools: expected all, only:name,... or a comma-separated list of +name and -name, got {value:?}"
                 ))
             })?;
         } else if arg == "--quiet" {

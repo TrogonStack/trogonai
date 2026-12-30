@@ -29,6 +29,8 @@ use trogonai_harness_types::script_tool::{SCRIPT_TOOL_NAME, is_script_tool};
 /// What `--tools` asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum OfferedTools {
+    /// A closed set. Missing tools make the run fail before the first request.
+    Only(BTreeSet<ToolName>),
     /// Every registered tool, as an interactive session offers.
     Every,
     /// Every registered tool except [`ON_REQUEST`], adjusted by name.
@@ -38,10 +40,10 @@ pub(crate) enum OfferedTools {
 /// Why a `--tools` value was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum OfferedToolsError {
-    /// An entry was neither `all` nor a `+name` or `-name` adjustment.
-    #[error("--tools takes `all`, or a comma-separated list of +name and -name entries; got `{0}`")]
+    /// The selection did not match any supported form.
+    #[error("--tools takes `all`, `only:name,...`, or a list of +name and -name entries; got `{0}`")]
     Unrecognized(String),
-    /// An adjustment named something that cannot be a tool name.
+    /// A selection contained an invalid tool name.
     #[error("--tools names `{0}`, which is not a tool name")]
     InvalidName(String),
 }
@@ -55,13 +57,26 @@ impl OfferedTools {
         }
     }
 
-    /// Reads a `--tools` value: `all`, or `+name` and `-name` entries separated by commas.
+    /// Reads `all`, an exact `only:` list, or `+name` and `-name` adjustments.
     ///
     /// The adjustment form follows pi's `--tools +name,-name`, so a run can add back the
     /// one tool it needs without restating the rest.
     pub(crate) fn parse(value: &str) -> Result<Self, OfferedToolsError> {
         if value.trim() == "all" {
             return Ok(Self::Every);
+        }
+        if let Some(list) = value.strip_prefix("only:") {
+            let mut names = BTreeSet::new();
+            for entry in list.split(',').map(str::trim) {
+                if entry.is_empty() || entry.starts_with(['+', '-']) {
+                    return Err(OfferedToolsError::InvalidName(entry.to_owned()));
+                }
+                let name = ToolName::new(entry).map_err(|_| OfferedToolsError::InvalidName(entry.to_owned()))?;
+                if !names.insert(name) {
+                    return Err(OfferedToolsError::Unrecognized(value.to_owned()));
+                }
+            }
+            return Ok(Self::Only(names));
         }
         let mut add = Vec::new();
         let mut remove = Vec::new();
@@ -87,6 +102,21 @@ impl OfferedTools {
     /// was never going to have. An adjustment naming a tool that is not registered is
     /// returned separately, for the caller to warn about.
     pub(crate) fn apply(&self, registry: &mut Registry) -> Applied {
+        if let Self::Only(names) = self {
+            let left_out: Vec<_> = registry
+                .names()
+                .filter(|name| !names.contains(*name))
+                .cloned()
+                .collect();
+            for name in &left_out {
+                registry.remove(name);
+            }
+            // The caller checks the final advertisement, including mode and permission rules.
+            return Applied {
+                left_out,
+                unknown: Vec::new(),
+            };
+        }
         let Self::Unattended { add, remove } = self else {
             return Applied::default();
         };

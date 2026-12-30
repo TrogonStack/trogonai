@@ -223,3 +223,59 @@ steps:
     assert_eq!(result["status"], "completed");
     Ok(())
 }
+
+#[test]
+fn manual_file_tool_runs_get_only_the_seeded_workspace_and_no_ambient_context() -> Result<()> {
+    let home = tempdir()?;
+    fs::create_dir(home.path().join(".trogonai-agent"))?;
+    let bin = home.path().join("trogonai-agent");
+    fs::write(
+        &bin,
+        r#"#!/bin/sh
+set -eu
+test "$PWD" != "$HOME"
+test "$1" = --no-additional-dirs
+test "$2" = ask
+test "$3" = --no-save
+test -z "${WORKFLOW_AMBIENT+x}"
+test "$(/bin/cat)" = review
+test "$(/bin/cat sample.txt)" = example
+case " $* " in
+  *" --deny=* --tools=only:read_file --allow=read_file --deny=*:/** "*" --config=context=false --no-skills "*) ;;
+  *) exit 1 ;;
+esac
+printf '%s' "$PWD"
+"#,
+    )?;
+    fs::set_permissions(&bin, fs::Permissions::from_mode(0o700))?;
+    let agents = home.path().join("profiles.json");
+    fs::write(
+        &agents,
+        r#"{"editor":{"system":"Review","model":"example/default","tools":["read_file"],"workspace_files":{"sample.txt":"example"}}}"#,
+    )?;
+    let recipe = home.path().join("review.json");
+    fs::write(
+        &recipe,
+        r#"{"name":"review","steps":[{"type":"step","id":"draft","agent":"editor","prompt":"review"}]}"#,
+    )?;
+    let result = Command::new(env!("CARGO_BIN_EXE_trogon-workflows"))
+        .env("PATH", home.path())
+        .env("HOME", home.path())
+        .env_remove("TROGONAI_AGENT_HOME")
+        .env("WORKFLOW_AMBIENT", "present")
+        .current_dir(home.path())
+        .arg("run")
+        .arg(recipe)
+        .arg("--agents")
+        .arg(agents)
+        .arg("--journal")
+        .arg(home.path().join("runs"))
+        .args(["--id", "review"])
+        .output()?;
+    assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+    let outcome: serde_json::Value = serde_json::from_slice(&result.stdout)?;
+    let path = outcome["output"].as_str().context("workspace path")?;
+    assert!(std::path::Path::new(path).is_absolute());
+    assert!(!std::path::Path::new(path).exists());
+    Ok(())
+}
