@@ -133,7 +133,9 @@ pub(crate) async fn prepare(system: &System, reopen: Option<&SessionId>) -> Resu
     let search: Arc<dyn SearchProvider> = if let Some(provider) = system.profile.search_provider.as_ref() {
         let runtime = Arc::new(WebSearchRuntime::new(Arc::clone(provider), Arc::clone(&tracer)));
         tools
-            .register(Arc::new(WebSearchTool::new().searching_with(runtime)))
+            .register(Arc::new(crate::search::HostSearchTool(
+                WebSearchTool::new().searching_with(runtime),
+            )))
             .map_err(|error| Error::Runtime(format!("host web_search tool: {error}")))?;
         admitted_extra.push(const { trogonai_harness_types::ToolName::from_static("web_search") });
         Arc::clone(provider)

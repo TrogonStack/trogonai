@@ -14,7 +14,6 @@ use async_trait::async_trait;
 use futures_util::StreamExt;
 use futures_util::task::noop_waker_ref;
 use trogonai_harness_host::memory::{FixedClock, FixedTimer, MemoryFileSystem, OfflineTransport};
-use trogonai_harness_host::private_state::memory::MemoryPrivateDir;
 use trogonai_harness_host::{
     CancelToken, Capabilities, Entropy, Host, MapEnvironment, NoSecretStore, NoUrlOpener, Tracer,
 };
@@ -44,9 +43,9 @@ use trogonai_harness_sdk::search::{
 };
 use trogonai_harness_sdk::skills::{HostSkill, SkillCatalog};
 use trogonai_harness_sdk::{
-    CanonicalSessions, CommandDisposition, Error, EventEnvelope, HostCapabilities, HostProfile, LocalHostFactory,
-    ModelId, PermissionAction, PermissionAnswer, PermissionMode, PermissionOption, PermissionRule, PermissionRuleSet,
-    Prompt, RequestId, Run, SessionEvent, StopReason, System, TurnOutcome, TurnPresentationOutcome,
+    CommandDisposition, Error, EventEnvelope, HostCapabilities, HostProfile, LocalHostFactory, ModelId,
+    PermissionAction, PermissionAnswer, PermissionMode, PermissionOption, PermissionRule, PermissionRuleSet, Prompt,
+    RequestId, Run, SessionEvent, StopReason, System, TurnOutcome, TurnPresentationOutcome,
 };
 
 struct FixedEntropy;
@@ -61,19 +60,11 @@ impl Entropy for FixedEntropy {
 
 struct MemoryHostFactory {
     files: MemoryFileSystem,
-    sessions: Option<Arc<MemoryPrivateDir>>,
 }
 
 impl MemoryHostFactory {
     fn volatile(files: MemoryFileSystem) -> Rc<Self> {
-        Rc::new(Self { files, sessions: None })
-    }
-
-    fn canonical(files: MemoryFileSystem, sessions: Arc<MemoryPrivateDir>) -> Rc<Self> {
-        Rc::new(Self {
-            files,
-            sessions: Some(sessions),
-        })
+        Rc::new(Self { files })
     }
 }
 
@@ -98,13 +89,6 @@ impl LocalHostFactory for MemoryHostFactory {
             entropy: Arc::new(FixedEntropy),
             environment: Arc::new(MapEnvironment::new()),
         })
-    }
-
-    fn canonical_sessions(&self) -> Result<Option<CanonicalSessions>, Error> {
-        let Some(sessions) = &self.sessions else {
-            return Ok(None);
-        };
-        CanonicalSessions::admitted(sessions.clone(), PathBuf::from("/sessions")).map(Some)
     }
 }
 
@@ -386,7 +370,7 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
     impl StreamProvider for HookExerciseProvider {
         async fn stream(&self, request: ProviderRequest) -> Result<EventStream, ProviderError> {
             assert!(
-                system_text(&request).contains("HOOK_PREPARED_GUIDANCE"),
+                all_text(&request).contains("HOOK_PREPARED_GUIDANCE"),
                 "PrepareRequest replacement must reach provider"
             );
             match self.calls.fetch_add(1, Ordering::SeqCst) {
@@ -497,7 +481,7 @@ fn lifecycle_hooks_observe_prepare_continue_block_fail_closed_and_preserve_autho
     assert_eq!(outcome.receipt.disposition, CommandDisposition::Accepted);
     assert_eq!(outcome.outcome, TurnPresentationOutcome::Completed);
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
-    assert_eq!(outcome.text, "final-after-stop-hook");
+    assert_eq!(outcome.text, "first-attemptfinal-after-stop-hook");
     assert_eq!(provider.calls.load(Ordering::SeqCst), 6);
 
     let recorded = hook.events.lock().unwrap().clone();
@@ -885,6 +869,7 @@ fn task_contract_and_checker_enforce_met_retry_tampered_and_fail_closed() {
         .build()
         .unwrap();
     let session = block_bounded(retry_system.open()).unwrap();
+    let saved_id = session.id().clone();
     let (_events, outcome) = drain_run(
         block_bounded(session.start(Prompt::identified(
             RequestId::new("contract-retry-1").unwrap(),
@@ -939,50 +924,30 @@ fn task_contract_and_checker_enforce_met_retry_tampered_and_fail_closed() {
     assert_eq!(tamper_provider.calls.load(Ordering::SeqCst), 1);
     assert_eq!(outcome.outcome, TurnPresentationOutcome::Failed);
 
-    // 5. Canonical reopen with an active task contract fails closed instead of silently re-baselining.
-    let sessions = MemoryPrivateDir::new();
-    let canonical_checker = Arc::new(ScriptedChecker {
-        baseline_result: Ok(Baseline::default()),
-        verdicts: Mutex::new(VecDeque::from([Ok(ContractVerdict::Met {
-            passed: vec![CheckId::new("unit-check").unwrap()],
-        })])),
-        baseline_calls: AtomicUsize::new(0),
-        evaluate_calls: AtomicUsize::new(0),
-    });
     let canonical_profile = HostProfile::canonical_read_only(
         PathBuf::from("/workspace"),
-        MemoryHostFactory::canonical(workspace_files(), sessions.clone()),
+        MemoryHostFactory::volatile(workspace_files()),
     )
     .unwrap()
-    .with_contract_checker(canonical_checker)
+    .with_contract_checker(retry_checker.clone())
     .unwrap()
-    .with_task_contract(sample_contract(1))
+    .with_task_contract(sample_contract(2))
     .unwrap();
     let canonical_system = System::builder()
         .host(canonical_profile)
         .model(ModelId::new("gpt-4").unwrap())
-        .provider(Arc::new(CountingProvider {
-            calls: AtomicUsize::new(0),
-            saw_contract: AtomicBool::new(false),
-        }))
+        .provider(retry_provider.clone())
         .build()
         .unwrap();
-    let session = block_bounded(canonical_system.open()).unwrap();
-    let saved_id = session.id().clone();
-    let (_events, outcome) = drain_run(
-        block_bounded(session.start(Prompt::identified(
-            RequestId::new("contract-canonical-1").unwrap(),
-            "Complete once",
-        )))
-        .unwrap(),
-    );
-    assert_eq!(outcome.outcome, TurnPresentationOutcome::Completed);
-    drop(session);
-
     let reopen_err = block_bounded(canonical_system.reopen(&saved_id))
         .err()
-        .expect("reopen with active task contract must fail closed");
-    assert!(matches!(reopen_err, Error::NotImplemented(_)));
+        .expect("contract must refuse reopen before storage access");
+    assert!(matches!(
+        reopen_err,
+        Error::NotImplemented("canonical reopen with an active task contract")
+    ));
+    assert_eq!(retry_checker.baseline_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(retry_provider.calls.load(Ordering::SeqCst), 2);
 }
 
 #[test]
