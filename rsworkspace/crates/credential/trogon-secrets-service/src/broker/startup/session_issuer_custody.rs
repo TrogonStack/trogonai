@@ -90,18 +90,27 @@ impl NativeConnectorStartup {
     }
 }
 
-/// Requires the exact policy tenant in the authorized StaticTenantOwners map.
+/// Whether the exact policy tenant is present in the authorized StaticTenantOwners map.
 ///
 /// [`TenantOwners::holding`] is the tenant-mapping API: [`OwnerHolding::UnknownTenant`]
 /// means the account is absent. [`OwnerHolding::NotHeld`] still counts as present.
 /// There is no permissive empty-map fallback.
+pub(super) fn policy_tenant_present(owners: &StaticTenantOwners, tenant: &TenantAccount) -> bool {
+    !matches!(
+        owners.holding(tenant, &CredentialOwnerId::static_config()),
+        OwnerHolding::UnknownTenant
+    )
+}
+
+/// Requires the exact policy tenant in the authorized StaticTenantOwners map.
 pub(super) fn require_authorized_policy_tenant(
     owners: &StaticTenantOwners,
     tenant: &TenantAccount,
 ) -> Result<(), BrokerStartupError> {
-    match owners.holding(tenant, &CredentialOwnerId::static_config()) {
-        OwnerHolding::UnknownTenant => Err(BrokerStartupError::UnauthorizedSessionLeaseTenant),
-        OwnerHolding::NotHeld | OwnerHolding::Held => Ok(()),
+    if policy_tenant_present(owners, tenant) {
+        Ok(())
+    } else {
+        Err(BrokerStartupError::UnauthorizedSessionLeaseTenant)
     }
 }
 

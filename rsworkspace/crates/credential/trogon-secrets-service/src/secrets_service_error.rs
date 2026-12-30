@@ -61,6 +61,16 @@ pub enum SecretsServiceError {
     Capsule(#[source] CapsuleServerError),
     #[error("the protected custody service could not start or stopped serving")]
     NativeCustody(#[source] NativeCustodyError),
+    #[error("configured journal issuers require the supervised Session and broker startup path")]
+    JournalLeaseStartupRequired,
+    #[error("the journal lease issuer boot settings are invalid or unavailable")]
+    JournalLeaseBoot(#[from] crate::JournalLeaseBootError),
+    #[error("could not bind the protected journal invalidation publisher")]
+    JournalInvalidation(#[from] trogon_key_custody::journal_invalidation::JournalInvalidationPublisherError),
+    #[error("could not verify retained provider journal history")]
+    JournalHistory,
+    #[error("a journal issuer could not start or stopped serving")]
+    JournalIssuer(#[from] crate::journal_lease_issuer::JournalIssuerError),
     #[error("Session lease issuance requires the native broker with connector authority")]
     SessionLeaseBrokerRequired,
     #[error("Session lease issuance requires a dedicated boot file")]

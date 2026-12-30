@@ -60,6 +60,7 @@ session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED) = false (from defau
 session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT) = <unset> (from default)
 session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY) = <unset> (from default)
 session_lease.boot_file (TROGON_SECRETS_SESSION_LEASE_BOOT_FILE) = <unset> (from default)
+journal_lease.boot_file (TROGON_SECRETS_JOURNAL_LEASE_BOOT_FILE) = <unset> (from default)
 ";
 
 /// A configuration file that sets every setting a file may set.
@@ -148,6 +149,7 @@ session_lease.enabled (TROGON_SECRETS_SESSION_LEASE_ENABLED) = false (from defau
 session_lease.tenant (TROGON_SECRETS_SESSION_LEASE_TENANT) = <unset> (from default)
 session_lease.capacity (TROGON_SECRETS_SESSION_LEASE_CAPACITY) = <unset> (from default)
 session_lease.boot_file (TROGON_SECRETS_SESSION_LEASE_BOOT_FILE) = <unset> (from default)
+journal_lease.boot_file (TROGON_SECRETS_JOURNAL_LEASE_BOOT_FILE) = <unset> (from default)
 ";
 
 /// A value for the environment variable of every setting the file may set,
@@ -964,4 +966,53 @@ operation = "seal"
     let resolved = resolved_setting(&dump, ConfigSetting::SessionLeaseBootFile);
     assert_eq!(resolved.value, shown("/run/secrets/session-lease-boot-env"));
     assert_eq!(resolved.source, SettingSource::Environment);
+}
+
+#[test]
+fn enabled_journal_lease_boot_file_shows_the_path_without_reading_it() {
+    let account = nkeys::KeyPair::new_account().public_key();
+    let boot_path = "/run/secrets/journal-lease-boot";
+    let contents = format!(
+        r#"{FULL_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+
+[journal_lease]
+boot_file = "{boot_path}"
+"#
+    );
+    let fs = files(Some(&contents));
+    fs.insert(boot_path, SECRET);
+    let dump = dumped(&args(&["--config", CONFIG_PATH]), &InMemoryEnv::new(), &fs);
+    let resolved = resolved_setting(&dump, ConfigSetting::JournalLeaseBootFile);
+    assert_eq!(resolved.value, shown(boot_path));
+    assert_eq!(resolved.source, SettingSource::File);
+    assert!(!dump.to_string().contains(SECRET));
+
+    let env = InMemoryEnv::new();
+    env.set(
+        ConfigSetting::JournalLeaseBootFile.env(),
+        "/run/secrets/journal-lease-boot-env",
+    );
+    let dump = dumped(&args(&["--config", CONFIG_PATH]), &env, &fs);
+    let resolved = resolved_setting(&dump, ConfigSetting::JournalLeaseBootFile);
+    assert_eq!(resolved.value, shown("/run/secrets/journal-lease-boot-env"));
+    assert_eq!(resolved.source, SettingSource::Environment);
+}
+
+#[test]
+fn journal_lease_boot_file_with_disabled_session_refuses_the_dump() {
+    let env = complete_env();
+    env.set(
+        ConfigSetting::JournalLeaseBootFile.env(),
+        "/run/secrets/journal-lease-boot",
+    );
+    let refused = ConfigDump::resolve(&args(&[]), &env, &files(None)).unwrap_err();
+    assert!(matches!(refused, ServiceConfigError::JournalLeaseBootWithoutSession));
 }

@@ -146,9 +146,13 @@ mod jetstream_credential_states;
 pub mod journal_generation_custody;
 mod journal_invalidation_publisher;
 pub mod journal_lease_access;
+mod journal_lease_boot;
 pub mod journal_lease_issuer;
 mod journal_lease_server;
 mod journal_lease_wire;
+#[cfg(feature = "connector-authority")]
+mod journal_series;
+mod lease_nats;
 mod listening_invalidation_publisher;
 mod login_retry;
 mod nats_section_wire;
@@ -266,6 +270,9 @@ pub use invalidation_source_error::InvalidationSourceError;
 pub use invalidation_stream::InvalidationStream;
 pub use invalidation_stream_mismatch_error::InvalidationStreamMismatchError;
 pub use jetstream_credential_states::JetStreamCredentialStates;
+pub use journal_lease_boot::{JournalLeaseBootConfig, JournalLeaseBootError};
+#[cfg(feature = "connector-authority")]
+pub use journal_lease_boot::{JournalLeaseBootConnections, JournalLeaseStoreConnections};
 pub use listening_invalidation_publisher::ListeningInvalidationPublisher;
 pub use openbao_address::OpenBaoAddress;
 pub use openbao_address_error::OpenBaoAddressError;

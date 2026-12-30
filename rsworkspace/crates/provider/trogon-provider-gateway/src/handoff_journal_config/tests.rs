@@ -1,10 +1,9 @@
-//! Offline validation for handoff journal operator configuration.
-//!
-//! These tests never dial NATS or open JetStream history.
+//! Handoff journal configuration checks and a live TLS inbox permission test.
 
 use nkeys::{KeyPair, XKey};
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_nats::NatsAuth;
+use trogon_nats::{NatsTls, NatsToken, test_support::TlsJetStreamCluster};
 use trogon_secrets_client::{JournalLeasePermission, JournalLeaseStore, RuntimeService, ServiceXkey, TenantAccount};
 
 use super::nats::broker_server_for_test;
@@ -219,7 +218,6 @@ fn mutual_tls_identities_are_accepted_without_credential_files() {
 
 #[tokio::test]
 async fn storage_clients_use_their_own_authenticated_reply_inboxes() {
-    use trogon_nats::{NatsTls, NatsToken, test_support::TlsJetStreamCluster};
     let mut users = Vec::new();
     let mut roles = Vec::new();
     for holder in ["sender", "recipient", "recovery"] {

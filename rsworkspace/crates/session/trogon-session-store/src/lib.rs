@@ -29,8 +29,10 @@ pub use runtime::{
 pub use sealed::{
     DEFAULT_MAX_PREFIX_SCAN, KeyManagementSealing, KeyManagementSealingError, LeasedSessionFactCodec,
     LeasedSessionFactCodecError, MAX_SEALED_SESSION_FACT_BYTES, MAX_SESSION_FACT_PLAINTEXT_BYTES,
+    OldestRetainedJournalGeneration, OldestRetainedJournalGenerationError, OldestRetainedJournalGenerationReader,
     OldestRetainedSessionGeneration, OldestRetainedSessionGenerationError, OldestRetainedSessionGenerationReader,
-    SealedSessionFactCodec, SealedSessionFactCodecError, SessionDataKeyRef, SessionFactContext, SessionKeyWrap,
-    SessionSealingAuthority, SessionSealingConfigError, SessionSealingKeySet, SessionSealingKeySource,
-    SessionSealingLease, SessionSealingValueError,
+    PROVIDER_PRIMARY_COMPLETION_FILTER_SUFFIX, PROVIDER_PRIMARY_COMPLETIONS_STREAM, PROVIDER_SENDER_RECOVERIES_STREAM,
+    PROVIDER_SENDER_RECOVERY_FILTER_SUFFIX, SealedSessionFactCodec, SealedSessionFactCodecError, SessionDataKeyRef,
+    SessionFactContext, SessionKeyWrap, SessionSealingAuthority, SessionSealingConfigError, SessionSealingKeySet,
+    SessionSealingKeySource, SessionSealingLease, SessionSealingValueError,
 };

@@ -751,6 +751,106 @@ boot_file = "/run/secrets/session-lease-boot-ignored"
     let config = ServiceConfig::resolve(&with_config_file(), &env, &file(&disabled)).unwrap();
     assert_eq!(config.session_lease, crate::SessionLeaseStartup::Disabled);
     assert_eq!(config.session_lease_boot_file, None);
+    assert_eq!(config.journal_lease_boot_file, None);
+}
+
+#[test]
+fn journal_lease_boot_file_defaults_to_none_and_layers_when_session_is_enabled() {
+    let config = ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(COMPLETE_FILE)).unwrap();
+    assert_eq!(config.journal_lease_boot_file, None);
+
+    let account = nkeys::KeyPair::new_account().public_key();
+    let contents = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+boot_file = "/run/secrets/session-lease-boot"
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+
+[journal_lease]
+boot_file = "/run/secrets/journal-lease-boot"
+"#
+    );
+    let from_file = ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&contents)).unwrap();
+    assert_eq!(
+        from_file.journal_lease_boot_file.as_deref(),
+        Some(Path::new("/run/secrets/journal-lease-boot"))
+    );
+
+    let env = InMemoryEnv::new();
+    env.set(
+        ConfigSetting::JournalLeaseBootFile.env(),
+        "/run/secrets/journal-lease-boot-env",
+    );
+    let from_env = ServiceConfig::resolve(&with_config_file(), &env, &file(&contents)).unwrap();
+    assert_eq!(
+        from_env.journal_lease_boot_file.as_deref(),
+        Some(Path::new("/run/secrets/journal-lease-boot-env"))
+    );
+}
+
+#[test]
+fn journal_lease_boot_file_fails_closed_without_session_and_rejects_relative_paths() {
+    let with_file = format!(
+        r#"{COMPLETE_FILE}
+[journal_lease]
+boot_file = "/run/secrets/journal-lease-boot"
+"#
+    );
+    assert!(matches!(
+        ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&with_file)),
+        Err(ServiceConfigError::JournalLeaseBootWithoutSession)
+    ));
+
+    let env = InMemoryEnv::new();
+    env.set(
+        ConfigSetting::JournalLeaseBootFile.env(),
+        "/run/secrets/journal-lease-boot-env",
+    );
+    assert!(matches!(
+        ServiceConfig::resolve(&args(&[]), &env, &MemFs::new()),
+        Err(ServiceConfigError::JournalLeaseBootWithoutSession)
+    ));
+
+    let disabled = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = false
+
+[journal_lease]
+boot_file = "/run/secrets/journal-lease-boot"
+"#
+    );
+    assert!(matches!(
+        ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&disabled)),
+        Err(ServiceConfigError::JournalLeaseBootWithoutSession)
+    ));
+
+    let account = nkeys::KeyPair::new_account().public_key();
+    let relative = format!(
+        r#"{COMPLETE_FILE}
+[session_lease]
+enabled = true
+tenant = "{account}"
+capacity = 1
+
+[[session_lease.grants]]
+service = "session-writer"
+operation = "seal"
+
+[journal_lease]
+boot_file = "relative/journal-lease-boot"
+"#
+    );
+    assert!(matches!(
+        ServiceConfig::resolve(&with_config_file(), &InMemoryEnv::new(), &file(&relative)),
+        Err(ServiceConfigError::JournalLeaseBootPath)
+    ));
 }
 
 #[test]
@@ -765,6 +865,7 @@ fn the_configuration_file_alone_configures_the_service() {
         SecretReference::File("/run/secrets/fake-xkey-seed".into())
     );
     assert_eq!(config.audit.writer().as_str(), "secrets-service:secrets-0");
+    assert_eq!(config.journal_lease_boot_file, None);
 }
 
 #[test]

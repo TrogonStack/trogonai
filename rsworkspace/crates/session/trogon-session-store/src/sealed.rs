@@ -16,6 +16,7 @@ use zeroize::Zeroizing;
 use crate::{SessionFactCodec, SessionKey};
 
 mod envelope;
+mod journal_retained;
 mod key_management;
 mod leased;
 mod retained;
@@ -23,6 +24,11 @@ mod retained;
 #[cfg(test)]
 mod tests;
 
+pub use journal_retained::{
+    OldestRetainedJournalGeneration, OldestRetainedJournalGenerationError, OldestRetainedJournalGenerationReader,
+    PROVIDER_PRIMARY_COMPLETION_FILTER_SUFFIX, PROVIDER_PRIMARY_COMPLETIONS_STREAM, PROVIDER_SENDER_RECOVERIES_STREAM,
+    PROVIDER_SENDER_RECOVERY_FILTER_SUFFIX,
+};
 pub use key_management::{KeyManagementSealing, KeyManagementSealingError, SessionSealingKeySource};
 pub use leased::{LeasedSessionFactCodec, LeasedSessionFactCodecError};
 pub use retained::{

@@ -63,6 +63,9 @@ pub struct ServiceConfig {
     /// Absent while the issuer is disabled, and optional for programmatic
     /// constructors; the binary entry point may still require it when serving.
     pub session_lease_boot_file: Option<PathBuf>,
+    /// Path to the journal lease boot material file. Opt-in and path-only.
+    /// Requires enabled Session lease authority; absent by default.
+    pub journal_lease_boot_file: Option<PathBuf>,
 }
 
 impl ServiceConfig {
@@ -90,6 +93,7 @@ impl ServiceConfig {
         let openbao = wire.openbao;
         let broker = BrokerConfig::from_wire(wire.broker, env)?;
         let session_lease_boot_file_wire = wire.session_lease.boot_file.clone();
+        let journal_lease_boot_file_wire = wire.journal_lease.boot_file;
         let session_lease = SessionLeaseStartup::from_wire(wire.session_lease, env)?;
         // Keep the boot path off the grants-only startup policy. While the
         // issuer is disabled the path is ignored so a stray setting cannot
@@ -99,6 +103,10 @@ impl ServiceConfig {
         } else {
             None
         };
+        // Journal boot reuses the Session tenant. Naming a boot file while
+        // Session issuance is disabled is refused rather than ignored.
+        let journal_lease_boot_file =
+            journal_lease_boot_file(env, session_lease.is_enabled(), journal_lease_boot_file_wire)?;
         let release = wire.release;
         let audit = wire.audit;
 
@@ -180,6 +188,7 @@ impl ServiceConfig {
             broker,
             session_lease,
             session_lease_boot_file,
+            journal_lease_boot_file,
         })
     }
 
@@ -284,6 +293,26 @@ fn invalidation_stream_replicas(
         Some(replicas) => NonZeroUsize::new(replicas).ok_or(ServiceConfigError::Zero { setting }),
         None => Ok(DEFAULT_INVALIDATION_STREAM_REPLICAS),
     }
+}
+
+/// The optional journal lease boot path: layered env over file, absolute and
+/// nonempty when set, and refused while Session lease issuance is disabled.
+fn journal_lease_boot_file(
+    env: &impl ReadEnv,
+    session_lease_enabled: bool,
+    file: Option<String>,
+) -> Result<Option<PathBuf>, ServiceConfigError> {
+    let Some(raw) = layered(env, ConfigSetting::JournalLeaseBootFile, file)? else {
+        return Ok(None);
+    };
+    if !session_lease_enabled {
+        return Err(ServiceConfigError::JournalLeaseBootWithoutSession);
+    }
+    let path = PathBuf::from(raw);
+    if !path.is_absolute() {
+        return Err(ServiceConfigError::JournalLeaseBootPath);
+    }
+    Ok(Some(path))
 }
 
 /// The value of `setting`'s environment variable, when it is set and not

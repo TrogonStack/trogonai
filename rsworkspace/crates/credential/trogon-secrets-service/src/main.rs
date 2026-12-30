@@ -71,6 +71,15 @@ async fn main() -> ExitCode {
             }
             .await
         }
+        #[cfg(feature = "connector-authority")]
+        Some(ServiceCommand::JournalSeries { ref command }) => {
+            async {
+                let output = command.run(&args).await?;
+                writeln!(std::io::stdout().lock(), "{output}")?;
+                Ok(())
+            }
+            .await
+        }
     };
     match outcome {
         Ok(()) => ExitCode::SUCCESS,

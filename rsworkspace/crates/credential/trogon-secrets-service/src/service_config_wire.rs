@@ -11,6 +11,16 @@ use super::release_section_wire::ReleaseSectionWire;
 use super::session_lease_section_wire::SessionLeaseSectionWire;
 use super::{ServiceConfigError, TomlSyntax};
 
+/// The `[journal_lease]` section as written.
+///
+/// An optional boot file is named by path only. The section never holds a
+/// secret or private key inline; the service reads the document at startup.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub(crate) struct JournalLeaseSectionWire {
+    pub(crate) boot_file: Option<String>,
+}
+
 /// The configuration file as written. Every section may be left out, and a
 /// key no section defines is refused rather than ignored, so a misspelt
 /// setting cannot fall back to its default unnoticed (ADR#0007).
@@ -23,6 +33,7 @@ pub(crate) struct ServiceConfigWire {
     pub(crate) release: ReleaseSectionWire,
     pub(crate) audit: AuditSectionWire,
     pub(crate) session_lease: SessionLeaseSectionWire,
+    pub(crate) journal_lease: JournalLeaseSectionWire,
 }
 
 impl ServiceConfigWire {
