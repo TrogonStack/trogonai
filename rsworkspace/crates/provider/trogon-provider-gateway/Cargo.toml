@@ -53,6 +53,7 @@ sha2 = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "sync", "rt-multi-thread", "macros", "net", "signal", "io-std", "io-util", "time"] }
 tokio-rustls = { workspace = true }
+tokio-util = { workspace = true, features = ["rt"] }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-opentelemetry = { workspace = true }
@@ -64,7 +65,9 @@ trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
+trogon-key-custody = { workspace = true }
 trogon-nats = { workspace = true }
+trogon-sealing = { workspace = true }
 trogon-secrets-client = { workspace = true }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 trogon-session-store = { path = "../../session/trogon-session-store" }
@@ -89,7 +92,6 @@ time = { workspace = true, features = ["formatting"] }
 trogon-connection-audit = { workspace = true }
 bytes = { workspace = true }
 testcontainers-modules = { workspace = true }
-tokio-util = { workspace = true, features = ["rt"] }
 trogon-connector-relay = { workspace = true, features = ["test-support"] }
 trogon-key-management = { workspace = true, features = ["test-support"] }
 trogon-key-management-openbao = { workspace = true }
