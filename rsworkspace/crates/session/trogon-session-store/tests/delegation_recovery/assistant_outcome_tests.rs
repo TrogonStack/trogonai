@@ -9,7 +9,7 @@ use trogon_session_store::{
 };
 use wire::content_block::Kind;
 
-fn outcome_writer() -> SubjectPrincipal {
+pub(super) fn outcome_writer() -> SubjectPrincipal {
     SubjectPrincipal::from_tokens("service", "outcome-writer").unwrap()
 }
 

@@ -1,8 +1,10 @@
 mod attempts;
 mod inspection;
 mod messages;
+mod spend;
 pub use crate::history::messages::AssistantOutcome;
 pub use inspection::{SessionInspection, SessionInspectionState};
+pub use spend::SessionSpend;
 
 use std::{
     sync::Arc,

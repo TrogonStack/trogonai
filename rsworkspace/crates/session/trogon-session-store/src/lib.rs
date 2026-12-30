@@ -24,7 +24,7 @@ pub use key::SessionKey;
 pub use native::{SessionNativeError, SessionStreamProfile, SessionSubjectResolver};
 pub use runtime::{
     AssistantOutcome, ReadyAttemptEvidence, RecordedDispatch, RecoveredChild, SessionInspection,
-    SessionInspectionState, SessionRuntime,
+    SessionInspectionState, SessionRuntime, SessionSpend,
 };
 pub use sealed::{
     DEFAULT_MAX_PREFIX_SCAN, KeyManagementSealing, KeyManagementSealingError, LeasedSessionFactCodec,

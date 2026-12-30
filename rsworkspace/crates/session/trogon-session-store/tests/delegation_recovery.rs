@@ -12,6 +12,8 @@ mod attempt_writer_tests;
 mod inspection_tests;
 #[path = "delegation_recovery/lifecycle_history_tests.rs"]
 mod lifecycle_history_tests;
+#[path = "delegation_recovery/spend_inspection_tests.rs"]
+mod spend_inspection_tests;
 #[path = "delegation_recovery/user_writer_tests.rs"]
 mod user_writer_tests;
 
