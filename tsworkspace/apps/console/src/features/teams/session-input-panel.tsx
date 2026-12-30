@@ -10,6 +10,7 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card';
 import { Label } from '@/components/ui/label';
 
 import type { HandoffEntry } from './activity-client';
+import { PendingSessionReviews } from './pending-session-reviews';
 import {
   sessionInputClient,
   sessionInputDecisions,
@@ -161,6 +162,27 @@ function SessionInputPanelView({ project, teamId, tag, entries, onUnauthenticate
                 Load review choice
               </Button>
             </div>
+            {!loaded && (
+              <PendingSessionReviews
+                projectId={project}
+                teamId={teamId}
+                choices={choices}
+                client={transport}
+                key={JSON.stringify([
+                  selection,
+                  choices.map(({ handoffId, revision }) => [handoffId, String(revision)]),
+                ])}
+                onOpen={(handoffId) => {
+                  select(handoffId);
+                  setLoaded(true);
+                }}
+                onUnauthenticated={() => {
+                  unload();
+                  setSignedOut(true);
+                  onUnauthenticated();
+                }}
+              />
+            )}
             {selected && loaded && (
               <SessionInputReader
                 key={JSON.stringify([tag, project, teamId, selected.handoffId])}
