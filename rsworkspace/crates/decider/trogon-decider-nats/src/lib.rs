@@ -26,7 +26,7 @@ pub mod stream_store;
 
 pub use constants::{TROGON_EVENT_HEADER_PREFIX, TROGON_EVENT_TYPE};
 pub use projector::{
-    CatchUpError, CatchUpOutcome, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
+    CatchUpError, CatchUpSuccess, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
 };
 pub use protected_history::{ProtectedHistoryError, require_protected_history};
 pub use provision::{

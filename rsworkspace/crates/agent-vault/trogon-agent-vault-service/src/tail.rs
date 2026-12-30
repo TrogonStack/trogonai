@@ -121,11 +121,11 @@ impl ProjectionTail for JetStreamTail {
                 state.restored = true;
                 self.restore(projection).await;
             }
-            let outcome =
+            let success =
                 self.projector.catch_up(Apply { projection }).await.map_err(
                     |error: CatchUpError<NeverFailsError, TailError>| ServiceError::Storage(error.to_string()),
                 )?;
-            state.since_save += outcome.events_applied;
+            state.since_save += success.events_applied;
             if let Some(snapshots) = &self.snapshots
                 && state.since_save >= snapshots.every
             {
@@ -133,11 +133,11 @@ impl ProjectionTail for JetStreamTail {
                 // The gate is held, so nothing folds while this is written.
                 let bytes = {
                     let guard = projection.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-                    snapshots.encode(outcome.checkpoint.as_u64(), &guard)
+                    snapshots.encode(success.checkpoint.as_u64(), &guard)
                 };
                 snapshots.put(bytes).await;
             }
-            Ok(outcome.events_applied)
+            Ok(success.events_applied)
         })
     }
 }

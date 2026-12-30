@@ -591,8 +591,9 @@ streams don't hand-roll catch-up or redelivery logic:
   `ProjectionCheckpointStore` (load/save a `CheckpointSequence`) and a `ProjectionApply`
   (apply one event, return the checkpoint to record for it), `catch_up` replays events in
   stream order up to the tail observed when the call started, saving the checkpoint after
-  each one. Use `Projector` when you're building a read model or side-effect projection that
-  needs to resume from wherever it last left off.
+  each one. After `projector.catch_up(apply).await?`, the caller has a `CatchUpSuccess`
+  with the number of events applied and the last saved checkpoint. Use `Projector`
+  for a read model or side-effect projection that needs to resume from that checkpoint.
 - **`Processor<Handler>`** drives a durable pull consumer's message loop for one
   `MessageHandler` (`handle` returns a `HandlerVerdict`: `Ack`, `Retry`, or `Poison`).
   `RedeliveryPolicy` bounds retries (default: 5 max deliveries, 200ms base delay, 30s max
@@ -843,13 +844,17 @@ Four layers, from unit-level to conformance-level:
   run (`native.rs`'s `run_native`, reusing the exact `trogon-decider-guest-sdk` codec
   functions the guest bridge expands into) can execute. `SimScenario` (`scenario.rs`) is the
   fluent given/when/then builder used directly against a `SimInstance`, supporting multiple
-  chained steps. A successful step passes its state to the next. After a
-  rejection or fault, the next step rebuilds from the accepted history. `assert_parity` (`parity.rs`) runs one scenario
-  through both runners and returns an error on the first divergence between their resolved
-  stream ids or their step outcomes, including a domain error's `details` causal chain,
-  catching codec, codegen, or WIT-level drift that each runner's own pass/fail would miss.
-  `SimFixture` (`fixture.rs`, feature `test-support`) holds checked-in compiled `.wasm`
-  fixtures for integration tests.
+  chained steps. A successful step passes its state to the next. After a rejection or fault,
+  the next step rebuilds from the accepted history.
+
+  A `StepExpectation` describes what the test requires. A `StepOutcome` records what
+  happened. For example, two runners can both satisfy `StepExpectation::Accepted` and
+  still emit different events. `assert_parity` compares the first command's
+  `StreamIdResolution` and each step's actual events, rejection or fault. Both runners
+  use `WireDomainError` to compare the error code, message and ordered causes.
+
+  With the `test-support` feature, `SimFixture::schedules()` loads the WASM component
+  built by `mise run artifacts:wasm-components` for integration tests.
 - **`decider-test` CLI** (`cli/trogon-decider-test`) runs a YAML conformance suite against a
   compiled component with no Rust required. A `Suite` declares scenarios (`Scenario`, each
   either a legacy single `when`/`then` pair or an ordered `steps: Vec<Step>` list) and the event type URLs the decider is declared to produce. Strict mode

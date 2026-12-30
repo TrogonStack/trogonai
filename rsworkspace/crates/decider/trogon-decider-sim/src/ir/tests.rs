@@ -40,11 +40,11 @@ fn first_command_returns_the_first_steps_when() {
     let second = WireEnvelope::new("b", Vec::new());
     scenario.steps.push(ScenarioStep {
         when: first.clone(),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
     scenario.steps.push(ScenarioStep {
         when: second,
-        expect: ExpectedOutcome::Rejected,
+        expect: StepExpectation::Rejected,
     });
 
     assert_eq!(scenario.first_command(), Some(&first));
@@ -55,7 +55,7 @@ fn to_sim_scenario_builds_without_running() {
     let mut scenario = ScenarioIr::new("buildable scenario");
     scenario.steps.push(ScenarioStep {
         when: WireEnvelope::new("a", Vec::new()),
-        expect: ExpectedOutcome::Events(vec![WireEnvelope::new("b", Vec::new())]),
+        expect: StepExpectation::Events(vec![WireEnvelope::new("b", Vec::new())]),
     });
 
     let _sim = scenario.to_sim_scenario();
@@ -66,7 +66,7 @@ fn to_sim_scenario_builds_a_trap_expectation_without_running() {
     let mut scenario = ScenarioIr::new("trap scenario");
     scenario.steps.push(ScenarioStep {
         when: WireEnvelope::new("a", Vec::new()),
-        expect: ExpectedOutcome::Trap,
+        expect: StepExpectation::Trap,
     });
 
     let _sim = scenario.to_sim_scenario();

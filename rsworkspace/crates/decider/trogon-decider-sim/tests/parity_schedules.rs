@@ -6,7 +6,7 @@ use std::fs;
 
 use trogon_decider::Decider;
 use trogon_decider_sim::{
-    NativeDecideError, NativeDeciderBundle, NativeDomainError, ParityError, ScenarioIr, SimFixture, SimHost,
+    NativeDecideError, NativeDeciderBundle, ParityError, ScenarioIr, SimFixture, SimHost, WireDomainError,
     WireEnvelope, assert_parity, decode_native_command, native_decide, native_evolve_one,
 };
 use trogon_decider_test::Suite;
@@ -17,8 +17,8 @@ use trogonai_proto::scheduler::schedules::{
 
 const BACKUP_STREAM_ID: &str = "0198be07a38479e1a376f250f9181be9";
 
-fn invalid_command(other: &str) -> NativeDomainError {
-    NativeDomainError {
+fn invalid_command(other: &str) -> WireDomainError {
+    WireDomainError {
         code: "invalid-command".to_string(),
         message: format!("unknown command type '{other}'"),
         details: Vec::new(),
@@ -33,7 +33,7 @@ struct SchedulesBundle;
 impl NativeDeciderBundle for SchedulesBundle {
     type State = trogon_scheduler_domain::ScheduleState;
 
-    fn stream_id(command: &WireEnvelope) -> Result<String, NativeDomainError> {
+    fn stream_id(command: &WireEnvelope) -> Result<String, WireDomainError> {
         match command.type_url.as_str() {
             CREATE_SCHEDULE_TYPE_URL => {
                 let command =
@@ -59,7 +59,7 @@ impl NativeDeciderBundle for SchedulesBundle {
         }
     }
 
-    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, NativeDomainError> {
+    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, WireDomainError> {
         native_evolve_one::<CreateSchedule>(state, event)
     }
 

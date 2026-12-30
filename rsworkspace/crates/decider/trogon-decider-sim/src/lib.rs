@@ -29,13 +29,12 @@ pub use fixture::SimFixture;
 pub use host::{SimError, SimHost, SimInstance};
 pub use import_check::{ImportCheckError, assert_zero_imports};
 pub use ir::{
-    BudgetOverrides, DomainErrorOutcome, ExpectedOutcome, ScenarioIr, ScenarioRun, ScenarioStep, StepOutcome,
-    StreamIdOutcome, WireEnvelope,
+    BudgetOverrides, ScenarioIr, ScenarioRun, ScenarioStep, StepExpectation, StepOutcome, StreamIdResolution,
+    WireDomainError, WireEnvelope,
 };
 #[cfg(feature = "test-support")]
 pub use native::{
-    NativeDecideError, NativeDeciderBundle, NativeDomainError, NativeRunError, decode_native_command, native_decide,
-    native_evolve_one,
+    NativeDecideError, NativeDeciderBundle, NativeRunError, decode_native_command, native_decide, native_evolve_one,
 };
 #[cfg(feature = "test-support")]
 pub use parity::{ParityError, assert_parity};

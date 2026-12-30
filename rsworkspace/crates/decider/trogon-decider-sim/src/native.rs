@@ -13,7 +13,7 @@ use trogon_decider_guest_sdk::{
     decode_command, evolve_one,
 };
 
-use crate::ir::{DomainErrorOutcome, ScenarioIr, ScenarioRun, StepOutcome, StreamIdOutcome, WireEnvelope};
+use crate::ir::{ScenarioIr, ScenarioRun, StepOutcome, StreamIdResolution, WireDomainError, WireEnvelope};
 
 impl CommandEnvelopeView for &WireEnvelope {
     fn command_type(&self) -> &str {
@@ -44,33 +44,8 @@ impl From<AnyEnvelopeParts> for WireEnvelope {
     }
 }
 
-/// Wire projection of a native decider's domain error.
-///
-/// Mirrors the WIT `domain-error` record's `code`/`message`/`details`, so a native rejection or
-/// fault carries the same shape as the wasm guest bridge's.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{code}: {message}")]
-pub struct NativeDomainError {
-    /// The error's stable, machine-readable code.
-    pub code: String,
-    /// The error's human-readable message.
-    pub message: String,
-    /// The error's `#[source]` chain, flattened to ordered `(label, text)` pairs.
-    pub details: Vec<(String, String)>,
-}
-
-impl From<DomainErrorParts> for NativeDomainError {
+impl From<DomainErrorParts> for WireDomainError {
     fn from(value: DomainErrorParts) -> Self {
-        Self {
-            code: value.code,
-            message: value.message,
-            details: value.details,
-        }
-    }
-}
-
-impl From<NativeDomainError> for DomainErrorOutcome {
-    fn from(value: NativeDomainError) -> Self {
         Self {
             code: value.code,
             message: value.message,
@@ -83,9 +58,9 @@ impl From<NativeDomainError> for DomainErrorOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NativeDecideError {
     /// The command was rejected by a business rule.
-    Rejected(NativeDomainError),
+    Rejected(WireDomainError),
     /// The command failed for a reason other than a business rule.
-    Faulted(NativeDomainError),
+    Faulted(WireDomainError),
 }
 
 impl DecideErrorView for NativeDecideError {
@@ -106,12 +81,12 @@ impl DecideErrorView for NativeDecideError {
 pub fn decode_native_command<Proto, Cmd>(
     expected_type_url: &str,
     envelope: &WireEnvelope,
-) -> Result<Cmd, NativeDomainError>
+) -> Result<Cmd, WireDomainError>
 where
     Proto: buffa::Message,
     Cmd: TryFrom<Proto, Error: std::error::Error + 'static>,
 {
-    decode_command::<&WireEnvelope, Proto, Cmd, NativeDomainError>(expected_type_url, envelope)
+    decode_command::<&WireEnvelope, Proto, Cmd, WireDomainError>(expected_type_url, envelope)
 }
 
 /// Folds one wire event envelope into a decider's state.
@@ -119,13 +94,13 @@ where
 /// Reuses the exact contract the wasm guest bridge's `evolve_one` enforces: an envelope outside
 /// `C::Event`'s decoded set is skipped rather than treated as an error, mirroring native runtime
 /// replay.
-pub fn native_evolve_one<C>(state: C::State, envelope: &WireEnvelope) -> Result<C::State, NativeDomainError>
+pub fn native_evolve_one<C>(state: C::State, envelope: &WireEnvelope) -> Result<C::State, WireDomainError>
 where
     C: Decider,
     EvolveError<C>: 'static,
     C::Event: EventDecode,
 {
-    evolve_one::<C, NativeDomainError, &WireEnvelope>(state, envelope)
+    evolve_one::<C, WireDomainError, &WireEnvelope>(state, envelope)
 }
 
 /// Decides a typed command against a decider's state.
@@ -150,10 +125,10 @@ pub trait NativeDeciderBundle {
     type State: Default;
 
     /// Resolves the stream id a command envelope targets.
-    fn stream_id(command: &WireEnvelope) -> Result<String, NativeDomainError>;
+    fn stream_id(command: &WireEnvelope) -> Result<String, WireDomainError>;
 
     /// Folds one wire event envelope into the bundle's state.
-    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, NativeDomainError>;
+    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, WireDomainError>;
 
     /// Returns the state after applying the command and the wire events it produced.
     fn decide(
@@ -172,7 +147,7 @@ pub enum NativeRunError {
         index: usize,
         /// The domain error the failing evolve produced.
         #[source]
-        source: NativeDomainError,
+        source: WireDomainError,
     },
     /// Replaying an accepted batch after a rejected or faulted command failed.
     #[error("failed to fold step {index}'s emitted events: {source}")]
@@ -181,7 +156,7 @@ pub enum NativeRunError {
         index: usize,
         /// The domain error the failing evolve produced.
         #[source]
-        source: NativeDomainError,
+        source: WireDomainError,
     },
 }
 
@@ -192,8 +167,8 @@ pub enum NativeRunError {
 /// consumes the state, so continuing the scenario requires replaying the accepted history.
 pub fn run_native<N: NativeDeciderBundle>(scenario: &ScenarioIr) -> Result<ScenarioRun, NativeRunError> {
     let stream_id = scenario.first_command().map(|command| match N::stream_id(command) {
-        Ok(id) => StreamIdOutcome::Resolved(id),
-        Err(error) => StreamIdOutcome::Failed(error.into()),
+        Ok(id) => StreamIdResolution::Resolved(id),
+        Err(error) => StreamIdResolution::Failed(error),
     });
 
     let mut outcomes = Vec::with_capacity(scenario.steps.len());
@@ -206,8 +181,8 @@ pub fn run_native<N: NativeDeciderBundle>(scenario: &ScenarioIr) -> Result<Scena
             }
             Err(error) => {
                 outcomes.push(match error {
-                    NativeDecideError::Rejected(error) => StepOutcome::Rejected(error.into()),
-                    NativeDecideError::Faulted(error) => StepOutcome::Faulted(error.into()),
+                    NativeDecideError::Rejected(error) => StepOutcome::Rejected(error),
+                    NativeDecideError::Faulted(error) => StepOutcome::Faulted(error),
                 });
                 if outcomes.len() == scenario.steps.len() {
                     break;

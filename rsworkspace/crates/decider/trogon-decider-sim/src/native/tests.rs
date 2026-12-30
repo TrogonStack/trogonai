@@ -4,16 +4,27 @@ use trogon_decider::{
 use trogon_decider_guest_sdk::DomainErrorParts;
 
 use super::*;
-use crate::ir::{ExpectedOutcome, ScenarioStep};
+use crate::ir::{ScenarioStep, StepExpectation};
 
 #[test]
-fn native_domain_error_displays_code_and_message() {
-    let error = NativeDomainError::from(DomainErrorParts {
+fn native_and_wasm_errors_preserve_the_same_ordered_causes() {
+    let details = vec![
+        ("cause.0".to_string(), "duplicate schedule".to_string()),
+        ("cause.1".to_string(), "id in use".to_string()),
+    ];
+    let native = WireDomainError::from(DomainErrorParts {
         code: "already-exists".to_string(),
         message: "schedule already exists".to_string(),
-        details: Vec::new(),
+        details: details.clone(),
     });
-    assert_eq!(error.to_string(), "already-exists: schedule already exists");
+    let wasm = WireDomainError::from(trogon_decider_wit::host::DomainError {
+        code: "already-exists".to_string(),
+        message: "schedule already exists".to_string(),
+        details: details.clone(),
+    });
+    assert_eq!(native, wasm);
+    assert_eq!(native.details, details);
+    assert_eq!(native.to_string(), "already-exists: schedule already exists");
 }
 
 fn domain_error_parts() -> DomainErrorParts {
@@ -140,11 +151,11 @@ struct CounterBundle;
 impl NativeDeciderBundle for CounterBundle {
     type State = CounterState;
 
-    fn stream_id(_command: &WireEnvelope) -> Result<String, NativeDomainError> {
+    fn stream_id(_command: &WireEnvelope) -> Result<String, WireDomainError> {
         Ok("counter".to_string())
     }
 
-    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, NativeDomainError> {
+    fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, WireDomainError> {
         native_evolve_one::<Increment>(state, event)
     }
 
@@ -167,11 +178,11 @@ fn run_native_accepts_and_folds_events_across_steps() {
     let mut scenario = ScenarioIr::new("increment twice");
     scenario.steps.push(ScenarioStep {
         when: increment_envelope(10),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
     scenario.steps.push(ScenarioStep {
         when: increment_envelope(20),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
 
     let run = run_native::<CounterBundle>(&scenario).expect("scenario runs");
@@ -185,11 +196,11 @@ fn run_native_reports_rejection_once_ceiling_is_exceeded() {
     let mut scenario = ScenarioIr::new("increment past the ceiling");
     scenario.steps.push(ScenarioStep {
         when: increment_envelope(90),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
     scenario.steps.push(ScenarioStep {
         when: increment_envelope(90),
-        expect: ExpectedOutcome::Rejected,
+        expect: StepExpectation::Rejected,
     });
 
     let run = run_native::<CounterBundle>(&scenario).expect("scenario runs");
@@ -202,15 +213,15 @@ fn run_native_restores_given_and_accepted_events_after_rejections_and_faults() {
     let mut scenario = ScenarioIr::new("continue at the last accepted value");
     scenario.given.push(incremented_envelope(10));
     for (when, expect) in [
-        (increment_envelope(55), ExpectedOutcome::Accepted),
-        (increment_envelope(36), ExpectedOutcome::Rejected),
+        (increment_envelope(55), StepExpectation::Accepted),
+        (increment_envelope(36), StepExpectation::Rejected),
         (
             WireEnvelope::new("counter.Increment", []),
-            ExpectedOutcome::Error("nope".into()),
+            StepExpectation::Error("nope".into()),
         ),
-        (increment_envelope(36), ExpectedOutcome::Rejected),
-        (increment_envelope(35), ExpectedOutcome::Accepted),
-        (increment_envelope(1), ExpectedOutcome::Rejected),
+        (increment_envelope(36), StepExpectation::Rejected),
+        (increment_envelope(35), StepExpectation::Accepted),
+        (increment_envelope(1), StepExpectation::Rejected),
     ] {
         scenario.steps.push(ScenarioStep { when, expect });
     }
@@ -230,7 +241,7 @@ fn run_native_replays_given_history_before_the_first_step() {
     scenario.given.push(incremented_envelope(50));
     scenario.steps.push(ScenarioStep {
         when: increment_envelope(60),
-        expect: ExpectedOutcome::Rejected,
+        expect: StepExpectation::Rejected,
     });
 
     let run = run_native::<CounterBundle>(&scenario).expect("scenario runs");
@@ -243,11 +254,11 @@ fn run_native_resolves_the_first_steps_stream_id() {
     let mut scenario = ScenarioIr::new("stream id resolves");
     scenario.steps.push(ScenarioStep {
         when: increment_envelope(10),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
 
     let run = run_native::<CounterBundle>(&scenario).expect("scenario runs");
-    assert_eq!(run.stream_id, Some(StreamIdOutcome::Resolved("counter".to_string())));
+    assert_eq!(run.stream_id, Some(StreamIdResolution::Resolved("counter".to_string())));
 }
 
 #[test]

@@ -75,9 +75,9 @@ impl From<host::CommandEnvelope> for WireEnvelope {
     }
 }
 
-/// The declared outcome a [`ScenarioStep`] expects from its `when` command.
+/// What a [`ScenarioStep`] asserts about its command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ExpectedOutcome {
+pub enum StepExpectation {
     /// The command must be accepted and produce exactly these events, in order.
     Events(Vec<WireEnvelope>),
     /// The command must be rejected by a business rule (not a fault).
@@ -129,14 +129,17 @@ impl BudgetOverrides {
 pub struct ScenarioStep {
     /// The command envelope decided against the state accumulated so far.
     pub when: WireEnvelope,
-    /// The outcome this step's `when` command is expected to produce.
-    pub expect: ExpectedOutcome,
+    /// The assertion to check after running the command.
+    pub expect: StepExpectation,
 }
 
-/// A domain error's shape, shared by every raw outcome that can carry a rejection or fault:
-/// [`StepOutcome::Rejected`], [`StepOutcome::Faulted`], and [`StreamIdOutcome::Failed`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DomainErrorOutcome {
+/// The WIT `domain-error` fields shared by the native and WASM runners.
+///
+/// [`StepOutcome`] distinguishes a rejection from a fault. Both carry the
+/// same fields so the parity check can compare causes as well as messages.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{code}: {message}")]
+pub struct WireDomainError {
     /// The domain error's stable, machine-readable code.
     pub code: String,
     /// The domain error's human-readable message.
@@ -146,7 +149,7 @@ pub struct DomainErrorOutcome {
     pub details: Vec<(String, String)>,
 }
 
-impl From<host::DomainError> for DomainErrorOutcome {
+impl From<host::DomainError> for WireDomainError {
     fn from(value: host::DomainError) -> Self {
         Self {
             code: value.code,
@@ -156,33 +159,26 @@ impl From<host::DomainError> for DomainErrorOutcome {
     }
 }
 
-/// The actual outcome one step produced, captured raw rather than checked against a declared
-/// [`ExpectedOutcome`].
-///
-/// The parity harness compares a native runner's and a wasm runner's `StepOutcome` values
-/// directly against each other, independent of what the scenario declares.
+/// What a runner observed for one command. For example, [`StepExpectation::Accepted`]
+/// permits any event batch, while [`StepOutcome::Events`] records the exact batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StepOutcome {
     /// The command was accepted, producing these events in order.
     Events(Vec<WireEnvelope>),
     /// The command was rejected by a business rule.
-    Rejected(DomainErrorOutcome),
+    Rejected(WireDomainError),
     /// The command failed for a reason other than a business rule: an unknown command type, a
     /// decode failure, an encode failure, and so on.
-    Faulted(DomainErrorOutcome),
+    Faulted(WireDomainError),
 }
 
-/// The stream id a scenario's first command resolved to, or the failure resolving it produced.
-///
-/// Captured raw the same way [`StepOutcome`] captures a step's decide outcome, so the parity
-/// harness can compare a native runner's and a wasm runner's resolved stream id directly against
-/// each other, independent of what the scenario declares.
+/// The stream ID or error obtained from the scenario's first command.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StreamIdOutcome {
+pub enum StreamIdResolution {
     /// The command's stream id resolved successfully.
     Resolved(String),
     /// Resolving the command's stream id failed.
-    Failed(DomainErrorOutcome),
+    Failed(WireDomainError),
 }
 
 /// Everything one runner produced from a full run of a [`ScenarioIr`]: the stream id its first
@@ -190,9 +186,8 @@ pub enum StreamIdOutcome {
 /// [`StepOutcome`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScenarioRun {
-    /// The scenario's first command's resolved stream id, or `None` if the scenario has no
-    /// steps.
-    pub stream_id: Option<StreamIdOutcome>,
+    /// How the first command resolved its stream ID, or `None` for an empty scenario.
+    pub stream_id: Option<StreamIdResolution>,
     /// Each step's raw outcome, in order.
     pub steps: Vec<StepOutcome>,
 }
@@ -242,18 +237,18 @@ impl ScenarioIr {
         self.steps.first().map(|step| &step.when)
     }
 
-    /// Builds a [`SimScenario`] that asserts each step's declared [`ExpectedOutcome`], ready to
+    /// Builds a [`SimScenario`] that asserts each step's declared [`StepExpectation`], ready to
     /// run against a wasm component instance via [`SimScenario::run`].
     pub fn to_sim_scenario(&self) -> SimScenario {
         let mut sim = SimScenario::new().given(self.given.iter().map(host::AnyEnvelope::from));
         for step in &self.steps {
             sim = sim.when(host::CommandEnvelope::from(&step.when));
             sim = match &step.expect {
-                ExpectedOutcome::Events(events) => sim.then_events(events.iter().map(host::AnyEnvelope::from)),
-                ExpectedOutcome::Rejected => sim.then_rejected(),
-                ExpectedOutcome::Accepted => sim.then_accepted(),
-                ExpectedOutcome::Error(expected) => sim.then_error(expected.clone()),
-                ExpectedOutcome::Trap => sim.then_trap(),
+                StepExpectation::Events(events) => sim.then_events(events.iter().map(host::AnyEnvelope::from)),
+                StepExpectation::Rejected => sim.then_rejected(),
+                StepExpectation::Accepted => sim.then_accepted(),
+                StepExpectation::Error(expected) => sim.then_error(expected.clone()),
+                StepExpectation::Trap => sim.then_trap(),
             };
         }
         sim
@@ -261,7 +256,7 @@ impl ScenarioIr {
 
     /// Runs this scenario against a wasm component instance, capturing the first step's resolved
     /// stream id and each step's raw [`StepOutcome`] instead of asserting it against the step's
-    /// declared [`ExpectedOutcome`].
+    /// declared [`StepExpectation`].
     ///
     /// Used by the parity harness to compare the wasm runner's actual behavior against a native
     /// runner's.
@@ -273,8 +268,8 @@ impl ScenarioIr {
                     .stream_id(&command)
                     .map_err(|source| ScenarioError::StreamIdCall { source })?;
                 Some(match resolved {
-                    Ok(id) => StreamIdOutcome::Resolved(id),
-                    Err(err) => StreamIdOutcome::Failed(err.into()),
+                    Ok(id) => StreamIdResolution::Resolved(id),
+                    Err(err) => StreamIdResolution::Failed(err.into()),
                 })
             }
             None => None,

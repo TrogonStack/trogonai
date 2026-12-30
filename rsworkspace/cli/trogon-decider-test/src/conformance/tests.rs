@@ -153,7 +153,7 @@ fn an_instantiation_trap_does_not_satisfy_an_accepted_expectation() {
         .expect("the suite contains a starved-fuel scenario")
         .to_ir(registry)
         .unwrap();
-    scenario.steps[0].expect = ExpectedOutcome::Accepted;
+    scenario.steps[0].expect = StepExpectation::Accepted;
 
     let error = run_scenario(&host, &wasm, &scenario).unwrap_err();
     let error = error

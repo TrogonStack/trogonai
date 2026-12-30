@@ -12,7 +12,7 @@ use std::str::FromStr;
 
 use anyhow::{Result, bail};
 use trogon_decider_sim::{
-    ExpectedOutcome, ScenarioIr, ScenarioStep, SimHost, StepOutcome, StreamIdOutcome, WireEnvelope,
+    ScenarioIr, ScenarioStep, SimHost, StepExpectation, StepOutcome, StreamIdResolution, WireEnvelope,
 };
 
 use crate::codec;
@@ -32,10 +32,10 @@ pub fn initial_event(
     let mut scenario = ScenarioIr::new("initial decision");
     scenario.steps.push(ScenarioStep {
         when: WireEnvelope::new(command_type, command),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
     let observed = scenario.run_wasm(&mut instance)?;
-    if observed.stream_id != Some(StreamIdOutcome::Resolved(stream_id.to_owned())) {
+    if observed.stream_id != Some(StreamIdResolution::Resolved(stream_id.to_owned())) {
         bail!("command resolves to a different stream");
     }
     let [StepOutcome::Events(events)] = observed.steps.as_slice() else {
@@ -234,7 +234,7 @@ fn run_scenario(host: &SimHost, wasm_bytes: &[u8], ir: &ScenarioIr) -> Result<()
 /// which an instantiate-time trap (rather than a `decide`-time one) can stand in for the
 /// scenario's expectation.
 fn expects_trap(ir: &ScenarioIr) -> bool {
-    matches!(ir.steps.as_slice(), [step] if matches!(step.expect, ExpectedOutcome::Trap))
+    matches!(ir.steps.as_slice(), [step] if matches!(step.expect, StepExpectation::Trap))
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@
 
 use async_nats::jetstream::{self, kv};
 use trogon_decider_nats::projector::{
-    CatchUpError, CatchUpOutcome, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
+    CatchUpError, CatchUpSuccess, CheckpointSequence, ProjectionApply, ProjectionCheckpointStore, Projector,
 };
 use trogon_decider_runtime::{EventDecodeOutcome, StreamEvent};
 use trogon_project_membership_domain::{PrincipalId, ProjectId, ProjectRole};
@@ -193,7 +193,7 @@ impl MembershipProjector {
 
     /// Applies every event not yet applied. Two callers never apply an event
     /// twice at once.
-    pub async fn catch_up(&self) -> Result<CatchUpOutcome, CatchUpFailure> {
+    pub async fn catch_up(&self) -> Result<CatchUpSuccess, CatchUpFailure> {
         let _gate = self.gate.lock().await;
         self.projector
             .catch_up(Apply {

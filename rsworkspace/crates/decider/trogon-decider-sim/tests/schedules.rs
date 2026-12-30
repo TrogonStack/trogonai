@@ -7,8 +7,8 @@ use buffa::Message as _;
 use buffa::MessageField;
 use buffa::MessageName as _;
 use trogon_decider_sim::{
-    ExpectedOutcome, ScenarioError, ScenarioIr, ScenarioStep, SimError, SimFixture, SimHost, SimScenario, StepOutcome,
-    StreamIdOutcome, WasmEngineConfig, WireEnvelope, assert_zero_imports,
+    ScenarioError, ScenarioIr, ScenarioStep, SimError, SimFixture, SimHost, SimScenario, StepExpectation, StepOutcome,
+    StreamIdResolution, WasmEngineConfig, WireEnvelope, assert_zero_imports,
 };
 use trogon_decider_wit::host::{self, CommandEnvelope};
 use trogonai_proto::content::v1alpha1 as content_v1alpha1;
@@ -222,13 +222,13 @@ fn run_wasm_resolves_the_first_steps_stream_id() {
     let mut scenario = ScenarioIr::new("resolve stream id");
     scenario.steps.push(ScenarioStep {
         when: WireEnvelope::from(create_command(BACKUP_SCHEDULE_ID)),
-        expect: ExpectedOutcome::Accepted,
+        expect: StepExpectation::Accepted,
     });
 
     let run = scenario.run_wasm(&mut instance).unwrap();
     assert_eq!(
         run.stream_id,
-        Some(StreamIdOutcome::Resolved(BACKUP_STREAM_ID.to_string()))
+        Some(StreamIdResolution::Resolved(BACKUP_STREAM_ID.to_string()))
     );
 }
 
@@ -644,12 +644,12 @@ fn both_wasm_runners_restore_accepted_history_after_rejection_and_fault() {
     let mut scenario = ScenarioIr::new("resume after a rejected pause and a malformed command");
     scenario.given.push(schedule_created_event(BACKUP_SCHEDULE_ID).into());
     for (command, expect) in [
-        (pause_command(BACKUP_SCHEDULE_ID), ExpectedOutcome::Accepted),
-        (pause_command(BACKUP_SCHEDULE_ID), ExpectedOutcome::Rejected),
-        (unknown_command(), ExpectedOutcome::Error("invalid-command".into())),
+        (pause_command(BACKUP_SCHEDULE_ID), StepExpectation::Accepted),
+        (pause_command(BACKUP_SCHEDULE_ID), StepExpectation::Rejected),
+        (unknown_command(), StepExpectation::Error("invalid-command".into())),
         (
             resume_command(BACKUP_SCHEDULE_ID),
-            ExpectedOutcome::Events(vec![schedule_resumed_event(BACKUP_SCHEDULE_ID).into()]),
+            StepExpectation::Events(vec![schedule_resumed_event(BACKUP_SCHEDULE_ID).into()]),
         ),
     ] {
         scenario.steps.push(ScenarioStep {
