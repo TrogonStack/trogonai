@@ -1,13 +1,12 @@
 //! Unit tests for the runner binary.
 
 use trogonai_harness_wasmtime_host::headless::OutputFormat;
+use trogonai_harness_wasmtime_host::{Capability, ComponentProfile, declared_capabilities};
 
 use super::*;
 
 #[test]
 fn only_an_isolated_terminal_with_a_provider_gets_a_session_store() {
-    use trogonai_harness_wasmtime_host::{Capability, ComponentProfile, declared_capabilities};
-
     let provider = Some(std::path::Path::new("provider.wasm"));
     for (world, component, session) in [
         ("terminal", provider, true),
