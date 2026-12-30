@@ -266,6 +266,15 @@ async fn signed_person_answers_a_prepared_direct_review_choice() -> Result<()> {
 
 #[tokio::test]
 async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachment() -> Result<()> {
+    detached_review(None).await
+}
+
+#[tokio::test]
+async fn answered_then_authenticated_detach_hides_signed_decision_from_person_get() -> Result<()> {
+    detached_review(Some("correctness")).await
+}
+
+async fn detached_review(decision: Option<&str>) -> Result<()> {
     let broker = Broker::start().await?;
     let service = broker.service().await?;
     let setup = Setup::new(jetstream::new(service.clone())).await?;
@@ -334,7 +343,8 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
         history.read(&stream).await?.phase(),
         InputPhase::Pending { .. }
     ));
-    grant(&grants, &operator).await?;
+    let receipt = grant(&grants, &operator).await?;
+    assert_eq!(pending.revision, Some(1));
 
     let stale = peer::DetachRequest {
         attachment_ref: peer::AttachmentRef {
@@ -357,12 +367,50 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
         InputPhase::Pending { .. }
     ));
 
+    if let Some(choice) = decision {
+        let result = invoke(&app, &operator, ANSWER, &answer(&pending, choice), StatusCode::OK).await?;
+        let answered = AnswerSessionInputResponse::decode_from_slice(&result)?.input;
+        assert_eq!(answered.state.as_deref(), Some("answered"));
+        assert_eq!(answered.choice.as_deref(), Some(choice));
+    }
     let detach = peer::DetachRequest {
         attachment_ref: reference.clone(),
     };
     PeerRpcOperation::<peer::DetachRequest>::execute(host.as_ref(), &owner, detach.clone())
         .await
         .map_err(|_| anyhow::anyhow!("exact detach failed"))?;
+    if let Some(choice) = decision {
+        assert!(matches!(
+            history.read(&stream).await?.phase(),
+            InputPhase::Answered { .. }
+        ));
+        invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
+        invoke(
+            &app,
+            &operator,
+            ANSWER,
+            &answer(&pending, choice),
+            StatusCode::FORBIDDEN,
+        )
+        .await?;
+        assert!(matches!(
+            host.worker_input(
+                &owner,
+                "GetSessionInput",
+                &GetSessionInputRequest {
+                    peer_id: reference.peer_id.clone(),
+                    connector_id: reference.connector_id.clone(),
+                    generation: reference.generation,
+                    ..get(id)
+                }
+                .encode_to_vec()
+            )
+            .await,
+            Err(TeamServiceError::Denied)
+        ));
+        server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
+        return Ok(());
+    }
     assert!(matches!(
         history.read(&stream).await?.phase(),
         InputPhase::Withdrawn { .. }
@@ -374,6 +422,16 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
         history.read(&stream).await?.phase(),
         InputPhase::Withdrawn { .. }
     ));
+
+    // Signed person Get may observe only durable Withdrawn for this reservation.
+    let observed = invoke(&app, &operator, GET, &get(id), StatusCode::OK).await?;
+    let withdrawn = GetSessionInputResponse::decode_from_slice(&observed)?.input;
+    assert_eq!(withdrawn.handoff_id.as_deref(), Some(id));
+    assert_eq!(withdrawn.request_id, pending.request_id);
+    assert_eq!(withdrawn.revision, Some(2));
+    assert_eq!(withdrawn.state.as_deref(), Some("withdrawn"));
+    assert!(withdrawn.choice.is_none());
+    assert_eq!(invoke(&app, &operator, GET, &get(id), StatusCode::OK).await?, observed);
 
     invoke(
         &app,
@@ -399,9 +457,28 @@ async fn authenticated_detach_withdraws_pending_signed_review_for_exact_attachme
         Err(TeamServiceError::Denied)
     ));
 
+    // Same JetStream broker, replacement Team host: withdrawn stays visible.
     server.stop().await.map_err(|_| anyhow::anyhow!("stop"))?;
     drop(app);
     drop(host);
+    let replacement = setup.input_host().await?;
+    let app = operator.router(&setup, &replacement);
+    let durable = invoke(&app, &operator, GET, &get(id), StatusCode::OK).await?;
+    assert_eq!(GetSessionInputResponse::decode_from_slice(&durable)?.input, withdrawn);
+
+    grants.revoke(&receipt).await?;
+    invoke(&app, &operator, GET, &get(id), StatusCode::FORBIDDEN).await?;
+    invoke(
+        &app,
+        &operator,
+        ANSWER,
+        &answer(&pending, "correctness"),
+        StatusCode::FORBIDDEN,
+    )
+    .await?;
+
+    drop(app);
+    drop(replacement);
     let reopened = SessionInputs::open(setup.js.clone(), "demo", capacity).await?;
     assert!(matches!(
         reopened.read(&stream).await?.phase(),
