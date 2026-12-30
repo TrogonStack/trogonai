@@ -1,7 +1,7 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::t3code_tasks::v1alpha1;
 
-use super::TaskRefusal;
+use super::TaskRefusalError;
 use super::domain::{TaskDefinition, TaskKey};
 use super::state::{Lifecycle, TaskStateView, event};
 
@@ -17,7 +17,7 @@ impl Decider for CreateTask {
     type StreamId = TaskKey;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
-    type DecideError = TaskRefusal;
+    type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
@@ -32,8 +32,8 @@ impl Decider for CreateTask {
                 enabled: command.enabled,
                 timer_revision: 1,
             }))),
-            Lifecycle::LIFECYCLE_PRESENT => Err(TaskRefusal::AlreadyExists),
-            Lifecycle::LIFECYCLE_REMOVED => Err(TaskRefusal::Removed),
+            Lifecycle::LIFECYCLE_PRESENT => Err(TaskRefusalError::AlreadyExists),
+            Lifecycle::LIFECYCLE_REMOVED => Err(TaskRefusalError::Removed),
         }
     }
 }

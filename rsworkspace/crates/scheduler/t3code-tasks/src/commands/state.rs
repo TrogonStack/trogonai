@@ -10,7 +10,7 @@ use trogonai_proto::t3code_tasks::{
 
 pub use state::task_state::Lifecycle;
 
-use super::TaskRefusal;
+use super::TaskRefusalError;
 use super::domain::{Occurrence, TaskKey};
 
 /// The task as its recorded events describe it.
@@ -222,21 +222,21 @@ pub(super) fn event(case: impl Into<TaskEventCase>) -> v1alpha1::TaskEvent {
 }
 
 impl TaskStateView {
-    pub(super) fn require_present(&self) -> Result<(), TaskRefusal> {
+    pub(super) fn require_present(&self) -> Result<(), TaskRefusalError> {
         match self.lifecycle() {
             Lifecycle::LIFECYCLE_PRESENT => Ok(()),
-            Lifecycle::LIFECYCLE_REMOVED => Err(TaskRefusal::Removed),
-            Lifecycle::LIFECYCLE_UNSPECIFIED => Err(TaskRefusal::NotFound),
+            Lifecycle::LIFECYCLE_REMOVED => Err(TaskRefusalError::Removed),
+            Lifecycle::LIFECYCLE_UNSPECIFIED => Err(TaskRefusalError::NotFound),
         }
     }
 
     /// Whether `occurrence` is one the current timer can still claim.
-    pub(super) fn require_unconsumed(&self, key: &TaskKey, occurrence: &Occurrence) -> Result<(), TaskRefusal> {
+    pub(super) fn require_unconsumed(&self, key: &TaskKey, occurrence: &Occurrence) -> Result<(), TaskRefusalError> {
         if occurrence.schedule_id != key.schedule_id(self.timer_revision()) {
-            return Err(TaskRefusal::StaleSchedule);
+            return Err(TaskRefusalError::StaleSchedule);
         }
         if occurrence.sequence <= self.consumed_sequence() {
-            return Err(TaskRefusal::OccurrenceConsumed);
+            return Err(TaskRefusalError::OccurrenceConsumed);
         }
         Ok(())
     }

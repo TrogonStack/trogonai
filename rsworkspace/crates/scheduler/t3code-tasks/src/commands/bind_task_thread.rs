@@ -1,7 +1,7 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::t3code_tasks::v1alpha1;
 
-use super::TaskRefusal;
+use super::TaskRefusalError;
 use super::domain::{TaskKey, ThreadId};
 use super::state::{TaskStateView, event};
 
@@ -15,7 +15,7 @@ impl Decider for BindTaskThread {
     type StreamId = TaskKey;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
-    type DecideError = TaskRefusal;
+    type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
@@ -26,7 +26,7 @@ impl Decider for BindTaskThread {
         state.require_present()?;
         let bound = state.definition.as_option().and_then(|d| d.thread_id.as_deref());
         if bound == Some(command.thread_id.as_str()) {
-            return Err(TaskRefusal::ThreadAlreadyBound);
+            return Err(TaskRefusalError::ThreadAlreadyBound);
         }
         Ok(Decision::event(event(v1alpha1::TaskThreadBound {
             task_id: command.key.task_id().to_string(),

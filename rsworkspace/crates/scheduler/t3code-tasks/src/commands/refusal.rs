@@ -1,6 +1,6 @@
 /// Why a command does not apply to the task as it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum TaskRefusal {
+pub enum TaskRefusalError {
     #[error("task already exists")]
     AlreadyExists,
     #[error("task was removed and its id cannot be reused")]
@@ -29,7 +29,7 @@ pub enum TaskRefusal {
     Unchanged,
 }
 
-impl TaskRefusal {
+impl TaskRefusalError {
     /// Stable reason within the task error domain.
     pub const fn reason_code(self) -> &'static str {
         match self {

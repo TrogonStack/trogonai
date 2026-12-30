@@ -13,6 +13,7 @@ use futures::StreamExt as _;
 use tokio::process::{Child, Command};
 use tokio::time::{sleep, timeout};
 use trogon_nats::test_support::JetStreamTestServer;
+use trogon_std::env::{ReadEnv as _, SystemEnv};
 use trogonai_proto::decider::v1::{DecideRequest, DecideResponse};
 use trogonai_proto::google::rpc::{Code, ErrorInfo, Status};
 use trogonai_proto::scheduler::schedules::queries_v1 as schedule_queries;
@@ -30,7 +31,7 @@ struct Refused {
 }
 
 fn scheduler_bin() -> PathBuf {
-    let path = std::env::var_os("T3CODE_SCHEDULER_TEST_BIN").map_or_else(
+    let path = SystemEnv.var_os("T3CODE_SCHEDULER_TEST_BIN").map_or_else(
         || PathBuf::from(env!("CARGO_BIN_EXE_t3code-tasks")).with_file_name("t3code-scheduler"),
         PathBuf::from,
     );

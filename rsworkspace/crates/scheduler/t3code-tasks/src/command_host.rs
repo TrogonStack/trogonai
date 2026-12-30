@@ -35,7 +35,7 @@ use crate::commands::domain::{Instant, Occurrence, RunError, RunId, TaskDefiniti
 use crate::commands::state::TaskStateView;
 use crate::commands::{
     BindTaskThread, CreateTask, DisableTask, EnableTask, FinishTaskRun, RemoveTask, RunSource, SkipTaskOccurrence,
-    StartTaskRun, TaskRefusal, UpdateTask,
+    StartTaskRun, TaskRefusalError, UpdateTask,
 };
 use crate::constants::{
     COMMAND_CONCURRENCY, CONFLICT_RETRIES, ERROR_DOMAIN, FINGERPRINT_HEADER, MAX_STATUS_MESSAGE_BYTES, PREFIX,
@@ -112,12 +112,18 @@ fn unavailable(error: impl std::error::Error) -> Status {
     status::faulted(FaultClass::Storage, &error)
 }
 
-fn refused(refusal: TaskRefusal) -> Status {
+fn refused(refusal: TaskRefusalError) -> Status {
     status::rejected(ERROR_DOMAIN, refusal.reason_code(), refusal.to_string(), &[])
 }
 
 fn decode<M: buffa::Message>(value: &[u8]) -> Result<M, Status> {
     M::decode_from_slice(value).map_err(invalid)
+}
+
+macro_rules! is_command {
+    ($kind:expr, $message:ty) => {
+        $kind == <$message as MessageName>::TYPE_URL
+    };
 }
 
 #[derive(Clone)]
@@ -219,12 +225,7 @@ impl Handler {
                 .map_err(invalid)
         };
         let kind = input.command().type_.as_str();
-        macro_rules! is {
-            ($message:ty) => {
-                kind == <$message as MessageName>::TYPE_URL
-            };
-        }
-        if is!(wire::CreateTask) {
+        if is_command!(kind, wire::CreateTask) {
             let message: wire::CreateTask = decode(value)?;
             let command = CreateTask {
                 key: key(&message.task_id)?,
@@ -232,39 +233,39 @@ impl Handler {
                 enabled: message.enabled,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::UpdateTask) {
+        } else if is_command!(kind, wire::UpdateTask) {
             let message: wire::UpdateTask = decode(value)?;
             let command = UpdateTask {
                 key: key(&message.task_id)?,
                 definition: TaskDefinition::try_from(message.definition.as_option()).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::EnableTask) {
+        } else if is_command!(kind, wire::EnableTask) {
             let message: wire::EnableTask = decode(value)?;
             let command = EnableTask {
                 key: key(&message.task_id)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::DisableTask) {
+        } else if is_command!(kind, wire::DisableTask) {
             let message: wire::DisableTask = decode(value)?;
             let command = DisableTask {
                 key: key(&message.task_id)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::RemoveTask) {
+        } else if is_command!(kind, wire::RemoveTask) {
             let message: wire::RemoveTask = decode(value)?;
             let command = RemoveTask {
                 key: key(&message.task_id)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::BindTaskThread) {
+        } else if is_command!(kind, wire::BindTaskThread) {
             let message: wire::BindTaskThread = decode(value)?;
             let command = BindTaskThread {
                 key: key(&message.task_id)?,
                 thread_id: ThreadId::parse(&message.thread_id).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::StartTaskRun) {
+        } else if is_command!(kind, wire::StartTaskRun) {
             let message: wire::StartTaskRun = decode(value)?;
             let source = match &message.source {
                 Some(StartTaskRunSource::Manual(_)) => RunSource::Manual,
@@ -280,7 +281,7 @@ impl Handler {
                 started_at: Instant::from_proto(message.started_at.as_option()).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::FinishTaskRun) {
+        } else if is_command!(kind, wire::FinishTaskRun) {
             let message: wire::FinishTaskRun = decode(value)?;
             let succeeded = match message.outcome.as_known() {
                 Some(wire::RunOutcome::RUN_OUTCOME_SUCCEEDED) => true,
@@ -300,7 +301,7 @@ impl Handler {
                 finished_at: Instant::from_proto(message.finished_at.as_option()).map_err(invalid)?,
             };
             self.run(&command, principal.clone(), &input, metadata).await
-        } else if is!(wire::SkipTaskOccurrence) {
+        } else if is_command!(kind, wire::SkipTaskOccurrence) {
             let message: wire::SkipTaskOccurrence = decode(value)?;
             let command = SkipTaskOccurrence {
                 key: key(&message.task_id)?,
@@ -351,7 +352,7 @@ impl Handler {
         mut metadata: Headers,
     ) -> Result<DecideResponse, Status>
     where
-        C: TaskCommand<State = TaskStateView, Event = wire::TaskEvent, DecideError = TaskRefusal> + Sync,
+        C: TaskCommand<State = TaskStateView, Event = wire::TaskEvent, DecideError = TaskRefusalError> + Sync,
     {
         let key = command.key();
         let digest = hex::encode(

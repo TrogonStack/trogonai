@@ -175,11 +175,11 @@ fn a_task_id_is_used_once() {
     TestCase::<CreateTask>::new()
         .given([created(true)])
         .when(create(true))
-        .then_error(TaskRefusal::AlreadyExists);
+        .then_error(TaskRefusalError::AlreadyExists);
     TestCase::<CreateTask>::new()
         .given([created(true), removed()])
         .when(create(true))
-        .then_error(TaskRefusal::Removed);
+        .then_error(TaskRefusalError::Removed);
 }
 
 #[test]
@@ -210,38 +210,38 @@ fn commands_on_a_missing_or_removed_task_are_refused() {
             key: key(),
             definition: definition("first", interval(60)),
         })
-        .then_error(TaskRefusal::NotFound);
+        .then_error(TaskRefusalError::NotFound);
     TestCase::<EnableTask>::new()
         .given_no_history()
         .when(EnableTask { key: key() })
-        .then_error(TaskRefusal::NotFound);
+        .then_error(TaskRefusalError::NotFound);
     TestCase::<DisableTask>::new()
         .given([created(true), removed()])
         .when(DisableTask { key: key() })
-        .then_error(TaskRefusal::Removed);
+        .then_error(TaskRefusalError::Removed);
     TestCase::<RemoveTask>::new()
         .given([created(true), removed()])
         .when(RemoveTask { key: key() })
-        .then_error(TaskRefusal::Removed);
+        .then_error(TaskRefusalError::Removed);
     TestCase::<BindTaskThread>::new()
         .given_no_history()
         .when(BindTaskThread {
             key: key(),
             thread_id: ThreadId::parse("thread-1").unwrap(),
         })
-        .then_error(TaskRefusal::NotFound);
+        .then_error(TaskRefusalError::NotFound);
     TestCase::<StartTaskRun>::new()
         .given([created(true), removed()])
         .when(start("run-1", RunSource::Manual))
-        .then_error(TaskRefusal::Removed);
+        .then_error(TaskRefusalError::Removed);
     TestCase::<FinishTaskRun>::new()
         .given_no_history()
         .when(finish("run-1"))
-        .then_error(TaskRefusal::NotFound);
+        .then_error(TaskRefusalError::NotFound);
     TestCase::<SkipTaskOccurrence>::new()
         .given_no_history()
         .when(skip(occurrence(1, 1)))
-        .then_error(TaskRefusal::NotFound);
+        .then_error(TaskRefusalError::NotFound);
 }
 
 #[test]
@@ -257,11 +257,11 @@ fn enable_and_disable_reverse_each_other() {
     TestCase::<EnableTask>::new()
         .given([created(true)])
         .when(EnableTask { key: key() })
-        .then_error(TaskRefusal::AlreadyEnabled);
+        .then_error(TaskRefusalError::AlreadyEnabled);
     TestCase::<DisableTask>::new()
         .given([created(false)])
         .when(DisableTask { key: key() })
-        .then_error(TaskRefusal::AlreadyDisabled);
+        .then_error(TaskRefusalError::AlreadyDisabled);
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn binding_a_thread_is_recorded_once() {
     TestCase::<BindTaskThread>::new()
         .given([created(true), bound("thread-1")])
         .when(command)
-        .then_error(TaskRefusal::ThreadAlreadyBound);
+        .then_error(TaskRefusalError::ThreadAlreadyBound);
 }
 
 #[test]
@@ -311,11 +311,11 @@ fn a_redelivered_occurrence_is_refused_whatever_happened_to_it() {
         TestCase::<StartTaskRun>::new()
             .given(history.clone())
             .when(start("run-2", RunSource::Occurrence(first.clone())))
-            .then_error(TaskRefusal::OccurrenceConsumed);
+            .then_error(TaskRefusalError::OccurrenceConsumed);
         TestCase::<SkipTaskOccurrence>::new()
             .given(history)
             .when(skip(first.clone()))
-            .then_error(TaskRefusal::OccurrenceConsumed);
+            .then_error(TaskRefusalError::OccurrenceConsumed);
     }
 }
 
@@ -332,7 +332,7 @@ fn a_redelivery_stays_refused_after_later_runs_and_edits_that_keep_the_timer() {
             finished("run-2"),
         ])
         .when(start("run-3", RunSource::Occurrence(occurrence(1, 1))))
-        .then_error(TaskRefusal::OccurrenceConsumed);
+        .then_error(TaskRefusalError::OccurrenceConsumed);
 }
 
 #[test]
@@ -342,11 +342,11 @@ fn a_replaced_timer_cannot_start_a_run_and_the_new_one_counts_from_the_beginning
     TestCase::<StartTaskRun>::new()
         .given(history.clone())
         .when(start("run-1", RunSource::Occurrence(occurrence(1, 8))))
-        .then_error(TaskRefusal::StaleSchedule);
+        .then_error(TaskRefusalError::StaleSchedule);
     TestCase::<SkipTaskOccurrence>::new()
         .given(history.clone())
         .when(skip(occurrence(1, 8)))
-        .then_error(TaskRefusal::StaleSchedule);
+        .then_error(TaskRefusalError::StaleSchedule);
     let fresh = occurrence(2, 1);
     TestCase::<StartTaskRun>::new()
         .given(history)
@@ -361,7 +361,7 @@ fn another_owners_timer_is_stale() {
     TestCase::<StartTaskRun>::new()
         .given([created(true)])
         .when(start("run-1", RunSource::Occurrence(foreign)))
-        .then_error(TaskRefusal::StaleSchedule);
+        .then_error(TaskRefusalError::StaleSchedule);
     assert!(ScheduleOwner::from_principal(&owner("alice")).owns(&key().schedule_id(1)));
 }
 
@@ -371,7 +371,7 @@ fn one_run_is_active_at_a_time() {
         TestCase::<StartTaskRun>::new()
             .given([created(true), started("run-1", None)])
             .when(start("run-2", source))
-            .then_error(TaskRefusal::RunAlreadyActive);
+            .then_error(TaskRefusalError::RunAlreadyActive);
     }
 }
 
@@ -389,7 +389,7 @@ fn the_last_run_id_is_not_reused() {
     TestCase::<StartTaskRun>::new()
         .given([created(true), started("run-1", None), finished("run-1")])
         .when(start("run-1", RunSource::Manual))
-        .then_error(TaskRefusal::RunIdAlreadyUsed);
+        .then_error(TaskRefusalError::RunIdAlreadyUsed);
 }
 
 #[test]
@@ -397,7 +397,7 @@ fn a_disabled_task_runs_by_hand_only() {
     TestCase::<StartTaskRun>::new()
         .given([created(false)])
         .when(start("run-1", RunSource::Occurrence(occurrence(1, 1))))
-        .then_error(TaskRefusal::Disabled);
+        .then_error(TaskRefusalError::Disabled);
     TestCase::<StartTaskRun>::new()
         .given([created(false)])
         .when(start("run-1", RunSource::Manual))
@@ -413,11 +413,11 @@ fn finish_records_only_the_active_run() {
     TestCase::<FinishTaskRun>::new()
         .given([created(true), started("run-1", None)])
         .when(finish("run-2"))
-        .then_error(TaskRefusal::RunNotActive);
+        .then_error(TaskRefusalError::RunNotActive);
     TestCase::<FinishTaskRun>::new()
         .given([created(true), started("run-1", None), finished("run-1")])
         .when(finish("run-1"))
-        .then_error(TaskRefusal::RunNotActive);
+        .then_error(TaskRefusalError::RunNotActive);
 }
 
 fn armed(timer_revision: u64) -> v1alpha1::TaskEvent {
@@ -444,11 +444,11 @@ fn timer_status_applies_to_the_current_timer_once() {
     TestCase::<RecordTimerStatus>::new()
         .given([created(true), armed(1)])
         .when(record(1))
-        .then_error(TaskRefusal::Unchanged);
+        .then_error(TaskRefusalError::Unchanged);
     TestCase::<RecordTimerStatus>::new()
         .given([created(true), updated(&definition("first", interval(120)), 2, true)])
         .when(record(1))
-        .then_error(TaskRefusal::Unchanged);
+        .then_error(TaskRefusalError::Unchanged);
 }
 
 #[test]

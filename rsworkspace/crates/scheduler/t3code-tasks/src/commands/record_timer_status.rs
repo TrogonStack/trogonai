@@ -2,7 +2,7 @@ use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::t3code_tasks::TimerStatusKind;
 use trogonai_proto::t3code_tasks::v1alpha1;
 
-use super::TaskRefusal;
+use super::TaskRefusalError;
 use super::domain::TaskKey;
 use super::state::{TaskStateView, event};
 
@@ -26,7 +26,7 @@ impl Decider for RecordTimerStatus {
     type StreamId = TaskKey;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
-    type DecideError = TaskRefusal;
+    type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
@@ -44,7 +44,7 @@ impl Decider for RecordTimerStatus {
             }),
         };
         if command.timer_revision != state.timer_revision() || state.timer_status.as_option() == Some(&status) {
-            return Err(TaskRefusal::Unchanged);
+            return Err(TaskRefusalError::Unchanged);
         }
         Ok(Decision::event(event(v1alpha1::TaskTimerStatusRecorded {
             task_id: command.key.task_id().to_string(),

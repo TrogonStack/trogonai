@@ -14,8 +14,8 @@ use futures::TryStreamExt as _;
 use trogon_decider::Evolve as _;
 use trogon_decider_nats::{read_stream_range, read_subject_stream_bounded, record_stream_message};
 use trogon_decider_runtime::{
-    CommandPrincipal, EventDecodeOutcome, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot, SnapshotRead,
-    SnapshotWrite, StreamEvent, StreamPosition, WriteSnapshotRequest, WriteSnapshotResponse,
+    CommandPrincipal, EventData, EventDecode, EventDecodeOutcome, ReadSnapshotRequest, ReadSnapshotResponse, Snapshot,
+    SnapshotRead, SnapshotWrite, StreamEvent, StreamPosition, WriteSnapshotRequest, WriteSnapshotResponse,
 };
 use trogonai_proto::t3code_tasks::projections_v1alpha1::{TaskProjection, task_projection::AcceptedCommand};
 use trogonai_proto::t3code_tasks::{TaskEventCase, state_v1alpha1, v1alpha1};
@@ -85,8 +85,6 @@ pub(crate) fn decode_recorded(
     event_type: &str,
     payload: &[u8],
 ) -> Result<(TaskKey, v1alpha1::TaskEvent), EventKeyError> {
-    use trogon_decider_runtime::{EventData, EventDecode};
-
     let EventDecodeOutcome::Decoded(event) =
         <v1alpha1::TaskEvent as EventDecode>::decode(EventData::new(event_type, payload))?
     else {

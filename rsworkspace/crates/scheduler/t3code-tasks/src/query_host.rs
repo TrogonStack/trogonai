@@ -17,7 +17,7 @@ use trogonai_proto::t3code_tasks::queries_v1alpha1::{
     GetTaskRequest, GetTaskResponse, ListTasksRequest, ListTasksResponse, TaskSummary, TaskView,
 };
 
-use crate::commands::TaskRefusal;
+use crate::commands::TaskRefusalError;
 use crate::commands::domain::{TaskId, TaskKey};
 use crate::constants::{ERROR_DOMAIN, GET_TASK, LIST_TASKS, PREFIX, QUERY_CONCURRENCY, QUERY_SERVICE, QUEUE_GROUP};
 use crate::projection::{Tasks, row_state};
@@ -154,7 +154,11 @@ impl Handler {
                 task: MessageField::some(view(&key, &row)),
             }),
             // Another owner's task, a removed one and a missing one answer the same.
-            Ok(_) => refusal(Code::NOT_FOUND, TaskRefusal::NotFound.reason_code(), "task not found"),
+            Ok(_) => refusal(
+                Code::NOT_FOUND,
+                TaskRefusalError::NotFound.reason_code(),
+                "task not found",
+            ),
             Err(error) => unavailable(error),
         }
     }

@@ -1,7 +1,7 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::t3code_tasks::v1alpha1;
 
-use super::TaskRefusal;
+use super::TaskRefusalError;
 use super::domain::TaskKey;
 use super::state::{TaskStateView, event};
 
@@ -15,7 +15,7 @@ impl Decider for EnableTask {
     type StreamId = TaskKey;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
-    type DecideError = TaskRefusal;
+    type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
@@ -25,7 +25,7 @@ impl Decider for EnableTask {
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_present()?;
         if state.enabled() {
-            return Err(TaskRefusal::AlreadyEnabled);
+            return Err(TaskRefusalError::AlreadyEnabled);
         }
         Ok(Decision::event(event(v1alpha1::TaskEnabled {
             task_id: command.key.task_id().to_string(),

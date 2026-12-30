@@ -1,7 +1,7 @@
 use trogon_decider::{Decider, Decision, WritePrecondition};
 use trogonai_proto::t3code_tasks::v1alpha1;
 
-use super::TaskRefusal;
+use super::TaskRefusalError;
 use super::domain::{Instant, RunError, RunId, TaskKey};
 use super::state::{TaskStateView, event};
 
@@ -18,7 +18,7 @@ impl Decider for FinishTaskRun {
     type StreamId = TaskKey;
     type State = TaskStateView;
     type Event = v1alpha1::TaskEvent;
-    type DecideError = TaskRefusal;
+    type DecideError = TaskRefusalError;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &Self::StreamId {
@@ -29,7 +29,7 @@ impl Decider for FinishTaskRun {
         state.require_present()?;
         let active = state.active_run.as_option().map(|run| run.run_id.as_str());
         if active != Some(command.run_id.as_str()) {
-            return Err(TaskRefusal::RunNotActive);
+            return Err(TaskRefusalError::RunNotActive);
         }
         let outcome = if command.succeeded {
             v1alpha1::RunOutcome::RUN_OUTCOME_SUCCEEDED

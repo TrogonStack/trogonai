@@ -35,7 +35,7 @@ use uuid::Uuid;
 use crate::command_host::{OwnerOnly, conflict_retries};
 use crate::commands::domain::{TaskKey, Trigger};
 use crate::commands::state::TaskStateView;
-use crate::commands::{RecordTimerStatus, TaskRefusal, TimerOutcome};
+use crate::commands::{RecordTimerStatus, TaskRefusalError, TimerOutcome};
 use crate::constants::{
     CATCHUP_WINDOW, DUE_CONTENT_TYPE, IO_TIMEOUT, SCHEDULER_ERROR_DOMAIN, TIMER_ACK_WAIT, TIMER_CONCURRENCY,
     TIMER_MAX_ACK_PENDING, TIMER_MAX_BACKOFF, TIMER_MIN_BACKOFF, TIMERS_CONSUMER,
@@ -57,7 +57,7 @@ pub enum TimerError {
 
 /// Why one convergence did not finish.
 #[derive(Debug, thiserror::Error)]
-enum Failure {
+enum ConvergenceError {
     /// Worth trying again: the event stays unacknowledged.
     #[error("{0}")]
     Transient(#[source] BoxError),
@@ -66,8 +66,8 @@ enum Failure {
     Refused { reason: String },
 }
 
-fn transient(error: impl Into<BoxError>) -> Failure {
-    Failure::Transient(error.into())
+fn transient(error: impl Into<BoxError>) -> ConvergenceError {
+    ConvergenceError::Transient(error.into())
 }
 
 #[derive(Clone)]
@@ -171,7 +171,7 @@ impl Processor {
         }
     }
 
-    async fn react(&self, key: &TaskKey, event: Option<&TaskEventCase>) -> Result<(), Failure> {
+    async fn react(&self, key: &TaskKey, event: Option<&TaskEventCase>) -> Result<(), ConvergenceError> {
         let touches_timer = match event {
             Some(
                 TaskEventCase::TaskCreated(_)
@@ -209,7 +209,7 @@ impl Processor {
         }
     }
 
-    async fn converge(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), Failure> {
+    async fn converge(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), ConvergenceError> {
         let revision = state.timer_revision();
         if state.is_removed() {
             return match self
@@ -218,7 +218,7 @@ impl Processor {
             {
                 // A removed task has no status to show a refusal on, and its timer would keep
                 // firing, so keep trying.
-                Err(Failure::Refused { reason }) => {
+                Err(ConvergenceError::Refused { reason }) => {
                     Err(transient(format!("scheduler refused to remove the timer: {reason}")))
                 }
                 outcome => outcome,
@@ -229,7 +229,7 @@ impl Processor {
         }
         let outcome = match self.arm(key, state).await {
             Ok(()) => TimerOutcome::Armed,
-            Err(Failure::Refused { reason }) => {
+            Err(ConvergenceError::Refused { reason }) => {
                 tracing::error!(task = %key, %reason, "the scheduler rejected a task timer");
                 TimerOutcome::Rejected(reason)
             }
@@ -238,7 +238,7 @@ impl Processor {
         self.record(key, revision, outcome).await
     }
 
-    async fn remove_timers(&self, key: &TaskKey, from: u64, until: u64) -> Result<(), Failure> {
+    async fn remove_timers(&self, key: &TaskKey, from: u64, until: u64) -> Result<(), ConvergenceError> {
         for revision in from.max(1)..until {
             let schedule_id = key.schedule_id(revision);
             let remove = schedules::RemoveSchedule {
@@ -258,7 +258,7 @@ impl Processor {
 
     /// Replaces earlier timers, then brings the current one to the task's
     /// enabled state.
-    async fn arm(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), Failure> {
+    async fn arm(&self, key: &TaskKey, state: &TaskStateView) -> Result<(), ConvergenceError> {
         let revision = state.timer_revision();
         let schedule_id = key.schedule_id(revision);
         if !state.timer_is_armed() {
@@ -309,7 +309,7 @@ impl Processor {
         action: &str,
         command: &M,
         done: &[&str],
-    ) -> Result<(), Failure> {
+    ) -> Result<(), ConvergenceError> {
         let request = DecideRequest {
             command: MessageField::some(Any::pack(command, M::TYPE_URL)),
             command_id: Some(command_id(schedule_id, action).to_string()),
@@ -357,7 +357,7 @@ impl Processor {
         .into_iter()
         .any(|code| code as i32 == status.code);
         Err(if permanent {
-            Failure::Refused { reason }
+            ConvergenceError::Refused { reason }
         } else {
             transient(format!("scheduler answered {reason}"))
         })
@@ -365,7 +365,7 @@ impl Processor {
 
     /// Records the timer status on the task. The resulting event does not touch
     /// the timer, so this cannot feed back.
-    async fn record(&self, key: &TaskKey, timer_revision: u64, outcome: TimerOutcome) -> Result<(), Failure> {
+    async fn record(&self, key: &TaskKey, timer_revision: u64, outcome: TimerOutcome) -> Result<(), ConvergenceError> {
         let command = RecordTimerStatus {
             key: key.clone(),
             timer_revision,
@@ -382,7 +382,7 @@ impl Processor {
         match execution.execute().await {
             Ok(_) => self.tasks.refresh(key).await.map(drop).map_err(transient),
             // The task moved on; the event that moved it converges again.
-            Err(CommandError::Decide(TaskRefusal::Unchanged | TaskRefusal::Removed)) => Ok(()),
+            Err(CommandError::Decide(TaskRefusalError::Unchanged | TaskRefusalError::Removed)) => Ok(()),
             Err(error) => Err(transient(error.to_string())),
         }
     }
@@ -407,8 +407,8 @@ fn create_schedule(
     key: &TaskKey,
     schedule_id: &ScheduleId,
     state: &TaskStateView,
-) -> Result<schedules::CreateSchedule, Failure> {
-    let refused = |_| Failure::Refused {
+) -> Result<schedules::CreateSchedule, ConvergenceError> {
+    let refused = |_| ConvergenceError::Refused {
         reason: "TASK_TIMING_INVALID".to_owned(),
     };
     let trigger = Trigger::try_from(
@@ -450,7 +450,7 @@ fn create_schedule(
     })
 }
 
-fn schedule_kind(trigger: &Trigger) -> Result<trogonai_proto::scheduler::schedules::ScheduleKind, Failure> {
+fn schedule_kind(trigger: &Trigger) -> Result<trogonai_proto::scheduler::schedules::ScheduleKind, ConvergenceError> {
     Ok(match trigger {
         Trigger::Interval { every, starts_at } => schedules::schedule::Every {
             every: MessageField::some(duration_from_std(*every).map_err(transient)?),
