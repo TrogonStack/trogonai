@@ -1741,8 +1741,10 @@ participants.
 1. Sign in as a Project administrator who holds a live `review_focus`
    grant for Remy on Checkout. Refresh activity. Under **Review choice**,
    choose **Find pending reviews** to check up to 100 eligible handoffs
-   on the current page. Open a match as soon as it appears. The Console
-   reads the request again before showing the choices. **Cancel search**
+   on the current page. Matches appear as replies arrive, with the
+   earliest deadline first. Check the time remaining beside each match.
+   Opening a match reads the request again and shows the remaining time
+   beside the question. **Cancel search**
    stops the search without answering a request.
 1. If you know the handoff, you can select it directly and choose
    **Load review choice**. The fixed question is
@@ -3035,7 +3037,7 @@ once each. With both options, expect five passes and fourteen completions.
 mise run teams:live-handoff --apple --host-replacement --decline
 ```
 
-To check both ways of issuing an assignment, run the full suite.
+To check both ways of issuing an assignment, run the full two-agent suite.
 
 ```sh
 mise run teams:live-handoff --apple --all
@@ -3262,8 +3264,20 @@ acknowledge it.
 
 ### Verify a three-Agent review across host replacement
 
-Run the same command with `--test_arg=hybrid_review_tests` in place of
-`--test_arg=handoff_tests`. Quinn sends a private assignment to Remy.
+On a Mac with Apple Intelligence and Docker, run the hybrid review
+from the repository root.
+
+```sh
+mise run teams:live-handoff --apple --hybrid
+```
+
+For another local model, set `TROGONAI_TEAM_TEST_AGENT` to its absolute
+executable path and omit `--apple`. The adapter must also support
+`session-sage`. Run `--hybrid` separately from the two-agent options.
+Expect two passes and ten model completions. Each review calls the
+assignment author once, Remy twice, Sage once and Quinn once.
+
+Quinn sends a private assignment to Remy.
 Remy posts a separate note to the shared channel and sends a private
 verification question. The two cases exercise different paths.
 

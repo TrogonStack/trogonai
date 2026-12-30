@@ -4,6 +4,7 @@
 #USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
 #USAGE flag "--decline" help="Also verify that a signed decline skips the reviewer model"
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
+#USAGE flag "--hybrid" help="Run only the three-agent hybrid review cases in trogon-team-rpc over TLS"
 #
 # Local operator check for the Apple Foundation Models recipe in
 # docs/how-to/serve-team-rosters.md, plus the managed lost-sender recovery case.
@@ -16,6 +17,7 @@ cd "$ROOT"
 
 SWIFT_ADAPTER="rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift"
 TEST_TARGET="//rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test"
+HYBRID_TARGET="//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
 cases=(
   ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls
   ready_pair_joined_rpc_two_preissued_guests_managed_over_tls
@@ -26,10 +28,25 @@ withdrawn_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over
 APPLE="${usage_apple:-false}"
 HOST_REPLACEMENT="${usage_host_replacement:-false}"
 DECLINE="${usage_decline:-false}"
+HYBRID="${usage_hybrid:-false}"
 scratch=""
 agent=""
 
-if [[ "${usage_all:-false}" == "true" ]]; then
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+if [[ "$HYBRID" == "true" ]]; then
+  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$HOST_REPLACEMENT" == "true" ]]; then
+    die "--hybrid cannot be combined with --all, --decline, or --host-replacement"
+  fi
+  TEST_TARGET="$HYBRID_TARGET"
+  cases=(
+    three_agents_hybrid_review_keeps_private_acp_turns_off_channel
+    three_agents_hybrid_review_selects_sage_by_standing_private_role
+  )
+elif [[ "${usage_all:-false}" == "true" ]]; then
   HOST_REPLACEMENT=true
   DECLINE=true
   cases+=(
@@ -58,11 +75,6 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-
-die() {
-  printf '%s\n' "$*" >&2
-  exit 1
-}
 
 resolve_docker_host() {
   local host="${DOCKER_HOST:-}"
@@ -95,8 +107,10 @@ compile_apple_agent() {
 
 # Only emit fixed diagnostics. A failed assertion in the raw Bazel stream
 # may include a prompt. A signed decline must skip the reviewer entirely.
+# Hybrid review requires author, session-remy twice, session-sage and
+# session-quinn once per case, with no other roles.
 require_results() {
-  awk -v expected="${cases[*]}" -v decline="$decline_case" -v withdrawn="$withdrawn_case" '
+  awk -v expected="${cases[*]}" -v decline="$decline_case" -v withdrawn="$withdrawn_case" -v hybrid="$HYBRID" '
     BEGIN {
       count = split(expected, names, " ")
       for (i = 1; i <= count; ++i) wanted[names[i]] = 1
@@ -104,10 +118,14 @@ require_results() {
     /^test .*::[a-z_]+ [.][.][.]/ {
       name = $2
       sub(/^.*::/, "", name)
+      if (!(name in wanted)) unexpected = 1
       seen[name]++
     }
-    /Local test agent (author|session-remy|session-quinn) completed with [1-9][0-9]* bytes$/ {
-      calls[name, $(NF-4)]++
+    /Local test agent [^ ]+ completed with [1-9][0-9]* bytes$/ {
+      role = $(NF-4)
+      if (!(name in wanted) || (role != "author" && role != "session-remy" &&
+          role != "session-sage" && role != "session-quinn")) unexpected = 1
+      calls[name, role]++
     }
     /^test result:/ {
       summaries++
@@ -122,11 +140,14 @@ require_results() {
       if (!passed) reject("live handoff reported zero passing tests")
       if (ignored) reject("live handoff reported ignored tests")
       if (!ok || summaries != 1 || failed || passed != count) reject("unexpected live handoff test results")
+      if (unexpected) reject("missing real-model completions or unexpected test activity")
       for (name in wanted) {
-        reviews = (name == decline || name == withdrawn ? 0 : 1)
+        reviews = (hybrid == "true" ? 2 : (name == decline || name == withdrawn ? 0 : 1))
         replies = (name == withdrawn ? 0 : 1)
+        independent = (hybrid == "true" ? 1 : 0)
         if (seen[name] != 1 || calls[name, "author"] != 1 ||
-            calls[name, "session-remy"] + 0 != reviews || calls[name, "session-quinn"] + 0 != replies)
+            calls[name, "session-remy"] + 0 != reviews || calls[name, "session-quinn"] + 0 != replies ||
+            calls[name, "session-sage"] + 0 != independent)
           reject("missing real-model completions or duplicate calls in " name)
       }
     }
@@ -147,20 +168,25 @@ DOCKER_HOST="$(resolve_docker_host)"
 export TROGONAI_TEAM_TEST_AGENT="$agent"
 
 case_count=${#cases[@]}
-completion_count=$((case_count * 3))
-if [[ "${usage_all:-false}" == "true" ]]; then
-  completion_count=$((completion_count - 2))
-  printf '%s\n' 'Checking that withdrawal blocks both managed turns...'
-  printf '%s\n' 'Checking both preissued assignments and assignments issued by each Session owner...'
-fi
-if [[ "$DECLINE" == "true" ]]; then
-  completion_count=$((completion_count - 1))
-  printf '%s\n' 'Checking that a signed decline skips the reviewer model...'
-fi
-if [[ "$HOST_REPLACEMENT" == "true" ]]; then
-  printf '%s\n' 'Checking autonomous delivery, signed review, lost-response recovery and sender-worker loss across host replacement over TLS...'
+if [[ "$HYBRID" == "true" ]]; then
+  completion_count=$((case_count * 5))
+  printf '%s\n' 'Checking three-agent hybrid review over TLS...'
 else
-  printf '%s\n' 'Checking autonomous delivery, signed review and lost-response recovery over TLS...'
+  completion_count=$((case_count * 3))
+  if [[ "${usage_all:-false}" == "true" ]]; then
+    completion_count=$((completion_count - 2))
+    printf '%s\n' 'Checking that withdrawal blocks both managed turns...'
+    printf '%s\n' 'Checking both preissued assignments and assignments issued by each Session owner...'
+  fi
+  if [[ "$DECLINE" == "true" ]]; then
+    completion_count=$((completion_count - 1))
+    printf '%s\n' 'Checking that a signed decline skips the reviewer model...'
+  fi
+  if [[ "$HOST_REPLACEMENT" == "true" ]]; then
+    printf '%s\n' 'Checking autonomous delivery, signed review, lost-response recovery and sender-worker loss across host replacement over TLS...'
+  else
+    printf '%s\n' 'Checking autonomous delivery, signed review and lost-response recovery over TLS...'
+  fi
 fi
 bazel test \
   --config=ci \

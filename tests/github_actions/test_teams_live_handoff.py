@@ -15,10 +15,15 @@ ROOT = Path(__file__).resolve().parents[2]
 TASK = ROOT / ".config/mise/tasks/teams/live-handoff"
 SWIFT_REL = Path("rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift")
 TARGET = "//rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test"
+HYBRID_TARGET = "//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
 FILTERS = [
     "ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls",
     "ready_pair_joined_rpc_two_preissued_guests_managed_over_tls",
     "ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls",
+]
+HYBRID_FILTERS = [
+    "three_agents_hybrid_review_keeps_private_acp_turns_off_channel",
+    "three_agents_hybrid_review_selects_sage_by_standing_private_role",
 ]
 DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
 WITHDRAWN_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls"
@@ -32,6 +37,14 @@ OWNED_FILTERS = [
 ]
 HOST_REPLACEMENT_FILTER = (
     "ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls"
+)
+HYBRID_ROLE_MODES = (
+    "missing-sage",
+    "extra-sage",
+    "misallocated-sage",
+    "missing-remy",
+    "extra-remy",
+    "misallocated-remy",
 )
 
 
@@ -58,6 +71,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "usage_all": "false",
             "usage_decline": "false",
             "usage_host_replacement": "false",
+            "usage_hybrid": "false",
         }
         self.env.pop("DOCKER_HOST", None)
         self.env.pop("TROGONAI_TEAM_TEST_AGENT", None)
@@ -116,14 +130,32 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "        'docker_host': os.environ.get('DOCKER_HOST'),\n"
             "        'agent': os.environ.get('TROGONAI_TEAM_TEST_AGENT'),\n"
             "    }) + '\\n')\n"
-            "roles = ('author', 'session-remy', 'session-quinn')\n"
-            "cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
+            "cases = [arg.split('=', 1)[1] for arg in sys.argv\n"
+            "         if arg.startswith('--test_arg=ready_pair')\n"
+            "         or arg.startswith('--test_arg=three_agents_hybrid')]\n"
             "count = len(cases)\n"
-            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review', 'missing-lead', 'withdrawn-lead', 'withdrawn-review', 'duplicate-recovery'):\n"
+            "hybrid = any(c.startswith('three_agents_hybrid') for c in cases)\n"
+            "pass_modes = (\n"
+            "    'pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review',\n"
+            "    'missing-lead', 'withdrawn-lead', 'withdrawn-review', 'duplicate-recovery',\n"
+            "    'missing-sage', 'extra-sage', 'misallocated-sage',\n"
+            "    'missing-remy', 'extra-remy', 'misallocated-remy',\n"
+            ")\n"
+            "if mode in pass_modes:\n"
             "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
             "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
             "        print(f'test session::tests::{case} ... ', end='')\n"
+            "        if hybrid:\n"
+            "            roles = ['author', 'session-remy', 'session-sage', 'session-remy', 'session-quinn']\n"
+            "            change, _, agent = mode.partition('-')\n"
+            "            if change == 'misallocated': change = 'extra' if i == 0 else 'missing'\n"
+            "            if change == 'missing': roles.remove('session-' + agent)\n"
+            "            if change == 'extra': roles.append('session-' + agent)\n"
+            "            for role in roles:\n"
+            "                print(f'Local test agent {role} completed with 42 bytes')\n"
+            "            continue\n"
+            "        roles = ('author', 'session-remy', 'session-quinn')\n"
             "        if mode == 'duplicate' or (mode == 'misplaced' and i == 0):\n"
             "            print('Local test agent author completed with 42 bytes')\n"
             "        if mode == 'duplicate-recovery' and '_after_owned_sender_worker_loss_' in case:\n"
@@ -449,6 +481,52 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             extra_env={"TROGONAI_TEAM_TEST_AGENT": str(path), "FAKE_BAZEL_MODE": "fail"}
         )
         self.assertEqual(result.returncode, 101)
+
+    def test_hybrid_uses_rpc_target_and_ten_completions(self):
+        result = self.run_task(
+            extra_env={"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_hybrid": "true"}
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.bazel_call()["argv"]
+        self.assertEqual(argv[-1], HYBRID_TARGET)
+        for name in HYBRID_FILTERS:
+            self.assertIn(f"--test_arg={name}", argv)
+        for name in FILTERS:
+            self.assertNotIn(f"--test_arg={name}", argv)
+        self.assertIn("Passed all 2 handoffs with 10 local adapter completions", result.stdout)
+        self.assertIn("three-agent hybrid review", result.stdout)
+
+    def test_hybrid_refuses_missing_extra_or_misallocated_sage_or_remy(self):
+        env = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_hybrid": "true"}
+        for mode in HYBRID_ROLE_MODES:
+            with self.subTest(mode=mode):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": mode})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertTrue(any(name in result.stderr for name in HYBRID_FILTERS), result.stderr)
+                self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
+
+    def test_hybrid_refuses_incompatible_flags(self):
+        base = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_hybrid": "true"}
+        for flag in ("usage_all", "usage_decline", "usage_host_replacement"):
+            with self.subTest(flag=flag):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_task(extra_env={**base, flag: "true"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot be combined", result.stderr)
+                self.assertFalse(self.calls.exists())
+
+    def test_hybrid_failure_messages_avoid_prompt_material(self):
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                "usage_hybrid": "true",
+                "FAKE_BAZEL_MODE": "prompt-leak",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn("untrusted synthetic prompt", result.stdout + result.stderr)
+        self.assertIn("zero passing tests", result.stderr)
 
 
 if __name__ == "__main__":
