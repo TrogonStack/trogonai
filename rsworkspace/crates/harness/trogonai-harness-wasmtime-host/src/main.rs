@@ -23,8 +23,8 @@ use trogonai_harness_wasmtime_host::{
     HostProviderLease, HostProviderService, InvocationInput, LeaseGeneration, ProviderLeaseBinding,
 };
 use trogonai_harness_wasmtime_host::{
-    HostState, NativeBootstrapOptions, NetworkGrant, StoreSelection, ToolComponentPath, native_host_state,
-    settings_language_opener,
+    HostState, NativeBootstrapOptions, NativeTerminal, NetworkGrant, StoreSelection, ToolComponentPath,
+    native_host_state, settings_language_opener,
 };
 
 /// The host state with the code-mode sandbox named by `--script-sandbox`, when
@@ -140,7 +140,7 @@ async fn run(export: Option<&Arc<OtlpExport>>) -> anyhow::Result<Option<Headless
     match (world.as_str(), native) {
         ("core" | "terminal", false) => {
             let state = with_provider_component(
-                with_telemetry(denied_with_process_stdio(), export),
+                with_telemetry(isolated_state(&world, provider_component.as_deref()), export),
                 provider_component,
                 &world,
                 configuration.as_deref(),
@@ -401,10 +401,12 @@ struct RunnerOptions {
     provider_component: Option<std::path::PathBuf>,
 }
 
-/// Deny-all state that still carries this process's standard streams, which
-/// are the only channel the `core` and `terminal` worlds serve on.
-fn denied_with_process_stdio() -> HostState {
-    HostState::denied_with_wasi(wasmtime_wasi::WasiCtx::builder().inherit_stdio().build())
+fn isolated_state(world: &str, provider: Option<&std::path::Path>) -> HostState {
+    let wasi = wasmtime_wasi::WasiCtx::builder().inherit_stdio().build();
+    if world == "terminal" && provider.is_some() {
+        return HostState::isolated_terminal(wasi, Arc::new(NativeTerminal::new()));
+    }
+    HostState::denied_with_wasi(wasi)
 }
 
 /// The terminal decodes a launch document. Core and headless decode session defaults.

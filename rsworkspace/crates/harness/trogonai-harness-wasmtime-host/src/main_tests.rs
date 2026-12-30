@@ -4,6 +4,34 @@ use trogonai_harness_wasmtime_host::headless::OutputFormat;
 
 use super::*;
 
+#[test]
+fn only_an_isolated_terminal_with_a_provider_gets_a_session_store() {
+    use trogonai_harness_wasmtime_host::{Capability, ComponentProfile, declared_capabilities};
+
+    let provider = Some(std::path::Path::new("provider.wasm"));
+    for (world, component, session) in [
+        ("terminal", provider, true),
+        ("terminal", None, false),
+        ("core", provider, false),
+        ("core", None, false),
+    ] {
+        let catalog = isolated_state(world, component).capability_catalog();
+        for &capability in declared_capabilities(ComponentProfile::Core) {
+            let expected = session && capability == Capability::SessionStore;
+            assert_eq!(
+                catalog.granted(capability),
+                expected,
+                "{world} {component:?} {capability:?}"
+            );
+            assert_eq!(
+                catalog.available(capability),
+                expected,
+                "{world} {component:?} {capability:?}"
+            );
+        }
+    }
+}
+
 fn owned(raw: &[&str]) -> Vec<String> {
     raw.iter().map(|&value| value.to_owned()).collect()
 }

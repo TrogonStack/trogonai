@@ -156,7 +156,12 @@ The `core`, `terminal` and `headless` runners accept
 `stream-provider` replaces the host's gateway provider. The host grants only
 the model named in `--configuration`. Use `model` for the terminal launch document
 and `defaultModel` for core and headless sessions. It rejects a missing model
-or a component that advertises another model. With
+or a component that advertises another model. Without `--native`, the terminal
+keeps the conversation in memory while the provider component runs. Exiting
+the terminal discards the conversation. This mode grants no filesystem or
+network access.
+
+With
 `rsworkspace/target/components/trogonai-reference-provider.wasm` and
 `{"defaultModel":"reference/offline"}` a headless ACP turn runs with no network
 grant and no credential.

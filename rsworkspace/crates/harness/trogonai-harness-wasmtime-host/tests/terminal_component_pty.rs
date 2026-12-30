@@ -319,25 +319,27 @@ fn spawn_host(
     slave: OwnedFd,
     configuration: Option<&str>,
     provider_component: Option<&std::path::Path>,
+    native: bool,
 ) -> ChildGuard {
     let stdin = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
     let stdout = rustix::io::dup(&slave).expect("the PTY slave can be duplicated");
     let mut command = Command::new(host_executable());
-    command.args([
-        "terminal",
-        component.to_str().expect("the component path is UTF-8"),
-        "--native",
-        "--session-store",
-        "memory",
-        "--oauth-store",
-        "memory",
-        "--config-store",
-        "memory",
-        "--prompt-history",
-        "memory",
-        "--result-store",
-        "memory",
-    ]);
+    command.args(["terminal", component.to_str().expect("the component path is UTF-8")]);
+    if native {
+        command.args([
+            "--native",
+            "--session-store",
+            "memory",
+            "--oauth-store",
+            "memory",
+            "--config-store",
+            "memory",
+            "--prompt-history",
+            "memory",
+            "--result-store",
+            "memory",
+        ]);
+    }
     if let Some(configuration) = configuration {
         command.args(["--configuration", configuration]);
     }
@@ -398,7 +400,7 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
     pty::resize_fd(&slave, TerminalSize::new(24, 80)).expect("the PTY can be sized");
     let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
     let original = rustix::termios::tcgetattr(&probe).expect("the PTY has terminal attributes");
-    let mut child = spawn_host(&component, &home, slave, None, None);
+    let mut child = spawn_host(&component, &home, slave, None, None, true);
 
     if !wait_for_raw_mode(&probe, &mut child, &master) {
         panic!(
@@ -466,6 +468,19 @@ fn terminal_component_cooperates_with_the_native_host_over_a_real_pty() {
 )]
 #[test]
 fn terminal_component_answers_a_prompt_through_a_provider_component_on_a_real_pty() {
+    provider_prompt_on_pty(true);
+}
+
+#[cfg_attr(
+    trogonai_skip_component_tests,
+    ignore = "requires the terminal and reference provider components"
+)]
+#[test]
+fn isolated_terminal_answers_through_the_provider_on_inherited_stdio() {
+    provider_prompt_on_pty(false);
+}
+
+fn provider_prompt_on_pty(native: bool) {
     let component = support::required_component("trogonai-term.wasm");
     let provider = support::required_component("trogonai-reference-provider.wasm");
     let home = TempHome::create();
@@ -478,6 +493,7 @@ fn terminal_component_answers_a_prompt_through_a_provider_component_on_a_real_pt
         slave,
         Some(r#"{"model":"reference/offline"}"#),
         Some(&provider),
+        native,
     );
 
     if !wait_for_raw_mode(&probe, &mut child, &master) {
@@ -615,7 +631,7 @@ fn terminal_component_leaves_the_terminal_cooked_when_startup_fails() {
     let Pty { master, slave } = pty::open_pty().expect("this host supports PTYs");
     let probe = rustix::io::dup(&slave).expect("the PTY slave can be retained for inspection");
     let original = rustix::termios::tcgetattr(&probe).expect("the PTY has terminal attributes");
-    let mut child = spawn_host(&component, &home, slave, Some("not-json"), None);
+    let mut child = spawn_host(&component, &home, slave, Some("not-json"), None, true);
 
     let status = wait_for_exit_while_draining(&mut child, &master).unwrap_or_else(|| {
         panic!(
