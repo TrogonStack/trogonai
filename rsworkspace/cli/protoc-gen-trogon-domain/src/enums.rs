@@ -170,7 +170,7 @@ fn constrained_enum(
     ensure!(!variants.is_empty(), "no allowed values for {name}");
     out.model.extend(quote! {
         #[derive(Debug,Clone,Copy,PartialEq,Eq)]
-        pub(in crate::commands) enum #ty { #(#variants,)* }
+        pub enum #ty { #(#variants,)* }
         #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
         pub enum #error {
             #[error(#missing)]

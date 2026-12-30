@@ -63,7 +63,7 @@ pub enum ScheduleStatus {
     Paused,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::commands) enum StateValue {
+pub enum StateValue {
     Missing,
     PresentEnabled,
     PresentDisabled,

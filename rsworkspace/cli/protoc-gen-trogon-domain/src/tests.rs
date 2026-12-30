@@ -353,7 +353,7 @@ fn enum_membership_comes_from_field_rules_even_when_zero_is_allowed() -> anyhow:
     assert!(
         model.to_string().contains(
             &quote!(
-                enum Condition {
+                pub enum Condition {
                     Unspecified,
                     Used,
                 }
