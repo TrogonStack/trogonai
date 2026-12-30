@@ -80,7 +80,7 @@ pub enum BridgeError {
     Evolve(#[source] Box<dyn std::error::Error>),
     /// Admission failed. The domain outcome stays in the guest's state.
     #[error("stream already terminal")]
-    AlreadyTerminal,
+    Terminal,
     /// A business-rule rejection raised by `decide`.
     #[error("{source}")]
     Rejected {
@@ -102,14 +102,14 @@ impl BridgeError {
             Self::UnknownCommandType { .. } | Self::CommandDecode(_) | Self::CommandConvert(_) => "invalid-command",
             Self::EventDecode(_) => "decode-failed",
             Self::Evolve(_) => "evolve-failed",
-            Self::AlreadyTerminal => "already-terminal",
+            Self::Terminal => "already-terminal",
             Self::Rejected { .. } => "rejected",
             Self::EventEncode(_) | Self::EventTypeResolve(_) => "encode-failed",
         }
     }
 
     fn is_rejection(&self) -> bool {
-        matches!(self, Self::AlreadyTerminal | Self::Rejected { .. })
+        matches!(self, Self::Terminal | Self::Rejected { .. })
     }
 }
 
@@ -224,7 +224,7 @@ where
     EvolveError<C>: 'static,
 {
     match failure {
-        DecisionError::AlreadyTerminal(_) => BridgeError::AlreadyTerminal,
+        DecisionError::Terminal(_) => BridgeError::Terminal,
         DecisionError::Decide(source) => BridgeError::Rejected {
             source: Box::new(source),
         },

@@ -790,7 +790,7 @@ async fn deleted_resume_never_reaches_the_append_boundary() {
         .await;
     assert!(matches!(
         result,
-        Err(CommandError::AlreadyTerminal(crate::ScheduleOutcome::Removed))
+        Err(CommandError::Terminal(crate::ScheduleOutcome::Removed))
     ));
     assert!(probe.requests.into_inner().unwrap().is_empty());
 }

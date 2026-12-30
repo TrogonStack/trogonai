@@ -17,7 +17,7 @@ where
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            DecisionError::AlreadyTerminal(outcome) => panic!("unexpected terminal outcome: {outcome:?}"),
+            DecisionError::Terminal(outcome) => panic!("unexpected terminal outcome: {outcome:?}"),
             DecisionError::Decide(error) => error,
             DecisionError::Evolve(error) => match error {
                 crate::state::EvolveError::MissingEvent => KeyCustodyDecideError::Invalid("event"),
@@ -143,7 +143,7 @@ fn retired_is_terminal() {
     let pause = PauseKeyBackendCommand::new("backend-1").expect("valid pause");
     assert!(matches!(
         evaluate_decision(retired, &pause),
-        Err(DecisionError::AlreadyTerminal(KeyBackendOutcome::Retired))
+        Err(DecisionError::Terminal(KeyBackendOutcome::Retired))
     ));
 }
 

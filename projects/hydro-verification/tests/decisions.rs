@@ -70,7 +70,7 @@ impl History {
                 self.events.extend(events.iter().cloned());
                 Some(events)
             }
-            Err(DecisionError::AlreadyTerminal(ScheduleOutcome::Removed)) => {
+            Err(DecisionError::Terminal(ScheduleOutcome::Removed)) => {
                 assert_eq!(
                     status(&self.state),
                     state_v1::StateValue::STATE_VALUE_DELETED

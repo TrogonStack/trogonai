@@ -92,13 +92,13 @@ where
             }),
             Err(CommandError::Append(source)) => Err(source),
             Err(error) => {
-                if matches!(error, CommandError::Decide(_) | CommandError::AlreadyTerminal(_))
+                if matches!(error, CommandError::Decide(_) | CommandError::Terminal(_))
                     && let Some(entry) = self.journal.load(command_id, schedule_id).await?
                 {
                     return store.recover(&entry, schedule_id).await.map(recorded);
                 }
                 match error {
-                    CommandError::AlreadyTerminal(outcome) => Ok(wakeup_outcome_from_terminal(outcome)),
+                    CommandError::Terminal(outcome) => Ok(wakeup_outcome_from_terminal(outcome)),
                     CommandError::Decide(source) => {
                         wakeup_outcome_from_rejection(source).map_err(DurableWakeupError::Wakeup)
                     }

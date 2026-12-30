@@ -18,6 +18,14 @@ pub trait DeciderState<Event>: Default + Evolve<Event> + Terminal {}
 
 impl<S, Event> DeciderState<Event> for S where S: Default + Evolve<Event> + Terminal {}
 
+/// A command cannot be admitted because the stream has ended.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("stream already terminal")]
+pub struct TerminalError<O> {
+    /// The outcome recorded by the state before this command.
+    pub outcome: O,
+}
+
 /// A state checked for admission to a single decision.
 ///
 /// The checked borrow is the only way to pass state to [`crate::Decider::decide`].
@@ -30,9 +38,11 @@ pub struct Active<'a, S> {
 
 impl<'a, S: Terminal> Active<'a, S> {
     /// Checks the state and returns its existing outcome if it has ended.
-    pub fn try_new(state: &'a S) -> Result<Self, S::Outcome> {
+    pub fn try_new(state: &'a S) -> Result<Self, TerminalError<S::Outcome>> {
         match state.terminal_outcome() {
-            Some(outcome) => Err(outcome.clone()),
+            Some(outcome) => Err(TerminalError {
+                outcome: outcome.clone(),
+            }),
             None => Ok(Self { state }),
         }
     }

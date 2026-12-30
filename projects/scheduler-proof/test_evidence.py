@@ -25,9 +25,9 @@ class AdmissionTests(unittest.TestCase):
                 shutil.copyfile(WORKSPACE / source, workspace / source)
             check_admission(workspace)
             for source, original, changed, method in (
-                (ADMISSION, "Err(outcome.clone())", "Ok(Self { state })", "try_new"),
+                (ADMISSION, "state.terminal_outcome()", "None::<&S::Outcome>", "try_new"),
                 (ADMISSION, "self.state", "unreachable!()", "deref"),
-                (EVALUATE, "DecisionError::AlreadyTerminal", "DecisionError::Decide", "evaluate_decision"),
+                (EVALUATE, "DecisionError::Terminal", "DecisionError::Decide", "evaluate_decision"),
             ):
                 with self.subTest(method=method):
                     path = workspace / source
@@ -42,7 +42,7 @@ class AdmissionTests(unittest.TestCase):
         wrapped, command = object(), object()
         domain.evaluate.return_value = some(Value("Removed"))
         result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
-        self.assertEqual(result, ".alreadyTerminal .Removed")
+        self.assertEqual(result, ".terminal .Removed")
         domain.evaluate.assert_called_once_with("terminal", wrapped)
         domain.reset_mock()
         domain.evaluate.side_effect = [NONE, Value("Err", (Value("AlreadyActive", (IDENTIFIER,)),))]

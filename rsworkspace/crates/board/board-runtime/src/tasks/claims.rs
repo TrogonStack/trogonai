@@ -228,7 +228,7 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(true),
-            Err(CommandError::AlreadyTerminal(winner)) => {
+            Err(CommandError::Terminal(winner)) => {
                 ensure!(winner.request == command.request, ClaimError::KeyConflict);
                 Ok(true)
             }
@@ -259,7 +259,7 @@ impl TaskQueue<'_> {
             .execute()
             .await
         {
-            if let CommandError::AlreadyTerminal(winner) = error {
+            if let CommandError::Terminal(winner) = error {
                 if let Event::Opened(candidate) = &command.transition {
                     ensure!(winner.request == **candidate, ClaimError::KeyConflict);
                 }

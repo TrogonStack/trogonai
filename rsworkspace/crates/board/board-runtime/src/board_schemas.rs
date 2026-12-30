@@ -250,7 +250,7 @@ impl BoardSchemas {
                     created: true,
                 });
             }
-            Err(CommandError::AlreadyTerminal(registrations)) => registrations
+            Err(CommandError::Terminal(registrations)) => registrations
                 .registration_error(&command.schema)
                 .ok_or(BoardSchemaError::TooMany)?,
             Err(CommandError::Decide(error)) => error,

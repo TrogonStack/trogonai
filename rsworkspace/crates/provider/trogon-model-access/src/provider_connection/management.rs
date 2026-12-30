@@ -369,9 +369,7 @@ where
     ProviderConnectionManagementError: From<C::DecideError>,
 {
     let (_, events) = evaluate_decision(state, command).map_err(|error| match error {
-        DecisionError::AlreadyTerminal(ProviderConnectionOutcome::Revoked) => {
-            ProviderConnectionManagementError::Revoked
-        }
+        DecisionError::Terminal(ProviderConnectionOutcome::Revoked) => ProviderConnectionManagementError::Revoked,
         DecisionError::Decide(source) => source.into(),
         DecisionError::Evolve(source) => ProviderConnectionManagementError::Evolve(source),
     })?;

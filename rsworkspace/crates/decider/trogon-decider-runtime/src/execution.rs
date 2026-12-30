@@ -123,7 +123,7 @@ fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE, O>(
     error: &CommandError<D, EV, RS, RD, A, ET, EE, DE, O>,
 ) -> attribute::DecisionOutcome {
     match error {
-        CommandError::AlreadyTerminal(_) | CommandError::Decide(_) => attribute::DecisionOutcome::Rejected,
+        CommandError::Terminal(_) | CommandError::Decide(_) => attribute::DecisionOutcome::Rejected,
         CommandError::Overloaded(_) => attribute::DecisionOutcome::Shed,
         CommandError::Unauthorized(_) => attribute::DecisionOutcome::Denied,
         _ => attribute::DecisionOutcome::Faulted,
@@ -477,7 +477,7 @@ pub enum CommandError<
 > {
     /// The stream had already ended before the command was admitted.
     #[error("stream already terminal")]
-    AlreadyTerminal(Outcome),
+    Terminal(Outcome),
     /// The command could not decide because the domain rejected it.
     #[error("command decision failed: {0}")]
     Decide(#[source] DecideError),
@@ -725,7 +725,7 @@ enum ReplayStreamError<EvolveError, DecodeError> {
 #[derive(Debug, thiserror::Error)]
 enum AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError, Outcome> {
     #[error("stream already terminal")]
-    AlreadyTerminal(Outcome),
+    Terminal(Outcome),
     #[error("{0}")]
     Decide(#[source] DecideError),
     #[error("{0}")]
@@ -805,7 +805,7 @@ impl<
         >,
     ) -> Self {
         match error {
-            AppendDecisionError::AlreadyTerminal(outcome) => Self::AlreadyTerminal(outcome),
+            AppendDecisionError::Terminal(outcome) => Self::Terminal(outcome),
             AppendDecisionError::Decide(error) => Self::Decide(error),
             AppendDecisionError::Evolve(error) => Self::Evolve(error),
             AppendDecisionError::Append(error) => Self::Append(error),
@@ -1607,7 +1607,7 @@ impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
         );
 
         let (state, events) = evaluate_decision(state, self.command).map_err(|failure| match failure {
-            DecisionError::AlreadyTerminal(outcome) => AppendDecisionError::AlreadyTerminal(outcome),
+            DecisionError::Terminal(outcome) => AppendDecisionError::Terminal(outcome),
             DecisionError::Decide(error) => AppendDecisionError::Decide(error),
             DecisionError::Evolve(error) => AppendDecisionError::Evolve(error),
         })?;

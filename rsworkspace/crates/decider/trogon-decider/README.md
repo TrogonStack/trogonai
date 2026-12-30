@@ -7,7 +7,7 @@ Each command's state implements `Default` for initialization, `Evolve<Event>` fo
 and [`Terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal) for its lifetime.
 Use `evaluate_decision(state, &command)` to check admission and apply the entire decision.
 A command that ends the stream succeeds. A subsequent attempt returns
-`DecisionError::AlreadyTerminal(outcome)` before `decide` runs.
+`DecisionError::Terminal(outcome)` before `decide` runs.
 
 The crate also provides the `Decision` enum
 (`Decision::Events` and the `Decision::act()` multi-step builder), `WritePrecondition`, and the

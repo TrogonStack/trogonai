@@ -133,7 +133,7 @@ where
     DE: Display,
 {
     match error {
-        CommandError::AlreadyTerminal(outcome) => outcome.into(),
+        CommandError::Terminal(outcome) => outcome.into(),
         CommandError::Decide(refusal) => ServiceError::refused(&refusal),
         CommandError::Unauthorized(error) => ServiceError::Denied(error.to_string()),
         CommandError::Overloaded(error) => ServiceError::Overloaded(error.to_string()),

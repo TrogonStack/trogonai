@@ -259,7 +259,7 @@ fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
     assert!(error.details.is_empty());
     assert_eq!(
         evaluate_decision(state, &command),
-        Err(trogon_decider::DecisionError::AlreadyTerminal(42))
+        Err(trogon_decider::DecisionError::Terminal(42))
     );
 }
 
@@ -292,7 +292,7 @@ fn act_rejection_matches_native_evaluation() {
         trogon_decider::DecisionError::Decide(error) => {
             assert_eq!(error, FixtureDecideError::AlreadyOpen);
         }
-        trogon_decider::DecisionError::AlreadyTerminal(_) => panic!("unexpected terminal state"),
+        trogon_decider::DecisionError::Terminal(_) => panic!("unexpected terminal state"),
         trogon_decider::DecisionError::Evolve(_) => panic!("expected a decide rejection, not an evolve failure"),
     }
 }

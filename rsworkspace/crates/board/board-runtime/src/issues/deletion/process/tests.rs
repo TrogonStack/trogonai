@@ -70,7 +70,7 @@ fn a_completed_process_rejects_every_step() {
     ] {
         assert!(matches!(
             evaluate_decision(reached(&[DeletionStep::Completed]), &command(step)),
-            Err(DecisionError::AlreadyTerminal(DeletionStep::Completed))
+            Err(DecisionError::Terminal(DeletionStep::Completed))
         ));
     }
 }
@@ -97,6 +97,6 @@ fn a_completed_marker_decodes_as_a_completed_process() {
     assert_eq!(state.terminal_outcome(), Some(&DeletionStep::Completed));
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::Started)),
-        Err(DecisionError::AlreadyTerminal(DeletionStep::Completed))
+        Err(DecisionError::Terminal(DeletionStep::Completed))
     ));
 }

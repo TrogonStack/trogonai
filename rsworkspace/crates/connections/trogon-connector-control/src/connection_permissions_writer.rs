@@ -1125,7 +1125,7 @@ where
             DecideError = ConnectionPermissionCommandError,
         >,
 {
-    let state = trogon_decider::Active::try_new(state).unwrap_or_else(|never| match never {});
+    let state = trogon_decider::Active::try_new(state).unwrap_or_else(|error| match error.outcome {});
     match C::decide(state, command).map_err(ConnectionPermissionWriteError::Command)? {
         Decision::Events(events) => events
             .into_vec()

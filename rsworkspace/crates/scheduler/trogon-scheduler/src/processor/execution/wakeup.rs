@@ -128,7 +128,7 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position,
             }),
-            Err(CommandError::AlreadyTerminal(outcome)) => Ok(wakeup_outcome_from_terminal(outcome)),
+            Err(CommandError::Terminal(outcome)) => Ok(wakeup_outcome_from_terminal(outcome)),
             Err(CommandError::Decide(source)) => wakeup_outcome_from_rejection(source),
             Err(error) => Err(command_error(error)),
         }

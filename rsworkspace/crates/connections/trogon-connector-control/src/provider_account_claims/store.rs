@@ -491,7 +491,7 @@ where
             DecideError = ProviderAccountClaimCommandError,
         >,
 {
-    let state = trogon_decider::Active::try_new(state).unwrap_or_else(|never| match never {});
+    let state = trogon_decider::Active::try_new(state).unwrap_or_else(|error| match error.outcome {});
     match C::decide(state, command)? {
         trogon_decider::Decision::Events(events) => events
             .into_vec()

@@ -263,7 +263,7 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(Some(command.receipt.threads)),
-            Err(CommandError::AlreadyTerminal(recorded)) => Ok(Some(command.resolve(recorded)?)),
+            Err(CommandError::Terminal(recorded)) => Ok(Some(command.resolve(recorded)?)),
             Err(error) => {
                 let error = anyhow::Error::from(error);
                 if is_revision_conflict(&error) {

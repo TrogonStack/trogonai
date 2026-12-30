@@ -1,7 +1,7 @@
 # Scheduler replay and resume verification
 
 After removal and any finite suffix of later events on the same ordered stream,
-a new resume must return `AlreadyTerminal(ScheduleOutcome::Removed)` before
+a new resume must return `DecisionError::Terminal(ScheduleOutcome::Removed)` before
 the domain decision runs. A paused, incomplete schedule must still
 emit one `trogonai.scheduler.schedules.v1.ScheduleResumed` event. For a
 40-byte rendered schedule ID (`sch_<uuid>`), its protobuf payload must be
@@ -50,7 +50,7 @@ completion only. Other state fields can change.
 
 | Given | When | Then | Lean theorem |
 | --- | --- | --- | --- |
-| Any known state | Replay removal and any finite suffix | Stay deleted and return `AlreadyTerminal(Removed)` | `removalPreventsResume` |
+| Any known state | Replay removal and any finite suffix | Stay deleted and return `Terminal(Removed)` | `removalPreventsResume` |
 | Missing | Create enabled, pause, then request resume | Produce the exact type and payload | `pausedReplayWireBytes` |
 | Disabled, completion absent or false | Request resume | Encode the ID as field 1 | `resumedWireBytes` |
 | Disabled | Replay resume | Become enabled | `resumedIsEnabled` |

@@ -34,7 +34,7 @@ class Receipts(unittest.TestCase):
         self.assertEqual(deleted["given"][:-1], paused["given"])
         self.assertEqual(deleted["given"][-1]["event"]["id"]["slug"], "schedule.removed")
         self.assertEqual(deleted["reject"]["reasonCode"], "SCHEDULE_DELETED")
-        self.assertEqual(deleted["reject"]["doc"], "AlreadyTerminal(ScheduleOutcome::Removed)")
+        self.assertEqual(deleted["reject"]["doc"], "DecisionError::Terminal(ScheduleOutcome::Removed)")
         self.assertEqual(paused["emit"]["events"][0]["event"]["id"]["slug"], "schedule.resumed")
 
     def test_rehearsal_requires_both_the_decision_and_the_admission_guard(self):

@@ -670,7 +670,7 @@ where
         } = self.complete_into_stage();
         assert_expected_state(expected_state, &state);
         let outcome = match evaluate_decision(state, &command) {
-            Err(DecisionError::AlreadyTerminal(outcome)) => outcome,
+            Err(DecisionError::Terminal(outcome)) => outcome,
             Err(error) => panic!("then_terminal(...) expected an existing outcome, got {error:?}"),
             Ok((_, events)) => panic!("then_terminal(...) expected an existing outcome, got {events:?}"),
         };
@@ -694,7 +694,7 @@ where
         let actual = evaluate_decision(state, &command);
 
         match actual {
-            Err(DecisionError::AlreadyTerminal(outcome)) => {
+            Err(DecisionError::Terminal(outcome)) => {
                 panic!("then_error(...) expected a domain error, but the stream already ended with {outcome:?}")
             }
             Err(DecisionError::Decide(error)) => assert_eq!(
@@ -834,7 +834,7 @@ where
                 resulting_state,
             }
         }
-        Err(DecisionError::AlreadyTerminal(outcome)) => {
+        Err(DecisionError::Terminal(outcome)) => {
             panic!("then(...) expected events, but the stream already ended with {outcome:?}")
         }
         Err(DecisionError::Decide(error)) => panic!(

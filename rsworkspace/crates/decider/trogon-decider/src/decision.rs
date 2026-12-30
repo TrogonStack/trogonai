@@ -22,7 +22,7 @@ where
 pub enum DecisionError<DecideError, EvolveError, Outcome = std::convert::Infallible> {
     /// The stream had already ended before this command.
     #[error("stream already terminal")]
-    AlreadyTerminal(Outcome),
+    Terminal(Outcome),
     /// The domain rejected the admitted command.
     #[error("decide failed: {0}")]
     Decide(#[source] DecideError),
@@ -40,7 +40,7 @@ pub type DecisionResult<C> = Result<
 /// Checks admission once, then applies the whole decision atomically in memory.
 ///
 /// Reaching a terminal outcome during this decision is a success. The next
-/// command sees [`DecisionError::AlreadyTerminal`] before its domain logic runs.
+/// command sees [`DecisionError::Terminal`] before its domain logic runs.
 #[allow(
     clippy::disallowed_methods,
     reason = "decider runtime entry point; the disallowed_methods rule targets test code calling decide/evolve directly"
@@ -49,7 +49,7 @@ pub fn evaluate_decision<C>(state: C::State, command: &C) -> DecisionResult<C>
 where
     C: Decider,
 {
-    let active = Active::try_new(&state).map_err(DecisionError::AlreadyTerminal)?;
+    let active = Active::try_new(&state).map_err(|error| DecisionError::Terminal(error.outcome))?;
     C::decide(active, command)
         .map_err(DecisionError::Decide)?
         .handle(state, command)

@@ -55,7 +55,7 @@ def admit_and_decide(domain, proto, terminal, decide, state, command):
     # scheduler classification and admitted decision both come from LLBC.
     match domain.evaluate(terminal, state):
         case Value("Some", (Value("Removed", ()),)):
-            return ".alreadyTerminal .Removed"
+            return ".terminal .Removed"
         case Value("None", ()):
             pass
         case other:
@@ -127,7 +127,7 @@ inductive ScheduleOutcome where
   | Removed
 
 inductive Output where
-  | alreadyTerminal (outcome : ScheduleOutcome)
+  | terminal (outcome : ScheduleOutcome)
   | unknownState (value : Int)
   | reject (reason : Rejection) (id : List UInt8)
   | append (eventType : String) (payload : List UInt8)

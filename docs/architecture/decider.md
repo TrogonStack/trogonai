@@ -71,14 +71,15 @@ Board schedules have a different lifecycle. Finishing, cancellation and
 revoked access each end a Board schedule.
 
 `evaluate_decision(state, &command)` checks the outcome once at the start of
-each attempt. `Active::try_new` is the only public constructor of the borrow
-that `Decider::decide` accepts. A raw `&State` fails to compile.
+each attempt. `Active::try_new(&state)` returns the checked borrow that
+`Decider::decide` requires or a `TerminalError { outcome }` if the stream
+has ended. A raw `&State` fails to compile.
 
 - When removal succeeds, the caller receives the events and resulting state.
   Read `result.state.terminal_outcome()` on the native execution result.
 - When a later command encounters that state, domain logic never runs.
-  The pure API returns `DecisionError::AlreadyTerminal(ScheduleOutcome::Removed)`.
-  Native execution returns `CommandError::AlreadyTerminal(ScheduleOutcome::Removed)`
+  The pure API returns `DecisionError::Terminal(ScheduleOutcome::Removed)`.
+  Native execution returns `CommandError::Terminal(ScheduleOutcome::Removed)`
   without appending events or writing a snapshot.
 - When an active stream rejects a particular command, the error is
   `Decide(domain_error)`. Other commands may still succeed.
@@ -93,7 +94,7 @@ intermediate event would make that state terminal. All steps must succeed
 before the batch can be appended. An evolution failure still rejects the
 whole batch. The next command checks the final state.
 
-The WASM guest maps `AlreadyTerminal` to a WIT business rejection with code
+The WASM guest maps `DecisionError::Terminal` to a WIT business rejection with code
 `already-terminal`. The typed value remains in the guest. Other domain
 rejections use `rejected`. Event retention is a separate decision under
 [ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md).
@@ -291,7 +292,7 @@ the execution differs.
 
 `CommandError<DecideError, EvolveError, ReadSnapshotError, ReadStreamError, AppendStreamError,
 EventTypeError, PayloadEncodeError, DecodeError, Outcome>` normalizes failures by phase
-(`AlreadyTerminal`, `Decide`, `Evolve`, `ReadSnapshot`, `ReadStream`, `Append`, `EventType`, `EventEncode`,
+(`Terminal`, `Decide`, `Evolve`, `ReadSnapshot`, `ReadStream`, `Append`, `EventType`, `EventEncode`,
 `DecodeEvent`, `SnapshotAheadOfStream`, `ReadAfterOverflow`, `ReplayLimitExceeded`,
 `PreconditionConflict`, `Overloaded`) while preserving each phase's concrete source error
 type.

@@ -3317,7 +3317,7 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     assert_eq!(outcome.observed, Some(result.stream_position));
     let error = outcome.result.unwrap_err();
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
-    assert!(matches!(error, CommandError::AlreadyTerminal(id) if id == "alpha"));
+    assert!(matches!(error, CommandError::Terminal(id) if id == "alpha"));
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
 }
@@ -3331,7 +3331,7 @@ fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
             .with_conflict_retry(retry_limit(1))
             .execute(),
     );
-    assert!(matches!(result, Err(CommandError::AlreadyTerminal(id)) if id == "alpha"));
+    assert!(matches!(result, Err(CommandError::Terminal(id)) if id == "alpha"));
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
     assert!(runtime.appended_events.lock().unwrap().is_empty());

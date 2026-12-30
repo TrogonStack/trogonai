@@ -1550,7 +1550,7 @@ impl ConnectionGrantWriter {
                     return Ok(write);
                 }
                 Err(match error {
-                    trogon_decider_runtime::CommandError::AlreadyTerminal(_) => {
+                    trogon_decider_runtime::CommandError::Terminal(_) => {
                         ConnectionGrantWriteError::Command(ConnectionGrantCommandError::LifecycleConflict)
                     }
                     trogon_decider_runtime::CommandError::Decide(error) => ConnectionGrantWriteError::Command(error),

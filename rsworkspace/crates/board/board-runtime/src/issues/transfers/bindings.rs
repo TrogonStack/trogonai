@@ -163,7 +163,7 @@ impl Store {
             .await
         {
             Ok(_) | Err(CommandError::Decide(BindingError::AlreadyBound | BindingError::Stale)) => Ok(()),
-            Err(CommandError::AlreadyTerminal(home)) => {
+            Err(CommandError::Terminal(home)) => {
                 if command.binding == Binding::Home(home) {
                     Ok(())
                 } else {

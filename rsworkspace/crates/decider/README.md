@@ -2,7 +2,7 @@
 
 A decider evaluates commands with `decide`. Its state applies events with `evolve`.
 `state.terminal_outcome()` reports how a stream ended. A new command on an ended
-stream returns `AlreadyTerminal(outcome)` before `decide` runs.
+stream returns `DecisionError::Terminal(outcome)` before `decide` runs.
 The log is the source of truth. Replay starts at the beginning or resumes from a snapshot.
 Because `decide` reads nothing outside its own arguments, it is testable without a broker and
 deterministic on replay.

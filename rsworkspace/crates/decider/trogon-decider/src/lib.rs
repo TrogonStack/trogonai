@@ -26,7 +26,9 @@
 //! # Example
 //!
 //! ```
-//! use trogon_decider::{Active, Decider, Decision, DecisionError, Evolve, Terminal, WritePrecondition, evaluate_decision};
+//! use trogon_decider::{
+//!     Active, Decider, Decision, DecisionError, Evolve, Terminal, TerminalError, WritePrecondition, evaluate_decision,
+//! };
 //!
 //! struct PlaceOrder {
 //!     order_id: String,
@@ -100,7 +102,8 @@
 //! let state = OrderState::default();
 //! let (placed, _) = evaluate_decision(state, &command).unwrap();
 //! assert_eq!(placed.terminal_outcome().map(String::as_str), Some("alice"));
-//! assert_eq!(evaluate_decision(placed, &command), Err(DecisionError::AlreadyTerminal("alice".into())));
+//! assert_eq!(Active::try_new(&placed).unwrap_err(), TerminalError { outcome: "alice".into() });
+//! assert_eq!(evaluate_decision(placed, &command), Err(DecisionError::Terminal("alice".into())));
 //! ```
 
 mod act;
@@ -117,7 +120,7 @@ mod write_precondition;
 pub use act::{Act, ActBuilder};
 #[doc(hidden)]
 pub use act::{ActChain, ActRun, First, Steps, Then};
-pub use decider_state::{Active, DeciderState, Terminal};
+pub use decider_state::{Active, DeciderState, Terminal, TerminalError};
 pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use event::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
 pub use events::Events;

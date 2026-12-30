@@ -104,7 +104,7 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
         CommandExecution::new(&store, &claim(stream_id, b"later-owner", 100))
             .execute()
             .await,
-        Err(CommandError::AlreadyTerminal(ReservationOutcome::Committed))
+        Err(CommandError::Terminal(ReservationOutcome::Committed))
     ));
     assert!(CommandExecution::new(&store, &import).execute().await.is_err());
 }

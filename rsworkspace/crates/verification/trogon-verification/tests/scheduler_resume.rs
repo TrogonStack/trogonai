@@ -197,7 +197,7 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert_eq!(recovered.observed, Some(removed.stream_position));
     assert!(matches!(
         recovered.result,
-        Err(CommandError::AlreadyTerminal(ScheduleOutcome::Removed))
+        Err(CommandError::Terminal(ScheduleOutcome::Removed))
     ));
     assert_eq!(
         fresh

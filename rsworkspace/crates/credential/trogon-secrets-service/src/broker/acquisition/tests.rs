@@ -164,7 +164,7 @@ fn an_unknown_publication_outcome_ends_the_acquisition() {
     assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyOutcomeUnknown));
     assert!(matches!(
         trogon_decider::evaluate_decision(state, &reserve),
-        Err(trogon_decider::DecisionError::AlreadyTerminal(
+        Err(trogon_decider::DecisionError::Terminal(
             AcquisitionOutcome::ReplyOutcomeUnknown
         ))
     ));

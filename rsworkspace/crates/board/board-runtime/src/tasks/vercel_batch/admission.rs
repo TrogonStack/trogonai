@@ -476,7 +476,7 @@ impl Store {
                 progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
                 Ok(())
             }
-            Err(CommandError::AlreadyTerminal(manifest)) => match &command.event {
+            Err(CommandError::Terminal(manifest)) => match &command.event {
                 AdmissionEvent::Completed(_) => Ok(()),
                 AdmissionEvent::Ready(ready)
                     if manifest.thread_ids.get(ready.index as usize) == Some(&ready.thread) =>

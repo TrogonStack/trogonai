@@ -73,7 +73,7 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
         };
         assert!(matches!(
             trogon_decider::evaluate_decision(won.clone(), &command),
-            Err(trogon_decider::DecisionError::AlreadyTerminal(winner)) if *winner == expected
+            Err(trogon_decider::DecisionError::Terminal(winner)) if *winner == expected
         ));
     }
 }

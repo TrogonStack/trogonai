@@ -144,7 +144,7 @@ impl Store {
         {
             Ok(_) => Ok(true),
             Err(CommandError::Decide(ProcessError::AlreadyRecorded)) => Ok(false),
-            Err(CommandError::AlreadyTerminal(_)) => {
+            Err(CommandError::Terminal(_)) => {
                 self.transfer_process_state(board, &command.id)
                     .await?
                     .verify_recorded(&command.event)?;

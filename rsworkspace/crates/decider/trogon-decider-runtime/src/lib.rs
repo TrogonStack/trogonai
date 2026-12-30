@@ -145,6 +145,7 @@ pub use trogon_decider::testing;
 pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider::{
     Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
-    EvolveError, SnapshotCadence, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition, evaluate_decision,
+    EvolveError, SnapshotCadence, StateSnapshot, Terminal, TerminalError, TerminalOutcome, WritePrecondition,
+    evaluate_decision,
 };
 pub use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};

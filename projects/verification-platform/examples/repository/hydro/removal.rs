@@ -78,7 +78,7 @@ fn check_order(
                 if expected == Deleted {
                     assert_eq!(
                         result,
-                        Err(DecisionError::AlreadyTerminal(ScheduleOutcome::Removed))
+                        Err(DecisionError::Terminal(ScheduleOutcome::Removed))
                     );
                     assert_eq!(state, before);
                 } else {
@@ -90,7 +90,7 @@ fn check_order(
                 if expected == Deleted {
                     assert_eq!(
                         result,
-                        Err(DecisionError::AlreadyTerminal(ScheduleOutcome::Removed))
+                        Err(DecisionError::Terminal(ScheduleOutcome::Removed))
                     );
                     assert_eq!(state, before);
                     if matches!(transition, Transition::RestoreOnRejectedResume) {
@@ -103,7 +103,7 @@ fn check_order(
             Create => {
                 assert_eq!(
                     apply(&mut state, create(id.clone())),
-                    Err(DecisionError::AlreadyTerminal(ScheduleOutcome::Removed))
+                    Err(DecisionError::Terminal(ScheduleOutcome::Removed))
                 );
                 assert_eq!(state, before);
             }
