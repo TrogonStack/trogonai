@@ -49,6 +49,12 @@ async fn ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls() {
 
 #[tokio::test]
 #[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls() {
+    check(JoinedRpc::ManagedAssignedWithdrawn).await;
+}
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
 async fn ready_pair_joined_rpc_recovers_lost_sender_response_over_tls() {
     check(JoinedRpc::LostSenderResponse).await;
 }
@@ -211,6 +217,7 @@ impl ManagedSession {
                 | JoinedRpc::ManagedAssignedBoth
                 | JoinedRpc::ManagedAssignedBothAutonomous
                 | JoinedRpc::ManagedAssignedDecline
+                | JoinedRpc::ManagedAssignedWithdrawn
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::ManagedOwnedBothAutonomous
                 | JoinedRpc::ManagedLostSenderWorkerHostReplace
@@ -224,11 +231,13 @@ impl ManagedSession {
                 | JoinedRpc::ManagedOwnedBothAutonomous
         );
         let decline = matches!(case, JoinedRpc::ManagedAssignedDecline);
+        let withdrawn = matches!(case, JoinedRpc::ManagedAssignedWithdrawn);
         let signed = matches!(
             case,
             JoinedRpc::AssignedBoth
                 | JoinedRpc::ManagedAssignedBoth
                 | JoinedRpc::ManagedAssignedDecline
+                | JoinedRpc::ManagedAssignedWithdrawn
                 | JoinedRpc::ManagedOwnedBoth
                 | JoinedRpc::OwnedBoth
                 | JoinedRpc::LostSenderWorkerHostReplace
@@ -420,6 +429,7 @@ impl ManagedSession {
         // After observing the original exchange, the operator hands the
         // process to the recovery check. Only that check may replace it.
         let (give_host, take_host) = oneshot::channel();
+        let (stop_lead, stopped) = oneshot::channel();
         let operate = async {
             // The operator observes the accepted handoff through Team activity.
             // Neither worker supplies an ID to the operator. Wait for the live
@@ -435,6 +445,23 @@ impl ManagedSession {
             })
             .await
             .unwrap();
+            if withdrawn {
+                let pending = host.pending_answer(&id, "security").await.unwrap();
+                let relay = broker.relay().await;
+                assert_relay_busy(&relay, &review_pin).await;
+                assert_relay_busy(&relay, &lead_pin).await;
+                let (ready, pin, runtime, _, issued) = &inventory[1];
+                assert_eq!(*runtime, &review_runtime);
+                issuer
+                    .revoke(ready.identity(), &account, pin, runtime, issued.unwrap())
+                    .await
+                    .unwrap();
+                host.reject_withdrawn_answer(pending).await.unwrap();
+                // No reply is due once the reviewer's assignment is withdrawn.
+                stop_lead.send(()).unwrap();
+                assert!(give_host.send(host).is_ok());
+                return;
+            }
             if signed {
                 host.answer_review(&id, if decline { "decline" } else { "security" })
                     .await
@@ -505,7 +532,21 @@ impl ManagedSession {
                         .run_preissued_session_assignment_once(&owner, js, review_config, mode, future::pending())
                         .await
                 });
-                assert_eq!(result.unwrap(), Some(()));
+                if withdrawn {
+                    // The host may deny detach on the next input poll before
+                    // the supervisor observes the withdrawn inventory.
+                    assert!(
+                        matches!(
+                            result,
+                            Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                                TeamBindingError::Assignment
+                            )) | PreissuedSessionReviewError::Review(TrustedPeerRunError::Detach))
+                        ),
+                        "{result:?}"
+                    );
+                } else {
+                    assert_eq!(result.unwrap(), Some(()));
+                }
             };
             let lead = async {
                 if !lost_worker
@@ -531,21 +572,20 @@ impl ManagedSession {
                             .await
                     } else if signed {
                         sender
-                            .run_journaled_session_reply_once(
-                                &owner,
-                                js,
-                                lead_config,
-                                assignment,
-                                &journal,
-                                future::pending(),
-                            )
+                            .run_journaled_session_reply_once(&owner, js, lead_config, assignment, &journal, async {
+                                if withdrawn {
+                                    stopped.await.unwrap();
+                                } else {
+                                    future::pending().await
+                                }
+                            })
                             .await
                     } else {
                         sender
                             .run_preissued_session_reply_once(&owner, js, lead_config, assignment, future::pending())
                             .await
                     });
-                    assert_eq!(result.unwrap(), Some(()));
+                    assert_eq!(result.unwrap(), (!withdrawn).then_some(()));
                     return take_host.await.unwrap();
                 }
                 let launch = OwnedPeerLaunch::from_preissued(&author, lead_config.broker, js, lead_config.peer)
@@ -799,26 +839,30 @@ impl ManagedSession {
             sender_stream.get_info().await.unwrap().state.messages,
             u64::from(lost_worker || (signed && !owned))
         );
+        let lead_runs = !withdrawn;
+        let review_runs = !decline && !withdrawn;
         if managed {
-            assert_eq!(custody.audit.releases().len(), releases + if decline { 1 } else { 2 });
+            let spent = usize::from(lead_runs) + usize::from(review_runs);
+            assert_eq!(custody.audit.releases().len(), releases + spent);
         }
-        assert!(lead_pin.expected.get().is_some());
-        if decline {
-            // Same zero-ACP and no-invocation checks as AssignedDecline: the
-            // preissued reviewer stream stays empty and never spends its turn.
-            let prefix = acp_nats::AcpPrefix::new("checkout_reviewer").unwrap();
-            let name = acp_nats::nats::AcpStream::Commands.stream_name(&prefix);
-            let mut stream = js.get_stream(name).await.unwrap();
-            assert_eq!(stream.info().await.unwrap().state.last_sequence, 0);
-            assert!(review_pin.expected.get().is_none());
-        } else {
-            assert!(review_pin.expected.get().is_some());
+        assert_eq!(lead_pin.expected.get().is_some(), lead_runs);
+        assert_eq!(review_pin.expected.get().is_some(), review_runs);
+        // Read the durable command streams after both workers have stopped.
+        for (prefix, runs) in [("checkout_lead", lead_runs), ("checkout_reviewer", review_runs)] {
+            if !runs {
+                let prefix = acp_nats::AcpPrefix::new(prefix).unwrap();
+                let name = acp_nats::nats::AcpStream::Commands.stream_name(&prefix);
+                let mut stream = js.get_stream(name).await.unwrap();
+                assert_eq!(stream.info().await.unwrap().state.last_sequence, 0);
+            }
         }
         // Activity is scoped to live bindings. Retirement must remove the rows.
         assert!(host.activity().await.unwrap().entries.is_empty());
         for (ready, pin, runtime, key, issued) in inventory {
             assert!(tombstoned(sessions.entry(&binding_key(runtime)).await.unwrap()));
-            if let Some(revision) = issued {
+            if let Some(revision) = issued
+                && !(withdrawn && runtime == &review_runtime)
+            {
                 issuer
                     .revoke(ready.identity(), &account, &pin, runtime, revision)
                     .await

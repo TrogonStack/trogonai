@@ -2633,6 +2633,22 @@ once each. With both options, expect five passes and fourteen completions.
 mise run teams:live-handoff --apple --host-replacement --decline
 ```
 
+To check both ways of issuing an assignment, run the full suite.
+
+```sh
+mise run teams:live-handoff --apple --all
+```
+
+The five checks above use assignments issued before worker startup.
+Two more checks let each Session owner issue its own assignment and
+binding. Remy answers once autonomously and once after a signed choice.
+The owner must retire both records when its worker stops.
+
+The last check revokes Remy’s assignment while a signed choice is pending.
+The host must reject the late answer. Only the assignment author calls
+the model. Neither Session receives a prompt. Expect eight passes and
+twenty-one completions.
+
 The issuer and TLS provider endpoints are local test participants.
 These checks cover delivery and operator control. They do not assess
 answer quality or exercise a deployed identity provider.

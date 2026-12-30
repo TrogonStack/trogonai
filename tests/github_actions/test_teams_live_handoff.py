@@ -21,6 +21,11 @@ FILTERS = [
     "ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls",
 ]
 DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
+WITHDRAWN_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls"
+OWNED_FILTERS = [
+    "ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls",
+    "ready_pair_joined_rpc_two_owned_guests_managed_over_tls",
+]
 HOST_REPLACEMENT_FILTER = (
     "ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_replacement_managed_over_tls"
 )
@@ -46,6 +51,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "TMPDIR": str(self.root / "tmp"),
             "usage_apple": "false",
+            "usage_all": "false",
             "usage_decline": "false",
             "usage_host_replacement": "false",
         }
@@ -109,7 +115,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "roles = ('author', 'session-remy', 'session-quinn')\n"
             "cases = [arg.split('=', 1)[1] for arg in sys.argv if arg.startswith('--test_arg=ready_pair')]\n"
             "count = len(cases)\n"
-            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review', 'missing-lead'):\n"
+            "if mode in ('pass', 'duplicate', 'wrong-case', 'misplaced', 'unexpected-review', 'missing-lead', 'withdrawn-lead', 'withdrawn-review'):\n"
             "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
             "        if mode == 'wrong-case' and i == 1: case = cases[0]\n"
@@ -117,6 +123,9 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "        if mode == 'duplicate' or (mode == 'misplaced' and i == 0):\n"
             "            print('Local test agent author completed with 42 bytes')\n"
             "        for role in roles:\n"
+            "            if case.endswith('_managed_withdrawn_over_tls'):\n"
+            "                if role == 'session-remy' and mode != 'withdrawn-review': continue\n"
+            "                if role == 'session-quinn' and mode != 'withdrawn-lead': continue\n"
             "            if case.endswith('_managed_decline_over_tls'):\n"
             "                if role == 'session-remy' and mode != 'unexpected-review': continue\n"
             "                if role == 'session-quinn' and mode == 'missing-lead': continue\n"
@@ -124,6 +133,9 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "            print(f'Local test agent {role} completed with 42 bytes')\n"
             "    print(f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
             "    raise SystemExit(0)\n"
+            "if mode == 'build-failure':\n"
+            "    print('ERROR: private diagnostic')\n"
+            "    raise SystemExit(1)\n"
             "if mode == 'zero':\n"
             "    print('test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s')\n"
             "    raise SystemExit(0)\n"
@@ -276,6 +288,38 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Passed all 5 handoffs with 14 local adapter completions", result.stdout)
 
+    def test_all_checks_both_session_ownership_paths_once(self):
+        for redundant in ("false", "true"):
+            with self.subTest(redundant=redundant):
+                self.calls.unlink(missing_ok=True)
+                result = self.run_task(extra_env={
+                    "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                    "usage_all": "true",
+                    "usage_decline": redundant,
+                    "usage_host_replacement": redundant,
+                })
+                self.assertEqual(result.returncode, 0, result.stderr)
+                filters = [
+                    arg.removeprefix("--test_arg=")
+                    for arg in self.bazel_call()["argv"]
+                    if arg.startswith("--test_arg=ready_pair")
+                ]
+                self.assertCountEqual(
+                    filters, [*FILTERS, *OWNED_FILTERS, HOST_REPLACEMENT_FILTER, DECLINE_FILTER, WITHDRAWN_FILTER]
+                )
+                self.assertIn("Passed all 8 handoffs with 21 local adapter completions", result.stdout)
+
+    def test_withdrawal_refuses_both_managed_turns(self):
+        for mode in ("withdrawn-lead", "withdrawn-review"):
+            with self.subTest(mode=mode):
+                result = self.run_task(extra_env={
+                    "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                    "usage_all": "true",
+                    "FAKE_BAZEL_MODE": mode,
+                })
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(WITHDRAWN_FILTER, result.stderr)
+
     def test_honors_provided_docker_host(self):
         path = self.agent()
         result = self.run_task(
@@ -374,6 +418,15 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                     "FAKE_BAZEL_MODE": mode,
                 })
                 self.assertNotEqual(result.returncode, 0)
+
+    def test_distinguishes_missing_summary_from_failed_handoffs(self):
+        result = self.run_task(
+            extra_env={"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "FAKE_BAZEL_MODE": "build-failure"}
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Check the build and test runner", result.stderr)
+        self.assertNotIn("private diagnostic", result.stdout + result.stderr)
+        self.assertNotIn("zero passing tests", result.stderr)
 
     def test_propagates_bazel_failure(self):
         path = self.agent()
