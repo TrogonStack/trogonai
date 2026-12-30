@@ -88,6 +88,42 @@ async fn probe(client: &async_nats::Client, tenant: &str, person: &str) -> async
 }
 
 impl JoinedRpc {
+    fn is_owned(self) -> bool {
+        matches!(
+            self,
+            JoinedRpc::OwnedBoth
+                | JoinedRpc::OwnedBothAutonomous
+                | JoinedRpc::ManagedOwnedBoth
+                | JoinedRpc::ManagedOwnedBothAutonomous
+                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
+        )
+    }
+
+    fn is_signed(self) -> bool {
+        matches!(
+            self,
+            JoinedRpc::AssignedBoth
+                | JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedAssignedDecline
+                | JoinedRpc::ManagedAssignedWithdrawn
+                | JoinedRpc::ManagedOwnedBoth
+                | JoinedRpc::OwnedBoth
+                | JoinedRpc::LostSenderWorkerHostReplace
+                | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
+        )
+    }
+
+    fn loses_worker(self) -> bool {
+        matches!(
+            self,
+            JoinedRpc::LostSenderWorker
+                | JoinedRpc::LostSenderWorkerHostReplace
+                | JoinedRpc::ManagedLostSenderWorkerHostReplace
+                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
+        )
+    }
+
     fn is_managed(self) -> bool {
         matches!(
             self,
