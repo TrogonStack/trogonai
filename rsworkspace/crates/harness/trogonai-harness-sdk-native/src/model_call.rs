@@ -5,7 +5,6 @@
 //! withholds conversation excerpts by default; callers must opt in explicitly
 //! via [`ModelCallPlugin::with_excerpts`].
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,42 +12,14 @@ pub use trogonai_harness_host_native::model_call_component::{ModelCallComponent,
 use trogonai_harness_sdk::model_call::ModelCallPlugin;
 
 /// Why loading a native model-call plugin component failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ModelCallComponentError {
     /// The supplied component path was not absolute.
+    #[error("model-call component path must be absolute: {}", .0.display())]
     PathNotAbsolute(PathBuf),
     /// The component failed validation, import checks, or compilation.
-    Load(ModelCallLoadError),
-}
-
-impl fmt::Display for ModelCallComponentError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::PathNotAbsolute(path) => {
-                write!(
-                    formatter,
-                    "model-call component path must be absolute: {}",
-                    path.display()
-                )
-            }
-            Self::Load(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for ModelCallComponentError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::PathNotAbsolute(_) => None,
-            Self::Load(error) => Some(error),
-        }
-    }
-}
-
-impl From<ModelCallLoadError> for ModelCallComponentError {
-    fn from(error: ModelCallLoadError) -> Self {
-        Self::Load(error)
-    }
+    #[error("{0}")]
+    Load(#[from] ModelCallLoadError),
 }
 
 /// Explicit native entry points for `model-call-plugin` WebAssembly components.

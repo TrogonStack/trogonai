@@ -3,7 +3,6 @@
 //! Loaded components pass no extra environment variables by default and bind
 //! each checker instance to the session's canonical workspace root.
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -11,42 +10,14 @@ pub use trogonai_harness_host_native::contract_checker::{ContractCheckerComponen
 use trogonai_harness_sdk::contract::ContractCheckerOpener;
 
 /// Why loading a native contract-checker component failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum ContractCheckerComponentError {
     /// The supplied component path was not absolute.
+    #[error("contract-checker component path must be absolute: {}", .0.display())]
     PathNotAbsolute(PathBuf),
     /// The component could not be read or its engine could not be prepared.
-    Load(ContractCheckerLoadError),
-}
-
-impl fmt::Display for ContractCheckerComponentError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::PathNotAbsolute(path) => {
-                write!(
-                    formatter,
-                    "contract-checker component path must be absolute: {}",
-                    path.display()
-                )
-            }
-            Self::Load(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for ContractCheckerComponentError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::PathNotAbsolute(_) => None,
-            Self::Load(error) => Some(error),
-        }
-    }
-}
-
-impl From<ContractCheckerLoadError> for ContractCheckerComponentError {
-    fn from(error: ContractCheckerLoadError) -> Self {
-        Self::Load(error)
-    }
+    #[error("{0}")]
+    Load(#[from] ContractCheckerLoadError),
 }
 
 /// Explicit native entry points for `contract-checker` WebAssembly components.

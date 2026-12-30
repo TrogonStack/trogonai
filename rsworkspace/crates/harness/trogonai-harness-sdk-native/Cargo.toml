@@ -10,6 +10,7 @@ repository = "https://github.com/TrogonStack/trogonai"
 [dependencies]
 async-trait = { workspace = true }
 rustix = { workspace = true }
+thiserror = { workspace = true }
 trogonai-harness-host = { workspace = true }
 trogonai-harness-types = { workspace = true }
 trogonai-harness-sdk = { workspace = true }

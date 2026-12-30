@@ -4,7 +4,6 @@
 //! grants multiplexer access unless the caller passes an explicit
 //! [`MultiplexerGrant`].
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,48 +12,17 @@ pub use trogonai_harness_host_native::{HookComponent, HookLoadError, Multiplexer
 use trogonai_harness_sdk::hooks::{DuplicateHandlerNameError, HookRuntime, HookRuntimeView};
 
 /// Why loading or registering a native lifecycle hook component failed.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum HookComponentError {
     /// The supplied component path was not absolute.
+    #[error("hook component path must be absolute: {}", .0.display())]
     PathNotAbsolute(PathBuf),
     /// The underlying component loader refused the component.
-    Load(HookLoadError),
+    #[error("{0}")]
+    Load(#[from] HookLoadError),
     /// Registering the component on a hook runtime conflicted with an existing handler name.
-    DuplicateHandler(DuplicateHandlerNameError),
-}
-
-impl fmt::Display for HookComponentError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::PathNotAbsolute(path) => {
-                write!(formatter, "hook component path must be absolute: {}", path.display())
-            }
-            Self::Load(error) => write!(formatter, "{error}"),
-            Self::DuplicateHandler(error) => write!(formatter, "{error}"),
-        }
-    }
-}
-
-impl std::error::Error for HookComponentError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::PathNotAbsolute(_) => None,
-            Self::Load(error) => Some(error),
-            Self::DuplicateHandler(error) => Some(error),
-        }
-    }
-}
-
-impl From<HookLoadError> for HookComponentError {
-    fn from(error: HookLoadError) -> Self {
-        Self::Load(error)
-    }
-}
-
-impl From<DuplicateHandlerNameError> for HookComponentError {
-    fn from(error: DuplicateHandlerNameError) -> Self {
-        Self::DuplicateHandler(error)
-    }
+    #[error("{0}")]
+    DuplicateHandler(#[from] DuplicateHandlerNameError),
 }
 
 /// Explicit native entry points for `status-hook` WebAssembly components.
