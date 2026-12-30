@@ -106,7 +106,7 @@ pub(super) async fn exchange(
         };
         let answer = host.pending_answer(&id, "security").await.unwrap();
         assert_eq!(custody.audit.releases().len(), baseline);
-        host.submit_answer(answer).await.unwrap();
+        host.submit_registry_answer(answer).await.unwrap();
         let prompt = check_review_prompt(&mut review_prompts, true).await;
         ensure_assigned_prompt(&prompt, &task).unwrap();
         assert_eq!(custody.audit.releases().len(), baseline);
