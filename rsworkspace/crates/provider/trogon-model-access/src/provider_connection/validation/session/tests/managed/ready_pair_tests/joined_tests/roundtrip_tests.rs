@@ -11,7 +11,10 @@ use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
-    session_rpc::{HandoffRole, ManagedAssignment, PreissuedSenderRecovery, SenderReconnect, SessionStorage},
+    session_rpc::{
+        HandoffRole, ManagedAssignment, PreissuedSenderRecovery, RegistryAssignmentPins, SenderReconnect,
+        SessionStorage,
+    },
     validation::session::{
         ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM,
         SenderRecoveryJournal, SupervisedSessionScope, TurnAccessPins, managed_turn_pins, sender_recovery_subjects,
@@ -323,25 +326,17 @@ impl ManagedSession {
                         key: session.history.key.clone(),
                         caller: plan::launch_owner(),
                     };
-                    let approvals = AttemptApprovals::open(&broker.approval_reader().await, routes.tenant.clone())
-                        .await
-                        .unwrap();
-                    let owners = issued
-                        .sources
-                        .as_ref()
-                        .expect("issued source grants")
-                        .reopen(broker, &approvals)
-                        .await;
-                    let assignment = ManagedAssignment {
+                    let sources = issued.sources.as_ref().expect("issued source grants");
+                    let pins = RegistryAssignmentPins {
                         scope,
                         launch: launch.launch,
                         access: issued.primary_pins(),
-                        approvals,
-                        owners,
-                        host,
-                        guest: turn::bound_guest(session.guest.as_ref().unwrap()),
-                        turn_transport: transport,
+                        sources: sources.grants.clone(),
                     };
+                    let check_denials =
+                        matches!(case, JoinedRpc::ManagedAssignedBoth) && session.history.key == self.history.key;
+                    let mut assignment = Box::pin(sources.assignment(broker, session, pins, host, check_denials)).await;
+                    assignment.turn_transport = transport;
                     if monitored {
                         shared.live = routes.launches.live.clone();
                         assert!(routes.review_lease(&shared).is_err());

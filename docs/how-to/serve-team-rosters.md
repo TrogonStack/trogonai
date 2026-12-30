@@ -451,12 +451,19 @@ source access and the plan before dispatch.
    `SessionLeaseClientConfig`. Grant the writer seal and open access to
    `SESSION_EVENTS`. Keep the primary completion and sender recovery journals
    on their own sealing authorities.
-1. Supply the supervisor's service identity in `SupervisedSessionScope`.
-   The signed-in reader is a person. The outcome writer is a service.
-   Build `ManagedAssignment` with independently resolved `ReadyLaunch` and
-   `PrimaryAccessPins`, a read-only approval connection, plan owners, host
-   and measured guest. The worker opens both watches on that connection
-   before opening the Session and checks the lease again after admission.
+1. Have the source owner issue three grants with separate IDs for the
+   same tenant, Session and plan digest. The supervisor and outcome writer
+   must be distinct services. The signed-in reader must be a person.
+1. Use `trogon_model_access::provider_connection::session_rpc` to build
+   `RegistryAssignmentPins` from the supervisor's `SupervisedSessionScope`,
+   the independently resolved `ReadyLaunch` and `PrimaryAccessPins`, and
+   the three `SourceAccessPins` in any order.
+1. Call `ManagedAssignment::from_registry` with those pins, a read-only
+   `AttemptApprovals` handle, the retained `RegistryReadyPlan`, the trusted
+   turn host and the measured guest. It opens the source watches. The
+   worker watches launch and primary approval before opening the Session
+   and checks the lease again after admission. On replacement, reopen
+   the registry and configuration readers and reuse the retained pins.
 1. In the gateway library, call `MonitoredSessionWriter::run_worker` with
    the three broker configurations, lease configuration, `SessionStorage`,
    assignment and shutdown token. It waits for the monitor to catch up,
@@ -475,7 +482,9 @@ source access and the plan before dispatch.
 
 ### Approve both sides of a managed handoff
 
-Enable `trusted-acp-peer` in the gateway library. Run
+Enable `trusted-acp-peer` in the gateway library. If you use
+`trogon-model-access` directly, enable both `session-monitor` and
+`trusted-acp-peer`. Run
 `MonitoredSessionWriter::run_preissued_handoff` for each side with a
 `MonitoredHandoff` from the gateway's `monitored_session_writer` module.
 Supply the monitor and writer identities described above, a restricted

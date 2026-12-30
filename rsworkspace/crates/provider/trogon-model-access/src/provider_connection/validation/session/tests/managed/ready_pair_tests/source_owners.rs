@@ -6,18 +6,21 @@
 
 use std::{sync::Arc, time::Duration};
 
+use trogon_identity_types::SubjectPrincipal;
 use trogon_nats::NatsToken;
 use trogon_session_plan::PlanOwners;
 use trogon_session_store::SessionAdmissionLease;
 
 use super::super::plan;
 use super::approvals::expiry;
+use super::grants::harness::turn;
 use super::{Broker, ManagedSession, Routes};
-use crate::provider_connection::validation::session::{AttemptApprovals, GrantError, SourceAccessPins};
+use crate::provider_connection::session_rpc::{ManagedAssignment, RegistryAssignmentPins};
+use crate::provider_connection::validation::session::{AttemptApprovals, GrantError, SourceAccessPins, TurnHost};
 
 /// Exact independent source grants and inventory retained for Session recovery.
 pub(super) struct SourceOwners {
-    grants: [SourceAccessPins; 3],
+    pub(super) grants: [SourceAccessPins; 3],
     inventory: Arc<plan::Inventory>,
     executor_revision: u64,
     source_expiry: u64,
@@ -91,9 +94,64 @@ impl SourceOwners {
         }
     }
 
+    /// Reopen each side with a new reader, including after sender loss.
+    pub(super) async fn assignment(
+        &self,
+        broker: &Broker,
+        session: &ManagedSession,
+        mut pins: RegistryAssignmentPins,
+        host: TurnHost,
+        check_denials: bool,
+    ) -> ManagedAssignment<plan::RecoveryOwners> {
+        let reader = AttemptApprovals::open(&broker.approval_reader().await, pins.scope.tenant.clone())
+            .await
+            .unwrap();
+        let js = broker.plan_reader().await;
+        // Exercise order-independent matching with the real durable grants.
+        pins.sources.rotate_left(1);
+        let assemble = async |pins, host| {
+            ManagedAssignment::from_registry(
+                pins,
+                reader.clone(),
+                self.inventory.reopen(&js).await,
+                host,
+                turn::bound_guest(session.guest.as_ref().unwrap()),
+            )
+            .await
+        };
+        if check_denials {
+            // Keep the real authorized grants intact while substituting the
+            // proposed assignment. The watches alone would accept the grants.
+            let mut executor = pins.clone();
+            executor.scope.caller = SubjectPrincipal::from_tokens("service", "other").unwrap();
+            let mut other = pins.clone();
+            other.access.reader = SubjectPrincipal::from_tokens("person", "other").unwrap();
+            let mut attempt = pins.clone();
+            attempt.launch.attempt.push_str("-other");
+            let mut digest = pins.clone();
+            digest.access.plan_digest[0] ^= 1;
+            let mut duplicate = pins.clone();
+            duplicate.sources[0].grant_id = duplicate.sources[1].grant_id.clone();
+            let mut audience = pins.clone();
+            audience.access.audience = NatsToken::new("other").unwrap();
+            let mut driver = pins.clone();
+            driver.access.driver.version = Some("different".into());
+            for invalid in [executor, other, attempt, digest, duplicate, audience, driver] {
+                assert!(matches!(assemble(invalid, host.clone()).await, Err(GrantError::Denied)));
+            }
+            let mut substituted = host.clone();
+            substituted.outcome_writer = pins.scope.caller.clone();
+            assert!(matches!(
+                assemble(pins.clone(), substituted).await,
+                Err(GrantError::Denied)
+            ));
+        }
+        assemble(pins, host).await.unwrap()
+    }
+
     /// Admit retained pins over fresh registry and configuration readers.
     /// Does not mint or reissue grants.
-    pub(super) async fn reopen(&self, broker: &Broker, reader: &AttemptApprovals) -> Arc<plan::RecoveryOwners> {
+    async fn reopen(&self, broker: &Broker, reader: &AttemptApprovals) -> Arc<plan::RecoveryOwners> {
         let js = broker.plan_reader().await;
         Arc::new(
             reader
