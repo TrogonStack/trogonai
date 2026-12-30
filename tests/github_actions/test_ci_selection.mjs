@@ -197,6 +197,7 @@ const pythonTasks = new Set([
   '.config/mise/tasks/github/workflows/ci-cargo/find-component-cache',
   '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/file-sizes',
   '.config/mise/tasks/github/workflows/ci-sandbox-ratchets/ignored-tests',
+  '.config/mise/tasks/github/workflows/release-artifacts/verify-agent-archive',
 ]);
 
 function assertOwnedTask(run, kind, owner, where) {
