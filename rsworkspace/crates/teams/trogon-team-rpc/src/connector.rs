@@ -6,7 +6,7 @@ mod claimed;
 mod once;
 pub use acknowledgment::acknowledge;
 pub use claimed::{ClaimedAssignment, run_claimed};
-pub use once::{ExpectedAssignment, ExpectedReply, run_attached_reply};
+pub use once::{ExpectedAssignment, ExpectedReply, run_attached_post, run_attached_reply};
 pub(crate) use once::{OnceMode, await_receiver, hold_sender_binding, run_attached_once_confirmed};
 
 use std::{
@@ -171,6 +171,11 @@ struct HandoffCapacityError;
 /// Consume a durable attempt before an automatic ACP turn. A normal
 /// preparation response from an older host never authorizes execution.
 pub async fn reserve_managed_turn(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, id: &str) -> Result<()> {
+    reserve_managed_turn_attempt(rpc, attachment, id).await.map(|_| ())
+}
+
+/// Reserve one durable attempt and return the validated attempt number.
+async fn reserve_managed_turn_attempt(rpc: &PeerRpcClient, attachment: &peer::AttachmentRef, id: &str) -> Result<u64> {
     let response = rpc
         .prepare_batch(&peer::PrepareBatchRequest {
             attachment_ref: attachment.clone().into(),
@@ -193,16 +198,15 @@ pub async fn reserve_managed_turn(rpc: &PeerRpcClient, attachment: &peer::Attach
             }
             _ => anyhow!("managed turn reservation unconfirmed"),
         })?;
+    let attempt = response
+        .reserved_turn_attempt
+        .filter(|attempt| (1..=trogon_peer::MANAGED_TURN_LIMIT).contains(attempt))
+        .ok_or_else(|| anyhow!("invalid managed turn receipt"))?;
     ensure!(
-        response
-            .reserved_turn_attempt
-            .is_some_and(|attempt| (1..=trogon_peer::MANAGED_TURN_LIMIT).contains(&attempt))
-            && !response.batch.is_set()
-            && response.messages.is_empty()
-            && response.content_availability.is_none(),
+        !response.batch.is_set() && response.messages.is_empty() && response.content_availability.is_none(),
         "invalid managed turn receipt"
     );
-    Ok(())
+    Ok(u64::from(attempt))
 }
 
 async fn deliver(
@@ -211,7 +215,28 @@ async fn deliver(
     batch: &peer::PeerBatch,
     message: &peer::PreparedMessage,
     remaining: &mut u32,
-    prompt: &mut impl AsyncFnMut(&str, &str) -> Result<String>,
+    mut prompt: impl AsyncFnMut(&str, &str) -> Result<String>,
+) -> Result<Option<trogon_peer::MessageId>> {
+    deliver_with_attempt(
+        rpc,
+        attachment,
+        batch,
+        message,
+        remaining,
+        async |id, frame, _attempt| prompt(id, frame).await,
+    )
+    .await
+}
+
+/// Consume one reserved attempt and invoke the private callback only after a
+/// validated reservation. A replayed reply never reaches the callback.
+async fn deliver_with_attempt(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    batch: &peer::PeerBatch,
+    message: &peer::PreparedMessage,
+    remaining: &mut u32,
+    mut prompt: impl AsyncFnMut(&str, &str, u64) -> Result<String>,
 ) -> Result<Option<trogon_peer::MessageId>> {
     let metadata = &message.metadata;
     let id = metadata
@@ -255,9 +280,9 @@ async fn deliver(
     let next_remaining = remaining
         .checked_sub(1)
         .ok_or_else(|| anyhow!("managed turn budget exhausted"))?;
-    reserve_managed_turn(rpc, attachment, id).await?;
+    let attempt = reserve_managed_turn_attempt(rpc, attachment, id).await?;
     *remaining = next_remaining;
-    let output = timeout(TURN_TIMEOUT, prompt(id, frame.as_str()))
+    let output = timeout(TURN_TIMEOUT, prompt(id, frame.as_str(), attempt))
         .await
         .map_err(|_| anyhow!("managed turn timed out"))?
         .map_err(|_| anyhow!("managed turn did not complete"))?;

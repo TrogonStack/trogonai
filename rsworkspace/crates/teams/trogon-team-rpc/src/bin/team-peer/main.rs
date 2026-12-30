@@ -1,6 +1,9 @@
 mod constants;
 mod cycle;
 mod discover;
+#[path = "../common/operations_reader.rs"]
+mod operations_reader;
+mod run_post;
 mod status;
 mod watch;
 
@@ -18,9 +21,11 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequester, PeerRequesterConfig, PeerRpcClient,
     PeerRpcClientError, PeerTenant,
 };
+use trogon_team::ChannelScope;
 use trogon_team_rpc::{
-    AcpTurn, ClaimedAssignment, InputRpcClient, PrivateRole, ReviewPromptStrategy, ReviewScope, WorkRpcClient,
-    authenticated_worker, prompt_managed_turn, run_attached, run_attached_reply, run_claimed, wait_for_private_role,
+    AcpTurn, ChannelRpcClient, ClaimedAssignment, InputRpcClient, PrivateRole, ReviewPromptStrategy, ReviewScope,
+    WorkRpcClient, authenticated_worker, prompt_managed_turn, run_attached, run_attached_post, run_attached_reply,
+    run_claimed, wait_for_private_role,
 };
 use trogonai_proto::google::rpc::Code;
 use trogonai_proto::peers::v1alpha1::{
@@ -178,6 +183,26 @@ enum Operation {
         reply_to: MessageId,
         #[arg(long)]
         acp_prefix: String,
+    },
+    /// Reserve one pinned handoff turn and prepare a registered channel post.
+    RunPost {
+        #[arg(long)]
+        acp_prefix: String,
+        /// Peer that must send the original handoff.
+        #[arg(long, value_parser = |s: &str| PeerId::parse(s))]
+        from: PeerId,
+        /// Exact handoff message the worker must consume.
+        #[arg(long, value_parser = |s: &str| MessageId::new(s))]
+        handoff: MessageId,
+        /// Broker account recorded on the trusted tool operation.
+        #[arg(long)]
+        broker_account: String,
+        #[arg(long)]
+        project: String,
+        #[arg(long)]
+        team: String,
+        #[arg(long)]
+        channel: String,
     },
 }
 
@@ -526,6 +551,40 @@ async fn execute(
             })
             .await?;
         }
+        Operation::RunPost {
+            acp_prefix,
+            from,
+            handoff,
+            broker_account,
+            project,
+            team,
+            channel,
+        } => {
+            let tenant = config.account().tenant().as_str();
+            let project = opaque("project", project)?;
+            let team = opaque("team", team)?;
+            let channel = opaque("channel", channel)?;
+            let broker_account = opaque("broker-account", broker_account)?;
+            ChannelScope::new(tenant, &project, &team, &channel)?;
+            // Bind ACP before waiting for the handoff so a broken prefix cannot
+            // leave a reserved turn stranded after registration starts.
+            let mut turn = AcpTurn::connect(client.clone(), &acp_prefix, session).await?;
+            let channels = ChannelRpcClient::new(client, config);
+            let inventory = operations_reader::open().await?;
+            let handoff_id = handoff.as_str().to_owned();
+            let channels = &channels;
+            run_attached_post(rpc, reference, handoff, from, &mut turn, |attempt| async move {
+                run_post::emit_reservation(reference, &handoff_id, attempt, std::io::stdout().lock())?;
+                let registration = run_post::await_registration().await?;
+                let id = registration.operation_id.clone();
+                let revision = registration.operation_revision;
+                let request = run_post::post_request(project, team, channel, registration);
+                channels
+                    .prepare_registered_post(inventory, &broker_account, &id, revision, request)
+                    .await
+            })
+            .await?;
+        }
     }
     Ok(())
 }
@@ -565,6 +624,7 @@ async fn main() -> Result<()> {
         .ok_or_else(|| anyhow!("missing attachment"))?;
     let interrupted = match &options.operation {
         Operation::AwaitReply { .. } => Err(anyhow!("reply delivery unconfirmed, check activity before retrying")),
+        Operation::RunPost { .. } => Err(anyhow!("channel post unconfirmed")),
         _ if assignment.is_some() => Err(unconfirmed()),
         _ => Ok(()),
     };

@@ -116,6 +116,132 @@ impl Broker {
         Ok(Some((broker, client)))
     }
 
+    /// Packaged `run-post`: peer/channel/tool grants, restricted ACP responder, and
+    /// a read-only operations inventory identity. No Decide or unrelated services.
+    pub async fn packaged_run_post_grants()
+    -> Result<Option<(Self, async_nats::Client, trogon_team_rpc::ChannelRpcClient)>> {
+        let Some(program) = packaged_grants()? else {
+            return Ok(None);
+        };
+        let service = KeyPair::new_user();
+        let lead = KeyPair::new_user();
+        let reviewer = KeyPair::new_user();
+        let responder = KeyPair::new_user();
+        let reader = KeyPair::new_user();
+        let member = KeyPair::new_user();
+        let membership = render_grant_block(&program, "remy", "member", &["channel"]).await?;
+        let quinn = render_permissions(
+            &program,
+            &[
+                "--tenant",
+                "demo",
+                "--caller",
+                "quinn",
+                "--connection",
+                "conn",
+                "--grant",
+                "peer",
+                "--grant",
+                "channel",
+                "--grant",
+                "acp-client",
+                "--acp-prefix",
+                "checkout_lead",
+                "--acp-session",
+                "session-quinn",
+            ],
+        )
+        .await?;
+        let remy = render_permissions(
+            &program,
+            &[
+                "--tenant",
+                "demo",
+                "--caller",
+                "remy",
+                "--connection",
+                "conn",
+                "--grant",
+                "peer",
+                "--grant",
+                "channel-post",
+                "--grant",
+                "tool-permission",
+                "--grant",
+                "acp-client",
+                "--acp-prefix",
+                "checkout_reviewer",
+                "--acp-session",
+                "session-remy",
+                "--acp-replies",
+            ],
+        )
+        .await?;
+        let agent = render_permissions(
+            &program,
+            &[
+                "--tenant",
+                "demo",
+                "--grant",
+                "acp-responder",
+                "--acp-prefix",
+                "checkout_reviewer",
+                "--acp-session",
+                "session-remy",
+                "--acp-elicitation",
+            ],
+        )
+        .await?;
+        let users = json!([
+            service_user(&service),
+            caller_user(&lead, quinn),
+            caller_user(&reviewer, remy),
+            caller_user(&member, membership),
+            caller_user(&responder, agent),
+            {
+                "nkey": reader.public_key(),
+                "permissions": {
+                    "publish": [
+                        "$JS.API.INFO",
+                        "$JS.API.STREAM.INFO.KV_TEAM_TOOL_OPERATIONS",
+                        "$JS.API.STREAM.MSG.GET.KV_TEAM_TOOL_OPERATIONS",
+                    ],
+                    "subscribe": ["_INBOX.team_tool_reader.>"]
+                }
+            },
+        ]);
+        let server = TlsTestServer::start_with_configuration(&authorization_users(users)).await;
+        let broker = Self {
+            server,
+            service,
+            agents: vec![("quinn".into(), lead), ("remy".into(), reviewer)],
+            tool_reader: Some(reader),
+        };
+        let client = broker
+            .options(&responder)
+            .await?
+            .custom_inbox_prefix("_INBOX.demo.acp:responder.checkout_reviewer")
+            .connect(broker.server.address())
+            .await?;
+        let membership = broker
+            .options(&member)
+            .await?
+            .custom_inbox_prefix("_INBOX.demo.remy.member")
+            .connect(broker.server.address())
+            .await?;
+        let config = PeerRequesterConfig::new(
+            account()?,
+            PeerCaller::new("remy")?,
+            PeerConnectionId::new("member")?,
+            PeerRequestTimeout::new(PeerRequestTimeout::MAX)?,
+        );
+        Ok(Some((
+            broker,
+            client,
+            trogon_team_rpc::ChannelRpcClient::new(membership, config),
+        )))
+    }
+
     pub(super) async fn start_with(names: &[&str], private_worker: Option<&str>) -> Result<Self> {
         Self::with_workers(names, private_worker, None).await
     }
@@ -342,6 +468,11 @@ impl Broker {
         let Some(mut command) = self.team_process(name, "TROGONAI_TEAM_TEST_CHANNEL")? else {
             return Ok(None);
         };
+        self.attach_operations_reader(&mut command)?;
+        Ok(Some(command))
+    }
+
+    pub fn attach_operations_reader(&self, command: &mut tokio::process::Command) -> Result<()> {
         if let Some(reader) = &self.tool_reader {
             // Same ephemeral TLS broker, dedicated read-only nkey. Seeds stay in
             // process env only; never printed or written to disk.
@@ -350,7 +481,7 @@ impl Broker {
                 .env("TEAM_OPERATIONS_NATS_CA", self.server.ca())
                 .env("TEAM_OPERATIONS_NATS_NKEY", reader.seed()?);
         }
-        Ok(Some(command))
+        Ok(())
     }
 
     pub async fn service(&self) -> Result<async_nats::Client> {

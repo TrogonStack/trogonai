@@ -45,6 +45,7 @@ fn explicit_services_are_independent_and_caller_scoped() -> Result<()> {
                 "AdvanceReaderCursor",
             ][..],
         ),
+        ("channel-post", "TeamChannelService", &["PostToChannel"][..]),
         (
             "job",
             "TeamJobService",
@@ -121,6 +122,8 @@ fn missing_repeated_conflicting_and_unknown_grants_fail() -> Result<()> {
     assert!(options(&[]).is_err());
     assert!(options(&["admin"]).is_err());
     assert!(render(options(&["peer", "peer"])?).is_err());
+    assert!(render(options(&["channel", "channel-post"])?).is_err());
+    assert!(render(options(&["channel-post", "channel"])?).is_err());
     assert!(render(options(&["private-role", "work"])?).is_err());
     Ok(())
 }
@@ -161,6 +164,45 @@ fn acp_options(grant: &str, extra: &[&str]) -> Result<Options> {
         .into_iter()
         .chain(extra.iter().copied()),
     )?)
+}
+
+#[test]
+fn registered_post_worker_cannot_read_channels_or_approve_its_own_request() -> Result<()> {
+    let block = render(acp_options(
+        "acp-client",
+        &[
+            "--caller",
+            "remy",
+            "--connection",
+            "worker",
+            "--grant",
+            "peer",
+            "--grant",
+            "tool-permission",
+            "--grant",
+            "channel-post",
+            "--acp-replies",
+        ],
+    )?)?;
+    let team = block
+        .publish
+        .allow
+        .iter()
+        .filter(|s| s.contains("TeamChannelService") || s.contains("TeamToolPermissionService"))
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        team,
+        BTreeSet::from([
+            "peer.v1.remy.TeamChannelService.PostToChannel",
+            "peer.v1.remy.TeamToolPermissionService.RequestSessionToolPermission",
+            "peer.v1.remy.TeamToolPermissionService.GetSessionToolPermission",
+            "peer.v1.remy.TeamToolPermissionService.WithdrawSessionToolPermission",
+            "peer.v1.remy.TeamToolPermissionService.ConsumeSessionToolPermission",
+        ])
+    );
+    assert!(block.subscribe.allow.iter().any(|s| s == "_INBOX.demo.remy.worker.>"));
+    Ok(())
 }
 
 #[test]

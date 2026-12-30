@@ -189,6 +189,66 @@ fn expected_assignment_rejects_mismatched_or_mixed_batches_before_side_effects()
     Ok(())
 }
 
+#[test]
+fn expected_post_accepts_the_pinned_original_singleton() -> Result<()> {
+    let prepared = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, None)]);
+    let pin = OnceMode::ExpectedPost {
+        handoff: &MessageId::new(REQUEST)?,
+        sender: &PeerId::parse(LEAD)?,
+    };
+    let (batch, message) = pin.accept_prepared(&attachment(), &prepared)?;
+    assert_eq!(batch.message_ids, [REQUEST]);
+    assert_eq!(message.metadata.message_id.as_deref(), Some(REQUEST));
+    assert!(message.metadata.reply_to_message_id.is_none());
+    assert_eq!(message.metadata.sender_peer_id.as_deref(), Some(LEAD));
+    assert_eq!(message.metadata.recipient_peer_id.as_deref(), Some(REVIEWER));
+    Ok(())
+}
+
+#[test]
+fn expected_post_rejects_mismatched_or_mixed_batches_before_side_effects() -> Result<()> {
+    let pin = OnceMode::ExpectedPost {
+        handoff: &MessageId::new(REQUEST)?,
+        sender: &PeerId::parse(LEAD)?,
+    };
+    let attachment = attachment();
+    for messages in [
+        vec![matching_assignment("", LEAD, REVIEWER, None)],
+        vec![matching_assignment(OTHER, LEAD, REVIEWER, None)],
+        vec![matching_assignment(REQUEST, REVIEWER, REVIEWER, None)],
+        vec![matching_assignment(REQUEST, LEAD, LEAD, None)],
+        vec![matching_reply(Some(REQUEST), REPLY, LEAD, REVIEWER)],
+        vec![
+            matching_assignment(REQUEST, LEAD, REVIEWER, None),
+            matching_assignment(OTHER, LEAD, REVIEWER, None),
+        ],
+    ] {
+        assert!(pin.accept_prepared(&attachment, &prepared_response(messages)).is_err());
+    }
+
+    let mut reply_to = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, None)]);
+    reply_to.messages[0]
+        .metadata
+        .get_or_insert_default()
+        .reply_to_message_id = Some(OTHER.into());
+    assert!(pin.accept_prepared(&attachment, &reply_to).is_err());
+
+    let mut acknowledged = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, None)]);
+    acknowledged
+        .batch
+        .get_or_insert_default()
+        .acknowledged_at
+        .get_or_insert_default();
+    assert!(pin.accept_prepared(&attachment, &acknowledged).is_err());
+
+    let mut empty = prepared_response(vec![matching_assignment(REQUEST, LEAD, REVIEWER, None)]);
+    empty.messages.clear();
+    empty.batch.get_or_insert_default().message_ids.clear();
+    assert!(pin.accept_prepared(&attachment, &empty).is_err());
+
+    Ok(())
+}
+
 fn receipt(
     status: peer::MessageStatus,
     reply_id: &str,

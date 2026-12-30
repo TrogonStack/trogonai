@@ -1,5 +1,6 @@
 mod acp_tests;
 mod packaged_tests;
+mod run_post_tests;
 
 use super::*;
 use crate::console::constants::CHANNEL;

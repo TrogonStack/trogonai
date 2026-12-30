@@ -9,7 +9,8 @@ use trogon_nats::{DottedNatsToken, Location, NKeySeed, NatsAuth, NatsConfig, Nat
 use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_team_nats::ToolOperationInventory;
 
-use super::constants::{CA, CONNECT_TIMEOUT, CREDS, INBOX_PREFIX, NKEY, URL};
+mod constants;
+use constants::{CA, CONNECT_TIMEOUT, CREDS, INBOX_PREFIX, NKEY, URL};
 
 /// Open a read-only `TEAM_TOOL_OPERATIONS` inventory over dedicated TLS credentials.
 pub(super) async fn open() -> Result<ToolOperationInventory> {
@@ -83,4 +84,5 @@ fn absolute_file(raw: &str) -> Result<Location> {
 }
 
 #[cfg(test)]
+#[path = "operations_reader_tests.rs"]
 mod tests;

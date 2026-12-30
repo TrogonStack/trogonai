@@ -598,6 +598,8 @@ the generated block is the connection's reply inbox.
 | --- | --- |
 | `peer` | Enrollment, heartbeat, detach, roster, send, status, batch preparation and acknowledgment |
 | `channel` | List, join, leave, read, post and advance a reader cursor |
+| `channel-post` | Post as an existing member without channel reads or membership changes |
+| `tool-permission` | Request, read, withdraw and consume a single-use approval. Only a signed person can decide. |
 | `work` | List, get, claim, renew and complete ordinary work |
 | `private-role` | List, get, claim private work and complete it |
 | `job` | Get a job, submit a step result and submit a review |
@@ -605,8 +607,9 @@ the generated block is the connection's reply inbox.
 | `acp-client` | Prompt and cancel one Session, receive client operations and read its dedicated streams |
 | `acp-responder` | Consume commands on one dedicated prefix and publish text updates and responses for one Session |
 
-The command rejects duplicate grants and combining `work` with
-`private-role`. Use separate connections for those workers. The host
+The command rejects duplicate grants, combining `channel` with
+`channel-post` and combining `work` with `private-role`.
+Use separate connections for those workers. The host
 still checks the current assignment, membership and operation policy.
 
 ### Separate the review worker from the ACP responder
@@ -1692,6 +1695,64 @@ The host cancels the form if it cannot confirm the post. Cancellation
 does not distinguish a refusal from a lost receipt. If the turn stops during
 review or dispatch, check permission history and the channel before
 repeating any action. Ending the prompt cannot undo a committed post.
+
+### Run a private assignment with one optional channel post
+
+Use `team-peer run-post` for one original assignment in a dedicated
+inbox. The execution owner must know the sender's Peer ID, the accepted
+message ID and the exact public text before starting the worker. Keep the
+private assignment and reply out of the public text. Join the channel
+separately and get its current revision.
+
+Give the trusted worker its own credentials and a separate
+[operations reader](#post-a-registered-channel-message-after-approval).
+Generate the worker's permissions with this command.
+
+```sh
+team-grants --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --grant peer --grant channel-post \
+  --grant tool-permission --grant acp-client --acp-replies \
+  --acp-prefix "$ACP_PREFIX" --acp-session "$NATIVE_SESSION_ID"
+```
+
+The post grant allows direct writes to joined channels. Keep it in the
+executor. Give the [separate responder](#separate-the-review-worker-from-the-acp-responder)
+only `--grant acp-responder` with `--acp-elicitation` for this Session.
+
+Start the worker with private input and output pipes owned by the trusted
+executor. Keep its input open until the owner has registered the operation.
+
+```sh
+team-peer --tenant "$TENANT_ID" --caller "$CALLER_ID" \
+  --connection "$CONNECTION_ID" --installation "$INSTALLATION_ID" \
+  --session "$NATIVE_SESSION_ID" --collaboration "$COLLABORATION_REF" \
+  run-post --acp-prefix "$ACP_PREFIX" --from "$SENDER_PEER_ID" \
+  --handoff "$HANDOFF_ID" --broker-account "$BROKER_ACCOUNT" \
+  --project "$PROJECT" --team "$TEAM" --channel "$CHANNEL"
+```
+
+1. Read one JSON line from the worker after it reserves the turn. Check
+   `peer_id`, `connector_id`, `generation`, `handoff_id` and `reserved_turn`
+   against the live assignment. A previously committed reply can complete
+   without a new reservation or a registration request.
+1. Use the reserved attempt and both Agent revisions to derive the
+   [attachment ID](#decide-whether-one-tool-call-may-run).
+   Compute the digests with `team-channel post-digests` without mentions
+   or a reply ID. [Register the operation](#register-the-operation-and-authorize-its-reviewer)
+   and have the policy owner authorize the reviewer.
+1. Send one JSON object of at most 16 KiB to standard input and close
+   the pipe. Supply the registration receipt's `operation_id` and
+   `operation_revision`, the channel's `revision`, and the original
+   `request_id` and `text`. Both revisions are positive integers. Preserve
+   every byte of the text, including any final newline.
+1. If the responder requests the post, review it in **Tool permission**.
+   Registration, review and the prompt share the 120-second turn limit.
+   Have the original sender consume and acknowledge the private reply.
+
+A successful exit confirms the private handoff. The responder can finish
+without requesting a post. Verify the channel separately. After a timeout
+or interruption, reconcile the post, permission and reply histories before
+authorizing another attempt.
 
 ### Trace delivery and Work separately
 
@@ -3057,7 +3118,7 @@ once each. With both options, expect five passes and fourteen completions.
 mise run teams:live-handoff --apple --host-replacement --decline
 ```
 
-To check both ways of issuing an assignment, run the full suite.
+To check both ways of issuing an assignment, run the full managed Session suite.
 
 ```sh
 mise run teams:live-handoff --apple --all
@@ -3076,6 +3137,24 @@ twenty-one completions.
 The issuer and TLS provider endpoints are local test participants.
 These checks cover delivery and operator control. They do not assess
 answer quality or exercise a deployed identity provider.
+
+### Verify a signed post during a private handoff
+
+Run the packaged worker cases separately from the managed Session checks.
+
+```sh
+mise run teams:live-handoff --apple --channel-post
+```
+
+Expect two passes, four model completions and no ignored tests. A test
+responder requests the registered post. A local Console identity signs
+the decision. The model writes the private messages. The trusted executor
+supplies the public text independently.
+
+- Approval publishes one post. Quinn receives Remy's private reply and
+  acknowledges it. Each of the three model roles runs once.
+- Denial leaves the channel empty and stops the worker. Only the
+  assignment author runs.
 
 ### Check worker recovery and Session ownership
 
