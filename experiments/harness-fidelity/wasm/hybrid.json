@@ -1,0 +1,13 @@
+{
+  "agent": "editor-with-fallback",
+  "revision": 1,
+  "settings": {
+    "opening": "Pi",
+    "command": "FreeHand",
+    "history": "FreeHand",
+    "file_tools": true,
+    "transcript": true,
+    "system_guidance": true,
+    "completion": true
+  }
+}

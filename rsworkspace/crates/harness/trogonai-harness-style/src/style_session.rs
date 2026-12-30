@@ -9,12 +9,13 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use trogonai_harness_acp::embedding::{Disposition, SessionRuntime};
+use trogonai_harness_acp::embedding::{CommandResult, Disposition, SessionRuntime, TurnTask};
 use trogonai_harness_agent::model_call_hook::ModelCallHook;
 use trogonai_harness_config::PromptPolicy;
 use trogonai_harness_host::FileSystem;
 use trogonai_harness_host::http::HttpTransport;
 use trogonai_harness_output::session_event::{SessionEvent, SessionObserver, TextOrigin};
+use trogonai_harness_types::path::is_absolute;
 use trogonai_harness_types::{SessionId, TurnId, TurnPresentationOutcome};
 
 use crate::instructions::{
@@ -54,9 +55,12 @@ pub struct Reply {
 /// Why a style session did not start or a prompt did not finish.
 #[derive(Debug, thiserror::Error)]
 pub enum StyleSessionError {
-    /// The session keeps no files on disk, so it has nowhere to put the style's files.
+    /// Neither the runtime nor the caller supplied a directory for the style's files.
     #[error("the session keeps no files on disk")]
     NoDirectory,
+    /// The caller supplied a relative path or a directory inside the workspace.
+    #[error("the portable session needs an absolute private directory outside the workspace")]
+    InvalidDirectory,
     /// The workspace's guidance file exists and could not be used.
     #[error(transparent)]
     Instructions(#[from] InstructionsError),
@@ -72,6 +76,39 @@ pub enum StyleSessionError {
 }
 
 impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
+    /// Start a portable session with a private directory in the granted filesystem.
+    ///
+    /// The caller owns the directory and keeps it separate from the workspace.
+    /// A runtime with its own session directory continues to use it.
+    ///
+    /// # Errors
+    /// Fails if the private directory is invalid or a selected guidance file cannot be read.
+    pub async fn start_in(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        workspace: &Path,
+        directory: &Path,
+    ) -> Result<Self, StyleSessionError> {
+        let discovery = InstructionDiscovery::workspace_root(workspace, style.instruction_files);
+        Self::take_over(style, runtime, files, &discovery, None, 0, Some(directory)).await
+    }
+
+    /// Resume a portable session with the same private directory as [`Self::start_in`].
+    ///
+    /// # Errors
+    /// Fails if the private directory is invalid or a selected guidance file cannot be read.
+    pub async fn resume_in(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        workspace: &Path,
+        directory: &Path,
+    ) -> Result<Self, StyleSessionError> {
+        let discovery = InstructionDiscovery::workspace_root(workspace, style.instruction_files);
+        Self::take_over(style, runtime, files, &discovery, None, 1, Some(directory)).await
+    }
+
     /// Takes over `runtime`, an open session, and runs it as `style` says.
     ///
     /// The style's files go in the session's own directory. The guidance file
@@ -108,7 +145,7 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         files: Arc<dyn FileSystem>,
         discovery: &InstructionDiscovery<'_>,
     ) -> Result<Self, StyleSessionError> {
-        Self::take_over(style, runtime, files, discovery, None, 0).await
+        Self::take_over(style, runtime, files, discovery, None, 0, None).await
     }
 
     /// Like [`Self::start_with_discovery`], composing `opening` for the first prompt
@@ -125,7 +162,7 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         opening: &Opening<'_>,
     ) -> Result<Self, StyleSessionError> {
         let composed = compose_opening(files.as_ref(), discovery, opening).await?;
-        Self::take_over(style, runtime, files, discovery, Some(composed), 0).await
+        Self::take_over(style, runtime, files, discovery, Some(composed), 0, None).await
     }
 
     /// Takes over `runtime`, a session loaded again after an earlier run
@@ -162,7 +199,7 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         files: Arc<dyn FileSystem>,
         discovery: &InstructionDiscovery<'_>,
     ) -> Result<Self, StyleSessionError> {
-        Self::take_over(style, runtime, files, discovery, None, 1).await
+        Self::take_over(style, runtime, files, discovery, None, 1, None).await
     }
 
     /// Like [`Self::resume_with_discovery`], composing `opening` again so a
@@ -179,7 +216,35 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         opening: &Opening<'_>,
     ) -> Result<Self, StyleSessionError> {
         let composed = compose_opening(files.as_ref(), discovery, opening).await?;
-        Self::take_over(style, runtime, files, discovery, Some(composed), 1).await
+        Self::take_over(style, runtime, files, discovery, Some(composed), 1, None).await
+    }
+
+    /// Compose an opening with granted host facts and portable session storage.
+    /// On resume, first-user guidance is already present in the retained history.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::start_with_opening`] and rejects a
+    /// private directory inside the workspace.
+    pub async fn open_in(
+        style: &Style,
+        runtime: SessionRuntime<T>,
+        files: Arc<dyn FileSystem>,
+        discovery: &InstructionDiscovery<'_>,
+        opening: &Opening<'_>,
+        directory: &Path,
+        resume: bool,
+    ) -> Result<Self, StyleSessionError> {
+        let composed = compose_opening(files.as_ref(), discovery, opening).await?;
+        Self::take_over(
+            style,
+            runtime,
+            files,
+            discovery,
+            Some(composed),
+            u64::from(resume),
+            Some(directory),
+        )
+        .await
     }
 
     async fn take_over(
@@ -189,9 +254,9 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         discovery: &InstructionDiscovery<'_>,
         opening: Option<OpeningContext>,
         prompted: u64,
+        private_directory: Option<&Path>,
     ) -> Result<Self, StyleSessionError> {
-        let directory = runtime.directory().ok_or(StyleSessionError::NoDirectory)?;
-        let paths = SessionFiles::in_directory(&directory);
+        let paths = session_files(runtime.directory().as_deref(), private_directory, discovery.workspace)?;
         let discovered = discover_instructions(files.as_ref(), discovery).await?;
         let instructions = discovered.first().map(DiscoveredInstruction::as_instructions);
         let policy = (style.definition)(&paths).policy();
@@ -243,6 +308,11 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         self.runtime.id()
     }
 
+    /// Install a source event observer alongside the style's reply collection.
+    pub fn observe(&self, observer: Rc<dyn SessionObserver>) {
+        *self.observed.listener.borrow_mut() = Some(observer);
+    }
+
     /// Where this session keeps the style's files.
     #[must_use]
     pub const fn paths(&self) -> &SessionFiles {
@@ -261,6 +331,16 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         self.instructions.as_ref()
     }
 
+    /// Answer a permission request received through [`Self::observe`].
+    pub fn respond_permission(
+        &self,
+        request_id: &str,
+        permission_id: trogonai_harness_output::session_event::PermissionRequestId,
+        choice: trogonai_harness_acp::prompt::permission_option::PermissionOption,
+    ) -> trogonai_harness_acp::embedding::CommandResult {
+        self.runtime.respond_permission(request_id, permission_id, choice)
+    }
+
     /// Runs `text` to the end and returns the model's final answer.
     ///
     /// # Errors
@@ -276,6 +356,27 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
         let request_id = format!("{PROMPT_REQUEST_PREFIX}{index}");
         self.observed.begin();
         let (admitted, task) = self.runtime.prompt(&request_id, &text, &[]).await;
+        self.finish(&request_id, admitted, task).await
+    }
+
+    /// Continue a journaled turn after reopening in a host with no prior output.
+    /// The runtime checks the captured authority and recovers the original input.
+    ///
+    /// # Errors
+    /// Fails if the runtime refuses recovery or the resumed turn fails.
+    pub async fn resume_in_fresh_host(&self) -> Result<Reply, StyleSessionError> {
+        let request_id = format!("style-resume-{}", self.prompts.get());
+        self.observed.begin();
+        let (admitted, task) = self.runtime.resume_in_fresh_host(&request_id).await;
+        self.finish(&request_id, admitted, task).await
+    }
+
+    async fn finish(
+        &self,
+        request_id: &str,
+        admitted: CommandResult,
+        task: Option<TurnTask>,
+    ) -> Result<Reply, StyleSessionError> {
         let Some(task) = task else {
             return Err(StyleSessionError::Refused(
                 admitted
@@ -284,7 +385,7 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
             ));
         };
         task.await;
-        let finished = self.runtime.result(&request_id);
+        let finished = self.runtime.result(request_id);
         let observed = self.observed.take();
         match (finished.disposition, observed.failure) {
             (Disposition::Accepted, None) => Ok(Reply {
@@ -302,6 +403,26 @@ impl<T: HttpTransport + Clone + 'static> StyleSession<T> {
     pub fn close(self) {
         self.runtime.close();
     }
+}
+
+fn session_files(
+    runtime_directory: Option<&Path>,
+    private_directory: Option<&Path>,
+    workspace: &Path,
+) -> Result<SessionFiles, StyleSessionError> {
+    if let Some(directory) = runtime_directory {
+        return Ok(SessionFiles::in_directory(directory));
+    }
+    let directory = private_directory.ok_or(StyleSessionError::NoDirectory)?;
+    if [directory, workspace]
+        .iter()
+        .any(|path| !is_absolute(path) || path.components().any(|part| part == std::path::Component::ParentDir))
+        || directory.starts_with(workspace)
+        || workspace.starts_with(directory)
+    {
+        return Err(StyleSessionError::InvalidDirectory);
+    }
+    Ok(SessionFiles::in_directory(directory))
 }
 
 /// The prompt text after the style's guidance placement.
@@ -335,6 +456,7 @@ pub(super) fn prompt_with_opening(index: u64, opening: Option<&OpeningContext>, 
 #[derive(Default)]
 struct Observed {
     turn: RefCell<Turn>,
+    listener: RefCell<Option<Rc<dyn SessionObserver>>>,
 }
 
 #[derive(Default)]
@@ -356,7 +478,11 @@ impl Observed {
 }
 
 impl SessionObserver for Observed {
-    fn observe(&self, _session_id: &SessionId, _turn_id: TurnId, event: SessionEvent) {
+    fn observe(&self, session_id: &SessionId, turn_id: TurnId, event: SessionEvent) {
+        let listener = self.listener.borrow().clone();
+        if let Some(listener) = listener {
+            listener.observe(session_id, turn_id, event.clone());
+        }
         let mut turn = self.turn.borrow_mut();
         match event {
             SessionEvent::TextChunk {

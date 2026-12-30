@@ -52,8 +52,14 @@ impl ActiveSessionState {
     ) -> Result<(), String> {
         let mut log = self.log.lock().await;
         let Some(writable) = log.as_mut() else {
-            // A session with no native log keeps the contract for the
-            // connection only; there is nowhere durable to put it.
+            if self.wasm.borrow().is_some() {
+                return self
+                    .history_turn_committer
+                    .commit_task_contract(self, host, record)
+                    .await
+                    .map_err(|error| error.to_string());
+            }
+            // A transient session holds its contract for this connection only.
             return Ok(());
         };
         let cancel = trogonai_harness_host::CancelToken::new();
@@ -89,14 +95,16 @@ impl ActiveSessionState {
         // another, never let a later prompt run held to nothing.
         let given = self.contract_request.borrow().clone();
         let held = self.decide_task_contract(host, workspace_root, given).await?;
+        if let Some(active) = &held {
+            self.persist_task_contract(host, active.record()).await?;
+        }
         self.contract_request.borrow_mut().take();
         self.contract_started.set(true);
         let Some(active) = held else {
             return Ok(());
         };
-        let record = active.record();
         self.contract.hold(Arc::new(active));
-        self.persist_task_contract(host, record).await
+        Ok(())
     }
 
     /// The contract the session's prompts are held to from now on, if any.
@@ -111,7 +119,8 @@ impl ActiveSessionState {
             .lock()
             .await
             .as_ref()
-            .and_then(|writable| writable.state().task_contract.current().cloned());
+            .and_then(|writable| writable.state().task_contract.current().cloned())
+            .or_else(|| self.wasm.borrow().as_ref()?.state.task_contract.current().cloned());
         let start = contract_start(stored, given).map_err(|conflict| format!("ContractConflict: {conflict}"))?;
         if start == ContractStart::Unheld {
             return Ok(None);

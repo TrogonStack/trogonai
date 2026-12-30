@@ -48,13 +48,44 @@ fn refusal(arguments: Value) -> String {
 }
 
 #[test]
-fn a_run_command_executes_at_the_workspace_root() {
+fn browser_shell_executes_only_the_admitted_workspace_command() {
     let recorder = Arc::new(Recorder::default());
     let tool = BrowserWorkspaceShell::new(recorder.clone());
+    use trogonai_harness_permissions::command_effect::TargetOs;
+    use trogonai_harness_tooling::command_admission::{CommandContext, ShellAuthorizationSource};
+    let mut request = CommandContext::new("pwd", "/work", false, TargetOs::Linux);
+    let bind = |request: &CommandContext| {
+        tool.with_execution_authority(&CommandExecutionAuthority::ShellAllowed {
+            fingerprint: AdmissionFingerprint::new(request),
+            source: ShellAuthorizationSource::InteractiveOnce,
+        })
+    };
+    let args = json!({"action":"run","command":"pwd"});
+    assert!(block_on(tool.call(args.clone(), &context())).is_err());
+    assert!(bind(&request).is_none());
+    request.environment = trogonai_harness_contracts::CommandEnvironment::WorkspaceClean;
+    assert!(
+        tool.with_execution_authority(&CommandExecutionAuthority::DirectOnly(AdmissionFingerprint::new(
+            &request
+        )))
+        .is_none()
+    );
+    request.background = true;
+    assert!(bind(&request).is_none());
+    request.background = false;
+    request.execution_mode = CommandExecutionMode::Tty;
+    assert!(bind(&request).is_none());
+    request.execution_mode = CommandExecutionMode::Captured;
+    let tool = bind(&request).expect("the browser shell accepts clean captured commands");
+    let mut other = context();
+    other.workspace_roots = vec!["/other".into()];
+    assert!(block_on(tool.call(args, &other)).is_err());
+    assert!(block_on(tool.call(json!({"action":"run","command":"ls"}), &context())).is_err());
     let outcome = block_on(tool.call(json!({ "action": "run", "command": "pwd" }), &context()))
         .expect("a workspace command runs");
     assert_eq!(outcome.content, "pwd");
     let commands = recorder.commands.lock().expect("the recorder");
+    assert_eq!(commands.len(), 1);
     assert_eq!(commands[0].cwd, PathBuf::from("/work"));
     assert_eq!(commands[0].profile, None);
     assert_eq!(tool.captured_command_host(), CapturedCommandHost::WorkspaceClean);

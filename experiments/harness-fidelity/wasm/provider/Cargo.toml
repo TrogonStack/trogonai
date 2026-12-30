@@ -1,0 +1,13 @@
+[package]
+name = "trial-provider"
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "=0.64.0"
+serde_json = "=1.0.157"

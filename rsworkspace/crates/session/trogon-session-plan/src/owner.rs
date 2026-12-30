@@ -1,7 +1,7 @@
 use crate::{
     decoder::DecodedPlan,
     error::PlanError,
-    wire::{agent, plan, session},
+    wire::{agent, session},
 };
 use std::future::Future;
 use trogon_identity_types::SubjectPrincipal;
@@ -41,17 +41,7 @@ pub enum DelegationSource<'a> {
     },
 }
 
-pub trait RuntimePlanInterpreter: Send + Sync {
-    fn implementation(&self) -> &agent::AgentImplementation;
-    fn settings_contract(&self) -> &agent::ConfigurationContractRef;
-    fn settings_type_url(&self) -> &str;
-    fn execution_contract(&self) -> &agent::ConfigurationContractRef;
-    fn validate_and_project(
-        &self,
-        original: &agent::AgentConfiguration,
-        plan: &plan::SessionExecutionPlan,
-    ) -> Result<agent::NativeConfiguration, PlanError>;
-}
+pub use crate::source::RuntimePlanInterpreter;
 
 /// Implemented at the actual resource owners. Source bytes and registration
 /// metadata remain usable only while this original authority remains live.

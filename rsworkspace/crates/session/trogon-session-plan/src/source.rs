@@ -1,29 +1,84 @@
+#[cfg(feature = "native")]
+use crate::owner::PlanSourceLease;
 use crate::{
     decoder::{DecodedPlan, RegisteredPlanDecoder},
     error::PlanError,
-    owner::PlanSourceLease,
     shape, variables,
     wire::{agent, plan, session},
 };
 use sha2::{Digest as _, Sha256};
 use std::collections::BTreeSet;
+#[cfg(feature = "native")]
 use trogon_session_store::{SessionAdmissionLease, SessionKey};
 
+pub trait RuntimePlanInterpreter: Send + Sync {
+    fn implementation(&self) -> &agent::AgentImplementation;
+    fn settings_contract(&self) -> &agent::ConfigurationContractRef;
+    fn settings_type_url(&self) -> &str;
+    fn execution_contract(&self) -> &agent::ConfigurationContractRef;
+    fn validate_and_project(
+        &self,
+        original: &agent::AgentConfiguration,
+        plan: &plan::SessionExecutionPlan,
+    ) -> Result<agent::NativeConfiguration, PlanError>;
+}
+
+/// Independent owner inputs for a registered extension with no managed resources.
+/// The caller must hold current authority for the entire operation. The interpreter
+/// must verify the working directory and filesystem contract against its bindings.
+#[derive(Clone, Copy)]
+pub struct RegisteredPlanInputs<'a> {
+    pub session_id: &'a str,
+    pub project_id: &'a str,
+    pub checkout: &'a session::CheckoutRef,
+    pub revision: &'a agent::AgentRevisionRef,
+    pub original_configuration: &'a [u8],
+    pub interpreter: &'a dyn RuntimePlanInterpreter,
+}
+
+impl RegisteredPlanDecoder {
+    /// Admit an immutable plan against a trusted registration. The result does
+    /// not confer caller, lifecycle or storage authority.
+    pub fn admit_registered(
+        &self,
+        stored: &session::StoredSessionExecutionPlan,
+        inputs: RegisteredPlanInputs<'_>,
+    ) -> Result<DecodedPlan, PlanError> {
+        let decoded = self.decode(stored)?;
+        let plan = decoded.value();
+        project(&decoded, inputs.session_id, inputs.checkout, None)?;
+        unmanaged(plan)?;
+        if !plan.dependencies.is_empty() {
+            return Err(PlanError::UnsupportedRuntime);
+        }
+        verify_binding(plan, inputs.revision, inputs.project_id, None)?;
+        verify_configuration(self, plan, inputs.original_configuration, inputs.interpreter)?;
+        Ok(decoded)
+    }
+}
+
+fn unmanaged(plan: &plan::SessionExecutionPlan) -> Result<(), PlanError> {
+    if !matches!(
+        plan.model_access.profile,
+        Some(plan::model_access_profile::Profile::NoManagedAccess(_))
+    ) {
+        return Err(PlanError::UnsupportedRuntime);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "native")]
 pub(crate) fn verify<L: PlanSourceLease>(
     decoder: &RegisteredPlanDecoder,
     decoded: &DecodedPlan,
     source: &L,
 ) -> Result<(), PlanError> {
     live(source)?;
-    if !matches!(
-        decoded.value().model_access.profile,
-        Some(plan::model_access_profile::Profile::NoManagedAccess(_))
-    ) {
-        return Err(PlanError::UnsupportedRuntime);
-    }
+    unmanaged(decoded.value())?;
     verify_runtime(decoder, decoded, source).map(|_| ())
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn verify_runtime<L: PlanSourceLease>(
     decoder: &RegisteredPlanDecoder,
     decoded: &DecodedPlan,
@@ -31,6 +86,18 @@ pub(crate) fn verify_runtime<L: PlanSourceLease>(
 ) -> Result<agent::AgentConfiguration, PlanError> {
     live(source)?;
     let plan = decoded.value();
+    verify_binding(plan, source.revision(), source.project_id(), source.candidate())?;
+    let configuration = verify_configuration(decoder, plan, source.original_configuration()?, source.interpreter())?;
+    live(source)?;
+    Ok(configuration)
+}
+
+fn verify_binding(
+    plan: &plan::SessionExecutionPlan,
+    revision: &agent::AgentRevisionRef,
+    project_id: &str,
+    candidate: Option<&session::CandidateRef>,
+) -> Result<(), PlanError> {
     if plan.candidate.is_set()
         || plan.work.is_set()
         || !matches!(
@@ -40,14 +107,22 @@ pub(crate) fn verify_runtime<L: PlanSourceLease>(
     {
         return Err(PlanError::UnsupportedRuntime);
     }
-    if plan.agent_revision.as_option() != Some(source.revision())
-        || plan.candidate.as_option() != source.candidate()
-        || plan.project_id.value != source.project_id()
+    if plan.agent_revision.as_option() != Some(revision)
+        || plan.candidate.as_option() != candidate
+        || plan.project_id.value != project_id
     {
         return Err(PlanError::OriginalSourceMismatch);
     }
-    let original = source.original_configuration()?;
-    if original.is_empty() || original.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES {
+    Ok(())
+}
+
+fn verify_configuration(
+    decoder: &RegisteredPlanDecoder,
+    plan: &plan::SessionExecutionPlan,
+    original: &[u8],
+    interpreter: &dyn RuntimePlanInterpreter,
+) -> Result<agent::AgentConfiguration, PlanError> {
+    if original.is_empty() || original.len() > crate::MAX_AGENT_CONFIGURATION_BYTES {
         return Err(PlanError::Limit);
     }
     let actual: [u8; 32] = Sha256::digest(original).into();
@@ -55,7 +130,6 @@ pub(crate) fn verify_runtime<L: PlanSourceLease>(
         return Err(PlanError::OriginalSourceMismatch);
     }
     let configuration = decoder.decode_agent_configuration(original)?;
-    let interpreter = source.interpreter();
     if configuration.runtime.as_option() != plan.implementation.as_option()
         || configuration.runtime.as_option() != Some(interpreter.implementation())
         || plan.runtime_settings.contract.as_option() != Some(interpreter.settings_contract())
@@ -84,17 +158,26 @@ pub(crate) fn verify_runtime<L: PlanSourceLease>(
     if plan.effective_runtime_configuration.as_option() != Some(&expected) {
         return Err(PlanError::OriginalSourceMismatch);
     }
-    live(source)?;
     Ok(configuration)
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn projection(
     plan: &DecodedPlan,
     key: &SessionKey,
     checkout: &session::CheckoutRef,
     candidate: Option<&session::CandidateRef>,
 ) -> Result<(), PlanError> {
-    if plan.value().session_id.as_deref() != Some(key.session_id())
+    project(plan, key.session_id(), checkout, candidate)
+}
+
+fn project(
+    plan: &DecodedPlan,
+    session_id: &str,
+    checkout: &session::CheckoutRef,
+    candidate: Option<&session::CandidateRef>,
+) -> Result<(), PlanError> {
+    if plan.value().session_id.as_deref() != Some(session_id)
         || plan.value().working_directory.checkout.as_option() != Some(checkout)
         || plan.value().candidate.as_option() != candidate
     {
@@ -103,6 +186,7 @@ pub(crate) fn projection(
     Ok(())
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn live<L: SessionAdmissionLease>(lease: &L) -> Result<(), PlanError> {
     lease.require_live().map_err(|_| PlanError::AuthorityWithdrawn)?;
     if std::time::Instant::now() >= lease.deadline() {
@@ -177,6 +261,7 @@ fn declarations(configuration: &agent::AgentConfiguration, plan: &plan::SessionE
     Ok(())
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn selected_delegate<'a, L: PlanSourceLease>(
     decoder: &RegisteredPlanDecoder,
     parent: &'a DecodedPlan,

@@ -725,7 +725,7 @@ impl SessionToolResults {
     #[must_use]
     pub fn with_shell_session(mut self, provider: &str, model: &str, reasoning: Option<&str>) -> Self {
         let directory = std::path::Path::new(&self.display_session_path);
-        if directory.is_absolute() {
+        if trogonai_harness_types::path::is_absolute(directory) {
             self.shell = Some(ShellSession {
                 log: directory.join(trogonai_harness_session::log_markers::EVENTS_FILE),
                 provider: provider.to_owned(),

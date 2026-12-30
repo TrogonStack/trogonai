@@ -1,0 +1,46 @@
+package trogon:trial@0.1.0;
+
+interface utility {
+    record substitution {
+        source: string,
+        replacement: string,
+    }
+
+    variant operation {
+        cat,
+        exact-line(string),
+        fixed-string(string),
+        head(u32),
+        tail(u32),
+        count-lines,
+        count-bytes,
+        echo(string),
+        succeed,
+        fail,
+        substitute(list<substitution>),
+    }
+
+    enum connector { always, on-success, on-failure, pipe }
+
+    record step {
+        connector: connector,
+        /// A pipe consumes the preceding stdout. Literal and status commands need no file.
+        file: option<string>,
+        action: operation,
+    }
+
+    record outcome {
+        exit-code: s32,
+        stdout: string,
+        proposed-write: option<string>,
+    }
+
+    /// Parse the entire command list before any file access.
+    compile: func(script: string) -> result<list<step>, string>;
+    /// Operate on one bounded UTF-8 snapshot. Only the caller can commit a write.
+    execute: func(action: operation, contents: string) -> result<outcome, string>;
+}
+
+world commands {
+    export utility;
+}

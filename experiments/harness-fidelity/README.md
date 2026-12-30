@@ -1,5 +1,17 @@
 # Harness fidelity experiments
 
+The [WASM-only composition goal](GOAL.md) defines what the harness must
+demonstrate across TrogonAI, Pi, FreeHand and a mixed agent.
+[Add an agent without rebuilding](wasm/README.md#add-an-agent-without-rebuilding)
+and [see which behaviors changed](wasm/plan-results.md).
+[Register a durable agent](wasm/README.md#register-an-agent-in-jetstream)
+and [verify revision pinning](wasm/registry-results.md).
+[Replay the FreeHand and Pi scenarios](wasm/README.md#replay-the-recorded-freehand-and-pi-scenarios)
+and [inspect the replay results](wasm/replay-results.md). The separate
+[composition trial](wasm/results.md) tests a shared edit and restart.
+The native CLI recordings below provide reference evidence. They do not
+qualify as WASM executions.
+
 Compare traces against a fixed inventory of cases. The synthetic client
 exercises the recording and scoring path. It never executes the scripted
 commands, modifies project files through a tool or starts an upstream agent.

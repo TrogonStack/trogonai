@@ -1,0 +1,36 @@
+edition = "2024";
+
+package trogonai.harness.fidelity.v1alpha1;
+
+// Behavior owned by the linked trial component. Session inputs, live grants
+// and provider access are supplied separately.
+message HarnessSettings {
+  Opening opening = 1 [features.field_presence = LEGACY_REQUIRED];
+  Command command = 2 [features.field_presence = LEGACY_REQUIRED];
+  History history = 3 [features.field_presence = LEGACY_REQUIRED];
+  bool file_tools = 4 [features.field_presence = LEGACY_REQUIRED];
+  bool transcript = 5 [features.field_presence = LEGACY_REQUIRED];
+  bool system_guidance = 6 [features.field_presence = LEGACY_REQUIRED];
+  bool completion = 7 [features.field_presence = LEGACY_REQUIRED];
+}
+
+enum Opening {
+  OPENING_UNSPECIFIED = 0;
+  OPENING_BUILTIN = 1;
+  OPENING_PI = 2;
+  OPENING_FREE_HAND = 3;
+}
+
+enum Command {
+  COMMAND_UNSPECIFIED = 0;
+  COMMAND_WORKSPACE = 1;
+  COMMAND_PI = 2;
+  COMMAND_FREE_HAND = 3;
+}
+
+enum History {
+  HISTORY_UNSPECIFIED = 0;
+  HISTORY_BUILTIN = 1;
+  HISTORY_PI = 2;
+  HISTORY_FREE_HAND = 3;
+}

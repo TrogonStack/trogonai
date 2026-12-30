@@ -13,6 +13,27 @@ fields, repeated singular fields, conflicting oneofs and duplicate map keys are
 refused before a decoder can discard them. Alternate legal encodings retain
 their distinct original artifact identity.
 
+## Portable registered extensions
+
+Use `default-features = false` to compile the registered decoder,
+runtime interpretation and Agent registry fold without NATS or Tokio.
+The default `native` feature keeps the existing Session store adapters,
+leases and JetStream transports.
+
+`RegisteredPlanDecoder::admit_registered` checks an unmanaged extension
+against independent `RegisteredPlanInputs`. The owner supplies the Session
+and project, exact checkout, revision, original configuration bytes and
+runtime interpreter. The decoder shares the native admission checks for
+original bytes, runtime contracts, variables and effective settings. It
+refuses dependencies, managed routes, work, candidates and platform
+compaction. The interpreter must check the filesystem contract and
+relative path. A successful result retains the original plan bytes.
+
+Use [the WASM example](../../../../experiments/harness-fidelity/wasm/README.md#register-an-agent-in-jetstream)
+to exercise a registered extension. The caller remains responsible for
+authorization and for keeping the owner inputs current. Use `PlanAdmission`
+with live owner leases for native Session store writes.
+
 ## Default admission profile
 
 The default `PlanAdmission` profile admits native runtime settings interpreted by an exact
@@ -96,10 +117,9 @@ runtime registration before exposing owner-provided bytes. `CombinedLease`
 retains independent source, registry and policy leases with the earliest
 deadline and withdrawal from any member. Neither type supplies an owner.
 
-No production Agent registry/configuration, policy or runtime-interpreter client
-is included yet, so this is a checked composition API, not a deployable Broker
-authority. The owner adapters must be real transports or stores; fixture
-implementations are test-only.
+The registry storage adapter below provides durable bytes and ordered
+history. A deployable Broker also needs Session authority, current policy
+and a runtime registration under live leases.
 
 `PlanSourceLease` exposes the original configuration and the exact runtime
 registration under that retained authority. `RuntimePlanInterpreter` must
@@ -145,19 +165,27 @@ and it does not decode `AgentConfiguration`.
 
 `AgentRevisionHistoryConfig` is an explicit stream name, subject prefix and
 replica requirement. It has no production default. The subject binding is
-`{prefix}.{hex(agent_id)}`, exposed through `AgentRevisionSubjects` for a real
-writer and reader to share. This is a proposed storage contract, not an
-observed production convention: no Agent registry service or event producer
-exists in this checkout.
+`{prefix}.{hex(agent_id)}`, shared by the writer and reader through
+`AgentRevisionSubjects`. Provision the protected streams explicitly with
+`provision_agent_revision_history_stream` and
+`provision_agent_configuration_artifact_stream`. Opening an adapter never
+provisions or repairs either stream.
 
-A real Agent writer must provision the protected stream with
-`provision_agent_revision_history_stream` or an equivalent operator path,
-authenticate contract admission and lifecycle commands, append
-`AgentRegistryEvent` payloads through the decider runtime under that exact
-binding, and use expected-revision concurrency. It must also invoke the real
-configuration owner, which stores the original artifact and retains its lease
-before issuing an `AgentConfigurationRef`. Opening a reader never provisions or
-repairs either stream.
+The trusted registration owner reads `AgentRegistrationStorage::history`,
+checks the requested command and supplies the observed subject position
+to `append`. Use `None` only for a new subject. A stream position can
+have gaps and is independent of the revision number. The adapter accepts
+only provisioning and activation, folds the proposed transition against
+current history and checks the configuration reference. It stores the
+original configuration before appending the event with expected stream
+and last subject sequence guards. A race can leave an unreferenced
+artifact. Reconcile against history before retrying an uncertain write.
+
+[The example transport](examples/agent_registry_io.rs) accepts line-delimited
+JSON from a trusted local owner. It gives its caller the writer's storage
+capabilities. Keep it private. The owner must authorize caller, placement,
+public identity and proposal before requesting a write. Storage integrity
+checks cannot establish approval or possession of an identity key.
 
 `AgentRevisionReader` reads the complete subject history from the beginning,
 requires the observed high-watermark to match the last replayed event, rejects

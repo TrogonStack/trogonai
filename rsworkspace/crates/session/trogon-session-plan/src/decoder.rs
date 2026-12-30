@@ -1,9 +1,11 @@
 use buffa::{Message, MessageName};
 use sha2::{Digest as _, Sha256};
 use trogon_proto_preflight::{
-    WireLimits, WireMessageDescriptor, WireMessageMapProfile, WireSchemaPool, WireStringMapProfile, preflight,
-    preflight_with_maps,
+    WireLimits, WireMessageDescriptor, WireMessageMapProfile, WireSchemaPool, WireStringMapProfile, preflight_with_maps,
 };
+
+#[cfg(feature = "native")]
+use trogon_proto_preflight::preflight;
 
 use crate::{
     PlanError, shape,
@@ -15,6 +17,7 @@ pub struct RegisteredPlanDecoder {
     contract: agent::ConfigurationContractRef,
     schema: WireSchemaPool,
     descriptor: WireMessageDescriptor,
+    #[cfg(feature = "native")]
     source_schema: WireSchemaPool,
     string_maps: WireStringMapProfile,
     message_maps: WireMessageMapProfile,
@@ -47,6 +50,7 @@ impl DecodedPlan {
     }
 
     /// Hash the preflighted nested messages exactly as the plan recorded them.
+    #[cfg(feature = "native")]
     pub(crate) fn primary_digests(&self) -> Result<([u8; 32], [u8; 32]), PlanError> {
         fn field(bytes: &[u8], tag: u64) -> Result<&[u8], PlanError> {
             original_field_payload(bytes, tag)?.ok_or(PlanError::InvalidPlan)
@@ -101,6 +105,7 @@ impl RegisteredPlanDecoder {
         Self::registered(contract, Self::compiled_contract())
     }
 
+    #[cfg(feature = "native")]
     pub(crate) fn managed(contract: agent::ConfigurationContractRef) -> Result<Self, PlanError> {
         Self::registered(contract, Self::managed_primary_contract())
     }
@@ -130,6 +135,7 @@ impl RegisteredPlanDecoder {
         let message_maps = schema
             .message_map_profile(&[("google.protobuf.Struct.FieldsEntry", "google.protobuf.Value")])
             .map_err(|_| PlanError::UnsupportedContract)?;
+        #[cfg(feature = "native")]
         let source_schema =
             WireSchemaPool::from_descriptor_set_json(trogonai_proto::session_contracts::FILE_DESCRIPTOR_SET_JSON)
                 .map_err(|_| PlanError::UnsupportedContract)?;
@@ -137,6 +143,7 @@ impl RegisteredPlanDecoder {
             contract,
             schema,
             descriptor,
+            #[cfg(feature = "native")]
             source_schema,
             string_maps,
             message_maps,
@@ -176,7 +183,7 @@ impl RegisteredPlanDecoder {
     }
 
     pub fn decode_agent_configuration(&self, original: &[u8]) -> Result<agent::AgentConfiguration, PlanError> {
-        if original.is_empty() || original.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES {
+        if original.is_empty() || original.len() > crate::MAX_AGENT_CONFIGURATION_BYTES {
             return Err(PlanError::Limit);
         }
         let descriptor = self
@@ -202,6 +209,7 @@ impl RegisteredPlanDecoder {
         .map_err(|_| PlanError::Wire)
     }
 
+    #[cfg(feature = "native")]
     pub(crate) fn require_original<M: Message + MessageName + PartialEq>(
         &self,
         original: &[u8],
@@ -283,6 +291,6 @@ fn varint(bytes: &[u8], offset: &mut usize) -> Result<u64, PlanError> {
     Ok(value | u64::from(final_byte) << 63)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 #[path = "decoder_tests.rs"]
 mod tests;

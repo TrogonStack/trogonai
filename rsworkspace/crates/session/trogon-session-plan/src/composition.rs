@@ -343,9 +343,7 @@ where
         if project_id.is_empty() {
             return Err(PlanError::InvalidPlan);
         }
-        if original_configuration.is_empty()
-            || original_configuration.len() > crate::artifact::MAX_AGENT_CONFIGURATION_BYTES
-        {
+        if original_configuration.is_empty() || original_configuration.len() > crate::MAX_AGENT_CONFIGURATION_BYTES {
             return Err(PlanError::Limit);
         }
         let configuration = revision.configuration.as_option().ok_or(PlanError::InvalidPlan)?;

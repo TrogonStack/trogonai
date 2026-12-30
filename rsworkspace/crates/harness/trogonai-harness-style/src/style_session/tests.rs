@@ -4,6 +4,7 @@ use trogonai_harness_output::session_event::{SessionEvent, SessionObserver, Text
 use trogonai_harness_types::{SessionId, ToolCallId, ToolName, TurnId, TurnPresentationOutcome};
 
 use std::path::Path;
+use std::rc::Rc;
 
 use futures_executor::block_on;
 use trogonai_harness_host::memory::MemoryFileSystem;
@@ -14,7 +15,50 @@ use crate::instructions::{
 use crate::opening::{Opening, OpeningFacts, OpeningKind, SkillCollision, compose_opening};
 use crate::style::InstructionPlacement;
 
-use super::{Observed, prompt_with_discovered, prompt_with_opening};
+use super::{Observed, StyleSessionError, prompt_with_discovered, prompt_with_opening, session_files};
+
+#[test]
+fn a_portable_session_requires_a_private_directory_separate_from_the_workspace() {
+    let root = if cfg!(windows) {
+        Path::new("C:/")
+    } else {
+        Path::new("/")
+    };
+    let work = root.join("work");
+    let workspace = work.as_path();
+    assert!(matches!(
+        session_files(None, None, workspace),
+        Err(StyleSessionError::NoDirectory)
+    ));
+    for directory in [
+        root.to_owned(),
+        work.clone(),
+        work.join("private"),
+        "relative".into(),
+        root.join("private/../work"),
+    ] {
+        assert!(matches!(
+            session_files(None, Some(&directory), workspace),
+            Err(StyleSessionError::InvalidDirectory)
+        ));
+    }
+    let private = root.join("private");
+    let files = session_files(None, Some(&private), workspace).expect("separate storage");
+    assert_eq!(files.transcript().parent(), Some(private.as_path()));
+    let existing = Path::new("/existing");
+    let files = session_files(Some(existing), Some(&private), workspace).expect("runtime owns its directory");
+    assert_eq!(files.transcript().parent(), Some(existing));
+}
+
+#[test]
+fn observing_source_events_preserves_the_style_reply() {
+    let observed = Observed::default();
+    let listener = Rc::new(Observed::default());
+    *observed.listener.borrow_mut() = Some(listener.clone());
+    text(&observed, TextOrigin::Assistant, "done");
+    assert_eq!(observed.take().answer, "done");
+    assert_eq!(listener.take().answer, "done");
+}
 
 fn session() -> SessionId {
     SessionId::new("style-session").expect("fixed session id")

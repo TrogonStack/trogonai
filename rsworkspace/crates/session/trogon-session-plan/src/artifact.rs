@@ -14,10 +14,10 @@ use crate::wire::agent;
 
 mod constants;
 
+use crate::{MAX_AGENT_CONFIGURATION_BYTES, MAX_STORED_AGENT_CONFIGURATION_BYTES};
 use constants::{
     ARTIFACT_ACK_TIMEOUT, ARTIFACT_DUPLICATE_WINDOW, ARTIFACT_STREAM_MAX_BYTES, ARTIFACT_STREAM_MAX_MESSAGES,
 };
-pub use constants::{MAX_AGENT_CONFIGURATION_BYTES, MAX_STORED_AGENT_CONFIGURATION_BYTES};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AgentConfigurationArtifactStoreConfig {

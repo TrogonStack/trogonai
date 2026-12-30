@@ -8,26 +8,66 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["native"]
+native = [
+    "dep:async-nats",
+    "dep:hex",
+    "dep:tokio",
+    "dep:trogon-nats",
+    "dep:trogon-identity-types",
+    "dep:trogon-session-store",
+    "dep:trogon-std",
+    "dep:trogon-decider-runtime",
+    "dep:trogon-decider-nats",
+]
+
 [dependencies]
-async-nats = { workspace = true, features = ["jetstream"] }
+async-nats = { optional = true, workspace = true, features = ["jetstream"] }
 buffa = { workspace = true }
 buffa-types = { workspace = true }
-hex = { workspace = true }
+hex = { optional = true, workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "time"] }
-trogon-nats = { workspace = true }
-trogon-identity-types = { workspace = true }
-trogon-session-store = { path = "../trogon-session-store" }
-trogon-decider-runtime = { workspace = true }
-trogon-decider-nats = { workspace = true }
+tokio = { optional = true, workspace = true, features = ["macros", "time"] }
+trogon-nats = { optional = true, workspace = true }
+trogon-identity-types = { optional = true, workspace = true }
+trogon-session-store = { optional = true, path = "../trogon-session-store" }
+trogon-std = { optional = true, workspace = true }
+trogon-decider-runtime = { optional = true, workspace = true }
+trogon-decider-nats = { optional = true, workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogonai-proto = { workspace = true, features = ["session-contracts"] }
 
 [dev-dependencies]
+serde = { workspace = true }
 trogon-std = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync"] }
 trogon-nats = { workspace = true, features = ["test-support"] }
 base64 = { workspace = true }
+
+[[test]]
+name = "admission"
+required-features = ["native"]
+
+[[test]]
+name = "artifact"
+required-features = ["native"]
+
+[[test]]
+name = "composition"
+required-features = ["native"]
+
+[[test]]
+name = "revision_owner"
+required-features = ["native"]
+
+[[test]]
+name = "registration_storage"
+required-features = ["native"]
+
+[[example]]
+name = "agent_registry_io"
+required-features = ["native"]
