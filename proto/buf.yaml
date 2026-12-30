@@ -28,6 +28,7 @@ lint:
     - STANDARD
     - HTTP_PATH_PACKAGE_VERSION
     - NATS_RPC_SINGLE_SUBJECT
+    - BOUNDED_PROCESS_LIFECYCLE
   except:
     - FIELD_NOT_REQUIRED
   # `status.proto`, `code.proto`, and `error_details.proto` carry what travels

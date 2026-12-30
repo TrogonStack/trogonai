@@ -190,7 +190,13 @@ async fn read_snapshot(file: &workspace_read::File, len: u64) -> Result<Vec<u8>,
 ///
 /// A wrong path is the model's to correct and is answered with the body it
 /// corrects from. A path outside the root is a refusal of authority, and stays
-/// one so the host records it as a denial.
+/// one so the host records it as a denial. The host answers
+/// `PermissionDenied` only for policy: the workspace id was not admitted, or
+/// the root or held file changed under the call. A file the host admitted but
+/// the operating system refused arrives as `Failed` and is answered as
+/// `grep_files` and `glob_files` answer it: the model is told so in the native
+/// words, and the call is not recorded as a permission denial it could argue
+/// with.
 fn unreachable_file(error: WorkspaceError, path: &str) -> Result<Outcome, CallError> {
     match error {
         WorkspaceError::NotFound => Ok(refusal(read::failure("FileNotFound", path))),
@@ -199,6 +205,7 @@ fn unreachable_file(error: WorkspaceError, path: &str) -> Result<Outcome, CallEr
             Err(CallError::Denied("path is outside the admitted workspace".to_owned()))
         }
         WorkspaceError::Cancelled => Err(CallError::Cancelled),
+        WorkspaceError::Failed => Ok(refusal(read::access_denied(path))),
         _ => Ok(refusal(read::failure("Unexpected", path))),
     }
 }
