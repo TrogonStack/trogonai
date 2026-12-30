@@ -56,6 +56,13 @@ pub mod subject_conformance;
 pub mod subject_token_violation;
 pub(crate) mod telemetry;
 #[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "fixture startup and cleanup failures must reach the test runner even without a tracing subscriber"
+    )
+)]
 pub mod test_support;
 pub mod tls;
 pub(crate) mod token;

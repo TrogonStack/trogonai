@@ -97,13 +97,6 @@ fn user_defined_with_good_fields_is_valid() -> TestResult {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the test asserts the operator-facing message text itself"
-    )
-)]
 fn bad_regex_in_path_matcher_is_rejected() -> TestResult {
     let rule = transform_rule(vec![path_rule(StringMatcher::Regex("(unclosed".to_string()))])?;
     let error = validate_network_policy(&policy(vec![rule], vec![], vec![]))

@@ -96,13 +96,6 @@ fn credentials_are_required_and_validated() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the property under test is that the rendered message omits the secret"
-    )
-)]
 fn a_rejected_token_is_not_echoed_in_the_error() -> Result<(), &'static str> {
     let near_miss = "vcp_live_0123456789\u{1}";
 

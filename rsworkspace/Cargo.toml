@@ -14,7 +14,7 @@ exclude = [
 [workspace.metadata.dylint]
 libraries = [
   { path = "dylints/trogonai_dylint" },
-  { git = "https://github.com/TrogonStack/rusty-monorepo", tag = "trogon_dylint_lints@v0.1.0", pattern = "crates/trogon_dylint_lints" },
+  { git = "https://github.com/TrogonStack/rusty-monorepo", tag = "trogon_dylint_lints@v0.5.0", pattern = "crates/trogon_dylint_lints" },
 ]
 
 [workspace.lints.rust]

@@ -348,6 +348,37 @@ class DylintTargetLockTest(unittest.TestCase):
         self.write_rules(workspace, "rule-b\n")
         self.assertNotEqual(module.dylints_digest(workspace), first)
 
+    def test_dylint_uses_mise_binaries_and_preserves_caller_flags(self):
+        workspace = self.workspace("checkout", "rule")
+        driver = workspace / "dylints/driver"
+        driver.mkdir()
+        (driver / "rollout.rustflags").write_text("--force-warn=first\n-Asecond\n")
+        tools = self.temp / "pinned"
+        tools.mkdir()
+        mise = self.temp / "bin/mise"
+        mise.write_text(f'#!/bin/sh\ntest "$1" = which || exit 1\necho "{tools}/$2"\n')
+        mise.chmod(0o755)
+        cli = tools / "cargo-dylint"
+        cli.write_text('#!/bin/sh\necho "$@"\ncommand -v dylint-link\necho "$DYLINT_RUSTFLAGS"\n')
+        cli.chmod(0o755)
+        for directory in [tools, self.temp / "bin"]:
+            linker = directory / "dylint-link"
+            linker.touch(mode=0o755)
+        result = subprocess.run(
+            [sys.executable, LOCK, "cargo", "dylint", "--all"],
+            env={
+                **os.environ,
+                "PATH": f"{self.temp / 'bin'}:{os.environ['PATH']}",
+                "CARGO_TARGET_DIR": str(self.temp / "out"),
+                "WORKSPACE_ROOT": str(workspace),
+                "DYLINT_RUSTFLAGS": "-Dthird",
+            },
+            text=True, capture_output=True, check=True,
+        )
+        self.assertEqual(result.stdout.splitlines(), [
+            "dylint --all", str(tools / "dylint-link"), "--force-warn=first -Asecond -Dthird",
+        ])
+
     def test_every_task_runs_cargo_dylint_under_the_lock(self):
         runs = []
         for task in TASKS.rglob("*"):
