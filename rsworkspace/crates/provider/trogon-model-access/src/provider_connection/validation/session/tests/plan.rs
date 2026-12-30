@@ -41,7 +41,7 @@ pub(super) fn launch_owner() -> SubjectPrincipal {
 
 /// Distinct Session outcome writer. Separate from the person reader and executor.
 pub(super) fn outcome_writer() -> SubjectPrincipal {
-    SubjectPrincipal::from_tokens("service", "outcome").unwrap()
+    SubjectPrincipal::from_tokens("service", "quinn").unwrap()
 }
 
 pub(super) fn host_artifact_ref() -> wire::ClaimCheck {
@@ -320,7 +320,7 @@ pub(super) struct Owners {
 pub(super) struct Inventory {
     model_policy: tokio::sync::watch::Receiver<bool>,
     interpreter: ModelSelectionRuntime,
-    resolver: ManagedPrimaryResolver,
+    pub(super) resolver: ManagedPrimaryResolver,
     key: SessionKey,
     pub(super) plan_digest: [u8; 32],
     deadline: Instant,
@@ -332,7 +332,8 @@ impl PlanOwners for Owners {
 
     async fn authorize_source(&self, caller: &SubjectPrincipal, key: &SessionKey) -> Result<Self, PlanError> {
         let reader = SubjectPrincipal::from_tokens("person", "fixture").unwrap();
-        if (caller != &reader && caller != &launch_owner() && caller != &outcome_writer()) || key != &self.inventory.key
+        if (caller != &reader && caller != &launch_owner() && caller != &self.inventory.outcome_writer())
+            || key != &self.inventory.key
         {
             return Err(PlanError::SourceUnavailable);
         }
@@ -447,7 +448,16 @@ pub(super) type RecoveryOwners =
     crate::provider_connection::session_rpc::RegistryOwners<ModelSelectionRuntime, ApprovalLease>;
 
 impl Inventory {
-    fn deployment(&self) -> RegistryReadyPlanInventory {
+    /// Each fixture agent has one independently admitted completion writer.
+    pub(super) fn outcome_writer(&self) -> SubjectPrincipal {
+        match self.resolver.revision().agent_id.as_str() {
+            "agent" => outcome_writer(),
+            "review-agent" => SubjectPrincipal::from_tokens("service", "remy").unwrap(),
+            _ => panic!("unregistered fixture writer"),
+        }
+    }
+
+    pub(super) fn deployment(&self) -> RegistryReadyPlanInventory {
         RegistryReadyPlanInventory {
             registry: registry_config(),
             artifacts: artifact_config(),

@@ -1,6 +1,8 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
 pub mod console_identity;
+#[cfg(feature = "trusted-acp-peer")]
+pub mod handoff_journal_config;
 mod health;
 mod http;
 pub mod llm;

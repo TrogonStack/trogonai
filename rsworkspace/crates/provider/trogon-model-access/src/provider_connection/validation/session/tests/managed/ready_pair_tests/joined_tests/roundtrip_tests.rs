@@ -17,7 +17,7 @@ use crate::provider_connection::{
         sender_recovery_subjects, tests::history::sealing_authority,
     },
 };
-use peers::{ChangeDuringOpen, PairRefusal, PreparedPeer, assert_relay_busy, pending_reply, wait_past_enrollment};
+use peers::{CompletionAccess, PairRefusal, PreparedPeer, assert_relay_busy, pending_reply, wait_past_enrollment};
 
 macro_rules! with_worker {
     ($peer:expr, |$worker:ident| $body:expr) => {
@@ -38,6 +38,44 @@ impl ManagedSession {
         custody: &SessionCustody,
         model: &str,
         case: JoinedRpc,
+    ) {
+        self.js
+            .create_stream(async_nats::jetstream::stream::Config {
+                name: SENDER_RECOVERY_STREAM.into(),
+                subjects: vec![sender_recovery_subjects(&routes.tenant)],
+                deny_delete: true,
+                deny_purge: true,
+                allow_atomic_publish: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let run = |journals| {
+            self.drive_pair(
+                routes,
+                (reviewer, review_routes),
+                (broker, custody),
+                model,
+                case,
+                journals,
+            )
+        };
+        if case.is_managed() {
+            let leases = broker.leases.as_ref().expect("managed issuer");
+            Box::pin(leases.with_journals(broker, case.loses_worker(), |bound| run(Some(bound)))).await;
+        } else {
+            Box::pin(run(None)).await;
+        }
+    }
+
+    async fn drive_pair(
+        &self,
+        routes: &Arc<Routes>,
+        (reviewer, review_routes): (&ManagedSession, &Arc<Routes>),
+        (broker, custody): (&Broker, &SessionCustody),
+        model: &str,
+        case: JoinedRpc,
+        journals: Option<crate::provider_connection::monitored_journal::HandoffJournals>,
     ) {
         let managed = case.is_managed();
         let releases = custody.audit.releases().len();
@@ -91,22 +129,26 @@ impl ManagedSession {
             };
             inventory.push((ready, pin, runtime, key, issued));
         }
-        let recovery_keys = Arc::new(sealing_authority(&routes.tenant, SENDER_RECOVERY_STREAM));
-        let sender_stream = js
-            .create_stream(async_nats::jetstream::stream::Config {
-                name: SENDER_RECOVERY_STREAM.into(),
-                subjects: vec![sender_recovery_subjects(&routes.tenant)],
-                deny_delete: true,
-                deny_purge: true,
-                allow_atomic_publish: true,
-                ..Default::default()
-            })
-            .await
-            .unwrap();
-        let journal = SenderRecoveryJournal::open(js, routes.tenant.clone(), recovery_keys.clone())
-            .await
-            .unwrap();
-        let lead_sealing = turn::completions_authority(&routes.tenant);
+        let sender_stream = js.get_stream(SENDER_RECOVERY_STREAM).await.unwrap();
+        let (journal, lead_sealing, review_sealing, recovery_keys) = match journals {
+            Some(bound) => (
+                bound.recovery,
+                CompletionAccess::Monitored(bound.sender),
+                CompletionAccess::Monitored(bound.recipient),
+                None,
+            ),
+            None => {
+                let keys = Arc::new(sealing_authority(&routes.tenant, SENDER_RECOVERY_STREAM));
+                (
+                    SenderRecoveryJournal::open(js, routes.tenant.clone(), keys.clone())
+                        .await
+                        .unwrap(),
+                    CompletionAccess::Local(turn::completions_authority(&routes.tenant)),
+                    CompletionAccess::Local(turn::completions_authority(&review_routes.tenant)),
+                    Some(keys),
+                )
+            }
+        };
         let issuer_fixture = || broker.leases.as_ref().expect("managed issuer");
         let prepare_worker =
             async |session: &ManagedSession,
@@ -114,15 +156,20 @@ impl ManagedSession {
                    issued: &approvals::Issued,
                    launch: ApprovedLaunch,
                    policy: ApprovedPrimaryAccess,
-                   authority: turn::CompletionsAuthority,
+                   authority: CompletionAccess,
                    monitored: bool,
                    transport: Option<crate::provider_connection::transport::ProviderTransport>| {
-                let mut host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
+                let mut host = match authority {
+                    CompletionAccess::Monitored(journal) => turn::host_with_journal(session, &policy, custody, journal),
+                    CompletionAccess::Local(keys) => {
+                        turn::turn_host_with(session, routes, &policy, custody, keys).await
+                    }
+                };
                 let mut shared = policy.clone();
                 shared.live = launch.live.clone();
                 if managed {
                     let storage = turn::storage(session);
-                    host.outcome_writer = plan::outcome_writer();
+                    host.outcome_writer = session.history.owners.inventory.outcome_writer();
                     let scope = SupervisedSessionScope {
                         tenant: routes.tenant.clone(),
                         key: session.history.key.clone(),
@@ -177,7 +224,7 @@ impl ManagedSession {
                              routes: &Arc<Routes>,
                              caller: &str,
                              prefix: &str,
-                             authority: turn::CompletionsAuthority| {
+                             authority: CompletionAccess| {
             let ready = session.verify(routes).await.unwrap();
             let issued = approvals::Issued::new(broker, session, routes, model).await;
             let (launch, policy) = issued.read(broker).await;
@@ -226,7 +273,7 @@ impl ManagedSession {
             review_routes,
             "remy",
             "checkout_reviewer",
-            turn::completions_authority(&review_routes.tenant),
+            review_sealing.clone(),
         )
         .await;
         let sources = trogon_team_nats::TeamRuntimeInventory::open(js).await.unwrap();
@@ -252,7 +299,11 @@ impl ManagedSession {
                     issued,
                     launch,
                     policy,
-                    turn::completions_authority(&routes.tenant),
+                    if session.history.key == self.history.key {
+                        lead_sealing.clone()
+                    } else {
+                        review_sealing.clone()
+                    },
                     true,
                     None,
                 ))
@@ -705,7 +756,7 @@ impl ManagedSession {
                     // Drop the enrolled connector without detaching or handing off
                     // its receipt, then reopen a new journal handle for recovery.
                     let sealing = lead_sealing;
-                    let wrong_sealing = turn::completions_authority(&routes.tenant);
+                    let wrong_sealing = CompletionAccess::Local(turn::completions_authority(&routes.tenant));
                     let assignment_revision = inventory[0].4;
                     let access = with_worker!(&sender, |worker| worker.access.clone());
                     let inventory_revision = (!owned_lost).then(|| launch.preissued_revision().unwrap());
@@ -730,42 +781,25 @@ impl ManagedSession {
                         });
                         (grant, worker)
                     };
-                    let recover =
-                        async |turn_id, assignment_revision, request, authority: turn::CompletionsAuthority| {
-                            let (_grant, worker) = attach_replacement(authority, false, false).await;
-                            let recovery = PreissuedSenderRecovery {
-                                broker: account.clone(),
-                                peer: broker.requester("quinn"),
-                                client: broker.worker_client("quinn").await,
-                                acp_prefix: "checkout_lead".into(),
-                                assignment_revision,
-                                revision,
-                                turn_id,
-                            };
-                            with_worker!(worker, |worker| Box::pin(
-                                worker.recover_preissued_session_reply_once(js, recovery, request)
-                            )
-                            .await)
+                    let recover = async |turn_id, assignment_revision, request, authority: CompletionAccess| {
+                        let (_grant, worker) = attach_replacement(authority, false, false).await;
+                        let recovery = PreissuedSenderRecovery {
+                            broker: account.clone(),
+                            peer: broker.requester("quinn"),
+                            client: broker.worker_client("quinn").await,
+                            acp_prefix: "checkout_lead".into(),
+                            assignment_revision,
+                            revision,
+                            turn_id,
                         };
+                        with_worker!(worker, |worker| Box::pin(
+                            worker.recover_preissued_session_reply_once(js, recovery, request)
+                        )
+                        .await)
+                    };
                     let reconnect = async |reviewer, runtime, authority, change_approval: bool| {
                         let (grant, worker) =
                             attach_replacement(authority, change_approval, managed && !change_approval).await;
-                        let journal = if change_approval {
-                            SenderRecoveryJournal::open(
-                                js,
-                                routes.tenant.clone(),
-                                Arc::new(ChangeDuringOpen {
-                                    keys: recovery_keys.clone(),
-                                    approval: grant.clone().unwrap(),
-                                }),
-                            )
-                            .await
-                            .unwrap()
-                        } else {
-                            SenderRecoveryJournal::open(js, routes.tenant.clone(), recovery_keys.clone())
-                                .await
-                                .unwrap()
-                        };
                         let connection = SenderReconnect {
                             broker: account.clone(),
                             peer: broker.requester("quinn"),
@@ -773,51 +807,68 @@ impl ManagedSession {
                             acp_prefix: "checkout_lead".into(),
                             reviewer,
                         };
-                        if let Some(runtime) = runtime {
-                            let inventory = OwnedSessionAssignment {
-                                runtime,
-                                expires_at_ms: u64::MAX,
-                            };
-                            let role = OwnedHandoffRole::RecoverSender {
-                                journal: &journal,
-                                connection,
-                                inventory,
-                            };
-                            let result = match worker {
+                        let resume = |journal: SenderRecoveryJournal| async move {
+                            if let Some(runtime) = runtime {
+                                let inventory = OwnedSessionAssignment {
+                                    runtime,
+                                    expires_at_ms: u64::MAX,
+                                };
+                                let role = OwnedHandoffRole::RecoverSender {
+                                    journal: &journal,
+                                    connection,
+                                    inventory,
+                                };
+                                let result = match worker {
+                                    PreparedPeer::Monitored(inputs) => {
+                                        Box::pin(issuer_fixture().run_owned_handoff(js, inputs.0, inputs.1, role)).await
+                                    }
+                                    PreparedPeer::Managed(worker) => {
+                                        assert!(change_approval);
+                                        Box::pin(worker.run_owned_handoff_once(js, role, future::pending())).await
+                                    }
+                                    PreparedPeer::Standard(_) => unreachable!("managed recovery requires a writer"),
+                                };
+                                return result.map(|value| value.expect("recovery was not cancelled"));
+                            }
+                            match worker {
                                 PreparedPeer::Monitored(inputs) => {
-                                    Box::pin(issuer_fixture().run_owned_handoff(js, inputs.0, inputs.1, role)).await
+                                    let role = HandoffRole::RecoverSender {
+                                        journal: &journal,
+                                        connection,
+                                    };
+                                    Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role))
+                                        .await
+                                        .map(|result| result.expect("recovery was not cancelled"))
                                 }
                                 PreparedPeer::Managed(worker) => {
                                     assert!(change_approval);
-                                    Box::pin(worker.run_owned_handoff_once(js, role, future::pending())).await
+                                    let role = HandoffRole::RecoverSender {
+                                        journal: &journal,
+                                        connection,
+                                    };
+                                    Box::pin(worker.run_handoff_once(js, role, future::pending()))
+                                        .await
+                                        .map(|result| result.expect("recovery was not cancelled"))
                                 }
-                                PreparedPeer::Standard(_) => unreachable!("managed recovery requires a writer"),
-                            };
-                            return result.map(|value| value.expect("recovery was not cancelled"));
-                        }
-                        match worker {
-                            PreparedPeer::Monitored(inputs) => {
-                                let role = HandoffRole::RecoverSender {
-                                    journal: &journal,
-                                    connection,
-                                };
-                                Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role))
-                                    .await
-                                    .map(|result| result.expect("recovery was not cancelled"))
+                                PreparedPeer::Standard(worker) => {
+                                    Box::pin(worker.recover_journaled_session_reply_once(js, &journal, connection))
+                                        .await
+                                }
                             }
-                            PreparedPeer::Managed(worker) => {
-                                assert!(change_approval);
-                                let role = HandoffRole::RecoverSender {
-                                    journal: &journal,
-                                    connection,
-                                };
-                                Box::pin(worker.run_handoff_once(js, role, future::pending()))
-                                    .await
-                                    .map(|result| result.expect("recovery was not cancelled"))
-                            }
-                            PreparedPeer::Standard(worker) => {
-                                Box::pin(worker.recover_journaled_session_reply_once(js, &journal, connection)).await
-                            }
+                        };
+                        let tenant = routes.tenant.clone();
+                        if let Some(keys) = &recovery_keys {
+                            let journal = peers::reopen(js, tenant, keys.clone(), grant).await;
+                            Box::pin(resume(journal)).await
+                        } else {
+                            let data = broker
+                                .journal_context(super::super::broker::JournalRole::Recovery)
+                                .await;
+                            Box::pin(issuer_fixture().with_recovery(move |client| async move {
+                                let journal = peers::reopen(&data, tenant, client, grant).await;
+                                Box::pin(resume(journal)).await
+                            }))
+                            .await
                         }
                     };
                     let replace_host = matches!(

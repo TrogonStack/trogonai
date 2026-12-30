@@ -625,21 +625,33 @@ and checks launch authority before and after compilation. It opens the
 source watches and calls the same paired supervisor. The host still
 supplies the trusted inventory and credentials for each worker.
 
-To use [provider journal leases](../reference/provider-journal-leases.md),
-run this pair inside Model Access's
-`provider_connection::monitored_journal::HandoffJournalConnections::run`.
-Pass the authenticated tenant and the same shutdown token to the journal
-supervisor. Use a separate primary completion principal for each worker.
-Give the sender its own recovery grant. Each connection needs access to
-the existing journal stream, its own lease client and a read-only
-invalidation monitor. The recipient must have no recovery grant.
+For a fresh exchange with [provider journal leases](../reference/provider-journal-leases.md),
+enable the gateway's `trusted-acp-peer` feature and use
+`monitored_session_writer::run_journaled_registry_handoff_pair`.
 
-In the callback, set each turn host's `completions` to its corresponding
-journal and borrow `recovery` for the sender role. Keep the whole exchange
-inside the callback. The outer result confirms whether the journal
-supervisor finished the callback. Check the inner handoff result separately.
-If either supervisor returns no confirmation, reconcile the original
-delivery before starting another attempt.
+1. For each worker, call `AttemptApprovals::reopen_registry_plan` with
+   the restricted registry reader, assignment pins, trusted outcome writer,
+   registry inventory and managed primary resolver. This retains the live
+   primary approval while opening existing Agent and configuration histories.
+   A revoked approval invalidates the retained plan.
+2. Load the nine TLS identities with `handoff_journal_config::HandoffJournalConfig`.
+   In the operator TOML, give each of `sender`, `recipient` and `recovery`
+   its own `monitor`, `lease` and `storage` tables, such as `[sender.monitor]`.
+   Each table takes an exact `tls://host:port` URL in `url`, either `creds`
+   or both `client_cert` and `client_key`, and an optional `ca`. Use absolute
+   file paths. The loader rejects repeated credential paths. Verify that
+   the files also authenticate distinct broker identities.
+3. Call `HandoffJournalBoot::connect` with the configuration and trusted
+   `HandoffJournalPins`. Supply one tenant, two different outcome writer
+   services, and separate primary and recovery issuer public keys. Both
+   workers use the primary issuer. Only the sender can request recovery.
+   Grant storage subscriptions under `_INBOX.sender-data.>`,
+   `_INBOX.recipient-data.>` and `_INBOX.recovery-data.>` respectively.
+4. Pass `boot.connections()`, the sender's `JournaledHandoffWorker` and
+   `RegistryHandoffSender`, the recipient's worker and
+   `RegistryHandoffRecipient`, and a shutdown token. The gateway installs
+   both completion journals and the sender's recovery journal inside the
+   three active watches. The caller supplies no journal handles.
 
 For separate supervisors, run `MonitoredSessionWriter::run_preissued_handoff`
 on each side. Also use that single-worker entry point for `RecoverSender`.
@@ -3165,9 +3177,18 @@ otherwise reads the active Docker context.
 
 Each check sends Quinn’s request to Remy and verifies the exact reply
 back at Quinn. A disposable TLS broker holds Team and Session history.
-A separate three-node TLS cluster serves Session sealing leases. The
-creator and supervisor use different identities. Every replacement
-supervisor opens a fresh invalidation watch before reading the Session.
+A separate three-node TLS cluster serves Session and
+[provider journal leases](../reference/provider-journal-leases.md).
+The Session creator and supervisor use different identities. Every
+replacement supervisor opens a fresh invalidation watch before reading
+the Session.
+
+Quinn and Remy use separate completion grants. Only Quinn can seal or
+open sender recovery records. Independent read-only clients inspect the
+retained envelopes for each issuer. The check compares the recorded
+generation and wraps with the registry and counts the seal reservations.
+A conflicting append still spends a unit even though it stores no record.
+
 For preissued assignments, the autonomous, signed approval, decline and
 expiry cases run both agents through `MonitoredSessionWriter::run_preissued_handoff_pair`.
 The owner-issued cases use `MonitoredSessionWriter::run_owned_handoff`.
@@ -3194,8 +3215,9 @@ duplicate invocation fails the run.
 
 Add `--host-replacement` to stop the sender worker and replace the Team
 host after the model answers. The test interrupts the original worker
-directly. The replacement uses the monitored `RecoverSender` role to
-confirm the sealed result without repeating the turn. The check then revokes
+directly. The replacement opens a fresh recovery lease connection and
+invalidation watch. It uses the monitored `RecoverSender` role to confirm
+the sealed result without repeating the turn. The check then revokes
 the supervisor's source grant. The old lease must stop working and a fresh
 admission must fail. The other two principals retain their grants. Expect
 four passes and twelve adapter completions.

@@ -5,28 +5,48 @@ use crate::provider_connection::session_rpc::{ManagedAssignment, SessionStorage}
 use trogon_sealing::{
     DataKeyRef, LeaseForOpen, LeaseForSeal, OpenLease, SealLease, SealingUnits, SeriesId, ShareWraps,
 };
+#[derive(Clone)]
+pub(super) enum CompletionAccess {
+    Local(turn::CompletionsAuthority),
+    Monitored(Arc<crate::provider_connection::validation::session::PrimaryCompletionJournal>),
+}
+
 // Withdraw and immediately restore model approval during a successful
 // decrypt. An operation that reacquires its lease after the read would
 // incorrectly accept this record.
-pub(super) struct ChangeDuringOpen {
-    pub(super) keys: turn::CompletionsAuthority,
-    pub(super) approval: tokio::sync::watch::Sender<bool>,
+struct ChangeDuringOpen<K> {
+    keys: K,
+    approval: tokio::sync::watch::Sender<bool>,
 }
 
-impl LeaseForSeal for ChangeDuringOpen {
-    type Error = <turn::CompletionsAuthority as LeaseForSeal>::Error;
+impl<K: LeaseForSeal> LeaseForSeal for ChangeDuringOpen<K> {
+    type Error = K::Error;
     async fn lease_for_seal(&self, series: &SeriesId, units: SealingUnits) -> Result<SealLease, Self::Error> {
         self.keys.lease_for_seal(series, units).await
     }
 }
 
-impl LeaseForOpen for ChangeDuringOpen {
-    type Error = <turn::CompletionsAuthority as LeaseForOpen>::Error;
+impl<K: LeaseForOpen> LeaseForOpen for ChangeDuringOpen<K> {
+    type Error = K::Error;
     async fn lease_for_open(&self, key: &DataKeyRef, wraps: &ShareWraps) -> Result<OpenLease, Self::Error> {
         let lease = self.keys.lease_for_open(key, wraps).await?;
         self.approval.send(false).unwrap();
         self.approval.send(true).unwrap();
         Ok(lease)
+    }
+}
+
+pub(super) async fn reopen(
+    js: &async_nats::jetstream::Context,
+    tenant: trogon_secrets_client::TenantAccount,
+    keys: impl LeaseForSeal + LeaseForOpen,
+    grant: Option<tokio::sync::watch::Sender<bool>>,
+) -> SenderRecoveryJournal {
+    match grant {
+        Some(approval) => SenderRecoveryJournal::open(js, tenant, Arc::new(ChangeDuringOpen { keys, approval }))
+            .await
+            .unwrap(),
+        None => SenderRecoveryJournal::open(js, tenant, Arc::new(keys)).await.unwrap(),
     }
 }
 

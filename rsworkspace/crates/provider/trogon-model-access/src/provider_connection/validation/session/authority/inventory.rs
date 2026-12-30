@@ -8,6 +8,7 @@ mod history;
 mod permissions;
 mod pins;
 mod plan_sources;
+mod registry_plan;
 mod stream;
 #[cfg(test)]
 mod tests;

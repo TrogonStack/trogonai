@@ -14,6 +14,8 @@ use crate::provider_connection::validation::session::{
     APPROVAL_STREAM, ApprovalPermissions, ApprovalRole, TenantAccount,
 };
 
+mod journals;
+pub(super) use journals::JournalRole;
 mod owner_tests;
 
 /// Ready Session person token used by managed Session fixtures (`History::create`).
@@ -43,6 +45,7 @@ pub(crate) struct Broker {
     /// Read-only approval history identity. Cannot grant any role.
     approval_reader: KeyPair,
     plan_reader: KeyPair,
+    journals: journals::JournalUsers,
     agents: Vec<(String, KeyPair)>,
     responders: Vec<(String, KeyPair, AgentPermissions)>,
 }
@@ -295,6 +298,7 @@ impl Broker {
             }));
         }
 
+        let journals = journals::JournalUsers::provision(&tenant, &mut users);
         let configuration = format!(
             "jetstream {{store_dir: \"/data\"}}\nauthorization {{users: {}}}",
             serde_json::to_string(&users).expect("broker authorization")
@@ -316,6 +320,7 @@ impl Broker {
             turn_issuer,
             approval_reader,
             plan_reader,
+            journals,
             agents,
             responders,
         }

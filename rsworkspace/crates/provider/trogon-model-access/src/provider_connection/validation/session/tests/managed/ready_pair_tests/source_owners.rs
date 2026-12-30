@@ -53,7 +53,7 @@ impl SourceOwners {
         };
         let outcome = SourceAccessPins {
             grant_id: NatsToken::new("outcome").unwrap(),
-            caller: plan::outcome_writer(),
+            caller: session.history.owners.inventory.outcome_writer(),
             ..executor.clone()
         };
 
@@ -109,11 +109,20 @@ impl SourceOwners {
         let js = broker.plan_reader().await;
         // Exercise order-independent matching with the real durable grants.
         pins.sources.rotate_left(1);
-        let assemble = async |pins, host| {
+        let assemble = async |pins: RegistryAssignmentPins, host: TurnHost| {
+            let plan = reader
+                .reopen_registry_plan(
+                    &js,
+                    &pins,
+                    &host.outcome_writer,
+                    &self.inventory.deployment(),
+                    &self.inventory.resolver,
+                )
+                .await?;
             ManagedAssignment::from_registry(
                 pins,
                 reader.clone(),
-                self.inventory.reopen(&js).await,
+                plan,
                 host,
                 turn::bound_guest(session.guest.as_ref().unwrap()),
             )

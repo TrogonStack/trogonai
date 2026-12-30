@@ -26,7 +26,7 @@ mod sender_record;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_recovery;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-pub use handoff::{HandoffRole, OwnedHandoffRole};
+pub use handoff::{HandoffRole, OwnedHandoffRole, RegistryHandoffRecipient, RegistryHandoffSender};
 #[cfg(any(test, all(feature = "trusted-acp-peer", feature = "session-monitor")))]
 pub(super) use pair_gate::PairGate;
 #[cfg(any(test, feature = "trusted-acp-peer"))]

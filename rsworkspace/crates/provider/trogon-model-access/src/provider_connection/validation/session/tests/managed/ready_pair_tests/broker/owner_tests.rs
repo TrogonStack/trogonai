@@ -405,3 +405,43 @@ async fn plan_reader_cannot_publish_sources_or_read_approval_and_session_history
     .await;
     denied_subscription(&client, &mut errors, "_INBOX.issuer.>").await;
 }
+
+#[tokio::test]
+async fn journal_roles_cannot_cross_stores_or_write_as_history_readers() {
+    use super::JournalRole::{CompletionReader, Recipient, Recovery, RecoveryReader, Sender};
+    use crate::provider_connection::validation::session::{PRIMARY_COMPLETIONS_STREAM, SENDER_RECOVERY_STREAM};
+    let broker = Broker::start().await;
+    let tenant = &broker.account_id;
+    let completion = format!("{tenant}.model_access.v1.primary_completion.session.turn");
+    let recovery = format!("{tenant}.model_access.v1.sender_recovery.session.attempt");
+    for role in [Sender, Recipient, Recovery, CompletionReader, RecoveryReader] {
+        let (client, mut errors) = client_with_errors(&broker, broker.journals.key(role)).await;
+        let sibling = match role {
+            Sender | Recipient | CompletionReader => SENDER_RECOVERY_STREAM,
+            Recovery | RecoveryReader => PRIMARY_COMPLETIONS_STREAM,
+        };
+        for operation in ["INFO", "MSG.GET"] {
+            denied_publish(&client, &mut errors, &format!("$JS.API.STREAM.{operation}.{sibling}")).await;
+        }
+        if role != Recovery {
+            denied_publish(&client, &mut errors, &recovery).await;
+        }
+        if !matches!(role, Sender | Recipient) {
+            denied_publish(&client, &mut errors, &completion).await;
+        }
+        denied_publish(&client, &mut errors, "$JS.API.STREAM.MSG.GET.SESSION_EVENTS").await;
+        denied_publish(
+            &client,
+            &mut errors,
+            "$JS.API.STREAM.PURGE.PROVIDER_PRIMARY_COMPLETIONS",
+        )
+        .await;
+        denied_publish(
+            &client,
+            &mut errors,
+            &format!("{tenant}.sealing.v1.lease.service.quinn.{PRIMARY_COMPLETIONS_STREAM}.seal"),
+        )
+        .await;
+        denied_subscription(&client, &mut errors, "_INBOX.>").await;
+    }
+}
