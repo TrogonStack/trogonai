@@ -173,4 +173,10 @@ bucket, separate monitor connections and the least-privileged oldest-retained
 readers. The native issuer repeats the retained history and current key
 checks every 30 seconds. A failed proof, a proof exceeding five seconds or a
 changed generation stops serving. The supervisor must reconcile before
-restarting. These library interfaces require deployment wiring.
+restarting.
+
+`NativeJournalLeaseIssuers` supervises one primary issuer and one recovery
+issuer for the same tenant. It requires a different curve key for each store
+and signals readiness only after both issuers confirm authority. If either
+issuer stops, the supervisor cancels and joins the other. See
+[serving team rosters](../how-to/serve-team-rosters.md) for gateway setup.

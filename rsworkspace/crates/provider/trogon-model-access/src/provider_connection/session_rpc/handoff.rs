@@ -45,6 +45,57 @@ pub enum HandoffRole<'a> {
     },
 }
 
+/// Fresh sender pins for a registry pair. Recovery comes from the journal
+/// supervisor callback, never from a caller-supplied replacement.
+pub struct RegistryHandoffSender<'a> {
+    pub rpc: &'a NatsConfig,
+    pub review: PreissuedSessionReview,
+    pub assignment: DirectAssignment,
+    pub inventory: &'a TeamRuntimeInventory,
+    pub expected_revision: NonZeroU64,
+}
+
+/// Fresh recipient pins for a registry pair. Completions come from the
+/// journal supervisor callback, never from a caller-supplied replacement.
+pub struct RegistryHandoffRecipient<'a> {
+    pub rpc: &'a NatsConfig,
+    pub review: PreissuedSessionReview,
+    pub assignment: PreissuedAssignment,
+    pub inventory: &'a TeamRuntimeInventory,
+    pub expected_revision: NonZeroU64,
+}
+
+impl<'a> RegistryHandoffSender<'a> {
+    /// Borrow the recovery journal installed by the journal supervisor.
+    /// The journal lives only for the supervisor callback; longer-lived role
+    /// pins coerce down to that borrow.
+    pub fn with_recovery<'j>(self, journal: &'j SenderRecoveryJournal) -> HandoffRole<'j>
+    where
+        'a: 'j,
+    {
+        HandoffRole::Sender {
+            rpc: self.rpc,
+            review: self.review,
+            assignment: self.assignment,
+            journal,
+            inventory: self.inventory,
+            expected_revision: self.expected_revision,
+        }
+    }
+}
+
+impl<'a> RegistryHandoffRecipient<'a> {
+    pub fn into_role(self) -> HandoffRole<'a> {
+        HandoffRole::Recipient {
+            rpc: self.rpc,
+            review: self.review,
+            assignment: self.assignment,
+            inventory: self.inventory,
+            expected_revision: self.expected_revision,
+        }
+    }
+}
+
 /// Owner-issued inventory roles. Distinct from [`HandoffRole`] so preissued
 /// dispatch cannot accept exclusive owner assignments.
 pub enum OwnedHandoffRole<'a> {

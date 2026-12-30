@@ -1,10 +1,15 @@
 //! Run one provisioned provider journal under independent backend and invalidation watches.
+//!
+//! [`NativeJournalLeaseIssuers`] is the production Secrets service entry point
+//! that supervises both managed journal stores for one tenant.
 
 mod constants;
 mod inventory;
+mod pair;
 mod proof;
 use constants::{PROOF_INTERVAL, PROOF_TIMEOUT};
 pub use inventory::{JournalLeaseInventory, JournalLeaseInventoryError};
+pub use pair::{JournalLeaseIssuerConnections, NativeJournalLeaseIssuers};
 pub use trogon_key_custody::journal_generation::RetainedJournalHistory;
 
 use crate::AdmissionLimit;

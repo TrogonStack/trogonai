@@ -46,20 +46,38 @@ pub enum RegistryHandoffError {
     #[error("handoff inventory or guest installation failed")]
     Denied(#[from] GrantError),
     #[error(transparent)]
+    Journal(#[from] trogon_model_access::provider_connection::monitored_journal::MonitoredJournalError),
+    #[error(transparent)]
     Run(#[from] MonitoredSessionWriterError),
+}
+
+pub(super) fn require_worker_pins<I: RuntimePlanInterpreter, P: SessionAdmissionLease>(
+    pins: &RegistryAssignmentPins,
+    plan: &RegistryReadyPlan<I, P>,
+    writer: &trogon_identity_types::SubjectPrincipal,
+    driver: &trogon_session_plan::wire::plan::ModelDriverRef,
+    audience: &trogon_nats::NatsToken,
+) -> Result<(), RegistryHandoffError> {
+    pins.validate_principals(writer)?;
+    if plan.key() != &pins.scope.key
+        || plan.plan_digest() != &pins.access.plan_digest
+        || driver != &pins.access.driver
+        || audience != &pins.access.audience
+    {
+        return Err(RegistryHandoffError::Pins);
+    }
+    Ok(())
 }
 
 impl<'a, I: RuntimePlanInterpreter, P: SessionAdmissionLease> ManagedHandoffWorker<'a, I, P> {
     fn validate(&self) -> Result<(), RegistryHandoffError> {
-        self.pins.validate_principals(&self.host.outcome_writer)?;
-        if self.plan.key() != &self.pins.scope.key
-            || self.plan.plan_digest() != &self.pins.access.plan_digest
-            || self.host.installed_driver != self.pins.access.driver
-            || self.host.audience != self.pins.access.audience
-        {
-            return Err(RegistryHandoffError::Pins);
-        }
-        Ok(())
+        require_worker_pins(
+            &self.pins,
+            &self.plan,
+            &self.host.outcome_writer,
+            &self.host.installed_driver,
+            &self.host.audience,
+        )
     }
 
     async fn prepare(self, role: HandoffRole<'a>) -> Result<MonitoredHandoff<'a, RegistryOwners<I, P>>, GrantError> {
@@ -116,7 +134,7 @@ where
     Ok(MonitoredSessionWriter::run_preissued_handoff_pair(left, right, shutdown).await?)
 }
 
-fn require_handoff_scope(
+pub(super) fn require_handoff_scope(
     sender: &SupervisedSessionScope,
     sender_lease_tenant: &TenantAccount,
     recipient: &SupervisedSessionScope,

@@ -4,7 +4,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_nats::jetstream::Context;
 
-use super::super::plan;
 use super::{Broker, ManagedSession, Routes, grants::harness::turn};
 use crate::provider_connection::validation::session::{
     ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, PrimaryAccessPins, ReadyLaunch,
@@ -132,7 +131,7 @@ pub(super) async fn approve_exact_turn(
     let actor = turn::caller(session, routes);
     let pins = managed_turn_pins(ManagedTurnDriveParts {
         actor: &actor,
-        outcome_writer: plan::outcome_writer(),
+        outcome_writer: session.history.owners.inventory.outcome_writer(),
         key: session.history.key.clone(),
         plan_digest: *route.identity().plan_digest(),
         execution_attempt_id: &route.launch().attempt,

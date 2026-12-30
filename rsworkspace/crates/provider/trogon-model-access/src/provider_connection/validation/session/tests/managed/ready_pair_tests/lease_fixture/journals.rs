@@ -10,7 +10,9 @@ use trogon_key_custody::journal_invalidation::JournalInvalidationPublisher;
 use trogon_secrets_client::{JournalLeaseClientConfig, JournalLeasePermission, JournalLeaseStore};
 use trogon_secrets_service::journal_generation_custody::JournalGenerationCustody;
 use trogon_secrets_service::journal_lease_access::JournalLeaseScope;
-use trogon_secrets_service::journal_lease_issuer::{JournalLeaseInventory, NativeJournalLeaseIssuer};
+use trogon_secrets_service::journal_lease_issuer::{
+    JournalLeaseInventory, JournalLeaseIssuerConnections, NativeJournalLeaseIssuer, NativeJournalLeaseIssuers,
+};
 
 const PRIMARY: JournalStore = JournalStore::PrimaryCompletions;
 const RECOVERY: JournalStore = JournalStore::SenderRecoveries;
@@ -121,14 +123,18 @@ impl Evidence {
     }
 }
 
+struct PreparedJournal {
+    issuer: NativeJournalLeaseIssuer<
+        KeyCustodyTokenSetKeySeries<FakeCurrent, FakeHistory, FakeTiers, FixtureAdmission>,
+        SharedKms,
+        Reader,
+    >,
+    connections: JournalLeaseIssuerConnections,
+    evidence: Evidence,
+}
+
 impl LeaseFixture {
-    async fn serve_journal(
-        &self,
-        js: &Context,
-        store: JournalStore,
-        tasks: &mut tokio::task::JoinSet<()>,
-        stop: CancellationToken,
-    ) -> Evidence {
+    async fn prepare_journal(&self, js: &Context, store: JournalStore) -> PreparedJournal {
         let tenant = self.journals.sender.tenant();
         let name = store.as_str();
         let series: SeriesId = format!("{tenant}.{name}").parse().unwrap();
@@ -182,20 +188,13 @@ impl LeaseFixture {
         .unwrap();
         let history = Reader::open(js.clone(), series.clone()).await.unwrap();
         let issuer = NativeJournalLeaseIssuer::new(inventory, custody, key.clone(), history).unwrap();
-        let (ready, started) = tokio::sync::oneshot::channel();
-
-        tasks.spawn(async move {
-            issuer
-                .serve(client, monitor, AdmissionLimit::default(), stop, || {
-                    ready.send(()).unwrap()
-                })
-                .await
-                .unwrap();
-        });
-        tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
-        Evidence {
-            registry,
-            reader: Reader::open(js.clone(), series).await.unwrap(),
+        PreparedJournal {
+            issuer,
+            connections: JournalLeaseIssuerConnections { issue: client, monitor },
+            evidence: Evidence {
+                registry,
+                reader: Reader::open(js.clone(), series).await.unwrap(),
+            },
         }
     }
 
@@ -209,8 +208,24 @@ impl LeaseFixture {
         let stop = self.shutdown.child_token();
         let primary_history = broker.journal_context(JournalRole::CompletionReader).await;
         let recovery_history = broker.journal_context(JournalRole::RecoveryReader).await;
-        let primary = Box::pin(self.serve_journal(&primary_history, PRIMARY, &mut tasks, stop.child_token())).await;
-        let recovery = Box::pin(self.serve_journal(&recovery_history, RECOVERY, &mut tasks, stop.child_token())).await;
+        let primary = Box::pin(self.prepare_journal(&primary_history, PRIMARY)).await;
+        let recovery = Box::pin(self.prepare_journal(&recovery_history, RECOVERY)).await;
+        let issuers = NativeJournalLeaseIssuers::new(primary.issuer, recovery.issuer).unwrap();
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let shutdown = stop.child_token();
+        tasks.spawn(async move {
+            issuers
+                .serve(
+                    primary.connections,
+                    recovery.connections,
+                    AdmissionLimit::default(),
+                    shutdown,
+                    move || ready.send(()).unwrap(),
+                )
+                .await
+                .unwrap();
+        });
+        tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
         let lead = self.cluster.config(&id("lead")).unwrap();
         let reviewer = self.cluster.config(&id("review")).unwrap();
         let reconnect = self.cluster.config(&id("reconnect")).unwrap();
@@ -233,9 +248,12 @@ impl LeaseFixture {
             .await
             .unwrap()
             .expect("confirmed journal operation");
-        primary.verify(&primary_history, 0).await;
+        primary.evidence.verify(&primary_history, 0).await;
         // The worker-loss test deliberately seals a conflicting second record before the CAS fails.
-        recovery.verify(&recovery_history, u64::from(loses_worker)).await;
+        recovery
+            .evidence
+            .verify(&recovery_history, u64::from(loses_worker))
+            .await;
         assert!(
             tasks.try_join_next().is_none(),
             "journal authority stopped during handoff"

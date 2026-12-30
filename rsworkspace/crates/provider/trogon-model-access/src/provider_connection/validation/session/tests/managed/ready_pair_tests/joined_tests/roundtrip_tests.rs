@@ -169,7 +169,7 @@ impl ManagedSession {
                 shared.live = launch.live.clone();
                 if managed {
                     let storage = turn::storage(session);
-                    host.outcome_writer = plan::outcome_writer();
+                    host.outcome_writer = session.history.owners.inventory.outcome_writer();
                     let scope = SupervisedSessionScope {
                         tenant: routes.tenant.clone(),
                         key: session.history.key.clone(),
