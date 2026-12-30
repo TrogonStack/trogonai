@@ -1,10 +1,34 @@
 #![allow(clippy::expect_used, clippy::panic)]
 use agent_client_protocol::v1::schema::{
-    ContentChunk, PermissionOption, PermissionOptionKind, RequestPermissionRequest, SessionUpdate, TextContent,
-    ToolCallUpdate, ToolCallUpdateFields,
+    ContentChunk, CreateElicitationRequest, ElicitationAcceptAction, ElicitationAction, ElicitationContentValue,
+    ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, PermissionOption, PermissionOptionKind,
+    RequestPermissionRequest, SessionUpdate, StringPropertySchema, TextContent, ToolCallUpdate, ToolCallUpdateFields,
 };
+use serde_json::Value;
 
+use super::super::constants::{
+    FOCUS_VALUES, META_POST_NONCE, META_REVIEW_NONCE, POST_FIELD, POST_MESSAGE, POST_VALUES, REVIEW_FIELD,
+    REVIEW_MESSAGE,
+};
 use super::*;
+
+fn post_request(session: &str, nonce: &str) -> CreateElicitationRequest {
+    let property = StringPropertySchema::new().enum_values(POST_VALUES.map(str::to_owned).to_vec());
+    let schema = ElicitationSchema::new().property(POST_FIELD, property, true);
+    let mode = ElicitationFormMode::new(ElicitationSessionScope::new(session.to_owned()), schema);
+    let mut meta = serde_json::Map::new();
+    meta.insert(META_POST_NONCE.to_owned(), Value::String(nonce.to_owned()));
+    CreateElicitationRequest::new(mode, POST_MESSAGE).meta(meta)
+}
+
+fn review_request(session: &str, nonce: &str) -> CreateElicitationRequest {
+    let property = StringPropertySchema::new().enum_values(FOCUS_VALUES.map(str::to_owned).to_vec());
+    let schema = ElicitationSchema::new().property(REVIEW_FIELD, property, true);
+    let mode = ElicitationFormMode::new(ElicitationSessionScope::new(session.to_owned()), schema);
+    let mut meta = serde_json::Map::new();
+    meta.insert(META_REVIEW_NONCE.to_owned(), Value::String(nonce.to_owned()));
+    CreateElicitationRequest::new(mode, REVIEW_MESSAGE).meta(meta)
+}
 
 fn tool_call(id: impl Into<String>) -> ToolCallUpdate {
     ToolCallUpdate::new(id.into(), ToolCallUpdateFields::new())
@@ -32,6 +56,50 @@ fn selected_id(outcome: &RequestPermissionOutcome) -> Option<&str> {
         RequestPermissionOutcome::Cancelled => None,
         _ => None,
     }
+}
+
+#[tokio::test]
+async fn post_window_answers_only_its_closed_form() {
+    let client = TurnClient::new("session-a");
+    let mut window = client.post.open();
+    let form = post_request("session-a", &window.nonce);
+    let review = review_request("session-a", &window.nonce);
+    assert!(client.elicitation_create(review).await.is_err());
+    let operator = async {
+        let reply = (&mut window.requested).await.expect("claim");
+        reply.send(true).expect("answer");
+    };
+    let (answer, ()) = tokio::join!(client.elicitation_create(form.clone()), operator);
+    match answer.expect("post accept").action {
+        ElicitationAction::Accept(ElicitationAcceptAction {
+            content: Some(content), ..
+        }) => {
+            assert_eq!(
+                content.get(POST_FIELD),
+                Some(&ElicitationContentValue::String("posted".into()))
+            );
+        }
+        other => panic!("unexpected post answer: {other:?}"),
+    }
+    assert!(client.elicitation_create(form).await.is_err());
+}
+
+#[tokio::test]
+async fn review_window_is_not_shared_with_post() {
+    let client = TurnClient::new("session-a");
+    let mut review_window = client.review.open();
+    let post = post_request("session-a", &review_window.nonce);
+    assert!(client.elicitation_create(post).await.is_err());
+    let form = review_request("session-a", &review_window.nonce);
+    let operator = async {
+        let reply = (&mut review_window.requested).await.expect("claim");
+        reply.send(None).expect("decline");
+    };
+    let (answer, ()) = tokio::join!(client.elicitation_create(form), operator);
+    assert!(matches!(
+        answer.expect("review decline").action,
+        ElicitationAction::Decline
+    ));
 }
 
 #[tokio::test]

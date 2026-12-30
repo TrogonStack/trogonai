@@ -12,13 +12,15 @@ use agent_client_protocol::v1::schema::{
 };
 
 /// Collects streamed agent text for one dedicated Session and refuses every
-/// permission request. Only a turn with an open review window can answer
-/// the fixed review form. Filesystem and terminal methods remain disabled.
+/// permission request. Only a turn with an open review or post window can
+/// answer that window's fixed form. The two windows never share a slot.
+/// Filesystem and terminal methods remain disabled.
 pub(super) struct TurnClient {
     session_id: String,
     text: Mutex<Option<String>>,
     pub(super) ready: Notify,
-    pub(super) review: super::review_slot::ReviewSlot,
+    pub(super) review: super::form_slot::ReviewSlot,
+    pub(super) post: super::form_slot::PostSlot,
 }
 
 impl TurnClient {
@@ -27,7 +29,8 @@ impl TurnClient {
             session_id: session_id.into(),
             text: Mutex::new(None),
             ready: Notify::new(),
-            review: super::review_slot::ReviewSlot::default(),
+            review: super::form_slot::ReviewSlot::default(),
+            post: super::form_slot::PostSlot::default(),
         }
     }
 
@@ -86,7 +89,15 @@ impl ClientHandler for TurnClient {
         &self,
         args: agent_client_protocol::v1::schema::CreateElicitationRequest,
     ) -> agent_client_protocol::Result<agent_client_protocol::v1::schema::CreateElicitationResponse> {
-        self.review.answer(&args, &self.session_id).await
+        if args
+            .meta
+            .as_ref()
+            .is_some_and(|meta| meta.contains_key(super::constants::META_POST_NONCE))
+        {
+            self.post.answer(&args, &self.session_id).await
+        } else {
+            self.review.answer(&args, &self.session_id).await
+        }
     }
 
     async fn session_notification(&self, args: SessionNotification) -> agent_client_protocol::Result<()> {

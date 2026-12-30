@@ -5,7 +5,7 @@ use agent_client_protocol::v1::schema::{
 };
 use serde_json::{Value, json};
 
-use super::super::review_slot::ReviewSlot;
+use super::super::form_slot::ReviewSlot;
 use super::*;
 
 const SESSION: &str = "session-review";

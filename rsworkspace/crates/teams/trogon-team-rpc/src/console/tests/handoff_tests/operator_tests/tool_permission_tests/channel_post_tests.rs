@@ -1,3 +1,4 @@
+mod acp_tests;
 mod packaged_tests;
 
 use super::*;

@@ -22,7 +22,7 @@ mod tool_execution;
 mod work_pool;
 
 pub use acp_client_permissions::{AcpClientPermissions, AcpClientPermissionsError};
-pub use acp_turn::{AcpTurn, ReviewFocus};
+pub use acp_turn::{AcpTurn, ReviewFocus, request_registered_post};
 pub use channel_client::{
     ChannelRpcClient, InputRpcClient, JobRpcClient, ToolPermissionRpcClient, WorkRpcClient, channel_publish_subjects,
     input_publish_subjects, job_publish_subjects, private_role_publish_subjects, tool_permission_publish_subjects,
@@ -46,7 +46,7 @@ pub use enrolled::{
 pub use review_input::{ReviewPromptStrategy, ReviewScope, prompt_managed_turn};
 pub use server::{TeamRpcServeError, serve_team_rpc};
 pub use tool_execution::{
-    ExactToolExecutionOwner, ToolExecutionScope, TrustedExecutionLease, TrustedToolCall,
+    ExactToolExecutionOwner, RegisteredChannelPost, ToolExecutionScope, TrustedExecutionLease, TrustedToolCall,
     consume_one_use_tool_permission,
 };
 pub use work_pool::{ClaimNextError, PrivateRole, claim_next_for_role, wait_for_private_role, wait_for_role};

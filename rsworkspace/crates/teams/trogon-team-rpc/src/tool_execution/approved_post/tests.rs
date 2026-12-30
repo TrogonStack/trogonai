@@ -93,3 +93,29 @@ fn post_requires_the_exact_channel_scope_and_complete_request() {
         ..request()
     });
 }
+
+#[test]
+fn turn_requires_the_exact_native_session_and_handoff() -> Result<()> {
+    let op = operation();
+    check_turn(&op, "session-remy", "handoff-1")?;
+    assert!(check_turn(&op, "other-session", "handoff-1").is_err());
+    assert!(check_turn(&op, "session-remy", "other-handoff").is_err());
+    assert!(check_turn(&op, "other-session", "other-handoff").is_err());
+    assert!(check_turn(&op, "", "handoff-1").is_err());
+    assert!(check_turn(&op, "session-remy", "").is_err());
+    Ok(())
+}
+
+#[test]
+fn session_reports_posted_only_for_the_committed_revision_and_message() -> Result<()> {
+    let receipt = |revision, id: Option<&str>| PostToChannelResponse {
+        revision,
+        message_id: id.map(str::to_owned),
+    };
+    check_receipt(4, receipt(Some(4), Some("message")))?;
+    assert!(check_receipt(4, receipt(Some(3), Some("message"))).is_err());
+    assert!(check_receipt(4, receipt(None, Some("message"))).is_err());
+    assert!(check_receipt(4, receipt(Some(4), None)).is_err());
+    assert!(check_receipt(4, receipt(Some(4), Some("  "))).is_err());
+    Ok(())
+}
