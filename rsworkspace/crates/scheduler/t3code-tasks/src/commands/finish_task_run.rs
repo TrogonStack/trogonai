@@ -1,0 +1,47 @@
+use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogonai_proto::t3code_tasks::v1alpha1;
+
+use super::TaskRefusal;
+use super::domain::{Instant, RunError, RunId, TaskKey};
+use super::state::{TaskStateView, event};
+
+#[derive(Debug, Clone)]
+pub struct FinishTaskRun {
+    pub key: TaskKey,
+    pub run_id: RunId,
+    pub succeeded: bool,
+    pub error: Option<RunError>,
+    pub finished_at: Instant,
+}
+
+impl Decider for FinishTaskRun {
+    type StreamId = TaskKey;
+    type State = TaskStateView;
+    type Event = v1alpha1::TaskEvent;
+    type DecideError = TaskRefusal;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &Self::StreamId {
+        &self.key
+    }
+
+    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.require_present()?;
+        let active = state.active_run.as_option().map(|run| run.run_id.as_str());
+        if active != Some(command.run_id.as_str()) {
+            return Err(TaskRefusal::RunNotActive);
+        }
+        let outcome = if command.succeeded {
+            v1alpha1::RunOutcome::RUN_OUTCOME_SUCCEEDED
+        } else {
+            v1alpha1::RunOutcome::RUN_OUTCOME_FAILED
+        };
+        Ok(Decision::event(event(v1alpha1::TaskRunFinished {
+            task_id: command.key.task_id().to_string(),
+            run_id: command.run_id.to_string(),
+            outcome: outcome.into(),
+            finished_at: buffa::MessageField::some(command.finished_at.to_proto()),
+            error: command.error.as_ref().map(|error| error.as_str().to_owned()),
+        })))
+    }
+}

@@ -1,0 +1,11 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "trogonai/t3code/tasks/v1alpha1/task_definition.proto";
+
+message UpdateTask {
+  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Replaces the whole definition.
+  TaskDefinition definition = 2 [features.field_presence = LEGACY_REQUIRED];
+}

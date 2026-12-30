@@ -1,0 +1,10 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "trogonai/t3code/tasks/v1alpha1/occurrence.proto";
+
+message TaskOccurrenceSkipped {
+  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  Occurrence occurrence = 2 [features.field_presence = LEGACY_REQUIRED];
+}

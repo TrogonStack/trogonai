@@ -1,0 +1,14 @@
+load("//.config/bazel:rust.bzl", "workspace_crate")
+
+workspace_crate(
+    # The end-to-end test runs the real scheduler next to this service.
+    data = ["//rsworkspace/crates/scheduler/t3code-scheduler:t3code-scheduler"],
+    env = {
+        "T3CODE_SCHEDULER_TEST_BIN": "$(rootpath //rsworkspace/crates/scheduler/t3code-scheduler:t3code-scheduler)",
+    },
+    # These start NATS in a container through Docker.
+    integration_tests = {
+        "service": {"tags": ["requires-network"]},
+    },
+    unit_test_tags = ["requires-network"],
+)

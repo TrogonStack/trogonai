@@ -8,7 +8,8 @@ use trogon_decider::EventData;
     feature = "tenants",
     feature = "files",
     feature = "agent-vault",
-    feature = "project-memberships"
+    feature = "project-memberships",
+    feature = "t3code-tasks"
 ))]
 use trogon_decider_runtime::{InvalidSnapshotTypeNameError, SnapshotTypeName};
 
@@ -35,7 +36,8 @@ where
     feature = "tenants",
     feature = "files",
     feature = "agent-vault",
-    feature = "project-memberships"
+    feature = "project-memberships",
+    feature = "t3code-tasks"
 ))]
 pub(crate) fn snapshot_type<Payload>() -> Result<SnapshotTypeName, InvalidSnapshotTypeNameError>
 where

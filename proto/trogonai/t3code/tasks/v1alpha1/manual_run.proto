@@ -1,0 +1,6 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+// A run the owner asked for, outside the timer.
+message ManualRun {}

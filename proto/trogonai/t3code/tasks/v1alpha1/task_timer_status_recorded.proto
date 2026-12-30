@@ -1,0 +1,11 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+import "trogonai/t3code/tasks/v1alpha1/timer_status.proto";
+
+message TaskTimerStatusRecorded {
+  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  uint64 timer_revision = 2 [features.field_presence = LEGACY_REQUIRED];
+  TimerStatus status = 3 [features.field_presence = LEGACY_REQUIRED];
+}

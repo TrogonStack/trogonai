@@ -1,0 +1,7 @@
+edition = "2024";
+
+package trogonai.t3code.tasks.v1alpha1;
+
+message TaskRemoved {
+  string task_id = 1 [features.field_presence = LEGACY_REQUIRED];
+}
