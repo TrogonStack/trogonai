@@ -7,7 +7,7 @@ use trogon_decider_runtime::{
 use trogon_team::{
     AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, ChannelError, ChannelEvent, ChannelPostCapacity,
     ChannelPrincipal, ChannelScope, ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel,
-    LeaveChannel, MessageId, PostToChannel, filter_visible_events,
+    LeaveChannel, MessageId, PostToChannel, RotateChannel, filter_visible_events,
 };
 use trogon_team_nats::{ChannelListError, ChannelReadError, ChannelVaultError};
 use trogon_team_service::TeamServiceError as Error;
@@ -105,6 +105,42 @@ impl Channels {
         result.state.snapshot().revision.ok_or(Error::InvalidHistory)
     }
 
+    // The named-channel gate covers both reads and the conditional source append.
+    async fn prepare_rotation(
+        &self,
+        stream: ChannelStreamId,
+        expected: NonZeroU64,
+        successor_id: String,
+    ) -> Result<(RotateChannel, NonZeroU64), Error> {
+        let source = stream.scope();
+        let scope = ChannelScope::new(&source.tenant_id, &source.project_id, &source.team_id, successor_id)
+            .map_err(rejected)?;
+        let successor = ChannelStreamId::try_from(scope).map_err(rejected)?;
+        if successor == stream {
+            return Err(Error::InvalidInput);
+        }
+        let (source, target) = self
+            .store
+            .rotation_states(&stream, &successor)
+            .await
+            .map_err(unavailable)?
+            .ok_or(Error::Conflict)?;
+        if !matches!(
+            target.post_capacity(),
+            Some(ChannelPostCapacity::Available | ChannelPostCapacity::Low)
+        ) {
+            return Err(Error::Conflict);
+        }
+        let revision = target
+            .snapshot()
+            .revision
+            .and_then(NonZeroU64::new)
+            .ok_or(Error::InvalidHistory)?;
+        let command = RotateChannel::new(stream, expected, successor);
+        command.admit(&source).map_err(rejected)?;
+        Ok((command, revision))
+    }
+
     pub(super) async fn execute(&self, actor: &Actor, request: Request) -> Result<Vec<u8>, Error> {
         let (stream, action) = match request {
             Request::List {
@@ -140,6 +176,25 @@ impl Channels {
                 ArchiveChannelResponse,
                 ArchiveChannel::new(stream, expected)
             ),
+            Action::PrepareRotation { expected, successor_id } => {
+                let (_, revision) = self.prepare_rotation(stream, expected, successor_id).await?;
+                wire::PrepareChannelRotationResponse {
+                    revision: Some(expected.get()),
+                    successor_revision: Some(revision.get()),
+                }
+                .encode_to_vec()
+            }
+            Action::Rotate {
+                expected,
+                successor_id,
+                successor_revision,
+            } => {
+                let (command, revision) = self.prepare_rotation(stream, expected, successor_id).await?;
+                if revision != successor_revision {
+                    return Err(Error::Conflict);
+                }
+                commit!(self, actor, RotateChannelResponse, command)
+            }
             Action::Advance(expected, cursor) => commit!(
                 self,
                 actor,
@@ -224,6 +279,7 @@ impl Channels {
             cursor: state.cursor(member),
             posts: vec![],
             post_capacity: None,
+            successor_channel_id: state.successor_channel_id().map(str::to_owned),
         };
         if !state.is_member(member) {
             return Ok(page);

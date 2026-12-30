@@ -3,6 +3,9 @@
 use std::num::{NonZeroU32, NonZeroU64};
 use std::sync::Arc;
 
+use async_nats::HeaderMap;
+use async_nats::header::NATS_MESSAGE_ID;
+use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::CommandExecution;
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_team::{
@@ -11,6 +14,7 @@ use trogon_team::{
 };
 use trogon_team_nats::{ChannelJetStreamStore, ChannelListError, ChannelStoreConfig};
 use trogonai_proto::teams::TenantId;
+use uuid::Uuid;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -438,6 +442,95 @@ async fn discovery_rejects_aliases_of_canonical_channel_subjects() -> TestResult
     assert!(matches!(
         store.list_channels("shop", "checkout", None, 8).await,
         Err(ChannelListError::Subject)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn rotation_states_uses_jetstream_creation_order_not_lexical_ids() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    let earlier = channel("shop", "checkout", "zeta");
+    let later = channel("shop", "checkout", "alpha");
+    let noise = channel("shop", "checkout", "mu");
+    let other_team = channel("shop", "ops", "alpha");
+    let other_project = channel("other", "checkout", "alpha");
+    let missing = channel("shop", "checkout", "missing");
+
+    create(&store, earlier.clone()).await?;
+    CommandExecution::new(
+        &store,
+        &JoinChannel::new(earlier.clone(), NonZeroU64::MIN, principal("ada")),
+    )
+    .execute()
+    .await?;
+    create(&store, noise.clone()).await?;
+    CommandExecution::new(
+        &store,
+        &PostToChannel::new(
+            earlier.clone(),
+            NonZeroU64::new(2).unwrap(),
+            principal("ada"),
+            MessageId::new("interleaved").unwrap(),
+            IdempotencyKey::new("k-interleaved").unwrap(),
+            payload(7),
+            None,
+            vec![],
+        ),
+    )
+    .execute()
+    .await?;
+    create(&store, later.clone()).await?;
+    create(&store, other_team.clone()).await?;
+    create(&store, other_project.clone()).await?;
+
+    let (source, target) = store
+        .rotation_states(&earlier, &later)
+        .await?
+        .ok_or("expected ordered channels")?;
+    assert_eq!(source.snapshot().scope.as_ref(), Some(earlier.scope()));
+    assert_eq!(source.snapshot().revision, Some(3));
+    assert_eq!(target.snapshot().scope.as_ref(), Some(later.scope()));
+    assert_eq!(target.snapshot().revision, Some(1));
+    assert!(store.rotation_states(&later, &earlier).await?.is_none());
+    assert!(store.rotation_states(&earlier, &earlier).await?.is_none());
+    assert!(store.rotation_states(&earlier, &missing).await?.is_none());
+    assert!(store.rotation_states(&missing, &later).await?.is_none());
+    assert!(store.rotation_states(&earlier, &other_team).await?.is_none());
+    assert!(store.rotation_states(&earlier, &other_project).await?.is_none());
+    assert!(store.rotation_states(&noise, &later).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn rotation_states_preserves_corrupt_history_errors() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    let source = channel("shop", "checkout", "zeta");
+    let successor = channel("shop", "checkout", "alpha");
+    create(&store, source.clone()).await?;
+    create(&store, successor.clone()).await?;
+    let subject = format!(
+        "{}.teams.v1.channel.{}.{}.{}.events",
+        hex::encode(tenant().value),
+        hex::encode("shop"),
+        hex::encode("checkout"),
+        hex::encode("alpha"),
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(NATS_MESSAGE_ID, Uuid::now_v7().to_string());
+    headers.insert(TROGON_EVENT_TYPE, "trogonai.teams.channel.v1.ChannelCreated");
+    broker
+        .jetstream()
+        .await
+        .publish_with_headers(subject, headers, "{".into())
+        .await?
+        .await?;
+    assert!(matches!(
+        store.rotation_states(&source, &successor).await,
+        Err(trogon_team_nats::ChannelReadError::Channel(
+            trogon_team::ChannelError::CorruptPayload
+        ))
     ));
     Ok(())
 }

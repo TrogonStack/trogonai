@@ -381,6 +381,7 @@ fn default_channel_read() -> ReadChannelResponse {
         cursor: Some(1),
         posts: vec![channel_post(2, "msg-1", "secret-channel-body")],
         post_capacity: None,
+        successor_channel_id: None,
     }
 }
 
@@ -393,6 +394,7 @@ fn continuation_channel_read() -> ReadChannelResponse {
         cursor: Some(3),
         posts: vec![channel_post(4, "msg-2", "continuation-body")],
         post_capacity: None,
+        successor_channel_id: None,
     }
 }
 
@@ -404,6 +406,7 @@ fn empty_nonmember_channel_read() -> ReadChannelResponse {
         cursor: None,
         posts: vec![],
         post_capacity: None,
+        successor_channel_id: None,
     }
 }
 
@@ -1402,6 +1405,73 @@ async fn channel_read_projects_post_capacity_and_rejects_contradiction() {
         .await
         .expect_err("capacity without join");
     assert_eq!(contradiction.code(), PeerMcpErrorCode::InvalidMetadata);
+}
+
+#[tokio::test]
+async fn channel_read_projects_successor_and_rejects_open_or_self_links() {
+    let channel = channel_backend(default_channel_list());
+    let read = channel.read_response.clone();
+    let adapter = team_adapter(Some(channel), None, None);
+    bind(&adapter).await;
+
+    let absent = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("older host"),
+    );
+    assert!(absent.get("successor_channel_id").is_none());
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        archived: Some(true),
+        successor_channel_id: Some("reviews-2".into()),
+        ..default_channel_read()
+    };
+    let member = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("archived member"),
+    );
+    assert_eq!(member["successor_channel_id"], "reviews-2");
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        joined: Some(false),
+        archived: Some(true),
+        cursor: None,
+        posts: vec![],
+        successor_channel_id: Some("reviews-2".into()),
+        ..default_channel_read()
+    };
+    let outsider = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("archived nonmember"),
+    );
+    assert_eq!(outsider["joined"], false);
+    assert_eq!(outsider["successor_channel_id"], "reviews-2");
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        successor_channel_id: Some("reviews-2".into()),
+        ..default_channel_read()
+    };
+    let open = adapter
+        .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+        .await
+        .expect_err("successor on open channel");
+    assert_eq!(open.code(), PeerMcpErrorCode::InvalidMetadata);
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        archived: Some(true),
+        successor_channel_id: Some("reviews".into()),
+        ..default_channel_read()
+    };
+    let self_link = adapter
+        .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+        .await
+        .expect_err("self successor");
+    assert_eq!(self_link.code(), PeerMcpErrorCode::InvalidMetadata);
 }
 
 #[tokio::test]

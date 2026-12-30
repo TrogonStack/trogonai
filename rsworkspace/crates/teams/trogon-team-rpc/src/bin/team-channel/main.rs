@@ -150,9 +150,14 @@ fn channel_post_capacity(response: &ReadChannelResponse) -> Result<Option<&'stat
     Ok(Some(label))
 }
 
-fn render_read(response: ReadChannelResponse, limit: u32, after_revision: Option<u64>) -> Result<Value> {
+fn render_read(
+    response: ReadChannelResponse,
+    limit: u32,
+    after_revision: Option<u64>,
+    source_channel_id: &str,
+) -> Result<Value> {
     ensure!(
-        valid_channel_page(&response, limit, after_revision),
+        valid_channel_page(&response, limit, after_revision, source_channel_id),
         "invalid channel page"
     );
     let capacity = channel_post_capacity(&response)?;
@@ -179,6 +184,9 @@ fn render_read(response: ReadChannelResponse, limit: u32, after_revision: Option
     ]);
     if let Some(capacity) = capacity {
         page.insert("post_capacity".into(), capacity.into());
+    }
+    if let Some(successor) = response.successor_channel_id {
+        page.insert("successor_channel_id".into(), successor.into());
     }
     Ok(Value::Object(page))
 }
@@ -347,16 +355,18 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
             return summaries(response, page_size, after_channel_id.as_deref());
         }
         Operation::Read { limit, after_revision } => {
-            let response = rpc
-                .read_channel(&ReadChannelRequest {
-                    project_id,
-                    team_id,
-                    channel_id,
-                    limit: Some(limit),
-                    after_revision,
-                })
-                .await?;
-            return render_read(response, limit, after_revision);
+            let request = ReadChannelRequest {
+                project_id,
+                team_id,
+                channel_id,
+                limit: Some(limit),
+                after_revision,
+            };
+            let source = request
+                .channel_id
+                .as_deref()
+                .ok_or_else(|| anyhow!("missing channel"))?;
+            return render_read(rpc.read_channel(&request).await?, limit, after_revision, source);
         }
         Operation::Join { revision } => {
             rpc.join_channel(&JoinChannelRequest {

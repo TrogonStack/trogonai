@@ -103,17 +103,18 @@ pub(crate) async fn channel_read<B: TeamChannelBackend>(
         .after_revision
         .map(|value| nonzero(&CHANNEL_READ, "after_revision", value).map(NonZeroU64::get))
         .transpose()?;
+    let channel_id = channel.into_string();
     let response = backend
         .read_channel(&ReadChannelRequest {
             project_id: project_id(scope),
             team_id: team_id(scope),
-            channel_id: Some(channel.into_string()),
+            channel_id: Some(channel_id.clone()),
             limit: Some(limit),
             after_revision,
         })
         .await
         .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;
-    if !trogon_team_rpc::valid_channel_page(&response, limit, after_revision) {
+    if !trogon_team_rpc::valid_channel_page(&response, limit, after_revision, &channel_id) {
         return Err(PeerMcpError::InvalidMetadata);
     }
     json_result(channel_page(response)?)

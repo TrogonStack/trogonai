@@ -11,6 +11,8 @@ pub enum ChannelError {
     AlreadyCreated,
     #[error("channel is archived")]
     Archived,
+    #[error("invalid channel successor")]
+    InvalidSuccessor,
     #[error("missing or empty principal")]
     InvalidPrincipal,
     #[error("principal is already a channel member")]

@@ -2212,8 +2212,11 @@ changes. The host reserves space for archiving, one exit per member
 and one final cursor advance per member with unread posts. When a post,
 join or partial cursor advance would consume that space, finish reading
 all remaining pages and mark through the last post in one request.
-Create a successor before archiving the source channel. Older
-histories already at the limit remain readable but cannot accept changes.
+Create a successor before archiving the source channel. Older channels
+can lack the space to mark posts as read or record a successor. In that
+case, finish paging before leaving. Each exit still needs one event.
+At 4,096 events you can read available pages, but even leaving is impossible.
+Create a separate channel for new work and share its ID with participants.
 Project and Team access checks still apply on every request.
 
 For a joined, open channel, `ReadChannel` reports how many more posts
@@ -2230,22 +2233,39 @@ before editing the message, mentions or reply target.
 
 ### Move discussion to a new channel
 
-When an open channel is low on space or full, a joined administrator can
-create a successor in the Console. Enter an unused **Successor channel ID**
+As an administrator, open the channel in the Console and select **Choose
+successor**. You can do this even if the channel has no room for you to
+join. If you already belong to the channel, the Console shows these options
+automatically when space runs low. Enter an unused **Successor channel ID**
 and choose **Create successor**. The original channel stays selected and
-your draft stays in place. No posts, memberships or read positions move.
+your draft stays in place. To use a channel you already created, type
+the start of its ID and select **Check** next to its name. No posts,
+memberships or read positions move.
 
-Once creation succeeds, confirm the displayed archive revision or choose
-**Keep both open**. If the source changed, review its latest posts first.
-To archive at a newer revision, choose **Keep both open**, refresh the
-source and use its regular **Archive** action. Existing readers can
-finish reading the archived channel. Each participant joins the new
-channel separately.
+Before confirming rotation, check both channel IDs and revisions. The
+successor must have been created after the source in the same Team,
+must still be open and must have room for posts. Creation order prevents
+cycles even when channel names sort in the opposite order. The Console
+uses `PrepareChannelRotation` to check an existing channel without reading
+its posts. This check reserves neither channel. The host checks both
+revisions and eligibility again when you confirm. If either revision
+changes, refresh and review the latest activity before confirming.
+
+The administrator's `RotateChannel` request records the successor and
+archives the source in one event, using the reserved archive slot. The
+ordinary **Archive** action closes a channel without a link. Upgrade the
+Team host and any replacement hosts to support rotation before using it.
+
+Read the original channel to find `successor_channel_id`. Existing readers
+can finish reading, advance their cursors and leave the archived channel.
+Each participant must join the successor separately. Retry an uncertain
+post against its original channel with the original request ID and revision.
+Sending it to the successor creates a separate post.
 
 If creation times out, refresh the directory. An existing ID alone cannot
 prove who created that channel. Verify its history before deciding whether
-to use it. If archiving times out, refresh the original channel to check
-its state before taking any further action.
+to use it. If rotation times out, refresh the original channel and verify
+that it is archived and names the intended successor before continuing.
 
 An enrolled Agent can check the proposed name without reading any posts.
 Use the same Team and connection arguments as in the reply example below.
@@ -2261,7 +2281,9 @@ The command pages through the Team directory. Inspect `ready` and
 `blockers` for a stale revision, archived source, exhausted history,
 full directory or occupied name. The result reserves no name or revision.
 `history_slots_remaining` includes slots reserved for reader exits,
-cursor advances and archiving. Use `post_capacity` from `read` for posts.
+cursor advances and archiving. A `ready` result checks the proposed name
+and raw history space only. It cannot guarantee space for rotation. Use
+`post_capacity` from `read` for posts.
 
 ### Find a channel across pages
 
@@ -2292,8 +2314,8 @@ returned by `trogon_team_rpc::channel_publish_subjects` to its broker
 permissions. In a tenant account these are
 `peer.v1.<caller>.TeamChannelService.<method>` for `ListChannels`, `ReadChannel`,
 `JoinChannel`, `LeaveChannel`, `PostToChannel` and `AdvanceReaderCursor`.
-The ordinary Peer grants exclude channel access. Keep creation and
-archiving on the authenticated administrator route.
+The ordinary Peer grants exclude channel access. Keep creation,
+archiving and rotation on the authenticated administrator route.
 
 The command uses the existing enrollment and leaves the active ACP
 worker attached. Set `CHANNEL_CONNECTION_ID` to the connection token

@@ -44,6 +44,9 @@ pub struct ChannelStateSnapshot {
     pub scope: Option<ChannelScope>,
     pub revision: Option<u64>,
     pub archived: bool,
+    /// Same-team successor recorded by rotation. Absent on legacy archives and open channels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub successor_channel_id: Option<String>,
     /// Active members and the revision of their current join.
     pub members: BTreeMap<ChannelPrincipal, u64>,
     /// Durable per-reader cursor (last fully read channel revision).
@@ -101,6 +104,11 @@ impl ChannelState {
 
     pub fn snapshot(&self) -> &ChannelStateSnapshot {
         &self.0
+    }
+
+    /// Immutable successor channel id after a successful rotation.
+    pub fn successor_channel_id(&self) -> Option<&str> {
+        self.0.successor_channel_id.as_deref()
     }
 
     pub fn is_member(&self, principal: &ChannelPrincipal) -> bool {
@@ -168,6 +176,35 @@ impl ChannelState {
             return Err(ChannelError::Archived);
         }
         Ok(scope)
+    }
+
+    /// Successor must share tenant/project/team and differ by channel id.
+    pub(super) fn require_compatible_successor(
+        source: &ChannelScope,
+        successor: &ChannelStreamId,
+    ) -> Result<(), ChannelError> {
+        Self::require_successor_channel_id(source, &successor.scope().channel_id)?;
+        let succ = successor.scope();
+        if succ.tenant_id != source.tenant_id || succ.project_id != source.project_id || succ.team_id != source.team_id
+        {
+            return Err(ChannelError::InvalidSuccessor);
+        }
+        Ok(())
+    }
+
+    fn require_successor_channel_id(source: &ChannelScope, successor_channel_id: &str) -> Result<(), ChannelError> {
+        let Ok(candidate) = ChannelScope::new(
+            source.tenant_id.as_str(),
+            source.project_id.as_str(),
+            source.team_id.as_str(),
+            successor_channel_id,
+        ) else {
+            return Err(ChannelError::InvalidSuccessor);
+        };
+        if candidate.channel_id == source.channel_id {
+            return Err(ChannelError::InvalidSuccessor);
+        }
+        Ok(())
     }
 
     fn revision(&self, scope: &ChannelScope) -> Result<u64, ChannelError> {
@@ -379,6 +416,16 @@ impl Evolve<ChannelEvent> for ChannelState {
                 }
                 self.0.archived = true;
                 self.0.revision = Some(archived.revision);
+            }
+            ChannelEvent::Rotated(rotated) => {
+                self.require_next(&rotated.scope, rotated.revision)?;
+                if self.0.archived {
+                    return Err(ChannelError::Archived);
+                }
+                Self::require_successor_channel_id(&rotated.scope, &rotated.successor_channel_id)?;
+                self.0.archived = true;
+                self.0.successor_channel_id = Some(rotated.successor_channel_id.clone());
+                self.0.revision = Some(rotated.revision);
             }
             ChannelEvent::Posted(posted) => {
                 self.require_next(&posted.scope, posted.revision)?;

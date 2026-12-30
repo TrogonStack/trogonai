@@ -5,7 +5,7 @@ use futures::StreamExt as _;
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ensure_bucket, ensure_stream};
 use trogon_decider_runtime::{
     AppendFailure, AppendStreamRequest, AppendStreamResponse, EventDecodeOutcome, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamAppend, StreamRead,
+    ReadStreamResponse, StreamAppend, StreamPosition, StreamRead,
 };
 use trogon_team::{
     ChannelError, ChannelEvent, ChannelPrincipal, ChannelScope, ChannelState, ChannelStreamId, MessagePosted,
@@ -163,6 +163,41 @@ impl ChannelJetStreamStore {
         &self,
         channel: &ChannelStreamId,
     ) -> Result<(ChannelState, Vec<ChannelEvent>), ChannelReadError> {
+        let loaded = self.load_history(channel).await?;
+        Ok((loaded.state, loaded.events))
+    }
+
+    /// Returns the source and successor states only when both channels exist in the same
+    /// tenant/project/team and the successor's first JetStream message was
+    /// created strictly later than the source's in this events stream.
+    ///
+    /// Creation order is the immutable global sequence of each channel's first
+    /// message, so concurrent rotations cannot form cycles by name. Missing
+    /// channels, same identity, scope mismatch, and wrong order return
+    /// [`None`]. Corrupt or over-budget histories stay hard errors. The host
+    /// still checks successor revision, room, and open status.
+    pub async fn rotation_states(
+        &self,
+        source: &ChannelStreamId,
+        successor: &ChannelStreamId,
+    ) -> Result<Option<(ChannelState, ChannelState)>, ChannelReadError> {
+        if source == successor || !same_team_scope(source, successor) {
+            return Ok(None);
+        }
+        let source_history = self.load_history(source).await?;
+        let successor_history = self.load_history(successor).await?;
+        let (Some(source_first), Some(successor_first)) =
+            (source_history.first_sequence, successor_history.first_sequence)
+        else {
+            return Ok(None);
+        };
+        if successor_first <= source_first {
+            return Ok(None);
+        }
+        Ok(Some((source_history.state, successor_history.state)))
+    }
+
+    async fn load_history(&self, channel: &ChannelStreamId) -> Result<LoadedChannelHistory, ChannelReadError> {
         let response = self
             .read_stream_bounded(
                 ReadStreamRequest {
@@ -176,6 +211,7 @@ impl ChannelJetStreamStore {
             return Err(ChannelReadError::HistoryLimit);
         }
         let mut previous = None;
+        let first_sequence = response.events.first().map(|event| event.stream_position);
         let mut events = Vec::with_capacity(response.events.len());
         for event in &response.events {
             if event.stream_id() != channel.as_ref() || previous.is_some_and(|p| p >= event.stream_position) {
@@ -191,8 +227,24 @@ impl ChannelJetStreamStore {
             return Err(ChannelError::CorruptPayload.into());
         }
         let state = ChannelState::replay(channel, &events)?;
-        Ok((state, events))
+        Ok(LoadedChannelHistory {
+            state,
+            events,
+            first_sequence,
+        })
     }
+}
+
+fn same_team_scope(left: &ChannelStreamId, right: &ChannelStreamId) -> bool {
+    let left = left.scope();
+    let right = right.scope();
+    left.tenant_id == right.tenant_id && left.project_id == right.project_id && left.team_id == right.team_id
+}
+
+struct LoadedChannelHistory {
+    state: ChannelState,
+    events: Vec<ChannelEvent>,
+    first_sequence: Option<StreamPosition>,
 }
 
 impl StreamRead<ChannelStreamId> for ChannelJetStreamStore {

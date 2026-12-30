@@ -210,6 +210,131 @@ it('omits post capacity when an older host leaves the field unset', async () => 
   expect(snapshot).not.toHaveProperty('postCapacity');
 });
 
+it('carries successorChannelId for archived reads including unjoined readers', async () => {
+  const reply = create(wire.ReadChannelResponseSchema, {
+    joined: false,
+    archived: true,
+    revision: 9n,
+    cursor: 0n,
+    posts: [],
+    successorChannelId: 'reviews-2',
+  });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, reply))));
+  await expect(channelClient('verified').readChannel(input)).resolves.toEqual({
+    revision: 9n,
+    joined: false,
+    archived: true,
+    cursor: 0n,
+    posts: [],
+    successorChannelId: 'reviews-2',
+  });
+});
+
+it('omits successorChannelId when an older host leaves the field unset', async () => {
+  const reply = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    archived: true,
+    revision: 9n,
+    cursor: 2n,
+    posts: [post],
+  });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, reply))));
+  const snapshot = await channelClient('verified').readChannel(input);
+  expect(snapshot).not.toHaveProperty('successorChannelId');
+});
+
+it.each([
+  { joined: true, archived: false, cursor: 2n, posts: [post], successorChannelId: 'reviews-2' },
+  { joined: true, archived: true, cursor: 2n, posts: [post], successorChannelId: 'reviews' },
+  { joined: true, archived: true, cursor: 2n, posts: [post], successorChannelId: '' },
+  { joined: true, archived: true, cursor: 2n, posts: [post], successorChannelId: ' reviews-2' },
+])('rejects invalid successorChannelId metadata %#', async (fields) => {
+  const reply = create(wire.ReadChannelResponseSchema, { revision: 9n, ...fields });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, reply))));
+  await expect(channelClient('verified').readChannel(input)).rejects.toMatchObject({ code: Code.DataLoss });
+});
+
+it('prepares rotation through Connect and returns both observed revisions', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      response(
+        toBinary(
+          wire.PrepareChannelRotationResponseSchema,
+          create(wire.PrepareChannelRotationResponseSchema, { revision: 3n, successorRevision: 7n }),
+        ),
+      ),
+    );
+  vi.stubGlobal('fetch', request);
+  await expect(
+    channelClient('verified').prepareChannelRotation({
+      ...input,
+      expectedRevision: 3n,
+      successorChannelId: 'reviews-2',
+    }),
+  ).resolves.toEqual({ revision: 3n, successorRevision: 7n });
+  expect(request.mock.calls.map(([path]) => path)).toEqual([service + 'PrepareChannelRotation']);
+  expect(fromBinary(wire.PrepareChannelRotationRequestSchema, request.mock.calls[0][1]!.body as Uint8Array)).toEqual(
+    create(wire.PrepareChannelRotationRequestSchema, {
+      ...scope,
+      expectedRevision: 3n,
+      successorChannelId: 'reviews-2',
+    }),
+  );
+});
+
+it.each([{ revision: 2n, successorRevision: 7n }, { revision: 3n, successorRevision: 0n }, { revision: 3n }])(
+  'rejects prepareChannelRotation replies with mismatched or missing revisions %#',
+  async (fields) => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          response(
+            toBinary(
+              wire.PrepareChannelRotationResponseSchema,
+              create(wire.PrepareChannelRotationResponseSchema, fields),
+            ),
+          ),
+        ),
+    );
+    await expect(
+      channelClient('verified').prepareChannelRotation({
+        ...input,
+        expectedRevision: 3n,
+        successorChannelId: 'reviews-2',
+      }),
+    ).rejects.toMatchObject({ code: Code.DataLoss });
+  },
+);
+
+it('rotates through Connect with both source and successor revisions', async () => {
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      response(toBinary(wire.RotateChannelResponseSchema, create(wire.RotateChannelResponseSchema, { revision: 4n }))),
+    );
+  vi.stubGlobal('fetch', request);
+  await expect(
+    channelClient('verified').rotateChannel({
+      ...input,
+      expectedRevision: 3n,
+      successorChannelId: 'reviews-2',
+      successorRevision: 7n,
+    }),
+  ).resolves.toEqual({ revision: 4n });
+  expect(request.mock.calls.map(([path]) => path)).toEqual([service + 'RotateChannel']);
+  expect(fromBinary(wire.RotateChannelRequestSchema, request.mock.calls[0][1]!.body as Uint8Array)).toEqual(
+    create(wire.RotateChannelRequestSchema, {
+      ...scope,
+      expectedRevision: 3n,
+      successorChannelId: 'reviews-2',
+      successorRevision: 7n,
+    }),
+  );
+});
+
 it('carries joined unread counts including zero and archived membership', async () => {
   vi.stubGlobal(
     'fetch',

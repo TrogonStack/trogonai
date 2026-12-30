@@ -14,10 +14,20 @@ service TeamChannelService {
   rpc JoinChannel(JoinChannelRequest) returns (JoinChannelResponse);
   rpc LeaveChannel(LeaveChannelRequest) returns (LeaveChannelResponse);
   rpc ArchiveChannel(ArchiveChannelRequest) returns (ArchiveChannelResponse);
+  // Authorized Console admins only. The successor must already exist later in
+  // the same team and be checked open with room at the observed revision.
+  // Rotation records a link only: no automatic join, forwarding, or history
+  // transfer.
+  rpc RotateChannel(RotateChannelRequest) returns (RotateChannelResponse);
   rpc PostToChannel(PostToChannelRequest) returns (PostToChannelResponse);
   rpc AdvanceReaderCursor(AdvanceReaderCursorRequest) returns (AdvanceReaderCursorResponse);
   rpc ReadChannel(ReadChannelRequest) returns (ReadChannelResponse);
   rpc ListChannels(ListChannelsRequest) returns (ListChannelsResponse);
+  // Authenticated Console administrators only. Read-only: verifies the source
+  // is open at expected_revision and the successor was created later, is open
+  // with room, and belongs to the same Team. Does not reserve. Never discloses
+  // identifiers outside the supplied scope.
+  rpc PrepareChannelRotation(PrepareChannelRotationRequest) returns (PrepareChannelRotationResponse);
 }
 
 message CreateChannelRequest {
@@ -60,6 +70,23 @@ message ArchiveChannelRequest {
 }
 
 message ArchiveChannelResponse {
+  uint64 revision = 1;
+}
+
+message RotateChannelRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  // Already-created open successor in the same team, checked at this revision.
+  string successor_channel_id = 5 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 128
+  }];
+  uint64 successor_revision = 6 [(buf.validate.field).uint64.gt = 0];
+}
+
+message RotateChannelResponse {
   uint64 revision = 1;
 }
 
@@ -131,6 +158,9 @@ message ReadChannelResponse {
   repeated ChannelPost posts = 5;
   // Only present for current members of an open channel. Older hosts omit it.
   ChannelPostCapacity post_capacity = 6;
+  // Only present after rotation. Available to all authorized channel readers as
+  // discovery metadata.
+  string successor_channel_id = 7;
 }
 
 message ListChannelsRequest {
@@ -164,4 +194,22 @@ message ListChannelsResponse {
   repeated ChannelSummary channels = 1;
   // Last emitted ID when another page exists. Each request checks access again.
   string next_after_channel_id = 2;
+}
+
+message PrepareChannelRotationRequest {
+  trogonai.projects.projects.v1alpha1.ProjectId project_id = 1 [(buf.validate.field).required = true];
+  TeamId team_id = 2 [(buf.validate.field).required = true];
+  string channel_id = 3 [(buf.validate.field).string.min_len = 1];
+  uint64 expected_revision = 4 [(buf.validate.field).uint64.gt = 0];
+  // Already-created open successor in the same team.
+  string successor_channel_id = 5 [(buf.validate.field).string = {
+    min_len: 1
+    max_bytes: 128
+  }];
+}
+
+message PrepareChannelRotationResponse {
+  // Observed source revision.
+  uint64 revision = 1 [(buf.validate.field).uint64.gt = 0];
+  uint64 successor_revision = 2 [(buf.validate.field).uint64.gt = 0];
 }

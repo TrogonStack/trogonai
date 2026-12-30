@@ -3,12 +3,12 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
-use trogon_decider::{Decider, Evolve, TestCase, WritePrecondition};
+use trogon_decider::{Decider, EventData, EventDecode, EventType, Evolve, TestCase, WritePrecondition};
 use trogon_team::{
     AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, CHANNEL_POST_CAPACITY_LOW_MAX, ChannelError,
-    ChannelEvent, ChannelPostCapacity, ChannelPrincipal, ChannelScope, ChannelState, ChannelStateSnapshot,
-    ChannelStreamId, CreateChannel, DedupRecord, IdempotencyKey, JoinChannel, LeaveChannel, MessageId, MessagePosted,
-    PostToChannel, PostedMeta, SealedPayloadRef, filter_visible_events,
+    ChannelEvent, ChannelPostCapacity, ChannelPrincipal, ChannelRotated, ChannelScope, ChannelState,
+    ChannelStateSnapshot, ChannelStreamId, CreateChannel, DedupRecord, IdempotencyKey, JoinChannel, LeaveChannel,
+    MessageId, MessagePosted, PostToChannel, PostedMeta, RotateChannel, SealedPayloadRef, filter_visible_events,
 };
 
 fn scope() -> ChannelScope {
@@ -379,6 +379,7 @@ fn state_until(revision: u64, readers: &[&str]) -> ChannelState {
         scope: Some(scope()),
         revision: Some(revision),
         archived: false,
+        successor_channel_id: None,
         members,
         cursors,
         posts,
@@ -413,6 +414,30 @@ fn join_cmd(expected: u64, name: &str) -> JoinChannel {
 
 fn archive_cmd(expected: u64) -> ArchiveChannel {
     ArchiveChannel::new(stream(), NonZeroU64::new(expected).unwrap())
+}
+
+fn successor_scope(channel_id: &str) -> ChannelScope {
+    ChannelScope::new("tenant-a", "project-a", "checkout", channel_id).unwrap()
+}
+
+fn successor_stream(channel_id: &str) -> ChannelStreamId {
+    ChannelStreamId::try_from(successor_scope(channel_id)).unwrap()
+}
+
+fn rotate_cmd(expected: u64, successor: &str) -> RotateChannel {
+    RotateChannel::new(
+        stream(),
+        NonZeroU64::new(expected).unwrap(),
+        successor_stream(successor),
+    )
+}
+
+fn rotated(revision: u64, successor: &str) -> ChannelEvent {
+    ChannelEvent::Rotated(ChannelRotated {
+        scope: scope(),
+        revision,
+        successor_channel_id: successor.into(),
+    })
 }
 
 fn cursor_advanced(name: &str, revision: u64, cursor: u64) -> ChannelEvent {
@@ -963,4 +988,280 @@ fn leave_unblocks_one_post_then_exhausts_again_for_remaining_reader() {
         .given_state(after_cursor.evolve(&left("ada", last_post_rev + 4)).unwrap())
         .when(archive_cmd(last_post_rev + 4))
         .then([archived(last_post_rev + 5)]);
+}
+
+#[test]
+fn rotate_archives_with_immutable_successor_without_copying_membership() {
+    assert_eq!(RotateChannel::WRITE_PRECONDITION, WritePrecondition::StreamUnchanged);
+    let history = [created(), joined("ada", 2), posted("ada", "m1", 3)];
+    TestCase::<RotateChannel>::new()
+        .given(history.clone())
+        .when(rotate_cmd(3, "reviews-2"))
+        .then([rotated(4, "reviews-2")]);
+    let state = ChannelState::replay(
+        &stream(),
+        &[
+            created(),
+            joined("ada", 2),
+            posted("ada", "m1", 3),
+            rotated(4, "reviews-2"),
+        ],
+    )
+    .unwrap();
+    assert!(state.snapshot().archived);
+    assert_eq!(state.successor_channel_id(), Some("reviews-2"));
+    assert!(state.is_member(&principal("ada")));
+    assert_eq!(state.cursor(&principal("ada")), Some(2));
+    assert!(state.posted(&MessageId::new("m1").unwrap()).is_some());
+    assert_eq!(
+        state
+            .snapshot()
+            .dedup
+            .get(&principal("ada"))
+            .and_then(|keys| keys.get(&IdempotencyKey::new("dedup-m1").unwrap()))
+            .map(|record| record.message_id.as_str()),
+        Some("m1")
+    );
+
+    TestCase::<PostToChannel>::new()
+        .given_state(state.clone())
+        .when(post_cmd(4, "after-rotate"))
+        .then_error(ChannelError::Archived);
+    TestCase::<JoinChannel>::new()
+        .given_state(state.clone())
+        .when(join_cmd(4, "sol"))
+        .then_error(ChannelError::Archived);
+    TestCase::<ArchiveChannel>::new()
+        .given_state(state.clone())
+        .when(archive_cmd(4))
+        .then_error(ChannelError::Archived);
+    TestCase::<RotateChannel>::new()
+        .given_state(state.clone())
+        .when(rotate_cmd(4, "reviews-3"))
+        .then_error(ChannelError::Archived);
+
+    TestCase::<AdvanceReaderCursor>::new()
+        .given_state(state.clone())
+        .when(cursor_cmd(4, "ada", 3))
+        .then([cursor_advanced("ada", 5, 3)]);
+    TestCase::<LeaveChannel>::new()
+        .given_state(state.evolve(&cursor_advanced("ada", 5, 3)).unwrap())
+        .when(leave_cmd(5, "ada"))
+        .then([left("ada", 6)]);
+}
+
+#[test]
+fn rotate_rejects_invalid_same_id_and_cross_scope_successors_on_decide_and_replay() {
+    let open = [created(), joined("ada", 2)];
+    TestCase::<RotateChannel>::new()
+        .given(open.clone())
+        .when(rotate_cmd(2, "reviews"))
+        .then_error(ChannelError::InvalidSuccessor);
+    for (tenant, project, team, channel) in [
+        ("other-tenant", "project-a", "checkout", "reviews-2"),
+        ("tenant-a", "other-project", "checkout", "reviews-2"),
+        ("tenant-a", "project-a", "other-team", "reviews-2"),
+    ] {
+        let foreign = ChannelStreamId::try_from(ChannelScope::new(tenant, project, team, channel).unwrap()).unwrap();
+        TestCase::<RotateChannel>::new()
+            .given(open.clone())
+            .when(RotateChannel::new(stream(), NonZeroU64::new(2).unwrap(), foreign))
+            .then_error(ChannelError::InvalidSuccessor);
+    }
+
+    let same = [
+        created(),
+        joined("ada", 2),
+        ChannelEvent::Rotated(ChannelRotated {
+            scope: scope(),
+            revision: 3,
+            successor_channel_id: "reviews".into(),
+        }),
+    ];
+    assert_eq!(
+        ChannelState::replay(&stream(), &same),
+        Err(ChannelError::InvalidSuccessor)
+    );
+    for bad_id in ["", " reviews", "reviews\n", &"x".repeat(129)] {
+        let malformed = [
+            created(),
+            joined("ada", 2),
+            ChannelEvent::Rotated(ChannelRotated {
+                scope: scope(),
+                revision: 3,
+                successor_channel_id: bad_id.into(),
+            }),
+        ];
+        assert_eq!(
+            ChannelState::replay(&stream(), &malformed),
+            Err(ChannelError::InvalidSuccessor)
+        );
+    }
+}
+
+#[test]
+fn rotate_rejects_stale_revision_and_second_close() {
+    let open = [created(), joined("ada", 2)];
+    TestCase::<RotateChannel>::new()
+        .given(open.clone())
+        .when(rotate_cmd(1, "reviews-2"))
+        .then_error(ChannelError::StaleRevision);
+
+    let archived_only = [created(), joined("ada", 2), archived(3)];
+    TestCase::<RotateChannel>::new()
+        .given(archived_only)
+        .when(rotate_cmd(3, "reviews-2"))
+        .then_error(ChannelError::Archived);
+
+    let rotated_once = [created(), joined("ada", 2), rotated(3, "reviews-2")];
+    TestCase::<RotateChannel>::new()
+        .given(rotated_once.clone())
+        .when(rotate_cmd(3, "reviews-3"))
+        .then_error(ChannelError::Archived);
+    TestCase::<ArchiveChannel>::new()
+        .given(rotated_once.clone())
+        .when(archive_cmd(3))
+        .then_error(ChannelError::Archived);
+    assert_eq!(
+        ChannelState::replay(
+            &stream(),
+            &[created(), joined("ada", 2), rotated(3, "reviews-2"), archived(4)]
+        ),
+        Err(ChannelError::Archived)
+    );
+    assert_eq!(
+        ChannelState::replay(
+            &stream(),
+            &[
+                created(),
+                joined("ada", 2),
+                rotated(3, "reviews-2"),
+                rotated(4, "reviews-3")
+            ]
+        ),
+        Err(ChannelError::Archived)
+    );
+}
+
+#[test]
+fn rotate_legacy_snapshot_and_malformed_rotated_evidence_fail_closed() {
+    let legacy = serde_json::json!({
+        "scope": {
+            "tenant_id": "tenant-a",
+            "project_id": "project-a",
+            "team_id": "checkout",
+            "channel_id": "reviews"
+        },
+        "revision": 2,
+        "archived": true,
+        "members": {},
+        "cursors": {},
+        "posts": {},
+        "dedup": {}
+    });
+    let snapshot: ChannelStateSnapshot = serde_json::from_value(legacy).unwrap();
+    assert_eq!(snapshot.successor_channel_id, None);
+    let legacy_state = ChannelState::from(snapshot);
+    assert_eq!(legacy_state.successor_channel_id(), None);
+    assert!(legacy_state.snapshot().archived);
+
+    let rotated_state = ChannelState::replay(&stream(), &[created(), rotated(2, "reviews-2")]).unwrap();
+    let encoded = serde_json::to_value(rotated_state.snapshot()).unwrap();
+    assert_eq!(encoded["successor_channel_id"], "reviews-2");
+    let without_successor = {
+        let mut value = encoded.clone();
+        value.as_object_mut().unwrap().remove("successor_channel_id");
+        value
+    };
+    let omitted: ChannelStateSnapshot = serde_json::from_value(without_successor).unwrap();
+    assert_eq!(omitted.successor_channel_id, None);
+
+    let valid = serde_json::to_vec(&rotated(2, "reviews-2")).unwrap();
+    assert_eq!(
+        ChannelEvent::Rotated(ChannelRotated {
+            scope: scope(),
+            revision: 2,
+            successor_channel_id: "reviews-2".into(),
+        })
+        .event_type()
+        .unwrap(),
+        "trogonai.teams.channel.v1.ChannelRotated"
+    );
+    assert!(ChannelEvent::decode(EventData::new("trogonai.teams.channel.v1.ChannelRotated", b"{not-json",)).is_err());
+    assert!(ChannelEvent::decode(EventData::new("trogonai.teams.channel.v1.ChannelArchived", &valid,)).is_err());
+    assert!(ChannelEvent::decode(EventData::new("trogonai.teams.channel.v1.ChannelRotated", &valid,)).is_ok());
+}
+
+#[test]
+fn rotate_consumes_archive_slot_at_exhausted_capacity_and_keeps_exits() {
+    let limit = CHANNEL_HISTORY_LIMIT.get();
+    let last_post_rev = limit - TWO_READER_EXIT_RESERVE;
+    let at_reserve = state_until(last_post_rev, &["ada", "sol"]);
+    assert_post_admit_parity(&at_reserve, last_post_rev, ChannelPostCapacity::Exhausted);
+    assert_ordinary_writes_hit_history_limit(&at_reserve, last_post_rev);
+
+    TestCase::<RotateChannel>::new()
+        .given_state(at_reserve.clone())
+        .when(rotate_cmd(last_post_rev, "reviews-2"))
+        .then([rotated(last_post_rev + 1, "reviews-2")]);
+    let after_rotate = at_reserve
+        .clone()
+        .evolve(&rotated(last_post_rev + 1, "reviews-2"))
+        .unwrap();
+    assert!(after_rotate.snapshot().archived);
+    assert_eq!(after_rotate.successor_channel_id(), Some("reviews-2"));
+    assert_eq!(after_rotate.post_capacity(), None);
+
+    TestCase::<AdvanceReaderCursor>::new()
+        .given_state(after_rotate.clone())
+        .when(cursor_cmd(last_post_rev + 1, "ada", last_post_rev))
+        .then([cursor_advanced("ada", last_post_rev + 2, last_post_rev)]);
+    let after_ada = after_rotate
+        .evolve(&cursor_advanced("ada", last_post_rev + 2, last_post_rev))
+        .unwrap();
+    TestCase::<AdvanceReaderCursor>::new()
+        .given_state(after_ada.clone())
+        .when(cursor_cmd(last_post_rev + 2, "sol", last_post_rev))
+        .then([cursor_advanced("sol", last_post_rev + 3, last_post_rev)]);
+    let after_both = after_ada
+        .evolve(&cursor_advanced("sol", last_post_rev + 3, last_post_rev))
+        .unwrap();
+    TestCase::<LeaveChannel>::new()
+        .given_state(after_both.clone())
+        .when(leave_cmd(last_post_rev + 3, "ada"))
+        .then([left("ada", last_post_rev + 4)]);
+    let after_ada_left = after_both.evolve(&left("ada", last_post_rev + 4)).unwrap();
+    TestCase::<LeaveChannel>::new()
+        .given_state(after_ada_left)
+        .when(leave_cmd(last_post_rev + 4, "sol"))
+        .then([left("sol", last_post_rev + 5)]);
+
+    // Dedup evidence stays on the archived channel; rotation does not clear it.
+    let tip_id = MessageId::new(format!("m{last_post_rev}")).unwrap();
+    let tip_key = IdempotencyKey::new(format!("dedup-m{last_post_rev}")).unwrap();
+    let tip_payload = payload(last_post_rev as u8);
+    let mut snapshot = at_reserve.snapshot().clone();
+    snapshot.dedup.entry(principal("ada")).or_default().insert(
+        tip_key.clone(),
+        DedupRecord {
+            message_id: tip_id,
+            payload: tip_payload,
+            reply_to: None,
+            mentions: vec![],
+        },
+    );
+    let with_dedup = ChannelState::from(snapshot)
+        .evolve(&rotated(last_post_rev + 1, "reviews-2"))
+        .unwrap();
+    assert!(
+        with_dedup
+            .snapshot()
+            .dedup
+            .get(&principal("ada"))
+            .is_some_and(|keys| keys.contains_key(&tip_key))
+    );
+    TestCase::<PostToChannel>::new()
+        .given_state(with_dedup)
+        .when(post_cmd(last_post_rev + 1, "after-rotate"))
+        .then_error(ChannelError::Archived);
 }

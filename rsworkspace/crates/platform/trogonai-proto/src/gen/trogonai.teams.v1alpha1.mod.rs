@@ -45,6 +45,8 @@ pub mod __buffa {
         reg.register_json_any(super::__LEAVE_CHANNEL_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__ARCHIVE_CHANNEL_REQUEST_JSON_ANY);
         reg.register_json_any(super::__ARCHIVE_CHANNEL_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__ROTATE_CHANNEL_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__ROTATE_CHANNEL_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__POST_TO_CHANNEL_REQUEST_JSON_ANY);
         reg.register_json_any(super::__POST_TO_CHANNEL_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__ADVANCE_READER_CURSOR_REQUEST_JSON_ANY);
@@ -55,6 +57,8 @@ pub mod __buffa {
         reg.register_json_any(super::__LIST_CHANNELS_REQUEST_JSON_ANY);
         reg.register_json_any(super::__CHANNEL_SUMMARY_JSON_ANY);
         reg.register_json_any(super::__LIST_CHANNELS_RESPONSE_JSON_ANY);
+        reg.register_json_any(super::__PREPARE_CHANNEL_ROTATION_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__PREPARE_CHANNEL_ROTATION_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__GET_ACTIVITY_REQUEST_JSON_ANY);
         reg.register_json_any(super::__GET_ACTIVITY_RESPONSE_JSON_ANY);
         reg.register_json_any(super::__MANAGED_AGENT_PRESENCE_JSON_ANY);

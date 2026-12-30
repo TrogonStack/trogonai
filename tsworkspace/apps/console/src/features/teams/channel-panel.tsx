@@ -29,6 +29,9 @@ import { useTeamMutation } from './use-team-mutation';
 const MAX_CHANNEL_MENTIONS = 128;
 /** Domain `ChannelPrincipal` max length. */
 const MAX_CHANNEL_PRINCIPAL_BYTES = 1024;
+const CHANNEL_PAGE_SIZE = 12;
+/** Team v1alpha1 history bound, including membership and cursor events. */
+const CHANNEL_HISTORY_LIMIT = 4096n;
 
 function channelKey(tag: string, project: string, teamId: string, channelId: string) {
   return ['team-channel', tag, project, teamId, channelId] as const;
@@ -69,7 +72,7 @@ function failure(code: Code) {
     case Code.InvalidArgument:
       return 'Check the channel ID and message text.';
     case Code.ResourceExhausted:
-      return 'Channel history is nearly full. Read the remaining pages, then mark read through the last post. Use a new channel for further discussion.';
+      return 'This change needs more history space. Read the remaining pages before trying a final mark as read. If that fails, you can still try to leave.';
     case Code.FailedPrecondition:
     case Code.Aborted:
       return 'This channel changed. Refresh and try again.';
@@ -112,6 +115,7 @@ function ChannelView({
   const transport = useMemo(() => client ?? channelClient(tag), [client, tag]);
   const [draftId, setDraftId] = useState('');
   const [successorDraft, setSuccessorDraft] = useState('');
+  const [choosingSuccessor, setChoosingSuccessor] = useState(false);
   const [channelId, setChannelId] = useState('');
   const [expired, setExpired] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -135,16 +139,31 @@ function ChannelView({
   };
 
   const successor = useTeamMutation({
-    mutationFn: async (input: { id: string; revision: bigint }) => {
-      await transport.createChannel({ project, teamId, channelId: input.id });
-      return input;
+    mutationFn: async (input: { id: string; sourceRevision: bigint }) => {
+      const created = await transport.createChannel({ project, teamId, channelId: input.id });
+      return { ...input, revision: created.revision };
     },
     onSuccess: () => void queries.invalidateQueries({ queryKey: listKey }),
   });
 
+  const prepareRotation = useTeamMutation({
+    mutationFn: async (input: { id: string; sourceRevision: bigint }) => {
+      const target = await transport.prepareChannelRotation({
+        project,
+        teamId,
+        channelId,
+        expectedRevision: input.sourceRevision,
+        successorChannelId: input.id,
+      });
+      return { ...input, revision: target.successorRevision };
+    },
+  });
+
   const clearPrivateState = () => {
-    // Detach the observer so a late create receipt cannot authorize another selection.
+    // Detach the observer so a late prepare receipt cannot authorize another selection.
+    prepareRotation.reset();
     successor.reset();
+    setChoosingSuccessor(false);
     setSuccessorDraft('');
     clearCompose();
     setAfterRevision(undefined);
@@ -264,6 +283,7 @@ function ChannelView({
     join.reset();
     leave.reset();
     archive.reset();
+    rotate.reset();
     post.reset();
     markRead.reset();
   };
@@ -354,6 +374,28 @@ function ChannelView({
     },
   });
 
+  const rotate = useTeamMutation({
+    mutationFn: (input: { expectedRevision: bigint; successorChannelId: string; successorRevision: bigint }) =>
+      transport.rotateChannel({
+        project,
+        teamId,
+        channelId,
+        expectedRevision: input.expectedRevision,
+        successorChannelId: input.successorChannelId,
+        successorRevision: input.successorRevision,
+      }),
+    onError: (err) => {
+      onAuthFailure(ConnectError.from(err).code);
+    },
+    onSuccess: () => {
+      prepareRotation.reset();
+      successor.reset();
+      setSuccessorDraft('');
+      void queries.invalidateQueries({ queryKey: key });
+      void queries.invalidateQueries({ queryKey: listKey });
+    },
+  });
+
   const post = useTeamMutation({
     mutationFn: ({
       expectedRevision,
@@ -417,7 +459,8 @@ function ChannelView({
     !!snapshot?.joined && markable !== undefined && markable > snapshot.cursor && markable <= snapshot.revision;
   const canContinue = !!snapshot?.joined && displayed !== undefined && displayed < snapshot.revision;
   const continuing = afterRevision !== undefined;
-  const full = snapshot?.postCapacity === 'exhausted';
+  const atHistoryLimit = snapshot?.revision === CHANNEL_HISTORY_LIMIT;
+  const full = atHistoryLimit || snapshot?.postCapacity === 'exhausted';
   // A retry can retrieve the receipt of the last accepted post.
   const postsBlocked = full && !pending;
   const busy =
@@ -425,6 +468,7 @@ function ChannelView({
     join.isPending ||
     leave.isPending ||
     archive.isPending ||
+    rotate.isPending ||
     post.isPending ||
     markRead.isPending ||
     query.isFetching ||
@@ -432,13 +476,12 @@ function ChannelView({
 
   const nextId = successorDraft.trim();
   const occupied = channels?.some((row) => row.channelId === nextId);
-  const rotation = successor.data;
-  const successorArchived = rotation && channels?.some((row) => row.channelId === rotation.id && row.archived);
+  const preparing = prepareRotation.isPending || successor.isPending;
   const canCreateSuccessor =
     !!channels &&
     channels.length < CHANNEL_LIST_LIMIT &&
     !busy &&
-    !successor.isPending &&
+    !preparing &&
     !list.isFetching &&
     !occupied &&
     !!nextId &&
@@ -446,9 +489,37 @@ function ChannelView({
     !hasControlChar(nextId) &&
     textByteLength(nextId) <= 128 &&
     !successor.isError;
+  const rotation = prepareRotation.data ?? successor.data;
+  const showRotation = choosingSuccessor || full || snapshot?.postCapacity === 'low' || preparing || !!rotation;
+  const successorRow = rotation && channels?.find((row) => row.channelId === rotation.id);
+  const successorGone = !!prepareRotation.data && !!channels && !successorRow;
+  const successorArchived = !!successorRow?.archived;
+  const successorMoved = !!rotation && !!successorRow && successorRow.revision > rotation.revision;
+  const sourceMoved = !!rotation && !!snapshot && rotation.sourceRevision !== snapshot.revision;
+  const candidates =
+    channels?.filter((row) => row.channelId !== channelId && !row.archived && row.channelId.startsWith(nextId)) ?? [];
+  const canConfirmRotation =
+    !!rotation &&
+    !!snapshot &&
+    !!channels &&
+    !busy &&
+    !list.isFetching &&
+    !successorGone &&
+    !successorArchived &&
+    !successorMoved &&
+    !sourceMoved &&
+    !rotate.isError &&
+    !rotate.isSuccess;
 
   const commandError =
-    create.error || join.error || leave.error || archive.error || post.error || markRead.error || queryFailure;
+    create.error ||
+    join.error ||
+    leave.error ||
+    archive.error ||
+    rotate.error ||
+    post.error ||
+    markRead.error ||
+    queryFailure;
   const commandCode = denied
     ? Code.PermissionDenied
     : commandError && !reviewing
@@ -508,7 +579,7 @@ function ChannelView({
           <Button
             type="button"
             variant="outline"
-            disabled={!draftId.trim() || busy}
+            disabled={!draftId.trim() || busy || preparing}
             onClick={() => {
               const next = draftId.trim();
               if (!next) return;
@@ -559,60 +630,86 @@ function ChannelView({
                   This channel has room for at most 16 more posts.
                 </p>
               ) : null}
-              {snapshot.postCapacity === 'exhausted' ? (
+              {atHistoryLimit ? (
                 <p role="status" className="text-muted-foreground text-sm">
-                  This channel is full. Finish reading, mark the latest post as read and continue in another channel.
+                  This channel has reached its 4,096-event limit. You can still read available pages. Continue in a
+                  separate channel.
+                </p>
+              ) : snapshot.postCapacity === 'exhausted' ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  No new posts fit. Finish reading before you mark the last post as read or leave.
                 </p>
               ) : null}
 
-              {rotation && snapshot.archived ? (
-                <p role="status" className="text-sm wrap-anywhere">
-                  Archived <bdi>{channelId}</bdi>. Readers can finish here and join <bdi>{rotation.id}</bdi> separately.
-                </p>
-              ) : !snapshot.archived && (full || snapshot.postCapacity === 'low' || rotation || successor.isPending) ? (
+              {snapshot.successorChannelId ? (
+                <section className="grid gap-2 rounded-md border p-3 text-sm" aria-label="Channel successor">
+                  <p role="status" className="wrap-anywhere">
+                    Discussion continues in <bdi>{snapshot.successorChannelId}</bdi>. Join separately after opening it.
+                    Opening it clears your current draft.
+                  </p>
+                  <Button
+                    size="sm"
+                    className="justify-self-start"
+                    disabled={busy}
+                    onClick={() => selectChannel(snapshot.successorChannelId!)}
+                  >
+                    Open <bdi>{snapshot.successorChannelId}</bdi>
+                  </Button>
+                </section>
+              ) : !snapshot.archived && !atHistoryLimit && showRotation ? (
                 <section className="grid gap-2 rounded-md border p-3 text-sm" aria-label="Channel rotation">
                   {rotation ? (
                     <>
                       <p role="status" className="wrap-anywhere">
-                        Created <bdi>{rotation.id}</bdi>. Archiving <bdi>{channelId}</bdi> keeps its history available
-                        to current readers.
+                        Rotate <bdi>{channelId}</bdi> at rev {rotation.sourceRevision.toString()} into{' '}
+                        <bdi>{rotation.id}</bdi> at rev {rotation.revision.toString()}. The host checks that the
+                        successor was created later in this team.
                       </p>
-                      {successorArchived ? (
-                        <p role="alert">The new channel was archived. Keep this channel open and choose another ID.</p>
-                      ) : rotation.revision !== snapshot.revision ? (
+                      {successorGone ? (
+                        <p role="alert">The selected successor is no longer listed. Choose another open channel.</p>
+                      ) : successorArchived ? (
+                        <p role="alert">
+                          The selected successor was archived. Keep this channel open and choose another.
+                        </p>
+                      ) : successorMoved ? (
+                        <p role="alert">
+                          The successor changed. Keep both open and select it again to review its revision.
+                        </p>
+                      ) : sourceMoved ? (
                         <p role="status">
                           Channel changed to revision {snapshot.revision.toString()}. Review the latest posts before
-                          archiving.
+                          confirming.
                         </p>
                       ) : null}
-                      {archive.error ? (
+                      {rotate.error ? (
                         <p role="alert">
-                          Refresh to check whether the archive succeeded. The new channel already exists.
+                          Refresh to check whether rotation succeeded. Do not assume the source is archived yet.
                         </p>
                       ) : null}
                       <div className="flex flex-wrap gap-2">
                         <Button
                           size="sm"
                           variant="destructive"
-                          disabled={
-                            busy ||
-                            !channels ||
-                            list.isFetching ||
-                            successorArchived ||
-                            rotation.revision !== snapshot.revision ||
-                            archive.isError ||
-                            archive.isSuccess
+                          disabled={!canConfirmRotation}
+                          onClick={() =>
+                            rotate.mutate({
+                              expectedRevision: rotation.sourceRevision,
+                              successorChannelId: rotation.id,
+                              successorRevision: rotation.revision,
+                            })
                           }
-                          onClick={() => archive.mutate(rotation.revision)}
                         >
-                          Archive source at rev {rotation.revision.toString()}
+                          Confirm rotate at rev {rotation.sourceRevision.toString()}
                         </Button>
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={busy}
                           onClick={() => {
+                            rotate.reset();
+                            prepareRotation.reset();
                             successor.reset();
+                            setChoosingSuccessor(false);
                             setSuccessorDraft('');
                           }}
                         >
@@ -628,7 +725,7 @@ function ChannelView({
                           value={successorDraft}
                           spellCheck={false}
                           autoComplete="off"
-                          disabled={busy || successor.isPending}
+                          disabled={busy || preparing}
                           onChange={(event) => {
                             setSuccessorDraft(event.target.value);
                             if (successor.isError) successor.reset();
@@ -641,20 +738,23 @@ function ChannelView({
                         <p role="status">The channel directory is full.</p>
                       ) : occupied ||
                         (successor.error && ConnectError.from(successor.error).code === Code.AlreadyExists) ? (
-                        <p role="status">That channel already exists. Choose a new ID.</p>
+                        <p role="status">That channel already exists. Select it below if eligible or enter a new ID.</p>
                       ) : successor.error ? (
                         <p role="alert">Creation could not be confirmed. Check the channel list before trying again.</p>
                       ) : (
-                        <p>Members join the new channel separately. You can archive this one after creation.</p>
+                        <p>
+                          Members join the new channel separately. Confirm rotation after creation to link the channels.
+                        </p>
                       )}
                       <Button
                         size="sm"
                         className="justify-self-start"
                         disabled={!canCreateSuccessor}
                         onClick={() => {
-                          archive.reset();
+                          rotate.reset();
+                          prepareRotation.reset();
                           successor.mutate(
-                            { id: nextId, revision: snapshot.revision },
+                            { id: nextId, sourceRevision: snapshot.revision },
                             {
                               onError: (error) => onAuthFailure(ConnectError.from(error).code),
                             },
@@ -663,16 +763,61 @@ function ChannelView({
                       >
                         {successor.isPending ? 'Creating successor…' : 'Create successor'}
                       </Button>
+                      {candidates.length > 0 ? (
+                        <p>Or check whether an existing channel can receive new posts.</p>
+                      ) : null}
+                      {candidates.length > CHANNEL_PAGE_SIZE ? (
+                        <p>
+                          Showing the first {CHANNEL_PAGE_SIZE} matches. Enter a longer successor ID to narrow the list.
+                        </p>
+                      ) : null}
+                      {prepareRotation.error ? (
+                        <p role="alert">
+                          {ConnectError.from(prepareRotation.error).code === Code.Aborted
+                            ? 'Refresh the source and choose a later, open channel with room for posts.'
+                            : 'Successor revision could not be confirmed. Refresh and try again.'}
+                        </p>
+                      ) : null}
+                      <ul className="divide-y rounded-md border" aria-label="Successor candidates">
+                        {candidates.slice(0, CHANNEL_PAGE_SIZE).map((row) => (
+                          <li key={row.channelId} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={busy || preparing || !channels || list.isFetching}
+                              onClick={() => {
+                                rotate.reset();
+                                prepareRotation.reset();
+                                prepareRotation.mutate(
+                                  { id: row.channelId, sourceRevision: snapshot.revision },
+                                  {
+                                    onError: (error) => onAuthFailure(ConnectError.from(error).code),
+                                  },
+                                );
+                              }}
+                            >
+                              Check <bdi className="font-mono wrap-anywhere">{row.channelId}</bdi>
+                            </Button>
+                            <Badge variant="secondary">rev {row.revision.toString()}</Badge>
+                          </li>
+                        ))}
+                      </ul>
                     </>
                   )}
                 </section>
               ) : null}
 
               <div className="flex flex-wrap gap-2">
-                {!snapshot.archived && !snapshot.joined && (
+                {!snapshot.archived && !atHistoryLimit && !showRotation && (
+                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setChoosingSuccessor(true)}>
+                    Choose successor
+                  </Button>
+                )}
+                {!snapshot.archived && !atHistoryLimit && !snapshot.joined && (
                   <Button
                     size="sm"
-                    disabled={busy}
+                    disabled={busy || preparing}
                     onClick={() => {
                       join.reset();
                       join.mutate(snapshot.revision);
@@ -681,11 +826,11 @@ function ChannelView({
                     Join
                   </Button>
                 )}
-                {snapshot.joined && (
+                {snapshot.joined && !atHistoryLimit && (
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || preparing}
                     onClick={() => {
                       leave.reset();
                       leave.mutate(snapshot.revision);
@@ -694,7 +839,7 @@ function ChannelView({
                     Leave
                   </Button>
                 )}
-                {!snapshot.archived && !rotation && !successor.isPending && (
+                {!snapshot.archived && !atHistoryLimit && !rotation && !preparing && (
                   <Button
                     size="sm"
                     variant="destructive"
@@ -707,11 +852,11 @@ function ChannelView({
                     <ArchiveIcon aria-hidden /> Archive
                   </Button>
                 )}
-                {canMarkRead && markable !== undefined && (
+                {!atHistoryLimit && canMarkRead && markable !== undefined && (
                   <Button
                     size="sm"
                     variant="outline"
-                    disabled={busy}
+                    disabled={busy || preparing}
                     onClick={() => {
                       markRead.reset();
                       markRead.mutate({ expectedRevision: snapshot.revision, cursor: markable });
@@ -874,7 +1019,7 @@ function ChannelView({
                         : ' · mentions invalid'}
                     </span>
                     <Button
-                      disabled={!composeValid || busy || postsBlocked}
+                      disabled={!composeValid || busy || preparing || postsBlocked}
                       onClick={() => {
                         if (!parsedMentions || postsBlocked) return;
                         const stable = pending ?? {
@@ -923,7 +1068,7 @@ function ChannelDirectory({
   busy: boolean;
   selectChannel: (id: string) => void;
 }) {
-  const pageSize = 12;
+  const pageSize = CHANNEL_PAGE_SIZE;
   const [filter, setFilter] = useState('');
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [page, setPage] = useState(0);

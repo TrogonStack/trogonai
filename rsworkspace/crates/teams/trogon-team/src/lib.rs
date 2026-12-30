@@ -9,10 +9,10 @@ pub mod workflow;
 
 pub use channel::{
     AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, CHANNEL_POST_CAPACITY_LOW_MAX, ChannelArchived,
-    ChannelCreated, ChannelError, ChannelEvent, ChannelPostCapacity, ChannelPrincipal, ChannelScope, ChannelState,
-    ChannelStateSnapshot, ChannelStreamId, CreateChannel, DedupRecord, IdempotencyKey, JoinChannel, LeaveChannel,
-    MemberJoined, MemberLeft, MessageId, MessagePosted, PostToChannel, PostedMeta, ReaderCursorAdvanced,
-    SealedPayloadRef, filter_visible_events,
+    ChannelCreated, ChannelError, ChannelEvent, ChannelPostCapacity, ChannelPrincipal, ChannelRotated, ChannelScope,
+    ChannelState, ChannelStateSnapshot, ChannelStreamId, CreateChannel, DedupRecord, IdempotencyKey, JoinChannel,
+    LeaveChannel, MemberJoined, MemberLeft, MessageId, MessagePosted, PostToChannel, PostedMeta, ReaderCursorAdvanced,
+    RotateChannel, SealedPayloadRef, filter_visible_events,
 };
 pub use commands::{AddMember, CreateTeam, MemberId, RemoveMember, TeamError, TeamState, TeamStreamId};
 pub use work::{

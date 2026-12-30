@@ -1556,6 +1556,432 @@ pub const __ARCHIVE_CHANNEL_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEn
 #[derive(Clone, PartialEq, Default)]
 #[derive(::serde::Serialize, ::serde::Deserialize)]
 #[serde(default)]
+pub struct RotateChannelRequest {
+    /// Field 1: `project_id`
+    #[serde(
+        rename = "projectId",
+        alias = "project_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub project_id: ::buffa::MessageField<
+        super::super::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+    >,
+    /// Field 2: `team_id`
+    #[serde(
+        rename = "teamId",
+        alias = "team_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Field 3: `channel_id`
+    #[serde(
+        rename = "channelId",
+        alias = "channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub channel_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 4: `expected_revision`
+    #[serde(
+        rename = "expectedRevision",
+        alias = "expected_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_revision: ::core::option::Option<u64>,
+    /// Already-created open successor in the same team, checked at this revision.
+    ///
+    /// Field 5: `successor_channel_id`
+    #[serde(
+        rename = "successorChannelId",
+        alias = "successor_channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub successor_channel_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 6: `successor_revision`
+    #[serde(
+        rename = "successorRevision",
+        alias = "successor_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub successor_revision: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for RotateChannelRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RotateChannelRequest")
+            .field("project_id", &self.project_id)
+            .field("team_id", &self.team_id)
+            .field("channel_id", &self.channel_id)
+            .field("expected_revision", &self.expected_revision)
+            .field("successor_channel_id", &self.successor_channel_id)
+            .field("successor_revision", &self.successor_revision)
+            .finish()
+    }
+}
+impl RotateChannelRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RotateChannelRequest";
+}
+impl RotateChannelRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.channel_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_revision(mut self, value: u64) -> Self {
+        self.expected_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::successor_channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_successor_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.successor_channel_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::successor_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_successor_revision(mut self, value: u64) -> Self {
+        self.successor_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(RotateChannelRequest);
+impl ::buffa::MessageName for RotateChannelRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "RotateChannelRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.RotateChannelRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RotateChannelRequest";
+}
+impl ::buffa::Message for RotateChannelRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.project_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.project_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.team_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.team_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expected_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.successor_channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.successor_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.project_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.project_id.write_to(__cache, buf);
+        }
+        if self.team_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.team_id.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.channel_id {
+            ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if let Some(v) = self.expected_revision {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(ref v) = self.successor_channel_id {
+            ::buffa::types::put_string_field(5u32, v, buf);
+        }
+        if let Some(v) = self.successor_revision {
+            ::buffa::types::put_uint64_field(6u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.project_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.team_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .successor_channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            6u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.successor_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.project_id = ::buffa::MessageField::none();
+        self.team_id = ::buffa::MessageField::none();
+        self.channel_id = ::core::option::Option::None;
+        self.expected_revision = ::core::option::Option::None;
+        self.successor_channel_id = ::core::option::Option::None;
+        self.successor_revision = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RotateChannelRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ROTATE_CHANNEL_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.RotateChannelRequest",
+    to_json: ::buffa::type_registry::any_to_json::<RotateChannelRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<RotateChannelRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct RotateChannelResponse {
+    /// Field 1: `revision`
+    #[serde(
+        rename = "revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub revision: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for RotateChannelResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("RotateChannelResponse")
+            .field("revision", &self.revision)
+            .finish()
+    }
+}
+impl RotateChannelResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RotateChannelResponse";
+}
+impl RotateChannelResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_revision(mut self, value: u64) -> Self {
+        self.revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(RotateChannelResponse);
+impl ::buffa::MessageName for RotateChannelResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "RotateChannelResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.RotateChannelResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.RotateChannelResponse";
+}
+impl ::buffa::Message for RotateChannelResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.revision = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for RotateChannelResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __ROTATE_CHANNEL_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.RotateChannelResponse",
+    to_json: ::buffa::type_registry::any_to_json::<RotateChannelResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<RotateChannelResponse>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
 pub struct PostToChannelRequest {
     /// Field 1: `project_id`
     #[serde(
@@ -3059,6 +3485,16 @@ pub struct ReadChannelResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub post_capacity: ::core::option::Option<::buffa::EnumValue<ChannelPostCapacity>>,
+    /// Only present after rotation. Available to all authorized channel readers as
+    /// discovery metadata.
+    ///
+    /// Field 7: `successor_channel_id`
+    #[serde(
+        rename = "successorChannelId",
+        alias = "successor_channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub successor_channel_id: ::core::option::Option<::buffa::alloc::string::String>,
 }
 impl ::core::fmt::Debug for ReadChannelResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3069,6 +3505,7 @@ impl ::core::fmt::Debug for ReadChannelResponse {
             .field("cursor", &self.cursor)
             .field("posts", &self.posts)
             .field("post_capacity", &self.post_capacity)
+            .field("successor_channel_id", &self.successor_channel_id)
             .finish()
     }
 }
@@ -3118,6 +3555,16 @@ impl ReadChannelResponse {
         self.post_capacity = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::successor_channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_successor_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.successor_channel_id = Some(value.into());
+        self
+    }
 }
 ::buffa::impl_default_instance!(ReadChannelResponse);
 impl ::buffa::MessageName for ReadChannelResponse {
@@ -3162,6 +3609,9 @@ impl ::buffa::Message for ReadChannelResponse {
         if let Some(ref v) = self.post_capacity {
             size += 1u64 + ::buffa::types::int32_encoded_len(v.to_i32()) as u64;
         }
+        if let Some(ref v) = self.successor_channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3193,6 +3643,9 @@ impl ::buffa::Message for ReadChannelResponse {
         }
         if let Some(ref v) = self.post_capacity {
             ::buffa::types::put_int32_field(6u32, v.to_i32(), buf);
+        }
+        if let Some(ref v) = self.successor_channel_id {
+            ::buffa::types::put_string_field(7u32, v, buf);
         }
     }
     fn merge_field(
@@ -3263,6 +3716,18 @@ impl ::buffa::Message for ReadChannelResponse {
                     ::buffa::EnumValue::from(::buffa::types::decode_int32(buf)?),
                 );
             }
+            7u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .successor_channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3276,6 +3741,7 @@ impl ::buffa::Message for ReadChannelResponse {
         self.cursor = ::core::option::Option::None;
         self.posts.clear();
         self.post_capacity = ::core::option::Option::None;
+        self.successor_channel_id = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReadChannelResponse {
@@ -3952,5 +4418,433 @@ pub const __LIST_CHANNELS_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntr
     type_url: "type.googleapis.com/trogonai.teams.v1alpha1.ListChannelsResponse",
     to_json: ::buffa::type_registry::any_to_json::<ListChannelsResponse>,
     from_json: ::buffa::type_registry::any_from_json::<ListChannelsResponse>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct PrepareChannelRotationRequest {
+    /// Field 1: `project_id`
+    #[serde(
+        rename = "projectId",
+        alias = "project_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub project_id: ::buffa::MessageField<
+        super::super::projects::projects::v1alpha1::ProjectId,
+        ::buffa::Inline<super::super::projects::projects::v1alpha1::ProjectId>,
+    >,
+    /// Field 2: `team_id`
+    #[serde(
+        rename = "teamId",
+        alias = "team_id",
+        skip_serializing_if = "::buffa::json_helpers::skip_if::is_unset_message_field"
+    )]
+    pub team_id: ::buffa::MessageField<TeamId, ::buffa::Inline<TeamId>>,
+    /// Field 3: `channel_id`
+    #[serde(
+        rename = "channelId",
+        alias = "channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub channel_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Field 4: `expected_revision`
+    #[serde(
+        rename = "expectedRevision",
+        alias = "expected_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub expected_revision: ::core::option::Option<u64>,
+    /// Already-created open successor in the same team.
+    ///
+    /// Field 5: `successor_channel_id`
+    #[serde(
+        rename = "successorChannelId",
+        alias = "successor_channel_id",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub successor_channel_id: ::core::option::Option<::buffa::alloc::string::String>,
+}
+impl ::core::fmt::Debug for PrepareChannelRotationRequest {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PrepareChannelRotationRequest")
+            .field("project_id", &self.project_id)
+            .field("team_id", &self.team_id)
+            .field("channel_id", &self.channel_id)
+            .field("expected_revision", &self.expected_revision)
+            .field("successor_channel_id", &self.successor_channel_id)
+            .finish()
+    }
+}
+impl PrepareChannelRotationRequest {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.PrepareChannelRotationRequest";
+}
+impl PrepareChannelRotationRequest {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.channel_id = Some(value.into());
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::expected_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_expected_revision(mut self, value: u64) -> Self {
+        self.expected_revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::successor_channel_id`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_successor_channel_id(
+        mut self,
+        value: impl Into<::buffa::alloc::string::String>,
+    ) -> Self {
+        self.successor_channel_id = Some(value.into());
+        self
+    }
+}
+::buffa::impl_default_instance!(PrepareChannelRotationRequest);
+impl ::buffa::MessageName for PrepareChannelRotationRequest {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "PrepareChannelRotationRequest";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.PrepareChannelRotationRequest";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.PrepareChannelRotationRequest";
+}
+impl ::buffa::Message for PrepareChannelRotationRequest {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, __cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if self.project_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.project_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if self.team_id.is_set() {
+            let __slot = __cache.reserve();
+            let inner_size = self.team_id.compute_size(__cache);
+            __cache.set(__slot, inner_size);
+            size
+                += 1u64 + ::buffa::encoding::varint_len(inner_size as u64) as u64
+                    + inner_size as u64;
+        }
+        if let Some(ref v) = self.channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.expected_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(ref v) = self.successor_channel_id {
+            size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        __cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if self.project_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                1u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.project_id.write_to(__cache, buf);
+        }
+        if self.team_id.is_set() {
+            ::buffa::types::put_len_delimited_header(
+                2u32,
+                u64::from(__cache.consume_next()),
+                buf,
+            );
+            self.team_id.write_to(__cache, buf);
+        }
+        if let Some(ref v) = self.channel_id {
+            ::buffa::types::put_string_field(3u32, v, buf);
+        }
+        if let Some(v) = self.expected_revision {
+            ::buffa::types::put_uint64_field(4u32, v, buf);
+        }
+        if let Some(ref v) = self.successor_channel_id {
+            ::buffa::types::put_string_field(5u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.project_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::Message::merge_length_delimited(
+                    self.team_id.get_or_insert_default(),
+                    buf,
+                    ctx,
+                )?;
+            }
+            3u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            4u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.expected_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            5u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::LengthDelimited,
+                )?;
+                ::buffa::types::merge_string(
+                    self
+                        .successor_channel_id
+                        .get_or_insert_with(::buffa::alloc::string::String::new),
+                    buf,
+                )?;
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.project_id = ::buffa::MessageField::none();
+        self.team_id = ::buffa::MessageField::none();
+        self.channel_id = ::core::option::Option::None;
+        self.expected_revision = ::core::option::Option::None;
+        self.successor_channel_id = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for PrepareChannelRotationRequest {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PREPARE_CHANNEL_ROTATION_REQUEST_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.PrepareChannelRotationRequest",
+    to_json: ::buffa::type_registry::any_to_json::<PrepareChannelRotationRequest>,
+    from_json: ::buffa::type_registry::any_from_json::<PrepareChannelRotationRequest>,
+    is_wkt: false,
+};
+#[derive(Clone, PartialEq, Default)]
+#[derive(::serde::Serialize, ::serde::Deserialize)]
+#[serde(default)]
+pub struct PrepareChannelRotationResponse {
+    /// Observed source revision.
+    ///
+    /// Field 1: `revision`
+    #[serde(
+        rename = "revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub revision: ::core::option::Option<u64>,
+    /// Field 2: `successor_revision`
+    #[serde(
+        rename = "successorRevision",
+        alias = "successor_revision",
+        with = "::buffa::json_helpers::opt_uint64",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub successor_revision: ::core::option::Option<u64>,
+}
+impl ::core::fmt::Debug for PrepareChannelRotationResponse {
+    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
+        f.debug_struct("PrepareChannelRotationResponse")
+            .field("revision", &self.revision)
+            .field("successor_revision", &self.successor_revision)
+            .finish()
+    }
+}
+impl PrepareChannelRotationResponse {
+    /// Protobuf type URL for this message, for use with `Any::pack` and
+    /// `Any::unpack_if`.
+    ///
+    /// Format: `type.googleapis.com/<fully.qualified.TypeName>`
+    pub const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.PrepareChannelRotationResponse";
+}
+impl PrepareChannelRotationResponse {
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_revision(mut self, value: u64) -> Self {
+        self.revision = Some(value);
+        self
+    }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::successor_revision`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_successor_revision(mut self, value: u64) -> Self {
+        self.successor_revision = Some(value);
+        self
+    }
+}
+::buffa::impl_default_instance!(PrepareChannelRotationResponse);
+impl ::buffa::MessageName for PrepareChannelRotationResponse {
+    const PACKAGE: &'static str = "trogonai.teams.v1alpha1";
+    const NAME: &'static str = "PrepareChannelRotationResponse";
+    const FULL_NAME: &'static str = "trogonai.teams.v1alpha1.PrepareChannelRotationResponse";
+    const TYPE_URL: &'static str = "type.googleapis.com/trogonai.teams.v1alpha1.PrepareChannelRotationResponse";
+}
+impl ::buffa::Message for PrepareChannelRotationResponse {
+    /// Returns the total encoded size in bytes.
+    ///
+    /// Accumulates in `u64` (which cannot overflow for in-memory
+    /// data) and saturates to `u32` at return, so a message whose
+    /// encoded size exceeds the 2 GiB protobuf limit yields a value
+    /// above [`::buffa::MAX_MESSAGE_BYTES`] that the encode entry
+    /// points reject, never a silently wrapped size.
+    #[allow(clippy::let_and_return)]
+    fn compute_size(&self, _cache: &mut ::buffa::SizeCache) -> u32 {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        let mut size = 0u64;
+        if let Some(v) = self.revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        if let Some(v) = self.successor_revision {
+            size += 1u64 + ::buffa::types::uint64_encoded_len(v) as u64;
+        }
+        ::buffa::saturate_size(size)
+    }
+    fn write_to(
+        &self,
+        _cache: &mut ::buffa::SizeCache,
+        buf: &mut impl ::buffa::EncodeSink,
+    ) {
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        if let Some(v) = self.revision {
+            ::buffa::types::put_uint64_field(1u32, v, buf);
+        }
+        if let Some(v) = self.successor_revision {
+            ::buffa::types::put_uint64_field(2u32, v, buf);
+        }
+    }
+    fn merge_field(
+        &mut self,
+        tag: ::buffa::encoding::Tag,
+        buf: &mut impl ::buffa::bytes::Buf,
+        ctx: ::buffa::DecodeContext<'_>,
+    ) -> ::core::result::Result<(), ::buffa::DecodeError> {
+        #[allow(unused_imports)]
+        use ::buffa::bytes::Buf as _;
+        #[allow(unused_imports)]
+        use ::buffa::Enumeration as _;
+        match tag.field_number() {
+            1u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            2u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.successor_revision = ::core::option::Option::Some(
+                    ::buffa::types::decode_uint64(buf)?,
+                );
+            }
+            _ => {
+                ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
+            }
+        }
+        ::core::result::Result::Ok(())
+    }
+    fn clear(&mut self) {
+        self.revision = ::core::option::Option::None;
+        self.successor_revision = ::core::option::Option::None;
+    }
+}
+impl ::buffa::json_helpers::ProtoElemJson for PrepareChannelRotationResponse {
+    fn serialize_proto_json<S: ::serde::Serializer>(
+        v: &Self,
+        s: S,
+    ) -> ::core::result::Result<S::Ok, S::Error> {
+        ::serde::Serialize::serialize(v, s)
+    }
+    fn deserialize_proto_json<'de, D: ::serde::Deserializer<'de>>(
+        d: D,
+    ) -> ::core::result::Result<Self, D::Error> {
+        <Self as ::serde::Deserialize>::deserialize(d)
+    }
+}
+#[doc(hidden)]
+pub const __PREPARE_CHANNEL_ROTATION_RESPONSE_JSON_ANY: ::buffa::type_registry::JsonAnyEntry = ::buffa::type_registry::JsonAnyEntry {
+    type_url: "type.googleapis.com/trogonai.teams.v1alpha1.PrepareChannelRotationResponse",
+    to_json: ::buffa::type_registry::any_to_json::<PrepareChannelRotationResponse>,
+    from_json: ::buffa::type_registry::any_from_json::<PrepareChannelRotationResponse>,
     is_wkt: false,
 };

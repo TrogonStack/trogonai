@@ -21,7 +21,7 @@ token instead.
 | --- | --- | --- | --- | --- |
 | Membership | `TEAM_<hex-tenant>` | `TEAM_SNAPSHOTS_<hex-tenant>` | Additions through revision 16,385. Removals through revision 32,769 | Empty Team creation and ordered Agent member add or remove. Logical Team revision is distinct from store position. |
 | Managed peer | `PEER_<tenant>` | `PEER_SNAPSHOTS_<tenant>` | 4,096 events per Peer | Enrollment, attachment lease, heartbeats, durable inbox, batch preparation, acknowledgments and receipts. Heartbeats consume history. |
-| Shared channel | `TEAM_CHANNEL_<hex-tenant>` | `TEAM_CHANNEL_SNAPSHOTS_<hex-tenant>` | 4,096 events per channel | Create, archive, join, leave, posts and per-reader cursors. Payload bytes stay in the channel vault. |
+| Shared channel | `TEAM_CHANNEL_<hex-tenant>` | `TEAM_CHANNEL_SNAPSHOTS_<hex-tenant>` | 4,096 events per channel | Create, archive, rotate, join, leave, posts and per-reader cursors. Payload bytes stay in the channel vault. |
 | Work claim | `TEAM_WORK_<hex-tenant>` | `TEAM_WORK_SNAPSHOTS_<hex-tenant>` | 16,384 events per task | Offer, claim, renew, complete and cancel. Fencing token and claim deadline live here. |
 | Job | `TEAM_WORKFLOW_<hex-tenant>` | `TEAM_WORKFLOW_SNAPSHOTS_<hex-tenant>` | 16,384 events per job | Open plan, step activation, step results, reviews, panel satisfaction and cancel before completion. |
 | Direct routes | `TEAM_ROUTE_<hex-tenant>` | `TEAM_ROUTE_SNAPSHOTS_<hex-tenant>` | 4,096 changes per Team | Mesh versus supervisor routing for private discovery and delivery. Independent of membership revision. |
@@ -145,6 +145,7 @@ connection carries requests and replies without owning business state.
 | Signed review choice | Opt-in `TeamInputService` for one prepared direct message. Worker opens with attachment proof. A signed-in administrator chooses from a fixed list | Exclusive 30-second host deadline. Lease loss, route denial, control hold, mixed batch or missing `review_focus` grant |
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel summaries for one Project and Team, ordered by channel ID. Resume after `next_after_channel_id` with `after_channel_id` | Current members can see `unread_posts` at each channel revision, including after archive. An omitted count is unknown. Known channel IDs remain readable by direct request |
+| Channel succession | `ReadChannel.successor_channel_id` identifies the next channel in the same Team after rotation. An ordinary archive has no link. | Authorized readers can discover the ID before joining. Each channel retains its own membership, read positions, posts and request IDs. |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
 | Connect and NATS RPC | Transport only | Connection loss. Retry with the original request ID after reading current revision. |
 

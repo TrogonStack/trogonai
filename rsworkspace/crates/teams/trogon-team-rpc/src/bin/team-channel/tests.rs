@@ -18,6 +18,7 @@ fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
             mentions: vec![],
         }],
         post_capacity: capacity.map(EnumValue::from),
+        successor_channel_id: None,
     }
 }
 
@@ -214,8 +215,9 @@ fn list_projects_member_unread_posts_and_rejects_impossible_counts() -> Result<(
 
 #[test]
 fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()> {
-    let older = render_read(joined_open(None), 32, None)?;
+    let older = render_read(joined_open(None), 32, None, "reviews")?;
     assert!(older.get("post_capacity").is_none());
+    assert!(older.get("successor_channel_id").is_none());
     assert_eq!(older["posts"][0]["text"], "hello");
 
     for (capacity, label) in [
@@ -224,7 +226,7 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
         (ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED, "exhausted"),
     ] {
         assert_eq!(
-            render_read(joined_open(Some(capacity)), 32, None)?["post_capacity"],
+            render_read(joined_open(Some(capacity)), 32, None, "reviews")?["post_capacity"],
             label
         );
     }
@@ -233,7 +235,8 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
         render_read(
             joined_open(Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_UNSPECIFIED)),
             32,
-            None
+            None,
+            "reviews"
         )
         .is_err()
     );
@@ -244,7 +247,8 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
                 ..joined_open(None)
             },
             32,
-            None
+            None,
+            "reviews"
         )
         .is_err()
     );
@@ -258,7 +262,8 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
                 ..joined_open(None)
             },
             32,
-            None
+            None,
+            "reviews"
         )
         .is_err()
     );
@@ -270,7 +275,8 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
                 ..joined_open(None)
             },
             32,
-            None
+            None,
+            "reviews"
         )
         .is_err()
     );
@@ -278,20 +284,52 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
 }
 
 #[test]
+fn read_page_projects_successor_for_archived_channels_including_nonmembers() -> Result<()> {
+    let mut member = joined_open(None);
+    member.archived = Some(true);
+    member.successor_channel_id = Some("reviews-2".into());
+    let page = render_read(member, 32, None, "reviews")?;
+    assert_eq!(page["successor_channel_id"], "reviews-2");
+    assert!(page.get("post_capacity").is_none());
+
+    let mut outsider = joined_open(None);
+    outsider.joined = Some(false);
+    outsider.archived = Some(true);
+    outsider.cursor = None;
+    outsider.posts.clear();
+    outsider.successor_channel_id = Some("reviews-2".into());
+    let clean = render_read(outsider, 32, None, "reviews")?;
+    assert_eq!(clean["joined"], false);
+    assert_eq!(clean["archived"], true);
+    assert_eq!(clean["successor_channel_id"], "reviews-2");
+    assert_eq!(clean["posts"], Value::Array(vec![]));
+
+    let mut open = joined_open(None);
+    open.successor_channel_id = Some("reviews-2".into());
+    assert!(render_read(open, 32, None, "reviews").is_err());
+
+    let mut self_link = joined_open(None);
+    self_link.archived = Some(true);
+    self_link.successor_channel_id = Some("reviews".into());
+    assert!(render_read(self_link, 32, None, "reviews").is_err());
+    Ok(())
+}
+
+#[test]
 fn read_rejects_invalid_pages_before_projecting_posts() {
     let mut missing_sender = joined_open(None);
     missing_sender.posts[0].sender = None;
-    assert!(render_read(missing_sender, 32, None).is_err_and(|error| !error.to_string().contains("hello")));
+    assert!(render_read(missing_sender, 32, None, "reviews").is_err_and(|error| !error.to_string().contains("hello")));
 
     let mut invalid = joined_open(None);
     for text in [" \n".to_owned(), "é".repeat(1025)] {
         invalid.posts[0].text = Some(text);
-        assert!(render_read(invalid.clone(), 1, None).is_err());
+        assert!(render_read(invalid.clone(), 1, None, "reviews").is_err());
     }
     invalid.posts[0].text = Some("é".repeat(1024));
-    assert!(render_read(invalid.clone(), 1, None).is_ok());
+    assert!(render_read(invalid.clone(), 1, None, "reviews").is_ok());
     invalid.posts[0].mentions = vec!["agent:remy".into(), "agent:remy".into()];
-    assert!(render_read(invalid, 1, None).is_err());
+    assert!(render_read(invalid, 1, None, "reviews").is_err());
 
     let mut page = joined_open(None);
     page.revision = Some(3);
@@ -300,11 +338,11 @@ fn read_rejects_invalid_pages_before_projecting_posts() {
         message_id: Some("msg-2".into()),
         ..page.posts[0].clone()
     });
-    assert!(render_read(page.clone(), 1, None).is_err());
-    assert!(render_read(page.clone(), 2, None).is_ok());
-    assert!(render_read(page.clone(), 2, Some(2)).is_err());
+    assert!(render_read(page.clone(), 1, None, "reviews").is_err());
+    assert!(render_read(page.clone(), 2, None, "reviews").is_ok());
+    assert!(render_read(page.clone(), 2, Some(2), "reviews").is_err());
     page.posts.reverse();
-    assert!(render_read(page, 2, None).is_err());
+    assert!(render_read(page, 2, None, "reviews").is_err());
 }
 
 #[test]
@@ -313,19 +351,20 @@ fn read_preserves_durable_cursor_ahead_of_after_and_clean_nonmember() -> Result<
     continued.revision = Some(6);
     continued.cursor = Some(5);
     continued.posts[0].revision = Some(6);
-    let page = render_read(continued, 32, Some(2))?;
+    let page = render_read(continued, 32, Some(2), "reviews")?;
     assert_eq!(page["cursor"], 5);
     assert_eq!(page["posts"][0]["revision"], 6);
 
     let mut outsider = joined_open(None);
     outsider.joined = Some(false);
     outsider.cursor = None;
-    assert!(render_read(outsider.clone(), 32, None).is_err());
+    assert!(render_read(outsider.clone(), 32, None, "reviews").is_err());
     outsider.posts.clear();
-    let clean = render_read(outsider, 32, None)?;
+    let clean = render_read(outsider, 32, None, "reviews")?;
     assert_eq!(clean["joined"], false);
     assert!(clean["cursor"].is_null());
     assert_eq!(clean["posts"], Value::Array(vec![]));
+    assert!(clean.get("successor_channel_id").is_none());
     Ok(())
 }
 

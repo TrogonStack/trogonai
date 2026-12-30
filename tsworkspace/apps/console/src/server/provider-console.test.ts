@@ -1271,6 +1271,16 @@ it.each([
   },
   {
     feature: 'teams',
+    path: '/' + teamChannelService + '/PrepareChannelRotation',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
+    path: '/' + teamChannelService + '/RotateChannel',
+    option: 'teamUpstream',
+  },
+  {
+    feature: 'teams',
     path: '/' + teamChannelService + '/PostToChannel',
     option: 'teamUpstream',
   },

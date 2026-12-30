@@ -23,6 +23,7 @@ struct ChannelPost {
 #[derive(Debug, Deserialize, PartialEq)]
 struct ChannelPage {
     revision: Option<u64>,
+    successor_channel_id: Option<String>,
     post_capacity: Option<String>,
     joined: Option<bool>,
     archived: Option<bool>,
@@ -257,6 +258,35 @@ async fn packaged_agents_keep_independent_cursors_across_host_replacement() -> R
     )?;
     assert_eq!(visible.posts.len(), 2);
     assert_eq!(visible.posts[1].text.as_deref(), Some(AGENT_REPLY));
+
+    let successor = CreateChannelRequest {
+        channel_id: Some("release-next".into()),
+        ..create
+    };
+    console(&app, &operator, "CreateChannel", &successor, StatusCode::OK).await?;
+    let rotation = RotateChannelRequest {
+        project_id: setup::project().into(),
+        team_id: setup::team().into(),
+        channel_id: Some(CHANNEL_ID.into()),
+        expected_revision: visible.revision,
+        successor_channel_id: successor.channel_id,
+        successor_revision: Some(1),
+    };
+    console(&app, &operator, "RotateChannel", &rotation, StatusCode::OK).await?;
+    let mut quinn = channel("quinn")?;
+    quinn.args(["read", "--limit", "8"]);
+    let rotated = page(&invoke(quinn, None).await?)?;
+    assert_eq!(rotated.successor_channel_id, rotation.successor_channel_id);
+    assert_eq!(rotated.archived, Some(true));
+    assert_eq!(rotated.posts, quinn_view.posts);
+    assert_eq!(rotated.cursor, quinn_view.cursor);
+    let mut remy = channel("remy")?;
+    remy.args(["read", "--limit", "8"]);
+    let denied = invoke(remy, None).await?;
+    ensure!(
+        !denied.status.success() && denied.stdout.is_empty(),
+        "revoked reader saw rotation"
+    );
 
     channels.stop().await.map_err(|_| anyhow!("stop channels"))?;
     peers.stop().await.map_err(|_| anyhow!("stop peers"))?;
