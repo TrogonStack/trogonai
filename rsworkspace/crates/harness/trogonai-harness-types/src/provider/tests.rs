@@ -1,15 +1,17 @@
-use std::collections::HashMap;
-
 use super::*;
 use sha2::{Digest, Sha256};
 
-struct TestRegistry {
-    bindings: HashMap<String, [u8; 32]>,
+enum TestRegistry {
+    Local,
+    Empty,
 }
 
 impl ConfiguredProviderRegistry for TestRegistry {
     fn binding_identity(&self, id: &str) -> Option<[u8; 32]> {
-        self.bindings.get(id).copied()
+        match (self, id) {
+            (Self::Local, "local") => Some(local_registry_binding()),
+            _ => None,
+        }
     }
 }
 
@@ -105,9 +107,7 @@ fn a_gateway_only_set_leaves_the_subscription_routes_empty() {
 
 #[test]
 fn configured_provider_identity_serializes_its_binding_and_rejects_rebinding() {
-    let registry = TestRegistry {
-        bindings: HashMap::from([("local".to_owned(), local_registry_binding())]),
-    };
+    let registry = TestRegistry::Local;
     let unbound = ProviderId::parse("local").expect("local is valid");
     let bound = unbound.bind(&registry).expect("registry defines local");
     assert!(!unbound.same_authority(bound));
@@ -126,9 +126,7 @@ fn configured_provider_identity_serializes_its_binding_and_rejects_rebinding() {
         Err(ProviderBindError::ConfiguredProviderChanged)
     );
     assert_eq!(
-        bound.bind(&TestRegistry {
-            bindings: HashMap::new(),
-        }),
+        bound.bind(&TestRegistry::Empty),
         Err(ProviderBindError::UnknownConfiguredProvider)
     );
     assert!(parse_saved(&serde_json::Value::String("local".into())).is_err());
