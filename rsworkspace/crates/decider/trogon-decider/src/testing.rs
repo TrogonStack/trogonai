@@ -64,7 +64,7 @@
 //!         self.account_id
 //!     }
 //!
-//!     fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+//!     fn decide(state: Active<Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
 //!         match state.into_state() {
 //!             AccountState::Missing => Ok(Decision::event(AccountEvent::Opened)),
 //!             AccountState::Open => Err(AccountError::AlreadyOpen),
@@ -125,7 +125,7 @@
 //! #     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 //! #
 //! #     fn stream_id(&self) -> &Self::StreamId { self.account_id }
-//! #     fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+//! #     fn decide(state: Active<Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
 //! #         match state.into_state() {
 //! #             AccountState::Missing => Ok(Decision::event(AccountEvent::Opened)),
 //! #             AccountState::Open => Err(AccountError::AlreadyOpen),
@@ -347,7 +347,7 @@ where
     /// #     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
     /// #
     /// #     fn stream_id(&self) -> &Self::StreamId { self.account_id }
-    /// #     fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    /// #     fn decide(state: Active<Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
     /// #         match state.into_state() {
     /// #             AccountState::Missing => Ok(Decision::event(AccountEvent::Opened)),
     /// #             AccountState::Open => Err(AccountError::AlreadyOpen),
@@ -555,7 +555,7 @@ where
 impl<C> TestCase<C, NoHistory>
 where
     C: Decider,
-    C::Event: Clone + Debug,
+    C::Event: Debug,
     EvolveError<C>: Debug,
 {
     /// Provides the command under test.
@@ -577,7 +577,7 @@ where
 impl<C> TestCase<C, Given<C::Event>>
 where
     C: Decider,
-    C::Event: Clone + Debug,
+    C::Event: Debug,
     EvolveError<C>: Debug,
 {
     /// Replays given events and provides the command under test.
@@ -620,7 +620,7 @@ where
 impl<C> TestCase<C, When<C::Event, C::State, C>>
 where
     C: Decider,
-    C::Event: Clone + PartialEq + Debug,
+    C::Event: PartialEq + Debug,
     C::DecideError: PartialEq + Debug,
     EvolveError<C>: Debug,
     C::StreamId: std::fmt::Display,
@@ -745,7 +745,7 @@ where
 impl<C, E> ThenExpectation<C> for Events<E>
 where
     C: Decider,
-    C::Event: Clone + PartialEq + Debug,
+    C::Event: PartialEq + Debug,
     C::DecideError: PartialEq + Debug,
     EvolveError<C>: Debug,
     C::StreamId: std::fmt::Display,
@@ -766,7 +766,7 @@ where
 impl<C> ThenExpectation<C> for Vec<C::Event>
 where
     C: Decider,
-    C::Event: Clone + PartialEq + Debug,
+    C::Event: PartialEq + Debug,
     C::DecideError: PartialEq + Debug,
     EvolveError<C>: Debug,
     C::StreamId: std::fmt::Display,
@@ -785,7 +785,7 @@ where
 impl<C, E, const N: usize> ThenExpectation<C> for [E; N]
 where
     C: Decider,
-    C::Event: Clone + PartialEq + Debug,
+    C::Event: PartialEq + Debug,
     C::DecideError: PartialEq + Debug,
     EvolveError<C>: Debug,
     C::StreamId: std::fmt::Display,
@@ -815,7 +815,7 @@ fn assert_events_match<C>(
 ) -> ThenEvents<C::Event, C::State>
 where
     C: Decider,
-    C::Event: Clone + PartialEq + Debug,
+    C::Event: PartialEq + Debug,
     C::DecideError: PartialEq + Debug,
     EvolveError<C>: Debug,
     C::StreamId: std::fmt::Display,

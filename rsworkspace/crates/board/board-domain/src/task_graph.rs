@@ -174,7 +174,7 @@ impl Decider for TaskGraphCommand {
     fn stream_id(&self) -> &str {
         "graph"
     }
-    fn decide(state: Active<'_, TaskGraph>, command: &Self) -> Result<Decision<Self>, GraphError> {
+    fn decide(state: Active<TaskGraph>, command: &Self) -> Result<Decision<Self>, GraphError> {
         let state = state.into_state();
         if let Event::Proposed(proposal) = &command.0
             && state

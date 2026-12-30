@@ -83,7 +83,7 @@ impl Decider for RequestVaultItemUse {
         &self.attempt_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.exists() {
             return Err(RequestVaultItemUseError::AlreadyStarted {
                 attempt_id: command.attempt_id.clone(),
@@ -182,7 +182,7 @@ impl Decider for ClaimVaultUseAttempt {
         &self.attempt_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let (Some(_), Some(item_id)) = (state.status(), state.item_id()) else {
             return Err(ClaimVaultUseAttemptError::NotFound {
                 attempt_id: command.attempt_id.clone(),
@@ -240,7 +240,7 @@ impl CompleteUseError {
 }
 
 fn check_completion(
-    state: Active<'_, AttemptState>,
+    state: Active<AttemptState>,
     attempt_id: &AttemptId,
     expected: UseKind,
     failure: Option<UseFailureReason>,
@@ -282,7 +282,7 @@ macro_rules! complete_decider {
                 &self.attempt_id
             }
 
-            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+            fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
                 let failure = match &command.outcome {
                     UseOutcome::Failed(reason) => Some(*reason),
                     UseOutcome::Succeeded(_) => None,

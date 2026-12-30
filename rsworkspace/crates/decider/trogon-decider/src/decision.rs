@@ -55,24 +55,6 @@ where
         .handle(state, command)
 }
 
-impl<S> Active<'_, S> {
-    /// Delegates an admitted decision to a command on the same state.
-    ///
-    /// Resolves any `Act` against a copy of the checked state. A wrapper can
-    /// reuse the resulting events without checking admission a second time.
-    #[allow(clippy::disallowed_methods, reason = "delegation uses the same checked state")]
-    pub fn evaluate<C>(self, command: &C) -> DecisionResult<C>
-    where
-        C: Decider<State = S>,
-        S: Clone + crate::DeciderState<C::Event>,
-    {
-        let state = (*self).clone();
-        C::decide(self, command)
-            .map_err(DecisionError::Decide)?
-            .handle(state, command)
-    }
-}
-
 impl<C> Decision<C>
 where
     C: Decider,
@@ -131,7 +113,7 @@ where
     /// #     type DecideError = PlaceAndDiscountError;
     /// #     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
     /// #     fn stream_id(&self) -> &str { &self.order_id }
-    /// #     fn decide(_: Active<'_, OrderState>, cmd: &Self) -> Result<Decision<Self>, PlaceAndDiscountError> {
+    /// #     fn decide(_: Active<OrderState>, cmd: &Self) -> Result<Decision<Self>, PlaceAndDiscountError> {
     /// #         Ok(Decision::event(OrderEvent::Placed { order_id: cmd.order_id.clone() }))
     /// #     }
     /// # }

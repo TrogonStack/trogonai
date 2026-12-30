@@ -17,7 +17,7 @@ use async_nats::{
     subject::ToSubject,
 };
 use chrono::{DateTime, Utc};
-use std::{fmt, future::IntoFuture, sync::Arc};
+use std::{borrow::Cow, fmt, future::IntoFuture, sync::Arc};
 use trogon_decider_runtime::{
     Event, EventId, FromEntriesError, Headers, InvalidStreamPositionError, StreamEvent, StreamPosition,
 };
@@ -338,19 +338,23 @@ impl From<PublishStreamError> for StreamStoreError {
 
 /// Appends an atomic batch of encoded events to a JetStream subject.
 ///
+/// Passing an owned batch transfers each payload buffer to JetStream. Callers
+/// that need to retain their batch can pass a slice and copy each payload.
+///
 /// When `expected_last_subject_sequence` is provided, the first publish carries
 /// the JetStream subject sequence guard. The final message carries the batch
 /// commit marker, and its stream sequence becomes the returned
 /// [`StreamPosition`].
-pub async fn append_stream<J>(
+pub async fn append_stream<'a, J>(
     js: &J,
     subject: StreamSubject,
     expected_last_subject_sequence: Option<u64>,
-    events: &[Event],
+    events: impl Into<Cow<'a, [Event]>>,
 ) -> Result<StreamPosition, StreamStoreError>
 where
     J: JetStreamPublishMessage<PublishError = context::PublishError>,
 {
+    let mut events = events.into();
     let batch_id = UuidV7Generator.now_v7().to_string();
     let mut batch_ack = None;
 
@@ -358,15 +362,19 @@ where
     // batch member reaches the server, without keeping the whole batch's
     // built messages resident.
     let mut validated_headers = Vec::with_capacity(events.len());
-    for event in events {
+    for event in events.iter() {
         validated_headers.push(validate_event_headers(event)?);
     }
 
-    for ((index, event), headers) in events.iter().enumerate().zip(validated_headers) {
+    for (index, headers) in validated_headers.into_iter().enumerate() {
+        let payload = match &mut events {
+            Cow::Owned(batch) => std::mem::take(&mut batch[index].content),
+            Cow::Borrowed(batch) => batch[index].content.clone(),
+        };
         let publish = build_publish_message(
-            event,
+            &events[index],
             headers,
-            event.content.clone(),
+            payload,
             expected_last_subject_sequence,
             batch_id.as_str(),
             index,

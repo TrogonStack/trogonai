@@ -74,16 +74,16 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
     let register =
         RegisterKeyBackendCommand::new("backend-1", tenant_configuration("tenant-a")).expect("valid registration");
     let registered = repository.register(&register).await.expect("register");
-    apply_events(&projection, &registered.events)
+    apply_events(&projection, registered.events())
         .await
         .expect("project registration");
 
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("valid validation");
     let validated = repository
-        .execute(&validate, registered.stream_position)
+        .execute(&validate, registered.stream_position())
         .await
         .expect("validate");
-    apply_events(&projection, &validated.events)
+    apply_events(&projection, validated.events())
         .await
         .expect("project validation");
 
@@ -97,10 +97,12 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
     )
     .expect("valid bind");
     let bound = repository
-        .execute(&bind, validated.stream_position)
+        .execute(&bind, validated.stream_position())
         .await
         .expect("bind");
-    apply_events(&projection, &bound.events).await.expect("project binding");
+    apply_events(&projection, bound.events())
+        .await
+        .expect("project binding");
 
     let view = AdmissionView::new(
         projection.clone(),
@@ -153,7 +155,7 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
         )
         .await
         .expect("observe disabled key");
-    apply_events(&projection, &bound.events).await.expect("replay binding");
+    apply_events(&projection, bound.events()).await.expect("replay binding");
     assert_eq!(
         authorize_key_use(&view, &key_ref, &authenticated(), KeyUsage::Wrap).await,
         Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::KeyState))
@@ -175,7 +177,7 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
     // Commit a pause but deliberately leave the KV projection stale.
     let pause = PauseKeyBackendCommand::new("backend-1").expect("valid pause");
     let paused = repository
-        .execute(&pause, bound.stream_position)
+        .execute(&pause, bound.stream_position())
         .await
         .expect("pause commits");
     assert_eq!(
@@ -192,7 +194,7 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
     );
     provider.verify().await;
 
-    apply_events(&projection, &paused.events).await.expect("project pause");
+    apply_events(&projection, paused.events()).await.expect("project pause");
     let projected = projection
         .registration("backend-1")
         .await
@@ -206,15 +208,15 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
         .register(&another_backend)
         .await
         .expect("register another backend");
-    apply_events(&projection, &another.events)
+    apply_events(&projection, another.events())
         .await
         .expect("project another backend");
     let validate = ValidateKeyBackendCommand::new("backend-2", connected_validation(1)).expect("validation");
     let validated = repository
-        .execute(&validate, another.stream_position)
+        .execute(&validate, another.stream_position())
         .await
         .expect("validate another backend");
-    apply_events(&projection, &validated.events)
+    apply_events(&projection, validated.events())
         .await
         .expect("project validation");
     let duplicate = BindExternalKeyCommand::new(
@@ -227,10 +229,10 @@ async fn protected_stream_and_projection_enforce_the_admission_lifecycle() {
     )
     .expect("bind command");
     let duplicate = repository
-        .execute(&duplicate, validated.stream_position)
+        .execute(&duplicate, validated.stream_position())
         .await
         .expect("per-backend append");
-    assert!(apply_events(&projection, &duplicate.events).await.is_err());
+    assert!(apply_events(&projection, duplicate.events()).await.is_err());
     assert_eq!(
         authorize_key_use(&view, &key_ref, &authenticated(), KeyUsage::Wrap).await,
         Err(KeyOperationError::KeyUseDenied(KeyUseDenialReason::BackendPaused))

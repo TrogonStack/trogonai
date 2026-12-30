@@ -429,12 +429,62 @@ impl<C: Decider> SnapshotPolicy<C> for FrequencySnapshot {
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExecutionResult<State, Event> {
-    /// The stream high-watermark after the command append completed.
-    pub stream_position: StreamPosition,
-    /// Domain events emitted by the command after successful append.
-    pub events: Events<Event>,
-    /// State after replaying history and applying the emitted events.
-    pub state: State,
+    stream_position: StreamPosition,
+    events: Events<Event>,
+    state: State,
+}
+
+impl<State, Event> ExecutionResult<State, Event> {
+    /// Recovers an acknowledged append by replaying its batch from the prior state.
+    ///
+    /// The caller identifies the stored batch and its final position. Recovery
+    /// derives the resulting state without admitting the command a second time.
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "recovery replays stored events without deciding again"
+    )]
+    pub fn recover(
+        mut state: State,
+        events: Events<Event>,
+        stream_position: StreamPosition,
+    ) -> Result<Self, State::Error>
+    where
+        State: Evolve<Event>,
+    {
+        for event in events.iter() {
+            state = state.evolve(event)?;
+        }
+        Ok(Self {
+            stream_position,
+            events,
+            state,
+        })
+    }
+
+    /// Returns the stream high-watermark after the append.
+    pub fn stream_position(&self) -> StreamPosition {
+        self.stream_position
+    }
+
+    /// Borrows the domain events acknowledged by the store.
+    pub fn events(&self) -> &Events<Event> {
+        &self.events
+    }
+
+    /// Borrows the state after applying the acknowledged events.
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// Consumes the result and returns the state without copying it.
+    pub fn into_state(self) -> State {
+        self.state
+    }
+
+    /// Consumes the result and returns all three values without copying them.
+    pub fn into_parts(self) -> (StreamPosition, Events<Event>, State) {
+        (self.stream_position, self.events, self.state)
+    }
 }
 
 /// A command result together with the stream high-watermark the execution's
@@ -537,7 +587,7 @@ pub enum CommandError<
     Unauthorized(#[source] UnauthorizedError),
 }
 
-/// A caller-supplied expected revision that no stream state can satisfy.
+/// A caller-supplied stream condition that the command cannot satisfy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PreconditionConflictError {
     /// The command declares [`WritePrecondition::NoStream`], so it may only
@@ -548,6 +598,9 @@ pub enum PreconditionConflictError {
     /// unsatisfiable whatever the stream turns out to hold.
     #[error("command requires an empty stream but the caller supplied an expected revision")]
     CreateWithRevision,
+    /// The command requires an existing stream and the caller requires an empty one.
+    #[error("command requires an existing stream but the caller expected an empty stream")]
+    ExistingWithEmptyStream,
     /// The caller asserted a revision the stream has never reached.
     #[error("{0}")]
     RevisionAheadOfStream(RevisionAheadOfStream),
@@ -1261,6 +1314,7 @@ pub struct CommandExecution<'a, E, C, S, G, A = WithoutAdmission, Auth = Without
     event_store: &'a E,
     command: &'a C,
     expected_revision: Option<StreamPosition>,
+    expect_empty: bool,
     snapshots: S,
     headers: Headers,
     command_id: Option<CommandId>,
@@ -1286,6 +1340,7 @@ where
             event_store,
             command,
             expected_revision: None,
+            expect_empty: false,
             snapshots: WithoutSnapshots,
             headers: Headers::empty(),
             command_id: None,
@@ -1333,6 +1388,7 @@ where
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
+            expect_empty: self.expect_empty,
             snapshots: snapshots.into_snapshots(),
             headers: self.headers,
             command_id: self.command_id,
@@ -1348,6 +1404,16 @@ where
 }
 
 impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
+    /// Requires the stream to still be empty when the batch is appended.
+    ///
+    /// Use this when a client observed an empty stream. The execution skips
+    /// replay and never retries a conflicting append. An expected revision or
+    /// a command requiring an existing stream causes [`CommandError::PreconditionConflict`].
+    pub fn expect_empty_stream(mut self) -> Self {
+        self.expect_empty = true;
+        self
+    }
+
     /// Records the stream revision a client observed before issuing this command.
     ///
     /// Use this when the request carries a client's own read position, such as an `If-Match`
@@ -1482,6 +1548,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
+            expect_empty: self.expect_empty,
             snapshots: self.snapshots,
             headers: self.headers,
             command_id: self.command_id,
@@ -1515,6 +1582,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
+            expect_empty: self.expect_empty,
             snapshots: self.snapshots,
             headers: self.headers,
             command_id: self.command_id,
@@ -1570,6 +1638,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
+            expect_empty: self.expect_empty,
             snapshots: self.snapshots,
             headers: self.headers,
             command_id: self.command_id,
@@ -1587,6 +1656,7 @@ impl<'a, E, C, S, G, A, Auth> CommandExecution<'a, E, C, S, G, A, Auth> {
 impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
     async fn append_decision(
         &self,
+        precondition: WritePrecondition,
         current_position: Option<StreamPosition>,
         stream_id: &C::StreamId,
         state: C::State,
@@ -1603,14 +1673,14 @@ impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
     >
     where
         C: Decider,
-        C::Event: Clone + EventType + EventIdentity + EventEncode,
+        C::Event: EventType + EventIdentity + EventEncode,
         E: StreamAppend<C::StreamId>,
         G: NowV7,
         CommandEventTypeError<C>: std::error::Error + Send + Sync + 'static,
         CommandEventPayloadEncodeError<C>: std::error::Error + Send + Sync + 'static,
     {
         let stream_write_precondition =
-            resolve_write_precondition(C::WRITE_PRECONDITION, self.expected_revision, current_position)
+            resolve_write_precondition(precondition, self.expected_revision, current_position)
                 .map_err(AppendDecisionError::PreconditionConflict)?;
         tracing::Span::current().record(
             attribute::WRITE_PRECONDITION,
@@ -1660,6 +1730,7 @@ impl<'a, E, S, C, P, Spawn, F, G, A, Auth> CommandExecution<'a, E, C, Snapshots<
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
+            expect_empty: self.expect_empty,
             snapshots: self.snapshots.schedule_snapshot_tasks_with(schedule_snapshot_task),
             headers: self.headers,
             command_id: self.command_id,
@@ -1686,6 +1757,7 @@ impl<'a, E, S, C, P, Spawn, F, G, A, Auth> CommandExecution<'a, E, C, Snapshots<
             event_store: self.event_store,
             command: self.command,
             expected_revision: self.expected_revision,
+            expect_empty: self.expect_empty,
             snapshots: self.snapshots.with_snapshot_failure_policy(failure_policy),
             headers: self.headers,
             command_id: self.command_id,
@@ -1703,7 +1775,7 @@ impl<'a, E, S, C, P, Spawn, F, G, A, Auth> CommandExecution<'a, E, C, Snapshots<
 impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth>
 where
     C: Decider + Sync,
-    C::Event: Clone + EventType + EventIdentity + EventEncode + EventDecode,
+    C::Event: EventType + EventIdentity + EventEncode + EventDecode,
     C::StreamId: std::fmt::Display + Sync,
     E: StreamRead<C::StreamId> + StreamAppend<C::StreamId>,
     S: ExecutionSnapshots<C>,
@@ -1786,9 +1858,18 @@ where
         let stream_id = self.command.stream_id();
         tracing::Span::current().record(attribute::STREAM_ID, tracing::field::display(stream_id));
 
-        let mut retries_left = self.resolved_conflict_retry_budget();
+        let precondition = match (self.expect_empty, C::WRITE_PRECONDITION) {
+            (false, declared) => declared,
+            (true, WritePrecondition::StreamExists) => {
+                return Err(CommandError::PreconditionConflict(
+                    PreconditionConflictError::ExistingWithEmptyStream,
+                ));
+            }
+            (true, _) => WritePrecondition::NoStream,
+        };
+        let mut retries_left = self.resolved_conflict_retry_budget(precondition);
         loop {
-            let result = self.attempt(stream_id, observed).await;
+            let result = self.attempt(stream_id, observed, precondition).await;
 
             let CommandError::Append(append_error) = (match result {
                 Err(ref error) => error,
@@ -1817,8 +1898,8 @@ where
     ///
     /// Resolved once rather than per attempt, because none of its inputs can
     /// change while the command runs.
-    fn resolved_conflict_retry_budget(&self) -> u32 {
-        let retryable = C::WRITE_PRECONDITION == WritePrecondition::StreamUnchanged && self.expected_revision.is_none();
+    fn resolved_conflict_retry_budget(&self, precondition: WritePrecondition) -> u32 {
+        let retryable = precondition == WritePrecondition::StreamUnchanged && self.expected_revision.is_none();
         match self.conflict_retry_limit {
             Some(limit) if retryable => limit.as_u32(),
             _ => 0,
@@ -1829,6 +1910,7 @@ where
         &self,
         stream_id: &C::StreamId,
         observed: &mut Option<StreamPosition>,
+        precondition: WritePrecondition,
     ) -> CommandResult<C, S::ReadError, CommandReadStreamError<E, C>, CommandAppendStreamError<E, C>> {
         // A command that may only create its stream has no history to load: any history at all
         // would already violate the precondition the append is about to be guarded on. Skipping
@@ -1839,7 +1921,7 @@ where
             stream_events,
             current_position,
             discarded_snapshot,
-        } = if C::WRITE_PRECONDITION == WritePrecondition::NoStream {
+        } = if precondition == WritePrecondition::NoStream {
             ReplayContext {
                 state: C::State::default(),
                 snapshot_position: None,
@@ -1862,7 +1944,7 @@ where
             let replayed_event_count = cursor.advance(&chunk);
             ensure_replay_within_limit(self.replay_limit, replayed_event_count)
                 .map_err(CommandError::ReplayLimitExceeded)?;
-            state = evolve_state_from_stream_events::<C>(state, &chunk)?;
+            state = evolve_state_from_stream_events::<C>(state, chunk)?;
 
             let Some(next_read) = cursor.next_read() else {
                 break;
@@ -1884,7 +1966,9 @@ where
         let replayed_event_count = cursor.replayed_event_count();
         metrics().replay_events.add(replayed_event_count, &[]);
 
-        let (append_outcome, events, state) = self.append_decision(current_position, stream_id, state).await?;
+        let (append_outcome, events, state) = self
+            .append_decision(precondition, current_position, stream_id, state)
+            .await?;
 
         self.snapshots.store(
             stream_id,
@@ -2037,7 +2121,7 @@ fn schedule_snapshot_write<S, Payload, StreamId, Spawn>(
 )]
 fn evolve_state_from_stream_events<C>(
     mut state: C::State,
-    stream_events: &[StreamEvent],
+    stream_events: Vec<StreamEvent>,
 ) -> Result<C::State, ReplayStreamError<EvolveError<C>, CommandEventDecodeError<C>>>
 where
     C: Decider,

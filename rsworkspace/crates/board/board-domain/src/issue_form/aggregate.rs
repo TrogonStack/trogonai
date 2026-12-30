@@ -114,7 +114,7 @@ impl Decider for SaveIssueForm {
         &self.form.id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         command.form.validate()?;
         let revision = state.next_revision(command.expected)?;
         if state
@@ -152,7 +152,7 @@ impl Decider for DeleteIssueForm {
         &self.id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let revision = state.next_revision(command.expected)?;
         if state.form.is_none() {
             return Err(IssueError::Missing);

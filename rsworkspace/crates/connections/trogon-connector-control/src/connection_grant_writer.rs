@@ -1538,7 +1538,7 @@ impl ConnectionGrantWriter {
         }
         match execution.execute().await {
             Ok(result) => Ok(ConnectionGrantWrite {
-                stream_revision: result.stream_position.as_u64(),
+                stream_revision: result.stream_position().as_u64(),
                 event_id: Some(scoped_command_id.event_id(0)),
                 outcome: ConnectionGrantWriteOutcome::Appended,
             }),
@@ -1741,7 +1741,7 @@ macro_rules! transition_decider {
                 self.grant_id()
             }
 
-            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+            fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
                 $decide(state.into_state(), command)
             }
         }
@@ -1760,7 +1760,7 @@ impl Decider for PrepareConnectionGrant {
         self.grant_id()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectionGrantCommandError::AlreadyExists);
         }

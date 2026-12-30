@@ -34,7 +34,7 @@ impl Decider for SaveTaskOutputs {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Artifacts>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Artifacts>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(receipt) = state
             .task_outputs
             .iter()

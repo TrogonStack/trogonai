@@ -90,7 +90,7 @@ impl Decider for RegisterBoardSchema {
         &self.subject
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let schema = &command.schema;
         if let Some(error) = state.schemas.registration_error(schema) {
             return Err(error);

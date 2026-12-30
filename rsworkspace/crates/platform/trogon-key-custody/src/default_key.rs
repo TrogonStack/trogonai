@@ -283,7 +283,7 @@ impl Decider for SetDefaultKeyCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.initial_only && state.current().is_some() {
             return Err(SetDefaultKeyDecideError::AlreadyInitialized);
         }

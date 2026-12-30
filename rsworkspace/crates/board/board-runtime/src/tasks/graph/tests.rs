@@ -41,7 +41,7 @@ async fn obsolete_proposals_abandon_and_unchanged_rejections_first_fence_the_thr
             v1::TaskRegistered {
                 task: id.into(),
                 needs: vec![],
-                thread_position: made.stream_position.as_u64(),
+                thread_position: made.stream_position().as_u64(),
             },
         )
         .await
@@ -63,7 +63,7 @@ async fn obsolete_proposals_abandon_and_unchanged_rejections_first_fence_the_thr
         actor: noop.actor.clone(),
         key: "noop".into(),
         frozen_command: serde_json::to_vec(&noop).unwrap(),
-        expected_position: made.stream_position.as_u64(),
+        expected_position: made.stream_position().as_u64(),
         ..Default::default()
     };
     queue.record_graph(board, rejected.clone()).await.unwrap();

@@ -61,7 +61,7 @@ impl Decider for RecordCommand {
     }
 
     fn decide(
-        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        _state: trogon_decider_runtime::Active<Self::State>,
         _command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(RecordEvent))

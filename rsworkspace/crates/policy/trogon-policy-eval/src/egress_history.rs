@@ -187,7 +187,7 @@ impl InitializeEgressHistory {
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position),
+            Ok(result) => Ok(result.stream_position()),
             Err(CommandError::Decide(error)) => Err(error.into()),
             Err(error) => Err(EgressPermissionDispatchError::Execution(Box::new(error))),
         }
@@ -206,7 +206,7 @@ impl Decider for InitializeEgressHistory {
         &self.subject
     }
 
-    fn decide(state: Active<'_, EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.genesis().is_some() {
             return Err(EgressPermissionError::AlreadyInitialized);
         }
@@ -261,7 +261,7 @@ impl ChangeEgressHistory {
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position),
+            Ok(result) => Ok(result.stream_position()),
             Err(CommandError::Decide(EgressPermissionError::Unchanged)) => {
                 // An unchanged decision has no append on which to enforce the original revision.
                 let read = store
@@ -304,7 +304,7 @@ impl Decider for ChangeEgressHistory {
         &self.subject
     }
 
-    fn decide(state: Active<'_, EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_subject(
             command
                 .subject_wire

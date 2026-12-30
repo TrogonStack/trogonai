@@ -84,7 +84,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(out) => Ok(Ok(out.state)),
+            Ok(out) => Ok(Ok(out.into_state())),
             Err(CommandError::Terminal(outcome)) => Ok(Err(match &command.action {
                 UploadAction::Start(_) => UploadError::AlreadyStarted,
                 UploadAction::Select { .. } => UploadError::AlreadyUploaded,

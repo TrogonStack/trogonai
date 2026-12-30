@@ -282,7 +282,7 @@ impl Decider for RecordAttempt<'_> {
     fn stream_id(&self) -> &str {
         self.key
     }
-    fn decide(state: Active<'_, AdmissionState>, command: &Self) -> Result<Decision<Self>, BatchAdmissionError> {
+    fn decide(state: Active<AdmissionState>, command: &Self) -> Result<Decision<Self>, BatchAdmissionError> {
         match &command.event {
             AdmissionEvent::Chunk(chunk) => {
                 if !state.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id) {
@@ -492,7 +492,8 @@ impl Store {
             .await
         {
             Ok(result) => {
-                progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
+                let (position, _, state) = result.into_parts();
+                progress.put(key, position.as_u64(), std::sync::Arc::new(state));
                 Ok(())
             }
             Err(CommandError::Terminal(TaskBatchAdmissionOutcome { manifest })) => match &command.event {

@@ -284,7 +284,7 @@ impl Decider for ClaimCustodyOperation {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(CustodyOperationCommandError::AlreadyExists);
         }
@@ -317,7 +317,7 @@ impl Decider for LinkCustodyRefresh {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
@@ -373,7 +373,7 @@ impl Decider for ReserveConsumptiveExchange {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
@@ -407,7 +407,7 @@ impl Decider for RecordCustodyOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
@@ -439,7 +439,7 @@ impl Decider for RecordCustodySucceeded {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
@@ -481,7 +481,7 @@ impl Decider for RecordCustodyFailed {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;

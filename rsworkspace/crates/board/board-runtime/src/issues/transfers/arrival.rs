@@ -136,7 +136,7 @@ impl Decider for AcceptArrival<'_> {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(destination: Active<'_, Book>, command: &Self) -> Result<Decision<Self>, ArrivalError> {
+    fn decide(destination: Active<Book>, command: &Self) -> Result<Decision<Self>, ArrivalError> {
         let destination = destination.into_state();
         command.events(destination).map(Decision::events)
     }

@@ -60,7 +60,7 @@ impl Decider for PermitCommand<'_> {
         self.board
     }
 
-    fn decide(board: Active<'_, Board>, command: &Self) -> Result<Decision<Self>, PermitError> {
+    fn decide(board: Active<Board>, command: &Self) -> Result<Decision<Self>, PermitError> {
         let state = &board.view;
         let event = match &command.action {
             PermitAction::Acquire { input, caller } => {

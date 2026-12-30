@@ -486,7 +486,7 @@ async fn execute_graph_step(
         .execute()
         .await
     {
-        Ok(result) => match result.events.first().event.as_ref() {
+        Ok(result) => match result.events().first().event.as_ref() {
             Some(RelationshipEventCase::TransferDecided(receipt)) => Ok((**receipt).clone()),
             _ => anyhow::bail!("missing transfer graph decision"),
         },
@@ -540,7 +540,7 @@ async fn depart_and_capture(
         .execute()
         .await
     {
-        Ok(result) => result.stream_position.as_u64(),
+        Ok(result) => result.stream_position().as_u64(),
         Err(CommandError::Decide(TransferGraphError::Recorded(_))) => {
             let subject = format!("trogonai.board.v1.events.{board}.issue_relationships.relationships");
             let mut next = 1;
@@ -671,7 +671,7 @@ pub(super) async fn relocate(source: &Store, target: &Store, transfer: &Transfer
         .execute()
         .await
     {
-        Ok(result) => match result.events.first().event.as_ref() {
+        Ok(result) => match result.events().first().event.as_ref() {
             Some(RelationshipEventCase::TransferDecided(receipt)) => (**receipt).clone(),
             _ => anyhow::bail!("missing relationship copy receipt"),
         },
@@ -711,7 +711,7 @@ impl Decider for CopyTransferEdges<'_> {
     fn stream_id(&self) -> &str {
         GRAPH_ID
     }
-    fn decide(graph: Active<'_, IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+    fn decide(graph: Active<IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
         let graph = graph.into_state();
         let source = TransferEdges::from_proto(&cmd.intent.source);
         let baseline = cmd.intent.baseline.as_option().map(TransferEdges::from_proto);

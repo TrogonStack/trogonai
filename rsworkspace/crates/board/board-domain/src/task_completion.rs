@@ -28,7 +28,7 @@ impl Decider for CompleteTaskWithOutputs {
         &self.command.thread_id
     }
 
-    fn decide(state: Active<'_, ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
         if !matches!(
             command.command.action,
             ThreadAction::Task {

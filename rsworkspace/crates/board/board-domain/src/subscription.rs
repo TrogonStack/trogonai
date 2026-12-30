@@ -88,7 +88,7 @@ impl Decider for Subscribe {
         &self.subscription
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.position.is_some() {
             return Err(SubscriptionError::AlreadySubscribed);
         }
@@ -117,7 +117,7 @@ impl Decider for Unsubscribe {
         &self.subscription
     }
 
-    fn decide(state: Active<'_, Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.position.is_none() {
             return Err(SubscriptionError::NotSubscribed);
         }

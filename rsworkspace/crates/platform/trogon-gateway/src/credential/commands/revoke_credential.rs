@@ -51,7 +51,7 @@ impl Decider for RevokeCredential {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         command.ensure_revocable(state.as_ref())?;
         Ok(Decision::event(v1::CredentialEvent {
             event: Some(revoked_to_proto(&command.credential_ref).into()),

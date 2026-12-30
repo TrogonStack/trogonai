@@ -65,7 +65,7 @@ impl Decider for WrongEventCommand {
         "wrong"
     }
 
-    fn decide(_: trogon_decider::Active<'_, Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_: trogon_decider::Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Err(WrongEventDecideError)
     }
 }

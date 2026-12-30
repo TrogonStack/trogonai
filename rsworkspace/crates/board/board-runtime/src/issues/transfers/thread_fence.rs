@@ -41,7 +41,7 @@ impl Decider for Fence<'_> {
         self.thread
     }
 
-    fn decide(state: Active<'_, ThreadState>, cmd: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<ThreadState>, cmd: &Self) -> Result<Decision<Self>, ThreadError> {
         let owner = cmd.owner.as_str();
         if let Some(prior) = state
             .declined_transfer_fences
@@ -109,7 +109,7 @@ impl Store {
             .await
         {
             Ok(result) => match result
-                .state
+                .state()
                 .declined_transfer_fences
                 .iter()
                 .find(|prior| prior.transfer_id == owner.as_str())

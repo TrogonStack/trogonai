@@ -1217,7 +1217,7 @@ impl Gateway {
             .await
             .map_err(service_error)?;
         Response::ok(api::MutateBoardResponse {
-            cursor: Cursor::from_position(&p.board_id, result.stream_position).0,
+            cursor: Cursor::from_position(&p.board_id, result.stream_position()).0,
             ..Default::default()
         })
     }

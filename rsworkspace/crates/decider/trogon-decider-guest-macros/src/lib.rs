@@ -122,11 +122,13 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     __trogon_decider_bindings::DomainError,
                 >(#type_url, envelope)
                 .map_err(__trogon_decider_bindings::DecideError::Faulted)?;
+                let state = __trogon_decider_bindings::take_state(&self.state)
+                    .map_err(__trogon_decider_bindings::DecideError::Faulted)?;
                 ::trogon_decider_guest_sdk::decide_command::<
                     #ty,
                     __trogon_decider_bindings::DecideError,
                     __trogon_decider_bindings::AnyEnvelope,
-                >(&command, &*self.state.borrow())
+                >(&command, state)
             }
         }
     });
@@ -256,6 +258,14 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 ModuleDescriptor, SnapshotPolicy, WritePrecondition,
             };
 
+            pub(super) fn take_state<S>(state: &::core::cell::RefCell<Option<S>>) -> Result<S, DomainError> {
+                state.take().ok_or_else(|| DomainError {
+                    code: "invalid-session".to_string(),
+                    message: "cannot reuse a failed session".to_string(),
+                    details: Vec::new(),
+                })
+            }
+
             impl From<DomainErrorParts> for DomainError {
                 fn from(value: DomainErrorParts) -> Self {
                     Self {
@@ -325,7 +335,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
         struct Component;
 
         struct Session {
-            state: ::core::cell::RefCell<<#canonical_ty as ::trogon_decider::Decider>::State>,
+            state: ::core::cell::RefCell<Option<<#canonical_ty as ::trogon_decider::Decider>::State>>,
         }
 
         impl __trogon_decider_bindings::Guest for Component {
@@ -360,7 +370,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                     <#canonical_ty as ::trogon_decider::Decider>::State,
                 >(snapshot, #state_schema_version);
                 Self {
-                    state: ::core::cell::RefCell::new(state),
+                    state: ::core::cell::RefCell::new(Some(state)),
                 }
             }
 
@@ -368,7 +378,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 &self,
                 events: Vec<__trogon_decider_bindings::AnyEnvelope>,
             ) -> Result<(), __trogon_decider_bindings::DomainError> {
-                let mut state = self.state.borrow().clone();
+                let mut state = __trogon_decider_bindings::take_state(&self.state)?;
                 for envelope in events {
                     state = ::trogon_decider_guest_sdk::evolve_one::<
                         #canonical_ty,
@@ -376,7 +386,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                         __trogon_decider_bindings::AnyEnvelope,
                     >(state, envelope)?;
                 }
-                *self.state.borrow_mut() = state;
+                *self.state.borrow_mut() = Some(state);
                 Ok(())
             }
 
@@ -388,7 +398,7 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                 __trogon_decider_bindings::DecideError,
             > {
                 let envelope = command;
-                match envelope.type_.as_str() {
+                let (state, events) = match envelope.type_.as_str() {
                     #(#decide_arms,)*
                     other => Err(__trogon_decider_bindings::DecideError::Faulted(
                         __trogon_decider_bindings::DomainError {
@@ -397,13 +407,15 @@ pub fn export_decider(input: TokenStream) -> TokenStream {
                             details: Vec::new(),
                         },
                     )),
-                }
+                }?;
+                *self.state.borrow_mut() = Some(state);
+                Ok(events)
             }
 
             fn snapshot(&self) -> Option<Vec<u8>> {
                 Some(::trogon_decider_guest_sdk::encode_current_state::<
                     <#canonical_ty as ::trogon_decider::Decider>::State,
-                >(&self.state.borrow(), #state_schema_version))
+                >(self.state.borrow().as_ref()?, #state_schema_version))
             }
         }
 

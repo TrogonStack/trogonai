@@ -156,7 +156,7 @@ impl Decider for UploadCommand {
         &self.key
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &command.action {
             UploadAction::Start(ticket) => {
                 if state.upload.is_some() {

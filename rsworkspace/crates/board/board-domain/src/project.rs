@@ -337,7 +337,7 @@ impl Decider for ProjectCommand {
         &self.parent
     }
 
-    fn decide(state: Active<'_, ProjectState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<ProjectState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !command.can_edit {
             return Err(ProjectError::Denied);
         }

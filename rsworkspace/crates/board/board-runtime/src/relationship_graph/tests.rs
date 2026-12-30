@@ -89,6 +89,11 @@ async fn relationship_write_conflicts_only_with_another_relationship_write() {
         )
         .await
         .unwrap();
+    let stale = store
+        .commit_relationship_at(BOARD, &caller.actor(), &blocks(&c, &a), 0)
+        .await
+        .unwrap();
+    assert!(matches!(stale, super::Guarded::Moved));
     let observed = StreamPosition::try_new(cursor(&store).await).unwrap();
     let feed = store.relationship_feed(BOARD);
     let headers = || Headers::from_entries([("actor", caller.actor())]).unwrap();

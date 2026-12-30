@@ -117,7 +117,7 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
     .await
     .unwrap();
     assert!(matches!(
-        completion.events.as_slice().last().unwrap().event,
+        completion.events().as_slice().last().unwrap().event,
         Some(crate::ScheduleEventCase::ScheduleCompleted(_))
     ));
     let mut batch = consumer.fetch().max_messages(3).messages().await.unwrap();
@@ -179,7 +179,7 @@ async fn runtime_keeps_completion_behind_a_pending_delivery_without_blocking_oth
         );
         loop {
             let checkpoint = checkpoints.load(&id).await.unwrap().unwrap().record;
-            if checkpoint.last_applied_stream_position == completion.stream_position {
+            if checkpoint.last_applied_stream_position == completion.stream_position() {
                 assert_eq!(checkpoint.status, ScheduleStatus::Expired);
                 break;
             }
@@ -235,5 +235,5 @@ async fn runtime_settles_schedules_removed_before_it_processed_them() {
     }
     let checkpoint = checkpoints.load(&id).await.unwrap().unwrap().record;
     assert_eq!(checkpoint.status, ScheduleStatus::Removed);
-    assert_eq!(checkpoint.last_applied_stream_position, removed.stream_position);
+    assert_eq!(checkpoint.last_applied_stream_position, removed.stream_position());
 }

@@ -546,7 +546,7 @@ impl Decider for TransferGraphCommand {
     fn stream_id(&self) -> &str {
         GRAPH_ID
     }
-    fn decide(graph: Active<'_, IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+    fn decide(graph: Active<IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
         let graph = graph.into_state();
         Ok(Decision::event(RelationshipEvent {
             event: Some(cmd.receipt(graph)?.into()),
@@ -605,7 +605,7 @@ impl Decider for RelationshipCommand {
         GRAPH_ID
     }
 
-    fn decide(state: Active<'_, IssueGraph>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<IssueGraph>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.validate(&command.event)?;
         Ok(Decision::event(command.event.clone()))
     }

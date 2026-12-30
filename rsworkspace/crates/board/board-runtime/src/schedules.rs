@@ -167,7 +167,7 @@ impl Schedules {
         let cmd = ScheduleCommand { id: id.into(), event };
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
         match Box::pin(execution.execute()).await {
-            Ok(written) => written.state.0.context("missing schedule after write"),
+            Ok(written) => written.into_state().0.context("missing schedule after write"),
             Err(CommandError::Terminal(_)) => Err(match cmd.event {
                 ScheduleEvent::Created { .. } => ScheduleError::Exists,
                 _ => ScheduleError::Inactive,
@@ -944,7 +944,9 @@ impl Schedules {
         )
         .await;
         match result {
-            Ok(written) => Ok(Applied::Taken(written.state.0.context("missing schedule after write")?)),
+            Ok(written) => Ok(Applied::Taken(
+                written.into_state().0.context("missing schedule after write")?,
+            )),
             Err(CommandError::Decide(ScheduleError::Inactive) | CommandError::Terminal(_)) => {
                 Ok(Applied::Refused(Self::load(&self.store, board, id).await?))
             }

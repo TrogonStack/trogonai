@@ -222,7 +222,7 @@ async fn a_reply_claim_orders_two_pinned_fingerprints_on_a_reserved_message() ->
     assert_eq!(replay.message_id, MESSAGE);
     assert_eq!(
         replay.cursor,
-        crate::cursor::Cursor::at(BOARD, landed.stream_position.as_u64())
+        crate::cursor::Cursor::at(BOARD, landed.stream_position().as_u64())
     );
     assert_eq!(
         store

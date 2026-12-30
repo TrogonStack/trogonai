@@ -38,7 +38,7 @@ impl Decider for AdmitSourceTransfer<'_> {
         self.board
     }
 
-    fn decide(state: Active<'_, Board>, cmd: &Self) -> Result<Decision<Self>, AdmissionError> {
+    fn decide(state: Active<Board>, cmd: &Self) -> Result<Decision<Self>, AdmissionError> {
         let state = state.into_state();
         if let Some(prior) = state.source_admission(cmd.id) {
             return Err(if prior.input_digest.as_slice() == cmd.digest {

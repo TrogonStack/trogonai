@@ -236,7 +236,7 @@ impl Decider for ChangeTenantDefinition {
         TENANT_DEFINITIONS_STREAM_ID
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let event = state
             .catalog()?
             .edit(&command.id, command.expected, command.definition.clone())?;
@@ -258,7 +258,7 @@ impl Decider for InitializeTenantDefinitions {
         TENANT_DEFINITIONS_STREAM_ID
     }
 
-    fn decide(state: Active<'_, Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.starter_initialized() {
             return Err(IssueError::Invalid(STARTER_ALREADY_INITIALIZED));
         }

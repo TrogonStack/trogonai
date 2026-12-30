@@ -484,7 +484,7 @@ impl Decider for ReserveApp {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ProviderAppDecideError::AlreadyExists);
         }
@@ -527,7 +527,7 @@ impl Decider for UpdateApp {
         id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let app = state.present().ok_or(ProviderAppDecideError::NotFound)?;
         let current = lifecycle(app);
         let pending = v1::ProviderAppLifecycle::Pending as i32;

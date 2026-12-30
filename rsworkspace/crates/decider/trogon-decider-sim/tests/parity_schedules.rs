@@ -63,7 +63,10 @@ impl NativeDeciderBundle for SchedulesBundle {
         native_evolve_one::<CreateSchedule>(state, event)
     }
 
-    fn decide(command: &WireEnvelope, state: &Self::State) -> Result<Vec<WireEnvelope>, NativeDecideError> {
+    fn decide(
+        command: &WireEnvelope,
+        state: Self::State,
+    ) -> Result<(Self::State, Vec<WireEnvelope>), NativeDecideError> {
         match command.type_url.as_str() {
             CREATE_SCHEDULE_TYPE_URL => {
                 let command =

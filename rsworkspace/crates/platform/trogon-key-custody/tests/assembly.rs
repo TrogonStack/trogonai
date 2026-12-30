@@ -199,14 +199,14 @@ async fn assembled_custody_fixture() -> Result<(), Box<dyn std::error::Error>> {
     configuration.access = MessageField::some(access);
     let register = RegisterKeyBackendCommand::new("backend-1", configuration)?;
     let registered = assembly.stores().registration.register(&register).await?;
-    apply_events(&assembly.stores().projection, &registered.events).await?;
+    apply_events(&assembly.stores().projection, registered.events()).await?;
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1))?;
     let validated = assembly
         .stores()
         .registration
-        .execute(&validate, registered.stream_position)
+        .execute(&validate, registered.stream_position())
         .await?;
-    apply_events(&assembly.stores().projection, &validated.events).await?;
+    apply_events(&assembly.stores().projection, validated.events()).await?;
 
     let bound = assembly
         .registration_dispatch()
@@ -412,7 +412,7 @@ async fn assembled_custody_fixture() -> Result<(), Box<dyn std::error::Error>> {
         .registration
         .execute(&pause, bound.stream_position)
         .await?;
-    assert!(paused.stream_position > bound.stream_position);
+    assert!(paused.stream_position() > bound.stream_position);
     assert_eq!(
         key_management
             .wrap_dek(&bound.key_ref, Dek::from_bytes(Zeroizing::new([0x33; 32])), &binding())

@@ -23,7 +23,7 @@ pub trait Decider: Sized {
     const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 
 pub trait Evolve<Event>: Sized {
@@ -48,6 +48,13 @@ replays events can implement `Evolve<Event>` alone.
 `Default` supplies the state before any events. `Evolve<Event>` applies each
 stored event in order. The command's `decide` function receives a checked borrow
 of the resulting state and proposes events without mutating it.
+
+One execution attempt owns one state. `Active<State>` holds a shared reference.
+Each `Act` step borrows the current provisional state. Only `evolve(self, &event)`
+takes ownership and may reuse the state's allocations. Keep domain facts free
+of interior mutability so that a shared borrow cannot change them. A worker
+can move a `Send` state between threads without sharing it across threads.
+A concurrent writer to the same stream still requires a storage guard.
 
 A generated protobuf message's `Default` may differ from the state before any events are
 applied. For example, `CredentialStateSnapshot::default()` has `state: None`, while credential
@@ -82,7 +89,7 @@ each attempt. `Active::try_new(&state)` returns the checked borrow that
 has ended. A raw `&State` fails to compile.
 
 - When removal succeeds, the caller receives the events and resulting state.
-  Read `result.state.terminal_outcome()` on the native execution result.
+  Read `result.state().terminal_outcome()` on the native execution result.
 - When a later command encounters that state, domain logic never runs.
   The pure API returns `DecisionError::Terminal(ScheduleOutcome::Removed)`.
   Native execution returns `CommandError::Terminal(ScheduleOutcome::Removed)`
@@ -145,6 +152,12 @@ and a revision ahead of what the stream can prove fails as
 [ADR#0035](../adr/0035-session-store-decider-aggregate.md) rejects adding a trait-level
 `At(N)` variant to `WritePrecondition` for exactly this reason: it could only let a decider
 weaken the default guard, never strengthen it.
+
+A native caller that observed an empty stream can use `expect_empty_stream()`.
+The runtime skips history, runs the decision once on the initial state and
+appends with `NoStream`. A competing first write causes a conflict even when
+retries are configured. Combining this assertion with an expected revision
+or a command requiring `StreamExists` fails before reading the stream.
 
 ### `Decision::Events` vs `Decision::Act`
 
@@ -228,6 +241,17 @@ CommandExecution::new(&event_store, &command)
     .execute()
     .await
 ```
+
+The native `ExecutionResult` keeps the state, batch and stream position together.
+Use `result.state()`, `result.events()` and `result.stream_position()` to inspect
+them. Use `into_state()` to keep just the state or `into_parts()` to take
+`(position, events, state)` without copying. A background snapshot write
+owns a separate payload only when the runtime schedules a write.
+
+When a host recovers a previously acknowledged write, it can use
+`ExecutionResult::recover(prior_state, events, position)`. The host identifies
+the stored batch and its final position. Replay derives the resulting state
+without running command admission or deciding again.
 
 There is one `execute`. Whether `.with_snapshot(...)` was called is a type state (`S`, either
 `WithoutSnapshots` or `Snapshots`), and the difference between the two is confined to the
@@ -606,15 +630,15 @@ instead of having a wasm-only copy that can drift from the native one.
 
 It expands to a hidden module containing `wit_bindgen::generate!` bindings, a `Component`
 unit struct implementing the WIT `Guest` trait (`descriptor()`, `stream_id(command)`), and a
-`Session` struct (`RefCell<State>`) implementing `GuestSession`: `new` loads a snapshot or
-builds initial state, `evolve` folds events and mutates the `RefCell`, `decide` only borrows
-state (it does not fold its own output back in), and `snapshot` encodes current state. The
+`Session` implementing `GuestSession`. The session owns the replay state.
+It moves that state through each replay batch and the decision. A failure
+after the state has been taken leaves no state to serialize or reuse. The
 macro resolves the WIT contract via `trogon_decider_wit::WIT_DIR`, an absolute path baked
 into `trogon-decider-wit` at that crate's own compile time, so a component crate can live at
 any directory depth relative to it.
 
 The contract itself lives in `trogon-decider-wit`'s `wit/world.wit` (package
-`trogon:decider@0.3.0`, world `decider`, interface `handler`): `descriptor()` returns a
+`trogon:decider@0.4.0`, world `decider`, interface `handler`): `descriptor()` returns a
 `module-descriptor { name, version, commands }`, where each `command-spec` carries the
 command's `write-precondition` and its `snapshot-policy`, both total variants with no
 `option<>` wrapper so a module states each policy rather than leaving the host to infer one;
@@ -623,8 +647,7 @@ command's `write-precondition` and its `snapshot-policy`, both total variants wi
 `snapshot() -> option<list<u8>>`. A successful `decide` must return a non-empty event list;
 WIT cannot express that constraint, so the guest SDK preserves it by construction (`Events`
 has no empty form) and the host rejects a violating guest with
-`WasmCommandError::EmptyDecision` before the decision can be folded, snapshotted, or
-appended. `domain-error { code, message, details }` carries a stable
+`WasmCommandError::EmptyDecision` before snapshot or append. `domain-error { code, message, details }` carries a stable
 code, a human-readable message, and the error's source chain as ordered key/value pairs, so
 detail that a single `Display` line would otherwise erase survives the WIT boundary.
 `trogon-decider-wit` compiles this contract for both sides: `guest` (feature `guest`, via
@@ -658,7 +681,7 @@ empty `wasmtime::component::Linker` (the same requirement `trogon-decider-sim`'s
 `assert_zero_imports` checks for, via `wasm-tools` instead), caches the resulting `DeciderPre`
 for cheap per-command instantiation, and probes the guest's `descriptor()` export once.
 
-### Execution ordering: decide, fold, then snapshot
+### Guest decisions and snapshots
 
 `WasmCommandExecution<'a, E, Snapshots, G, A = WithoutAdmission, Auth = WithoutAuthorization>`
 mirrors the native
@@ -705,14 +728,16 @@ between chunks while the next read happens on the async executor. The session's 
 owed either way: a fold that fails runs it before returning, and so does a read between two
 chunks that fails.
 
-The guest's generated `decide` export only reads session state; it never folds its own
-newly decided events back into it (`evolve` mutates the session's `RefCell<State>`, `decide`
-only borrows it). A snapshot taken immediately after `decide` would therefore silently drop
-that command's own events. The snapshot-enabled execution path calls `decide`, then
-`fold_decided_events` (which replays those events into the session via `evolve`), then
-`take_snapshot`, in that order, so a session resumed from that snapshot ends up in the
-same state a full replay would produce. The no-snapshot path skips the fold entirely: no
-snapshot will observe that session again, so folding would only burn guest fuel for nothing.
+A successful `session.decide` advances the guest's provisional state through
+the complete event batch. When a snapshot is due, the host asks the guest to
+serialize that state directly. The host persists the bytes at the acknowledged
+position only after a successful append. A conflict discards the attempt,
+including any snapshot bytes.
+
+Rebuild guests and hosts together with `mise run artifacts:wasm-components`
+and the host build. The 0.3.0 host replayed new events before snapshotting.
+Mixing that behavior with a 0.4.0 guest would apply the events twice. The
+WIT package version keeps these contracts separate.
 
 Once the command's outcome is determined, whether it decided events, rejected, or faulted,
 the session is dropped, which runs the guest's `session` resource destructor, real guest
@@ -808,7 +833,8 @@ Four layers, from unit-level to conformance-level:
   run (`native.rs`'s `run_native`, reusing the exact `trogon-decider-guest-sdk` codec
   functions the guest bridge expands into) can execute. `SimScenario` (`scenario.rs`) is the
   fluent given/when/then builder used directly against a `SimInstance`, supporting multiple
-  chained steps against one open session. `assert_parity` (`parity.rs`) runs one scenario
+  chained steps. A successful step passes its state to the next. After a
+  rejection or fault, the next step rebuilds from the accepted history. `assert_parity` (`parity.rs`) runs one scenario
   through both runners and returns an error on the first divergence between their resolved
   stream ids or their step outcomes, including a domain error's `details` causal chain,
   catching codec, codegen, or WIT-level drift that each runner's own pass/fail would miss.
@@ -816,8 +842,7 @@ Four layers, from unit-level to conformance-level:
   fixtures for integration tests.
 - **`decider-test` CLI** (`cli/trogon-decider-test`) runs a YAML conformance suite against a
   compiled component with no Rust required. A `Suite` declares scenarios (`Scenario`, each
-  either a legacy single `when`/`then` pair or an ordered `steps: Vec<Step>` list run against
-  one session) and the event type URLs the decider is declared to produce. Strict mode
+  either a legacy single `when`/`then` pair or an ordered `steps: Vec<Step>` list) and the event type URLs the decider is declared to produce. Strict mode
   (default on, disabled with `--no-strict`) fails the run if any declared command or event
   type has zero coverage across every scenario's `given`/`when`/`then.events`; detection and
   reporting always run, `--no-strict` only downgrades the failure to a stderr warning.

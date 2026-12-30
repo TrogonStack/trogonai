@@ -32,7 +32,7 @@ impl Decider for ApplyTransfer<'_> {
         STREAM
     }
 
-    fn decide(book: Active<'_, Book>, command: &Self) -> Result<Decision<Self>, LedgerError> {
+    fn decide(book: Active<Book>, command: &Self) -> Result<Decision<Self>, LedgerError> {
         let book = book.into_state();
         if let TransferCommand::Lock(lock) = &command.command
             && book.transfers.saga.lock(&lock.id).is_none()

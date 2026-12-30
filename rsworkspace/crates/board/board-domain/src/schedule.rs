@@ -268,7 +268,7 @@ impl Decider for ScheduleCommand {
     fn stream_id(&self) -> &str {
         &self.id
     }
-    fn decide(state: Active<'_, Self::State>, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
+    fn decide(state: Active<Self::State>, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
         let state = state.into_state();
         state.clone().evolve(&cmd.event)?;
         Ok(Decision::event(cmd.event.clone()))

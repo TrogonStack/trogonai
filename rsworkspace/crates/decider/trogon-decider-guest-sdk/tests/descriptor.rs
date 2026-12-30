@@ -12,7 +12,9 @@ use trogonai_proto::scheduler::schedules::{
     CREATE_SCHEDULE_TYPE_URL, PAUSE_SCHEDULE_TYPE_URL, REMOVE_SCHEDULE_TYPE_URL, RESUME_SCHEDULE_TYPE_URL, v1,
 };
 
-use __trogon_decider_bindings::{Guest, GuestSession, SnapshotPolicy, WritePrecondition as GuestWritePrecondition};
+use __trogon_decider_bindings::{
+    CommandEnvelope, DecideError, Guest, GuestSession, SnapshotPolicy, WritePrecondition as GuestWritePrecondition,
+};
 
 trait Declaration {
     const WRITE_PRECONDITION: WritePrecondition;
@@ -61,7 +63,11 @@ impl<P> From<P> for DeclaredCommand<P> {
 
 struct PausedEvent(v1::SchedulePaused);
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, thiserror::Error)]
+#[error("fixture failure")]
+struct FixtureError;
+
+#[derive(Debug, PartialEq)]
 struct DeclaredState(v1::SchedulePaused);
 
 impl Default for DeclaredState {
@@ -105,9 +111,12 @@ impl AsRef<v1::SchedulePaused> for DeclaredState {
 }
 
 impl EventEncode for PausedEvent {
-    type Error = Infallible;
+    type Error = FixtureError;
 
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
+        if self.0.schedule_id == "fail-encoding" {
+            return Err(FixtureError);
+        }
         Ok(self.0.encode_to_vec())
     }
 }
@@ -131,11 +140,11 @@ impl EventDecode for PausedEvent {
     }
 }
 
-impl<P: Declaration> Decider for DeclaredCommand<P> {
+impl<P: Declaration + 'static> Decider for DeclaredCommand<P> {
     type StreamId = str;
     type State = DeclaredState;
     type Event = PausedEvent;
-    type DecideError = Infallible;
+    type DecideError = FixtureError;
     const WRITE_PRECONDITION: WritePrecondition = P::WRITE_PRECONDITION;
     const SNAPSHOT_CADENCE: SnapshotCadence = P::SNAPSHOT_CADENCE;
 
@@ -144,12 +153,20 @@ impl<P: Declaration> Decider for DeclaredCommand<P> {
     }
 
     fn decide(
-        _state: trogon_decider::Active<'_, Self::State>,
+        _state: trogon_decider::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
-        Ok(Decision::event(PausedEvent(v1::SchedulePaused {
+        let event = PausedEvent(v1::SchedulePaused {
             schedule_id: command.0.schedule_id().to_string(),
-        })))
+        });
+        match command.0.schedule_id() {
+            "reject" => Err(FixtureError),
+            "reject-second-step" => Decision::<Self>::act()
+                .execute(move |_, _| Decision::<Self>::event(event))
+                .execute(|_, _| Err::<Decision<Self>, _>(FixtureError))
+                .into(),
+            _ => Ok(Decision::event(event)),
+        }
     }
 }
 
@@ -183,6 +200,54 @@ export_decider!(
         state_schema_version = "fixture-state/v1",
     },
 );
+
+fn pause(id: &str) -> CommandEnvelope {
+    CommandEnvelope {
+        type_: PAUSE_SCHEDULE_TYPE_URL.to_string(),
+        payload: v1::PauseSchedule {
+            schedule_id: id.to_string(),
+        }
+        .encode_to_vec(),
+    }
+}
+
+fn assert_failed_session(session: &Session) {
+    assert_eq!(session.snapshot(), None);
+    assert!(matches!(
+        session.decide(pause("next")),
+        Err(DecideError::Faulted(error)) if error.code == "invalid-session"
+    ));
+    assert!(matches!(session.evolve(Vec::new()), Err(error) if error.code == "invalid-session"));
+    assert_eq!(session.snapshot(), None);
+}
+
+#[test]
+fn a_failed_replay_discards_the_entire_attempt() -> Result<(), DecideError> {
+    let mut batch = Session::new(None).decide(pause("accepted"))?;
+    batch.push(__trogon_decider_bindings::AnyEnvelope {
+        type_: batch[0].type_.clone(),
+        payload: vec![0xff],
+    });
+    let session = Session::new(None);
+    assert!(matches!(session.evolve(batch), Err(error) if error.code == "decode-failed"));
+    assert_failed_session(&session);
+    Ok(())
+}
+
+#[test]
+fn a_failed_decision_act_or_encoding_leaves_no_reusable_state() {
+    for id in ["reject", "reject-second-step"] {
+        let session = Session::new(None);
+        assert!(matches!(session.decide(pause(id)), Err(DecideError::Rejected(_))));
+        assert_failed_session(&session);
+    }
+    let session = Session::new(None);
+    assert!(matches!(
+        session.decide(pause("fail-encoding")),
+        Err(DecideError::Faulted(error)) if error.code == "encode-failed"
+    ));
+    assert_failed_session(&session);
+}
 
 #[test]
 fn exported_session_restores_and_encodes_state_payload() {

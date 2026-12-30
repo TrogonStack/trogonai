@@ -31,7 +31,7 @@ impl Decider for Edit {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(book: Active<'_, Book>, cmd: &Self) -> Result<Decision<Self>, IssueError> {
+    fn decide(book: Active<Book>, cmd: &Self) -> Result<Decision<Self>, IssueError> {
         let book = book.into_state();
         let current = book.catalog.entries.get(&cmd.id);
         let revision = book.catalog.revisions.get(&cmd.id).copied().unwrap_or_default();
@@ -167,7 +167,7 @@ impl Store {
             .with_headers(Headers::from_entries([("actor", caller.actor())])?)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         let out = Box::pin(execution.execute()).await?;
-        let Some(event) = super::proto::decode_catalog(out.events.first())? else {
+        let Some(event) = super::proto::decode_catalog(out.events().first())? else {
             unreachable!("catalog command emitted issue event")
         };
         Ok(event)

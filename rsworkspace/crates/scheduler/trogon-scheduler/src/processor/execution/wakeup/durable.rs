@@ -88,7 +88,7 @@ where
             .await
         {
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
-                stream_position: result.stream_position,
+                stream_position: result.stream_position(),
             }),
             Err(CommandError::Append(source)) => Err(source),
             Err(error) => {

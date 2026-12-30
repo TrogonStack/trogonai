@@ -45,7 +45,7 @@ impl Decider for TestCommand {
         "alpha"
     }
 
-    fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(if state.0 == 1 { "created" } else { "updated" }))
     }
 }
@@ -87,7 +87,7 @@ impl Decider for PublishCommand {
         "alpha"
     }
 
-    fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.created {
             return Err(TestError::Decide);
         }

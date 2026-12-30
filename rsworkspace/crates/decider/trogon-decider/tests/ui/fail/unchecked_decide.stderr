@@ -11,5 +11,5 @@ error[E0308]: mismatched types
 note: associated function defined here
  --> src/lib.rs
   |
-  |     fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+  |     fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
   |        ^^^^^^

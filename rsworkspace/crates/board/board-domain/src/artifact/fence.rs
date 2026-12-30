@@ -20,7 +20,7 @@ impl Decider for ChangeTransferFence<'_> {
         self.stream
     }
 
-    fn decide(state: Active<'_, Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+    fn decide(state: Active<Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
         let closed = state.released_transfers.iter().any(|id| id == cmd.transfer);
         let held = state.transfer_fence.as_deref();
         if cmd.release && closed || !cmd.release && held == Some(cmd.transfer) {

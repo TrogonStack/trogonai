@@ -40,7 +40,7 @@ impl Decider for ResumeSchedule {
         &self.id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(ResumeScheduleError::MissingStateValue);
         };

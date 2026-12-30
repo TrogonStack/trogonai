@@ -171,7 +171,7 @@ impl Decider for AppendPrefix<'_> {
     fn stream_id(&self) -> &str {
         self.subject
     }
-    fn decide(state: Active<'_, Prefix>, command: &Self) -> Result<Decision<Self>, PrefixError> {
+    fn decide(state: Active<Prefix>, command: &Self) -> Result<Decision<Self>, PrefixError> {
         if !command.digests.starts_with(&state.entries) {
             return Err(PrefixError::Divergent);
         }
@@ -362,7 +362,7 @@ impl Decider for FencePrefix<'_> {
     fn stream_id(&self) -> &str {
         self.subject
     }
-    fn decide(state: Active<'_, Prefix>, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
+    fn decide(state: Active<Prefix>, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
         let payload = trogonai_proto::issues::v1::TransferContentFence {
             transfer_id: cmd.transfer_id.into(),
         }

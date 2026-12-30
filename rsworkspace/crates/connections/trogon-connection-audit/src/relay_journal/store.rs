@@ -148,8 +148,7 @@ where
         C::State: Send,
         C::DecideError: Send + Sync + 'static,
         <C::State as Evolve<C::Event>>::Error: Send + Sync + 'static,
-        C::Event: Clone
-            + trogon_decider_runtime::EventEncode
+        C::Event: trogon_decider_runtime::EventEncode
             + EventDecode
             + trogon_decider_runtime::EventType
             + trogon_decider_runtime::EventIdentity,
@@ -157,7 +156,7 @@ where
         CommandExecution::new(&self.store, command)
             .execute()
             .await
-            .map(|result| result.stream_position)
+            .map(|result| result.stream_position())
             .map_err(|error| RelayJournalError::Command(Box::new(error)))
     }
 }

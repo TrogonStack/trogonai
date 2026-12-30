@@ -15,18 +15,18 @@ async fn authoritative_fixture() -> (KeyCustodyRepository<InMemoryStore>, InMemo
     let projection = InMemoryProjection::new();
     let register = RegisterKeyBackendCommand::new("backend-1", tenant_configuration("tenant-a")).expect("register");
     let registered = repository.register(&register).await.expect("registered");
-    apply_events(&projection, &registered.events)
+    apply_events(&projection, registered.events())
         .await
         .expect("project registration");
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("validate");
     let validated = repository
-        .execute(&validate, registered.stream_position)
+        .execute(&validate, registered.stream_position())
         .await
         .expect("validated");
-    apply_events(&projection, &validated.events)
+    apply_events(&projection, validated.events())
         .await
         .expect("project validation");
-    let mut position = validated.stream_position;
+    let mut position = validated.stream_position();
     for key_ref in ["key-ref-1", "key-ref-2"] {
         let bind = BindExternalKeyCommand::new(
             "backend-1",
@@ -38,8 +38,10 @@ async fn authoritative_fixture() -> (KeyCustodyRepository<InMemoryStore>, InMemo
         )
         .expect("bind");
         let bound = repository.execute(&bind, position).await.expect("bound");
-        apply_events(&projection, &bound.events).await.expect("project binding");
-        position = bound.stream_position;
+        apply_events(&projection, bound.events())
+            .await
+            .expect("project binding");
+        position = bound.stream_position();
     }
     (repository, projection)
 }

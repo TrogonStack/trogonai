@@ -56,7 +56,7 @@ impl Decider for RegisterProviderConnection {
         &self.id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match state.state.as_ref() {
             Some(state_v1::state::State::Missing(_)) => Ok(Decision::event(v1alpha1::ProviderConnectionEvent {
                 event: Some(v1alpha1::provider_connection_event::Event::Registered(Box::new(

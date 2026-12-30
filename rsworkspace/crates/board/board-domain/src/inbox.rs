@@ -441,7 +441,7 @@ impl Decider for ObserveInbox {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.issue_id.is_empty() || command.source_key.is_empty() {
             return Err(InboxError::Invalid("inbox observation"));
         }
@@ -530,7 +530,7 @@ impl Decider for ObserveScannedInbox {
         &self.observation.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.cursor != command.expected_cursor {
             return Err(InboxError::ScanConflict);
         }
@@ -553,7 +553,7 @@ impl Decider for AcknowledgeInbox {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         if command.if_revision.is_some_and(|revision| revision != item.revision) {
             return Err(InboxError::RevisionConflict);
@@ -580,7 +580,7 @@ impl Decider for DismissInbox {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         if command.if_revision.is_some_and(|revision| revision != item.revision) {
             return Err(InboxError::RevisionConflict);
@@ -607,7 +607,7 @@ impl Decider for SnoozeInbox {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         if command.if_revision.is_some_and(|revision| revision != item.revision) {
             return Err(InboxError::RevisionConflict);
@@ -630,7 +630,7 @@ impl Decider for ScheduleInboxReminder {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.reminder_id.trim().is_empty() || command.remind_at_ms == 0 {
             return Err(InboxError::Invalid("inbox reminder"));
         }
@@ -664,7 +664,7 @@ impl Decider for SurfaceInboxReminder {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         let reminder = item
             .reminder
@@ -709,7 +709,7 @@ impl Decider for SuppressInboxReminder {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         let reminder = item.reminder.as_ref().ok_or(InboxError::ReminderMissing)?;
         if command
@@ -737,7 +737,7 @@ impl Decider for RetractInboxReview {
         &self.issue_id
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let item = state.items.get(&command.issue_id).ok_or(InboxError::Missing)?;
         let active = item
             .reasons
@@ -769,7 +769,7 @@ impl Decider for AdvanceInboxScan {
         "inbox"
     }
 
-    fn decide(state: Active<'_, InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<InboxState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.cursor.is_empty() {
             return Err(InboxError::Invalid("inbox scan cursor"));
         }

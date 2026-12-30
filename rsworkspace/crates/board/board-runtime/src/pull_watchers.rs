@@ -204,9 +204,9 @@ impl PullWatchers {
         };
         match Box::pin(execution.execute()).await {
             Ok(result) => {
-                let state = Arc::new(result.state);
-                self.cache
-                    .put(&command.subject, result.stream_position.as_u64(), state.clone());
+                let (position, _, state) = result.into_parts();
+                let state = Arc::new(state);
+                self.cache.put(&command.subject, position.as_u64(), state.clone());
                 Ok(Outcome::Applied(state))
             }
             Err(CommandError::Decide(error)) => Ok(Outcome::Rejected(error)),

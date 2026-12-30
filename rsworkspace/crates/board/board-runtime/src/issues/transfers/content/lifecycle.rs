@@ -88,7 +88,7 @@ impl Decider for ChangePhase<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: Active<'_, Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
+    fn decide(state: Active<Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
         let next = cmd.next;
         if state.cancelled.contains(&next.transfer_id) {
             return Err(LifecycleError::Conflict);
@@ -171,7 +171,7 @@ impl Decider for Cancel<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: Active<'_, Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
+    fn decide(state: Active<Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
         if state.cancelled.contains(cmd.transfer) {
             return Err(LifecycleError::Recorded);
         }

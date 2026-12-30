@@ -7,7 +7,7 @@ use buffa::Message as _;
 use buffa::MessageField;
 use buffa::MessageName as _;
 use trogon_decider_sim::{
-    ExpectedOutcome, ScenarioError, ScenarioIr, ScenarioStep, SimError, SimFixture, SimHost, SimScenario,
+    ExpectedOutcome, ScenarioError, ScenarioIr, ScenarioStep, SimError, SimFixture, SimHost, SimScenario, StepOutcome,
     StreamIdOutcome, WasmEngineConfig, WireEnvelope, assert_zero_imports,
 };
 use trogon_decider_wit::host::{self, CommandEnvelope};
@@ -624,13 +624,10 @@ fn evolve_skips_events_outside_this_deciders_set() {
 }
 
 #[test]
-fn multi_step_scenario_feeds_events_forward_within_one_session() {
+fn successful_decisions_advance_the_same_session() {
     let host = schedules_host();
     let mut instance = host.instantiate(()).unwrap();
 
-    // Each step's `then_events` output is folded into the same open session
-    // before the next step's command is decided, so resume only succeeds
-    // because it observes the pause this scenario decided one step earlier.
     SimScenario::new()
         .when(create_command(BACKUP_SCHEDULE_ID))
         .then_events([schedule_created_event(BACKUP_SCHEDULE_ID)])
@@ -640,6 +637,39 @@ fn multi_step_scenario_feeds_events_forward_within_one_session() {
         .then_events([schedule_resumed_event(BACKUP_SCHEDULE_ID)])
         .run(&mut instance)
         .unwrap();
+}
+
+#[test]
+fn both_wasm_runners_restore_accepted_history_after_rejection_and_fault() {
+    let mut scenario = ScenarioIr::new("resume after a rejected pause and a malformed command");
+    scenario.given.push(schedule_created_event(BACKUP_SCHEDULE_ID).into());
+    for (command, expect) in [
+        (pause_command(BACKUP_SCHEDULE_ID), ExpectedOutcome::Accepted),
+        (pause_command(BACKUP_SCHEDULE_ID), ExpectedOutcome::Rejected),
+        (unknown_command(), ExpectedOutcome::Error("invalid-command".into())),
+        (
+            resume_command(BACKUP_SCHEDULE_ID),
+            ExpectedOutcome::Events(vec![schedule_resumed_event(BACKUP_SCHEDULE_ID).into()]),
+        ),
+    ] {
+        scenario.steps.push(ScenarioStep {
+            when: command.into(),
+            expect,
+        });
+    }
+
+    let host = schedules_host();
+    scenario
+        .to_sim_scenario()
+        .run(&mut host.instantiate(()).unwrap())
+        .unwrap();
+    let run = scenario.run_wasm(&mut host.instantiate(()).unwrap()).unwrap();
+    assert!(matches!(run.steps[1], StepOutcome::Rejected(_)));
+    assert!(matches!(&run.steps[2], StepOutcome::Faulted(error) if error.code == "invalid-command"));
+    assert_eq!(
+        run.steps[3],
+        StepOutcome::Events(vec![schedule_resumed_event(BACKUP_SCHEDULE_ID).into()])
+    );
 }
 
 #[test]
@@ -671,13 +701,10 @@ fn snapshot_round_trips_into_a_restored_session() {
     let host = schedules_host();
     let mut instance = host.instantiate(()).unwrap();
 
-    // Fold a creation into one session, then capture its snapshot.
+    // A successful decision must already be reflected in the snapshot.
     let snapshot = {
         let mut session = instance.open_session(None).unwrap();
-        session
-            .evolve(&[schedule_created_event(BACKUP_SCHEDULE_ID)])
-            .unwrap()
-            .unwrap();
+        session.decide(&create_command(BACKUP_SCHEDULE_ID)).unwrap().unwrap();
         session.snapshot().unwrap()
     };
     assert!(snapshot.is_some(), "guest should produce a snapshot frame");

@@ -2750,7 +2750,7 @@ impl Decider for ThreadWrite<'_> {
         self.command.stream_id()
     }
 
-    fn decide(state: Active<'_, ThreadState>, write: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<ThreadState>, write: &Self) -> Result<Decision<Self>, ThreadError> {
         let events = state.decide_with_retention(write.command, write.live_run_details)?;
         Ok(Decision::events(Events::from_vec(events).ok_or(ThreadError::NoChange)?))
     }
@@ -2767,7 +2767,7 @@ impl Decider for ThreadCommand {
         &self.thread_id
     }
 
-    fn decide(state: Active<'_, ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
         let events = Events::from_vec(state.decide(command)?).ok_or(ThreadError::NoChange)?;
         Ok(Decision::events(events))
     }

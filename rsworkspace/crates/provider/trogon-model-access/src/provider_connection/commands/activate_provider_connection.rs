@@ -86,7 +86,7 @@ impl Decider for ActivateProviderConnection {
         &self.connection_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         validate_state(&state).map_err(ActivateProviderConnectionError::InvalidState)?;
         let connection = match state.state.as_ref() {
             Some(state_v1::state::State::Present(connection)) => connection,

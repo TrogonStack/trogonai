@@ -309,7 +309,7 @@ impl Decider for InitializeConnectionPermissionCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_some() {
             return Err(ConnectionPermissionCommandError::AlreadyInitialized);
         }
@@ -385,7 +385,7 @@ impl Decider for SetConnectionPermissionCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_none() {
             return Err(ConnectionPermissionCommandError::NotInitialized);
         }
@@ -446,7 +446,7 @@ impl Decider for ClearConnectionPermissionCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_none() {
             return Err(ConnectionPermissionCommandError::NotInitialized);
         }
@@ -632,7 +632,7 @@ where
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position.as_u64()),
+            Ok(result) => Ok(result.stream_position().as_u64()),
             Err(error) => {
                 if let Some(revision) = self.recover_command(&stream_id, command_id, &command, None).await? {
                     return Ok(revision);
@@ -688,7 +688,7 @@ where
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position.as_u64()),
+            Ok(result) => Ok(result.stream_position().as_u64()),
             Err(error) => {
                 if let Some(revision) = self
                     .recover_command(&stream_id, command_id, &command, Some(expected_revision))
@@ -746,7 +746,7 @@ where
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position.as_u64()),
+            Ok(result) => Ok(result.stream_position().as_u64()),
             Err(error) => {
                 if let Some(revision) = self
                     .recover_command(&stream_id, command_id, &command, Some(expected_revision))

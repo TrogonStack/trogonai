@@ -319,7 +319,7 @@ async fn a_non_author_must_be_admitted_before_the_source_manager_downgrade() -> 
                 .await
         }
     );
-    let revoked = revoked?.stream_position.as_u64();
+    let revoked = revoked?.stream_position().as_u64();
     if moved.is_ok() {
         let subject = format!("trogonai.board.v1.events.{A}.board.{A}");
         let stream = js.get_stream("BOARD_EVENTS").await?;

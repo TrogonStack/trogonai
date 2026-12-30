@@ -78,7 +78,7 @@ pub enum BridgeError {
     /// State evolution failed while folding a decoded event into state.
     #[error("failed to evolve state: {0}")]
     Evolve(#[source] Box<dyn std::error::Error>),
-    /// Admission failed. The domain outcome stays in the guest's state.
+    /// Admission failed. The domain outcome does not cross the guest boundary.
     #[error("stream already terminal")]
     Terminal,
     /// A business-rule rejection raised by `decide`.
@@ -234,27 +234,27 @@ where
 
 /// Decides and evolves a command through the same [`evaluate_decision`] path the native
 /// runtime uses, so a [`Decision::Act`](trogon_decider::Decision::Act) plan's steps observe
-/// exactly the state they would observe natively. Only the resulting event batch is encoded
-/// here; the caller's `evolve` export folds those events back into session state, matching how
-/// the native runtime persists them.
+/// exactly the state they would observe natively. Returns the resulting state only after
+/// the entire event batch encodes successfully.
 #[allow(
     clippy::disallowed_methods,
     reason = "decider guest bridge dispatch path; the disallowed_methods rule targets test code calling decide/evolve directly"
 )]
-pub fn decide_command<C, D, A>(command: &C, state: &C::State) -> Result<Vec<A>, D>
+pub fn decide_command<C, D, A>(command: &C, state: C::State) -> Result<(C::State, Vec<A>), D>
 where
-    C: Decider<DecideError: 'static, State: Clone>,
+    C: Decider<DecideError: 'static>,
     EvolveError<C>: 'static,
     C::Event: EventEncode + EventType,
     A: From<AnyEnvelopeParts>,
     D: DecideErrorView,
 {
-    let (_, events) = evaluate_decision::<C>(state.clone(), command)
+    let (state, events) = evaluate_decision::<C>(state, command)
         .map_err(|failure| into_decide_error(map_decision_failure::<C>(failure)))?;
 
     // `Events::try_map` preserves the non-empty guarantee the WIT `decide`
     // contract requires, so the returned list is non-empty by construction.
-    Ok(events.try_map(encode_event_envelope::<C::Event, A, D>)?.into_vec())
+    let encoded = events.try_map(encode_event_envelope::<C::Event, A, D>)?;
+    Ok((state, encoded.into_vec()))
 }
 
 fn encode_event_envelope<E, A, D>(event: E) -> Result<A, D>

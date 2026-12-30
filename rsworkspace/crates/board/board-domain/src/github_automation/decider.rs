@@ -35,7 +35,7 @@ impl Decider for GitHubAutomationCommand {
         &self.board
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let events = match &command.intent {
             AutomationIntent::SaveRule(input) => save_rule(state, input)?,

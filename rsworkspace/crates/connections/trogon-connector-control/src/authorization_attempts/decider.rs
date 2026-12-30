@@ -968,7 +968,7 @@ impl Decider for BeginAuthorization {
         self.attempt_id()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(AuthorizationAttemptCommandError::AlreadyExists);
         }
@@ -1084,7 +1084,7 @@ impl Decider for AttemptTransition {
         self.attempt_id()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let attempt = state.present().ok_or(AuthorizationAttemptCommandError::NotFound)?;
         let attempt_id = match command {
             Self::ClaimCallback(command) => command.attempt_id.as_option(),

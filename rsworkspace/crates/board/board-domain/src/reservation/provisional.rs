@@ -27,7 +27,7 @@ impl Decider for TransferClaim<'_> {
         self.key
     }
 
-    fn decide(state: Active<'_, ReservationState>, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<ReservationState>, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
         let claim = v1::TransferClaim {
             transfer_id: cmd.transfer.into(),
             owner: cmd.owner.into(),

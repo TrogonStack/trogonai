@@ -53,7 +53,7 @@ impl Decider for Detach {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, DetachError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, DetachError> {
         let enrollment = state.enrollment.as_option().ok_or(DetachError::MissingEnrollment)?;
         let identity = state::parse_enrollment(enrollment)?;
         if identity.owner() != &command.owner {

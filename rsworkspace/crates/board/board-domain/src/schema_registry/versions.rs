@@ -64,7 +64,7 @@ impl Decider for RegisterSchemaVersion {
         &self.subject
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         match state.get(command.version) {
             Some(existing) if *existing == command.definition => Err(SchemaDecideError::AlreadyRegistered),

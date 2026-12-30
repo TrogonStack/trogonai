@@ -89,7 +89,7 @@ enum CounterError {
 #[error("invalid counter event")]
 struct CounterEvolveError;
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+#[derive(Default, PartialEq, Eq, Debug)]
 struct CounterState(i64);
 
 impl trogon_decider::Evolve<CounterEvent> for CounterState {
@@ -119,10 +119,7 @@ impl Decider for Increment {
         "counter"
     }
 
-    fn decide(
-        state: trogon_decider::Active<'_, Self::State>,
-        command: &Self,
-    ) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: trogon_decider::Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0 + i64::from(command.amount) > 100 {
             return Err(CounterError::TooLarge);
         }
@@ -151,12 +148,15 @@ impl NativeDeciderBundle for CounterBundle {
         native_evolve_one::<Increment>(state, event)
     }
 
-    fn decide(command: &WireEnvelope, state: &Self::State) -> Result<Vec<WireEnvelope>, NativeDecideError> {
+    fn decide(
+        command: &WireEnvelope,
+        state: Self::State,
+    ) -> Result<(Self::State, Vec<WireEnvelope>), NativeDecideError> {
         let bytes: [u8; 4] = command
             .payload
-            .clone()
+            .as_slice()
             .try_into()
-            .expect("test fixture always encodes a 4-byte amount");
+            .map_err(|_| NativeDecideError::faulted(domain_error_parts()))?;
         let amount = u32::from_le_bytes(bytes);
         native_decide(&Increment { amount }, state)
     }
@@ -195,6 +195,33 @@ fn run_native_reports_rejection_once_ceiling_is_exceeded() {
     let run = run_native::<CounterBundle>(&scenario).expect("scenario runs");
     assert_eq!(run.steps.len(), 2);
     assert!(matches!(&run.steps[1], StepOutcome::Rejected(outcome) if outcome.code == "rejected"));
+}
+
+#[test]
+fn run_native_restores_given_and_accepted_events_after_rejections_and_faults() {
+    let mut scenario = ScenarioIr::new("continue at the last accepted value");
+    scenario.given.push(incremented_envelope(10));
+    for (when, expect) in [
+        (increment_envelope(55), ExpectedOutcome::Accepted),
+        (increment_envelope(36), ExpectedOutcome::Rejected),
+        (
+            WireEnvelope::new("counter.Increment", []),
+            ExpectedOutcome::Error("nope".into()),
+        ),
+        (increment_envelope(36), ExpectedOutcome::Rejected),
+        (increment_envelope(35), ExpectedOutcome::Accepted),
+        (increment_envelope(1), ExpectedOutcome::Rejected),
+    ] {
+        scenario.steps.push(ScenarioStep { when, expect });
+    }
+
+    let run = run_native::<CounterBundle>(&scenario).unwrap();
+    assert_eq!(run.steps[0], StepOutcome::Events(vec![incremented_envelope(55)]));
+    assert!(matches!(run.steps[1], StepOutcome::Rejected(_)));
+    assert!(matches!(run.steps[2], StepOutcome::Faulted(_)));
+    assert!(matches!(run.steps[3], StepOutcome::Rejected(_)));
+    assert_eq!(run.steps[4], StepOutcome::Events(vec![incremented_envelope(35)]));
+    assert!(matches!(run.steps[5], StepOutcome::Rejected(_)));
 }
 
 #[test]

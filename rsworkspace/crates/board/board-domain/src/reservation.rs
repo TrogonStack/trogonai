@@ -173,7 +173,7 @@ impl Decider for ReservationCommand {
         &self.key
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ReservationError> {
         if let Some(provisional) = state.0.provisional.as_option() {
             return Err(ReservationError::AlreadyReserved {
                 owner: provisional.transfer_id.clone(),
@@ -215,7 +215,7 @@ impl Decider for ReleaseCommand {
         &self.key
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ReservationError> {
         match state.owner() {
             Some(owner)
                 if owner == command.owner

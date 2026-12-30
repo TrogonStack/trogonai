@@ -29,7 +29,7 @@ impl Decider for CreateTeam {
         &self.team
     }
 
-    fn decide(state: Active<'_, TeamState>, command: &Self) -> Result<Decision<Self>, TeamError> {
+    fn decide(state: Active<TeamState>, command: &Self) -> Result<Decision<Self>, TeamError> {
         state.require_missing()?;
         Ok(Decision::event(TeamEvent {
             event: TeamCreated {

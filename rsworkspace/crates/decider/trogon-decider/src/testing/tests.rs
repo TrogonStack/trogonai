@@ -116,7 +116,7 @@ impl Decider for TestCommand {
         self.id
     }
 
-    fn decide(state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: crate::Active<TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match (&command.action, state.into_state()) {
             (TestAction::Register, TestState::Missing) => Ok(Decision::event(TestEvent::Registered {
                 id: command.id.to_string(),

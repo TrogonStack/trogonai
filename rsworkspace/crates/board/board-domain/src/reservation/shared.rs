@@ -22,7 +22,7 @@ impl Decider for ShareReservation<'_> {
         self.key
     }
 
-    fn decide(state: Active<'_, ReservationState>, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<ReservationState>, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
         if let Some(provisional) = state.0.provisional.as_option() {
             return Err(ReservationError::AlreadyReserved {
                 owner: provisional.transfer_id.clone(),

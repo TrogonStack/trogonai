@@ -260,7 +260,7 @@ impl Decider for ReserveConnection {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectionDecideError::AlreadyExists);
         }
@@ -313,7 +313,7 @@ impl Decider for UpdateConnection {
         id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let connection = state.present().ok_or(ConnectionDecideError::NotFound)?;
         let lifecycle = connection.lifecycle.to_i32();
         let pending = v1::ConnectionLifecycle::Pending as i32;

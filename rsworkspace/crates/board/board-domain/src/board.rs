@@ -1049,7 +1049,7 @@ impl Decider for BoardCommand {
     fn stream_id(&self) -> &str {
         &self.board_id
     }
-    fn decide(state: Active<'_, Board>, command: &Self) -> Result<Decision<Self>, BoardError> {
+    fn decide(state: Active<Board>, command: &Self) -> Result<Decision<Self>, BoardError> {
         state.decide(&command.action).map(Decision::event)
     }
 }

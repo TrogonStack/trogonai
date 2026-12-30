@@ -146,7 +146,7 @@ impl Decider for Bind<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: Active<'_, Bound>, cmd: &Self) -> Result<Decision<Self>, BindingError> {
+    fn decide(state: Active<Bound>, cmd: &Self) -> Result<Decision<Self>, BindingError> {
         state.compare(&cmd.binding)?;
         Ok(Decision::event(cmd.binding.clone()))
     }

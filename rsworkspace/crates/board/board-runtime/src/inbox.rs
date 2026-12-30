@@ -186,7 +186,7 @@ where
         clippy::disallowed_methods,
         reason = "scoped command dispatch must delegate to the wrapped decider"
     )]
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match C::decide(state, command.command)? {
             Decision::Events(events) => Ok(Decision::Events(events)),
             Decision::Act(_) => Err(InboxError::Invalid("inbox act intent")),

@@ -19,7 +19,6 @@ mod event_reader;
 mod family_guard;
 #[cfg(test)]
 mod fixture_events;
-mod on_empty;
 mod relationship_graph;
 mod relationship_scope;
 mod reservation;
@@ -691,7 +690,7 @@ impl Store {
         }
         execution = execution.with_headers(trogon_decider_runtime::Headers::from_entries(headers)?);
         let result = Box::pin(execution.execute()).await?;
-        if let Err(error) = Box::pin(self.observe_attachment_imports(board, cmd, result.events.as_slice())).await {
+        if let Err(error) = Box::pin(self.observe_attachment_imports(board, cmd, result.events().as_slice())).await {
             tracing::warn!(%error, "attachment import observation will be retried");
         }
         Ok(result)

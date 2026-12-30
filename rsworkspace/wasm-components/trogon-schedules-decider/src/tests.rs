@@ -88,12 +88,12 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
         "a stream id is not a schedule id"
     );
     let session = Session::new(None);
-    let initial = session.snapshot();
+    let replay = Session::new(None);
     let created = session.decide(create_envelope(id))?;
     assert_eq!(created.len(), 1);
     assert_eq!(created[0].type_, v1::ScheduleCreated::FULL_NAME);
-    assert_eq!(session.snapshot(), initial);
-    session.evolve(created).map_err(DecideError::Faulted)?;
+    replay.evolve(created).map_err(DecideError::Faulted)?;
+    assert_eq!(session.snapshot(), replay.snapshot());
     let session = Session::new(session.snapshot());
     for (type_url, payload, event_type) in [
         (
@@ -135,13 +135,15 @@ fn exported_session_routes_the_bundle_and_restores_its_lifecycle_state() -> Resu
         })?;
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].type_, event_type);
-        session.evolve(events).map_err(DecideError::Faulted)?;
+        replay.evolve(events).map_err(DecideError::Faulted)?;
+        assert_eq!(session.snapshot(), replay.snapshot());
     }
     let removed = Session::new(session.snapshot());
     assert!(matches!(
         removed.decide(create_envelope(id)),
-        Err(DecideError::Rejected(_))
+        Err(DecideError::Rejected(error)) if error.code == "already-terminal"
     ));
+    assert_eq!(removed.snapshot(), None);
     Ok(())
 }
 

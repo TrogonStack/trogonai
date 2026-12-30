@@ -41,7 +41,7 @@ async fn a_delayed_removal_cannot_revoke_a_new_membership() {
 
     let add_peer = AddMember::new(id, NonZeroU64::new(4).unwrap(), agent("ada"));
     let result = CommandExecution::new(&store, &add_peer).execute().await.unwrap();
-    let snapshot: &TeamStateSnapshot = result.state.as_ref();
+    let snapshot: &TeamStateSnapshot = result.state().as_ref();
     assert_eq!(snapshot.revision, Some(5));
     assert_eq!(
         snapshot.member_ids,
@@ -58,7 +58,7 @@ async fn opaque_scope_segments_keep_same_named_teams_independent() {
         CommandExecution::new(&store, &create).execute().await.unwrap();
         let add = AddMember::new(id, NonZeroU64::MIN, agent("ada"));
         let result = CommandExecution::new(&store, &add).execute().await.unwrap();
-        let snapshot: &TeamStateSnapshot = result.state.as_ref();
+        let snapshot: &TeamStateSnapshot = result.state().as_ref();
         assert_eq!(snapshot.scope.tenant_id.value, tenant);
         assert_eq!(snapshot.scope.project_id.value, project);
         assert_eq!(snapshot.member_ids.len(), 1);

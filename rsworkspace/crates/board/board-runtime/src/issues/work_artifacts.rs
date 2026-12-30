@@ -159,7 +159,10 @@ impl Store {
                 ("actor", command.command.actor.as_str()),
             ])?);
         match Box::pin(execution.execute()).await {
-            Ok(result) => Ok(Some(result.events.first().clone())),
+            Ok(result) => {
+                let (_, events, _) = result.into_parts();
+                Ok(events.into_iter().next())
+            }
             Err(CommandError::Append(error))
                 if StreamAppend::<str>::classify_append_failure(&adapter, &error) == AppendFailure::WriteConflict =>
             {

@@ -237,7 +237,7 @@ impl Decider for TriageCommand {
         STREAM
     }
 
-    fn decide(book: Active<'_, Book>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(book: Active<Book>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let book = book.into_state();
         let current = book.triage.get(&cmd.entry_id).cloned().ok_or(TriageError::Missing)?;
         if current.revision != cmd.expected {

@@ -203,7 +203,7 @@ impl<const FIRST: bool> Decider for Set<FIRST> {
         &self.agent
     }
 
-    fn decide(state: Active<'_, State>, change: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<State>, change: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         if FIRST != matches!(state, State::Missing) {
             return Err(InvalidError::Transition);

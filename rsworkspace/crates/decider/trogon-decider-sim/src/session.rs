@@ -20,8 +20,10 @@ impl<T: 'static> SimSession<'_, T> {
         host::evolve(self.bindings, self.store, self.session, events)
     }
 
-    /// Arms the guest call budget and decides `command` against this session's current state via
-    /// the guest's `decide` export.
+    /// Decides `command` and applies the emitted batch before returning it.
+    ///
+    /// After a rejection or fault, discard this session. To continue, open a fresh session
+    /// and replay the last accepted history with [`Self::evolve`].
     pub fn decide(
         &mut self,
         command: &host::CommandEnvelope,

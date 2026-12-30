@@ -15,7 +15,7 @@ use trogon_decider_guest_sdk::{
 
 use crate::ir::{DomainErrorOutcome, ScenarioIr, ScenarioRun, StepOutcome, StreamIdOutcome, WireEnvelope};
 
-impl CommandEnvelopeView for WireEnvelope {
+impl CommandEnvelopeView for &WireEnvelope {
     fn command_type(&self) -> &str {
         &self.type_url
     }
@@ -25,7 +25,7 @@ impl CommandEnvelopeView for WireEnvelope {
     }
 }
 
-impl AnyEnvelopeView for WireEnvelope {
+impl AnyEnvelopeView for &WireEnvelope {
     fn event_type(&self) -> &str {
         &self.type_url
     }
@@ -111,7 +111,7 @@ where
     Proto: buffa::Message,
     Cmd: TryFrom<Proto, Error: std::error::Error + 'static>,
 {
-    decode_command::<WireEnvelope, Proto, Cmd, NativeDomainError>(expected_type_url, envelope.clone())
+    decode_command::<&WireEnvelope, Proto, Cmd, NativeDomainError>(expected_type_url, envelope)
 }
 
 /// Folds one wire event envelope into a decider's state.
@@ -125,7 +125,7 @@ where
     EvolveError<C>: 'static,
     C::Event: EventDecode,
 {
-    evolve_one::<C, NativeDomainError, WireEnvelope>(state, envelope.clone())
+    evolve_one::<C, NativeDomainError, &WireEnvelope>(state, envelope)
 }
 
 /// Decides a typed command against a decider's state.
@@ -133,9 +133,9 @@ where
 /// Reuses the exact contract the wasm guest bridge's `decide_command` enforces: `decide` and
 /// `evolve` run through the same `evaluate_decision` pipeline the native runtime uses, and each
 /// resulting event is encoded through `EventEncode`/`EventType`.
-pub fn native_decide<C>(command: &C, state: &C::State) -> Result<Vec<WireEnvelope>, NativeDecideError>
+pub fn native_decide<C>(command: &C, state: C::State) -> Result<(C::State, Vec<WireEnvelope>), NativeDecideError>
 where
-    C: Decider<State: Clone, DecideError: 'static>,
+    C: Decider<DecideError: 'static>,
     EvolveError<C>: 'static,
     C::Event: EventEncode + EventType,
 {
@@ -147,7 +147,7 @@ where
 /// wasm guest's generated `decide`/`evolve`/`stream_id` exports do.
 pub trait NativeDeciderBundle {
     /// The bundle's shared decider state.
-    type State: Clone + Default;
+    type State: Default;
 
     /// Resolves the stream id a command envelope targets.
     fn stream_id(command: &WireEnvelope) -> Result<String, NativeDomainError>;
@@ -155,12 +155,14 @@ pub trait NativeDeciderBundle {
     /// Folds one wire event envelope into the bundle's state.
     fn evolve(state: Self::State, event: &WireEnvelope) -> Result<Self::State, NativeDomainError>;
 
-    /// Decides a wire command envelope against the bundle's state.
-    fn decide(command: &WireEnvelope, state: &Self::State) -> Result<Vec<WireEnvelope>, NativeDecideError>;
+    /// Returns the state after applying the command and the wire events it produced.
+    fn decide(
+        command: &WireEnvelope,
+        state: Self::State,
+    ) -> Result<(Self::State, Vec<WireEnvelope>), NativeDecideError>;
 }
 
-/// Failure replaying a [`ScenarioIr`]'s `given` history or a step's forwarded events against a
-/// [`NativeDeciderBundle`], before that step's outcome could be captured.
+/// Failure rebuilding the initial or last accepted state from a scenario's history.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeRunError {
     /// Replaying the scenario's `given` history failed at the event with this index.
@@ -172,7 +174,7 @@ pub enum NativeRunError {
         #[source]
         source: NativeDomainError,
     },
-    /// Folding step `index`'s emitted events into state before the next step failed.
+    /// Replaying an accepted batch after a rejected or faulted command failed.
     #[error("failed to fold step {index}'s emitted events: {source}")]
     Fold {
         /// The zero-based index of the step whose emitted events failed to fold.
@@ -186,37 +188,56 @@ pub enum NativeRunError {
 /// Runs a [`ScenarioIr`] against a [`NativeDeciderBundle`], capturing the first step's resolved
 /// stream id and each step's raw [`StepOutcome`].
 ///
-/// Mirrors [`ScenarioIr::run_wasm`]'s session shape: `given` is replayed once, then each step's
-/// command is decided against the accumulated state and its emitted events (if any) are folded
-/// in before the next step, all without asserting the step's declared expectation.
+/// Each accepted command hands its state directly to the next step. A rejection or fault
+/// consumes the state, so continuing the scenario requires replaying the accepted history.
 pub fn run_native<N: NativeDeciderBundle>(scenario: &ScenarioIr) -> Result<ScenarioRun, NativeRunError> {
     let stream_id = scenario.first_command().map(|command| match N::stream_id(command) {
         Ok(id) => StreamIdOutcome::Resolved(id),
         Err(error) => StreamIdOutcome::Failed(error.into()),
     });
 
-    let mut state = N::State::default();
-    for (index, event) in scenario.given.iter().enumerate() {
-        state = N::evolve(state, event).map_err(|source| NativeRunError::Given { index, source })?;
-    }
-
     let mut outcomes = Vec::with_capacity(scenario.steps.len());
-    for (index, step) in scenario.steps.iter().enumerate() {
-        match N::decide(&step.when, &state) {
-            Ok(events) => {
-                for event in &events {
-                    state = N::evolve(state, event).map_err(|source| NativeRunError::Fold { index, source })?;
-                }
+    let mut state = replay::<N>(&scenario.given, &outcomes)?;
+    for step in &scenario.steps {
+        match N::decide(&step.when, state) {
+            Ok((next, events)) => {
                 outcomes.push(StepOutcome::Events(events));
+                state = next;
             }
-            Err(NativeDecideError::Rejected(error)) => outcomes.push(StepOutcome::Rejected(error.into())),
-            Err(NativeDecideError::Faulted(error)) => outcomes.push(StepOutcome::Faulted(error.into())),
+            Err(error) => {
+                outcomes.push(match error {
+                    NativeDecideError::Rejected(error) => StepOutcome::Rejected(error.into()),
+                    NativeDecideError::Faulted(error) => StepOutcome::Faulted(error.into()),
+                });
+                if outcomes.len() == scenario.steps.len() {
+                    break;
+                }
+                state = replay::<N>(&scenario.given, &outcomes)?;
+            }
         }
     }
     Ok(ScenarioRun {
         stream_id,
         steps: outcomes,
     })
+}
+
+fn replay<N: NativeDeciderBundle>(
+    given: &[WireEnvelope],
+    outcomes: &[StepOutcome],
+) -> Result<N::State, NativeRunError> {
+    let mut state = N::State::default();
+    for (index, event) in given.iter().enumerate() {
+        state = N::evolve(state, event).map_err(|source| NativeRunError::Given { index, source })?;
+    }
+    for (index, outcome) in outcomes.iter().enumerate() {
+        if let StepOutcome::Events(events) = outcome {
+            for event in events {
+                state = N::evolve(state, event).map_err(|source| NativeRunError::Fold { index, source })?;
+            }
+        }
+    }
+    Ok(state)
 }
 
 #[cfg(test)]

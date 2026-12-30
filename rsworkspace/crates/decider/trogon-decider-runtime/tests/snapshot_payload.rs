@@ -44,18 +44,19 @@ impl SnapshotPayloadDecode for CounterPayload {
     }
 }
 
+// The attempt can move between workers without sharing the state.
 #[derive(Debug)]
-struct CounterState(CounterPayload);
+struct CounterState(CounterPayload, std::marker::PhantomData<std::cell::Cell<()>>);
 
 impl Default for CounterState {
     fn default() -> Self {
-        Self(CounterPayload { total: 10 })
+        Self::from(CounterPayload { total: 10 })
     }
 }
 
 impl From<CounterPayload> for CounterState {
     fn from(payload: CounterPayload) -> Self {
-        Self(payload)
+        Self(payload, std::marker::PhantomData)
     }
 }
 
@@ -92,7 +93,7 @@ impl trogon_decider_runtime::Terminal for CounterState {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Added {
     amount: u64,
 }
@@ -140,7 +141,7 @@ impl Decider for Add {
     }
 
     fn decide(
-        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        _state: trogon_decider_runtime::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(Added { amount: command.amount }))
@@ -156,6 +157,8 @@ fn stored_event(id: u128, amount: u64) -> Event {
         headers: Headers::empty(),
     }
 }
+
+fn assert_send(_: &impl Send) {}
 
 #[tokio::test]
 async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload() {
@@ -178,16 +181,16 @@ async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload(
 
     for (amount, expected_total, expected_position) in [(5, 38, 3), (7, 45, 4)] {
         let command = Add { amount };
-        let result = CommandExecution::new(&store, &command)
+        let execution = CommandExecution::new(&store, &command)
             .with_snapshot(Snapshots::new(&store, FrequencySnapshot::new(NonZeroU64::MIN)))
             .with_task_runtime(ImmediateSnapshotTaskScheduler)
             .with_replay_limit(ReplayLimit::new(NonZeroU64::MIN))
-            .execute()
-            .await
-            .unwrap();
+            .execute();
+        assert_send(&execution);
+        let result = execution.await.unwrap();
 
-        assert_eq!(result.state.as_ref().total, expected_total);
-        assert_eq!(result.stream_position.as_u64(), expected_position);
+        assert_eq!(result.state().as_ref().total, expected_total);
+        assert_eq!(result.stream_position().as_u64(), expected_position);
         let response: ReadSnapshotResponse<CounterPayload> = store
             .read_snapshot(ReadSnapshotRequest {
                 snapshot_id: "counter-1",
@@ -195,10 +198,10 @@ async fn restores_payload_and_replays_suffix_before_persisting_the_next_payload(
             .await
             .unwrap();
         let snapshot = response.snapshot.unwrap();
-        assert_eq!(snapshot.position, result.stream_position);
-        assert_eq!(&snapshot.payload, result.state.as_ref());
+        assert_eq!(snapshot.position, result.stream_position());
+        assert_eq!(&snapshot.payload, result.state().as_ref());
 
-        let returned_payload: CounterPayload = result.state.into();
+        let returned_payload: CounterPayload = result.into_state().into();
         assert_eq!(returned_payload.total, expected_total);
     }
 }

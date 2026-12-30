@@ -89,7 +89,7 @@ impl Decider for React {
     fn stream_id(&self) -> &str {
         "reactor"
     }
-    fn decide(state: Active<'_, TaskReactor>, command: &Self) -> Result<Decision<Self>, StaleReactionError> {
+    fn decide(state: Active<TaskReactor>, command: &Self) -> Result<Decision<Self>, StaleReactionError> {
         let state = state.into_state();
         let event = TaskReactorEvent {
             event: Some(command.0.clone()),

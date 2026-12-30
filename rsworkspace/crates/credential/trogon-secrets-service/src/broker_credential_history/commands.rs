@@ -204,7 +204,7 @@ impl Decider for PromoteTokenSet {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(CredentialHistoryCommandError::AlreadyExists);
         }
@@ -234,7 +234,7 @@ impl Decider for ReconnectTokenSet {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.present().ok_or(CredentialHistoryCommandError::Missing)?;
         require_scope(
             current,
@@ -276,7 +276,7 @@ impl Decider for DispatchRefreshCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;
@@ -363,7 +363,7 @@ impl Decider for CommitRefreshCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;
@@ -446,7 +446,7 @@ impl Decider for RejectRefreshCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;
@@ -529,7 +529,7 @@ impl Decider for RecordRefreshOutcomeUnknownCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;
@@ -592,7 +592,7 @@ impl Decider for InvalidateCredentialCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;
@@ -683,7 +683,7 @@ impl Decider for RevokeCredentialCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;
@@ -725,7 +725,7 @@ impl Decider for RecordCredentialCleanupDebtCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let command = &command.command;
         let secret_ref = require_secret_ref(command.secret_ref.as_option())?;
         let parent = require_resource_parent(command.resource_parent.as_option())?;

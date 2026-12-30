@@ -99,7 +99,7 @@ pub mod host {
             bindings.interface0.session().call_constructor(store, snapshot)
         }
 
-        /// Calls the session's `evolve()` method to apply one stored event.
+        /// Calls the session's `evolve()` method to replay a stored batch.
         pub fn evolve<T>(
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,
@@ -109,7 +109,7 @@ pub mod host {
             bindings.interface0.session().call_evolve(store, session, events)
         }
 
-        /// Calls the session's `decide()` method to evaluate a command.
+        /// Calls the session's `decide()` method to evaluate a command and apply its events.
         pub fn decide<T>(
             bindings: &Decider,
             store: &mut wasmtime::Store<T>,

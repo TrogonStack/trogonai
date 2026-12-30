@@ -147,7 +147,7 @@ async fn caller_pinned_read_position_conflicts_after_the_stream_moved() {
         .execute()
         .await
         .unwrap()
-        .stream_position;
+        .stream_position();
     CommandExecution::new(&store, &import_file("board:thread-2", "connection-a"))
         .execute()
         .await

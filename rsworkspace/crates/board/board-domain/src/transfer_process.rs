@@ -335,7 +335,7 @@ impl Decider for RecordTransferProgress {
         self.id.as_str()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ProcessError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ProcessError> {
         let event = command.event.event.as_ref().ok_or(ProcessError::Conflict)?;
         let identity = match event {
             Event::Started(lock) => &lock.transfer_id,

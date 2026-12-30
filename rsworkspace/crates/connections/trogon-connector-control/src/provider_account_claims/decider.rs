@@ -550,7 +550,7 @@ impl Decider for HoldProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(claim) = state.present() {
             return Err(match claim.lifecycle.as_known() {
                 Some(v1::ProviderAccountClaimLifecycle::Released) => {
@@ -598,7 +598,7 @@ impl Decider for HoldProvisionedAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(claim) = state.present() {
             return Err(match claim.lifecycle.as_known() {
                 Some(v1::ProviderAccountClaimLifecycle::Released) => {
@@ -638,7 +638,7 @@ impl Decider for ReholdProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let claim = state.present().ok_or(ProviderAccountClaimCommandError::NotFound)?;
         match claim.lifecycle.as_known() {
             Some(v1::ProviderAccountClaimLifecycle::Released) => {}
@@ -693,7 +693,7 @@ impl Decider for BindProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         Ok(Decision::event(decide_bind(state, &command.0)?))
     }
@@ -715,7 +715,7 @@ impl Decider for ReleaseProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         Ok(Decision::event(decide_release(state, &command.0)?))
     }
@@ -744,7 +744,7 @@ impl Decider for ClaimTransition {
         }
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         match command {
             Self::Bind(command) => Ok(Decision::event(decide_bind(state, command)?)),

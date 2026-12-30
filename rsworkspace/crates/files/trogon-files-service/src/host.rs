@@ -196,7 +196,7 @@ impl FilesHost {
         }
         let execution = execution.execute_observed().await;
         match execution.result {
-            Ok(result) => decided(input.command_id, result.stream_position, result.events.iter()),
+            Ok(result) => decided(input.command_id, result.stream_position(), result.events().iter()),
             Err(CommandError::Decide(refusal)) if refusal.is_no_change() => decided(
                 input.command_id,
                 execution.observed.map_or(0, StreamPosition::as_u64),

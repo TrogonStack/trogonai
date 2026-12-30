@@ -40,7 +40,7 @@ struct AppendBatch {
     second: BatchEvent,
 }
 
-#[derive(Clone, Default, PartialEq, Eq, Debug)]
+#[derive(Default, PartialEq, Eq, Debug)]
 enum BatchState {
     #[default]
     Empty,
@@ -78,7 +78,7 @@ impl Decider for AppendBatch {
     }
 
     fn decide(
-        _state: trogon_decider::Active<'_, Self::State>,
+        _state: trogon_decider::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::events(Events::from_first(
@@ -89,13 +89,12 @@ impl Decider for AppendBatch {
 }
 
 #[test]
-fn a_decision_that_cannot_evolve_is_a_fault_and_leaves_caller_state_unchanged() {
-    let state = BatchState::Empty;
+fn a_decision_that_cannot_evolve_is_a_fault_and_returns_no_partial_batch() {
     let command = AppendBatch {
         second: BatchEvent::InvalidTransition,
     };
 
-    let error = decide_command::<_, WireError, WireEvent>(&command, &state).unwrap_err();
+    let error = decide_command::<_, WireError, WireEvent>(&command, BatchState::Empty).unwrap_err();
 
     assert_eq!(error.kind, WireErrorKind::Faulted);
     assert_eq!(error.code, "evolve-failed");
@@ -103,21 +102,19 @@ fn a_decision_that_cannot_evolve_is_a_fault_and_leaves_caller_state_unchanged() 
         error.details,
         vec![("cause.0".to_string(), FixtureEvolveError.to_string())]
     );
-    assert_eq!(state, BatchState::Empty);
     assert!(matches!(
-        evaluate_decision(state, &command),
+        evaluate_decision(BatchState::Empty, &command),
         Err(trogon_decider::DecisionError::Evolve(FixtureEvolveError))
     ));
 }
 
 #[test]
 fn encoding_failure_refuses_the_entire_batch_and_keeps_the_cause_chain() {
-    let state = BatchState::Empty;
     let command = AppendBatch {
         second: BatchEvent::InvalidEncoding,
     };
 
-    let error = decide_command::<_, WireError, WireEvent>(&command, &state).unwrap_err();
+    let error = decide_command::<_, WireError, WireEvent>(&command, BatchState::Empty).unwrap_err();
 
     assert_eq!(error.kind, WireErrorKind::Faulted);
     assert_eq!(error.code, "encode-failed");
@@ -129,17 +126,15 @@ fn encoding_failure_refuses_the_entire_batch_and_keeps_the_cause_chain() {
             ("cause.1".to_string(), FixtureCodecError.to_string()),
         ]
     );
-    assert_eq!(state, BatchState::Empty);
 }
 
 #[test]
 fn unresolved_event_type_refuses_the_entire_batch_and_preserves_its_cause() {
-    let state = BatchState::Empty;
     let command = AppendBatch {
         second: BatchEvent::InvalidType,
     };
 
-    let error = decide_command::<_, WireError, WireEvent>(&command, &state).unwrap_err();
+    let error = decide_command::<_, WireError, WireEvent>(&command, BatchState::Empty).unwrap_err();
 
     assert_eq!(error.kind, WireErrorKind::Faulted);
     assert_eq!(error.code, "encode-failed");
@@ -151,5 +146,4 @@ fn unresolved_event_type_refuses_the_entire_batch_and_preserves_its_cause() {
             ("cause.1".to_string(), FixtureCodecError.to_string()),
         ]
     );
-    assert_eq!(state, BatchState::Empty);
 }

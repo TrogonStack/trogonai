@@ -457,8 +457,8 @@ impl ConnectorRuntime {
             .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
-        let revision = result.stream_position.as_u64();
-        self.project_release(result.state.present(), revision).await?;
+        let revision = result.stream_position().as_u64();
+        self.project_release(result.state().present(), revision).await?;
         Ok(revision)
     }
 
@@ -497,8 +497,8 @@ impl ConnectorRuntime {
             .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
-        let revision = result.stream_position.as_u64();
-        self.project_release(result.state.present(), revision).await?;
+        let revision = result.stream_position().as_u64();
+        self.project_release(result.state().present(), revision).await?;
         Ok(revision)
     }
 
@@ -533,8 +533,8 @@ impl ConnectorRuntime {
             .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
-        let revision = result.stream_position.as_u64();
-        self.project_release(result.state.present(), revision).await?;
+        let revision = result.stream_position().as_u64();
+        self.project_release(result.state().present(), revision).await?;
         Ok(revision)
     }
 
@@ -570,8 +570,8 @@ impl ConnectorRuntime {
             .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
-        let revision = result.stream_position.as_u64();
-        self.project_app(parent, result.state.present(), revision).await?;
+        let revision = result.stream_position().as_u64();
+        self.project_app(parent, result.state().present(), revision).await?;
         Ok(revision)
     }
 
@@ -620,8 +620,8 @@ impl ConnectorRuntime {
             .execute()
             .await
             .map_err(|error| RuntimeError::Command(error.to_string()))?;
-        let revision = result.stream_position.as_u64();
-        self.project_app(parent, result.state.present(), revision).await?;
+        let revision = result.stream_position().as_u64();
+        self.project_app(parent, result.state().present(), revision).await?;
         Ok(revision)
     }
 
@@ -687,7 +687,7 @@ impl ConnectorRuntime {
             None => execution,
         };
         let revision = match execution.execute().await {
-            Ok(result) => result.stream_position.as_u64(),
+            Ok(result) => result.stream_position().as_u64(),
             Err(error) => {
                 let Some(command_id) = command_id else {
                     return Err(RuntimeError::Command(error.to_string()));
@@ -764,7 +764,7 @@ impl ConnectorRuntime {
             .execute()
             .await
         {
-            Ok(result) => result.stream_position.as_u64(),
+            Ok(result) => result.stream_position().as_u64(),
             Err(error) => {
                 let Some(command_id) = command_id else {
                     return Err(RuntimeError::Command(error.to_string()));

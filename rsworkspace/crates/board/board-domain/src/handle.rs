@@ -103,7 +103,7 @@ impl Decider for ReserveHandle {
         &self.handle
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &state.holder {
             Some(holder) if holder == &command.holder => Err(HandleError::AlreadyHeld),
             Some(_) => Err(HandleError::AlreadyReserved),
@@ -134,7 +134,7 @@ impl Decider for ReleaseHandle {
         &self.handle
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &state.holder {
             None => Err(HandleError::NotReserved),
             Some(holder) if holder != &command.holder => Err(HandleError::NotOwner),

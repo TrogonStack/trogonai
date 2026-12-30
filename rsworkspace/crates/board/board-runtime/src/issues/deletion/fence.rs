@@ -63,7 +63,7 @@ impl Decider for FenceDeletedIssue {
         &self.stream_id
     }
 
-    fn decide(_: Active<'_, Fence>, command: &Self) -> Result<Decision<Self>, Infallible> {
+    fn decide(_: Active<Fence>, command: &Self) -> Result<Decision<Self>, Infallible> {
         Ok(Decision::event(DeletionFenced {
             payload: command.payload.clone(),
         }))

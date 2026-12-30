@@ -202,7 +202,7 @@ impl Decider for RunTwoStepPlan {
         &self.stream_id
     }
 
-    fn decide(_state: Active<'_, PlanState>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_state: Active<PlanState>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Decision::<Self>::act()
             .execute(|_state, _command| Decision::event(PlanEvent::StepOneApplied))
             .execute(|state, _command| {

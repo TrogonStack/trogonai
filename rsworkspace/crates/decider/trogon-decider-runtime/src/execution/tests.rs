@@ -263,7 +263,7 @@ impl Decider for TestCommand {
         &self.id
     }
 
-    fn decide(state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: crate::Active<TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match (state.into_state(), command.action) {
             (TestState::Missing, TestAction::Register) => {
                 Ok(Decision::event(TestEvent::Registered { id: command.id.clone() }))
@@ -334,7 +334,7 @@ impl Decider for RequiredRegisterCommand {
         &self.id
     }
 
-    fn decide(state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: crate::Active<TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match state.into_state() {
             TestState::Missing => Ok(Decision::event(TestEvent::Registered { id: command.id.clone() })),
             TestState::Present { .. } => Err(TestDecisionError::AlreadyRegistered),
@@ -360,7 +360,7 @@ impl Decider for ExistingOnlyCommand {
         &self.id
     }
 
-    fn decide(_state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_state: crate::Active<TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(TestEvent::StateChanged {
             id: command.id.clone(),
             enabled: false,
@@ -953,11 +953,11 @@ fn executes_from_initial_state_without_snapshot_or_history() {
 
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
 
-    assert_eq!(result.stream_position, position(1));
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.stream_position(), position(1));
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
     assert_eq!(
-        result.events,
-        Events::one(TestEvent::Registered {
+        result.events(),
+        &Events::one(TestEvent::Registered {
             id: "alpha".to_string(),
         })
     );
@@ -978,11 +978,11 @@ fn executes_act_decisions_with_evolved_step_state() {
 
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
 
-    assert_eq!(result.stream_position, position(2));
-    assert_eq!(result.state, TestState::Present { enabled: false });
+    assert_eq!(result.stream_position(), position(2));
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
     assert_eq!(
-        result.events,
-        Events::from_vec(vec![
+        result.events(),
+        &Events::from_vec(vec![
             TestEvent::Registered {
                 id: "alpha".to_string(),
             },
@@ -1083,7 +1083,7 @@ fn restores_from_snapshot_and_reads_only_delta_after_snapshot_position() {
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
         &[StreamWritePrecondition::At(position(2))]
     );
-    assert_eq!(result.state, TestState::Missing);
+    assert_eq!(result.state(), &TestState::Missing);
 }
 
 #[test]
@@ -1102,7 +1102,7 @@ fn command_snapshot_policy_allows_store_shorthand() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
     assert_eq!(
         runtime.loaded_stream_ids.lock().unwrap().as_slice(),
         &["alpha".to_string()]
@@ -1234,7 +1234,7 @@ fn discard_and_replay_recovers_from_snapshot_ahead_of_stream() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Missing);
+    assert_eq!(result.state(), &TestState::Missing);
     assert_eq!(
         runtime.reads_from.lock().unwrap().as_slice(),
         &[ReadFrom::Position(position(4)), ReadFrom::Beginning]
@@ -1319,7 +1319,7 @@ fn discard_and_replay_recovery_succeeds_when_the_full_replay_is_within_the_limit
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: false });
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
     assert_eq!(
         runtime.written_snapshots.lock().unwrap().as_slice(),
         &[Snapshot::new(position(2), TestState::Present { enabled: false })],
@@ -1351,7 +1351,7 @@ fn discard_and_replay_recovers_from_snapshot_read_failure() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: false });
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
     assert_eq!(runtime.reads_from.lock().unwrap().as_slice(), &[ReadFrom::Beginning]);
     assert_eq!(
         runtime.written_snapshots.lock().unwrap().as_slice(),
@@ -1551,6 +1551,100 @@ fn propagates_already_disabled_decision_failures() {
 }
 
 #[test]
+fn an_empty_cursor_guards_the_entire_act_without_loading_history() {
+    let runtime = FakeRuntime {
+        stream_position: position(2),
+        fail_read_stream: true,
+        fail_read_snapshot: true,
+        ..Default::default()
+    };
+    let command = TestCommand::new("alpha", TestAction::RegisterThenDisable);
+    let result = block_on(
+        CommandExecution::new(&runtime, &command)
+            .expect_empty_stream()
+            .with_snapshot(test_snapshots(&runtime, NoSnapshot))
+            .execute(),
+    )
+    .unwrap();
+
+    assert_eq!(result.events().len(), 2);
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
+    assert_eq!(result.stream_position(), position(2));
+    assert_eq!(
+        runtime.stream_write_preconditions.lock().unwrap().as_slice(),
+        &[StreamWritePrecondition::NoStream]
+    );
+    assert!(runtime.reads_from.lock().unwrap().is_empty());
+    assert!(runtime.loaded_stream_ids.lock().unwrap().is_empty());
+    let (position, events, state) = result.into_parts();
+    let recovered = ExecutionResult::recover(TestState::default(), events, position).unwrap();
+    assert_eq!(recovered.into_state(), state);
+}
+
+#[test]
+fn recovery_cannot_return_a_result_for_a_batch_that_failed_to_evolve() {
+    let batch = Events::from_first(
+        TestEvent::Registered { id: "alpha".into() },
+        vec![TestEvent::Broken { id: "alpha".into() }],
+    );
+    assert!(matches!(
+        ExecutionResult::recover(TestState::default(), batch, position(2)),
+        Err(TestCommandError::BrokenEvent)
+    ));
+}
+
+#[test]
+fn an_empty_cursor_cannot_be_relaxed_by_a_retry() {
+    let runtime = ContendedRuntime::losing(1);
+    let command = TestCommand::new("alpha", TestAction::Register);
+    let result = block_on(
+        CommandExecution::new(&runtime, &command)
+            .with_conflict_retry(retry_limit(2))
+            .expect_empty_stream()
+            .execute(),
+    );
+    assert!(matches!(
+        result,
+        Err(CommandError::Append(TestInfraError::WriteConflict))
+    ));
+    assert_eq!(runtime.attempts(), 1);
+    assert!(runtime.reads.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_empty_cursor_cannot_override_an_existing_stream_requirement() {
+    let runtime = FakeRuntime::default();
+    let command = ExistingOnlyCommand::new("alpha");
+    let result = block_on(
+        CommandExecution::new(&runtime, &command)
+            .expect_empty_stream()
+            .execute(),
+    );
+    assert!(matches!(
+        result,
+        Err(CommandError::PreconditionConflict(
+            PreconditionConflictError::ExistingWithEmptyStream
+        ))
+    ));
+
+    let command = TestCommand::new("alpha", TestAction::Register);
+    let execution = || CommandExecution::new(&runtime, &command);
+    for guarded in [
+        execution().with_expected_revision(position(1)).expect_empty_stream(),
+        execution().expect_empty_stream().with_expected_revision(position(1)),
+    ] {
+        assert!(matches!(
+            block_on(guarded.execute()),
+            Err(CommandError::PreconditionConflict(
+                PreconditionConflictError::CreateWithRevision
+            ))
+        ));
+    }
+    assert!(runtime.reads_from.lock().unwrap().is_empty());
+    assert!(runtime.stream_write_preconditions.lock().unwrap().is_empty());
+}
+
+#[test]
 fn no_stream_command_rejects_existing_stream_during_append_without_replay() {
     let runtime = FakeRuntime {
         current_position: Some(position(1)),
@@ -1593,14 +1687,14 @@ fn encodes_emitted_events_and_returns_stream_position() {
     .unwrap();
     let appended_events = runtime.appended_events.lock().unwrap();
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
         &[StreamWritePrecondition::At(position(1))]
     );
     assert_eq!(appended_events.len(), 1);
     assert_eq!(appended_events[0].r#type, "state_changed");
-    assert_eq!(result.state, TestState::Present { enabled: false });
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
 }
 
 #[test]
@@ -1670,7 +1764,7 @@ fn replay_skips_events_outside_the_decider_event_set() {
 
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: false });
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
         &[StreamWritePrecondition::At(position(2))]
@@ -1890,7 +1984,7 @@ fn no_stream_command_with_snapshots_skips_snapshot_and_stream_reads() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
     assert!(runtime.reads_from.lock().unwrap().is_empty());
     assert!(runtime.loaded_stream_ids.lock().unwrap().is_empty());
     assert_eq!(
@@ -1914,7 +2008,7 @@ fn no_stream_command_with_snapshots_writes_snapshot_when_policy_takes() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
     assert!(runtime.reads_from.lock().unwrap().is_empty());
     assert!(runtime.loaded_stream_ids.lock().unwrap().is_empty());
     assert_eq!(
@@ -1986,7 +2080,7 @@ fn writes_snapshot_when_policy_requests_it() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
     assert_eq!(
         runtime.written_snapshots.lock().unwrap().as_slice(),
         &[Snapshot::new(position(1), TestState::Present { enabled: true })]
@@ -2076,8 +2170,8 @@ fn does_not_fail_committed_command_when_snapshot_write_fails() {
     )
     .unwrap();
 
-    assert_eq!(result.stream_position, position(1));
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.stream_position(), position(1));
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
     assert!(runtime.written_snapshots.lock().unwrap().is_empty());
 }
 
@@ -2395,7 +2489,7 @@ fn replay_limit_exactly_at_boundary_succeeds() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: true });
+    assert_eq!(result.state(), &TestState::Present { enabled: true });
 }
 
 #[test]
@@ -2431,7 +2525,7 @@ fn replay_limit_defaults_to_unlimited() {
 
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
 
-    assert_eq!(result.state, TestState::Present { enabled: false });
+    assert_eq!(result.state(), &TestState::Present { enabled: false });
 }
 
 #[test]
@@ -2642,7 +2736,7 @@ fn an_authorized_command_runs_as_it_would_unguarded() {
     )
     .unwrap();
 
-    assert_eq!(result.events.len(), 1);
+    assert_eq!(result.events().len(), 1);
     assert_eq!(runtime.appended_events.lock().unwrap().len(), 1);
     assert_eq!(authorizer.calls(), 1);
 }
@@ -2847,7 +2941,7 @@ fn a_conflict_within_the_budget_is_retried_until_the_append_lands() {
     )
     .unwrap();
 
-    assert_eq!(result.stream_position, position(3));
+    assert_eq!(result.stream_position(), position(3));
     assert_eq!(
         runtime.stream_write_preconditions.lock().unwrap().as_slice(),
         &[
@@ -3076,7 +3170,7 @@ fn a_replay_chunk_size_walks_the_stream_in_bounded_reads() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Missing);
+    assert_eq!(result.state(), &TestState::Missing);
     assert_eq!(
         runtime.bounded_reads.lock().unwrap().as_slice(),
         &[2, 2, 2],
@@ -3117,8 +3211,8 @@ fn a_chunked_replay_is_pinned_to_the_tail_the_first_read_observed() {
     .unwrap();
 
     assert_eq!(
-        result.state,
-        TestState::Present { enabled: false },
+        result.state(),
+        &TestState::Present { enabled: false },
         "folding past the pin would have decided from a state the append is not guarded against"
     );
     assert_eq!(
@@ -3224,7 +3318,7 @@ fn a_chunked_replay_resumes_from_a_snapshot_and_still_walks_the_rest() {
     )
     .unwrap();
 
-    assert_eq!(result.state, TestState::Missing);
+    assert_eq!(result.state(), &TestState::Missing);
     assert_eq!(
         runtime.reads_from.lock().unwrap().as_slice(),
         &[ReadFrom::Position(position(3)), ReadFrom::Position(position(5))],
@@ -3296,7 +3390,7 @@ impl Decider for RemoveOnce {
         "alpha"
     }
 
-    fn decide(_: crate::Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_: crate::Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         command.0.fetch_add(1, Ordering::SeqCst);
         Ok(Decision::event(TestEvent::Removed {
             id: command.stream_id().into(),
@@ -3310,16 +3404,16 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     let command = RemoveOnce::default();
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
     assert_eq!(
-        crate::Terminal::terminal_outcome(&result.state).map(|outcome| outcome.id.as_str()),
+        crate::Terminal::terminal_outcome(result.state()).map(|outcome| outcome.id.as_str()),
         Some("alpha")
     );
-    assert_eq!(result.events.len(), 1);
+    assert_eq!(result.events().len(), 1);
     let runtime = runtime.starting_at(
-        result.stream_position,
-        vec![stream_event(1, result.events.first().clone())],
+        result.stream_position(),
+        vec![stream_event(1, result.events().first().clone())],
     );
     let outcome = block_on(CommandExecution::new(&runtime, &command).execute_observed());
-    assert_eq!(outcome.observed, Some(result.stream_position));
+    assert_eq!(outcome.observed, Some(result.stream_position()));
     let error = outcome.result.unwrap_err();
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
     assert!(matches!(error, CommandError::Terminal(RemovalOutcome { id }) if id == "alpha"));

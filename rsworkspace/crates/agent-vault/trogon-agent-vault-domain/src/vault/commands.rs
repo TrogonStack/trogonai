@@ -67,7 +67,7 @@ impl Decider for OpenAgentVault {
         &self.vault_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.is_open() {
             return Err(OpenAgentVaultError::AlreadyOpen {
                 vault_id: command.vault_id.clone(),
@@ -151,7 +151,7 @@ impl Decider for AdmitVaultItem {
         &self.vault_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let vault_id = command.vault_id.clone();
         if !state.is_open() {
             return Err(AdmitVaultItemError::VaultNotOpen { vault_id });
@@ -224,7 +224,7 @@ impl Decider for ReleaseVaultItem {
         &self.vault_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.admits(&command.item_id) {
             return Err(ReleaseVaultItemError::ItemNotAdmitted {
                 vault_id: command.vault_id.clone(),
@@ -285,7 +285,7 @@ impl Decider for CloseAgentVault {
         &self.vault_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let vault_id = command.vault_id.clone();
         if !state.is_open() {
             return Err(CloseAgentVaultError::VaultNotOpen { vault_id });

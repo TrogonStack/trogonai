@@ -97,7 +97,7 @@ impl Decider for TaskClaimCommand {
         &self.subject_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
         Ok(Decision::event(state.transition(&command.transition)?))
     }
 }
@@ -148,7 +148,7 @@ impl Decider for OpenTaskClaim {
         &self.subject_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
         let opening = state.transition(&command.request.clone().into())?;
         let Some(pin) = &command.candidate else {
             return Ok(Decision::event(opening));

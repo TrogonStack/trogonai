@@ -71,7 +71,7 @@ impl Decider for RetryFileImport {
         &self.file_import_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.is_requested() {
             return Err(RetryFileImportError::NotFound {
                 file_import_id: command.file_import_id.clone(),

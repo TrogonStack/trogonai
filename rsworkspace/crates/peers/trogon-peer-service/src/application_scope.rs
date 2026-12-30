@@ -10,8 +10,8 @@ use crate::{
 };
 use chrono::{DateTime, Utc};
 use trogon_decider_runtime::{
-    CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, Decider, PrincipalId, PrincipalKind,
-    StreamAppend, StreamRead,
+    CommandAuthorizer, CommandError, CommandExecution, CommandPrincipal, Decider, ExecutionResult, PrincipalId,
+    PrincipalKind, StreamAppend, StreamRead,
 };
 use trogon_peer::{AttachmentRef, MessageError, PeerId, PeerState, TrustedPeerOwner, guard_live_attachment};
 use trogonai_proto::peers::v1alpha1 as proto;
@@ -125,7 +125,7 @@ where
                 .with_replay_limit(PEER_REPLAY_LIMIT)
                 .execute()
                 .await
-                .map(|result| result.state)
+                .map(ExecutionResult::into_state)
                 .map_err(PeerApplicationError::Message);
             if retries_left > 0
                 && matches!(
@@ -175,7 +175,7 @@ where
             .with_replay_limit(PEER_REPLAY_LIMIT)
             .execute()
             .await
-            .map(|result| result.state)
+            .map(ExecutionResult::into_state)
             .map_err(PeerApplicationError::Message)
     }
 }

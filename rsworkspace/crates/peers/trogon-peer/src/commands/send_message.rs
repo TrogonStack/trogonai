@@ -66,7 +66,7 @@ impl Decider for SendMessage {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
         let state = state.into_state();
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;

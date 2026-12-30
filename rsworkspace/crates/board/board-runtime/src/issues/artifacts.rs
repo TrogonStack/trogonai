@@ -245,12 +245,11 @@ impl Store {
         let result = Box::pin(execution.execute()).await;
         let (number, revision) = match result {
             Ok(result) => {
-                return result
-                    .events
-                    .first()
-                    .outcome
-                    .as_option()
-                    .cloned()
+                let (_, events, _) = result.into_parts();
+                return events
+                    .into_iter()
+                    .next()
+                    .and_then(|event| event.outcome.into_option())
                     .context("artifact event is missing its outcome");
             }
             Err(error) => {

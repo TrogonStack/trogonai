@@ -12,7 +12,7 @@ use trogon_decider_wasm_runtime::WasmEngineConfig;
 use trogon_decider_wit::host;
 
 use crate::host::SimInstance;
-use crate::scenario::{ScenarioError, SimScenario};
+use crate::scenario::{ScenarioError, SimScenario, replay_session};
 
 /// A wire-form event or command envelope: a type URL plus its encoded payload.
 ///
@@ -218,7 +218,7 @@ pub struct ScenarioIr {
     /// The session's seeded history, replayed via `evolve` before the first step's command is
     /// decided.
     pub given: Vec<WireEnvelope>,
-    /// The scenario's ordered `when`/`then` steps, run against a single open session.
+    /// The scenario's ordered `when`/`then` steps, each starting from the last accepted state.
     pub steps: Vec<ScenarioStep>,
     /// Fault-injection overrides this scenario runs the wasm component under, when it means to
     /// exercise a resource trap rather than the component's default production budget.
@@ -280,51 +280,33 @@ impl ScenarioIr {
             None => None,
         };
 
-        let mut session = instance
-            .open_session(None)
-            .map_err(|source| ScenarioError::OpenSession { source })?;
-
-        if !self.given.is_empty() {
-            let given: Vec<host::AnyEnvelope> = self.given.iter().map(host::AnyEnvelope::from).collect();
-            session
-                .evolve(&given)
-                .map_err(|source| ScenarioError::EvolveCall { source })?
-                .map_err(|err| ScenarioError::Evolve { error: err.into() })?;
-        }
-
+        let given: Vec<_> = self.given.iter().map(host::AnyEnvelope::from).collect();
+        let mut session = replay_session(instance, [given.as_slice()])?;
         let mut outcomes = Vec::with_capacity(self.steps.len());
-        let mut forwarded: Vec<host::AnyEnvelope> = Vec::new();
 
         for step in &self.steps {
-            if !forwarded.is_empty() {
-                session
-                    .evolve(&forwarded)
-                    .map_err(|source| ScenarioError::EvolveCall { source })?
-                    .map_err(|err| ScenarioError::Evolve { error: err.into() })?;
-                forwarded.clear();
-            }
-
             let command = host::CommandEnvelope::from(&step.when);
             let outcome = session
                 .decide(&command)
                 .map_err(|source| ScenarioError::DecideCall { source })?;
-
-            let step_outcome = match outcome {
-                Ok(events) => {
-                    let events: Vec<WireEnvelope> = events.into_iter().map(WireEnvelope::from).collect();
-                    forwarded = events.iter().map(host::AnyEnvelope::from).collect();
-                    StepOutcome::Events(events)
-                }
-                Err(host::DecideError::Rejected(err)) => StepOutcome::Rejected(err.into()),
-                Err(host::DecideError::Faulted(err)) => StepOutcome::Faulted(err.into()),
-            };
-            outcomes.push(step_outcome);
+            let failed = outcome.is_err();
+            outcomes.push(outcome);
+            if failed && outcomes.len() < self.steps.len() {
+                drop(session);
+                let accepted = outcomes.iter().filter_map(|outcome| outcome.as_deref().ok());
+                session = replay_session(instance, std::iter::once(given.as_slice()).chain(accepted))?;
+            }
         }
 
-        Ok(ScenarioRun {
-            stream_id,
-            steps: outcomes,
-        })
+        let steps = outcomes
+            .into_iter()
+            .map(|outcome| match outcome {
+                Ok(events) => StepOutcome::Events(events.into_iter().map(WireEnvelope::from).collect()),
+                Err(host::DecideError::Rejected(err)) => StepOutcome::Rejected(err.into()),
+                Err(host::DecideError::Faulted(err)) => StepOutcome::Faulted(err.into()),
+            })
+            .collect();
+        Ok(ScenarioRun { stream_id, steps })
     }
 }
 

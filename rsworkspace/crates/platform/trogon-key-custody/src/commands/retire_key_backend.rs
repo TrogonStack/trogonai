@@ -34,7 +34,7 @@ impl Decider for RetireKeyBackendCommand {
         &self.key_backend_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.registration().ok_or(KeyCustodyDecideError::NotFound)?;
         let retired = pb::KeyBackendRetired {
             key_backend_id: backend_id_message(command.key_backend_id.clone()),

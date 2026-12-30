@@ -35,7 +35,7 @@ impl Decider for DisposeMessage {
     fn stream_id(&self) -> &PeerId {
         &self.evidence.recipient
     }
-    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
         let state = state.into_state();
         super::intake_guard::recipient_evidence(state, &command.evidence, command.now)?;
         if let Some(entry) = state

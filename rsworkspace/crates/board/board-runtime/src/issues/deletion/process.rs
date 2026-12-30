@@ -117,7 +117,7 @@ impl Decider for RecordDeletionStep {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, DeletionProcess>, command: &Self) -> Result<Decision<Self>, DeletionProcessError> {
+    fn decide(state: Active<DeletionProcess>, command: &Self) -> Result<Decision<Self>, DeletionProcessError> {
         if state.reached >= Some(command.step) {
             return Err(DeletionProcessError::AlreadyRecorded);
         }

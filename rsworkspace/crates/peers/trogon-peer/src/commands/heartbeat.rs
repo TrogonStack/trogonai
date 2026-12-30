@@ -51,7 +51,7 @@ impl Decider for Heartbeat {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, HeartbeatError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, HeartbeatError> {
         let state = state.into_state();
         let previous = guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let previous_activity = state

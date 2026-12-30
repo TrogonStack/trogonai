@@ -33,6 +33,16 @@ pub struct TerminalError<O> {
 /// The checked borrow is the only way to pass state to [`crate::Decider::decide`].
 /// Use [`crate::evaluate_decision`] to run the whole decision, including any
 /// [`crate::Act`] steps, with one admission check.
+///
+/// A decision can read the checked state but cannot mutate it.
+///
+/// ```compile_fail,E0594
+/// use trogon_decider::Active;
+///
+/// fn change(mut state: Active<u64>) {
+///     *state += 1;
+/// }
+/// ```
 #[derive(Debug)]
 pub struct Active<'a, S> {
     state: &'a S,

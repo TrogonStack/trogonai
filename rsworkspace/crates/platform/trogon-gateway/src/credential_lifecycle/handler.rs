@@ -16,8 +16,8 @@ use trogon_credential_domain::{
     CredentialKey, CredentialRef, CredentialVersion, SourceKind,
 };
 use trogon_decider_runtime::{
-    CommandError, CommandExecution, EventDecodeOutcome, ReadFrom, ReadStreamRequest, SnapshotRead, SnapshotWrite,
-    StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
+    CommandError, CommandExecution, EventDecodeOutcome, ExecutionResult, ReadFrom, ReadStreamRequest, SnapshotRead,
+    SnapshotWrite, StreamAppend, StreamPosition, StreamRead, TokioSnapshotTaskScheduler,
 };
 use trogon_secret_store::{
     SecretDestroyReason, SecretStoreDestroy, SecretStoreError, SecretStoreMetadata, SecretStorePut, SecretStoreRevoke,
@@ -29,6 +29,7 @@ use trogonai_proto::gateway::credentials::{CredentialEventPayloadError, Credenti
 
 use super::constants::CREDENTIAL_LOCK_STRIPES;
 use crate::constants::METER_NAME;
+use crate::credential::commands::state::CredentialState;
 use crate::credential::{
     ActivateCredentialRotation, ActivateCredentialWrite, CompleteCredentialDestroy, CredentialDecideError,
     CredentialEvolveError, RecordCredentialDestroyFailure, RecordCredentialRotationFailure,
@@ -231,6 +232,13 @@ impl<EventStore, Secrets> CredentialHandler<EventStore, Secrets> {
 pub(crate) struct CredentialHandlerOutcome {
     state: state_v1::CredentialStateSnapshot,
     stream_position: StreamPosition,
+}
+
+impl From<ExecutionResult<CredentialState, v1::CredentialEvent>> for CredentialHandlerOutcome {
+    fn from(result: ExecutionResult<CredentialState, v1::CredentialEvent>) -> Self {
+        let (stream_position, _, state) = result.into_parts();
+        Self::new(state, stream_position)
+    }
 }
 
 impl CredentialHandlerOutcome {
@@ -544,7 +552,7 @@ where
                 .execute()
                 .await
                 .map_err(|source| CredentialHandlerError::RecordWriteFailure { source })?;
-                return Ok(CredentialHandlerOutcome::new(result.state, result.stream_position));
+                return Ok(result.into());
             }
             Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
         };
@@ -566,7 +574,7 @@ where
             .await
             .map_err(|source| CredentialHandlerError::RecoverWriteActivation { source })?;
 
-        Ok(CredentialHandlerOutcome::new(result.state, result.stream_position))
+        Ok(result.into())
     }
 
     pub(crate) async fn recover_rotation_activation(
@@ -587,7 +595,7 @@ where
                 .execute()
                 .await
                 .map_err(|source| CredentialHandlerError::RecordRotationFailure { source })?;
-                return Ok(CredentialHandlerOutcome::new(result.state, result.stream_position));
+                return Ok(result.into());
             }
             Err(source) => return Err(CredentialHandlerError::SecretMetadata { source }),
         };
@@ -598,7 +606,7 @@ where
             .await
             .map_err(|source| CredentialHandlerError::RecoverRotationActivation { source })?;
 
-        Ok(CredentialHandlerOutcome::new(result.state, result.stream_position))
+        Ok(result.into())
     }
 }
 
@@ -643,7 +651,7 @@ where
             .await
             .map_err(|source| CredentialHandlerError::ActivateWrite { source })?;
 
-        Ok(CredentialHandlerOutcome::new(result.state, result.stream_position))
+        Ok(result.into())
     }
 
     async fn ensure_write_requested(
@@ -756,7 +764,7 @@ where
             .await
             .map_err(|source| CredentialHandlerError::ActivateRotation { source })?;
 
-        Ok(CredentialHandlerOutcome::new(result.state, result.stream_position))
+        Ok(result.into())
     }
 
     async fn ensure_rotation_requested(
@@ -869,7 +877,7 @@ where
                 .execute()
                 .await
             {
-                Ok(result) => return Ok(CredentialHandlerOutcome::new(result.state, result.stream_position)),
+                Ok(result) => return Ok(result.into()),
                 Err(source) => {
                     let (state, fresh_position) =
                         load_state(&self.event_store, &CredentialKey::from(&command.credential_ref)).await?;
@@ -936,7 +944,7 @@ where
         .await
         .map_err(|source| CredentialHandlerError::CompleteDestroy { source })?;
 
-        Ok(CredentialHandlerOutcome::new(result.state, result.stream_position))
+        Ok(result.into())
     }
 
     async fn ensure_destroy_requested(

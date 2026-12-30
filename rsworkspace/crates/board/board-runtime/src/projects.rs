@@ -92,7 +92,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(executed) => Ok(executed.state.project(&command.project_id).cloned()),
+            Ok(executed) => Ok(executed.state().project(&command.project_id).cloned()),
             Err(CommandError::Decide(ProjectError::Unchanged)) => Ok(None),
             Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Err(error.into()),
             Err(error) => Err(error.into()),

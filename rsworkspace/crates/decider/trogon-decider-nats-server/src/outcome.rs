@@ -14,7 +14,7 @@ use buffa::{Message as _, MessageField};
 use buffa_types::google::protobuf::Any;
 use std::error::Error as StdError;
 use trogon_decider_nats::OptimisticConcurrencyConflictError;
-use trogon_decider_runtime::Event;
+use trogon_decider_runtime::{Event, StreamPosition};
 use trogon_decider_wasm_runtime::{GuestDomainError, ModuleName, WasmCommandError, WasmExecutionResult};
 use trogon_semconv::attribute::DecisionOutcome;
 use trogonai_proto::decider::v1;
@@ -41,11 +41,16 @@ enum ReplyBody {
 
 impl CommandReply {
     /// The command was decided and its events appended.
-    pub fn decided(result: &WasmExecutionResult) -> Self {
+    pub fn decided(result: WasmExecutionResult) -> Self {
+        let (position, events) = result.into_parts();
+        Self::decided_batch(position, events)
+    }
+
+    fn decided_batch(position: StreamPosition, events: Vec<Event>) -> Self {
         Self {
             body: ReplyBody::Response(v1::DecideResponse {
-                stream_position: result.stream_position.as_u64(),
-                events: result.events.iter().map(decided_event).collect(),
+                stream_position: position.as_u64(),
+                events: events.into_iter().map(decided_event).collect(),
             }),
             decision: DecisionOutcome::Decided,
         }
@@ -189,12 +194,12 @@ impl CommandReply {
 /// The stream stores the bare protobuf full name in its `Trogon-Event-Type`
 /// header while `Any` requires the `type.googleapis.com/` prefix, so the prefix
 /// is applied here and nowhere else.
-fn decided_event(event: &Event) -> v1::DecidedEvent {
+fn decided_event(event: Event) -> v1::DecidedEvent {
     v1::DecidedEvent {
         id: event.id.to_string(),
         event: MessageField::some(Any {
             type_url: format!("{TYPE_URL_PREFIX}{}", event.r#type),
-            value: event.content.clone().into(),
+            value: event.content.into(),
             ..Any::default()
         }),
     }

@@ -164,7 +164,7 @@ impl Decider for SaveView {
         &self.catalog
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.catalog.views.get(&command.id);
         if current.map_or(0, |view| view.revision) != command.expected {
             return Err(ViewCatalogError::Conflict);
@@ -219,7 +219,7 @@ impl Decider for RemoveView {
         &self.catalog
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.catalog.views.get(&command.id).ok_or(ViewCatalogError::Missing)?;
         if current.revision != command.expected {
             return Err(ViewCatalogError::Conflict);
@@ -255,7 +255,7 @@ impl Decider for DuplicateView {
         &self.catalog
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let views = &state.catalog.views;
         let source = views.get(&command.source).ok_or(ViewCatalogError::Missing)?;
         if source.revision != command.expected || views.contains_key(&command.id) {
@@ -322,7 +322,7 @@ impl Decider for PinView {
         &self.catalog
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let catalog = &state.catalog;
         let (coordinate, incarnation) = match &command.target {
             PinTarget::Own { id, expected } => {

@@ -21,7 +21,7 @@ impl Decider for DeadLetterDelivery {
         &self.subject
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.contains(&command.dead_letter.delivery_id) {
             return Err(DeadLetterDecideError::AlreadyDeadLettered);
         }

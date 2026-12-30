@@ -117,7 +117,7 @@ async fn a_reply_retried_with_the_same_idempotency_key_appends_once() {
             .count(),
         1
     );
-    assert_eq!(landed.events.as_slice().len(), 1);
+    assert_eq!(landed.events().as_slice().len(), 1);
 }
 
 /// Resets the reply race hook even when an assertion fails.

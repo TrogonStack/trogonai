@@ -93,7 +93,7 @@ impl Decider for BindRequest {
         &self.key
     }
 
-    fn decide(_: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(v1::RequestEvent {
             event: Some(RequestEventCase::Bound(Box::new(binding_to_proto(&command.binding)))),
         }))

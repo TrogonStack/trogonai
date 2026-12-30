@@ -92,7 +92,7 @@
 //!
 //!     fn stream_id(&self) -> &Self::StreamId { &self.order_id }
 //!
-//!     fn decide(_: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+//!     fn decide(_: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
 //!         Ok(Decision::event(OrderEvent::Placed {
 //!             order_id: command.order_id.clone(),
 //!             customer_id: command.customer_id.clone(),
@@ -186,7 +186,7 @@ pub trait Decider: Sized {
     fn stream_id(&self) -> &Self::StreamId;
 
     /// Decides which events the command produces against the current state.
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 
 #[cfg(test)]

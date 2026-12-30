@@ -82,7 +82,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(executed) => Ok(executed.state),
+            Ok(executed) => Ok(executed.into_state()),
             Err(CommandError::Decide(GitHubAutomationError::AlreadyApplied)) => {
                 self.github_automation_state(board).await
             }

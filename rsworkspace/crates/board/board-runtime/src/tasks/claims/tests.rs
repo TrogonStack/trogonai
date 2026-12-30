@@ -120,7 +120,7 @@ async fn finish_pin_settles_the_winning_receiver_decision_when_a_close_races_a_g
     let pin = v1::ClaimPinned {
         attempt: 1,
         thread: thread.into(),
-        root_revision: locked.state.root().unwrap().revision,
+        root_revision: locked.state().root().unwrap().revision,
         now_ms: 1,
     };
     queue.advance_claim(board, &id, pin.clone()).await.unwrap();
@@ -239,7 +239,7 @@ async fn board_with_tasks(store: &Store, tasks: &[&str]) -> Vec<u64> {
             )
             .await
             .unwrap();
-        revisions.push(created.state.root().unwrap().revision);
+        revisions.push(created.state().root().unwrap().revision);
     }
     revisions
 }

@@ -52,7 +52,7 @@ impl Store {
         )
         .await;
         match result {
-            Ok(out) => Ok(out.state),
+            Ok(out) => Ok(out.into_state()),
             Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => Err(error.into()),
             Err(error) => Err(error.into()),
         }

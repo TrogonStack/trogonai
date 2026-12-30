@@ -44,7 +44,7 @@ impl Decider for ValidateKeyBackendCommand {
         &self.key_backend_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let registration = state.registration().ok_or(KeyCustodyDecideError::NotFound)?;
         match registration.lifecycle {
             pb::KeyBackendLifecycle::PendingValidation => {}

@@ -305,7 +305,7 @@ async fn failed_projection_writes_leave_checkpoint_behind_until_replay_can_repai
     .expect("projection failure must not turn a durable append into a failed command");
     if let Some(logs) = logs {
         let records = logs.records();
-        let position = format!("stream_position={}", appended.stream_position.as_u64());
+        let position = format!("stream_position={}", appended.stream_position().as_u64());
         let schedule_id = format!("schedule_id={}", schedule_object_id("eventful"));
         assert!(records.iter().any(|record| {
             record.level == LogLevel::Error
@@ -317,7 +317,7 @@ async fn failed_projection_writes_leave_checkpoint_behind_until_replay_can_repai
                 && record.message.contains(&schedule_id)
         }));
     } else {
-        assert_eq!(observer.position(), Some(appended.stream_position.as_u64()));
+        assert_eq!(observer.position(), Some(appended.stream_position().as_u64()));
     }
 
     let incomplete = connect_store(client.clone()).await.unwrap();
@@ -787,9 +787,9 @@ async fn commands_execute_full_lifecycle_against_event_store() {
     let command_id = command_schedule_id("lifecycle");
 
     let added = CommandExecution::new(&store.event_store, &job).execute().await.unwrap();
-    let added_position = added.stream_position;
+    let added_position = added.stream_position();
     assert_eq!(
-        added.state.state.as_ref().and_then(|value| value.as_known()),
+        added.state().state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)
     );
 
@@ -799,9 +799,9 @@ async fn commands_execute_full_lifecycle_against_event_store() {
         .execute()
         .await
         .unwrap();
-    assert_eq!(paused.stream_position.as_u64(), added_position.as_u64() + 1);
+    assert_eq!(paused.stream_position().as_u64(), added_position.as_u64() + 1);
     assert_eq!(
-        paused.state.state.as_ref().and_then(|value| value.as_known()),
+        paused.state().state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED)
     );
 
@@ -811,9 +811,12 @@ async fn commands_execute_full_lifecycle_against_event_store() {
         .execute()
         .await
         .unwrap();
-    assert_eq!(resumed.stream_position.as_u64(), paused.stream_position.as_u64() + 1);
     assert_eq!(
-        resumed.state.state.as_ref().and_then(|value| value.as_known()),
+        resumed.stream_position().as_u64(),
+        paused.stream_position().as_u64() + 1
+    );
+    assert_eq!(
+        resumed.state().state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED)
     );
 
@@ -823,9 +826,12 @@ async fn commands_execute_full_lifecycle_against_event_store() {
         .execute()
         .await
         .unwrap();
-    assert_eq!(removed.stream_position.as_u64(), resumed.stream_position.as_u64() + 1);
     assert_eq!(
-        removed.state.state.as_ref().and_then(|value| value.as_known()),
+        removed.stream_position().as_u64(),
+        resumed.stream_position().as_u64() + 1
+    );
+    assert_eq!(
+        removed.state().state.as_ref().and_then(|value| value.as_known()),
         Some(state_v1::StateValue::STATE_VALUE_DELETED)
     );
 
@@ -838,7 +844,7 @@ async fn commands_execute_full_lifecycle_against_event_store() {
         })
         .await
         .unwrap();
-    assert_eq!(stream.current_position, Some(removed.stream_position));
+    assert_eq!(stream.current_position, Some(removed.stream_position()));
     assert_eq!(stream.events.len(), 4);
 
     let events = stream
@@ -862,14 +868,15 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
         .await
         .unwrap();
     let info = store.event_store.events_stream().get_info().await.unwrap();
-    assert_eq!(info.state.last_sequence, result.stream_position.as_u64());
-    let expected_payload = result.state.as_ref().clone();
-    let snapshot_payload: state_v1::State = result.state.into();
+    let (position, _, state) = result.into_parts();
+    assert_eq!(info.state.last_sequence, position.as_u64());
+    let expected_payload = state.as_ref().clone();
+    let snapshot_payload: state_v1::State = state.into();
     store
         .event_store
         .write_snapshot(WriteSnapshotRequest {
             snapshot_id: &id,
-            snapshot: Snapshot::new(result.stream_position, snapshot_payload),
+            snapshot: Snapshot::new(position, snapshot_payload),
         })
         .await
         .unwrap();
@@ -887,7 +894,7 @@ async fn persisted_command_snapshot_round_trips_and_survives_reopening() {
         .await
         .unwrap();
     let snapshot = snapshot.snapshot.unwrap();
-    assert_eq!(snapshot.position, result.stream_position);
+    assert_eq!(snapshot.position, position);
     assert_eq!(snapshot.payload, expected_payload);
 
     js.delete_key_value(trogon_scheduler::constants::COMMAND_SNAPSHOT_BUCKET)

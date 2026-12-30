@@ -98,7 +98,7 @@ impl Decider for CreateCommand {
     }
 
     fn decide(
-        state: trogon_decider_runtime::Active<'_, Self::State>,
+        state: trogon_decider_runtime::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         command
@@ -180,7 +180,7 @@ impl Decider for AppendCommand {
     }
 
     fn decide(
-        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        _state: trogon_decider_runtime::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
@@ -218,7 +218,7 @@ impl Decider for ExistingAppendCommand {
     }
 
     fn decide(
-        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        _state: trogon_decider_runtime::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
@@ -261,7 +261,7 @@ impl Decider for UnguardedAppendCommand {
     }
 
     fn decide(
-        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        _state: trogon_decider_runtime::Active<Self::State>,
         command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
@@ -360,9 +360,9 @@ async fn a_no_stream_command_creates_a_fresh_stream_through_command_execution() 
         .await
         .expect("fresh create should succeed");
 
-    assert_eq!(result.state, CreateState::Created);
+    assert_eq!(result.state(), &CreateState::Created);
     assert_eq!(
-        result.events.as_slice(),
+        result.events().as_slice(),
         [CreatedEvent {
             stream_id: "fresh".into()
         }]
@@ -394,7 +394,7 @@ async fn a_no_stream_command_rejects_an_existing_stream_at_append_without_replay
                     expected: StreamWritePrecondition::NoStream,
                     current_position,
                 }
-            )) if stream_id == "existing" && *current_position == first_result.stream_position
+            )) if stream_id == "existing" && *current_position == first_result.stream_position()
         ),
         "expected an append OCC conflict, got {error:?}"
     );
@@ -444,7 +444,7 @@ async fn concurrent_no_stream_creates_have_one_winner_and_one_append_conflict() 
         .await
         .expect("read concurrent stream");
 
-    assert_eq!(replay.current_position, Some(success.stream_position));
+    assert_eq!(replay.current_position, Some(success.stream_position()));
     assert_eq!(replay.events.len(), 1);
 }
 
@@ -488,7 +488,7 @@ async fn a_stream_exists_command_accepts_an_already_created_stream() {
         .await
         .expect("StreamExists should accept a stream with a prior event");
 
-    assert_eq!(result.state, AppendState(2));
+    assert_eq!(result.state(), &AppendState(2));
 }
 
 #[tokio::test]
@@ -503,12 +503,12 @@ async fn an_expected_revision_matching_the_current_position_is_accepted() {
 
     let second = AppendCommand::new(stream_id);
     let result = CommandExecution::new(&harness.store, &second)
-        .with_expected_revision(first_result.stream_position)
+        .with_expected_revision(first_result.stream_position())
         .execute()
         .await
         .expect("an expected revision matching the current position should succeed");
 
-    assert_eq!(result.state, AppendState(2));
+    assert_eq!(result.state(), &AppendState(2));
 }
 
 #[tokio::test]
@@ -523,14 +523,14 @@ async fn a_stale_expected_revision_is_rejected() {
 
     let second = AppendCommand::new(stream_id);
     CommandExecution::new(&harness.store, &second)
-        .with_expected_revision(first_result.stream_position)
+        .with_expected_revision(first_result.stream_position())
         .execute()
         .await
         .expect("second append should succeed");
 
     let third = AppendCommand::new(stream_id);
     let error = CommandExecution::new(&harness.store, &third)
-        .with_expected_revision(first_result.stream_position)
+        .with_expected_revision(first_result.stream_position())
         .execute()
         .await
         .expect_err("an expected revision against a stale position should conflict");
@@ -544,7 +544,7 @@ async fn a_stale_expected_revision_is_rejected() {
                     expected: StreamWritePrecondition::At(position),
                     ..
                 }
-            )) if stream_id == "at-precondition-stale" && *position == first_result.stream_position
+            )) if stream_id == "at-precondition-stale" && *position == first_result.stream_position()
         ),
         "expected an At OCC conflict, got {error:?}"
     );
@@ -740,7 +740,7 @@ async fn a_resolver_inside_its_declared_scope_is_left_alone() {
         .await
         .expect("a subject inside the declared scope is written normally");
 
-    assert_eq!(result.state, CreateState::Created);
+    assert_eq!(result.state(), &CreateState::Created);
 }
 
 impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {

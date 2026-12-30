@@ -347,7 +347,7 @@ impl Decider for ArtifactCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+    fn decide(state: Active<Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
         let state = state.into_state();
         if let Some(receipt) = &cmd.receipt
             && let Some(previous) = state.applied(&cmd.actor, &receipt.key)

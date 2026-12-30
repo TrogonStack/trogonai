@@ -90,7 +90,7 @@ impl Decider for ClaimInvocation {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.phase() != RelayPhase::Missing {
             return Err(RelayCommandError::InvalidPhase);
         }
@@ -193,7 +193,7 @@ impl Decider for RecordAcceptance {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.phase() != RelayPhase::Claimed {
             return Err(RelayCommandError::InvalidPhase);
         }
@@ -280,7 +280,7 @@ impl Decider for RecordSendIntent {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.phase() != RelayPhase::Audited {
             return Err(RelayCommandError::InvalidPhase);
         }
@@ -344,7 +344,7 @@ impl Decider for FenceOwner {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !matches!(
             state.phase(),
             RelayPhase::Claimed | RelayPhase::Audited | RelayPhase::SendIntent
@@ -429,7 +429,7 @@ impl Decider for RecordTerminal {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.owner_fence == 0 {
             return Err(RelayCommandError::MissingOwnerFence);
         }

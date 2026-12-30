@@ -1,8 +1,6 @@
-// 0.3.0: `command-spec` gained a required `snapshot-policy` and its `write-precondition` lost the
-// `option<>` wrapper, so a module now declares both its concurrency guard and its snapshot cadence
-// rather than leaving either to the host. Guest and host bindings must be regenerated from the same
-// WIT version; this is not wire-compatible with 0.2.0.
-package trogon:decider@0.3.0;
+// 0.4.0 moves provisional evolution into the guest decision. Both sides must
+// agree on who applies the new events, so 0.3.0 components must be rebuilt.
+package trogon:decider@0.4.0;
 
 /// Contract every compiled Trogon decider component exports.
 interface handler {
@@ -103,10 +101,12 @@ interface handler {
     /// Creates a session, optionally resuming from a previously taken snapshot.
     constructor(snapshot: option<list<u8>>);
 
-    /// Applies one stored event to the session's in-guest state.
+    /// Applies a batch of stored events in order. Discard the session on failure.
     evolve: func(events: list<any-envelope>) -> result<_, domain-error>;
 
-    /// Evaluates a command against the current state, returning the events it produces.
+    /// Evaluates a command and advances the provisional state by its entire batch.
+    /// A snapshot now includes those events. The host must never replay the
+    /// returned batch into this session. Discard the session on failure.
     ///
     /// The success case must be a non-empty list: a command that decides
     /// nothing is a domain modeling error and must be reported through

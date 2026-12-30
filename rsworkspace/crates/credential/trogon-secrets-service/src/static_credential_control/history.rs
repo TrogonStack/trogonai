@@ -261,7 +261,7 @@ impl Decider for EstablishStaticCredential {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.any {
             return Err(StaticCredentialHistoryError::Conflict);
         }

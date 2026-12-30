@@ -199,7 +199,7 @@ impl Decider for RecordProvisioning {
         self.0.operation_id.value.as_str()
     }
 
-    fn decide(_state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
+    fn decide(_state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
         require_intent(&command.0)?;
         Ok(Decision::event(ProvisioningRecorded(command.0.clone())))
     }

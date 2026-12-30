@@ -1,7 +1,7 @@
 use trogon_decider_nats::JetStreamStoreError;
 use trogon_decider_runtime::{
     AdmissionLimit, AuthorizationDeniedError, EventId, Headers, OverloadedError, PreconditionConflictError,
-    RevisionAheadOfStream, SnapshotAheadOfStream, StreamPosition, StreamWritePrecondition, UnauthorizedError,
+    RevisionAheadOfStream, SnapshotAheadOfStream, StreamWritePrecondition, UnauthorizedError,
 };
 use trogonai_proto::google::rpc::{Code, DebugInfo, ErrorInfo};
 use uuid::Uuid;
@@ -23,13 +23,6 @@ fn module() -> ModuleName {
 
 fn position(value: u64) -> StreamPosition {
     StreamPosition::try_new(value).expect("test positions are non-zero")
-}
-
-fn result(events: Vec<Event>) -> WasmExecutionResult {
-    WasmExecutionResult {
-        stream_position: position(7),
-        events,
-    }
 }
 
 /// One appended event, named the way the stream names it: a bare protobuf full
@@ -81,10 +74,13 @@ fn guest_error() -> GuestDomainError {
 
 #[test]
 fn a_decided_command_reports_its_position_and_its_events_in_order() {
-    let reply = CommandReply::decided(&result(vec![
-        event(1, "test.v1.Created", vec![1]),
-        event(2, "test.v1.Scheduled", vec![2]),
-    ]));
+    let reply = CommandReply::decided_batch(
+        position(7),
+        vec![
+            event(1, "test.v1.Created", vec![1]),
+            event(2, "test.v1.Scheduled", vec![2]),
+        ],
+    );
 
     let accepted = accepted(&reply);
     assert_eq!(accepted.stream_position, 7);
@@ -112,12 +108,15 @@ fn a_decided_command_reports_its_position_and_its_events_in_order() {
 
 #[test]
 fn a_decided_reply_carries_the_event_payloads() {
-    let reply = CommandReply::decided(&result(vec![event(1, "test.v1.Created", vec![7; 4096])]));
+    let payload = vec![7; 4096];
+    let buffer = payload.as_ptr();
+    let reply = CommandReply::decided_batch(position(7), vec![event(1, "test.v1.Created", payload)]);
 
     let event = accepted(&reply).events[0]
         .event
         .as_option()
         .expect("an event is always carried");
+    assert_eq!(event.value.as_ptr(), buffer);
     assert_eq!(
         event.value.as_ref(),
         vec![7u8; 4096],
@@ -131,7 +130,7 @@ fn a_decided_reply_names_each_event_by_the_id_it_was_appended_under() {
         event(1, "test.v1.Created", vec![1]),
         event(2, "test.v1.Scheduled", vec![2]),
     ];
-    let reply = CommandReply::decided(&result(appended.clone()));
+    let reply = CommandReply::decided_batch(position(7), appended.clone());
 
     let ids: Vec<&str> = accepted(&reply)
         .events
@@ -148,11 +147,10 @@ fn a_decided_reply_names_each_event_by_the_id_it_was_appended_under() {
 
 #[test]
 fn a_decided_reply_strips_nothing_but_adds_the_any_type_url_prefix() {
-    let reply = CommandReply::decided(&result(vec![event(
-        1,
-        "trogonai.scheduler.schedules.v1.ScheduleCreated",
-        vec![],
-    )]));
+    let reply = CommandReply::decided_batch(
+        position(7),
+        vec![event(1, "trogonai.scheduler.schedules.v1.ScheduleCreated", vec![])],
+    );
 
     assert_eq!(
         accepted(&reply).events[0]
@@ -386,7 +384,7 @@ fn a_host_fault_and_a_guest_fault_are_both_internal_but_not_the_same_reason() {
 /// of them rather than over the ones a reader happened to think of.
 fn every_reply_shape() -> Vec<CommandReply> {
     vec![
-        CommandReply::decided(&result(vec![event(1, "test.v1.Created", vec![1])])),
+        CommandReply::decided_batch(position(7), vec![event(1, "test.v1.Created", vec![1])]),
         CommandReply::rejected(&module(), &guest_error()),
         CommandReply::from_command_error(
             &module(),

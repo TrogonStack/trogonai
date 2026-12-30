@@ -122,7 +122,7 @@ impl Decider for OpenAndFund {
     }
 
     fn decide(
-        _state: trogon_decider::Active<'_, FixtureState>,
+        _state: trogon_decider::Active<FixtureState>,
         _command: &Self,
     ) -> Result<Decision<Self>, FixtureDecideError> {
         Decision::act()
@@ -230,18 +230,17 @@ fn act_decision_matches_native_evaluation() {
         amount: 42,
     };
 
-    let bridge_events =
-        decide_command::<OpenAndFund, WireError, WireEvent>(&command, &state).expect("act decision should succeed");
+    let (bridge_state, bridge_events) =
+        decide_command::<OpenAndFund, WireError, WireEvent>(&command, state).expect("act decision should succeed");
 
     let (native_state, native_events) =
         evaluate_decision::<OpenAndFund>(state, &command).expect("act decision should succeed");
     let expected_events = encode_native_events(native_events);
 
     assert_eq!(bridge_events, expected_events);
+    assert_eq!(bridge_state, native_state);
     assert_eq!(native_state, FixtureState::Funded(AccountFundingOutcome { amount: 42 }));
 
-    // Folding the bridge's event batch through `evolve_one`, exactly as the host does after
-    // `decide` returns, must reach the same final state `evaluate_decision` computed natively.
     let mut folded_state = FixtureState::New;
     for event in bridge_events {
         folded_state = evolve_one::<OpenAndFund, WireError, WireEvent>(folded_state, event)
@@ -257,7 +256,7 @@ fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
         id: "acct-1".to_string(),
         amount: 99,
     };
-    let error = decide_command::<OpenAndFund, WireError, WireEvent>(&command, &state).unwrap_err();
+    let error = decide_command::<OpenAndFund, WireError, WireEvent>(&command, state).unwrap_err();
     assert_eq!(error.kind, WireErrorKind::Rejected);
     assert_eq!(error.code, "already-terminal");
     assert_eq!(error.message, "stream already terminal");
@@ -284,7 +283,7 @@ fn act_rejection_matches_native_evaluation() {
     };
 
     let bridge_error =
-        decide_command::<OpenAndFund, WireError, WireEvent>(&command, &state).expect_err("first step should reject");
+        decide_command::<OpenAndFund, WireError, WireEvent>(&command, state).expect_err("first step should reject");
     assert_eq!(bridge_error.kind, WireErrorKind::Rejected);
     assert_eq!(bridge_error.code, "rejected");
     assert_eq!(bridge_error.message, "account is already open");

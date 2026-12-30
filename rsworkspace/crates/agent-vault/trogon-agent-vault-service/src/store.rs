@@ -133,7 +133,7 @@ where
     C::State: Send,
     <C::State as Terminal>::Outcome: Into<ServiceError>,
     C::DecideError: Refusal,
-    C::Event: Clone + EventType + EventIdentity + EventEncode + EventDecode,
+    C::Event: EventType + EventIdentity + EventEncode + EventDecode,
     C::StreamId: Display + Sync,
     S: StreamRead<C::StreamId> + StreamAppend<C::StreamId>,
     crate::authorization::VaultAuthorizer: CommandAuthorizer<C>,

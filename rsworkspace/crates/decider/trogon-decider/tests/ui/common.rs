@@ -38,7 +38,7 @@ impl Decider for TestCommand {
     }
 
     fn decide(
-        state: trogon_decider::Active<'_, TestState>,
+        state: trogon_decider::Active<TestState>,
         _command: &Self,
     ) -> Result<Decision<Self>, Self::DecideError> {
         match state.into_state() {

@@ -75,7 +75,7 @@ impl Decider for Enroll {
         self.identity.peer_id()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.enrollment.is_set() {
             return Err(EnrollError::AlreadyEnrolled);
         }

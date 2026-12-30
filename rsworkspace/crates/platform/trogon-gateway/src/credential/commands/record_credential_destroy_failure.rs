@@ -34,7 +34,7 @@ impl Decider for RecordCredentialDestroyFailure {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
         let CredentialStateSnapshotCase::DestroyRequested(pending) = current else {
             return Err(CredentialDecideError::CredentialDestroyNotPending {

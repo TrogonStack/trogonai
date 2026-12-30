@@ -42,7 +42,7 @@ impl Decider for AddMember {
         &self.team
     }
 
-    fn decide(state: Active<'_, TeamState>, command: &Self) -> Result<Decision<Self>, TeamError> {
+    fn decide(state: Active<TeamState>, command: &Self) -> Result<Decision<Self>, TeamError> {
         let revision = state.next_revision(&command.team, command.expected_revision)?;
         let agent = command.member.as_ref();
         state.add_index(agent)?;

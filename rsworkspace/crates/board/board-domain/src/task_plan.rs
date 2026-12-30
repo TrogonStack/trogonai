@@ -125,7 +125,7 @@ impl Decider for RecordTaskPlan {
         &self.plan_id
     }
 
-    fn decide(_: Active<'_, TaskPlanState>, command: &Self) -> Result<Decision<Self>, PlanError> {
+    fn decide(_: Active<TaskPlanState>, command: &Self) -> Result<Decision<Self>, PlanError> {
         let receipt = &command.receipt;
         if command.plan_id != plan_id(&receipt.actor, &receipt.key) {
             return Err(PlanError::Invalid);

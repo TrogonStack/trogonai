@@ -180,7 +180,7 @@ impl AuthorizationAttemptStore {
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position.as_u64()),
+            Ok(result) => Ok(result.stream_position().as_u64()),
             Err(error) => self
                 .recover_command(attempt_id, command_id, command, None)
                 .await?
@@ -216,7 +216,7 @@ impl AuthorizationAttemptStore {
             .execute()
             .await
         {
-            Ok(result) => Ok(result.stream_position.as_u64()),
+            Ok(result) => Ok(result.stream_position().as_u64()),
             Err(error) => self
                 .recover_command(attempt_id, command_id, command, Some(expected_revision))
                 .await?

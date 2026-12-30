@@ -26,7 +26,7 @@ pub trait Decider: Sized {
     const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 ```
 
@@ -111,7 +111,7 @@ The contract lives in `trogon-decider-wit`'s `wit/world.wit` (package `trogon:de
 `decider`, interface `handler`):
 
 - `module-descriptor { name, version, commands: list<command-spec> }` and
-  `command-spec { command-type, write-precondition: option<write-precondition> }`, returned by
+  `command-spec { command-type, write-precondition, snapshot-policy }`, returned by
   `descriptor()`.
 - `command-envelope { type, payload }` and `any-envelope { type, payload }`: type-URL-tagged
   protobuf bytes for commands and events, respectively.
@@ -122,7 +122,13 @@ The contract lives in `trogon-decider-wit`'s `wit/world.wit` (package `trogon:de
   structured form.
 - `decide-error` is a variant of `rejected(domain-error)` or `faulted(domain-error)`.
 - `resource session { constructor(snapshot), evolve(events), decide(command), snapshot() }`: one
-  session per component instance, holding in-memory state across a `decide`/`evolve` cycle.
+  session per execution attempt. Use `evolve` to replay stored events. On success, `decide`
+  has already applied its entire batch to session state. A snapshot taken now includes those
+  events. Replaying them again would apply them twice.
+
+The session owns its state, so `State` needs no `Clone` implementation. A failed replay or a
+failed decision after command decoding consumes the attempt. Its snapshot returns `none`
+and the host must start a new session. Publish a snapshot only after the append succeeds.
 
 ## Building a component
 

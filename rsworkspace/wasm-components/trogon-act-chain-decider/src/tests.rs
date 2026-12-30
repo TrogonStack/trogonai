@@ -29,7 +29,7 @@ fn plan_envelope() -> CommandEnvelope {
 }
 
 #[test]
-fn exported_session_keeps_decisions_uncommitted_until_replay_and_restores_snapshots() -> Result<(), DecideError> {
+fn exported_session_applies_the_whole_act_once_and_restores_its_snapshot() -> Result<(), DecideError> {
     assert_eq!(
         Component::stream_id(plan_envelope()).map_err(DecideError::Faulted)?,
         "plan-7"
@@ -41,17 +41,21 @@ fn exported_session_keeps_decisions_uncommitted_until_replay_and_restores_snapsh
     assert_eq!(events[0].type_, constants::STEP_ONE_EVENT_TYPE);
     assert_eq!(events[1].type_, constants::STEP_TWO_EVENT_TYPE);
     assert_eq!(events[1].payload, 1_u32.to_le_bytes());
-    assert_eq!(session.snapshot(), initial);
-
-    session.evolve(events).map_err(DecideError::Faulted)?;
     let persisted = session.snapshot();
     assert!(persisted.is_some());
+    assert_ne!(persisted, initial);
+    let replay = Session::new(None);
+    replay.evolve(events).map_err(DecideError::Faulted)?;
+    assert_eq!(replay.snapshot(), persisted);
     let restored = Session::new(persisted);
-    assert!(matches!(
-        restored.decide(plan_envelope()),
-        Err(DecideError::Rejected(_))
-    ));
     assert_eq!(restored.snapshot(), session.snapshot());
+    for completed in [session, restored] {
+        assert!(matches!(
+            completed.decide(plan_envelope()),
+            Err(DecideError::Rejected(error)) if error.code == "already-terminal"
+        ));
+        assert_eq!(completed.snapshot(), None);
+    }
     Ok(())
 }
 

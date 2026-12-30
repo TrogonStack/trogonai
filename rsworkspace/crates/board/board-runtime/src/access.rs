@@ -35,7 +35,7 @@ impl Decider for BoardMutation {
         &self.board
     }
 
-    fn decide(state: Active<'_, Board>, cmd: &Self) -> Result<Decision<Self>, AccessError> {
+    fn decide(state: Active<Board>, cmd: &Self) -> Result<Decision<Self>, AccessError> {
         let state = state.into_state();
         let caller = &cmd.caller;
         let access = &caller.access;
@@ -135,7 +135,7 @@ impl Decider for GrantMutation {
         &self.board
     }
 
-    fn decide(state: Active<'_, Board>, command: &Self) -> Result<Decision<Self>, GrantWriteError> {
+    fn decide(state: Active<Board>, command: &Self) -> Result<Decision<Self>, GrantWriteError> {
         let events = state.decide_grant_change(
             &command.access,
             command.scope.as_ref(),
@@ -1093,8 +1093,8 @@ impl Store {
         let thread = command.thread_id.as_str();
         let result = match Box::pin(self.thread(board, &command)).await {
             Ok(result) => {
-                let event = result.events.as_slice().last().context("missing thread event")?;
-                WriteReceipt::from_event(board, event, result.stream_position.as_u64())
+                let event = result.events().as_slice().last().context("missing thread event")?;
+                WriteReceipt::from_event(board, event, result.stream_position().as_u64())
             }
             Err(error) => {
                 let Some(key) = key.as_deref() else {
@@ -1158,7 +1158,7 @@ impl Store {
 }
 
 fn ensure_change_completed(result: &ExecutionResult<Board, BoardEvent>) -> Result<(), BoardError> {
-    for event in result.events.iter() {
+    for event in result.events().iter() {
         if let Some(BoardEventCase::AuthorizationChangePending(change)) = &event.event {
             return Err(BoardError::AuthorizationChangePending(change.change_id));
         }

@@ -89,14 +89,15 @@ impl Store {
             .execute()
             .await;
         match result {
-            Ok(result) => Ok(result
-                .events
-                .iter()
-                .last()
-                .and_then(|event| event.task_outputs.as_option())
-                .context("missing saved task output receipt")?
-                .numbers
-                .clone()),
+            Ok(result) => {
+                let (_, events, _) = result.into_parts();
+                let receipt = events
+                    .into_iter()
+                    .next_back()
+                    .and_then(|event| event.task_outputs.into_option())
+                    .context("missing saved task output receipt")?;
+                Ok(receipt.numbers)
+            }
             Err(error) => {
                 let error = anyhow::Error::new(error);
                 match error

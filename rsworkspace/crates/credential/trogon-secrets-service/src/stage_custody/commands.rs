@@ -33,7 +33,7 @@ impl Decider for StageTokenBundleCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.is_some() {
             return Err(StageCommandError::AlreadyExists);
         }
@@ -70,7 +70,7 @@ impl Decider for ProtectStagePromotionCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let event = CredentialStagePromotionProtected {
             secret_ref: command.command.secret_ref.clone(),
             binding: command.command.binding.clone(),
@@ -116,7 +116,7 @@ impl Decider for CloseStageCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let event = match &command.outcome {
             CloseStageOutcome::Promoted {
                 promoted_to,
@@ -161,7 +161,7 @@ impl Decider for DestroyStageMaterialCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let event = CredentialHistoryEvent::from(CredentialMaterialDestroyed {
             secret_ref: MessageField::some(command.secret_ref.clone()),
             scope: MaterialDestroyScope::AllVersions.into(),
@@ -193,7 +193,7 @@ impl Decider for RecordStageCleanupDebtCommand {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state
             .0
             .as_ref()

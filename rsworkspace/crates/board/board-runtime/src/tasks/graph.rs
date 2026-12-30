@@ -133,7 +133,7 @@ impl TaskQueue<'_> {
                 board,
                 v1::TaskNeedsCommitted {
                     proposal: p.proposal.clone(),
-                    thread_position: applied.stream_position.as_u64(),
+                    thread_position: applied.stream_position().as_u64(),
                 },
             )
             .await?;
@@ -267,11 +267,7 @@ impl TaskQueue<'_> {
 mod tests;
 
 impl TaskQueue<'_> {
-    async fn recovered_graph_result(
-        &self,
-        board: &str,
-        intent: &GraphIntent,
-    ) -> Result<Option<ExecutionResult<ThreadState, ThreadEvent>>> {
+    async fn recovered_graph_result(&self, board: &str, intent: &GraphIntent) -> Result<Option<ThreadResult>> {
         let subject = self.subject(board, &intent.command.thread_id).await?;
         let Some(last) = subject_current_position(self.store.stream(), &subject).await? else {
             return Ok(None);
@@ -313,8 +309,9 @@ impl TaskQueue<'_> {
             let event = ThreadEvent::decode(EventData::new(kind, &raw.payload))?
                 .into_decoded()
                 .context("unknown graph event")?;
-            state = state.evolve(&event)?;
-            if raw.sequence > expected {
+            if raw.sequence <= expected {
+                state = state.evolve(&event)?;
+            } else {
                 let found = event.actor == intent.command.actor
                     && event.receipt().is_some_and(|r| {
                         Some(&r.key) == intent.command.idempotency_key.as_ref()
@@ -322,11 +319,11 @@ impl TaskQueue<'_> {
                     });
                 batch.push(event);
                 if found {
-                    return Ok(Some(ExecutionResult {
-                        stream_position: StreamPosition::try_new(raw.sequence)?,
-                        events: Events::from_vec(batch).context("missing graph command events")?,
+                    return Ok(Some(ExecutionResult::recover(
                         state,
-                    }));
+                        Events::from_vec(batch).context("missing graph command events")?,
+                        StreamPosition::try_new(raw.sequence)?,
+                    )?));
                 }
                 if batch.last().is_some_and(|e| e.receipt().is_some()) {
                     return Ok(None);

@@ -11,14 +11,9 @@
 //!
 //! # Snapshot and decide ordering
 //!
-//! The guest macro's generated `decide` export only reads session state; it
-//! never folds its own newly decided events back into that state (verified
-//! against `trogon-decider-guest-macros`: `evolve` mutates the session's
-//! `RefCell<State>`, while `decide` only borrows it). A snapshot captured
-//! immediately after `decide` would therefore silently drop this command's
-//! own events. This execution evolves the session with the decided events
-//! before calling `snapshot`, so a session resumed from that snapshot ends up
-//! in the same state as a full replay from the beginning of the stream.
+//! A successful guest decision includes application of its events. The session
+//! holds that provisional state until the host takes a snapshot or drops it.
+//! The host persists a snapshot only after the guarded append succeeds.
 //!
 //! # Guest calls run off the async executor
 //!
@@ -148,15 +143,25 @@ fn trap_classification(error: &wasmtime::Error) -> attribute::TrapClassification
 /// Result of a successful WASM command execution.
 #[derive(Debug, Clone)]
 pub struct WasmExecutionResult {
-    /// The stream high-watermark after the command append completed.
-    pub stream_position: StreamPosition,
-    /// Domain events emitted by the guest decider and appended to the stream.
-    ///
-    /// The appended [`Event`]s rather than the guest's raw envelopes, so the
-    /// event ids the host minted for the append survive into the result. A
-    /// caller applying this result and also consuming the event stream needs
-    /// those ids to recognize the two as the same events.
-    pub events: Vec<Event>,
+    stream_position: StreamPosition,
+    events: Vec<Event>,
+}
+
+impl WasmExecutionResult {
+    /// The stream high-watermark after the append.
+    pub fn stream_position(&self) -> StreamPosition {
+        self.stream_position
+    }
+
+    /// The appended events, including the ids minted by the host.
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    /// Transfers ownership of the appended batch and its position to the caller.
+    pub fn into_parts(self) -> (StreamPosition, Vec<Event>) {
+        (self.stream_position, self.events)
+    }
 }
 
 /// Error taxonomy for a WASM command execution attempt.
@@ -716,9 +721,7 @@ pub trait WasmExecutionSnapshots: sealed::Sealed {
 
     /// Narrows the cadence the module declares to the one this configuration can honor.
     ///
-    /// Without a store nothing would ever read a snapshot, so the guest is not asked to fold its
-    /// decided events back in or to serialize itself: both would burn fuel producing bytes that go
-    /// nowhere.
+    /// A host without a snapshot store skips serialization.
     fn snapshot_cadence(&self, declared: SnapshotCadence) -> SnapshotCadence;
 
     /// Persists the bytes the guest serialized itself into, if there is a store to persist them to.
@@ -1148,22 +1151,10 @@ where
             let outcome = decide(&mut store, &bindings, &engine, session, &command, &phase_context)
                 .and_then(ensure_decided_events_are_non_empty)
                 .and_then(|decided_envelopes| {
-                    // Folding the decided events back into the session is what makes the snapshot
-                    // correct (see the module-level ordering note), so it is skipped alongside the
-                    // snapshot: on a command that is not due, folding would burn guest fuel producing
-                    // state nothing reads.
                     let events_since_snapshot = replayed_event_count.saturating_add(decided_envelopes.len() as u64);
                     if !snapshot_cadence.is_due(events_since_snapshot) {
                         return Ok((decided_envelopes, None));
                     }
-                    fold_decided_events(
-                        &mut store,
-                        &bindings,
-                        &engine,
-                        session,
-                        &decided_envelopes,
-                        &phase_context,
-                    )?;
                     let new_snapshot_bytes = take_snapshot(&mut store, &bindings, &engine, session, &phase_context)?;
                     Ok((decided_envelopes, new_snapshot_bytes))
                 });
@@ -1455,7 +1446,7 @@ fn map_decide_error<ReadSnapshotError, ReadStreamError, AppendStreamError>(
 
 /// Enforces the WIT `decide` contract's non-empty invariant (see `world.wit`)
 /// on the host side, rejecting a guest's `Ok([])` before it can reach
-/// [`fold_decided_events`] or the stream append.
+/// snapshotting or the stream append.
 fn ensure_decided_events_are_non_empty<ReadSnapshotError, ReadStreamError, AppendStreamError>(
     decided_envelopes: Vec<AnyEnvelope>,
 ) -> Result<Vec<AnyEnvelope>, WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>> {
@@ -1466,24 +1457,7 @@ fn ensure_decided_events_are_non_empty<ReadSnapshotError, ReadStreamError, Appen
     }
 }
 
-/// Folds the guest's own newly decided events back into session state before
-/// a snapshot can observe them. See the module-level doc comment for why this
-/// call is required.
-fn fold_decided_events<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
-    store: &mut Store<T>,
-    bindings: &host::Decider,
-    engine: &WasmDeciderEngine,
-    session: host::Session,
-    decided_envelopes: &[AnyEnvelope],
-    context: &GuestPhaseContext,
-) -> Result<(), WasmCommandError<ReadSnapshotError, ReadStreamError, AppendStreamError>> {
-    replay_events(store, bindings, engine, session, decided_envelopes, context)
-}
-
-/// Captures a snapshot of the guest session's current state.
-///
-/// Must run after [`fold_decided_events`] folds this command's own decided
-/// events back into the session; see the module-level doc comment.
+/// Captures the provisional state of the complete guest decision.
 fn take_snapshot<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
     store: &mut Store<T>,
     bindings: &host::Decider,
@@ -1609,7 +1583,7 @@ fn conclude_session<T, ReadSnapshotError, ReadStreamError, AppendStreamError>(
 /// Drops a guest session after the command outcome it belongs to is already
 /// determined: the events [`decide`] returned or the domain error it
 /// surfaced, and for a [`WithSnapshotStore`] execution, the state
-/// [`fold_decided_events`] folded back in and [`take_snapshot`] serialized.
+/// [`take_snapshot`] serialized.
 ///
 /// Unlike every guest call before it in this flow, the WIT `session`
 /// resource's destructor is real guest code (per the `resource session`

@@ -319,7 +319,7 @@ impl Decider for AcceptReservation {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_empty()?;
         command.snapshot.validate_acceptance()?;
         Ok(Decision::event(LifecycleEvent::Accepted(Box::new(
@@ -345,7 +345,7 @@ impl Decider for ImportLegacyReservation {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_empty()?;
         command.snapshot.validate()?;
         Ok(Decision::event(LifecycleEvent::Imported(Box::new(
@@ -371,7 +371,7 @@ impl Decider for UpdateReservation {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let snapshot = state.present().ok_or(LifecycleError::NotAccepted)?;
         command.transition.validate(snapshot)?;
         Ok(Decision::event(LifecycleEvent::Updated(Box::new(

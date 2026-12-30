@@ -79,7 +79,7 @@ macro_rules! add_decider {
                 self.evidence.item_id()
             }
 
-            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+            fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
                 command.decide_add(state.into_state())
             }
         }
@@ -295,7 +295,7 @@ macro_rules! item_decider {
                 &self.item_id
             }
 
-            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+            fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
                 command.decide_item(state.into_state())
             }
         }

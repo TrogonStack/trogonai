@@ -71,7 +71,7 @@ impl Decider for StartFileImportAttempt {
         &self.file_import_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.check_invariants()?;
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(StartFileImportAttemptError::UnknownAttempt {

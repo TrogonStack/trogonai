@@ -76,7 +76,7 @@ impl Decider for Attach {
     fn stream_id(&self) -> &Self::StreamId {
         self.identity.peer_id()
     }
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let enrollment = state.enrollment.as_option().ok_or(AttachError::MissingEnrollment)?;
         if state::parse_enrollment(enrollment)? != command.identity {
             return Err(AttachError::IdentityMismatch);

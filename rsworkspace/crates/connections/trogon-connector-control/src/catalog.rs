@@ -331,7 +331,7 @@ impl Decider for PublishRelease {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectorReleaseDecideError::AlreadyExists);
         }
@@ -366,7 +366,7 @@ impl Decider for DeprecateRelease {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let release = state.present().ok_or(ConnectorReleaseDecideError::NotFound)?;
         if release.release_id != command.0.release_id || release.resource_parent != command.0.resource_parent {
             return Err(ConnectorReleaseDecideError::IdentityMismatch);
@@ -414,7 +414,7 @@ impl Decider for BlockRelease {
             .unwrap_or_default()
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let release = state.present().ok_or(ConnectorReleaseDecideError::NotFound)?;
         if release.release_id != command.0.release_id || release.resource_parent != command.0.resource_parent {
             return Err(ConnectorReleaseDecideError::IdentityMismatch);

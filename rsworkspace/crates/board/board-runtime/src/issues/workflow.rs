@@ -54,7 +54,7 @@ impl Decider for WorkflowMutation {
         STREAM
     }
 
-    fn decide(book: Active<'_, Book>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(book: Active<Book>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let rights = command.board_state.resolve_board(&command.caller.access).permissions;
         if !command.caller.access.role_cap.contains(&Permission::Manage)
             || !rights.contains(&Permission::Manage)
@@ -304,7 +304,7 @@ impl Store {
             .with_headers(Headers::from_entries([("actor", caller.actor())])?)
             .with_conflict_retry(ConflictRetryLimit::try_new(10)?);
         match Box::pin(execution.execute()).await {
-            Ok(result) => Ok(result.state.workflow),
+            Ok(result) => Ok(result.into_state().workflow),
             Err(CommandError::Decide(WorkflowMutationError::Workflow(error))) => Err(error.into()),
             Err(CommandError::Decide(WorkflowMutationError::Access(error))) => Err(error.into()),
             Err(CommandError::Decide(WorkflowMutationError::Issue(error))) => Err(error.into()),

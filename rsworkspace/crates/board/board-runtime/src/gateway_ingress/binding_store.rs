@@ -129,7 +129,7 @@ macro_rules! execute_gateway_poison {
             )
             .await;
             match result {
-                Ok(executed) => Ok(Some(executed.stream_position.as_u64())),
+                Ok(executed) => Ok(Some(executed.stream_position().as_u64())),
                 Err(CommandError::Decide(error)) | Err(CommandError::Evolve(error)) => {
                     Err(PoisonCommandError::Domain(error))
                 }
@@ -277,7 +277,7 @@ impl Store {
         .await;
         match result {
             Ok(executed) => executed
-                .state
+                .state()
                 .binding()?
                 .context("gateway binding command did not leave a binding"),
             Err(CommandError::Decide(GatewayIngressError::AlreadyBound)) => self

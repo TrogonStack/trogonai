@@ -29,7 +29,7 @@ impl Decider for SettleMessage {
     fn stream_id(&self) -> &PeerId {
         &self.sender
     }
-    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
         let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
         let identity = state::parse_enrollment(enrollment)?;
         if identity.peer_id() != &command.sender {

@@ -132,29 +132,26 @@ struct Fixture {
 async fn active_fixture() -> Fixture {
     let repository = KeyCustodyRepository::new(InMemoryStore::new());
     let projection = InMemoryProjection::new();
-    let mut events = Vec::new();
-
     let register = RegisterKeyBackendCommand::new("backend-1", tenant_configuration("tenant-a")).expect("register");
     let registered = repository.register(&register).await.expect("registered");
-    apply_events(&projection, &registered.events)
+    apply_events(&projection, registered.events())
         .await
         .expect("project registration");
-    events.extend(registered.events.iter().cloned());
+    let (position, registration, _) = registered.into_parts();
+    let mut events = registration.into_vec();
 
     let validate = ValidateKeyBackendCommand::new("backend-1", connected_validation(1)).expect("validate");
-    let validated = repository
-        .execute(&validate, registered.stream_position)
-        .await
-        .expect("validated");
-    apply_events(&projection, &validated.events)
+    let validated = repository.execute(&validate, position).await.expect("validated");
+    apply_events(&projection, validated.events())
         .await
         .expect("project validation");
-    events.extend(validated.events.iter().cloned());
+    let (position, validation, _) = validated.into_parts();
+    events.extend(validation);
 
     Fixture {
         repository,
         projection,
-        position: validated.stream_position,
+        position,
         events,
     }
 }
@@ -162,16 +159,16 @@ async fn active_fixture() -> Fixture {
 async fn register_backend(fixture: &mut Fixture, key_backend_id: &str) {
     let register = RegisterKeyBackendCommand::new(key_backend_id, tenant_configuration("tenant-a")).expect("register");
     let registered = fixture.repository.register(&register).await.expect("registered");
-    apply_events(&fixture.projection, &registered.events)
+    apply_events(&fixture.projection, registered.events())
         .await
         .expect("project registration");
     let validate = ValidateKeyBackendCommand::new(key_backend_id, connected_validation(1)).expect("validate");
     let validated = fixture
         .repository
-        .execute(&validate, registered.stream_position)
+        .execute(&validate, registered.stream_position())
         .await
         .expect("validated");
-    apply_events(&fixture.projection, &validated.events)
+    apply_events(&fixture.projection, validated.events())
         .await
         .expect("project validation");
 }

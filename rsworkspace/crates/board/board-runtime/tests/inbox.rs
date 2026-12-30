@@ -1390,7 +1390,7 @@ async fn permission_delivery_live_run_details_require_opt_in_before_persistence(
     let detailed = store.clone().with_live_run_details(true);
     let state = detailed.thread_state(BOARD, &report.thread_id).await?;
     let run = state.task().unwrap().live_run().unwrap();
-    let transition = written.events.as_slice()[0].change().unwrap().task_event().unwrap();
+    let transition = written.events().as_slice()[0].change().unwrap().task_event().unwrap();
     let Some(board_domain::task::TaskEventCase::LiveRunRecorded(recorded)) = transition.case() else {
         panic!("expected a live run report");
     };

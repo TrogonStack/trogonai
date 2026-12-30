@@ -7,7 +7,7 @@ use trogon_peer::{
     Attach, AttachError, CollaborationRef, ConnectorId, Enroll, EnrollmentIdentity, InstallationId, NativeSessionId,
     PeerDisplayName, PeerId, TrustedPeerOwner,
 };
-use trogonai_proto::peers::v1alpha1;
+use trogonai_proto::peers::{state_v1alpha1, v1alpha1};
 
 use crate::{EnrollResult, EnrollServiceError, EnrollmentField, PeerClock};
 
@@ -87,7 +87,7 @@ where
             .execute()
             .await;
         let state = match result {
-            Ok(result) => result.state,
+            Ok(result) => result.into_state(),
             Err(error)
                 if matches!(
                     &error,
@@ -120,7 +120,7 @@ where
                     .execute()
                     .await
                 {
-                    Ok(result) => result.state,
+                    Ok(result) => result.into_state(),
                     Err(trogon_decider_runtime::CommandError::Decide(AttachError::AlreadyAttached)) => {
                         let current = crate::history::load(&self.store, command.identity().peer_id())
                             .await
@@ -145,9 +145,10 @@ where
             }
             Err(error) => return Err(EnrollServiceError::Execution(error)),
         };
+        let state = state_v1alpha1::PeerState::from(state);
         Ok(v1alpha1::EnrollResponse {
-            peer_id: state.enrollment.peer_id.clone(),
-            attachment: state.attachment.clone(),
+            peer_id: state.enrollment.into_option().and_then(|enrollment| enrollment.peer_id),
+            attachment: state.attachment,
         })
     }
 }

@@ -157,9 +157,9 @@ async fn create_takes_the_no_stream_fast_path() {
         .await
         .expect("create succeeds");
 
-    assert_eq!(result.stream_position, position(1));
-    assert_eq!(result.events.len(), 1);
-    assert_eq!(result.events[0].r#type, v1::ScheduleCreated::FULL_NAME);
+    assert_eq!(result.stream_position(), position(1));
+    assert_eq!(result.events().len(), 1);
+    assert_eq!(result.events()[0].r#type, v1::ScheduleCreated::FULL_NAME);
     assert_eq!(event_store.read_stream_calls(), 0);
     assert_eq!(
         event_store.write_preconditions(),
@@ -253,8 +253,8 @@ async fn pause_replays_history_and_appends_at_observed_position() {
         .await
         .expect("pause succeeds");
 
-    assert_eq!(result.stream_position, position(2));
-    assert_eq!(result.events.len(), 1);
+    assert_eq!(result.stream_position(), position(2));
+    assert_eq!(result.events().len(), 1);
     assert_eq!(event_store.reads_from(), vec![ReadFrom::Beginning]);
     assert_eq!(
         event_store.write_preconditions(),
@@ -326,7 +326,7 @@ async fn snapshot_round_trip_matches_full_replay() {
         .await
         .expect("pause resumed from the snapshot must be accepted");
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     let expected_resume = ReadFrom::after(position(1)).expect("resume position advances");
     assert_eq!(event_store.reads_from(), vec![expected_resume]);
 }
@@ -401,7 +401,7 @@ async fn discard_and_replay_recovers_from_a_snapshot_read_failure() {
         .await
         .expect("discard-and-replay recovers from the unreadable snapshot");
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     assert_eq!(event_store.reads_from(), vec![ReadFrom::Beginning]);
 
     let snapshot_id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
@@ -437,7 +437,7 @@ async fn discard_and_replay_recovers_from_a_snapshot_ahead_of_stream() {
         .await
         .expect("discard-and-replay recovers from the ahead-of-stream snapshot");
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     let stale_resume = ReadFrom::after(position(5)).expect("resume position advances");
     assert_eq!(event_store.reads_from(), vec![stale_resume, ReadFrom::Beginning]);
 
@@ -481,7 +481,7 @@ async fn builder_overrides_shape_the_appended_events() {
         .await
         .expect("pause succeeds");
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     assert_eq!(
         event_store.write_preconditions(),
         vec![
@@ -510,7 +510,7 @@ async fn an_empty_snapshot_store_falls_back_to_full_replay() {
         .await
         .expect("pause succeeds without a prior snapshot");
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     assert_eq!(event_store.reads_from(), vec![ReadFrom::Beginning]);
     let snapshot_id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
     assert!(snapshot_store.get(snapshot_id.as_str()).is_some());
@@ -531,7 +531,7 @@ async fn a_failing_snapshot_write_does_not_fail_the_command() {
         .await
         .expect("create succeeds even when the snapshot write fails");
 
-    assert_eq!(result.stream_position, position(1));
+    assert_eq!(result.stream_position(), position(1));
     let snapshot_id = WasmSnapshotId::new(module.name(), module.version(), SCHEDULE_ID);
     assert!(snapshot_store.get(snapshot_id.as_str()).is_none());
 }
@@ -684,7 +684,7 @@ async fn a_replay_chunk_size_walks_the_stream_in_bounded_reads() {
         .await
         .expect("resume folds every chunk of the history");
 
-    assert_eq!(result.stream_position, position(5));
+    assert_eq!(result.stream_position(), position(5));
     assert_eq!(
         event_store.reads_from()[before..],
         [ReadFrom::Beginning, ReadFrom::Position(position(3))]
@@ -710,7 +710,7 @@ async fn a_chunk_of_one_folds_the_same_state_a_single_read_would() {
         .await
         .expect("one evolve call per event reaches the same state as one call for all of them");
 
-    assert_eq!(result.stream_position, position(5));
+    assert_eq!(result.stream_position(), position(5));
     assert_eq!(
         event_store.reads_from()[before..],
         [
@@ -787,7 +787,7 @@ async fn a_chunked_replay_resumes_from_a_snapshot_and_still_walks_the_rest() {
         .await
         .expect("the walk resumes where the snapshot left off");
 
-    assert_eq!(result.stream_position, position(5));
+    assert_eq!(result.stream_position(), position(5));
     assert_eq!(
         event_store.reads_from()[before..],
         [ReadFrom::Position(position(2)), ReadFrom::Position(position(4))],
@@ -818,13 +818,13 @@ async fn the_pooling_allocator_engine_executes_the_fixture_end_to_end() {
         .execute()
         .await
         .expect("create succeeds under the pooling allocator");
-    assert_eq!(create_result.stream_position, position(1));
+    assert_eq!(create_result.stream_position(), position(1));
 
     let pause_result = WasmCommandExecution::new(&module, &event_store, &pause_command(SCHEDULE_ID))
         .execute()
         .await
         .expect("pause succeeds under the pooling allocator");
-    assert_eq!(pause_result.stream_position, position(2));
+    assert_eq!(pause_result.stream_position(), position(2));
 }
 
 fn admission_limit(value: usize) -> AdmissionLimit {
@@ -1037,7 +1037,7 @@ async fn an_authorized_command_runs_as_it_would_unguarded() {
         .await
         .expect("the granted claim lets the command through");
 
-    assert_eq!(result.stream_position, position(1));
+    assert_eq!(result.stream_position(), position(1));
     assert_eq!(authorizer.calls(), 1);
 }
 
@@ -1063,7 +1063,7 @@ async fn a_conflict_within_the_budget_is_retried_until_the_append_lands() {
         .await
         .expect("the pause outlasts the contention");
 
-    assert_eq!(result.stream_position, position(2));
+    assert_eq!(result.stream_position(), position(2));
     assert_eq!(
         event_store.append_attempts(),
         vec![

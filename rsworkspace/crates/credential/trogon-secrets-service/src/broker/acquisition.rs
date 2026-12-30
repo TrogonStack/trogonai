@@ -540,7 +540,7 @@ impl Decider for AcceptAcquisition {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(AcquisitionCommandError::AlreadyExists);
         }
@@ -583,7 +583,7 @@ impl Decider for RecordDispatch {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -619,7 +619,7 @@ impl Decider for RecordOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -657,7 +657,7 @@ impl Decider for RecordSucceeded {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -696,7 +696,7 @@ impl Decider for RecordFailed {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -743,7 +743,7 @@ impl Decider for ReserveReply {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -778,7 +778,7 @@ impl Decider for RecordReplyPublished {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -814,7 +814,7 @@ impl Decider for RecordReplyWithheld {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -859,7 +859,7 @@ impl Decider for WithholdAwaitingReply {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
@@ -898,7 +898,7 @@ impl Decider for RecordReplyOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;

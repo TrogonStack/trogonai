@@ -1192,18 +1192,18 @@ async fn command_execution_persists_and_replays_events() {
     let store = CredentialTestStore::default();
 
     let request_result = CommandExecution::new(&store, &request_write()).execute().await.unwrap();
-    assert_eq!(request_result.stream_position, position(1));
-    assert_eq!(request_result.events.as_slice(), &[write_requested()]);
+    assert_eq!(request_result.stream_position(), position(1));
+    assert_eq!(request_result.events().as_slice(), &[write_requested()]);
     assert!(matches!(
-        request_result.state.state,
+        request_result.state().state,
         Some(CredentialStateSnapshotCase::PendingWrite(_))
     ));
     assert_eq!(store.write_preconditions(), [StreamWritePrecondition::NoStream]);
 
     let activation = ActivateCredentialWrite::new(metadata(1));
     let activation_result = CommandExecution::new(&store, &activation).execute().await.unwrap();
-    assert_eq!(activation_result.stream_position, position(2));
-    assert_eq!(activation_result.events.as_slice(), &[activated(1)]);
+    assert_eq!(activation_result.stream_position(), position(2));
+    assert_eq!(activation_result.events().as_slice(), &[activated(1)]);
     assert_eq!(
         store.write_preconditions(),
         [
@@ -1212,7 +1212,7 @@ async fn command_execution_persists_and_replays_events() {
         ]
     );
 
-    let Some(CredentialStateSnapshotCase::Active(active)) = activation_result.state.state.as_ref() else {
+    let Some(CredentialStateSnapshotCase::Active(active)) = activation_result.state().state.as_ref() else {
         panic!("expected active credential");
     };
     let (metadata, _previous_versions) = decode_active_state("active", active).unwrap();
