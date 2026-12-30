@@ -47,6 +47,7 @@ defines the authority checks and what a caller can recover after a lost reply.
 - Look up [protocol support, transports and known gaps](./reference/agent-protocols.md).
 - Look up the [Files sealing lease wire contract](./reference/files-sealing-leases.md).
 - Look up [Session sealing leases](./reference/session-sealing-leases.md).
+- Look up [provider journal sealing leases](./reference/provider-journal-leases.md).
 - Check the detailed [ACP conformance matrix](./architecture/acp-conformance.md).
 - Follow the [Rust crate conventions](./architecture/rust-crate-conventions.md) when changing a crate.
 - Browse the [protocols product showcase](./product/protocols.md).

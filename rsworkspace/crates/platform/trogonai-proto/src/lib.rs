@@ -134,7 +134,7 @@ pub use crate::r#gen::trogonai::platform;
 pub use crate::r#gen::trogonai::platform::sealing;
 
 #[cfg(feature = "sealing")]
-pub use constants::SESSION_LEASE_DESCRIPTOR;
+pub use constants::{JOURNAL_LEASE_DESCRIPTOR, SESSION_LEASE_DESCRIPTOR};
 
 #[cfg(feature = "key-custody")]
 pub use crate::r#gen::trogonai::platform::key_custody;

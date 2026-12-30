@@ -56,7 +56,11 @@ pub(super) struct JournalProfile {
 }
 
 impl JournalProfile {
-    fn check(&self, info: &async_nats::jetstream::stream::Info, tenant: &TenantAccount) -> Result<(), GrantError> {
+    pub(super) fn check(
+        &self,
+        info: &async_nats::jetstream::stream::Info,
+        tenant: &TenantAccount,
+    ) -> Result<(), GrantError> {
         check_history(info, self.stream, |configured| {
             configured.contains(&format!("{tenant}{}", self.suffix))
                 && configured.iter().all(|subject| {

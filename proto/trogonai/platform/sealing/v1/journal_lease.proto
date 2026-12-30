@@ -1,0 +1,126 @@
+edition = "2024";
+
+package trogonai.platform.sealing.v1;
+
+import "buf/validate/validate.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/empty.proto";
+import "trogonai/platform/sealing/v1/data_key_ref.proto";
+import "trogonai/platform/sealing/v1/data_key_series_id.proto";
+import "trogonai/platform/sealing/v1/dek_wrap.proto";
+import "trogonai/platform/sealing/v1/sealing_lease.proto";
+
+// Core NATS request for a lease on a managed provider journal series. The
+// service derives the tenant, workload, store and operation from the
+// authenticated subject and checks that the request selects the same scope
+// before using custody. The outer reply remains SealingLeaseReply.
+message JournalLeaseRequest {
+  // A fresh public NATS curve key for this request. The service validates
+  // the NKey type and checksum before using it as the box recipient.
+  string requester_xkey = 1 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).string.pattern = "^X[A-Z2-7]{55}$"
+  ];
+  oneof operation {
+    option (buf.validate.oneof).required = true;
+    SealJournalLeaseRequest seal = 2;
+    // The exact generation and ordered wraps from the stored envelope.
+    JournalLeaseKey open = 3;
+  }
+}
+
+// A reservation from the current generation of a managed provider journal.
+// Each sealed journal record is under 262144 bytes, so a seal always costs
+// exactly one unit. The service selects that generation and never returns
+// reserved units to its budget.
+message SealJournalLeaseRequest {
+  option (buf.validate.message).cel = {
+    id: "seal_journal_lease_request.journal_series"
+    message: "the series must be a tenant account key followed by .PROVIDER_PRIMARY_COMPLETIONS or .PROVIDER_SENDER_RECOVERIES"
+    expression: "this.series_id.value.matches('^A[A-Z2-7]{55}[.](PROVIDER_PRIMARY_COMPLETIONS|PROVIDER_SENDER_RECOVERIES)$')"
+  };
+
+  DataKeySeriesId series_id = 1 [features.field_presence = LEGACY_REQUIRED];
+  // Exactly one unit: ADR#0083 charges max(1, ceil(len / 2^20)) and every
+  // managed journal payload stays under one MiB.
+  uint32 requested_units = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint32.const = 1
+  ];
+}
+
+// One managed provider journal generation and its wraps in tenant-state
+// order, platform share first. An open preserves every wrap's identity,
+// binding version, bytes and place in the list. Custody checks that exact
+// sequence before unwrapping.
+message JournalLeaseKey {
+  option (buf.validate.message).cel = {
+    id: "journal_lease_key.journal_series"
+    message: "the series must be a tenant account key followed by .PROVIDER_PRIMARY_COMPLETIONS or .PROVIDER_SENDER_RECOVERIES"
+    expression: "this.key_ref.series_id.value.matches('^A[A-Z2-7]{55}[.](PROVIDER_PRIMARY_COMPLETIONS|PROVIDER_SENDER_RECOVERIES)$')"
+  };
+  option (buf.validate.message).cel = {
+    id: "journal_lease_key.wrap_bounds"
+    message: "each key reference is at most 4096 bytes and each wrapped share is at most 65536 bytes"
+    expression: "this.wrapped_deks.all(w, size(bytes(w.kek_ref.value)) <= 4096 && size(w.wrapped_dek) <= 65536)"
+  };
+  option (buf.validate.message).cel = {
+    id: "journal_lease_key.distinct_keks"
+    message: "the platform and customer shares require distinct key references"
+    expression: "size(this.wrapped_deks) != 2 || this.wrapped_deks[0].kek_ref.value != this.wrapped_deks[1].kek_ref.value"
+  };
+
+  DataKeyRef key_ref = 1 [features.field_presence = LEGACY_REQUIRED];
+  // A managed tenant has a platform wrap. A customer-managed tenant also
+  // requires the customer wrap. Current custody state determines the tier.
+  repeated DekWrap wrapped_deks = 2 [(buf.validate.field).repeated = {
+    min_items: 1
+    max_items: 2
+  }];
+}
+
+// Ephemeral plaintext inside the authenticated grant box only. The holder
+// validates the request match and deadline before exposing the data key. The
+// outer NATS reply remains SealingLeaseReply; its xkey_sealed_grant carries
+// exactly one binary JournalLeaseGrant for this store.
+message JournalLeaseGrant {
+  option (buf.validate.message).cel = {
+    id: "journal_lease_grant.one_unit"
+    message: "a journal seal must reserve exactly one unit"
+    expression: "!has(this.seal) || this.seal.reserved_units == 1u"
+  };
+
+  JournalLeaseKey key = 1 [features.field_presence = LEGACY_REQUIRED];
+  bytes data_key = 2 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).bytes.len = 32
+  ];
+  oneof operation {
+    option (buf.validate.oneof).required = true;
+    // The reservation carries the naming key and exactly one journal unit.
+    SealLeaseReservation seal = 3;
+    google.protobuf.Empty open = 4;
+  }
+  // The holder measures this duration from send time on its monotonic clock.
+  google.protobuf.Duration lifetime = 5 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).duration = {
+      gte: {seconds: 54}
+      lte: {seconds: 60}
+    }
+  ];
+  // The greater of the fixed catch-up boundary and the issuer's highest
+  // applied invalidation revision for the granted series. A fresh issuer
+  // process with an empty key cache fixes the boundary at the
+  // SEALING_KEY_INVALIDATIONS stream's last sequence covered by initial
+  // watch catch-up. Later entries and watch resumes leave that boundary fixed.
+  // The holder requires this revision to be at least its series watermark.
+  uint64 issuer_invalidation_revision = 6 [features.field_presence = LEGACY_REQUIRED];
+  // Managed provider journals start sealing-required. This is the recorded
+  // stream cutover: the sequence after the last unmarked record on the
+  // tenant's subjects. Zero means sealing from the start of the stream.
+  uint64 stream_cutover_sequence = 7 [
+    features.field_presence = LEGACY_REQUIRED,
+    (buf.validate.field).uint64.const = 0
+  ];
+}

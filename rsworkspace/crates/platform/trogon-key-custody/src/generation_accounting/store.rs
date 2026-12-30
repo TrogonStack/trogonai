@@ -222,7 +222,11 @@ pub(crate) fn files_series_key(series: &SeriesId) -> Result<NativeKvKey, StoreEr
 }
 
 pub(crate) fn session_series_key(series: &SeriesId) -> Result<NativeKvKey, StoreError> {
-    if !matches!(series.store(), StoreName::Stream(stream) if stream.as_str() == SESSION_EVENTS_STREAM)
+    stream_series_key(series, SESSION_EVENTS_STREAM)
+}
+
+pub(crate) fn stream_series_key(series: &SeriesId, stream: &str) -> Result<NativeKvKey, StoreError> {
+    if !matches!(series.store(), StoreName::Stream(name) if name.as_str() == stream)
         || !nkeys::KeyPair::from_public_key(series.tenant().as_str())
             .is_ok_and(|key| key.key_pair_type() == nkeys::KeyPairType::Account)
     {

@@ -1,6 +1,8 @@
 pub use SessionLeaseRefusalError as SessionLeaseRefusalReason;
 use trogonai_proto::sealing::v1::SealingLeaseRefusal;
 
+use crate::sealing_lease_transport::KnownLeaseRefusal;
+
 /// Why a Session lease call produced no usable grant.
 ///
 /// Variants never carry raw grant material, data keys, or sealed boxes.
@@ -55,14 +57,13 @@ pub enum SessionLeaseRefusalError {
 
 impl SessionLeaseRefusalError {
     pub(crate) fn from_wire(reason: SealingLeaseRefusal) -> Option<Self> {
-        match reason {
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_NOT_GRANTED => Some(Self::NotGranted),
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_SERIES_NOT_READY => Some(Self::SeriesNotReady),
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_UNKNOWN_KEY_REF => Some(Self::UnknownKeyRef),
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_KEY_USE_DENIED => Some(Self::KeyUseDenied),
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_PROVIDER_UNAVAILABLE => Some(Self::ProviderUnavailable),
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_INTEGRITY_FAILURE => Some(Self::IntegrityFailure),
-            SealingLeaseRefusal::SEALING_LEASE_REFUSAL_UNSPECIFIED => None,
-        }
+        KnownLeaseRefusal::from_wire(reason).map(|reason| match reason {
+            KnownLeaseRefusal::NotGranted => Self::NotGranted,
+            KnownLeaseRefusal::SeriesNotReady => Self::SeriesNotReady,
+            KnownLeaseRefusal::UnknownKeyRef => Self::UnknownKeyRef,
+            KnownLeaseRefusal::KeyUseDenied => Self::KeyUseDenied,
+            KnownLeaseRefusal::ProviderUnavailable => Self::ProviderUnavailable,
+            KnownLeaseRefusal::IntegrityFailure => Self::IntegrityFailure,
+        })
     }
 }

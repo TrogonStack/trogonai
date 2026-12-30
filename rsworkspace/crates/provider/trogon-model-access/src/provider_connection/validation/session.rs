@@ -43,9 +43,13 @@ pub use grant::{
 };
 pub use invocation::PrimaryInvocation;
 pub use invocations::PrimaryInvocationLedger;
-pub use journal::{PrimaryCompletionJournal, primary_completion_subjects};
+pub use journal::{
+    JOURNAL_DEFAULT_MAX_PREFIX_SCAN, OldestRetainedJournalGeneration, OldestRetainedJournalGenerationError,
+    OldestRetainedJournalGenerationReader, PrimaryCompletionJournal, SENDER_RECOVERY_STREAM,
+    oldest_retained_journal_generation, primary_completion_series, primary_completion_subjects, sender_recovery_series,
+};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-pub use journal::{SENDER_RECOVERY_STREAM, SenderRecoveryJournal, sender_recovery_subjects};
+pub use journal::{SenderRecoveryJournal, sender_recovery_subjects};
 pub use managed_turn::{ManagedTurnDriveParts, managed_turn_pins};
 use managed_turn::{PrimaryTurnIds, compose_managed_turn_owners};
 pub use object_store::{JetStreamReadyEvidencePublisher, JetStreamReadyEvidenceReader, ready_evidence_object_name};

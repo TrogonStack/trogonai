@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+#MISE description="Generate the provider journal lease wire descriptor"
+set -euo pipefail
+
+source "${MISE_PROJECT_ROOT:=$(git rev-parse --show-toplevel)}/.config/mise/lib/proto-wire-descriptor.sh"
+generate_proto_wire_descriptor rsworkspace/crates/platform/trogonai-proto/src/journal-lease-descriptor.json \
+  --path proto/trogonai/platform/sealing/v1/journal_lease.proto \
+  --path proto/trogonai/platform/sealing/v1/sealing_lease.proto

@@ -6,7 +6,9 @@ use trogon_sealing::SeriesId;
 use trogonai_proto::sealing::v1::{SealingKeyInvalidation, SealingKeyInvalidationReason};
 
 use super::{ProtectedInvalidationError, ProtectedInvalidationPublisher, encode_key_use_denied, series_key};
-use crate::session_invalidation::constants::{HISTORY, MAX_AGE, SEALING_KEY_INVALIDATIONS_BUCKET};
+use crate::session_invalidation::constants::{
+    HISTORY, MAX_AGE, SEALING_KEY_INVALIDATIONS_BUCKET, SESSION_EVENTS_STREAM,
+};
 
 fn series() -> SeriesId {
     format!("{}.SESSION_EVENTS", nkeys::KeyPair::new_account().public_key())
@@ -34,15 +36,21 @@ fn series_key_requires_trusted_session_events() {
     let files: SeriesId = format!("{}.OBJ_files", nkeys::KeyPair::new_account().public_key())
         .parse()
         .unwrap();
-    assert!(matches!(series_key(&files), Err(ProtectedInvalidationError::Series)));
+    assert!(matches!(
+        series_key(&files, SESSION_EVENTS_STREAM),
+        Err(ProtectedInvalidationError::Series)
+    ));
 
     let bad: SeriesId = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA2.SESSION_EVENTS"
         .parse()
         .unwrap();
-    assert!(matches!(series_key(&bad), Err(ProtectedInvalidationError::Series)));
+    assert!(matches!(
+        series_key(&bad, SESSION_EVENTS_STREAM),
+        Err(ProtectedInvalidationError::Series)
+    ));
 
     let good = series();
-    assert_eq!(series_key(&good).unwrap(), good.to_string());
+    assert_eq!(series_key(&good, SESSION_EVENTS_STREAM).unwrap(), good.to_string());
 }
 
 #[test]

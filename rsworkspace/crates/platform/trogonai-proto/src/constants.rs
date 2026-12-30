@@ -33,3 +33,7 @@ pub const PLAN_DESCRIPTOR_SET_JSON: &[u8] = include_bytes!("session_gen/plan-con
 /// Descriptor set shared by Session lease issuers and holders for wire preflight.
 #[cfg(feature = "sealing")]
 pub const SESSION_LEASE_DESCRIPTOR: &[u8] = include_bytes!("session-lease-descriptor.json");
+
+/// Shared wire preflight for managed provider journal lease issuers and holders.
+#[cfg(feature = "sealing")]
+pub const JOURNAL_LEASE_DESCRIPTOR: &[u8] = include_bytes!("journal-lease-descriptor.json");

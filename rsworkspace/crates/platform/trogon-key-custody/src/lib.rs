@@ -20,6 +20,8 @@ pub mod default_key;
 mod event_codec;
 pub mod files_generation;
 mod generation_accounting;
+pub mod journal_generation;
+pub mod journal_invalidation;
 pub mod openbao_binding_validation;
 pub mod openbao_key_state;
 pub mod process;

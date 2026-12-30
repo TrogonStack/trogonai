@@ -1,6 +1,7 @@
 #![cfg_attr(test, allow(clippy::expect_used, clippy::panic, clippy::unwrap_used))]
 
-//! Client side of the secrets service's release and Session sealing-lease calls.
+//! Client side of the secrets service's release, Session, and managed journal
+//! sealing-lease calls.
 //!
 //! [`ReleaseClient`] asks the secrets service for one credential release at a
 //! time on `SecretExchangeService.ResolveForRelease` (ADR 0016), inside
@@ -94,6 +95,7 @@ mod invalidation_step;
 mod invalidation_stream;
 mod invalidation_stream_error;
 mod invalidation_stream_source;
+mod journal_lease;
 #[cfg(any(test, feature = "test-support"))]
 mod received_release;
 mod release_cache;
@@ -119,6 +121,7 @@ mod runtime_service_error;
 mod scripted_invalidations;
 #[cfg(test)]
 mod scripted_notice;
+mod sealing_lease_transport;
 mod service_xkey;
 mod service_xkey_error;
 mod session_lease;
@@ -152,6 +155,14 @@ pub(crate) use invalidation_step::InvalidationStep;
 pub use invalidation_stream::InvalidationStream;
 pub use invalidation_stream_error::InvalidationStreamError;
 pub use invalidation_stream_source::InvalidationStreamSource;
+pub use journal_lease::{
+    DEFAULT_JOURNAL_LEASE_TIMEOUT, JOURNAL_PRIMARY_LEASE_INBOX_SUFFIX, JOURNAL_SENDER_LEASE_INBOX_SUFFIX,
+    JournalInvalidationWatermark, JournalLeaseClient, JournalLeaseClientConfig, JournalLeaseError,
+    JournalLeaseOperation, JournalLeaseOperationError, JournalLeasePermission, JournalLeaseRefusalReason,
+    JournalLeaseStore, JournalLeaseStoreError, JournalLeaseTimeout, JournalLeaseTimeoutError,
+    MAX_JOURNAL_LEASE_TIMEOUT, PROVIDER_PRIMARY_COMPLETIONS_STORE, PROVIDER_SENDER_RECOVERIES_STORE,
+    journal_lease_inbox_prefix, journal_lease_subject,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use received_release::ReceivedRelease;
 pub(crate) use release_cache::ReleaseCache;

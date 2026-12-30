@@ -1,0 +1,466 @@
+{
+  "templates": {
+    "sealPrimaryRequest": {
+      "type": "trogonai.platform.sealing.v1.JournalLeaseRequest",
+      "payload": {
+        "requesterXkey": "XAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "seal": {
+          "seriesId": {
+            "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.PROVIDER_PRIMARY_COMPLETIONS"
+          },
+          "requestedUnits": 1
+        }
+      }
+    },
+    "sealRecoveryRequest": {
+      "type": "trogonai.platform.sealing.v1.JournalLeaseRequest",
+      "payload": {
+        "requesterXkey": "XAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "seal": {
+          "seriesId": {
+            "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.PROVIDER_SENDER_RECOVERIES"
+          },
+          "requestedUnits": 1
+        }
+      }
+    },
+    "openPrimaryRequest": {
+      "type": "trogonai.platform.sealing.v1.JournalLeaseRequest",
+      "payload": {
+        "requesterXkey": "XAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "open": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.PROVIDER_PRIMARY_COMPLETIONS"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            },
+            {
+              "kekRef": {
+                "value": "customer-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "BAUG"
+            }
+          ]
+        }
+      }
+    },
+    "openRecoveryRequest": {
+      "type": "trogonai.platform.sealing.v1.JournalLeaseRequest",
+      "payload": {
+        "requesterXkey": "XAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "open": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.PROVIDER_SENDER_RECOVERIES"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            }
+          ]
+        }
+      }
+    },
+    "refusal": {
+      "type": "trogonai.platform.sealing.v1.SealingLeaseReply",
+      "payload": {
+        "refusal": {
+          "reason": "SEALING_LEASE_REFUSAL_NOT_GRANTED"
+        }
+      }
+    },
+    "sealGrant": {
+      "type": "trogonai.platform.sealing.v1.JournalLeaseGrant",
+      "payload": {
+        "key": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.PROVIDER_PRIMARY_COMPLETIONS"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            },
+            {
+              "kekRef": {
+                "value": "customer-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "BAUG"
+            }
+          ]
+        },
+        "dataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "lifetime": "60s",
+        "issuerInvalidationRevision": "13",
+        "streamCutoverSequence": "0",
+        "seal": {
+          "namingKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+          "reservedUnits": 1
+        }
+      }
+    },
+    "openGrant": {
+      "type": "trogonai.platform.sealing.v1.JournalLeaseGrant",
+      "payload": {
+        "key": {
+          "keyRef": {
+            "seriesId": {
+              "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.PROVIDER_SENDER_RECOVERIES"
+            },
+            "generation": 3
+          },
+          "wrappedDeks": [
+            {
+              "kekRef": {
+                "value": "platform-key"
+              },
+              "wrappingAlgorithm": "WRAPPING_ALGORITHM_ENVELOPE_WRAPPING_V1",
+              "wrappedDek": "AQID"
+            }
+          ]
+        },
+        "dataKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "open": {},
+        "lifetime": "54s",
+        "issuerInvalidationRevision": "0",
+        "streamCutoverSequence": "0"
+      }
+    }
+  },
+  "cases": [
+    {
+      "name": "seal requests exactly one unit from PROVIDER_PRIMARY_COMPLETIONS",
+      "template": "sealPrimaryRequest"
+    },
+    {
+      "name": "seal requests exactly one unit from PROVIDER_SENDER_RECOVERIES",
+      "template": "sealRecoveryRequest"
+    },
+    {
+      "name": "seal refuses zero units",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/requestedUnits",
+          "value": 0
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.const",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "requested_units"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses more than one unit",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/requestedUnits",
+          "value": 2
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "uint32.const",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            },
+            {
+              "fieldName": "requested_units"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses a SESSION_EVENTS series",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.SESSION_EVENTS"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "seal_journal_lease_request.journal_series",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses a Files OBJ_files series",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "seal_journal_lease_request.journal_series",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "seal refuses a series without an account prefix",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/seal/seriesId/value",
+          "value": "tenant.PROVIDER_PRIMARY_COMPLETIONS"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "seal_journal_lease_request.journal_series",
+          "fieldPath": [
+            {
+              "fieldName": "seal"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request refuses a short curve key",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/requesterXkey",
+          "value": "XABC"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "string.pattern",
+          "fieldPath": [
+            {
+              "fieldName": "requester_xkey"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "request requires an operation",
+      "template": "sealPrimaryRequest",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/seal"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "required",
+          "fieldPath": [
+            {
+              "fieldName": "operation"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open accepts exact wraps for PROVIDER_PRIMARY_COMPLETIONS",
+      "template": "openPrimaryRequest"
+    },
+    {
+      "name": "open accepts a platform wrap for PROVIDER_SENDER_RECOVERIES",
+      "template": "openRecoveryRequest"
+    },
+    {
+      "name": "open refuses a SESSION_EVENTS key reference",
+      "template": "openPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/keyRef/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.SESSION_EVENTS"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "journal_lease_key.journal_series",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "open refuses a Files OBJ_files key reference",
+      "template": "openPrimaryRequest",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/open/keyRef/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.OBJ_files"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "journal_lease_key.journal_series",
+          "fieldPath": [
+            {
+              "fieldName": "open"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "outer reply reuses SealingLeaseReply refusal",
+      "template": "refusal"
+    },
+    {
+      "name": "inner seal grant accepts a one-unit journal reservation",
+      "template": "sealGrant"
+    },
+    {
+      "name": "a journal seal cannot reserve a second unit",
+      "template": "sealGrant",
+      "patch": [{ "op": "replace", "path": "/seal/reservedUnits", "value": 2 }],
+      "expectedViolations": [{ "ruleId": "journal_lease_grant.one_unit", "fieldPath": [] }]
+    },
+    {
+      "name": "an open cannot enable a plaintext prefix",
+      "template": "openGrant",
+      "patch": [{ "op": "replace", "path": "/streamCutoverSequence", "value": "1" }],
+      "expectedViolations": [{ "ruleId": "uint64.const", "fieldPath": [{ "fieldName": "stream_cutover_sequence" }] }]
+    },
+    {
+      "name": "inner open grant accepts a zero stream cutover",
+      "template": "openGrant"
+    },
+    {
+      "name": "inner grant refuses a Session series on the journal key",
+      "template": "openGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/key/keyRef/seriesId/value",
+          "value": "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRSTUVWX.SESSION_EVENTS"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "journal_lease_key.journal_series",
+          "fieldPath": [
+            {
+              "fieldName": "key"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner seal grant refuses an incorrectly sized data key",
+      "template": "sealGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/dataKey",
+          "value": "AQID"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "bytes.len",
+          "fieldPath": [
+            {
+              "fieldName": "data_key"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "inner grant refuses a lifetime below 54 seconds",
+      "template": "openGrant",
+      "patch": [
+        {
+          "op": "replace",
+          "path": "/lifetime",
+          "value": "53.999999999s"
+        }
+      ],
+      "expectedViolations": [
+        {
+          "ruleId": "duration.gte_lte",
+          "fieldPath": [
+            {
+              "fieldName": "lifetime"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "grant requires a stream cutover sequence even when it is zero",
+      "template": "openGrant",
+      "failure_phase": "parse",
+      "patch": [
+        {
+          "op": "remove",
+          "path": "/streamCutoverSequence"
+        }
+      ],
+      "violations": [
+        "required field trogonai.platform.sealing.v1.JournalLeaseGrant.stream_cutover_sequence not set"
+      ]
+    }
+  ]
+}
