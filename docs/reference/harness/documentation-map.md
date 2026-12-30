@@ -42,6 +42,8 @@ command-line interface, [run your first turn](../../get-started/harness/first-tu
 | [Supported session and settings formats](/reference/harness/formats) | On-disk formats and their compatibility rules |
 | [Hosted ACP](/reference/harness/hosted-acp) | One turn with a host-owned prompt, model proxy and tools |
 | [Hosted ACP in a component](/reference/harness/hosted-wasm) | The opt-in guest for that turn, what it can reach and what the host keeps |
+| [WASM capability coverage](/reference/harness/wasm-capability-coverage) | Which profiles expose each service and how to verify the grants |
+| [WASM policy inventory](/reference/harness/wasm-policy-audit) | Decisions a component can change and limits the host enforces |
 | [Supported ACP and MCP capabilities](/reference/harness/protocols) | What the harness advertises and accepts on each wire |
 | [Headless `ask`: output, exit codes and permissions](/reference/harness/headless-output) | Output shapes, exit codes and permission flags |
 | [Rust release surface](/reference/harness/release) | Platforms, limits, artifacts and upgrade behavior |

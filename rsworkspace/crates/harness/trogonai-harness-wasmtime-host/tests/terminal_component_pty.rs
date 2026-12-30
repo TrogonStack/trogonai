@@ -38,6 +38,7 @@ use trogonai_harness_wasmtime_host::{
 const HANG_LIMIT: Duration = Duration::from_secs(300);
 const STARTUP_DIAGNOSTIC_ENV: &str = "TROGONAI_AGENT_TERMINAL_STARTUP_DIAGNOSTIC";
 const COMMAND_HELPER_ENV: &str = "TROGONAI_AGENT_TERMINAL_COMMAND_HELPER";
+const COMMAND_SECRET_ENV: &str = "TROGONAI_AGENT_TERMINAL_TEST_SECRET";
 const COMMAND_SECRET: &str = "TEST_REDACTION_VALUE";
 
 #[derive(Default)]
@@ -71,7 +72,7 @@ impl HostProviderBackend for CommandProvider {
                 tool_calls: vec![ToolCall::local(
                     ToolCallId::new("terminal-command").expect("tool call id"),
                     ToolName::new("workspace_execute").expect("tool name"),
-                    r#"{"command":"printf '%s\\n' \"$$\" > command-running.pid; printf 'API_KEY='; sleep 1; printf 'TEST_REDACTION_VALUE\nBEFORE_EXIT_OUTPUT\n'; exec sleep 30"}"#.to_owned(),
+                    r#"{"command":"printf '%s\\n' \"$$\" > command-running.pid; printf 'API_KEY='; sleep 1; printf '%s\\n%s%s%s\\n' \"$TROGONAI_AGENT_TERMINAL_TEST_SECRET\" 'BEFORE_' 'EXIT_' 'OUTPUT'; exec sleep 30"}"#.to_owned(),
                 )],
                 finish_reason: Some(FinishReason::ToolCalls),
                 ..Default::default()
@@ -217,6 +218,7 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 fn process_is_alive(pid: i32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
+        .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
 }
@@ -472,6 +474,7 @@ fn terminal_component_streams_redacted_command_output_before_exit_and_cancels_it
                 "--test-threads=1",
             ])
             .env(COMMAND_HELPER_ENV, "1")
+            .env(COMMAND_SECRET_ENV, COMMAND_SECRET)
             .env("HOME", &home.0)
             .env("TROGONAI_AGENT_HOME", &profile.0)
             .env("TERM", "xterm-256color")

@@ -38,9 +38,11 @@ also closed the provider connection.
 
 ## Conditions
 
-- The source corresponds to `9b13ab024ce20abd3b05ed9dfc0b9530157fdd32`.
-  The local builds preceded the commit. The digests below identify the
-  measured artifacts.
+- The local builds came from the working tree leading to
+  `9b13ab024ce20abd3b05ed9dfc0b9530157fdd32`. The digests below identify
+  the measured artifacts. A subsequent guest build had different bytes
+  and passed 50 hosted protocol tests separately. Its results do not
+  contribute to these timings.
 - Runs started at 00:50:38, 00:50:51, 00:51:31 UTC on 30 December 2026.
   OrbStack ran Linux 7.3.7 on ARM64 with glibc 2.41. Concurrent builds
   and other workloads shared the machine. The large variation between
@@ -64,3 +66,38 @@ also closed the provider connection.
 | Launcher | `667bfdd37ca000f494467327db5a2e1d124a2fb13d60215ac9687c477d839ec0` |
 | Hosted guest | `28985f276360bcb68fc74e5876585195f255f724f6a4ba3ec8e034b04d61964d` |
 | Container image | `a88c50361ba6461c9483a2111a016703a7db5a20aee89140c4b271b6b2a7b071` |
+
+## Cost of compiling the guest at startup
+
+A separate run at 01:11:16 UTC used the same guest file and container
+with one client over three rounds. The release launcher recognized its
+bundled guest and used precompiled code. The baseline launcher carried no
+precompiled components and compiled the file at startup. The launcher
+sizes also differ. Each condition passed 21 trials, including 12 text
+responses. The median time to first text fell by 98.6% with precompilation.
+Almost the entire difference appeared before the ACP handshake completed.
+
+| Launcher | Median handshake | Median first text | First text p95 | Round median range |
+| --- | ---: | ---: | ---: | ---: |
+| Runtime compilation | 2,805.6 ms | 2,812.9 ms | 3,147.9 ms | 2,710.7 to 2,896.6 ms |
+| Precompiled guest file | 33.4 ms | 39.9 ms | 61.9 ms | 38.7 to 44.8 ms |
+| Native control | 2.6 ms | 5.6 ms | 9.4 ms | 4.5 to 6.1 ms |
+
+The baseline launcher SHA-256 was
+`87bc19311121c9c357940ba279807619c998ca9cb22e131df261fd01166c7ddb`.
+
+## Linux x86-64 compatibility
+
+A separate release-mode cross-build ran under x86-64 emulation on the
+ARM64 host. Both native and embedded hosted ACP passed all seven scenarios.
+Each trial made one request and left no worker process. All six isolation
+checks passed. The 100 ms supervisor probe exited with status 124 before
+protocol output. This run verifies the two hosted launch paths in a
+disposable container. It does not measure native x86-64 performance or
+validate a production deployment.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| x86-64 launcher | `200456b8b22aa3cf33036d41edea7ac36a3f0c65f7608fa2d9c1d940434ca5c0` |
+| Hosted guest | `266178760e365810c02352ba112fb40cec0466e3a89eea6818171c3e4880f4ee` |
+| Container image | `57ae7aacd81fb2df224f629d34a09729f87921b20c21c2fd4d29ed467ca3f00b` |

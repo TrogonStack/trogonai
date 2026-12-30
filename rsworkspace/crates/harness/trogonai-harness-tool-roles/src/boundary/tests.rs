@@ -81,6 +81,8 @@ fn combined_inventory_rows_do_not_overstate_active_operations() {
     assert_eq!(support(Boundary::WorkspaceSearch), BoundarySupport::Active);
     assert_eq!(support(Boundary::WorkspaceFileMutation), BoundarySupport::Active);
     assert_eq!(support(Boundary::CapturedCommand), BoundarySupport::Active);
+    assert_eq!(support(Boundary::McpClient), BoundarySupport::Active);
+    assert_eq!(support(Boundary::McpInteraction), BoundarySupport::Unsupported);
     assert_eq!(support(Boundary::ProcessSpawn), BoundarySupport::Active);
     assert_eq!(support(Boundary::PtySession), BoundarySupport::Active);
     assert_eq!(support(Boundary::DesktopOpen), BoundarySupport::Active);

@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use futures_executor::block_on;
 use serde_json::Value;
@@ -255,6 +255,30 @@ fn navigate_with_deadline(services: &dyn LanguageServices, query: Query, deadlin
     }))
 }
 
+fn navigate_until(
+    services: &dyn LanguageServices,
+    query: impl Fn() -> Query,
+    ready: impl Fn(&Navigation) -> bool,
+) -> Navigation {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let mut last = None;
+    while Instant::now() < deadline {
+        let response = navigate_with_deadline(
+            services,
+            query(),
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(5)),
+        );
+        if ready(&response) {
+            return response;
+        }
+        last = Some(response);
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("language server did not become ready: {last:?}");
+}
+
 #[test]
 #[ignore = "needs target/components/trogonai-lsp.wasm and python3"]
 fn definition_references_and_hover_cross_the_component() {
@@ -334,7 +358,7 @@ fn rust_analyzer_navigation_crosses_the_component_in_a_disposable_workspace() {
     let services = workspace.open(ServerSpec {
         name: "rust-analyzer".to_owned(),
         program: "rust-analyzer".to_owned(),
-        args: vec!["--stdio".to_owned()],
+        args: Vec::new(),
         env: Vec::new(),
         extensions: vec!["rs".to_owned()],
         root_markers: vec!["Cargo.toml".to_owned()],
@@ -343,13 +367,13 @@ fn rust_analyzer_navigation_crosses_the_component_in_a_disposable_workspace() {
         min_severity: Severity::Error,
     });
     let at = |line, column| Position { line, column };
-    let definition = navigate_with_deadline(
+    let definition = navigate_until(
         services.as_ref(),
-        Query::Definition {
+        || Query::Definition {
             path: caller.clone(),
             position: at(2, 25),
         },
-        Duration::from_secs(30),
+        |response| matches!(response, Navigation::Locations { locations, .. } if !locations.is_empty()),
     );
     assert_eq!(
         definition,
@@ -363,14 +387,14 @@ fn rust_analyzer_navigation_crosses_the_component_in_a_disposable_workspace() {
         }
     );
 
-    let references = navigate_with_deadline(
+    let references = navigate_until(
         services.as_ref(),
-        Query::References {
+        || Query::References {
             path: callee.clone(),
             position: at(1, 8),
             include_declaration: true,
         },
-        Duration::from_secs(30),
+        |response| matches!(response, Navigation::Locations { locations, .. } if locations.len() >= 2),
     );
     let Navigation::Locations { locations, .. } = references else {
         panic!("expected rust-analyzer references, got {references:?}");
@@ -386,13 +410,13 @@ fn rust_analyzer_navigation_crosses_the_component_in_a_disposable_workspace() {
             .any(|location| { location.path == callee && location.start == at(1, 8) })
     );
 
-    let hover = navigate_with_deadline(
+    let hover = navigate_until(
         services.as_ref(),
-        Query::Hover {
+        || Query::Hover {
             path: workspace.file("src/lib.rs"),
             position: at(1, 8),
         },
-        Duration::from_secs(30),
+        |response| matches!(response, Navigation::Hover(text) if text.contains("parse")),
     );
     let Navigation::Hover(text) = hover else {
         panic!("expected rust-analyzer hover, got {hover:?}");
