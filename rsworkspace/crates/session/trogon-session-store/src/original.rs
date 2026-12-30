@@ -1,21 +1,23 @@
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use buffa::{Message, MessageName};
 use trogon_proto_preflight::{WireLimits, WireSchemaPool, preflight};
 
 use crate::SessionError;
 
+static SESSION_SCHEMA: LazyLock<Option<WireSchemaPool>> = LazyLock::new(|| {
+    WireSchemaPool::from_descriptor_set_json(trogonai_proto::session_contracts::FILE_DESCRIPTOR_SET_JSON).ok()
+});
+
 pub(crate) struct Wire {
-    schema: WireSchemaPool,
+    schema: &'static WireSchemaPool,
 }
 
 impl Wire {
     pub fn new() -> Result<Self, SessionError> {
         Ok(Self {
-            schema: WireSchemaPool::from_descriptor_set_json(
-                trogonai_proto::session_contracts::FILE_DESCRIPTOR_SET_JSON,
-            )
-            .map_err(|_| SessionError::MalformedWire)?,
+            schema: SESSION_SCHEMA.as_ref().ok_or(SessionError::MalformedWire)?,
         })
     }
 

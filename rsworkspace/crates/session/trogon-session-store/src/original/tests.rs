@@ -1,7 +1,27 @@
 #![allow(clippy::unwrap_used)]
 
-use super::{OriginalFields, read_varint};
-use crate::SessionError;
+use buffa::Message;
+
+use super::{OriginalFields, Wire, read_varint};
+use crate::{SessionError, wire};
+
+#[test]
+fn shared_schema_still_checks_each_original() {
+    for id in ["session-one", "session-two"] {
+        let decoder = Wire::new().unwrap();
+        let original = wire::SessionClosed {
+            session_id: id.into(),
+            ..Default::default()
+        }
+        .encode_to_vec();
+        let decoded: wire::SessionClosed = decoder.decode(&original).unwrap();
+        assert_eq!(decoded.session_id, id);
+        assert!(matches!(
+            decoder.decode::<wire::SessionClosed>(&[0x0a, 0x80]),
+            Err(SessionError::MalformedWire)
+        ));
+    }
+}
 
 #[test]
 fn original_copier_refuses_malformed_unvalidated_fields() {
