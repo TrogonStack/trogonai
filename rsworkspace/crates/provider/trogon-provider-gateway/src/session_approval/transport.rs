@@ -1,8 +1,8 @@
-//! Authenticated TLS NATS identity for one Session approval publisher role.
+//! Authenticated TLS NATS identity for one Session approval role.
 //!
 //! Operators supply an explicit `tls://host:port`, absolute credential or client certificate paths,
 //! and optional absolute CA. This module never provisions JetStream history and
-//! never admits the read-only approval identity.
+//! keeps reader connections separate from the publisher path.
 
 mod constants;
 #[cfg(test)]
@@ -28,8 +28,24 @@ use constants::NATS_TIMEOUT;
 ///
 /// Binds to the deployment-provisioned stream only. Connection and history
 /// failures stay distinct from identity validation.
-pub(super) async fn open(
-    args: &super::Args,
+pub(super) async fn open_publisher(
+    args: &super::Connection,
+    tenant: &TenantAccount,
+    role: ApprovalRole,
+) -> Result<AttemptApprovals, SessionApprovalError> {
+    require_publisher(role)?;
+    open(args, tenant, role).await
+}
+
+pub(super) async fn open_reader(
+    args: &super::Connection,
+    tenant: &TenantAccount,
+) -> Result<AttemptApprovals, SessionApprovalError> {
+    open(args, tenant, ApprovalRole::ReadOnly).await
+}
+
+async fn open(
+    args: &super::Connection,
     tenant: &TenantAccount,
     role: ApprovalRole,
 ) -> Result<AttemptApprovals, SessionApprovalError> {
@@ -38,7 +54,7 @@ pub(super) async fn open(
         (None, Some(cert), Some(key)) => Identity::MutualTls { cert, key },
         _ => return Err(SessionApprovalError::InvalidIdentity),
     };
-    let (config, inbox) = publisher_identity(&args.nats_url, identity, args.ca.as_deref(), tenant, role)?;
+    let (config, inbox) = role_identity(&args.nats_url, identity, args.ca.as_deref(), tenant, role)?;
     trogon_provider_gateway::operator::validate_nats_security(&config)
         .map_err(|_| SessionApprovalError::InvalidIdentity)?;
     let client = connect_once_with_inbox_prefix(&config, config.auth.clone(), NATS_TIMEOUT, &inbox)
@@ -55,14 +71,13 @@ enum Identity<'a> {
     MutualTls { cert: &'a Path, key: &'a Path },
 }
 
-fn publisher_identity(
+fn role_identity(
     url: &str,
     identity: Identity<'_>,
     ca: Option<&Path>,
     tenant: &TenantAccount,
     role: ApprovalRole,
 ) -> Result<(NatsConfig, DottedNatsToken), SessionApprovalError> {
-    require_publisher(role)?;
     refuse_ambient_tls_disabled()?;
     let server = broker_server(url)?;
     let file = |path: &Path| absolute_file(path).map(|p| Location::Path(p.to_path_buf()));

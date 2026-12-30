@@ -40,12 +40,17 @@ async fn main() -> Result<(), error::Error> {
             &command,
             cli::Command::SessionApprovalConfig { .. }
                 | cli::Command::SessionApproval(_)
+                | cli::Command::SessionWorkerCheck(_)
                 | cli::Command::ServeClaude { .. }
                 | cli::Command::ServeLlm { .. }
         ) {
             init_runtime();
         }
         let result: Result<(), error::Error> = match command {
+            cli::Command::SessionWorkerCheck(connection) => {
+                trogon_std::tls::install_default_crypto_provider();
+                return session_approval::check_worker(connection).await.map_err(Into::into);
+            }
             cli::Command::SessionApproval(args) => {
                 trogon_std::tls::install_default_crypto_provider();
                 return session_approval::run(args).await.map_err(Into::into);

@@ -83,9 +83,13 @@ impl Issued {
         let reader = AttemptApprovals::open(&broker.approval_reader().await, self.launch.tenant.clone())
             .await
             .unwrap();
-        let launch = reader.watch_launch(self.launch.clone()).await.unwrap();
-        let primary = reader.watch_primary(self.primary.clone()).await.unwrap();
+        let (launch, primary) = reader
+            .watch_worker(self.launch.clone(), self.primary.clone())
+            .await
+            .unwrap();
         assert!(!launch.live.same_channel(&primary.live));
+        assert!(*launch.live.borrow());
+        assert!(*primary.live.borrow());
         (launch, primary)
     }
 

@@ -379,3 +379,30 @@ fn command_bytes_respect_the_session_wire_limit() {
         Err(SessionApprovalError::InvalidInput)
     ));
 }
+
+#[test]
+fn worker_check_requires_one_exact_attempt_and_tenant() {
+    let other = tenant();
+    let account = tenant();
+    let (supervisor, confirmation) = pair();
+    let mut input = json!({
+        "tenant": account.as_str(), "namespace": "workspace", "session_id": "session",
+        "launch": launch_decision(&supervisor, &confirmation)["launch"],
+        "primary": {
+            "attempt": "attempt-1", "reader": principal(), "audience": "model-access",
+            "plan_digest": hex32(9), "model": "gpt-test", "driver": driver()
+        }
+    });
+    let parse = |record: &serde_json::Value, tenant: &TenantAccount| {
+        super::parse_worker(&serde_json::to_vec(record).unwrap(), tenant)
+    };
+    let (launch, primary) = parse(&input, &account).unwrap();
+    assert_eq!(launch.key, primary.key);
+    assert_eq!(launch.attempt, primary.attempt);
+    assert!(parse(&input, &other).is_err());
+    input["primary"]["attempt"] = json!("attempt-2");
+    assert!(parse(&input, &account).is_err());
+    input["primary"]["attempt"] = json!("attempt-1");
+    input["role"] = json!("launch");
+    assert!(parse(&input, &account).is_err());
+}

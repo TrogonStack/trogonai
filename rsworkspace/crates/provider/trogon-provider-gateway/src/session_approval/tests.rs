@@ -90,3 +90,29 @@ fn session_approval_rejects_trailing_documents_and_limits_reads() {
     ));
     assert_eq!(cursor.position(), MAX_DECISION_BYTES + 1);
 }
+
+#[test]
+fn worker_check_has_no_publisher_options() {
+    let args = [
+        "trogon-provider-gateway",
+        "session-worker-check",
+        "--tenant",
+        "account",
+        "--nats-url",
+        "tls://localhost:4222",
+        "--creds",
+        "/reader.creds",
+    ];
+    assert!(matches!(
+        Cli::try_parse_from(args).unwrap().command,
+        Some(Command::SessionWorkerCheck(_))
+    ));
+    for extra in [
+        ["--role", "launch"],
+        ["--role", "reader"],
+        ["revoke", "--revision"],
+        ["approve", "--expires-at-ms"],
+    ] {
+        assert!(Cli::try_parse_from(args.into_iter().chain(extra)).is_err());
+    }
+}

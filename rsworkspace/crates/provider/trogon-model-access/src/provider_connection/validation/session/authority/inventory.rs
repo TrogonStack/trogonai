@@ -11,6 +11,7 @@ mod plan_sources;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod worker;
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 

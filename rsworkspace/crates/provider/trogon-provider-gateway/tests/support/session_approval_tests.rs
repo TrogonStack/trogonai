@@ -1,4 +1,7 @@
-//! Packaged `session-approval` CLI against restricted mTLS JetStream identities.
+//! Packaged Session approval publisher and worker-check CLIs against restricted mTLS JetStream identities.
+
+#[path = "worker_check_tests.rs"]
+mod worker_check_tests;
 
 use std::path::Path;
 use std::process::Stdio;
@@ -83,47 +86,55 @@ fn approval_stdin(tenant: &str) -> Vec<u8> {
     .expect("encode approval stdin")
 }
 
-fn session_approval(config: &NatsConfig, tenant: &str, role: &str) -> Command {
-    let (ca, cert, key) = tls_paths(config);
-    let url = nats_url(config);
+fn gateway_command() -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_trogon-provider-gateway"));
     command
         .env_clear()
         .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .args([
-            "session-approval",
-            "--tenant",
-            tenant,
-            "--role",
-            role,
-            "--nats-url",
-            &url,
-            "--ca",
-            ca.to_str().expect("utf-8 ca path"),
-            "--client-cert",
-            cert.to_str().expect("utf-8 client cert path"),
-            "--client-key",
-            key.to_str().expect("utf-8 client key path"),
-        ]);
+        .stderr(Stdio::piped());
     if let Some(profile) = SystemEnv.var_os("LLVM_PROFILE_FILE") {
         command.env("LLVM_PROFILE_FILE", profile);
     }
     command
 }
 
+fn tls_identity_args(config: &NatsConfig, tenant: &str) -> [String; 10] {
+    let (ca, cert, key) = tls_paths(config);
+    let url = nats_url(config);
+    [
+        "--tenant".into(),
+        tenant.into(),
+        "--nats-url".into(),
+        url,
+        "--ca".into(),
+        ca.to_str().expect("utf-8 ca path").into(),
+        "--client-cert".into(),
+        cert.to_str().expect("utf-8 client cert path").into(),
+        "--client-key".into(),
+        key.to_str().expect("utf-8 client key path").into(),
+    ]
+}
+
+fn session_approval(config: &NatsConfig, tenant: &str, role: &str) -> Command {
+    let mut command = gateway_command();
+    command.arg("session-approval");
+    command.args(tls_identity_args(config, tenant));
+    command.args(["--role", role]);
+    command
+}
+
 async fn run(command: &mut Command, stdin: &[u8]) -> std::process::Output {
-    let mut child = command.spawn().expect("spawn session-approval");
+    let mut child = command.spawn().expect("spawn gateway command");
     {
-        let mut input = child.stdin.take().expect("session-approval stdin");
-        input.write_all(stdin).await.expect("write session-approval stdin");
+        let mut input = child.stdin.take().expect("gateway command stdin");
+        input.write_all(stdin).await.expect("write gateway command stdin");
     }
     timeout(DEADLINE, child.wait_with_output())
         .await
-        .expect("session-approval finished before deadline")
-        .expect("session-approval wait")
+        .expect("gateway command finished before deadline")
+        .expect("gateway command wait")
 }
 
 fn assert_json_only(stdout: &[u8], expected: Value) {
@@ -142,8 +153,10 @@ fn assert_failed_without_echo(output: &std::process::Output, forbidden: &[&str])
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        !stdout.contains("\"action\":\"approved\"") && !stdout.contains("\"action\":\"revoked\""),
-        "failed run must not report an approval action"
+        !stdout.contains("\"action\":\"approved\"")
+            && !stdout.contains("\"action\":\"revoked\"")
+            && !stdout.contains("\"approvals\":\"live\""),
+        "failed run must not report a successful approval outcome"
     );
     for value in forbidden {
         assert!(!stdout.contains(value), "stdout must not echo rejected input");
@@ -162,29 +175,38 @@ async fn stream_messages(js: &async_nats::jetstream::Context) -> u64 {
         .messages
 }
 
-async fn fixture() -> (TlsJetStreamCluster, TenantAccount, NatsConfig, NatsConfig, NatsConfig) {
-    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).expect("tenant account");
-    let source = NatsToken::new(SOURCE).expect("source identity");
-    let turn = NatsToken::new(TURN).expect("turn identity");
-    let cluster = TlsJetStreamCluster::start(&[
-        (source.clone(), role_permissions(&tenant, ApprovalRole::Source)),
-        (turn.clone(), role_permissions(&tenant, ApprovalRole::Turn)),
-    ])
-    .await;
-
+async fn provisioned_cluster(
+    users: &[(NatsToken, Value)],
+    tenant: &TenantAccount,
+) -> (TlsJetStreamCluster, NatsConfig) {
+    let cluster = TlsJetStreamCluster::start(users).await;
     let admin = NatsToken::new(ADMIN).expect("admin identity");
     let admin_config = cluster.config(&admin).expect("admin certificate");
-    let source_config = cluster.config(&source).expect("source certificate");
-    let turn_config = cluster.config(&turn).expect("turn certificate");
     let admin_client = connect_once(&admin_config, admin_config.auth.clone(), Duration::from_secs(5))
         .await
         .expect("admin connect");
     let js = async_nats::jetstream::new(admin_client);
-    js.create_stream(approval_stream_config(&tenant))
+    js.create_stream(approval_stream_config(tenant))
         .await
         .expect("provision approval stream via admin only");
     assert_eq!(stream_messages(&js).await, 0);
+    (cluster, admin_config)
+}
 
+async fn fixture() -> (TlsJetStreamCluster, TenantAccount, NatsConfig, NatsConfig, NatsConfig) {
+    let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).expect("tenant account");
+    let source = NatsToken::new(SOURCE).expect("source identity");
+    let turn = NatsToken::new(TURN).expect("turn identity");
+    let (cluster, admin_config) = provisioned_cluster(
+        &[
+            (source.clone(), role_permissions(&tenant, ApprovalRole::Source)),
+            (turn.clone(), role_permissions(&tenant, ApprovalRole::Turn)),
+        ],
+        &tenant,
+    )
+    .await;
+    let source_config = cluster.config(&source).expect("source certificate");
+    let turn_config = cluster.config(&turn).expect("turn certificate");
     (cluster, tenant, admin_config, source_config, turn_config)
 }
 
