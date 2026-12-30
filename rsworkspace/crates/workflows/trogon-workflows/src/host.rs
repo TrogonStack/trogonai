@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, Write};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::journal::{Dispatch, DispatchError, Start};
@@ -8,6 +9,10 @@ use crate::recipe::Node;
 use crate::runtime::Request;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
+use tempfile::TempDir;
+
+mod sandbox;
+use sandbox::FileTools;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +21,10 @@ struct Profile {
     model: String,
     #[serde(default)]
     allowed_models: Vec<String>,
+    #[serde(default, skip_serializing_if = "FileTools::is_empty")]
+    tools: FileTools,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    workspace_files: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -24,6 +33,7 @@ pub struct Host(BTreeMap<String, Profile>);
 impl Host {
     fn select<'a>(&'a self, agent: &str, model: Option<&'a str>) -> Result<(&'a Profile, &'a str)> {
         let profile = self.0.get(agent).context("unknown workflow agent")?;
+        profile.tools.validate_files(&profile.workspace_files)?;
         let selected = model.unwrap_or(&profile.model);
         ensure!(
             !profile.system.trim().is_empty()
@@ -73,11 +83,14 @@ impl<'a> AgentDispatch<'a> {
 impl Dispatch for AgentDispatch<'_> {
     fn dispatch(&self, request: &Request, stdout: File) -> Result<String, DispatchError> {
         let mut cmd = Command::new("trogonai-agent");
-        cmd.args(["ask", "--no-save"]);
-        self.host
-            .configure(&mut cmd, request)
+        let workspace = self
+            .host
+            .configure(&mut cmd, request, false)
             .map_err(DispatchError::NotStarted)?;
-        if !self.use_local_context {
+        if let Some(dir) = &workspace {
+            sandbox::standalone(&mut cmd, dir).map_err(DispatchError::NotStarted)?;
+        }
+        if !self.use_local_context || workspace.is_some() {
             cmd.args(["--config=context=false", "--no-skills"]);
         }
         launch(cmd, request, stdout)
@@ -96,20 +109,23 @@ impl Host {
         &self,
         request: &Request,
         stdout: File,
-        home: &std::path::Path,
-        binary: &std::path::Path,
+        home: &Path,
+        binary: &Path,
     ) -> Result<SessionResult, DispatchError> {
         let mut isolated = Command::new(binary);
-        isolated.arg("ask");
-        self.configure(&mut isolated, request)
+        let workspace = self
+            .configure(&mut isolated, request, true)
             .map_err(DispatchError::NotStarted)?;
+        if let Some(dir) = &workspace {
+            sandbox::separate(dir, home).map_err(DispatchError::NotStarted)?;
+        }
         isolated
             .args(["--json", "--config=context=false", "--no-skills"])
             .env_clear()
             .env("HOME", home)
             .env("TROGONAI_AGENT_AUTO_UPGRADE", "0")
             .env("TROGONAI_AGENT_HOME", home.join(".trogonai-agent"))
-            .current_dir(home);
+            .current_dir(workspace.as_ref().map_or(home, TempDir::path));
         let result = launch(isolated, request, stdout)?;
         let session: SessionResult = serde_json::from_str(&result)
             .context("invalid session receipt")
@@ -120,24 +136,22 @@ impl Host {
         Ok(session)
     }
 
-    fn configure(&self, cmd: &mut Command, request: &Request) -> Result<()> {
+    fn configure(&self, cmd: &mut Command, request: &Request, save: bool) -> Result<Option<TempDir>> {
         let (profile, model) = self.select(&request.agent, request.model.as_deref())?;
-        cmd.args([
-            "--no-color",
-            "--max-duration=600",
-            "--permission-mode=ask",
-            "--deny=*",
-            // Web fetch uses exact domain rules and bypasses wildcard permission matching.
-            "--tools=-shell,-web_fetch",
-            "--system",
-            &profile.system,
-            "--model",
-            model,
-        ]);
+        if !profile.tools.is_empty() {
+            cmd.arg("--no-additional-dirs");
+        }
+        cmd.arg("ask");
+        if !save {
+            cmd.arg("--no-save");
+        }
+        cmd.args(["--no-color", "--max-duration=600", "--permission-mode=ask", "--deny=*"]);
+        let workspace = profile.tools.configure(cmd, &profile.workspace_files)?;
+        cmd.args(["--system", &profile.system, "--model", model]);
         if let Some(effort) = &request.effort {
             cmd.args(["--effort", effort]);
         }
-        Ok(())
+        Ok(workspace)
     }
 }
 
@@ -173,3 +187,6 @@ fn collect(mut child: std::process::Child, request: &Request, mut stdout: File) 
     ensure!(bytes.len() <= 1_048_576, "agent result exceeds 1 MiB");
     Ok(String::from_utf8(bytes)?)
 }
+
+#[cfg(test)]
+mod tests;

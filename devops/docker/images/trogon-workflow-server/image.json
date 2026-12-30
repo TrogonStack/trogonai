@@ -1,0 +1,13 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-workflow-server:trogon-workflow-server",
+    "trogon-workflows:trogon-workflows",
+    "trogonai-harness-cli:trogonai-agent"
+  ],
+  "tools": [
+    "rust",
+    "buf",
+    "github:bytecodealliance/wasm-tools"
+  ]
+}

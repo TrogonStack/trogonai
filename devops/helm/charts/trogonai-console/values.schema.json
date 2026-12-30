@@ -367,7 +367,8 @@
                 "VITE_PROVIDER_CONSOLE_ORIGIN",
                 "TROGONAI_CONSOLE_LISTEN_PORT",
                 "TROGONAI_PROVIDER_RELAY_PORT",
-                "TROGONAI_CONSOLE_PROXY_CA_FILE"
+                "TROGONAI_CONSOLE_PROXY_CA_FILE",
+                "TROGONAI_WORKFLOWS_UPSTREAM_URL"
               ]
             }
           }
@@ -614,6 +615,86 @@
       "items": {
         "type": "object"
       }
+    },
+    "workflows": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "port": {
+          "$ref": "#/properties/relay/properties/port"
+        },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repository": {
+              "$ref": "#/properties/serviceImage/properties/repository"
+            },
+            "tag": {
+              "type": "string"
+            },
+            "digest": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "repository",
+            "tag",
+            "digest"
+          ]
+        },
+        "existingClaim": {
+          "$ref": "#/properties/natsTLS/properties/existingSecret"
+        },
+        "configSecret": {
+          "$ref": "#/properties/natsTLS/properties/existingSecret"
+        },
+        "agentSettingsSecret": {
+          "$ref": "#/properties/natsTLS/properties/existingSecret"
+        },
+        "nats": {
+          "$ref": "#/properties/relay/properties/nats"
+        },
+        "resources": {
+          "$ref": "#/properties/relay/properties/resources"
+        }
+      },
+      "required": [
+        "enabled",
+        "port",
+        "image",
+        "existingClaim",
+        "configSecret",
+        "agentSettingsSecret",
+        "nats",
+        "resources"
+      ],
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "image": {
+            "$ref": "#/properties/serviceImage"
+          },
+          "existingClaim": {
+            "minLength": 1
+          },
+          "configSecret": {
+            "minLength": 1
+          },
+          "agentSettingsSecret": {
+            "minLength": 1
+          }
+        }
+      }
     }
   },
   "allOf": [
@@ -724,6 +805,7 @@
     "tolerations",
     "affinity",
     "natsAdministration",
-    "extraContainers"
+    "extraContainers",
+    "workflows"
   ]
 }
