@@ -2,6 +2,7 @@
 #MISE description="Verify local Team handoffs with a model executable"
 #USAGE flag "--all" help="Include both Session ownership paths, signed decline, assignment withdrawal and host replacement"
 #USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
+#USAGE flag "--channel-post" help="Run only the packaged signed channel post and denial cases"
 #USAGE flag "--decline" help="Also verify that a signed decline skips the reviewer model"
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
 #
@@ -22,20 +23,30 @@ cases=(
   ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls
 )
 decline_case=ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls
-withdrawn_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls
+author_only_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls
 APPLE="${usage_apple:-false}"
 HOST_REPLACEMENT="${usage_host_replacement:-false}"
 DECLINE="${usage_decline:-false}"
+CHANNEL_POST="${usage_channel_post:-false}"
 scratch=""
 agent=""
 
-if [[ "${usage_all:-false}" == "true" ]]; then
+if [[ "$CHANNEL_POST" == "true" ]]; then
+  if [[ "${usage_all:-false}" == "true" || "$HOST_REPLACEMENT" == "true" || "$DECLINE" == "true" ]]; then
+    printf '%s\n' '--channel-post cannot be combined with managed Session options' >&2
+    exit 1
+  fi
+  TEST_TARGET="//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
+  # A denied post ends the turn before either Session calls the model.
+  author_only_case=packaged_run_post_denial_leaves_the_channel_empty
+  cases=(packaged_run_post_commits_one_shared_post_and_private_ack "$author_only_case")
+elif [[ "${usage_all:-false}" == "true" ]]; then
   HOST_REPLACEMENT=true
   DECLINE=true
   cases+=(
     ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls
     ready_pair_joined_rpc_two_owned_guests_managed_over_tls
-    "$withdrawn_case"
+    "$author_only_case"
   )
 fi
 
@@ -95,7 +106,7 @@ compile_apple_agent() {
 # Only emit fixed diagnostics. A failed assertion in the raw Bazel stream
 # may include a prompt. A signed decline must skip the reviewer entirely.
 require_results() {
-  awk -v expected="${cases[*]}" -v decline="$decline_case" -v withdrawn="$withdrawn_case" '
+  awk -v expected="${cases[*]}" -v decline="$decline_case" -v author_only="$author_only_case" '
     BEGIN {
       count = split(expected, names, " ")
       for (i = 1; i <= count; ++i) wanted[names[i]] = 1
@@ -122,8 +133,8 @@ require_results() {
       if (ignored) reject("live handoff reported ignored tests")
       if (!ok || summaries != 1 || failed || passed != count) reject("unexpected live handoff test results")
       for (name in wanted) {
-        reviews = (name == decline || name == withdrawn ? 0 : 1)
-        replies = (name == withdrawn ? 0 : 1)
+        reviews = (name == decline || name == author_only ? 0 : 1)
+        replies = (name == author_only ? 0 : 1)
         if (seen[name] != 1 || calls[name, "author"] != 1 ||
             calls[name, "session-remy"] + 0 != reviews || calls[name, "session-quinn"] + 0 != replies)
           reject("missing real-model completions or duplicate calls in " name)
@@ -156,7 +167,10 @@ if [[ "$DECLINE" == "true" ]]; then
   completion_count=$((completion_count - 1))
   printf '%s\n' 'Checking that a signed decline skips the reviewer model...'
 fi
-if [[ "$HOST_REPLACEMENT" == "true" ]]; then
+if [[ "$CHANNEL_POST" == "true" ]]; then
+  completion_count=$((completion_count - 2))
+  printf '%s\n' 'Checking signed channel posting, private acknowledgment and denial over TLS...'
+elif [[ "$HOST_REPLACEMENT" == "true" ]]; then
   printf '%s\n' 'Checking autonomous delivery, signed review, lost-response recovery and sender-worker loss across host replacement over TLS...'
 else
   printf '%s\n' 'Checking autonomous delivery, signed review and lost-response recovery over TLS...'

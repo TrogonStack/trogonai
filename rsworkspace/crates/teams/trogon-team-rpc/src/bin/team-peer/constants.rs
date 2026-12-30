@@ -15,3 +15,5 @@ pub(super) const WORKER_BACKOFF: Duration = Duration::from_secs(1);
 pub(super) const QUEUE_BACKOFF: Duration = Duration::from_secs(2);
 /// How often a waiting sender renews its attachment lease.
 pub(super) const SENDER_HEARTBEAT: Duration = Duration::from_secs(3);
+/// Maximum size of one execution owner registration on standard input.
+pub(super) const MAX_REGISTRATION_BYTES: u64 = 16 * 1024;

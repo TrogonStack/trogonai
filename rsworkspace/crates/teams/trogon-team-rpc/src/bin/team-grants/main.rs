@@ -53,6 +53,8 @@ struct Options {
 enum Grant {
     Peer,
     Channel,
+    /// Post as an existing member without channel discovery, reads or membership changes.
+    ChannelPost,
     /// General work claims and renewals. Excludes private assignments.
     Work,
     /// Private claims only. Excludes ordinary claims and renewals.
@@ -141,6 +143,12 @@ fn render(options: Options) -> Result<PermissionBlock> {
         match grant {
             Grant::Peer => publish.extend(peer.publish_allow().iter().cloned()),
             Grant::Channel => publish.extend(channel_publish_subjects(&account, &principal)?),
+            Grant::ChannelPost => publish.push(
+                channel_publish_subjects(&account, &principal)?
+                    .into_iter()
+                    .find(|subject| subject.ends_with(".PostToChannel"))
+                    .context("missing channel post method")?,
+            ),
             Grant::Work => {
                 // The service also registers ClaimPrivateWork for dedicated workers.
                 publish.extend(
@@ -181,6 +189,10 @@ fn unique_grants(grants: &[Grant]) -> Result<BTreeSet<Grant>> {
     for grant in grants {
         ensure!(selected.insert(*grant), "duplicate --grant");
     }
+    ensure!(
+        !(selected.contains(&Grant::Channel) && selected.contains(&Grant::ChannelPost)),
+        "cannot combine --grant channel with --grant channel-post"
+    );
     ensure!(
         !(selected.contains(&Grant::Work) && selected.contains(&Grant::PrivateRole)),
         "cannot combine --grant work with --grant private-role"

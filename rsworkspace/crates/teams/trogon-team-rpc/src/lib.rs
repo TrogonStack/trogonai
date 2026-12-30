@@ -31,7 +31,7 @@ pub use channel_client::{
 pub use connection::{authenticated_client, authenticated_worker};
 pub use connector::{
     ClaimedAssignment, ExpectedAssignment, ExpectedReply, acknowledge as acknowledge_managed_batch,
-    reserve_managed_turn, run_attached, run_attached_reply, run_claimed,
+    reserve_managed_turn, run_attached, run_attached_post, run_attached_reply, run_claimed,
 };
 pub use constants::{
     TEAM_CHANNEL_AGENT_METHODS, TEAM_CHANNEL_SERVICE_NAME, TEAM_INPUT_AGENT_METHODS, TEAM_INPUT_PERSON_METHODS,

@@ -1,4 +1,5 @@
 mod constants;
+#[path = "../common/operations_reader.rs"]
 mod operations_reader;
 mod post_digests;
 #[path = "../common/report.rs"]

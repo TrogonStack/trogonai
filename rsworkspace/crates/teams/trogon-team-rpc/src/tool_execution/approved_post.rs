@@ -6,6 +6,7 @@ use anyhow::{Result, anyhow, ensure};
 use buffa::Message as _;
 use trogon_team::{ChannelScope, IdempotencyKey};
 use trogon_team_nats::{ProvisionedToolOperation, ToolOperationInventory};
+use trogonai_proto::peers::v1alpha1 as peer;
 use trogonai_proto::teams::{PostToChannelRequest, PostToChannelResponse};
 
 use super::ExactToolExecutionOwner;
@@ -82,6 +83,11 @@ impl RegisteredChannelPost<'_> {
         check_turn(self.owner.operation(), native_session, handoff)
     }
 
+    /// Deny unless the attached operation names this live reservation.
+    pub(crate) fn require_reservation(&self, attachment: &peer::AttachmentRef, attempt: u64) -> anyhow::Result<()> {
+        check_reservation(self.owner.operation(), attachment, attempt)
+    }
+
     /// Report success to the requesting Session only for a complete receipt.
     pub(crate) async fn post_for_session(self) -> Result<()> {
         let expected = self
@@ -128,6 +134,22 @@ fn check_turn(operation: &ProvisionedToolOperation, native_session: &str, handof
     ensure!(
         operation.native_session_id == native_session && operation.handoff_id == handoff,
         "channel turn mismatch"
+    );
+    Ok(())
+}
+
+fn check_reservation(
+    operation: &ProvisionedToolOperation,
+    attachment: &peer::AttachmentRef,
+    attempt: u64,
+) -> Result<()> {
+    ensure!(
+        attachment.peer_id.as_deref() == Some(operation.peer_id.as_str())
+            && attachment.connector_id.as_deref() == Some(operation.connector_id.as_str())
+            && attachment.generation == Some(operation.generation)
+            && operation.reserved_turn == attempt
+            && attempt > 0,
+        "channel reservation mismatch"
     );
     Ok(())
 }

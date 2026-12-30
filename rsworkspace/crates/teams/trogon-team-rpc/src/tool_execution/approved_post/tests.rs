@@ -106,6 +106,52 @@ fn turn_requires_the_exact_native_session_and_handoff() -> Result<()> {
     Ok(())
 }
 
+fn attachment() -> peer::AttachmentRef {
+    peer::AttachmentRef {
+        peer_id: Some("peer-remy".into()),
+        connector_id: Some("connector-1".into()),
+        generation: Some(1),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn reservation_requires_the_exact_attachment_and_attempt() -> Result<()> {
+    let op = operation();
+    check_reservation(&op, &attachment(), 1)?;
+    assert!(check_reservation(&op, &attachment(), 2).is_err());
+    assert!(check_reservation(&op, &attachment(), 0).is_err());
+    for mismatch in [
+        peer::AttachmentRef {
+            peer_id: Some("other".into()),
+            ..attachment()
+        },
+        peer::AttachmentRef {
+            connector_id: Some("other".into()),
+            ..attachment()
+        },
+        peer::AttachmentRef {
+            generation: Some(2),
+            ..attachment()
+        },
+        peer::AttachmentRef {
+            peer_id: None,
+            ..attachment()
+        },
+        peer::AttachmentRef {
+            connector_id: None,
+            ..attachment()
+        },
+        peer::AttachmentRef {
+            generation: None,
+            ..attachment()
+        },
+    ] {
+        assert!(check_reservation(&op, &mismatch, 1).is_err());
+    }
+    Ok(())
+}
+
 #[test]
 fn session_reports_posted_only_for_the_committed_revision_and_message() -> Result<()> {
     let receipt = |revision, id: Option<&str>| PostToChannelResponse {

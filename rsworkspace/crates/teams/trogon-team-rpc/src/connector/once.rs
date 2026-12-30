@@ -6,16 +6,19 @@
 #[cfg(test)]
 mod tests;
 
+use std::future::Future;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use super::acknowledgment::transient_receipt_error;
 use anyhow::{Result, anyhow, ensure};
-use std::sync::atomic::{AtomicBool, Ordering};
 use tokio::time::{Instant, Interval, MissedTickBehavior, interval, timeout, timeout_at};
 use trogon_peer::{MessageId, PeerId};
 use trogon_peer_nats::{PeerRequestError, PeerRpcClient, PeerRpcClientError};
 use trogonai_proto::peers::v1alpha1 as peer;
 
-use super::{HandoffCapacityError, acknowledge, deliver, heartbeat, prepare, report_presence};
+use super::{HandoffCapacityError, acknowledge, deliver_with_attempt, heartbeat, prepare, report_presence};
 use crate::constants::{HEARTBEAT, POLL, ROSTER_PAGE_BOUND, TURN_TIMEOUT};
+use crate::{AcpTurn, RegisteredChannelPost};
 
 /// Sender pin for one managed reply: the original request, the reviewer who must
 /// send it, and the live attachment that must be the exact recipient.
@@ -45,6 +48,11 @@ pub(crate) enum OnceMode<'a> {
     /// Consume only an original assignment from this trusted sender.
     ExpectedAssignment {
         pin: &'a ExpectedAssignment,
+    },
+    /// Consume only the exact original handoff from this sender.
+    ExpectedPost {
+        handoff: &'a MessageId,
+        sender: &'a PeerId,
     },
 }
 
@@ -141,14 +149,25 @@ impl OnceMode<'_> {
             }
             Self::CliReply(pin) | Self::OwnedReply(pin) => pin.accept_prepared(attachment, prepared),
             Self::ExpectedAssignment { pin } => pin.accept_prepared(attachment, prepared),
+            Self::ExpectedPost { handoff, sender } => {
+                let (batch, message) = singleton(attachment, prepared)?;
+                let original = &message.metadata;
+                ensure!(
+                    original.reply_to_message_id.is_none()
+                        && original.message_id.as_deref() == Some(handoff.as_str())
+                        && original.sender_peer_id.as_deref() == Some(sender.as_str()),
+                    "post does not match the expected handoff"
+                );
+                Ok((batch, message))
+            }
         }
     }
 
-    /// Reply modes share one monotonic presentation deadline. Unpinned and
-    /// expected-assignment workers keep waiting for an original.
+    /// Reply and post modes share one monotonic presentation deadline. Unpinned
+    /// and expected-assignment workers keep waiting for an original.
     fn presentation_deadline(self) -> Option<Instant> {
         match self {
-            Self::CliReply(_) | Self::OwnedReply(_) => Some(Instant::now() + TURN_TIMEOUT),
+            Self::CliReply(_) | Self::OwnedReply(_) | Self::ExpectedPost { .. } => Some(Instant::now() + TURN_TIMEOUT),
             Self::Unpinned | Self::ExpectedAssignment { .. } => None,
         }
     }
@@ -200,6 +219,51 @@ pub async fn run_attached_reply(
     run_attached_once_confirmed(rpc, attachment, OnceMode::CliReply(&expected), prompt).await
 }
 
+/// Wait for one pinned original, reserve the turn, register the channel post
+/// with that exact attempt, then prompt through the bound ACP Session. A
+/// previously committed reply skips registration. Success confirms that
+/// the sender acknowledged the reply, even if no post was requested.
+pub async fn run_attached_post<'a, F, Fut>(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    handoff: MessageId,
+    sender: PeerId,
+    turn: &mut AcpTurn,
+    register: F,
+) -> Result<()>
+where
+    F: FnOnce(u64) -> Fut,
+    Fut: Future<Output = Result<RegisteredChannelPost<'a>>>,
+{
+    ensure!(
+        attachment.peer_id.as_deref().is_some_and(|id| id != sender.as_str()),
+        "invalid sender"
+    );
+    ensure!(
+        attachment.connector_id.as_deref().is_some_and(|id| !id.is_empty())
+            && attachment.generation.is_some_and(|n| n > 0),
+        "invalid attachment"
+    );
+    let mut register = Some(register);
+    run_attached_once_with_attempt(
+        rpc,
+        attachment,
+        OnceMode::ExpectedPost {
+            handoff: &handoff,
+            sender: &sender,
+        },
+        async |id, frame, attempt| {
+            let register = register
+                .take()
+                .ok_or_else(|| anyhow!("channel post registration already consumed"))?;
+            let post = register(attempt).await?;
+            post.require_reservation(attachment, attempt)?;
+            turn.prompt_with_registered_post(id, frame, post).await
+        },
+    )
+    .await
+}
+
 /// Process one dedicated presentation and wait for acknowledgment if it generated a reply.
 pub(crate) async fn run_attached_once_confirmed<F>(
     rpc: &PeerRpcClient,
@@ -209,6 +273,22 @@ pub(crate) async fn run_attached_once_confirmed<F>(
 ) -> Result<()>
 where
     F: AsyncFnMut(&str, &str) -> Result<String>,
+{
+    run_attached_once_with_attempt(rpc, attachment, mode, async |id, frame, _attempt| {
+        prompt(id, frame).await
+    })
+    .await
+}
+
+/// Process one dedicated presentation with the validated reserved attempt.
+async fn run_attached_once_with_attempt<F>(
+    rpc: &PeerRpcClient,
+    attachment: &peer::AttachmentRef,
+    mode: OnceMode<'_>,
+    mut prompt: F,
+) -> Result<()>
+where
+    F: AsyncFnMut(&str, &str, u64) -> Result<String>,
 {
     let capability = peer::DeliveryCapability::DELIVERY_CAPABILITY_AUTONOMOUS_IDLE_WAKE;
     report_presence(rpc, attachment, capability, true, None).await?;
@@ -239,10 +319,11 @@ where
                 observe_reviewer(rpc, attachment, &pin.reviewer, Visibility::Present).await?;
             }
             let mut remaining = 1;
-            let committed = match deliver(rpc, attachment, batch, message, &mut remaining, &mut prompt).await {
-                Err(error) if error.is::<HandoffCapacityError>() => continue,
-                result => result?,
-            };
+            let committed =
+                match deliver_with_attempt(rpc, attachment, batch, message, &mut remaining, &mut prompt).await {
+                    Err(error) if error.is::<HandoffCapacityError>() => continue,
+                    result => result?,
+                };
             reply_committed.store(committed.is_some(), Ordering::Relaxed);
             acknowledge(rpc, attachment, batch).await?;
             let Some(reply_id) = committed else {

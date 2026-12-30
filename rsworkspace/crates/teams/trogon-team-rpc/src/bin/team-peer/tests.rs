@@ -611,6 +611,95 @@ fn await_reply_requires_from_reply_to_and_acp_prefix() -> Result<()> {
 }
 
 #[test]
+fn run_post_requires_exact_handoff_scope_and_broker_account() -> Result<()> {
+    let from = "a".repeat(64);
+    let base = [
+        "team-peer",
+        "--tenant",
+        "tenant",
+        "--caller",
+        "remy",
+        "--connection",
+        "conn",
+        "--installation",
+        "install",
+        "--session",
+        "session",
+        "--collaboration",
+        "collab",
+        "run-post",
+    ];
+    let parse = |rest: &[&str]| Options::try_parse_from(base.iter().chain(rest));
+    let args = [
+        "--acp-prefix",
+        "checkout",
+        "--from",
+        &from,
+        "--handoff",
+        "handoff-1",
+        "--broker-account",
+        "demo-broker",
+        "--project",
+        "shop",
+        "--team",
+        "checkout",
+        "--channel",
+        "reviews",
+    ];
+    let parsed = parse(&args)?;
+    let Operation::RunPost {
+        acp_prefix,
+        from: reviewer,
+        handoff,
+        broker_account,
+        project,
+        team,
+        channel,
+    } = parsed.operation
+    else {
+        panic!("expected run-post");
+    };
+    assert_eq!(acp_prefix, "checkout");
+    assert_eq!(reviewer.as_str(), from);
+    assert_eq!(handoff.as_str(), "handoff-1");
+    assert_eq!(broker_account, "demo-broker");
+    assert_eq!(project, "shop");
+    assert_eq!(team, "checkout");
+    assert_eq!(channel, "reviews");
+    for start in [0, 2, 4, 6, 8, 10, 12] {
+        let mut incomplete = args.to_vec();
+        incomplete.drain(start..start + 2);
+        assert!(parse(&incomplete).is_err());
+    }
+    for (index, invalid) in [(3, "not-a-peer"), (5, "bad id"), (5, "")] {
+        let mut invalid_args = args;
+        invalid_args[index] = invalid;
+        assert!(parse(&invalid_args).is_err());
+    }
+    for flag in ["--max-turns", "--reply-to", "--role", "--budget"] {
+        let mut extra = args.to_vec();
+        extra.extend([flag, "1"]);
+        assert!(parse(&extra).is_err());
+    }
+    assert!(
+        read_assignment(
+            &Operation::RunPost {
+                acp_prefix,
+                from: reviewer,
+                handoff,
+                broker_account,
+                project,
+                team,
+                channel,
+            },
+            br#"{"text":"no"}"#.as_slice()
+        )?
+        .is_none()
+    );
+    Ok(())
+}
+
+#[test]
 fn review_cycle_requires_disclosure_and_pins_the_terms_in_the_first_request() -> Result<()> {
     let worker = "b".repeat(64);
     let args = [
