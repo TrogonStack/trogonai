@@ -7,22 +7,13 @@ use std::sync::Arc;
 
 use async_nats::jetstream;
 use trogon_decider_runtime::{StreamAppend, StreamPosition, StreamRead};
-use trogon_identity_types::SubjectPrincipal;
 use trogon_session_plan::{ManagedPlanAdmission, ManagedPlanSourceLease, PlanError, PlanOwners, RegisteredPlanDecoder};
 use trogon_session_store::{
     SessionError, SessionFactCodec, SessionKey, SessionNativeError, SessionRuntime, SessionStreamProfile,
 };
 
-use super::super::{ApprovedRecoveredExit, ApprovedStartCommand, TenantAccount};
+use super::super::{ApprovedRecoveredExit, ApprovedStartCommand, SupervisedSessionScope, TenantAccount};
 use super::SupervisedAttempt;
-
-/// Trusted tenant, Session and executor principal for one execution owner.
-#[derive(Clone)]
-pub struct SupervisedSessionScope {
-    pub tenant: TenantAccount,
-    pub key: SessionKey,
-    pub caller: SubjectPrincipal,
-}
 
 /// Trusted execution owner for one Session. Opens existing storage and issues
 /// attempts only for the exact tenant, key and authenticated principal.
