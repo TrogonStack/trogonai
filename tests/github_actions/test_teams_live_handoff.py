@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -95,9 +96,13 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "usage_hybrid": "false",
             "usage_connectors": "false",
             "usage_registry": "false",
+            "usage_review_panel": "false",
         }
         self.env.pop("DOCKER_HOST", None)
         self.env.pop("TROGONAI_TEAM_TEST_AGENT", None)
+        self.env.pop("TROGONAI_TEAM_REVIEW_SOCKET", None)
+        self.env.pop("TROGONAI_TEAM_REVIEW_CONSOLE", None)
+        self.env.pop("TROGONAI_TEAM_REVIEW_NODE", None)
         (self.root / "tmp").mkdir()
         self.task_root = self.root / "repo"
         self.install_task_tree()
@@ -167,7 +172,9 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "    'missing-remy', 'extra-remy', 'misallocated-remy',\n"
             "    'missing-author', 'extra-author', 'misallocated-author',\n"
             "    'missing-quinn', 'extra-quinn', 'misallocated-quinn',\n"
+            "    'missing-panel', 'duplicate-panel',\n"
             ")\n"
+            "review = any(arg.startswith('--test_env=TROGONAI_TEAM_REVIEW_SOCKET=') for arg in sys.argv)\n"
             "if mode in pass_modes:\n"
             "    print(f'running {count} tests')\n"
             "    for i, case in enumerate(cases):\n"
@@ -211,6 +218,10 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "            if mode == 'misplaced' and i == 1 and role == 'author': continue\n"
             "            print(f'Local test agent {role} completed with 42 bytes')\n"
             "    print(f'test result: ok. {count} passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s')\n"
+            "    if review and mode != 'missing-panel':\n"
+            "        print('Signed registry review panel confirmed')\n"
+            "        if mode == 'duplicate-panel':\n"
+            "            print('Signed registry review panel confirmed')\n"
             "    raise SystemExit(0)\n"
             "if mode == 'build-failure':\n"
             "    print('ERROR: private diagnostic')\n"
@@ -259,6 +270,26 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertEqual(len(bazel), 1, calls)
         return bazel[0]
 
+    def review_env_args(self, argv: list[str]) -> dict[str, str]:
+        found: dict[str, str] = {}
+        for arg in argv:
+            for key in (
+                "TROGONAI_TEAM_REVIEW_SOCKET",
+                "TROGONAI_TEAM_REVIEW_CONSOLE",
+                "TROGONAI_TEAM_REVIEW_NODE",
+            ):
+                prefix = f"--test_env={key}="
+                if arg.startswith(prefix):
+                    found[key] = arg.removeprefix(prefix)
+        return found
+
+    def install_review_panel_tools(self) -> Path:
+        console = self.task_root / "tsworkspace" / "apps" / "console"
+        vitest = console / "node_modules" / ".bin" / "vitest"
+        write_executable(vitest, "#!/bin/sh\necho vitest\n")
+        write_executable(self.bin / "node", "#!/bin/sh\necho node\n")
+        return console
+
     def test_refuses_fixture_fallback_without_agent(self):
         result = self.run_task()
         self.assertNotEqual(result.returncode, 0)
@@ -300,6 +331,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertIn("--test_env=DOCKER_HOST", argv)
         self.assertIn("--test_env=TROGONAI_TEAM_TEST_AGENT", argv)
         self.assertIn("--test_env=RUST_MIN_STACK=67108864", argv)
+        self.assertEqual(self.review_env_args(argv), {})
         self.assertIn("--test_arg=--test-threads=1", argv)
         self.assertIn("--test_arg=--nocapture", argv)
         self.assertIn("--test_output=all", argv)
@@ -389,6 +421,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertEqual(argv[-1], TARGET)
         cases = [arg for arg in argv if arg.startswith("--test_arg=") and not arg.startswith("--test_arg=--")]
         self.assertEqual(cases, [f"--test_arg={REGISTRY_FILTER}"])
+        self.assertEqual(self.review_env_args(argv), {})
         self.assertIn("Passed the signed registry handoff with 3 local adapter completions", result.stdout)
         missing = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": "no-completions"})
         self.assertNotEqual(missing.returncode, 0)
@@ -401,6 +434,102 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("cannot be combined", result.stderr)
                 self.assertFalse(self.calls.exists())
+
+    def test_review_panel_requires_registry(self):
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                "usage_review_panel": "true",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("--review-panel requires --registry", result.stderr)
+        self.assertFalse(self.calls.exists())
+
+    def test_review_panel_wires_private_socket_and_requires_confirmation(self):
+        console = self.install_review_panel_tools()
+        env = {
+            "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+            "usage_registry": "true",
+            "usage_review_panel": "true",
+        }
+        result = self.run_task(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.bazel_call()["argv"]
+        review = self.review_env_args(argv)
+        self.assertEqual(set(review), {
+            "TROGONAI_TEAM_REVIEW_SOCKET",
+            "TROGONAI_TEAM_REVIEW_CONSOLE",
+            "TROGONAI_TEAM_REVIEW_NODE",
+        })
+        socket = Path(review["TROGONAI_TEAM_REVIEW_SOCKET"])
+        self.assertEqual(socket.name, "panel.sock")
+        self.assertTrue(str(socket.parent).startswith("/tmp/trogon-review."))
+        self.assertFalse(socket.parent.exists())
+        self.assertEqual(Path(review["TROGONAI_TEAM_REVIEW_CONSOLE"]), console.resolve())
+        self.assertEqual(Path(review["TROGONAI_TEAM_REVIEW_NODE"]), (self.bin / "node").resolve())
+        self.assertIn("confirmed the decision after a lost response", result.stdout)
+        self.assertIn("Passed the signed registry handoff with 3 local adapter completions", result.stdout)
+        self.assertNotIn("Signed registry review panel confirmed", result.stdout)
+        self.assertNotIn("/tmp/trogon-review.", result.stdout + result.stderr)
+        for mode, needle in (
+            ("missing-panel", "missing signed registry review panel confirmation"),
+            ("duplicate-panel", "missing signed registry review panel confirmation"),
+        ):
+            with self.subTest(mode=mode):
+                self.calls.unlink(missing_ok=True)
+                failed = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": mode})
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn(needle, failed.stderr)
+
+    def test_review_panel_ignores_ambient_env_without_flag(self):
+        ambient_socket = self.root / "ambient" / "panel.sock"
+        ambient_socket.parent.mkdir()
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                "usage_registry": "true",
+                "TROGONAI_TEAM_REVIEW_SOCKET": str(ambient_socket),
+                "TROGONAI_TEAM_REVIEW_CONSOLE": str(self.root / "ambient-console"),
+                "TROGONAI_TEAM_REVIEW_NODE": str(self.root / "ambient-node"),
+            }
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.review_env_args(self.bazel_call()["argv"]), {})
+
+    def test_review_panel_refuses_missing_vitest(self):
+        write_executable(self.bin / "node", "#!/bin/sh\necho node\n")
+        (self.task_root / "tsworkspace" / "apps" / "console").mkdir(parents=True)
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                "usage_registry": "true",
+                "usage_review_panel": "true",
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("vitest is required under tsworkspace/apps/console", result.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([call["tool"] for call in calls], ["docker"])
+
+    def test_review_panel_refuses_missing_node(self):
+        console = self.task_root / "tsworkspace" / "apps" / "console"
+        write_executable(console / "node_modules" / ".bin" / "vitest", "#!/bin/sh\necho vitest\n")
+        # Node and the shell can share /usr/bin. Give the fixture only the tools it needs.
+        (self.bin / "bash").symlink_to("/bin/bash")
+        (self.bin / "python3").symlink_to(sys.executable)
+        result = self.run_task(
+            extra_env={
+                "TROGONAI_TEAM_TEST_AGENT": str(self.agent()),
+                "usage_registry": "true",
+                "usage_review_panel": "true",
+                "PATH": str(self.bin),
+            }
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("node is required for --review-panel", result.stderr)
+        calls = [json.loads(line) for line in self.calls.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([call["tool"] for call in calls], ["docker"])
 
     def test_all_checks_both_session_ownership_paths_once(self):
         for redundant in ("false", "true"):

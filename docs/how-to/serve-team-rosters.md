@@ -3337,6 +3337,22 @@ one each for the assignment author, Remy and Quinn.
 mise run teams:live-handoff --apple --registry
 ```
 
+To answer the same pending request from the Console review panel, install
+the Console dependencies and run the following check on macOS.
+
+```sh
+mise run teams:live-handoff --apple --registry --review-panel
+```
+
+The check mounts the panel in jsdom, finds the prepared handoff in Team
+activity and selects **Security**. A private Unix socket carries only
+activity, review lookup and answer requests. The Rust test supplies the
+signed administrator identity to the Team host. The check drops the
+successful answer response. The panel must read the confirmed choice
+back from the host without resubmitting it. This exercises the
+panel and the live exchange together. Use `mise run check:console-teams`
+to verify Console sign-in and host replacement separately.
+
 To check both ways of issuing an assignment, run the full two-agent suite.
 
 ```sh
@@ -3355,9 +3371,9 @@ assignment while a signed choice is pending. The host must reject the
 late answer. Only the assignment author calls the model in that case.
 Neither Session receives a prompt.
 
-The signed registry case calls the gateway's
-`run_journaled_registry_handoff_pair` entry point. It reopens both
-registry plans, installs each measured Wasm release under its own
+The signed registry case reopens both plans with `open_handoff_workers`
+and calls `run_journaled_registry_handoff_pair` with local journal
+connections. It installs each measured Wasm release under its own
 launch approval and waits for a signed review choice. The reviewer
 and sender each need a separate approval for the exact prompt.
 The check verifies one correlated reply, two provider releases and

@@ -1,11 +1,16 @@
 //! Human review choices require a separate grant even after a delivery hold is released.
 
+#[cfg(unix)]
+mod panel;
+
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Result, ensure};
 use async_nats::jetstream;
 use buffa::Message;
 use reqwest::StatusCode;
+#[cfg(unix)]
+use trogon_std::env::{ReadEnv, SystemEnv};
 use trogon_team_nats::{SessionInputGrantPublisher, TrustedSessionInputGrant};
 use trogonai_proto::teams::{
     AnswerSessionInputRequest, AnswerSessionInputResponse, GetSessionInputRequest, GetSessionInputResponse, ProjectId,
@@ -114,10 +119,28 @@ impl Host {
         self.submit_answer(self.pending_answer(id, decision).await?).await
     }
 
+    pub(in super::super) async fn submit_registry_answer(&self, answer: AnswerSessionInputRequest) -> Result<()> {
+        #[cfg(unix)]
+        if let Some(socket) = SystemEnv.var_os("TROGONAI_TEAM_REVIEW_SOCKET") {
+            self.reject_stale_answer(&answer).await?;
+            return panel::run(self, socket, answer).await;
+        }
+        self.submit_answer(answer).await
+    }
+
     pub(in super::super) async fn submit_answer(&self, answer: AnswerSessionInputRequest) -> Result<()> {
+        self.reject_stale_answer(&answer).await?;
+        self.confirm_answer(answer).await.map(|_| ())
+    }
+
+    async fn reject_stale_answer(&self, answer: &AnswerSessionInputRequest) -> Result<()> {
         let mut stale = answer.clone();
         stale.request_id = Some("stale".into());
         self.post(ANSWER, stale, StatusCode::CONFLICT).await?;
+        Ok(())
+    }
+
+    async fn confirm_answer(&self, answer: AnswerSessionInputRequest) -> Result<Vec<u8>> {
         let pending = answer.clone();
         let decision = pending
             .decision
@@ -133,6 +156,6 @@ impl Host {
             _ => anyhow::bail!("unexpected review decision"),
         };
         ensure!(answered.state.as_deref() == Some(state) && answered.choice.as_deref() == choice);
-        Ok(())
+        Ok(response)
     }
 }

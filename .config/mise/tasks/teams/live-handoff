@@ -8,6 +8,7 @@
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
 #USAGE flag "--hybrid" help="Run only the three-agent hybrid review cases in trogon-team-rpc over TLS"
 #USAGE flag "--registry" help="Run only the signed review with both workers installing approved registry releases"
+#USAGE flag "--review-panel" help="With --registry, require the Console review panel to answer over a private Unix socket"
 #
 # Local operator check for the Apple Foundation Models recipe in
 # docs/how-to/serve-team-rosters.md, plus the managed lost-sender recovery case.
@@ -38,13 +39,23 @@ EXPIRY="${usage_expiry:-false}"
 HYBRID="${usage_hybrid:-false}"
 CONNECTORS="${usage_connectors:-false}"
 REGISTRY="${usage_registry:-false}"
+REVIEW_PANEL="${usage_review_panel:-false}"
 scratch=""
+review_dir=""
+test_env=(--test_env=DOCKER_HOST --test_env=TROGONAI_TEAM_TEST_AGENT --test_env=RUST_MIN_STACK=67108864)
 agent=""
 
 die() {
   printf '%s\n' "$*" >&2
   exit 1
 }
+
+# Ambient review-panel wiring cannot enable the Console path; only --review-panel may.
+unset TROGONAI_TEAM_REVIEW_SOCKET TROGONAI_TEAM_REVIEW_CONSOLE TROGONAI_TEAM_REVIEW_NODE
+
+if [[ "$REVIEW_PANEL" == "true" && "$REGISTRY" != "true" ]]; then
+  die "--review-panel requires --registry"
+fi
 
 if [[ "$REGISTRY" == "true" ]]; then
   if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" ||
@@ -106,6 +117,9 @@ cleanup() {
   if [[ -n "$scratch" ]]; then
     rm -rf -- "$scratch"
   fi
+  if [[ -n "$review_dir" ]]; then
+    rm -rf -- "$review_dir"
+  fi
   exit "$status"
 }
 trap cleanup EXIT
@@ -139,6 +153,24 @@ compile_apple_agent() {
   verify_agent "$agent"
 }
 
+prepare_review_panel() {
+  local console_dir node_bin
+  console_dir="$(cd "$ROOT/tsworkspace/apps/console" && pwd)" ||
+    die "missing Console app at tsworkspace/apps/console"
+  [[ -x "$console_dir/node_modules/.bin/vitest" ]] ||
+    die "vitest is required under tsworkspace/apps/console"
+  node_bin="$(command -v node)" || die "node is required for --review-panel"
+  node_bin="$(cd "$(dirname -- "$node_bin")" && pwd)/$(basename -- "$node_bin")"
+  [[ -f "$node_bin" && -x "$node_bin" ]] || die "node is required for --review-panel"
+  review_dir="$(mktemp -d /tmp/trogon-review.XXXXXXXX)"
+  review_dir="$(cd "$review_dir" && pwd)"
+  test_env+=(
+    "--test_env=TROGONAI_TEAM_REVIEW_SOCKET=${review_dir}/panel.sock"
+    "--test_env=TROGONAI_TEAM_REVIEW_CONSOLE=${console_dir}"
+    "--test_env=TROGONAI_TEAM_REVIEW_NODE=${node_bin}"
+  )
+}
+
 # Only emit fixed diagnostics. A failed assertion in the raw Bazel stream
 # may include a prompt. A signed decline must skip the reviewer entirely.
 # Hybrid review requires author, session-remy twice, session-sage and
@@ -149,7 +181,7 @@ compile_apple_agent() {
 require_results() {
   awk -v expected="${cases[*]}" -v decline="$decline_case" -v expired="$expiry_case" \
       -v withdrawn="$withdrawn_case" -v pinned="$pinned_inventory_case" \
-      -v hybrid="$HYBRID" -v connectors="$CONNECTORS" '
+      -v hybrid="$HYBRID" -v connectors="$CONNECTORS" -v review_panel="$REVIEW_PANEL" '
     BEGIN {
       count = split(expected, names, " ")
       for (i = 1; i <= count; ++i) wanted[names[i]] = 1
@@ -166,6 +198,7 @@ require_results() {
           role != "session-sage" && role != "session-quinn")) unexpected = 1
       calls[name, role]++
     }
+    $0 == "Signed registry review panel confirmed" { panel_confirmed++ }
     /^test result:/ {
       summaries++
       passed = $4
@@ -198,6 +231,8 @@ require_results() {
             calls[name, "session-sage"] + 0 != independent)
           reject("missing real-model completions or duplicate calls in " name)
       }
+      if (review_panel == "true" && panel_confirmed != 1)
+        reject("missing signed registry review panel confirmation")
     }
   '
 }
@@ -214,6 +249,10 @@ fi
 export DOCKER_HOST
 DOCKER_HOST="$(resolve_docker_host)"
 export TROGONAI_TEAM_TEST_AGENT="$agent"
+
+if [[ "$REVIEW_PANEL" == "true" ]]; then
+  prepare_review_panel
+fi
 
 case_count=${#cases[@]}
 if [[ "$REGISTRY" == "true" ]]; then
@@ -252,9 +291,7 @@ bazel test \
   --strategy=TestRunner=local \
   --nocache_test_results \
   --jobs=2 \
-  --test_env=DOCKER_HOST \
-  --test_env=TROGONAI_TEAM_TEST_AGENT \
-  --test_env=RUST_MIN_STACK=67108864 \
+  "${test_env[@]}" \
   --test_arg=--test-threads=1 \
   "${cases[@]/#/--test_arg=}" \
   --color=no \
@@ -270,6 +307,9 @@ bazel test \
     exit "${status[1]}"
   }
 if [[ "$REGISTRY" == "true" ]]; then
+  if [[ "$REVIEW_PANEL" == "true" ]]; then
+    printf '%s\n' 'The Console found the pending review and confirmed the decision after a lost response.'
+  fi
   printf '%s\n' "Passed the signed registry handoff with ${completion_count} local adapter completions and no ignored tests."
 else
   printf '%s\n' "Passed all ${case_count} handoffs with ${completion_count} local adapter completions and no ignored tests."
