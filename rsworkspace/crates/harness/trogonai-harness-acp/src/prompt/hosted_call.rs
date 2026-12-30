@@ -7,6 +7,8 @@
     )
 )]
 
+mod context;
+
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -93,6 +95,7 @@ pub(super) struct HostedCall {
     cancelled: Arc<AtomicBool>,
     turn: Option<Arc<crate::hosted::HostedTurn>>,
     history: Vec<Message>,
+    context: Option<context::ContextFit>,
     batch: Arc<Mutex<Vec<ToolCall>>>,
     corrections: Arc<Mutex<Vec<String>>>,
     // Each request is assembled afresh. Anchor corrections to the reply that followed
@@ -113,6 +116,7 @@ impl HostedCall {
             session_id: handles.session.session_id.clone(),
             cancelled: Arc::clone(&handles.session.cancel_flag),
             turn: handles.connection.borrow().hosted.clone(),
+            context: context::ContextFit::new(handles, &history),
             history,
             batch,
             corrections,
@@ -141,7 +145,7 @@ impl HostedCall {
             assembled.split_at(assembled.partition_point(|m| matches!(m, Message::System { .. })));
         let mut messages = Vec::with_capacity(assembled.len() + self.history.len());
         messages.extend_from_slice(system);
-        messages.extend_from_slice(&self.history);
+
         let mut replies = 0;
         for message in conversation {
             if matches!(message, Message::Assistant { .. }) {
@@ -166,6 +170,11 @@ impl HostedCall {
         if let Some(current) = corrections.get(&replies) {
             messages.extend(current.iter().map(Message::user));
         }
+        let omitted = self
+            .context
+            .as_ref()
+            .map_or(0, |context| context.fit(&self.history, &messages));
+        messages.splice(system.len()..system.len(), self.history[omitted..].iter().cloned());
         CallMessages::Replace(messages)
     }
 }
@@ -210,7 +219,46 @@ impl ModelCallHook for HostedCall {
         {
             return self.refuse();
         }
+        if call.call.get() == 1
+            && call.attempt.get() == 1
+            && call.step.get() == 1
+            && let Some(context) = &self.context
+        {
+            context.remember_opening(assembled);
+        }
         layout
+    }
+
+    async fn rejected(
+        &self,
+        call: ModelCallIndex,
+        error: &trogonai_harness_contracts::ProviderError,
+    ) -> Option<String> {
+        let context = self.context.as_ref()?;
+        let turn = self.turn.as_ref()?;
+        if call.call.get() != 1 || call.attempt.get() != 1 || call.step.get() != 1 {
+            return None;
+        }
+        let opening = context.take_opening()?;
+        if !turn.requests.recover_overflow(error) {
+            return None;
+        }
+        // The ledger skips before_call for restored messages. Obtain a separate
+        // approval, including any new corrections and Responses grant, here.
+        let retry = ModelCallIndex {
+            call: call.call.saturating_add(1),
+            attempt: call.attempt.saturating_add(1),
+            ..call
+        };
+        let CallMessages::Replace(messages) = self.before_call(retry, &opening).await else {
+            return None;
+        };
+        context.approve(messages)?;
+        Some(String::new())
+    }
+
+    fn restored_messages(&self, _: &[Message], _: &str) -> Option<Vec<Message>> {
+        self.context.as_ref()?.take_approved()
     }
 
     async fn after_call(&self, report: &ModelCallReport<'_>) -> Option<String> {
@@ -224,7 +272,8 @@ impl ModelCallHook for HostedCall {
             if let Some(state) = &turn.tool_state {
                 state.begin_batch(&report.reply.tool_calls, &turn.exclusive_tools);
             }
-            let Some(received) = turn.record.answered(report) else {
+            let omitted = self.context.as_ref().map_or(0, context::ContextFit::omitted);
+            let Some(received) = turn.record.answered(report, &self.history[..omitted]) else {
                 self.refuse();
                 return None;
             };
