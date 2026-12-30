@@ -2,14 +2,14 @@
 
 use async_nats::jetstream::Context;
 use tokio_util::sync::CancellationToken;
-use trogon_model_access::provider_connection::session_rpc::{ManagedAssignment, SessionStorage};
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::SessionLeaseClientConfig;
 use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
 
+use super::super::session_rpc::{ManagedAssignment, SessionStorage};
 use super::{MonitoredSessionWriter, MonitoredSessionWriterError};
 
-pub use trogon_model_access::provider_connection::session_rpc::HandoffRole;
+pub use super::super::session_rpc::HandoffRole;
 
 /// Deployment inputs for one installed guest. Supply dedicated TLS identities
 /// for monitoring, lease requests, Session RPC and the Team assignment store.

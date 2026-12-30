@@ -20,6 +20,8 @@ mod managed_route;
 pub mod management;
 mod messages;
 mod model_date;
+#[cfg(any(test, feature = "session-monitor"))]
+pub mod monitored_session_writer;
 pub mod session_rpc;
 pub mod session_writer;
 pub mod settings_rpc;

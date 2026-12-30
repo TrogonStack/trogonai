@@ -16,8 +16,6 @@ use trogon_secrets_client::{
 
 use super::{MonitoredSessionWriter, MonitoredSessionWriterError};
 
-mod live_lease_tests;
-
 const WAIT: Duration = Duration::from_secs(15);
 
 fn tenant() -> TenantAccount {
@@ -216,7 +214,7 @@ async fn caught_up_monitor_cannot_upgrade_a_reader_to_a_writer() {
     assert!(matches!(
         result,
         Err(MonitoredSessionWriterError::Writer(
-            super::ManagedSessionWriterError::PermissionDenied
+            trogon_model_access::provider_connection::session_writer::ManagedSessionWriterError::PermissionDenied
         ))
     ));
 }
@@ -236,22 +234,4 @@ async fn missing_monitor_bucket_prevents_startup_and_is_not_recreated() {
     .await;
     assert!(matches!(result, Err(MonitoredSessionWriterError::InvalidationWatch(_))));
     assert!(js.get_key_value(SEALING_KEY_INVALIDATIONS_BUCKET).await.is_err());
-}
-
-#[tokio::test]
-async fn cancelled_one_shot_never_confirms_delivery() {
-    let monitor = authenticated_unreachable();
-    let writer = authenticated_unreachable();
-    let shutdown = CancellationToken::new();
-    shutdown.cancel();
-    let outcome = MonitoredSessionWriter::run_until_shutdown(
-        &monitor,
-        &writer,
-        writer_config(tenant(), SessionLeasePermission::Writer),
-        shutdown,
-        |_| async { Ok("unexpected completion") },
-    )
-    .await
-    .expect("cancelled startup");
-    assert!(outcome.is_none());
 }

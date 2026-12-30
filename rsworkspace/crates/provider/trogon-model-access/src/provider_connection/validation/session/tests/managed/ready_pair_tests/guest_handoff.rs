@@ -117,20 +117,30 @@ pub(super) struct Upstream {
 }
 
 impl Upstream {
-    pub(super) async fn install(routes: &Routes, row: ProviderWire) -> Result<Self> {
+    /// Build the local TLS upstream and its one-shot transport without installing it.
+    pub(super) async fn prepare(row: ProviderWire) -> Result<(Self, ProviderTransport)> {
         let (listener, connector, acceptor) = local_tls_fixture(row.host()).await;
-        *routes.turn_transport.lock().unwrap() = Some(ProviderTransport::for_local_tls_fixture(
+        let transport = ProviderTransport::for_local_tls_fixture(
             row.uri(),
             listener.local_addr()?,
             ServerName::try_from(row.host())?,
             connector,
             Duration::from_secs(60),
-        ));
-        Ok(Self {
-            listener,
-            acceptor,
-            row,
-        })
+        );
+        Ok((
+            Self {
+                listener,
+                acceptor,
+                row,
+            },
+            transport,
+        ))
+    }
+
+    pub(super) async fn install(routes: &Routes, row: ProviderWire) -> Result<Self> {
+        let (upstream, transport) = Self::prepare(row).await?;
+        routes.set_turn_transport(transport);
+        Ok(upstream)
     }
 
     pub(super) async fn answer(

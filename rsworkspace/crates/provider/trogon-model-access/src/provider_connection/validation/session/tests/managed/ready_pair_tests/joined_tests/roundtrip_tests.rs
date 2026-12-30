@@ -11,7 +11,7 @@ use super::super::super::plan;
 use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
-    session_rpc::{HandoffRole, ManagedAssignment, PreissuedSenderRecovery, SenderReconnect},
+    session_rpc::{HandoffRole, ManagedAssignment, PreissuedSenderRecovery, SenderReconnect, SessionStorage},
     validation::session::{
         ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM,
         SenderRecoveryJournal, SupervisedSessionScope, TurnAccessPins, managed_turn_pins, sender_recovery_subjects,
@@ -187,7 +187,9 @@ async fn assert_relay_busy(relay: &async_nats::Client, pinned: &PinnedSessionTur
     assert!(matches!(response, Err(ReplyError::Service(fault)) if fault.status().code == 8));
 }
 
-enum InstalledPeer<A, B> {
+enum PreparedPeer<A, B> {
+    // The Gateway must own the watch, writer and attachment until the role finishes.
+    Monitored(Box<(SessionStorage, ManagedAssignment<plan::Owners>)>),
     Standard(Box<A>),
     Managed(Box<B>),
 }
@@ -197,8 +199,9 @@ enum InstalledPeer<A, B> {
 macro_rules! with_worker {
     ($peer:expr, |$worker:ident| $body:expr) => {
         match $peer {
-            InstalledPeer::Standard($worker) => $body,
-            InstalledPeer::Managed($worker) => $body,
+            PreparedPeer::Standard($worker) => $body,
+            PreparedPeer::Managed($worker) => $body,
+            PreparedPeer::Monitored(_) => unreachable!("this scenario requires an attached worker"),
         }
     };
 }
@@ -299,62 +302,72 @@ impl ManagedSession {
             .await
             .unwrap();
         let lead_sealing = turn::completions_authority(&routes.tenant);
-        let attach_worker = async |session: &ManagedSession,
-                                   routes: &Arc<Routes>,
-                                   issued: &approvals::Issued,
-                                   launch: ApprovedLaunch,
-                                   policy: ApprovedPrimaryAccess,
-                                   authority: turn::CompletionsAuthority| {
-            let mut host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
-            let mut shared = policy.clone();
-            shared.live = launch.live.clone();
-            if managed {
-                let storage = turn::storage(session);
-                host.outcome_writer = plan::outcome_writer();
-                let writer = Box::pin(broker.leases.as_ref().expect("managed issuer").connect_writer()).await;
-                let scope = SupervisedSessionScope {
-                    tenant: routes.tenant.clone(),
-                    key: session.history.key.clone(),
-                    caller: plan::launch_owner(),
-                };
-                let approvals = AttemptApprovals::open(&broker.approval_reader().await, routes.tenant.clone())
-                    .await
-                    .unwrap();
-                let assignment = ManagedAssignment {
-                    scope,
-                    launch: launch.launch,
-                    access: issued.primary_pins(),
-                    approvals,
-                    owners: session.history.owners.clone(),
-                    host,
-                    guest: turn::bound_guest(session.guest.as_ref().unwrap()),
-                };
-                let worker = Box::pin(storage.attach_managed_worker(assignment, &writer))
-                    .await
-                    .unwrap();
-                let attached = worker.routes.clone();
-                shared.live = attached.launches.live.clone();
-                assert!(attached.review_lease(&shared).is_err());
-                (InstalledPeer::Managed(Box::new(worker)), attached)
-            } else {
-                let attach = async |access| {
-                    turn::storage(session)
-                        .attach_approved_worker(
-                            launch.clone(),
-                            access,
-                            session.history.admission.clone(),
-                            session.history.codec.clone(),
-                            host.clone(),
-                            turn::bound_guest(session.guest.as_ref().unwrap()),
-                        )
+        let issuer_fixture = || broker.leases.as_ref().expect("managed issuer");
+        let prepare_worker =
+            async |session: &ManagedSession,
+                   routes: &Arc<Routes>,
+                   issued: &approvals::Issued,
+                   launch: ApprovedLaunch,
+                   policy: ApprovedPrimaryAccess,
+                   authority: turn::CompletionsAuthority,
+                   monitored: bool,
+                   transport: Option<crate::provider_connection::transport::ProviderTransport>| {
+                let mut host = turn::turn_host_with(session, routes, &policy, custody, authority).await;
+                let mut shared = policy.clone();
+                shared.live = launch.live.clone();
+                if managed {
+                    let storage = turn::storage(session);
+                    host.outcome_writer = plan::outcome_writer();
+                    let scope = SupervisedSessionScope {
+                        tenant: routes.tenant.clone(),
+                        key: session.history.key.clone(),
+                        caller: plan::launch_owner(),
+                    };
+                    let approvals = AttemptApprovals::open(&broker.approval_reader().await, routes.tenant.clone())
                         .await
-                };
-                assert!(matches!(attach(shared).await, Err(SettingsError::Policy)));
-                let worker = attach(policy).await.unwrap();
-                let attached = worker.routes.clone();
-                (InstalledPeer::Standard(Box::new(worker)), attached)
-            }
-        };
+                        .unwrap();
+                    let assignment = ManagedAssignment {
+                        scope,
+                        launch: launch.launch,
+                        access: issued.primary_pins(),
+                        approvals,
+                        owners: session.history.owners.clone(),
+                        host,
+                        guest: turn::bound_guest(session.guest.as_ref().unwrap()),
+                        turn_transport: transport,
+                    };
+                    if monitored {
+                        return PreparedPeer::Monitored(Box::new((storage, assignment)));
+                    }
+                    let writer = Box::pin(issuer_fixture().connect_writer()).await;
+                    let worker = Box::pin(storage.attach_managed_worker(assignment, &writer))
+                        .await
+                        .unwrap();
+                    let attached = worker.routes.clone();
+                    shared.live = attached.launches.live.clone();
+                    assert!(attached.review_lease(&shared).is_err());
+                    PreparedPeer::Managed(Box::new(worker))
+                } else {
+                    let attach = async |access| {
+                        turn::storage(session)
+                            .attach_approved_worker(
+                                launch.clone(),
+                                access,
+                                session.history.admission.clone(),
+                                session.history.codec.clone(),
+                                host.clone(),
+                                turn::bound_guest(session.guest.as_ref().unwrap()),
+                            )
+                            .await
+                    };
+                    assert!(matches!(attach(shared).await, Err(SettingsError::Policy)));
+                    let worker = attach(policy).await.unwrap();
+                    if let Some(transport) = transport {
+                        worker.routes.set_turn_transport(transport);
+                    }
+                    PreparedPeer::Standard(Box::new(worker))
+                }
+            };
         let prepare = async |session: &ManagedSession,
                              routes: &Arc<Routes>,
                              caller: &str,
@@ -364,8 +377,22 @@ impl ManagedSession {
             let issued = approvals::Issued::new(broker, session, routes, model).await;
             let (launch, policy) = issued.read(broker).await;
             let row = super::super::super::provider_wire::ProviderWire::for_driver(&policy.driver);
-            let (worker, attached) = Box::pin(attach_worker(session, routes, &issued, launch, policy, authority)).await;
-            let upstream = Upstream::install(&attached, row).await.unwrap();
+            let (upstream, transport) = Upstream::prepare(row).await.unwrap();
+            // The sender fault cases need access to the installed worker to
+            // interrupt delivery or signal a graceful stop during withdrawal.
+            let interrupt_sender =
+                caller == "quinn" && (lost_worker || withdrawn || matches!(case, JoinedRpc::ManagedLostSenderResponse));
+            let worker = Box::pin(prepare_worker(
+                session,
+                routes,
+                &issued,
+                launch,
+                policy,
+                authority,
+                managed && !owned && !interrupt_sender,
+                Some(transport),
+            ))
+            .await;
             let revision = turn::revision(routes, &ready).await;
             let pinned = PinnedSessionTurn {
                 expected: session.expected_turn.clone(),
@@ -521,15 +548,16 @@ impl ManagedSession {
                         .await)
                 } else {
                     match review_worker {
-                        InstalledPeer::Managed(worker) => {
+                        PreparedPeer::Managed(_) => unreachable!("preissued recipients use the monitor"),
+                        PreparedPeer::Monitored(inputs) => {
                             let role = HandoffRole::Recipient {
                                 rpc: &owner,
                                 review: review_config,
                                 assignment: mode,
                             };
-                            Box::pin(worker.run_handoff_once(js, role, future::pending())).await
+                            Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role)).await
                         }
-                        InstalledPeer::Standard(worker) => {
+                        PreparedPeer::Standard(worker) => {
                             worker
                                 .run_preissued_session_assignment_once(
                                     &owner,
@@ -589,7 +617,17 @@ impl ManagedSession {
                             }
                         };
                         match sender {
-                            InstalledPeer::Managed(worker) => {
+                            PreparedPeer::Monitored(inputs) => {
+                                let role = HandoffRole::Sender {
+                                    rpc: &owner,
+                                    review: lead_config,
+                                    assignment,
+                                    journal: &journal,
+                                };
+                                Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role)).await
+                            }
+                            PreparedPeer::Managed(worker) => {
+                                assert!(withdrawn);
                                 let role = HandoffRole::Sender {
                                     rpc: &owner,
                                     review: lead_config,
@@ -598,7 +636,7 @@ impl ManagedSession {
                                 };
                                 Box::pin(worker.run_handoff_once(js, role, stop)).await
                             }
-                            InstalledPeer::Standard(worker) if signed => {
+                            PreparedPeer::Standard(worker) if signed => {
                                 worker
                                     .run_journaled_session_reply_once(
                                         &owner,
@@ -610,7 +648,7 @@ impl ManagedSession {
                                     )
                                     .await
                             }
-                            InstalledPeer::Standard(worker) => {
+                            PreparedPeer::Standard(worker) => {
                                 worker
                                     .run_preissued_session_reply_once(&owner, js, lead_config, assignment, stop)
                                     .await
@@ -639,15 +677,17 @@ impl ManagedSession {
                     let assignment_revision = inventory[0].4.unwrap();
                     let access = with_worker!(&sender, |worker| worker.access.clone());
                     let inventory_revision = launch.preissued_revision().unwrap();
-                    let attach_replacement = async |authority, change_approval: bool| {
+                    let attach_replacement = async |authority, change_approval: bool, monitored: bool| {
                         let (launch, policy) = sender_approvals.read(broker).await;
-                        let (mut worker, _) = Box::pin(attach_worker(
+                        let mut worker = Box::pin(prepare_worker(
                             self,
                             routes,
                             &sender_approvals,
                             launch,
                             policy,
                             authority,
+                            monitored,
+                            None,
                         ))
                         .await;
                         // Inject withdrawal only after the worker has opened both real approval watches.
@@ -660,7 +700,7 @@ impl ManagedSession {
                     };
                     let recover =
                         async |turn_id, assignment_revision, request, authority: turn::CompletionsAuthority| {
-                            let (_grant, worker) = attach_replacement(authority, false).await;
+                            let (_grant, worker) = attach_replacement(authority, false, false).await;
                             let recovery = PreissuedSenderRecovery {
                                 broker: account.clone(),
                                 peer: broker.requester("quinn"),
@@ -676,7 +716,8 @@ impl ManagedSession {
                             .await)
                         };
                     let reconnect = async |reviewer, authority, change_approval: bool| {
-                        let (grant, worker) = attach_replacement(authority, change_approval).await;
+                        let (grant, worker) =
+                            attach_replacement(authority, change_approval, managed && !change_approval).await;
                         let journal = if change_approval {
                             SenderRecoveryJournal::open(
                                 js,
@@ -701,7 +742,17 @@ impl ManagedSession {
                             reviewer,
                         };
                         match worker {
-                            InstalledPeer::Managed(worker) => {
+                            PreparedPeer::Monitored(inputs) => {
+                                let role = HandoffRole::RecoverSender {
+                                    journal: &journal,
+                                    connection,
+                                };
+                                Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role))
+                                    .await
+                                    .map(|result| result.expect("recovery was not cancelled"))
+                            }
+                            PreparedPeer::Managed(worker) => {
+                                assert!(change_approval);
                                 let role = HandoffRole::RecoverSender {
                                     journal: &journal,
                                     connection,
@@ -710,7 +761,7 @@ impl ManagedSession {
                                     .await
                                     .map(|result| result.expect("recovery was not cancelled"))
                             }
-                            InstalledPeer::Standard(worker) => {
+                            PreparedPeer::Standard(worker) => {
                                 Box::pin(worker.recover_journaled_session_reply_once(js, &journal, connection)).await
                             }
                         }

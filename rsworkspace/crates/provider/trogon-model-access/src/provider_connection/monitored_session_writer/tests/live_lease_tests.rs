@@ -3,7 +3,7 @@
 //! key custody. Only the scheduler can approve the retained start command.
 
 mod cluster;
-#[path = "../../../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
+#[path = "../../../../../../credential/trogon-secrets-service/tests/support/session_lease_custody.rs"]
 mod custody;
 mod history;
 mod plan;
@@ -11,14 +11,14 @@ mod plan;
 use std::cell::Cell;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use crate::provider_connection::validation::session::{
+    ApprovalPermissions, ApprovalRole, AttemptApprovals, StartCommandPins, SupervisedSessionScope,
+};
 use buffa::Message as _;
 use tokio_util::sync::CancellationToken;
 use trogon_credential_domain::RuntimeServiceId;
 use trogon_identity_types::{PrincipalId, PrincipalKind, SubjectPrincipal};
 use trogon_key_management::TenantId;
-use trogon_model_access::provider_connection::validation::session::{
-    ApprovalPermissions, ApprovalRole, AttemptApprovals, StartCommandPins, SupervisedSessionScope,
-};
 use trogon_nats::{DottedNatsToken, connect_once_with_inbox_prefix};
 use trogon_sealing::SeriesId;
 use trogon_secrets_client::{

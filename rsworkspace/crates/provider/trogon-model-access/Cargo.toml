@@ -12,6 +12,7 @@ workspace = true
 [features]
 test-support = []
 team-sessions = ["dep:trogon-team-nats", "dep:trogon-peer-nats"]
+session-monitor = ["dep:trogon-key-custody"]
 trusted-acp-peer = ["team-sessions", "dep:trogon-team-rpc"]
 
 [dependencies]
@@ -45,6 +46,7 @@ trogon-decider = { workspace = true }
 trogon-decider-nats = { workspace = true }
 trogon-decider-runtime = { workspace = true }
 trogon-identity-types = { workspace = true }
+trogon-key-custody = { workspace = true, optional = true }
 trogon-nats = { workspace = true }
 trogon-proto-preflight = { path = "../../platform/trogon-proto-preflight" }
 trogon-sealing = { workspace = true }

@@ -38,6 +38,10 @@ use trogon_secrets_service::{AdmissionLimit, SessionInvalidationPublisher, Tenan
 use trogon_session_store::LeasedSessionFactCodec;
 use trogon_std::time::SystemClock;
 
+use crate::provider_connection::monitored_session_writer::{
+    HandoffRole, MonitoredHandoff, MonitoredSessionWriter, MonitoredSessionWriterError,
+};
+use crate::provider_connection::session_rpc::{ManagedAssignment, PreissuedSessionReviewError, SessionStorage};
 use crate::provider_connection::session_writer::{ManagedSessionFactCodec, ManagedSessionWriter};
 
 use custody::{FakeCurrent, FakeHistory, FakeTiers, FixtureAdmission, SharedKms, install_platform};
@@ -385,6 +389,36 @@ impl LeaseFixture {
             shutdown,
             tasks,
             _cluster: cluster,
+        }
+    }
+
+    /// Exercise the same monitored attachment as the Gateway. Only errors
+    /// from role execution can satisfy a negative handoff assertion.
+    pub(super) async fn run_handoff(
+        &self,
+        team: &async_nats::jetstream::Context,
+        storage: SessionStorage,
+        assignment: ManagedAssignment<super::super::plan::Owners>,
+        role: HandoffRole<'_>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        let handoff = MonitoredHandoff {
+            monitor: &self.monitor,
+            writer: &self.writer_nats,
+            team,
+            lease: self.writer_config.clone(),
+            storage,
+            assignment,
+            role,
+        };
+        match Box::pin(MonitoredSessionWriter::run_preissued_handoff(
+            handoff,
+            self.shutdown.child_token(),
+        ))
+        .await
+        {
+            Ok(result) => Ok(result),
+            Err(MonitoredSessionWriterError::Handoff(error)) => Err(error),
+            Err(error) => panic!("monitored handoff failed outside role execution: {error}"),
         }
     }
 

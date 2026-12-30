@@ -4,6 +4,9 @@ use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use crate::provider_connection::validation::session::{
+    APPROVAL_STREAM, ApprovalPermissions, ApprovalRole, approval_stream_config,
+};
 use async_nats::jetstream::stream::{Config, DiscardPolicy, StorageType};
 use nkeys::XKey;
 use serde_json::{Value, json};
@@ -12,9 +15,6 @@ use trogon_key_custody::SEALING_KEY_INVALIDATIONS_BUCKET;
 use trogon_key_custody::session_generation::{SEALING_DATA_KEYS_BUCKET, SessionGenerationRegistry};
 use trogon_key_custody::session_invalidation::{SessionHolderWatermark, SessionInvalidationWatch};
 use trogon_key_management::test_support::InMemoryKeyManagement;
-use trogon_model_access::provider_connection::validation::session::{
-    APPROVAL_STREAM, ApprovalPermissions, ApprovalRole, approval_stream_config,
-};
 use trogon_nats::{
     DottedNatsToken, NatsConfig, NatsToken, connect_once, connect_once_with_inbox_prefix,
     test_support::TlsJetStreamCluster,

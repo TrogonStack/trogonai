@@ -2848,7 +2848,10 @@ back at Quinn. A disposable TLS broker holds Team and Session history.
 A separate three-node TLS cluster serves Session sealing leases. The
 creator and supervisor use different identities. Every replacement
 supervisor opens a fresh invalidation watch before reading the Session.
-The key store and identity provider are local test fixtures.
+The autonomous, signed approval and decline cases run both agents through
+`MonitoredSessionWriter::run_preissued_handoff` in Model Access. The
+gateway reexports this entry point. The key store and identity provider
+are local test fixtures.
 
 1. Remy answers without operator input.
 2. The Team host passes a signed review choice to Remy before the untrusted
@@ -2863,8 +2866,10 @@ assertion can contain message text. A failed check, missing response or
 duplicate invocation fails the run.
 
 Add `--host-replacement` to stop the sender worker and replace the Team
-host after the model answers. The replacement recovers the sealed result
-without repeating the turn. Expect four passes and twelve adapter completions.
+host after the model answers. The test interrupts the original worker
+directly. The replacement uses the monitored `RecoverSender` role to
+confirm the sealed result without repeating the turn. Expect four passes
+and twelve adapter completions.
 
 ```sh
 mise run teams:live-handoff --apple --host-replacement
@@ -2895,9 +2900,11 @@ The host must reject the late answer. Only the assignment author calls
 the model. Neither Session receives a prompt. Expect eight passes and
 twenty-one completions.
 
-The issuer and TLS provider endpoints are local test participants.
-These checks cover delivery and operator control. They do not assess
-answer quality or exercise a deployed identity provider.
+The lost-response and withdrawal cases control the sender directly to
+interrupt the exchange. Owner-issued assignments use the separate owner
+API. The issuer, plan inputs and TLS provider endpoints are local test
+participants. These checks cover delivery and operator control. They do
+not assess answer quality or exercise a deployed identity provider.
 
 ### Check worker recovery and Session ownership
 
