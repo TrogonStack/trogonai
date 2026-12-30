@@ -2,15 +2,15 @@ use super::*;
 use trogon_decider_runtime::StreamPosition;
 use trogon_session_store::{SessionError, SessionInspectionState};
 
-enum HeadChange {
+pub(super) enum HeadChange {
     Missing,
     Replaced,
     Retired,
 }
 
-struct StaleHead<'a> {
-    harness: &'a Harness,
-    change: HeadChange,
+pub(super) struct StaleHead<'a> {
+    pub(super) harness: &'a Harness,
+    pub(super) change: HeadChange,
 }
 
 impl StreamRead<SessionKey> for StaleHead<'_> {

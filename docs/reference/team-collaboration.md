@@ -361,6 +361,22 @@ is already scanning, Work history is unavailable, or the scan exceeds
 The total measures claim reservations only. It cannot authorize a claim
 or measure provider charges.
 
+For recorded provider charges, the Session reader can call
+`SessionRuntime::inspect_spend` with its authenticated principal, the
+Session key and the independently approved plan digest. The reader needs
+live source and plan access. A Team role grant alone cannot read charges.
+If the Session is absent, the digest differs or the head changes during
+the read, the caller receives no observation.
+
+At the returned stream position, `totals_micros` groups the recorded
+amounts by currency. The first matching completion or failure for each
+assistant message contributes at most once. A reported zero keeps its
+currency in the map. Missing prices, partial readings and starts without
+a matching outcome have separate counts. Anomalies count distinct
+message IDs with conflicting or unbound outcomes. Check these counts
+before treating a subtotal as the full cost. A later observation for
+the same Session replaces the earlier one.
+
 With shared limits enabled, the same read can include `work_usage`.
 The host checks handoff access before and after inspecting private
 delegations. It returns counts only, without Session IDs, routing details

@@ -68,18 +68,48 @@ where
         key: &SessionKey,
         plan_digest: &wire::Digest,
     ) -> Result<Option<SessionInspection>, SessionError> {
+        self.inspect_history(caller, key, plan_digest, |_, history| {
+            Ok(SessionInspection::from_history(history))
+        })
+        .await
+    }
+
+    /// Sum the first matching completed or failed charge for each assistant
+    /// message under the same source and plan leases as Session inspection.
+    /// No prompt, rate identifier or provider metadata is returned.
+    /// Returns `None` when the Session is absent, the plan digest does not
+    /// match, or the head changes before reconfirmation.
+    pub async fn inspect_spend(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        plan_digest: &wire::Digest,
+    ) -> Result<Option<SessionSpend>, SessionError> {
+        self.inspect_history(caller, key, plan_digest, SessionSpend::from_history)
+            .await
+    }
+
+    async fn inspect_history<T>(
+        &self,
+        caller: &SubjectPrincipal,
+        key: &SessionKey,
+        plan_digest: &wire::Digest,
+        project: impl FnOnce(&Wire, &History) -> Result<T, SessionError>,
+    ) -> Result<Option<T>, SessionError> {
+        let wire = Wire::new()?;
         let Some(authorized) = self
-            .read_authorized_history(caller, key, &Wire::new()?)
+            .read_authorized_history(caller, key, &wire)
             .await?
             .filter(|state| state.history.started.value.execution_plan.plan_digest.as_option() == Some(plan_digest))
         else {
             return Ok(None);
         };
         let (_identity, plan_lease) = self.admit_ready_plan(caller, key, &authorized).await?;
+        let result = project(&wire, &authorized.history);
         if self.confirm_history_head(key, &authorized, &plan_lease).await? != Some(authorized.history.position) {
             return Ok(None);
         }
-        Ok(Some(SessionInspection::from_history(&authorized.history)))
+        result.map(Some)
     }
 }
 
