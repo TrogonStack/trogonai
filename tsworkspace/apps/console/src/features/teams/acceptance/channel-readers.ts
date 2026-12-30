@@ -1,0 +1,143 @@
+import { Code, ConnectError } from '@connectrpc/connect';
+import { expect } from 'vitest';
+
+import { channelClient, type ChannelClient, type ChannelRef } from '../channel-client';
+
+const PROJECT = 'shop';
+const TEAM = 'checkout';
+const CHANNEL = 'reviews';
+const NOTE_REQUEST_ID = 'reviews-note-1';
+const REPLY_REQUEST_ID = 'reviews-reply-1';
+const NOTE_TEXT = 'Checkout status note.';
+const REPLY_TEXT = 'Acknowledged on checkout.';
+
+const ref: ChannelRef = { project: PROJECT, teamId: TEAM, channelId: CHANNEL };
+
+async function outcome<T>(call: Promise<T>): Promise<T | string> {
+  try {
+    return await call;
+  } catch (error) {
+    if (error instanceof ConnectError) return Code[error.code];
+    throw error;
+  }
+}
+
+function client(select: () => string): ChannelClient {
+  return channelClient(select());
+}
+
+async function unreadPosts(select: () => string): Promise<number | undefined> {
+  const listed = await client(select).listChannels({ project: PROJECT, teamId: TEAM });
+  const row = listed.find((channel) => channel.channelId === CHANNEL);
+  expect(row).toMatchObject({ channelId: CHANNEL, joined: true });
+  return row?.unreadPosts;
+}
+
+export async function prepareChannel(asOwner: () => string, asMember: () => string) {
+  expect(await client(asOwner).createChannel(ref)).toEqual({ revision: 1n });
+  expect(await client(asOwner).joinChannel({ ...ref, expectedRevision: 1n })).toEqual({ revision: 2n });
+  expect(await client(asMember).joinChannel({ ...ref, expectedRevision: 2n })).toEqual({ revision: 3n });
+
+  const note = {
+    ...ref,
+    expectedRevision: 3n,
+    requestId: NOTE_REQUEST_ID,
+    text: NOTE_TEXT,
+  };
+  const posted = await client(asOwner).postToChannel(note);
+  expect(posted.revision).toBe(4n);
+  expect(posted.messageId).toBeTruthy();
+  expect(await client(asOwner).postToChannel(note)).toEqual(posted);
+
+  const ownerPage = await client(asOwner).readChannel(ref);
+  expect(ownerPage).toMatchObject({ revision: 4n, joined: true, cursor: 2n });
+  expect(ownerPage.posts).toEqual([
+    expect.objectContaining({
+      revision: 4n,
+      messageId: posted.messageId,
+      text: NOTE_TEXT,
+      sender: expect.stringMatching(/^person:/),
+    }),
+  ]);
+  const memberPage = await client(asMember).readChannel(ref);
+  expect(memberPage).toMatchObject({ revision: 4n, joined: true, cursor: 3n });
+  expect(memberPage.posts).toHaveLength(1);
+  expect(memberPage.posts[0]?.messageId).toBe(posted.messageId);
+  expect(await unreadPosts(asOwner)).toBe(1);
+  expect(await unreadPosts(asMember)).toBe(1);
+
+  expect(
+    await client(asOwner).advanceReaderCursor({
+      ...ref,
+      expectedRevision: 4n,
+      cursor: posted.revision,
+    }),
+  ).toEqual({ revision: 5n });
+  expect(await unreadPosts(asOwner)).toBe(0);
+  expect(await unreadPosts(asMember)).toBe(1);
+  expect(await client(asOwner).readChannel(ref)).toMatchObject({
+    revision: 5n,
+    cursor: 4n,
+    posts: [],
+  });
+  expect(await client(asMember).readChannel(ref)).toMatchObject({
+    revision: 5n,
+    cursor: 3n,
+    posts: [expect.objectContaining({ messageId: posted.messageId, text: NOTE_TEXT })],
+  });
+
+  return {
+    async afterReplacement() {
+      expect(await unreadPosts(asOwner)).toBe(0);
+      expect(await unreadPosts(asMember)).toBe(1);
+      expect((await client(asOwner).readChannel(ref)).cursor).toBe(4n);
+      expect((await client(asMember).readChannel(ref)).cursor).toBe(3n);
+
+      const reply = await client(asMember).postToChannel({
+        ...ref,
+        expectedRevision: 5n,
+        requestId: REPLY_REQUEST_ID,
+        text: REPLY_TEXT,
+        replyTo: posted.messageId,
+      });
+      expect(reply.revision).toBe(6n);
+      expect(reply.messageId).toBeTruthy();
+      expect(reply.messageId === posted.messageId).toBe(false);
+
+      expect(await unreadPosts(asOwner)).toBe(1);
+      expect(await unreadPosts(asMember)).toBe(2);
+      const ownerSeesReply = await client(asOwner).readChannel(ref);
+      expect(ownerSeesReply.posts[0]?.sender === ownerPage.posts[0]?.sender).toBe(false);
+      expect(ownerSeesReply).toMatchObject({ revision: 6n, cursor: 4n });
+      expect(ownerSeesReply.posts).toEqual([
+        expect.objectContaining({
+          revision: 6n,
+          messageId: reply.messageId,
+          text: REPLY_TEXT,
+          replyTo: posted.messageId,
+          sender: expect.stringMatching(/^person:/),
+        }),
+      ]);
+    },
+
+    async whileArchived() {
+      expect(await outcome(client(asMember).readChannel(ref))).toBe('PermissionDenied');
+      expect(
+        await outcome(client(asMember).postToChannel({ ...note, expectedRevision: 6n, requestId: 'while-archived' })),
+      ).toBe('PermissionDenied');
+    },
+
+    async afterRevocation() {
+      expect(await outcome(client(asOwner).listChannels({ project: PROJECT, teamId: TEAM }))).toBe('PermissionDenied');
+      expect(await outcome(client(asOwner).readChannel(ref))).toBe('PermissionDenied');
+      expect(
+        await outcome(client(asOwner).postToChannel({ ...note, expectedRevision: 6n, requestId: 'after-revocation' })),
+      ).toBe('PermissionDenied');
+
+      const memberStillReads = await client(asMember).readChannel(ref);
+      expect(memberStillReads.joined).toBe(true);
+      expect(memberStillReads.revision).toBe(6n);
+      expect(memberStillReads.posts.map((post) => post.text)).toEqual([NOTE_TEXT, REPLY_TEXT]);
+    },
+  };
+}

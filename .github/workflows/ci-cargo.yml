@@ -337,5 +337,5 @@ jobs:
 
       # The Board server, SpiceDB, NATS, both Console sign-in modes and the
       # sandbox terminal, all real. Bazel only compiles this test.
-      - name: Run the Console Board check
+      - name: Run the Console Board and Teams checks
         run: mise run --skip-tools github:workflows:ci-cargo:console-board-tests

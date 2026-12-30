@@ -1,0 +1,4 @@
+kind = "DashboardFeatures"
+
+[spec]
+enabled = ["teams", "team-membership"]

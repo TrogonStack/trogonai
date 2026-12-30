@@ -81,19 +81,19 @@ impl Drop for Service {
 }
 
 /// A binary cargo built beside this test. The check task builds them before it runs this test.
-fn binary(name: &str) -> PathBuf {
+pub(super) fn binary(name: &str) -> PathBuf {
     let test = std::env::current_exe().unwrap();
     let mut candidates = test.ancestors().map(|directory| directory.join(name));
     candidates
         .find(|path| path.is_file())
-        .unwrap_or_else(|| panic!("build {name} before this test: mise run check:console-board"))
+        .unwrap_or_else(|| panic!("build {name} before this test"))
 }
 
 fn repository() -> PathBuf {
     PathBuf::from(SystemEnv.var_os("CARGO_MANIFEST_DIR").unwrap()).join("../../../..")
 }
 
-fn console_app() -> PathBuf {
+pub(super) fn console_app() -> PathBuf {
     repository().join("tsworkspace/apps/console")
 }
 
@@ -103,7 +103,7 @@ fn script(path: &Path, body: &str) {
 }
 
 /// The id Board gives a subject: the tenant is part of it, so equal ids mean an equal tenant.
-fn caller(tenant: &TenantAccount, issuer: &str, subject: &str) -> String {
+pub(super) fn caller(tenant: &TenantAccount, issuer: &str, subject: &str) -> String {
     let membership = TenantMembership::for_oidc_subject(
         a2a_auth_callout::TenantAccount::parse(tenant.as_str()).unwrap(),
         &OidcIssuerUrl::parse(issuer).unwrap(),

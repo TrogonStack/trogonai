@@ -85,6 +85,9 @@ url = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+trogon-project-membership-service = { workspace = true }
+trogon-team-nats = { path = "../../teams/trogon-team-nats" }
+trogonai-proto = { workspace = true, features = ["teams-runtime"] }
 trogon-key-custody = { workspace = true }
 trogon-audit = { workspace = true }
 hyper-util = { workspace = true }

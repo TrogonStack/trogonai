@@ -16,12 +16,14 @@ async function start() {
   }
   const origin = new URL('https://localhost:' + port).origin;
   const upstream = relayPort(relay, origin);
-  await checkProviderRelay(upstream, origin);
+  // A Teams-only Console uses the login relay without provider OAuth.
+  if (features.has('provider-settings') || !features.has('teams')) await checkProviderRelay(upstream, origin);
   const handler = providerConsole({
     features,
     dist: process.env.TROGONAI_CONSOLE_TEST_DIST ?? resolve(import.meta.dirname, '../../dist'),
     origin,
     relayPort: upstream,
+    teamUpstream: process.env.TROGONAI_TEAMS_UPSTREAM_URL,
   });
   const tls = localhostTLS();
   const certificate = new X509Certificate(tls.cert).raw.toString('base64');
