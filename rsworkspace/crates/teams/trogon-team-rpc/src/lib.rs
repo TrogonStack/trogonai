@@ -10,6 +10,7 @@ mod acp_client_permissions;
 mod acp_turn;
 mod admission;
 mod channel_client;
+mod channel_page;
 mod connection;
 mod connector;
 mod constants;
@@ -26,6 +27,7 @@ pub use channel_client::{
     ChannelRpcClient, InputRpcClient, JobRpcClient, WorkRpcClient, channel_publish_subjects, input_publish_subjects,
     job_publish_subjects, private_role_publish_subjects, work_publish_subjects,
 };
+pub use channel_page::valid_channel_page;
 pub use connection::{authenticated_client, authenticated_worker};
 pub use connector::{
     ClaimedAssignment, ExpectedAssignment, ExpectedReply, acknowledge as acknowledge_managed_batch,

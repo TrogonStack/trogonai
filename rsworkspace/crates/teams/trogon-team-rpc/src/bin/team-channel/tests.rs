@@ -60,6 +60,7 @@ fn agent_channel_access_requires_scope_and_never_accepts_administration_or_sende
     ];
     let parse = |args: &[&str]| Options::try_parse_from(base.iter().chain(args));
     assert!(parse(&["read"]).is_ok());
+    assert!(parse(&["read", "--after-revision", "0"]).is_err());
     assert!(parse(&["read", "--limit", "129"]).is_err());
     assert!(parse(&["archive"]).is_err());
     assert!(parse(&["create"]).is_err());
@@ -213,7 +214,7 @@ fn list_projects_member_unread_posts_and_rejects_impossible_counts() -> Result<(
 
 #[test]
 fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()> {
-    let older = page(joined_open(None))?;
+    let older = render_read(joined_open(None), 32, None)?;
     assert!(older.get("post_capacity").is_none());
     assert_eq!(older["posts"][0]["text"], "hello");
 
@@ -222,40 +223,110 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
         (ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW, "low"),
         (ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED, "exhausted"),
     ] {
-        assert_eq!(page(joined_open(Some(capacity)))?["post_capacity"], label);
+        assert_eq!(
+            render_read(joined_open(Some(capacity)), 32, None)?["post_capacity"],
+            label
+        );
     }
 
     assert!(
-        page(joined_open(Some(
-            ChannelPostCapacity::CHANNEL_POST_CAPACITY_UNSPECIFIED
-        )))
+        render_read(
+            joined_open(Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_UNSPECIFIED)),
+            32,
+            None
+        )
         .is_err()
     );
     assert!(
-        page(ReadChannelResponse {
-            post_capacity: Some(EnumValue::from(99)),
-            ..joined_open(None)
-        })
+        render_read(
+            ReadChannelResponse {
+                post_capacity: Some(EnumValue::from(99)),
+                ..joined_open(None)
+            },
+            32,
+            None
+        )
         .is_err()
     );
     assert!(
-        page(ReadChannelResponse {
-            joined: Some(false),
-            posts: vec![],
-            cursor: None,
-            post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE.into()),
-            ..joined_open(None)
-        })
+        render_read(
+            ReadChannelResponse {
+                joined: Some(false),
+                posts: vec![],
+                cursor: None,
+                post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE.into()),
+                ..joined_open(None)
+            },
+            32,
+            None
+        )
         .is_err()
     );
     assert!(
-        page(ReadChannelResponse {
-            archived: Some(true),
-            post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW.into()),
-            ..joined_open(None)
-        })
+        render_read(
+            ReadChannelResponse {
+                archived: Some(true),
+                post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW.into()),
+                ..joined_open(None)
+            },
+            32,
+            None
+        )
         .is_err()
     );
+    Ok(())
+}
+
+#[test]
+fn read_rejects_invalid_pages_before_projecting_posts() {
+    let mut missing_sender = joined_open(None);
+    missing_sender.posts[0].sender = None;
+    let error = render_read(missing_sender, 32, None).expect_err("missing sender");
+    assert!(!error.to_string().contains("hello"));
+
+    let mut invalid = joined_open(None);
+    for text in [" \n".to_owned(), "é".repeat(1025)] {
+        invalid.posts[0].text = Some(text);
+        assert!(render_read(invalid.clone(), 1, None).is_err());
+    }
+    invalid.posts[0].text = Some("é".repeat(1024));
+    assert!(render_read(invalid.clone(), 1, None).is_ok());
+    invalid.posts[0].mentions = vec!["agent:remy".into(), "agent:remy".into()];
+    assert!(render_read(invalid, 1, None).is_err());
+
+    let mut page = joined_open(None);
+    page.revision = Some(3);
+    page.posts.push(ChannelPost {
+        revision: Some(3),
+        message_id: Some("msg-2".into()),
+        ..page.posts[0].clone()
+    });
+    assert!(render_read(page.clone(), 1, None).is_err());
+    assert!(render_read(page.clone(), 2, None).is_ok());
+    assert!(render_read(page.clone(), 2, Some(2)).is_err());
+    page.posts.reverse();
+    assert!(render_read(page, 2, None).is_err());
+}
+
+#[test]
+fn read_preserves_durable_cursor_ahead_of_after_and_clean_nonmember() -> Result<()> {
+    let mut continued = joined_open(None);
+    continued.revision = Some(6);
+    continued.cursor = Some(5);
+    continued.posts[0].revision = Some(6);
+    let page = render_read(continued, 32, Some(2))?;
+    assert_eq!(page["cursor"], 5);
+    assert_eq!(page["posts"][0]["revision"], 6);
+
+    let mut outsider = joined_open(None);
+    outsider.joined = Some(false);
+    outsider.cursor = None;
+    assert!(render_read(outsider.clone(), 32, None).is_err());
+    outsider.posts.clear();
+    let clean = render_read(outsider, 32, None)?;
+    assert_eq!(clean["joined"], false);
+    assert!(clean["cursor"].is_null());
+    assert_eq!(clean["posts"], Value::Array(vec![]));
     Ok(())
 }
 

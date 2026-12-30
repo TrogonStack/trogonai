@@ -12,7 +12,7 @@ use trogon_peer_nats::{
     PeerAccount, PeerCaller, PeerConnectionId, PeerRequestTimeout, PeerRequesterConfig, PeerTenant,
 };
 use trogon_team::{CHANNEL_HISTORY_LIMIT, ChannelScope};
-use trogon_team_rpc::{ChannelRpcClient, authenticated_worker};
+use trogon_team_rpc::{ChannelRpcClient, authenticated_worker, valid_channel_page};
 use trogonai_proto::teams::{
     AdvanceReaderCursorRequest, ChannelPostCapacity, ChannelSummary, JoinChannelRequest, LeaveChannelRequest,
     ListChannelsRequest, ListChannelsResponse, PostToChannelRequest, ProjectId, ReadChannelRequest,
@@ -77,7 +77,7 @@ enum Operation {
         #[arg(long, default_value = "32", value_parser = clap::value_parser!(u32).range(1..=128))]
         limit: u32,
         /// Exclusive revision for the next unread page. Omitting this starts from the durable cursor.
-        #[arg(long)]
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..))]
         after_revision: Option<u64>,
     },
     Join {
@@ -150,7 +150,11 @@ fn channel_post_capacity(response: &ReadChannelResponse) -> Result<Option<&'stat
     Ok(Some(label))
 }
 
-fn page(response: ReadChannelResponse) -> Result<Value> {
+fn render_read(response: ReadChannelResponse, limit: u32, after_revision: Option<u64>) -> Result<Value> {
+    ensure!(
+        valid_channel_page(&response, limit, after_revision),
+        "invalid channel page"
+    );
     let capacity = channel_post_capacity(&response)?;
     let posts = response
         .posts
@@ -352,7 +356,7 @@ async fn execute(rpc: &ChannelRpcClient, options: Options) -> Result<Value> {
                     after_revision,
                 })
                 .await?;
-            return page(response);
+            return render_read(response, limit, after_revision);
         }
         Operation::Join { revision } => {
             rpc.join_channel(&JoinChannelRequest {

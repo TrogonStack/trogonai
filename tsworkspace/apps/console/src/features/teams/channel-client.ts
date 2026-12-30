@@ -135,13 +135,18 @@ function postCapacityBand(reply: teamChannel.ReadChannelResponse): ChannelPostCa
   }
 }
 
-function snapshot(reply: teamChannel.ReadChannelResponse, afterRevision?: bigint): ChannelSnapshot {
+function snapshot(
+  reply: teamChannel.ReadChannelResponse,
+  afterRevision: bigint | undefined,
+  limit: number,
+): ChannelSnapshot {
   const { revision, joined, archived, cursor } = reply;
   if (
     !revision ||
     cursor > revision ||
     (afterRevision !== undefined && afterRevision > revision) ||
     (joined ? !cursor : cursor || reply.posts.length) ||
+    reply.posts.length > limit ||
     reply.posts.length > 128
   )
     invalid();
@@ -260,11 +265,12 @@ export function channelClient(tag: string): ChannelClient {
       invalid();
     },
     async readChannel(input) {
+      const limit = input.limit ?? CHANNEL_READ_LIMIT;
       const reply = await client.readChannel(
-        { ...scope(input), limit: input.limit ?? CHANNEL_READ_LIMIT, afterRevision: input.afterRevision },
+        { ...scope(input), limit, afterRevision: input.afterRevision },
         { signal: input.signal },
       );
-      return snapshot(reply, input.afterRevision);
+      return snapshot(reply, input.afterRevision, limit);
     },
     async createChannel(input) {
       return receipt(await client.createChannel(scope(input), { signal: input.signal }), 0n);

@@ -89,8 +89,8 @@ pub(crate) async fn channel_read<B: TeamChannelBackend>(
     let input: ChannelReadInput = parse_input(request, &CHANNEL_READ)?;
     let channel = opaque(&CHANNEL_READ, "channel", input.channel)?;
     let limit = match input.limit {
-        None => Some(32),
-        Some(limit) if (1..=128).contains(&limit) => Some(limit),
+        None => 32,
+        Some(limit) if (1..=128).contains(&limit) => limit,
         Some(_) => {
             return Err(invalid_value(
                 &CHANNEL_READ,
@@ -99,19 +99,23 @@ pub(crate) async fn channel_read<B: TeamChannelBackend>(
             ));
         }
     };
+    let after_revision = input
+        .after_revision
+        .map(|value| nonzero(&CHANNEL_READ, "after_revision", value).map(NonZeroU64::get))
+        .transpose()?;
     let response = backend
         .read_channel(&ReadChannelRequest {
             project_id: project_id(scope),
             team_id: team_id(scope),
             channel_id: Some(channel.into_string()),
-            limit,
-            after_revision: input
-                .after_revision
-                .map(|value| nonzero(&CHANNEL_READ, "after_revision", value).map(NonZeroU64::get))
-                .transpose()?,
+            limit: Some(limit),
+            after_revision,
         })
         .await
         .map_err(|error| PeerMcpError::TeamChannel(Box::new(error)))?;
+    if !trogon_team_rpc::valid_channel_page(&response, limit, after_revision) {
+        return Err(PeerMcpError::InvalidMetadata);
+    }
     json_result(channel_page(response)?)
 }
 

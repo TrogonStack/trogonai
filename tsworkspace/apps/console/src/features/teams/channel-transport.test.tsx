@@ -5,7 +5,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { teamChannel as wire } from '@trogonai/proto';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { channelClient } from './channel-client';
+import { CHANNEL_READ_LIMIT, channelClient } from './channel-client';
 import { TeamChannelPanel } from './channel-panel';
 
 const input = { project: 'shop', teamId: 'checkout', channelId: 'reviews' };
@@ -284,6 +284,29 @@ it('sends the last displayed post as an exclusive continuation over Connect', as
     ...scope,
     afterRevision: 2n,
   });
+});
+
+it.each([1, undefined])('rejects posts beyond the requested or default page size (%s)', async (limit) => {
+  const size = limit ?? CHANNEL_READ_LIMIT;
+  const posts = Array.from({ length: size + 1 }, (_, i) => ({
+    ...post,
+    messageId: String(i),
+    revision: 3n + BigInt(i),
+  }));
+  const reply = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    revision: 3n + BigInt(size),
+    cursor: 2n,
+    posts,
+  });
+  const request = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, reply)));
+  vi.stubGlobal('fetch', request);
+  await expect(
+    channelClient('verified').readChannel({ ...input, ...(limit === undefined ? {} : { limit }) }),
+  ).rejects.toMatchObject({ code: Code.DataLoss });
+  expect(fromBinary(wire.ReadChannelRequestSchema, request.mock.calls[0][1]!.body as Uint8Array).limit).toBe(size);
 });
 
 it('rejects repeated posts and regressions in the channel revision', async () => {
