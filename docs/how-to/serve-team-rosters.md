@@ -534,10 +534,12 @@ withdrawn grant ends the turn. A direct RPC call reports busy during the
 reservation. Outside a reservation, RPC calls still require an approval
 that already exists.
 
-For an owner that issues an exclusive assignment at startup, use
-`run_owned_session_assignment_once` and `run_owned_session_reply_once`.
-Supply an `OwnedSessionAssignment` for each worker with that worker's
-runtime and expiry. Both workers still need separate turn approvals.
+For an owner that issues an exclusive assignment at startup, call
+`MonitoredSessionWriter::run_owned_handoff` with a `MonitoredOwnedHandoff`.
+Use `OwnedHandoffRole::Sender` or `OwnedHandoffRole::Recipient`. Resolve
+each worker's `OwnedSessionAssignment` from its own runtime inventory and
+expiry. Both workers still need separate turn approvals. This path has
+no sender recovery journal.
 
 With preissued assignments, use `run_journaled_session_reply_once` to
 retain the sender's request before dispatch. Bind the recovery journal
@@ -2857,10 +2859,11 @@ back at Quinn. A disposable TLS broker holds Team and Session history.
 A separate three-node TLS cluster serves Session sealing leases. The
 creator and supervisor use different identities. Every replacement
 supervisor opens a fresh invalidation watch before reading the Session.
-The autonomous, signed approval and decline cases run both agents through
-`MonitoredSessionWriter::run_preissued_handoff` in Model Access. The
-gateway reexports this entry point. The key store and identity provider
-are local test fixtures.
+For preissued assignments, the autonomous, signed approval and decline
+cases run both agents through `MonitoredSessionWriter::run_preissued_handoff`.
+The owner-issued cases use `MonitoredSessionWriter::run_owned_handoff`.
+The gateway reexports both entry points from Model Access. The key store,
+model policy and identity provider are local test fixtures.
 
 Each Session has separate source grants for the supervisor, the person
 reading the Session and the service recording outcomes. Each worker opens

@@ -22,7 +22,7 @@ mod sender_record;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_recovery;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-pub use handoff::HandoffRole;
+pub use handoff::{HandoffRole, OwnedHandoffRole};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use preissued_review::{
     OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError,

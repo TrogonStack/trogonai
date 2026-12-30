@@ -5,7 +5,9 @@ pub use trogon_model_access::provider_connection::monitored_session_writer::{
 };
 
 #[cfg(feature = "trusted-acp-peer")]
-pub use trogon_model_access::provider_connection::monitored_session_writer::{HandoffRole, MonitoredHandoff};
+pub use trogon_model_access::provider_connection::monitored_session_writer::{
+    HandoffRole, MonitoredHandoff, MonitoredOwnedHandoff, OwnedHandoffRole,
+};
 
 #[cfg(test)]
 mod tests;

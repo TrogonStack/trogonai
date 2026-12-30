@@ -12,13 +12,12 @@ use super::super::approvals;
 use super::*;
 use crate::provider_connection::{
     session_rpc::{
-        HandoffRole, ManagedAssignment, PreissuedSenderRecovery, RegistryAssignmentPins, SenderReconnect,
-        SessionStorage,
+        HandoffRole, ManagedAssignment, OwnedHandoffRole, PreissuedSenderRecovery, RegistryAssignmentPins,
+        SenderReconnect, SessionStorage,
     },
     validation::session::{
-        ApprovedLaunch, ApprovedPrimaryAccess, AttemptApprovals, ManagedTurnDriveParts, SENDER_RECOVERY_STREAM,
-        SenderRecoveryJournal, SupervisedSessionScope, TurnAccessPins, managed_turn_pins, sender_recovery_subjects,
-        tests::history::sealing_authority,
+        ApprovedLaunch, ApprovedPrimaryAccess, SENDER_RECOVERY_STREAM, SenderRecoveryJournal, SupervisedSessionScope,
+        sender_recovery_subjects, tests::history::sealing_authority,
     },
 };
 
@@ -144,41 +143,6 @@ async fn pending_reply(host: &Host) -> trogonai_proto::teams::HandoffActivity {
     assert_eq!(reply.reserved_turns, Some(1));
     assert_eq!(reply.status.as_deref(), Some("prepared"));
     reply
-}
-
-async fn approve_exact_turn(
-    broker: &Broker,
-    session: &ManagedSession,
-    routes: &Routes,
-    route: &crate::provider_connection::validation::session::VerifiedReadyRoute,
-    turn_id: uuid::Uuid,
-    prompt: &str,
-) {
-    let actor = turn::caller(session, routes);
-    let pins = managed_turn_pins(ManagedTurnDriveParts {
-        actor: &actor,
-        outcome_writer: plan::outcome_writer(),
-        key: session.history.key.clone(),
-        plan_digest: *route.identity().plan_digest(),
-        execution_attempt_id: &route.launch().attempt,
-        started_digest: route.launch().start_digest,
-        request_id: turn_id,
-        prompt_text: prompt,
-    })
-    .unwrap();
-    let issuer = AttemptApprovals::open(&broker.turn_issuer().await, routes.tenant.clone())
-        .await
-        .unwrap();
-    issuer
-        .approve_turn(
-            &TurnAccessPins {
-                tenant: routes.tenant.clone(),
-                pins,
-            },
-            approvals::expiry(),
-        )
-        .await
-        .unwrap();
 }
 
 async fn assert_relay_busy(relay: &async_nats::Client, pinned: &PinnedSessionTurn) {
@@ -392,7 +356,7 @@ impl ManagedSession {
                 launch,
                 policy,
                 authority,
-                managed && !owned && !interrupt_sender,
+                managed && !interrupt_sender,
                 Some(transport),
             ))
             .await;
@@ -502,7 +466,7 @@ impl ManagedSession {
                     assert_relay_busy(&relay, &review_pin).await;
                     assert_relay_busy(&relay, &lead_pin).await;
                     assert_eq!(custody.audit.releases().len(), releases);
-                    approve_exact_turn(broker, reviewer, review_routes, &review, review_turn, &prompt).await;
+                    approvals::approve_exact_turn(broker, reviewer, review_routes, &review, review_turn, &prompt).await;
                 }
                 review_provider
                     .answer(review_turn, &review_pin, custody, &prompt)
@@ -525,7 +489,7 @@ impl ManagedSession {
             );
             if managed {
                 assert_eq!(custody.audit.releases().len(), releases + if decline { 0 } else { 1 });
-                approve_exact_turn(broker, self, routes, &author, lead_turn, &prompt).await;
+                approvals::approve_exact_turn(broker, self, routes, &author, lead_turn, &prompt).await;
             }
             lead_provider
                 .answer_as(lead_turn, &lead_pin, custody, &prompt, "session-quinn")
@@ -539,16 +503,30 @@ impl ManagedSession {
                     let inventory = OwnedSessionAssignment::from_inventory(&review, &review_config, &sources, u64::MAX)
                         .await
                         .unwrap();
-                    with_worker!(review_worker, |reviewer| reviewer
-                        .run_owned_session_assignment_once(
-                            &owner,
-                            js,
-                            review_config,
-                            inventory,
-                            mode,
-                            future::pending(),
-                        )
-                        .await)
+                    match review_worker {
+                        PreparedPeer::Managed(_) => unreachable!("owner-issued workers use the monitor"),
+                        PreparedPeer::Monitored(inputs) => {
+                            let role = OwnedHandoffRole::Recipient {
+                                rpc: &owner,
+                                review: review_config,
+                                inventory,
+                                assignment: mode,
+                            };
+                            Box::pin(issuer_fixture().run_owned_handoff(js, inputs.0, inputs.1, role)).await
+                        }
+                        PreparedPeer::Standard(worker) => {
+                            worker
+                                .run_owned_session_assignment_once(
+                                    &owner,
+                                    js,
+                                    review_config,
+                                    inventory,
+                                    mode,
+                                    future::pending(),
+                                )
+                                .await
+                        }
+                    }
                 } else {
                     match review_worker {
                         PreparedPeer::Managed(_) => unreachable!("preissued recipients use the monitor"),
@@ -601,16 +579,30 @@ impl ManagedSession {
                             OwnedSessionAssignment::from_inventory(&author, &lead_config, &sources, u64::MAX)
                                 .await
                                 .unwrap();
-                        with_worker!(sender, |sender| sender
-                            .run_owned_session_reply_once(
-                                &owner,
-                                js,
-                                lead_config,
-                                inventory,
-                                assignment,
-                                future::pending(),
-                            )
-                            .await)
+                        match sender {
+                            PreparedPeer::Managed(_) => unreachable!("owner-issued workers use the monitor"),
+                            PreparedPeer::Monitored(inputs) => {
+                                let role = OwnedHandoffRole::Sender {
+                                    rpc: &owner,
+                                    review: lead_config,
+                                    inventory,
+                                    assignment,
+                                };
+                                Box::pin(issuer_fixture().run_owned_handoff(js, inputs.0, inputs.1, role)).await
+                            }
+                            PreparedPeer::Standard(worker) => {
+                                worker
+                                    .run_owned_session_reply_once(
+                                        &owner,
+                                        js,
+                                        lead_config,
+                                        inventory,
+                                        assignment,
+                                        future::pending(),
+                                    )
+                                    .await
+                            }
+                        }
                     } else {
                         let stop = async {
                             if withdrawn {

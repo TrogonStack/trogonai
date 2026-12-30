@@ -28,7 +28,7 @@ use super::session_writer::{ManagedSessionWriter, ManagedSessionWriterError};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod preissued;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
-pub use preissued::{HandoffRole, MonitoredHandoff};
+pub use preissued::{HandoffRole, MonitoredHandoff, MonitoredOwnedHandoff, OwnedHandoffRole};
 
 /// Why a monitored Session writer refused to start or stopped serving.
 #[derive(Debug, thiserror::Error)]
