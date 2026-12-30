@@ -286,10 +286,25 @@ checkpointed hierarchy feeds. Archiving the Project blocks the remaining
 member's reads and posts. Reopening it restores that member's conversation
 without restoring the administrator's revoked role.
 
-The hosted Teams page runs in jsdom with Node cookie jars. It discovers
-the session and enabled features from the local Console. The check verifies
-that members can reply without access to private handoff activity. Verify
-the deployed issuer and independently operated feeds in a browser separately.
+The default check mounts the Teams page in jsdom with Node cookie jars.
+It discovers the session and enabled features from the local Console.
+Members can reply without access to private handoff activity.
+
+Run `mise run check:console-teams --browser` to also exercise the built
+Console in Chrome or Chromium. Set `CHROME_BIN` to the absolute path of
+the executable if the check cannot find it. The check uses two isolated
+browser sessions, a local sign-in page and disposable TLS certificates.
+It fails if the browser cannot start. It does not install a browser or
+change the system trust store.
+
+The administrator and member join the same channel. The administrator
+reads the first 32 posts and sends one more. After replacing the Team host,
+the check expects one unread post for the administrator and 33 for the
+member. It pages through the member's backlog, sends a reply and checks
+that revoking access clears the conversation. Reopening the Project must
+restore the member's access and keep the administrator out.
+
+Verify the deployed issuer and independently operated feeds separately.
 
 1. Sign in as a Project member, open `/teams` and enter the Project and
    Team IDs. Choose **View roster** and record the revision and Agent IDs.

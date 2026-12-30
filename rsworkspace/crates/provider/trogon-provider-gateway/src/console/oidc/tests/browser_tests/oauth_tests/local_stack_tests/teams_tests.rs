@@ -29,12 +29,25 @@ use tokio::sync::{mpsc, oneshot};
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "mise run check:console-teams builds the Console and Team host and requires Docker and mkcert"]
 async fn signed_console_team_membership_survives_host_replacement() {
-    tokio::time::timeout(Duration::from_secs(180), Box::pin(acceptance()))
+    tokio::time::timeout(Duration::from_secs(180), Box::pin(acceptance(Frontend::Jsdom)))
         .await
         .unwrap();
 }
 
-async fn acceptance() {
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "mise run check:console-teams --browser requires Docker, mkcert and Chrome or Chromium"]
+async fn signed_console_team_browser_survives_host_replacement() {
+    tokio::time::timeout(Duration::from_secs(180), Box::pin(acceptance(Frontend::Browser)))
+        .await
+        .unwrap();
+}
+
+enum Frontend {
+    Jsdom,
+    Browser,
+}
+
+async fn acceptance(frontend: Frontend) {
     let port = free_port().await;
     let origin = format!("https://localhost:{port}");
     let certificate = rcgen::generate_simple_self_signed(vec![Ipv4Addr::LOCALHOST.to_string()]).unwrap();
@@ -122,14 +135,25 @@ async fn acceptance() {
     let directory = tempfile::tempdir().unwrap();
     let roots = directory.path().join("roots.pem");
     trust_loopback(&roots, &ca).await;
-    let mut tests = Command::new("node")
-        .current_dir(console_app())
-        .args([
-            "node_modules/vitest/vitest.mjs",
-            "run",
-            "--config",
-            "src/features/teams/acceptance/vitest.config.ts",
-        ])
+    let mut tests = Command::new("node");
+    tests.current_dir(console_app());
+    match frontend {
+        Frontend::Jsdom => {
+            tests.args([
+                "node_modules/vitest/vitest.mjs",
+                "run",
+                "--config",
+                "src/features/teams/acceptance/vitest.config.ts",
+            ]);
+        }
+        Frontend::Browser => {
+            tests
+                .env_remove("DEBUG")
+                .env_remove("PWDEBUG")
+                .arg("src/features/teams/acceptance/browser-runner.ts");
+        }
+    }
+    let mut tests = tests
         .env("TROGONAI_TEAMS_ACCEPTANCE_STACK", stack.to_string())
         .env("NODE_EXTRA_CA_CERTS", roots)
         .stdin(Stdio::null())

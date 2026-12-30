@@ -12,5 +12,9 @@ for check in check:board-connect-nats check:console-board check:console-teams; d
       mise install "$tool"
     done <<< "$tools"
   fi
-  mise run --skip-tools "$check"
+  if [[ "$check" == check:console-teams ]]; then
+    mise run --skip-tools "$check" --browser
+  else
+    mise run --skip-tools "$check"
+  fi
 done

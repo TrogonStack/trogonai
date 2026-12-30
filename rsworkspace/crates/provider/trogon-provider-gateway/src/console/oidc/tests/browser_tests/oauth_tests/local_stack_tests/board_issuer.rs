@@ -3,6 +3,7 @@ use super::*;
 use axum::{
     Json,
     extract::{Query, State},
+    http::HeaderMap,
     response::IntoResponse as _,
     routing::{get, post},
 };
@@ -120,8 +121,50 @@ impl BoardIssuer {
     }
 }
 
+const FIXTURE_ACCOUNTS: [&str; 2] = ["owner.example", "member.example"];
+
 fn refused(status: StatusCode, error: &str) -> Response {
     (status, Json(json!({ "error": error }))).into_response()
+}
+
+fn wants_html(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|part| {
+            part.split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("text/html")
+        })
+}
+
+/// The query comes from a validated authorization request with no login hint.
+/// Encode values before escaping the separators for a quoted HTML attribute.
+fn account_picker(query: &HashMap<String, String>) -> Response {
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(query)
+        .finish()
+        .replace('&', "&amp;");
+    let links = FIXTURE_ACCOUNTS
+        .iter()
+        .map(|name| format!(r#"<li><a href="/oidc/authorize?{encoded}&amp;login_hint={name}">{name}</a></li>"#))
+        .collect::<String>();
+    (
+        [
+            (header::CACHE_CONTROL, "no-store"),
+            (header::REFERRER_POLICY, "no-referrer"),
+            (
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; frame-ancestors 'none'",
+            ),
+        ],
+        axum::response::Html(format!(r#"<!doctype html><title>Sign in</title><ul>{links}</ul>"#)),
+    )
+        .into_response()
 }
 
 async fn metadata(State(issuer): State<Arc<BoardIssuer>>) -> Json<Value> {
@@ -142,17 +185,20 @@ async fn keys(State(issuer): State<Arc<BoardIssuer>>) -> Json<Value> {
     Json(issuer.jwks.clone())
 }
 
-/// Signs in the person `login_hint` names, in place of a login page, and sends the browser back with a fresh code.
-async fn authorize(State(issuer): State<Arc<BoardIssuer>>, Query(query): Query<HashMap<String, String>>) -> Response {
+/// Signs in the person `login_hint` names, or offers the Teams fixture accounts when a browser omits it.
+async fn authorize(
+    State(issuer): State<Arc<BoardIssuer>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     let invalid = || refused(StatusCode::BAD_REQUEST, "invalid_request");
     let param = |name: &str| query.get(name).filter(|value| !value.is_empty()).cloned();
-    let (Some(client), Some(redirect), Some(state), Some(nonce), Some(challenge), Some(subject)) = (
+    let (Some(client), Some(redirect), Some(state), Some(nonce), Some(challenge)) = (
         param("client_id"),
         param("redirect_uri"),
         param("state"),
         param("nonce"),
         param("code_challenge"),
-        param("login_hint"),
     ) else {
         return invalid();
     };
@@ -165,6 +211,12 @@ async fn authorize(State(issuer): State<Arc<BoardIssuer>>, Query(query): Query<H
     {
         return invalid();
     }
+    let subject = match query.get("login_hint") {
+        Some(hint) if hint.is_empty() => return invalid(),
+        Some(subject) => subject.clone(),
+        None if wants_html(&headers) => return account_picker(&query),
+        None => return invalid(),
+    };
     let code = uuid::Uuid::new_v4().to_string();
     let mut location = Url::parse(&redirect).unwrap();
     location
@@ -210,3 +262,13 @@ async fn token(State(issuer): State<Arc<BoardIssuer>>, headers: HeaderMap, body:
     }))
     .into_response()
 }
+
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        redundant_module_path,
+        reason = "the parent is included by path in the local stack suite"
+    )
+)]
+#[path = "board_issuer/tests.rs"]
+mod tests;
