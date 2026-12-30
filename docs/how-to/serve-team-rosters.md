@@ -822,6 +822,25 @@ team-runtime-inventory --operator-nats-file "$ACP_NATS_FILE" \
   acp provision < "$ACP_RECORD"
 ```
 
+Before enrollment, check each record against its original JSON and the
+revision on its receipt. Each check needs the corresponding reply inbox
+and permission to request stream information and read from the leader.
+It needs no publish permission on `$KV.B.>`.
+
+```sh
+team-runtime-inventory --operator-nats-file "$DIRECTORY_READER_NATS_FILE" \
+  directory check --expected-revision "$DIRECTORY_REVISION" < "$DIRECTORY_RECORD"
+team-runtime-inventory --operator-nats-file "$ACP_READER_NATS_FILE" \
+  acp check --expected-revision "$ACP_REVISION" < "$ACP_RECORD"
+```
+
+Each command prints `matched` and the revision only when the live record
+matches all supplied fields. An expired ACP record fails the check.
+A mismatch or unavailable read leaves the record untouched. Resolve it
+with the record owner before proceeding. These are separate observations.
+The Session owner must still verify the Team assignment, Ready evidence
+and approvals at launch.
+
 To withdraw access, use the original object and its returned revision.
 Run only the command for the record you intend to revoke. A successful
 revocation reports the revision it removed.

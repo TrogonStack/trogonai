@@ -2,8 +2,10 @@ use std::io;
 use std::path::PathBuf;
 
 use anyhow::{Context as _, Result};
+use async_nats::jetstream::kv;
 use clap::Parser;
 use serde_json::json;
+use trogon_nats::test_support::JetStreamTestServer;
 
 use super::*;
 
@@ -43,6 +45,53 @@ fn acp_json() -> serde_json::Value {
         "collaboration_ref": "collab",
         "expires_at_ms": 1_700_000_000_000u64,
     })
+}
+
+fn live_acp_json() -> serde_json::Value {
+    let mut session = acp_json();
+    session["expires_at_ms"] = json!(4_102_444_800_000_u64);
+    session
+}
+
+fn directory_check(expected_revision: u64) -> Command {
+    Command::Directory {
+        action: DirectoryAction::Check { expected_revision },
+    }
+}
+
+fn acp_check(expected_revision: u64) -> Command {
+    Command::Acp {
+        action: AcpAction::Check { expected_revision },
+    }
+}
+
+async fn stream_head(bucket: &kv::Store) -> Result<u64> {
+    Ok(bucket.stream.get_info().await?.state.last_sequence)
+}
+
+async fn open_safe_buckets() -> Result<(
+    JetStreamTestServer,
+    async_nats::jetstream::Context,
+    kv::Store,
+    kv::Store,
+)> {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let js = broker.jetstream().await;
+    let directory = js
+        .create_key_value(kv::Config {
+            bucket: "TEAM_DIRECTORY".into(),
+            history: 5,
+            ..Default::default()
+        })
+        .await?;
+    let acp = js
+        .create_key_value(kv::Config {
+            bucket: "TEAM_ACP_SESSIONS".into(),
+            history: 5,
+            ..Default::default()
+        })
+        .await?;
+    Ok((broker, js, directory, acp))
 }
 
 #[test]
@@ -100,6 +149,27 @@ fn revoke_requires_nonzero_expected_revision() -> Result<()> {
         &["directory", "revoke", "--expected-revision", "0"],
         &["acp", "revoke"],
         &["acp", "revoke", "--expected-revision", "0"],
+    ] {
+        let mut args = base_args();
+        args.extend(invalid);
+        assert!(parse(&args).is_err(), "{invalid:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn check_requires_nonzero_expected_revision() -> Result<()> {
+    for (verb, expected) in [("directory", directory_check(3)), ("acp", acp_check(3))] {
+        let mut args = base_args();
+        args.extend([verb, "check", "--expected-revision", "3"]);
+        assert_eq!(parse(&args)?.command, expected);
+    }
+
+    for invalid in [
+        &["directory", "check"][..],
+        &["directory", "check", "--expected-revision", "0"],
+        &["acp", "check"],
+        &["acp", "check", "--expected-revision", "0"],
     ] {
         let mut args = base_args();
         args.extend(invalid);
@@ -221,6 +291,126 @@ fn rejects_positional_arrays_for_owner_facts() {
         read_facts(&br#"["tenant"]"#[..]),
         Err(InventoryError::InvalidInput)
     ));
+}
+
+#[test]
+fn check_receipt_reports_only_the_revision_and_distinguishes_failed_reads() -> Result<()> {
+    let (status, revision) = check_receipt(Ok(("private", 7)), &"private", 7)?;
+    let mut output = Vec::new();
+    write_receipt(&mut output, status, revision)?;
+    assert_eq!(output, b"{\"status\":\"matched\",\"revision\":7}\n");
+    assert!(matches!(
+        check_receipt(Err(TeamServiceError::Unavailable), &"private", 7),
+        Err(InventoryError::CheckUnavailable)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_denies_exact_but_expired_acp_receipt() -> Result<()> {
+    let (_broker, js, _, acp) = open_safe_buckets().await?;
+    // Seed an already expired record without racing a wall-clock deadline.
+    let key = format!("{}.{}", hex::encode("tenant"), hex::encode("caller"));
+    let record = json!({"version": 1, "session": acp_json()});
+    let revision = acp.put(&key, serde_json::to_vec(&record)?.into()).await?;
+    assert!(matches!(
+        dispatch(&js, acp_check(revision), &serde_json::to_vec(&acp_json())?).await,
+        Err(InventoryError::Denied)
+    ));
+    assert_eq!(stream_head(&acp).await?, revision);
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_confirms_exact_live_receipts_without_writes() -> Result<()> {
+    let (_broker, js, directory_bucket, acp_bucket) = open_safe_buckets().await?;
+    let mapping = serde_json::to_vec(&directory_json())?;
+    let session = serde_json::to_vec(&live_acp_json())?;
+    let register = Command::Directory {
+        action: DirectoryAction::Register,
+    };
+    let provision = Command::Acp {
+        action: AcpAction::Provision,
+    };
+
+    assert!(matches!(
+        dispatch(&js, directory_check(1), &mapping).await,
+        Err(InventoryError::NotFound)
+    ));
+    assert!(matches!(
+        dispatch(&js, acp_check(1), &session).await,
+        Err(InventoryError::Denied)
+    ));
+
+    let registered = dispatch(&js, register, &mapping).await?;
+    let provisioned = dispatch(&js, provision.clone(), &session).await?;
+    assert_eq!(registered.0, "registered");
+    assert_eq!(provisioned.0, "provisioned");
+
+    let mut wrong_team = directory_json();
+    wrong_team["team_id"] = json!("other");
+    let wrong_team = serde_json::to_vec(&wrong_team)?;
+    let mut wrong_project = live_acp_json();
+    wrong_project["project_id"] = json!("elsewhere");
+    let wrong_project = serde_json::to_vec(&wrong_project)?;
+    let mut other_caller = live_acp_json();
+    other_caller["caller_id"] = json!("remy");
+    other_caller["agent_id"] = json!("remy");
+    other_caller["installation_id"] = json!("installation-remy");
+    other_caller["native_session_id"] = json!("native-remy");
+    other_caller["session_id"] = json!("provider-remy");
+    let other_record = serde_json::to_vec(&other_caller)?;
+
+    let directory_head = stream_head(&directory_bucket).await?;
+    let acp_head = stream_head(&acp_bucket).await?;
+    assert!(matches!(
+        dispatch(&js, directory_check(registered.1), &wrong_team).await,
+        Err(InventoryError::Mismatch)
+    ));
+    assert!(matches!(
+        dispatch(&js, directory_check(registered.1 + 1), &mapping).await,
+        Err(InventoryError::Mismatch)
+    ));
+    assert!(matches!(
+        dispatch(&js, acp_check(provisioned.1), &wrong_project).await,
+        Err(InventoryError::Mismatch)
+    ));
+    assert!(matches!(
+        dispatch(&js, acp_check(provisioned.1 + 1), &session).await,
+        Err(InventoryError::Mismatch)
+    ));
+    assert!(matches!(
+        dispatch(&js, acp_check(1), &other_record).await,
+        Err(InventoryError::Denied)
+    ));
+    assert_eq!(
+        dispatch(&js, directory_check(registered.1), &mapping).await?,
+        ("matched", registered.1)
+    );
+    assert_eq!(
+        dispatch(&js, acp_check(provisioned.1), &session).await?,
+        ("matched", provisioned.1)
+    );
+    assert_eq!(stream_head(&directory_bucket).await?, directory_head);
+    assert_eq!(stream_head(&acp_bucket).await?, acp_head);
+
+    let other = dispatch(&js, provision, &other_record).await?;
+    assert_eq!(
+        dispatch(&js, acp_check(other.1), &other_record).await?,
+        ("matched", other.1)
+    );
+    assert_eq!(
+        dispatch(&js, acp_check(provisioned.1), &session).await?,
+        ("matched", provisioned.1)
+    );
+    assert!(matches!(
+        dispatch(&js, acp_check(other.1), &session).await,
+        Err(InventoryError::Mismatch)
+    ));
+
+    assert_eq!(stream_head(&directory_bucket).await?, directory_head);
+    assert_eq!(stream_head(&acp_bucket).await?, other.1);
+    Ok(())
 }
 
 mod tls_tests;
