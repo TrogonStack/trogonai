@@ -21,6 +21,7 @@ import {
   formatSessionInputExpiry,
   sessionInputChoiceLabels,
   sessionInputDecisionLabels,
+  sessionInputExpired,
   sessionInputFailure,
   sessionInputQuestion,
   sessionInputStateLabels,
@@ -197,6 +198,18 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
   const [loadGeneration, setLoadGeneration] = useState(0);
   const scope = useMemo(() => ({ projectId, teamId, handoffId }), [projectId, teamId, handoffId]);
 
+  const answer = useMutation({
+    // Pin the decision to the exact request displayed when the operator clicked.
+    mutationFn: (input: Parameters<SessionInputClient['answerSessionInput']>[0]) => client.answerSessionInput(input),
+    onMutate: () => queries.cancelQueries({ queryKey: key }),
+    onSuccess: () => {
+      // Never keep a mutation result as the only view of the request; read again.
+      answer.reset();
+      setReviewing(true);
+      setLoadGeneration((generation) => generation + 1);
+    },
+  });
+
   const query = useQuery({
     queryKey: [...key, loadGeneration],
     queryFn: ({ signal }) => client.getSessionInput({ ...scope, signal }),
@@ -205,7 +218,14 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
     staleTime: 0,
     networkMode: 'always',
     refetchOnMount: 'always',
-    refetchOnWindowFocus: true,
+    enabled: !answer.isPending && !answer.isError,
+    refetchOnWindowFocus: (current) => !current.state.error,
+    refetchInterval: (current) => {
+      const { data, error } = current.state;
+      if (error || data?.state !== 'pending' || data.handoffId !== handoffId) return false;
+      return sessionInputExpired(data.expiresAtMs, Date.now()) ? false : 5_000;
+    },
+    refetchIntervalInBackground: false,
   });
 
   useEffect(() => {
@@ -214,27 +234,6 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
       queries.removeQueries({ queryKey: key });
     };
   }, [queries, key]);
-
-  const answer = useMutation({
-    mutationFn: (decision: SessionInputDecision) => {
-      const current = query.data;
-      if (!current || query.isFetching || reviewing) {
-        throw new ConnectError('Load the review choice before answering.', Code.FailedPrecondition);
-      }
-      return client.answerSessionInput({
-        ...scope,
-        requestId: current.requestId,
-        expectedRevision: current.revision,
-        decision,
-      });
-    },
-    onSuccess: () => {
-      // Never keep a mutation result as the only view of the request; read again.
-      answer.reset();
-      setReviewing(true);
-      setLoadGeneration((generation) => generation + 1);
-    },
-  });
 
   useEffect(() => {
     if (!reviewing) return;
@@ -258,10 +257,9 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
     mismatch ||
     !!queryCode ||
     query.isPending ||
-    query.isFetching ||
     (expired && query.data?.state === 'pending');
   const snapshot = hide ? undefined : query.data;
-  const loading = !signedOut && (query.isPending || query.isFetching || reviewing);
+  const loading = !signedOut && (query.isPending || reviewing);
   const busy = loading || answer.isPending;
   const canAnswer = !!snapshot && snapshot.state === 'pending' && !expired && !busy;
 
@@ -309,12 +307,18 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
         </p>
       ) : snapshot ? (
         <RequestBody
+          key={snapshot.requestId}
           snapshot={snapshot}
           canAnswer={canAnswer}
           busy={busy}
           onAnswer={(decision) => {
             if (!canAnswer || answer.isPending) return;
-            answer.mutate(decision);
+            answer.mutate({
+              ...scope,
+              requestId: snapshot.requestId,
+              expectedRevision: snapshot.revision,
+              decision,
+            });
           }}
         />
       ) : null}
