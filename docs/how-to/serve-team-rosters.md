@@ -274,9 +274,11 @@ the Console and Team host, creates a disposable CA and signs in an
 administrator and a member through a loopback OIDC issuer. It uses the
 Console clients to create a Team, add an Agent and exchange channel posts.
 After replacing the host against the same TLS JetStream store, it checks
-both readers' positions and removes the Agent. Stale sessions and revisions
-cannot write. Withdrawing the administrator's Project role blocks their
-reads and writes while the other member can still read the conversation.
+both readers' positions. The member replies from the mounted channel panel.
+The administrator removes the Agent and reads the reply. Stale sessions
+and revisions cannot write. When the administrator loses their Project
+role, refreshing the open panel hides the conversation and composer.
+The other member can still read both posts.
 
 The check grants and revokes roles through the Project membership service.
 It sends local Project history and Agent placement decisions through the
@@ -284,8 +286,10 @@ checkpointed hierarchy feeds. Archiving the Project blocks the remaining
 member's reads and posts. Reopening it restores that member's conversation
 without restoring the administrator's revoked role.
 
-The clients use Node cookie jars. Verify the rendered page, deployed
-issuer and independently operated feeds separately.
+The hosted Teams page runs in jsdom with Node cookie jars. It discovers
+the session and enabled features from the local Console. The check verifies
+that members can reply without access to private handoff activity. Verify
+the deployed issuer and independently operated feeds in a browser separately.
 
 1. Sign in as a Project member, open `/teams` and enter the Project and
    Team IDs. Choose **View roster** and record the revision and Agent IDs.
@@ -691,13 +695,21 @@ supplies the trusted inventory and credentials for each worker.
 
 For a fresh exchange with [provider journal leases](../reference/provider-journal-leases.md),
 enable the gateway's `trusted-acp-peer` feature and use
-`handoff_journal_config::run_configured_handoff`.
+`handoff_journal_config::run_deployed_handoff` inside the supervisor that
+holds both attempts' confirmation keys. A new process cannot reconstruct
+these keys from the approval records.
 
-1. For each worker, call `AttemptApprovals::reopen_registry_plan` with
-   the restricted registry reader, assignment pins, trusted outcome writer,
-   registry inventory and managed primary resolver. This retains the live
-   primary approval while opening existing Agent and configuration histories.
-   A revoked approval invalidates the retained plan.
+1. For each broker-scheduled `SupervisedAttempt`, register the original
+   supervisor and call `mark_ready_for_handoff` instead of `mark_ready`.
+   It returns the stream position and a local `HandoffReady` handle only
+   after the Ready write succeeds. Keep both execution owners alive.
+   The handles alone cannot keep their confirmation keys alive.
+   Build one `HandoffWorkerDeployment` per Session. Supply its handle,
+   restricted registry reader, read-only approvals, assignment pins, registry inventory,
+   managed primary resolver, outcome writer, installed driver, audience,
+   custody client and measured release. Each side
+   also needs its own Session monitor and writer, lease, Team context
+   and Session storage.
 2. Load the nine TLS identities with `handoff_journal_config::HandoffJournalConfig`.
    In the operator TOML, give each of `sender`, `recipient` and `recovery`
    its own `monitor`, `lease` and `storage` tables, such as `[sender.monitor]`.
@@ -710,13 +722,21 @@ enable the gateway's `trusted-acp-peer` feature and use
    Only the sender can request recovery.
    Grant storage subscriptions under `_INBOX.sender-data.>`,
    `_INBOX.recipient-data.>` and `_INBOX.recovery-data.>` respectively.
-4. Pass the configuration, issuer keys, the sender's `JournaledHandoffWorker` and
-   `RegistryHandoffSender`, the recipient's worker and
-   `RegistryHandoffRecipient`, and a shutdown token. The gateway derives
+4. Pass the configuration, issuer keys, the sender's deployment and
+   `RegistryHandoffSender`, the recipient's deployment and
+   `RegistryHandoffRecipient`, and a shutdown token. The gateway checks both
+   deployments before opening either registry plan. Each supervisor must
+   match its approved launch and use a distinct attempt confirmation key.
+   The gateway retains each primary approval as it opens both plans
+   concurrently. If either fails, it drops
+   both and leaves journal storage unopened. The gateway derives
    the tenant and service identities from the two workers before opening
    storage. It calls `run_journaled_registry_handoff_pair` to install
    both completion journals and the sender's recovery journal inside the
    three active watches. The caller supplies no journal handles.
+
+If the supervisor already holds two `JournaledHandoffWorker` values with
+live registry plans, pass them to `run_configured_handoff` instead.
 
 For separate supervisors, run `MonitoredSessionWriter::run_preissued_handoff`
 on each side. Also use that single-worker entry point for `RecoverSender`.

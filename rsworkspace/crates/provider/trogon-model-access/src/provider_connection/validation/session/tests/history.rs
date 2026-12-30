@@ -6,8 +6,8 @@ use std::{
 };
 
 use super::super::{
-    ApprovedLaunch, AttemptApprovals, EndCommandPins, IssuedExecutionCommand, IssuedLaunch, StartCommandPins,
-    SupervisedAttempt, SupervisorReady,
+    ApprovedLaunch, AttemptApprovals, EndCommandPins, GrantError, HandoffReady, IssuedExecutionCommand, IssuedLaunch,
+    StartCommandPins, SupervisedAttempt, SupervisorReady,
 };
 use super::managed::Broker;
 use async_nats::jetstream;
@@ -137,6 +137,7 @@ pub(super) struct History {
     pub(super) codec: Arc<Codec>,
     pub(super) admission: Arc<ManagedPlanAdmission<Owners>>,
     pub(super) execution: SupervisedAttempt<Store, Owners, Codec>,
+    pub(super) handoff: Option<HandoffReady>,
     pub(super) owners: Arc<Owners>,
     schedule: Schedule,
     head: StreamPosition,
@@ -259,6 +260,7 @@ impl History {
             codec,
             admission,
             execution,
+            handoff: None,
             owners,
             schedule,
             head,
@@ -301,6 +303,7 @@ impl History {
             Err(SessionError::SourceChanged)
         ));
         let mut wrong_tenant = launch.clone();
+        let expected = launch.launch.clone();
         wrong_tenant.launch.tenant = TenantAccount::parse(&nkeys::KeyPair::new_account().public_key()).unwrap();
         assert!(self.execution.register_ready(wrong_tenant, supervisor.clone()).is_err());
         self.execution
@@ -318,10 +321,28 @@ impl History {
             self.execution.mark_ready(&command.encode_to_vec()).await,
             Err(SessionError::Admission(_))
         ));
-        self.head = self.execution.mark_ready(&original).await.unwrap();
+        match self.schedule {
+            Schedule::Broker { .. } => {
+                let (head, handoff) = self.execution.mark_ready_for_handoff(&original).await.unwrap();
+                assert!(matches!(
+                    handoff.supervisor_for(&self.caller, &expected),
+                    Err(GrantError::Denied)
+                ));
+                assert!(handoff.supervisor_for(&plan::launch_owner(), &expected).is_ok());
+                self.head = head;
+                self.handoff = Some(handoff);
+            }
+            Schedule::Local { .. } => {
+                assert!(matches!(
+                    self.execution.mark_ready_for_handoff(&original).await,
+                    Err(SessionError::SourceChanged)
+                ));
+                self.head = self.execution.mark_ready(&original).await.unwrap();
+            }
+        }
     }
 
-    pub(super) async fn terminate_attempt(&self, broker: &Broker) {
+    pub(super) async fn terminate_attempt(&self, broker: &Broker, launch: &super::super::ReadyLaunch) {
         let mut command = wire::EndExecutionAttempt {
             session_id: self.key.session_id().into(),
             execution_attempt_id: plan::ATTEMPT_ID.into(),
@@ -370,7 +391,13 @@ impl History {
         assert!(reader.watch_end(end.clone()).await.is_err());
         let revision = observer.approve_end(&end, expiry()).await.unwrap();
         let mut exit = reader.watch_end(end.clone()).await.unwrap();
+        let handoff = self.handoff.as_ref().unwrap();
+        assert!(handoff.supervisor_for(&pins.caller, launch).is_ok());
         self.execution.end_approved(&exit).await.unwrap();
+        assert!(matches!(
+            handoff.supervisor_for(&pins.caller, launch),
+            Err(GrantError::Revoked)
+        ));
         self.execution.end_approved(&exit).await.unwrap();
         observer.revoke_end(&end, revision).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), exit.live.changed())

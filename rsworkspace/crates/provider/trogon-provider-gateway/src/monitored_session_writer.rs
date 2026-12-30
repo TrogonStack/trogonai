@@ -6,9 +6,9 @@ pub use trogon_model_access::provider_connection::monitored_session_writer::{
 
 #[cfg(feature = "trusted-acp-peer")]
 pub use trogon_model_access::provider_connection::monitored_session_writer::{
-    HandoffRole, JournaledHandoffWorker, ManagedHandoffHost, ManagedHandoffWorker, MonitoredHandoff,
-    MonitoredOwnedHandoff, OwnedHandoffRole, RegistryHandoffError, run_journaled_registry_handoff_pair,
-    run_registry_handoff_pair,
+    HandoffRole, HandoffWorkerDeployment, JournaledHandoffWorker, ManagedHandoffHost, ManagedHandoffWorker,
+    MonitoredHandoff, MonitoredOwnedHandoff, OwnedHandoffRole, RegistryHandoffError, open_handoff_workers,
+    run_journaled_registry_handoff_pair, run_registry_handoff_pair,
 };
 
 #[cfg(feature = "trusted-acp-peer")]

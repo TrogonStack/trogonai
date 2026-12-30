@@ -195,15 +195,7 @@ impl LeaseFixture {
             ),
             (
                 monitor.clone(),
-                json!({
-                    "publish": [
-                        "$JS.API.STREAM.INFO.KV_SEALING_KEY_INVALIDATIONS",
-                        "$JS.API.STREAM.MSG.GET.KV_SEALING_KEY_INVALIDATIONS",
-                        "$JS.API.CONSUMER.CREATE.KV_SEALING_KEY_INVALIDATIONS",
-                        "$JS.FC.KV_SEALING_KEY_INVALIDATIONS.>"
-                    ],
-                    "subscribe": ["_INBOX.monitor.>"]
-                }),
+                journals::invalidation_monitor_permissions("_INBOX.monitor"),
             ),
             (
                 issuer.clone(),

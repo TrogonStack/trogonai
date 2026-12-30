@@ -2,12 +2,12 @@ import { Code, ConnectError } from '@connectrpc/connect';
 import { expect } from 'vitest';
 
 import { channelClient, type ChannelClient, type ChannelRef } from '../channel-client';
+import { readThroughPanel } from './channel-ui';
 
 const PROJECT = 'shop';
 const TEAM = 'checkout';
 const CHANNEL = 'reviews';
 const NOTE_REQUEST_ID = 'reviews-note-1';
-const REPLY_REQUEST_ID = 'reviews-reply-1';
 const NOTE_TEXT = 'Checkout status note.';
 const REPLY_TEXT = 'Acknowledged on checkout.';
 
@@ -93,13 +93,10 @@ export async function prepareChannel(asOwner: () => string, asMember: () => stri
       expect((await client(asOwner).readChannel(ref)).cursor).toBe(4n);
       expect((await client(asMember).readChannel(ref)).cursor).toBe(3n);
 
-      const reply = await client(asMember).postToChannel({
-        ...ref,
-        expectedRevision: 5n,
-        requestId: REPLY_REQUEST_ID,
-        text: REPLY_TEXT,
-        replyTo: posted.messageId,
-      });
+      await readThroughPanel({ member: asMember, reply: REPLY_TEXT }, ref, [NOTE_TEXT]);
+      const memberReadsReply = await client(asMember).readChannel(ref);
+      expect(memberReadsReply.posts).toHaveLength(2);
+      const reply = memberReadsReply.posts[1];
       expect(reply.revision).toBe(6n);
       expect(reply.messageId).toBeTruthy();
       expect(reply.messageId === posted.messageId).toBe(false);
@@ -127,6 +124,10 @@ export async function prepareChannel(asOwner: () => string, asMember: () => stri
       ).toBe('PermissionDenied');
     },
 
+    async revokeWhileReading(revoke: () => Promise<void>) {
+      await readThroughPanel({ administrator: asOwner, revoke }, ref, [REPLY_TEXT]);
+    },
+
     async afterRevocation() {
       expect(await outcome(client(asOwner).listChannels({ project: PROJECT, teamId: TEAM }))).toBe('PermissionDenied');
       expect(await outcome(client(asOwner).readChannel(ref))).toBe('PermissionDenied');
@@ -138,6 +139,7 @@ export async function prepareChannel(asOwner: () => string, asMember: () => stri
       expect(memberStillReads.joined).toBe(true);
       expect(memberStillReads.revision).toBe(6n);
       expect(memberStillReads.posts.map((post) => post.text)).toEqual([NOTE_TEXT, REPLY_TEXT]);
+      await readThroughPanel({ member: asMember }, ref, [NOTE_TEXT, REPLY_TEXT]);
     },
   };
 }

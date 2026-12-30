@@ -27,4 +27,4 @@ pub use boot::HandoffJournalBoot;
 pub use config::HandoffJournalConfig;
 pub use error::HandoffJournalConfigError;
 pub use pins::{HandoffJournalHolder, HandoffJournalPins, JournalIssuers};
-pub use run::{ConfiguredJournalHandoffError, run_configured_handoff};
+pub use run::{ConfiguredJournalHandoffError, run_configured_handoff, run_deployed_handoff};

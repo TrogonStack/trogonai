@@ -17,6 +17,19 @@ use trogon_secrets_service::journal_lease_issuer::{
 const PRIMARY: JournalStore = JournalStore::PrimaryCompletions;
 const RECOVERY: JournalStore = JournalStore::SenderRecoveries;
 
+/// Holder watches in `MonitoredJournal` connect under this inbox prefix.
+const HOLDER_MONITOR_INBOX: &str = "_INBOX.monitor";
+/// Primary journal issuer watch inbox from journal lease boot.
+const PRIMARY_ISSUER_MONITOR_INBOX: &str = "_INBOX.journal.primary.monitor";
+/// Recovery journal issuer watch inbox from journal lease boot.
+const RECOVERY_ISSUER_MONITOR_INBOX: &str = "_INBOX.journal.recovery.monitor";
+
+const LEAD_MONITOR: &str = "lead-monitor";
+const REVIEW_MONITOR: &str = "review-monitor";
+const RECONNECT_MONITOR: &str = "reconnect-monitor";
+const PRIMARY_ISSUER_MONITOR: &str = "primary-monitor";
+const RECOVERY_ISSUER_MONITOR: &str = "recovery-monitor";
+
 pub(super) struct JournalIdentities {
     primary: XKey,
     recovery: XKey,
@@ -27,6 +40,27 @@ pub(super) struct JournalIdentities {
 
 fn id(name: &str) -> NatsToken {
     NatsToken::new(name).unwrap()
+}
+
+/// Read-only invalidation-watch ACL: stream inspect, leader reads, ordered
+/// consumers, flow control, and the connection's actual reply inbox.
+pub(super) fn invalidation_monitor_permissions(inbox_prefix: &str) -> serde_json::Value {
+    json!({
+        "publish": [
+            "$JS.API.STREAM.INFO.KV_SEALING_KEY_INVALIDATIONS",
+            "$JS.API.STREAM.MSG.GET.KV_SEALING_KEY_INVALIDATIONS",
+            "$JS.API.CONSUMER.CREATE.KV_SEALING_KEY_INVALIDATIONS",
+            "$JS.FC.KV_SEALING_KEY_INVALIDATIONS.>"
+        ],
+        "subscribe": [format!("{inbox_prefix}.>")]
+    })
+}
+
+fn issuer_monitor(store: JournalStore) -> (&'static str, &'static str) {
+    match store {
+        PRIMARY => (PRIMARY_ISSUER_MONITOR, PRIMARY_ISSUER_MONITOR_INBOX),
+        RECOVERY => (RECOVERY_ISSUER_MONITOR, RECOVERY_ISSUER_MONITOR_INBOX),
+    }
 }
 
 impl JournalIdentities {
@@ -92,6 +126,15 @@ impl JournalIdentities {
                     "subscribe": [format!("{}.>", holder.inbox_prefix().unwrap().as_str())]
                 }),
             ));
+        }
+        for (name, inbox) in [
+            (LEAD_MONITOR, HOLDER_MONITOR_INBOX),
+            (REVIEW_MONITOR, HOLDER_MONITOR_INBOX),
+            (RECONNECT_MONITOR, HOLDER_MONITOR_INBOX),
+            (PRIMARY_ISSUER_MONITOR, PRIMARY_ISSUER_MONITOR_INBOX),
+            (RECOVERY_ISSUER_MONITOR, RECOVERY_ISSUER_MONITOR_INBOX),
+        ] {
+            roles.push((id(name), invalidation_monitor_permissions(inbox)));
         }
         roles
     }
@@ -178,11 +221,13 @@ impl LeaseFixture {
             PRIMARY => &self.journals.primary,
             RECOVERY => &self.journals.recovery,
         };
+        let (monitor_name, monitor_inbox) = issuer_monitor(store);
+        let monitor_config = self.cluster.config(&id(monitor_name)).unwrap();
         let monitor = connect_once_with_inbox_prefix(
-            &self.monitor,
-            self.monitor.auth.clone(),
+            &monitor_config,
+            monitor_config.auth.clone(),
             WAIT,
-            &DottedNatsToken::new("_INBOX.monitor").unwrap(),
+            &DottedNatsToken::new(monitor_inbox).unwrap(),
         )
         .await
         .unwrap();
@@ -231,19 +276,32 @@ impl LeaseFixture {
         let lead = self.cluster.config(&id("lead")).unwrap();
         let reviewer = self.cluster.config(&id("review")).unwrap();
         let reconnect = self.cluster.config(&id("reconnect")).unwrap();
+        let lead_monitor = self.cluster.config(&id(LEAD_MONITOR)).unwrap();
+        let review_monitor = self.cluster.config(&id(REVIEW_MONITOR)).unwrap();
+        let reconnect_monitor = self.cluster.config(&id(RECONNECT_MONITOR)).unwrap();
         let sender_data = broker.journal_context(JournalRole::Sender).await;
         let recipient_data = broker.journal_context(JournalRole::Recipient).await;
         let recovery_data = broker.journal_context(JournalRole::Recovery).await;
-        let connections = |storage, workload, lease| JournalConnections {
+        let connections = |storage, monitor, workload, lease| JournalConnections {
             storage,
-            monitor: &self.monitor,
+            monitor,
             workload,
             lease,
         };
         let pair = HandoffJournalConnections {
-            sender: connections(&sender_data, &lead, self.journals.sender.clone()),
-            recipient: connections(&recipient_data, &reviewer, self.journals.recipient.clone()),
-            recovery: connections(&recovery_data, &reconnect, self.journals.reconnect.clone()),
+            sender: connections(&sender_data, &lead_monitor, &lead, self.journals.sender.clone()),
+            recipient: connections(
+                &recipient_data,
+                &review_monitor,
+                &reviewer,
+                self.journals.recipient.clone(),
+            ),
+            recovery: connections(
+                &recovery_data,
+                &reconnect_monitor,
+                &reconnect,
+                self.journals.reconnect.clone(),
+            ),
         };
         run(pair).await;
         primary.evidence.verify(&primary_history, 0).await;
@@ -283,10 +341,11 @@ impl LeaseFixture {
         &self,
         run: impl FnOnce(crate::provider_connection::monitored_journal::MonitoredJournalLeaseClient) -> F,
     ) -> T {
+        let monitor = self.cluster.config(&id(RECONNECT_MONITOR)).unwrap();
         let workload = self.cluster.config(&id("reconnect")).unwrap();
         let (send, receive) = tokio::sync::oneshot::channel();
         crate::provider_connection::monitored_journal::MonitoredJournal::run(
-            &self.monitor,
+            &monitor,
             &workload,
             self.journals.reconnect.clone(),
             self.shutdown.child_token(),

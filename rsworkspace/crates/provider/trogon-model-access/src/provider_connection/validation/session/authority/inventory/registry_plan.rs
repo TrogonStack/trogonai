@@ -25,6 +25,23 @@ impl AttemptApprovals {
         inventory: &RegistryReadyPlanInventory,
         resolver: &ManagedPrimaryResolver,
     ) -> Result<RegistryReadyPlan<ModelSelectionRuntime, ApprovalLease>, GrantError> {
+        self.validate_registry_plan(pins, outcome_writer, inventory, resolver)?;
+        // Keep the watched primary through open so its generation cannot reset.
+        let primary = self.watch_primary(pins.access.clone()).await?;
+        let policy = ApprovalLease::retain(primary.live, primary.deadline);
+        policy.require_live().map_err(|_| GrantError::Revoked)?;
+        RegistryReadyPlan::open(js, inventory, resolver, policy)
+            .await
+            .map_err(plan_open_error)
+    }
+
+    pub(in crate::provider_connection) fn validate_registry_plan(
+        &self,
+        pins: &RegistryAssignmentPins,
+        outcome_writer: &trogon_identity_types::SubjectPrincipal,
+        inventory: &RegistryReadyPlanInventory,
+        resolver: &ManagedPrimaryResolver,
+    ) -> Result<(), GrantError> {
         pins.validate_principals(outcome_writer)?;
         let route = resolver.route();
         if pins.scope.tenant != self.tenant
@@ -35,13 +52,7 @@ impl AttemptApprovals {
         {
             return Err(GrantError::Denied);
         }
-        // Keep the watched primary through open so its generation cannot reset.
-        let primary = self.watch_primary(pins.access.clone()).await?;
-        let policy = ApprovalLease::retain(primary.live, primary.deadline);
-        policy.require_live().map_err(|_| GrantError::Revoked)?;
-        RegistryReadyPlan::open(js, inventory, resolver, policy)
-            .await
-            .map_err(plan_open_error)
+        Ok(())
     }
 }
 

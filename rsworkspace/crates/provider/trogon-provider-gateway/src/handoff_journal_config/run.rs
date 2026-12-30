@@ -5,8 +5,8 @@ use trogon_session_plan::RuntimePlanInterpreter;
 use trogon_session_store::SessionAdmissionLease;
 
 use crate::monitored_session_writer::{
-    JournaledHandoffWorker, RegistryHandoffError, RegistryHandoffRecipient, RegistryHandoffSender,
-    run_journaled_registry_handoff_pair,
+    HandoffWorkerDeployment, JournaledHandoffWorker, RegistryHandoffError, RegistryHandoffRecipient,
+    RegistryHandoffSender, open_handoff_workers, run_journaled_registry_handoff_pair,
 };
 
 use super::bind::{WorkerIdentity, pins_from_workers};
@@ -22,6 +22,35 @@ pub enum ConfiguredJournalHandoffError {
     Boot(#[from] HandoffJournalConfigError),
     #[error(transparent)]
     Run(#[from] RegistryHandoffError),
+}
+
+/// Run one fresh exchange in the supervisor that retains both Ready keys.
+///
+/// Both sides must supply independently approved inventory and restricted
+/// registry readers. A failed or cancelled plan open drops its partner
+/// before any journal storage is opened. Never use this to recover a sender.
+pub async fn run_deployed_handoff<'a>(
+    config: HandoffJournalConfig,
+    issuers: JournalIssuers,
+    sender: HandoffWorkerDeployment<'a>,
+    sender_role: RegistryHandoffSender<'a>,
+    recipient: HandoffWorkerDeployment<'a>,
+    recipient_role: RegistryHandoffRecipient<'a>,
+    shutdown: CancellationToken,
+) -> Result<Option<()>, ConfiguredJournalHandoffError> {
+    let Some((sender, recipient)) = open_handoff_workers(sender, recipient, &shutdown).await? else {
+        return Ok(None);
+    };
+    run_configured_handoff(
+        config,
+        issuers,
+        sender,
+        sender_role,
+        recipient,
+        recipient_role,
+        shutdown,
+    )
+    .await
 }
 
 /// Connect the three storage identities and supervise all nine connections in [`run_journaled_registry_handoff_pair`].

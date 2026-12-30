@@ -1,8 +1,11 @@
-//! Exercise the gateway entry point from unbound journal connections through
+//! Exercise paired registry startup from unbound journal connections through
 //! measured installation, signed Team input and the correlated return turn.
 use super::*;
-use crate::provider_connection::monitored_session_writer::run_journaled_registry_handoff_pair;
+use crate::provider_connection::monitored_session_writer::{
+    RegistryHandoffError, open_handoff_workers, run_journaled_registry_handoff_pair,
+};
 use crate::provider_connection::session_rpc::{RegistryHandoffRecipient, RegistryHandoffSender};
+use futures_util::FutureExt as _;
 use std::num::NonZeroU64;
 use tokio_util::sync::CancellationToken;
 use trogon_team_nats::{TeamRuntimeInventory, TrustedTeamSessionRuntime};
@@ -19,9 +22,9 @@ pub(super) async fn exchange(
 ) {
     let author = lead.verify(routes).await.unwrap();
     let review = reviewer.verify(review_routes).await.unwrap();
-    let (sender, lead_config, lead_provider, lead_pin) =
+    let (sender, lead_config, (lead_provider, lead_transport), lead_pin) =
         registry_worker::prepare(lead, routes, broker, custody, model, "quinn", "checkout_lead").await;
-    let (recipient, review_config, review_provider, review_pin) = registry_worker::prepare(
+    let (recipient, review_config, (review_provider, review_transport), review_pin) = registry_worker::prepare(
         reviewer,
         review_routes,
         broker,
@@ -31,6 +34,41 @@ pub(super) async fn exchange(
         "checkout_reviewer",
     )
     .await;
+    let shutdown = CancellationToken::new();
+    // Each refusal must be synchronous, before either restricted reader is polled.
+    let cancelled = CancellationToken::new();
+    cancelled.cancel();
+    assert!(matches!(
+        Box::pin(open_handoff_workers(sender(), recipient(), &cancelled)).now_or_never(),
+        Some(Ok(None))
+    ));
+    let mut mismatched = recipient();
+    mismatched.inventory.plan_digest[0] ^= 1;
+    assert!(matches!(
+        Box::pin(open_handoff_workers(sender(), mismatched, &shutdown)).now_or_never(),
+        Some(Err(RegistryHandoffError::Denied(_)))
+    ));
+    let mut shared = recipient();
+    shared.outcome_writer = sender().outcome_writer;
+    assert!(matches!(
+        Box::pin(open_handoff_workers(sender(), shared, &shutdown)).now_or_never(),
+        Some(Err(RegistryHandoffError::Pins))
+    ));
+    let mut crossed = recipient();
+    crossed.ready = sender().ready;
+    assert!(matches!(
+        Box::pin(open_handoff_workers(sender(), crossed, &shutdown)).now_or_never(),
+        Some(Err(RegistryHandoffError::Denied(_)))
+    ));
+
+    let mut sender = sender();
+    let mut recipient = recipient();
+    sender.turn_transport = Some(lead_transport);
+    recipient.turn_transport = Some(review_transport);
+    let (sender, recipient) = Box::pin(open_handoff_workers(sender, recipient, &shutdown))
+        .await
+        .unwrap()
+        .unwrap();
     let sources = TeamRuntimeInventory::open(&lead.js).await.unwrap();
     let owner = broker.owner_config();
     let task = peer::assignment_text().await.unwrap();
@@ -97,7 +135,7 @@ pub(super) async fn exchange(
             sender_role,
             recipient,
             recipient_role,
-            CancellationToken::new(),
+            shutdown,
         ))
         .await;
         assert_eq!(result.unwrap(), Some(()));

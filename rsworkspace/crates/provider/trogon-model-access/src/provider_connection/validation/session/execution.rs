@@ -1,6 +1,10 @@
 //! Execution service for one scheduler-issued attempt. The runtime stays
 //! private so this handle cannot create Sessions, delegate or write messages.
 
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+mod handoff;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use handoff::HandoffReady;
 mod policy;
 mod storage;
 
@@ -56,6 +60,8 @@ struct Registration {
     launch: ReadyLaunch,
     lease: ApprovalLease,
     supervisor: Arc<SupervisorReady>,
+    #[cfg(any(test, feature = "trusted-acp-peer"))]
+    retired: std::sync::atomic::AtomicBool,
 }
 
 /// Bind once per attempt on the execution service. Keep the same owner across
@@ -67,7 +73,7 @@ pub struct SupervisedAttempt<S, O, C> {
     launch: IssuedLaunch,
     exit_authority: ExitAuthority,
     started: OnceLock<[u8; 32]>,
-    ready: OnceLock<Registration>,
+    ready: OnceLock<Arc<Registration>>,
 }
 
 impl<S, O, C> SupervisedAttempt<S, O, C>
@@ -234,11 +240,13 @@ where
         let lease = ApprovalLease::retain(approval.live, approval.deadline);
         lease.require_live().map_err(|_| PlanError::AuthorityWithdrawn)?;
         self.ready
-            .set(Registration {
+            .set(Arc::new(Registration {
                 launch: pins,
                 lease,
                 supervisor,
-            })
+                #[cfg(any(test, feature = "trusted-acp-peer"))]
+                retired: std::sync::atomic::AtomicBool::new(false),
+            }))
             .map_err(|_| PlanError::OriginalSourceMismatch)
     }
 
@@ -265,8 +273,14 @@ where
 
     async fn retire(&self, exit: &IssuedExecutionCommand) -> Result<StreamPosition, SessionError> {
         let digest = self.started.get().ok_or(SessionError::SourceChanged)?;
-        self.runtime(Phase::End(exit, digest))?
+        let position = self
+            .runtime(Phase::End(exit, digest))?
             .end_execution_attempt(&self.launch.caller, &self.launch.key, &exit.original)
-            .await
+            .await?;
+        #[cfg(any(test, feature = "trusted-acp-peer"))]
+        if let Some(ready) = self.ready.get() {
+            ready.retired.store(true, std::sync::atomic::Ordering::Release);
+        }
+        Ok(position)
     }
 }
