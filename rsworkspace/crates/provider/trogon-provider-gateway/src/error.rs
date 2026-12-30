@@ -16,6 +16,12 @@ pub(crate) enum Error {
     SessionApproval(#[from] crate::session_approval::SessionApprovalError),
     #[error(transparent)]
     SessionApprovalConfig(#[from] crate::session_approval_config::SessionApprovalConfigError),
+    #[cfg(feature = "trusted-acp-peer")]
+    #[error(transparent)]
+    HandoffJournalCheck(#[from] crate::handoff_journal_check::HandoffJournalCheckError),
+    #[cfg(feature = "trusted-acp-peer")]
+    #[error(transparent)]
+    HandoffJournalExport(#[from] crate::handoff_journal_export::ExportError),
     #[error(transparent)]
     Config(#[from] crate::config::ConfigError),
     #[error(transparent)]

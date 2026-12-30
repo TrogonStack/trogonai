@@ -14,6 +14,10 @@ mod console;
 mod constants;
 mod credential_directory;
 mod error;
+#[cfg(feature = "trusted-acp-peer")]
+mod handoff_journal_check;
+#[cfg(feature = "trusted-acp-peer")]
+mod handoff_journal_export;
 mod model_request;
 mod provider_connection_cli;
 mod registration;
@@ -36,19 +40,29 @@ use trogon_std::fs::SystemFs;
 async fn main() -> Result<(), error::Error> {
     let cli = cli::Cli::parse();
     if let Some(command) = cli.command {
-        if !matches!(
-            &command,
+        let skip_telemetry = match &command {
             cli::Command::SessionApprovalConfig { .. }
-                | cli::Command::SessionApproval(_)
-                | cli::Command::SessionWorkerCheck(_)
-                | cli::Command::SessionAssignmentCheck(_)
-                | cli::Command::SessionHandoffCheck(_)
-                | cli::Command::ServeClaude { .. }
-                | cli::Command::ServeLlm { .. }
-        ) {
+            | cli::Command::SessionApproval(_)
+            | cli::Command::SessionWorkerCheck(_)
+            | cli::Command::SessionAssignmentCheck(_)
+            | cli::Command::SessionHandoffCheck(_)
+            | cli::Command::ServeClaude { .. }
+            | cli::Command::ServeLlm { .. } => true,
+            #[cfg(feature = "trusted-acp-peer")]
+            cli::Command::HandoffJournalCheck(_) | cli::Command::HandoffJournalConfig(_) => true,
+            _ => false,
+        };
+        if !skip_telemetry {
             init_runtime();
         }
         let result: Result<(), error::Error> = match command {
+            #[cfg(feature = "trusted-acp-peer")]
+            cli::Command::HandoffJournalConfig(args) => return handoff_journal_export::run(args).map_err(Into::into),
+            #[cfg(feature = "trusted-acp-peer")]
+            cli::Command::HandoffJournalCheck(args) => {
+                trogon_std::tls::install_default_crypto_provider();
+                return handoff_journal_check::run(args).await.map_err(Into::into);
+            }
             cli::Command::SessionHandoffCheck(connection) => {
                 trogon_std::tls::install_default_crypto_provider();
                 return session_approval::check_handoff(connection).await.map_err(Into::into);

@@ -198,11 +198,13 @@ impl LeaseFixture {
         }
     }
 
-    pub(in super::super) async fn with_journals<F: Future<Output = ()>>(
+    /// Serve the issuers and lend unbound journal connections so the caller can
+    /// install holder watches once. Evidence checks and issuer shutdown stay here.
+    pub(in super::super) async fn with_journal_connections(
         &self,
         broker: &Broker,
         loses_worker: bool,
-        run: impl FnOnce(HandoffJournals) -> F,
+        run: impl AsyncFnOnce(HandoffJournalConnections<'_>) -> (),
     ) {
         let mut tasks = tokio::task::JoinSet::new();
         let stop = self.shutdown.child_token();
@@ -243,11 +245,7 @@ impl LeaseFixture {
             recipient: connections(&recipient_data, &reviewer, self.journals.recipient.clone()),
             recovery: connections(&recovery_data, &reconnect, self.journals.reconnect.clone()),
         };
-        let tenant = self.journals.sender.tenant().clone();
-        Box::pin(pair.run(tenant, self.shutdown.child_token(), run))
-            .await
-            .unwrap()
-            .expect("confirmed journal operation");
+        run(pair).await;
         primary.evidence.verify(&primary_history, 0).await;
         // The worker-loss test deliberately seals a conflicting second record before the CAS fails.
         recovery
@@ -260,6 +258,23 @@ impl LeaseFixture {
         );
         stop.cancel();
         tokio::time::timeout(WAIT, tasks.join_all()).await.unwrap();
+    }
+
+    pub(in super::super) async fn with_journals<F: Future<Output = ()>>(
+        &self,
+        broker: &Broker,
+        loses_worker: bool,
+        run: impl FnOnce(HandoffJournals) -> F,
+    ) {
+        let tenant = self.journals.sender.tenant().clone();
+        let shutdown = self.shutdown.child_token();
+        self.with_journal_connections(broker, loses_worker, async move |pair| {
+            Box::pin(pair.run(tenant, shutdown, run))
+                .await
+                .unwrap()
+                .expect("confirmed journal operation");
+        })
+        .await;
     }
 
     /// Give each replacement a new holder with a fresh watch, including when

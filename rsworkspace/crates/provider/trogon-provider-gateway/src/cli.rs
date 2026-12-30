@@ -202,6 +202,12 @@ pub(crate) enum Command {
     SessionAssignmentCheck(crate::session_approval::Connection),
     /// Check both managed assignment inventories for one directed handoff.
     SessionHandoffCheck(crate::session_approval::Connection),
+    /// Check journal connections, invalidation watches and storage without requesting a lease.
+    #[cfg(feature = "trusted-acp-peer")]
+    HandoffJournalCheck(crate::handoff_journal_check::Args),
+    /// Print one protected journal stream configuration or one holder's broker permissions offline.
+    #[cfg(feature = "trusted-acp-peer")]
+    HandoffJournalConfig(crate::handoff_journal_export::Args),
     /// Print offline JetStream approval stream config or one role's grants.
     SessionApprovalConfig {
         /// Tenant NATS account public key.

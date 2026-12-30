@@ -103,3 +103,9 @@ async fn ready_pair_joined_rpc_reconciles_after_sender_worker_loss_across_host_r
 async fn ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss_across_host_replacement_managed_over_tls() {
     check(JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace).await;
 }
+
+#[tokio::test]
+#[ignore = "Bazel supplies the measured guest and packaged Team host"]
+async fn ready_pair_joined_rpc_signed_registry_pair_managed_over_tls() {
+    check(JoinedRpc::ManagedRegistryPair).await;
+}

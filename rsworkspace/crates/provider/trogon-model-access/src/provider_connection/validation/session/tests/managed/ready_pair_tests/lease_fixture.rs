@@ -459,6 +459,11 @@ impl LeaseFixture {
         }
     }
 
+    /// Monitor, writer NATS, and supervisor lease config for a managed handoff worker.
+    pub(super) fn writer_inputs(&self) -> (&NatsConfig, &NatsConfig, SessionLeaseClientConfig) {
+        (&self.monitor, &self.writer_nats, self.writer_config.clone())
+    }
+
     fn role_result(
         result: Result<Option<()>, MonitoredSessionWriterError>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {

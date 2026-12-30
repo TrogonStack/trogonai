@@ -256,6 +256,9 @@ async fn peer_content_cannot_forge_probe_assertion_diagnostics() {
     .unwrap();
 }
 
+#[cfg(feature = "trusted-acp-peer")]
+#[path = "process/handoff_journal_check_tests.rs"]
+mod handoff_journal_check_tests;
 #[path = "support/session_approval_tests.rs"]
 mod session_approval_tests;
 #[path = "support/standalone_tests.rs"]

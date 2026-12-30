@@ -30,6 +30,15 @@ mod preissued;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use preissued::{HandoffRole, MonitoredHandoff, MonitoredOwnedHandoff, OwnedHandoffRole};
 
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+mod journaled_pair;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+mod preissued_prepare;
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use journaled_pair::{JournaledHandoffWorker, ManagedHandoffHost, run_journaled_registry_handoff_pair};
+#[cfg(any(test, feature = "trusted-acp-peer"))]
+pub use preissued_prepare::{ManagedHandoffWorker, RegistryHandoffError, run_registry_handoff_pair};
+
 /// Why a monitored Session writer refused to start or stopped serving.
 #[derive(Debug, thiserror::Error)]
 pub enum MonitoredSessionWriterError {

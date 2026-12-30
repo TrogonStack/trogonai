@@ -2,6 +2,8 @@
 mod cases_tests;
 mod inventory;
 mod peers;
+mod registry_pair;
+mod registry_worker;
 mod spend;
 
 use trogon_team_rpc::{DirectAssignment, DirectRecovery};
@@ -60,7 +62,7 @@ impl ManagedSession {
                 journals,
             )
         };
-        if case.is_managed() {
+        if case.is_managed() && !matches!(case, JoinedRpc::ManagedRegistryPair) {
             let leases = broker.leases.as_ref().expect("managed issuer");
             Box::pin(leases.with_journals(broker, case.loses_worker(), |bound| run(Some(bound)))).await;
         } else {
@@ -130,6 +132,33 @@ impl ManagedSession {
             inventory.push((ready, pin, runtime, key, issued));
         }
         let sender_stream = js.get_stream(SENDER_RECOVERY_STREAM).await.unwrap();
+        if matches!(case, JoinedRpc::ManagedRegistryPair) {
+            let run = registry_pair::exchange(
+                (self, routes, &lead_runtime, inventory[0].4.unwrap()),
+                (reviewer, review_routes, &review_runtime, inventory[1].4.unwrap()),
+                broker,
+                custody,
+                model,
+                &host,
+            );
+            tokio::time::timeout(Duration::from_secs(240), Box::pin(run))
+                .await
+                .unwrap();
+            assert_eq!(sender_stream.get_info().await.unwrap().state.messages, 1);
+            assert_eq!(custody.audit.releases().len(), releases + 2);
+            spend::check(&before, &spend::observe(self, reviewer).await, [true, true]);
+            assert!(host.activity().await.unwrap().entries.is_empty());
+            for (ready, pin, runtime, key, issued) in inventory {
+                assert!(tombstoned(sessions.entry(&binding_key(runtime)).await.unwrap()));
+                issuer
+                    .revoke(ready.identity(), &account, &pin, runtime, issued.unwrap())
+                    .await
+                    .unwrap();
+                assert!(tombstoned(assignments.entry(&key).await.unwrap()));
+            }
+            host.stop().await.unwrap();
+            return;
+        }
         let (journal, lead_sealing, review_sealing, recovery_keys) = match journals {
             Some(bound) => (
                 bound.recovery,

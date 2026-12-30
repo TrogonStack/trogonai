@@ -35,6 +35,7 @@ CONNECTORS_FILTERS = [
 DECLINE_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls"
 EXPIRY_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls"
 WITHDRAWN_FILTER = "ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls"
+REGISTRY_FILTER = "ready_pair_joined_rpc_signed_registry_pair_managed_over_tls"
 OWNED_RECOVERY_FILTER = (
     "ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss_across_host_replacement_managed_over_tls"
 )
@@ -93,6 +94,7 @@ class TeamsLiveHandoffTest(unittest.TestCase):
             "usage_host_replacement": "false",
             "usage_hybrid": "false",
             "usage_connectors": "false",
+            "usage_registry": "false",
         }
         self.env.pop("DOCKER_HOST", None)
         self.env.pop("TROGONAI_TEAM_TEST_AGENT", None)
@@ -379,6 +381,27 @@ class TeamsLiveHandoffTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Passed all 5 handoffs with 14 local adapter completions", result.stdout)
 
+    def test_registry_selects_only_the_signed_exchange(self):
+        env = {"TROGONAI_TEAM_TEST_AGENT": str(self.agent()), "usage_registry": "true"}
+        result = self.run_task(extra_env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = self.bazel_call()["argv"]
+        self.assertEqual(argv[-1], TARGET)
+        cases = [arg for arg in argv if arg.startswith("--test_arg=") and not arg.startswith("--test_arg=--")]
+        self.assertEqual(cases, [f"--test_arg={REGISTRY_FILTER}"])
+        self.assertIn("Passed the signed registry handoff with 3 local adapter completions", result.stdout)
+        missing = self.run_task(extra_env={**env, "FAKE_BAZEL_MODE": "no-completions"})
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn("missing real-model completions", missing.stderr)
+
+    def test_registry_refuses_other_scenarios_before_launch(self):
+        for flag in ("all", "decline", "expiry", "host_replacement", "hybrid", "connectors"):
+            with self.subTest(flag=flag):
+                result = self.run_task(extra_env={"usage_apple": "true", "usage_registry": "true", f"usage_{flag}": "true"})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("cannot be combined", result.stderr)
+                self.assertFalse(self.calls.exists())
+
     def test_all_checks_both_session_ownership_paths_once(self):
         for redundant in ("false", "true"):
             with self.subTest(redundant=redundant):
@@ -397,9 +420,13 @@ class TeamsLiveHandoffTest(unittest.TestCase):
                     if arg.startswith("--test_arg=ready_pair")
                 ]
                 self.assertCountEqual(
-                    filters, [*FILTERS, *OWNED_FILTERS, HOST_REPLACEMENT_FILTER, DECLINE_FILTER, EXPIRY_FILTER, WITHDRAWN_FILTER]
+                    filters,
+                    [
+                        *FILTERS, *OWNED_FILTERS, REGISTRY_FILTER, HOST_REPLACEMENT_FILTER,
+                        DECLINE_FILTER, EXPIRY_FILTER, WITHDRAWN_FILTER,
+                    ],
                 )
-                self.assertIn("Passed all 10 handoffs with 26 local adapter completions", result.stdout)
+                self.assertIn("Passed all 11 handoffs with 29 local adapter completions", result.stdout)
 
     def test_owned_recovery_refuses_a_second_sender_completion(self):
         result = self.run_task(extra_env={

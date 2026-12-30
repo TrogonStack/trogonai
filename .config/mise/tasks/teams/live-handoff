@@ -7,6 +7,7 @@
 #USAGE flag "--expiry" help="Also leave a signed review unanswered until the deadline"
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
 #USAGE flag "--hybrid" help="Run only the three-agent hybrid review cases in trogon-team-rpc over TLS"
+#USAGE flag "--registry" help="Run only the signed review with both workers installing approved registry releases"
 #
 # Local operator check for the Apple Foundation Models recipe in
 # docs/how-to/serve-team-rosters.md, plus the managed lost-sender recovery case.
@@ -29,12 +30,14 @@ decline_case=ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls
 expiry_case=ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls
 withdrawn_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls
 pinned_inventory_case=packaged_workers_complete_under_pinned_session_inventory
+registry_case=ready_pair_joined_rpc_signed_registry_pair_managed_over_tls
 APPLE="${usage_apple:-false}"
 HOST_REPLACEMENT="${usage_host_replacement:-false}"
 DECLINE="${usage_decline:-false}"
 EXPIRY="${usage_expiry:-false}"
 HYBRID="${usage_hybrid:-false}"
 CONNECTORS="${usage_connectors:-false}"
+REGISTRY="${usage_registry:-false}"
 scratch=""
 agent=""
 
@@ -43,7 +46,13 @@ die() {
   exit 1
 }
 
-if [[ "$CONNECTORS" == "true" ]]; then
+if [[ "$REGISTRY" == "true" ]]; then
+  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" ||
+    "$HOST_REPLACEMENT" == "true" || "$HYBRID" == "true" || "$CONNECTORS" == "true" ]]; then
+    die "--registry selects one handoff and cannot be combined with other scenarios"
+  fi
+  cases=("$registry_case")
+elif [[ "$CONNECTORS" == "true" ]]; then
   if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" ||
     "$HOST_REPLACEMENT" == "true" || "$HYBRID" == "true" ]]; then
     die "--connectors cannot be combined with --all, --decline, --expiry, --host-replacement or --hybrid"
@@ -71,6 +80,7 @@ elif [[ "${usage_all:-false}" == "true" ]]; then
   DECLINE=true
   EXPIRY=true
   cases+=(
+    "$registry_case"
     ready_pair_joined_rpc_two_owned_guests_managed_autonomous_over_tls
     ready_pair_joined_rpc_two_owned_guests_managed_over_tls
     ready_pair_joined_rpc_reconciles_after_owned_sender_worker_loss_across_host_replacement_managed_over_tls
@@ -206,7 +216,10 @@ DOCKER_HOST="$(resolve_docker_host)"
 export TROGONAI_TEAM_TEST_AGENT="$agent"
 
 case_count=${#cases[@]}
-if [[ "$CONNECTORS" == "true" ]]; then
+if [[ "$REGISTRY" == "true" ]]; then
+  completion_count=3
+  printf '%s\n' 'Checking signed review, measured releases and both delivery receipts over TLS...'
+elif [[ "$CONNECTORS" == "true" ]]; then
   completion_count=$((case_count + 2))
   printf '%s\n' 'Checking packaged worker ACP connectors over TLS...'
 elif [[ "$HYBRID" == "true" ]]; then
@@ -256,4 +269,8 @@ bazel test \
     fi
     exit "${status[1]}"
   }
-printf '%s\n' "Passed all ${case_count} handoffs with ${completion_count} local adapter completions and no ignored tests."
+if [[ "$REGISTRY" == "true" ]]; then
+  printf '%s\n' "Passed the signed registry handoff with ${completion_count} local adapter completions and no ignored tests."
+else
+  printf '%s\n' "Passed all ${case_count} handoffs with ${completion_count} local adapter completions and no ignored tests."
+fi

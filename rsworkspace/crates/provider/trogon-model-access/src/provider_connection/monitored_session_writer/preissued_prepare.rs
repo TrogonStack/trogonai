@@ -3,20 +3,20 @@
 #[cfg(test)]
 mod tests;
 
-use super::{MonitoredSessionWriter, MonitoredSessionWriterError};
 use async_nats::jetstream::Context;
 use tokio_util::sync::CancellationToken;
-use trogon_model_access::provider_connection::monitored_session_writer::MonitoredHandoff;
-use trogon_model_access::provider_connection::session_rpc::{
-    HandoffRole, ManagedAssignment, ManagedRelease, RegistryOwners, SessionStorage,
-};
-use trogon_model_access::provider_connection::validation::session::{
-    AttemptApprovals, GrantError, RegistryAssignmentPins, SupervisedSessionScope, TurnHost,
-};
 use trogon_nats::NatsConfig;
 use trogon_secrets_client::{SessionLeaseClientConfig, TenantAccount};
 use trogon_session_plan::{RegistryReadyPlan, RuntimePlanInterpreter};
 use trogon_session_store::SessionAdmissionLease;
+
+use super::{MonitoredHandoff, MonitoredSessionWriter, MonitoredSessionWriterError};
+use crate::provider_connection::session_rpc::{
+    HandoffRole, ManagedAssignment, ManagedRelease, RegistryOwners, SessionStorage,
+};
+use crate::provider_connection::validation::session::{
+    AttemptApprovals, GrantError, RegistryAssignmentPins, SupervisedSessionScope, TurnHost,
+};
 
 /// Trusted deployment inputs for one managed Session handoff worker.
 ///
@@ -34,6 +34,9 @@ pub struct ManagedHandoffWorker<'a, I, P> {
     pub team: &'a Context,
     pub lease: SessionLeaseClientConfig,
     pub storage: SessionStorage,
+    /// Test-only one-shot TLS transport installed onto the prepared assignment.
+    #[cfg(test)]
+    pub(crate) turn_transport: Option<crate::provider_connection::transport::ProviderTransport>,
 }
 
 /// Why the registry-backed handoff could not start or complete.
@@ -46,7 +49,7 @@ pub enum RegistryHandoffError {
     #[error("handoff inventory or guest installation failed")]
     Denied(#[from] GrantError),
     #[error(transparent)]
-    Journal(#[from] trogon_model_access::provider_connection::monitored_journal::MonitoredJournalError),
+    Journal(#[from] crate::provider_connection::monitored_journal::MonitoredJournalError),
     #[error(transparent)]
     Run(#[from] MonitoredSessionWriterError),
 }
@@ -85,6 +88,11 @@ impl<'a, I: RuntimePlanInterpreter, P: SessionAdmissionLease> ManagedHandoffWork
         let guest = self.release.install(launch).await?;
         let assignment =
             ManagedAssignment::from_registry(self.pins, self.approvals, self.plan, self.host, guest).await?;
+        #[cfg(test)]
+        let assignment = ManagedAssignment {
+            turn_transport: self.turn_transport,
+            ..assignment
+        };
         Ok(MonitoredHandoff {
             monitor: self.monitor,
             writer: self.writer,

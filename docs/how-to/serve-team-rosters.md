@@ -513,6 +513,52 @@ approval or observed withdrawal on either side fails the whole check.
 This snapshot grants no ongoing access. Verify the Team route,
 assignment receipts and Ready state independently before enrollment.
 
+### Check the handoff journals before launching workers
+
+Build the gateway with `trusted-acp-peer`. For a new tenant, export
+the two stream definitions before [initializing the journal series](../reference/provider-journal-leases.md#first-generation-for-a-new-tenant).
+Have the storage operator provision these in the tenant's protected
+account. Keep existing histories intact.
+
+```sh
+trogon-provider-gateway handoff-journal-config --tenant "$TENANT_ACCOUNT" stream --store primary
+trogon-provider-gateway handoff-journal-config --tenant "$TENANT_ACCOUNT" stream --store recovery
+```
+
+Export one set of broker permissions per identity. Repeat the following
+commands for `sender`, `recipient` and `recovery`. Set `WRITER_SERVICE`
+to the sender's outcome writer for both `sender` and `recovery`.
+Use the recipient's distinct outcome writer for `recipient`.
+
+```sh
+trogon-provider-gateway handoff-journal-config --tenant "$TENANT_ACCOUNT" \
+  grants --holder "$HOLDER" --role monitor
+trogon-provider-gateway handoff-journal-config --tenant "$TENANT_ACCOUNT" \
+  grants --holder "$HOLDER" --role storage
+trogon-provider-gateway handoff-journal-config --tenant "$TENANT_ACCOUNT" \
+  grants --holder "$HOLDER" --role lease --service "$WRITER_SERVICE"
+```
+
+The export works offline. Apply each grant to a separate broker identity.
+Stream reads and invalidation watches can see records outside a single
+subject, so keep account boundaries aligned with the deployment's trust
+boundaries. Use the [nine connection tables](#approve-both-sides-of-a-managed-handoff)
+to select those identities. Pass only the issuers' public keys.
+
+```sh
+trogon-provider-gateway handoff-journal-check \
+  --journals "$JOURNAL_CONNECTIONS_TOML" --tenant "$TENANT_ACCOUNT" \
+  --sender "$SENDER_SERVICE" --recipient "$RECIPIENT_SERVICE" \
+  --primary-xkey "$PRIMARY_ISSUER_PUBLIC_XKEY" \
+  --recovery-xkey "$RECOVERY_ISSUER_PUBLIC_XKEY"
+```
+
+The check prints `{"journals":"ready"}` after all nine connections open,
+the three invalidation watches catch up and both protected stream profiles
+pass validation. The watches close on exit. This check requests no lease,
+spends no sealing units and cannot establish that the issuers will accept
+the keys or grants. Verify issuance separately before admitting traffic.
+
 ### Approve one managed turn
 
 1. Grant Session source access separately to the person who submits the
@@ -627,7 +673,7 @@ supplies the trusted inventory and credentials for each worker.
 
 For a fresh exchange with [provider journal leases](../reference/provider-journal-leases.md),
 enable the gateway's `trusted-acp-peer` feature and use
-`monitored_session_writer::run_journaled_registry_handoff_pair`.
+`handoff_journal_config::run_configured_handoff`.
 
 1. For each worker, call `AttemptApprovals::reopen_registry_plan` with
    the restricted registry reader, assignment pins, trusted outcome writer,
@@ -641,15 +687,16 @@ enable the gateway's `trusted-acp-peer` feature and use
    or both `client_cert` and `client_key`, and an optional `ca`. Use absolute
    file paths. The loader rejects repeated credential paths. Verify that
    the files also authenticate distinct broker identities.
-3. Call `HandoffJournalBoot::connect` with the configuration and trusted
-   `HandoffJournalPins`. Supply one tenant, two different outcome writer
-   services, and separate primary and recovery issuer public keys. Both
-   workers use the primary issuer. Only the sender can request recovery.
+3. Set `JournalIssuers.primary` and `JournalIssuers.recovery` to the two
+   distinct issuer public keys. Both workers use the primary issuer.
+   Only the sender can request recovery.
    Grant storage subscriptions under `_INBOX.sender-data.>`,
    `_INBOX.recipient-data.>` and `_INBOX.recovery-data.>` respectively.
-4. Pass `boot.connections()`, the sender's `JournaledHandoffWorker` and
+4. Pass the configuration, issuer keys, the sender's `JournaledHandoffWorker` and
    `RegistryHandoffSender`, the recipient's worker and
-   `RegistryHandoffRecipient`, and a shutdown token. The gateway installs
+   `RegistryHandoffRecipient`, and a shutdown token. The gateway derives
+   the tenant and service identities from the two workers before opening
+   storage. It calls `run_journaled_registry_handoff_pair` to install
    both completion journals and the sender's recovery journal inside the
    three active watches. The caller supplies no journal handles.
 
@@ -3244,6 +3291,14 @@ the review.
 mise run teams:live-handoff --apple --expiry
 ```
 
+To run just the signed review with both workers installing approved Wasm
+releases, use the registry check. Expect one pass and three model calls,
+one each for the assignment author, Remy and Quinn.
+
+```sh
+mise run teams:live-handoff --apple --registry
+```
+
 To check both ways of issuing an assignment, run the full two-agent suite.
 
 ```sh
@@ -3260,8 +3315,17 @@ replaces the Team host. The replacement must acknowledge the pending
 reply without another model call. A separate check revokes Remy’s
 assignment while a signed choice is pending. The host must reject the
 late answer. Only the assignment author calls the model in that case.
-Neither Session receives a prompt. Expect ten passes and twenty-six
-completions.
+Neither Session receives a prompt.
+
+The signed registry case calls the gateway's
+`run_journaled_registry_handoff_pair` entry point. It reopens both
+registry plans, installs each measured Wasm release under its own
+launch approval and waits for a signed review choice. The reviewer
+and sender each need a separate approval for the exact prompt.
+The check verifies one correlated reply, two provider releases and
+one sealed sender recovery record. It replays both Peer histories after
+shutdown to check delivery receipts. Expect eleven passes and twenty-nine
+model completions across the full suite.
 
 The lost-response and withdrawal cases control the sender directly to
 interrupt the exchange. Owner-issued assignments use the separate owner
