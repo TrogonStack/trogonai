@@ -29,6 +29,11 @@ exited. The lock descriptor is inherited by the command's process tree and by
 the cleanup subprocess, so a killed wrapper does not release the lock while
 Cargo is still cleaning the shared library directory. Catchable termination
 signals sent to the wrapper are forwarded to the active subprocess.
+
+Dylint bypasses the cargo wrapper, so on a machine that budgets build memory
+with mbx its compiles would go uncounted. When mbx is installed we hold a
+reservation for the command. A helper process holds it rather than wrapping the
+command, because a terminated `mbx reserve` leaves its command running.
 """
 
 import fcntl
@@ -36,6 +41,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -44,6 +50,8 @@ import tomllib
 
 MARKER_NAME = ".dylints-hash"
 FORWARDED_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGQUIT)
+RESERVED_MEMORY = "5GiB"
+RESERVED_JOBS = "2"
 active_child = None
 
 
@@ -217,6 +225,27 @@ def read_marker(marker):
     return data["hash"], artifacts
 
 
+def reserve_build_memory():
+    """Wait for mbx to grant build memory; closing the result's stdin frees it."""
+    mbx = shutil.which("mbx")
+    if mbx is None:
+        return None
+    print(f"Waiting for {RESERVED_MEMORY} of build memory", file=sys.stderr, flush=True)
+    holder = subprocess.Popen(
+        [mbx, "reserve", "--memory", RESERVED_MEMORY, "--cpus", RESERVED_JOBS]
+        + ["--", "sh", "-c", "echo granted; exec cat >/dev/null"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    )
+    if holder.stdout.readline() != b"granted\n":
+        holder.stdin.close()
+        holder.wait()
+        print("mbx granted no build memory; running without it", file=sys.stderr, flush=True)
+        return None
+    os.environ.setdefault("CARGO_BUILD_JOBS", RESERVED_JOBS)
+    return holder
+
+
 def pinned_dylint(command, workspace_root):
     # Cargo searches CARGO_HOME/bin before PATH for subcommands. A global
     # installation there can silently select an older driver than mise pins.
@@ -242,7 +271,8 @@ def main():
         sys.exit(error.returncode)
     except (KeyError, TypeError) as error:
         sys.exit(f"invalid cargo metadata: {error}")
-    if command[:2] == ["cargo", "dylint"]:
+    is_dylint = command[:2] == ["cargo", "dylint"]
+    if is_dylint:
         command = pinned_dylint(command, workspace_root)
     directory = target / "dylint"
     directory.mkdir(parents=True, exist_ok=True)
@@ -276,7 +306,13 @@ def main():
                 sys.exit(f"could not invalidate stale Dylint libraries: {error}")
         marker.unlink(missing_ok=True)
 
-    returncode = run_forwarding(command, pass_fds=(lock,))
+    holder = reserve_build_memory() if is_dylint else None
+    try:
+        returncode = run_forwarding(command, pass_fds=(lock,))
+    finally:
+        if holder is not None:
+            holder.stdin.close()
+            holder.wait()
     if returncode == 0:
         if expected_hash is not None:
             payload = {
