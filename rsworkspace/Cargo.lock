@@ -7174,6 +7174,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "trogon-identity-types",
  "trogon-nats",
  "trogon-semconv",
  "trogon-std",
