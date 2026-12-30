@@ -14,6 +14,7 @@ on:
       - '.config/mise/tasks/console/verify-board-oidc'
       - '.config/mise/tasks/check/gateway-deployment'
       - '.config/mise/tasks/check/team-hierarchy-deployment'
+      - '.config/mise/tasks/check/team-peer-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
   pull_request:
     types: [opened, synchronize, reopened]
@@ -25,6 +26,7 @@ on:
       - '.config/mise/tasks/console/verify-board-oidc'
       - '.config/mise/tasks/check/gateway-deployment'
       - '.config/mise/tasks/check/team-hierarchy-deployment'
+      - '.config/mise/tasks/check/team-peer-deployment'
       - '.github/workflows/ci-sandbox-deploy-checks.yml'
 
 concurrency:

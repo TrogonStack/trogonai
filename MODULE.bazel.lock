@@ -1148,7 +1148,7 @@
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-context/Cargo.toml 356ea27de298d3c39bf82e4faa2461de47107807f0c50df5f23fe08d633b3b12",
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-nats/Cargo.toml 35b215645e2a2d54bb539aa1366671f62f02f7ec68063d731167df315585d757",
           "FILE:@@//rsworkspace/crates/peers/trogon-peer-service/Cargo.toml 527d7fbada39bbd06080d698d4f1ffb14eeae0f98c4a91a0343076e1e369cc3c",
-          "FILE:@@//rsworkspace/crates/teams/trogon-team-rpc/Cargo.toml b18d30ef24220b42e5e61ebd81c453d557c3910578edd3cc81c8c62291eef14d",
+          "FILE:@@//rsworkspace/crates/teams/trogon-team-rpc/Cargo.toml bdcda570b7d929f71b14cbab7669e7d9f37687f8d7a776aa7ce9f428d875b038",
           "FILE:@@//rsworkspace/crates/teams/trogon-team/Cargo.toml 001f3ad792076b74bfbeb093b427996f82267acb3a4cdade51ef81fe8e8dc5dd",
           "FILE:@@//rsworkspace/crates/teams/trogon-team-nats/Cargo.toml f303d1968bfe3b1cffb6fdea2ab550d53c29156e5898ccf2b83199f2edb9360b",
           "FILE:@@//rsworkspace/crates/policy/trogon-agent-placement-domain/Cargo.toml d00965145cc29b66471159c79e30a031bb32eda3f6f61ff48a4740562b07b6ee",

@@ -2,6 +2,7 @@
 #MISE description="Verify local Team handoffs with a model executable"
 #USAGE flag "--all" help="Check both Session ownership paths, signed decline, review expiry, assignment withdrawal and host replacement"
 #USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
+#USAGE flag "--connectors" help="Run only packaged worker ACP connector cases in trogon-team-rpc over TLS"
 #USAGE flag "--decline" help="Also verify that a signed decline skips the reviewer model"
 #USAGE flag "--expiry" help="Also leave a signed review unanswered until the deadline"
 #USAGE flag "--host-replacement" help="Also exercise managed sender-worker loss across Team host replacement"
@@ -18,7 +19,7 @@ cd "$ROOT"
 
 SWIFT_ADAPTER="rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift"
 TEST_TARGET="//rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test"
-HYBRID_TARGET="//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
+TEAM_RPC_TARGET="//rsworkspace/crates/teams/trogon-team-rpc:trogon-team-rpc_bin_unit_test"
 cases=(
   ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls
   ready_pair_joined_rpc_two_preissued_guests_managed_over_tls
@@ -27,11 +28,13 @@ cases=(
 decline_case=ready_pair_joined_rpc_two_preissued_guests_managed_decline_over_tls
 expiry_case=ready_pair_joined_rpc_two_preissued_guests_managed_expired_over_tls
 withdrawn_case=ready_pair_joined_rpc_two_preissued_guests_managed_withdrawn_over_tls
+pinned_inventory_case=packaged_workers_complete_under_pinned_session_inventory
 APPLE="${usage_apple:-false}"
 HOST_REPLACEMENT="${usage_host_replacement:-false}"
 DECLINE="${usage_decline:-false}"
 EXPIRY="${usage_expiry:-false}"
 HYBRID="${usage_hybrid:-false}"
+CONNECTORS="${usage_connectors:-false}"
 scratch=""
 agent=""
 
@@ -40,11 +43,25 @@ die() {
   exit 1
 }
 
-if [[ "$HYBRID" == "true" ]]; then
-  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" || "$HOST_REPLACEMENT" == "true" ]]; then
+if [[ "$CONNECTORS" == "true" ]]; then
+  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" ||
+    "$HOST_REPLACEMENT" == "true" || "$HYBRID" == "true" ]]; then
+    die "--connectors cannot be combined with --all, --decline, --expiry, --host-replacement or --hybrid"
+  fi
+  TEST_TARGET="$TEAM_RPC_TARGET"
+  cases=(
+    packaged_on_demand_review_elicitation_accepts_security_once
+    packaged_run_role_skips_generic_offer_and_completes_one_private_assignment
+    packaged_worker_uses_standing_authority_without_a_human_offer
+    packaged_worker_completes_a_queued_request_after_sender_reconnect
+    "$pinned_inventory_case"
+  )
+elif [[ "$HYBRID" == "true" ]]; then
+  if [[ "${usage_all:-false}" == "true" || "$DECLINE" == "true" || "$EXPIRY" == "true" ||
+    "$HOST_REPLACEMENT" == "true" ]]; then
     die "--hybrid cannot be combined with --all, --decline, --expiry or --host-replacement"
   fi
-  TEST_TARGET="$HYBRID_TARGET"
+  TEST_TARGET="$TEAM_RPC_TARGET"
   cases=(
     three_agents_hybrid_review_keeps_private_acp_turns_off_channel
     three_agents_hybrid_review_selects_sage_by_standing_private_role
@@ -116,9 +133,13 @@ compile_apple_agent() {
 # may include a prompt. A signed decline must skip the reviewer entirely.
 # Hybrid review requires author, session-remy twice, session-sage and
 # session-quinn once per case, with no other roles.
+# Packaged connectors: role/elicitation cases use a synthetic assignment body
+# (no author call) and one session-remy turn; pinned inventory adds author and
+# session-quinn once each.
 require_results() {
   awk -v expected="${cases[*]}" -v decline="$decline_case" -v expired="$expiry_case" \
-      -v withdrawn="$withdrawn_case" -v hybrid="$HYBRID" '
+      -v withdrawn="$withdrawn_case" -v pinned="$pinned_inventory_case" \
+      -v hybrid="$HYBRID" -v connectors="$CONNECTORS" '
     BEGIN {
       count = split(expected, names, " ")
       for (i = 1; i <= count; ++i) wanted[names[i]] = 1
@@ -150,11 +171,19 @@ require_results() {
       if (!ok || summaries != 1 || failed || passed != count) reject("unexpected live handoff test results")
       if (unexpected) reject("missing real-model completions or unexpected test activity")
       for (name in wanted) {
-        skipped = (name == decline || name == expired || name == withdrawn)
-        reviews = (hybrid == "true" ? 2 : (skipped ? 0 : 1))
-        replies = (name == withdrawn ? 0 : 1)
-        independent = (hybrid == "true" ? 1 : 0)
-        if (seen[name] != 1 || calls[name, "author"] != 1 ||
+        if (connectors == "true") {
+          authors = (name == pinned ? 1 : 0)
+          reviews = 1
+          replies = (name == pinned ? 1 : 0)
+          independent = 0
+        } else {
+          skipped = (name == decline || name == expired || name == withdrawn)
+          authors = 1
+          reviews = (hybrid == "true" ? 2 : (skipped ? 0 : 1))
+          replies = (name == withdrawn ? 0 : 1)
+          independent = (hybrid == "true" ? 1 : 0)
+        }
+        if (seen[name] != 1 || calls[name, "author"] + 0 != authors ||
             calls[name, "session-remy"] + 0 != reviews || calls[name, "session-quinn"] + 0 != replies ||
             calls[name, "session-sage"] + 0 != independent)
           reject("missing real-model completions or duplicate calls in " name)
@@ -177,7 +206,10 @@ DOCKER_HOST="$(resolve_docker_host)"
 export TROGONAI_TEAM_TEST_AGENT="$agent"
 
 case_count=${#cases[@]}
-if [[ "$HYBRID" == "true" ]]; then
+if [[ "$CONNECTORS" == "true" ]]; then
+  completion_count=$((case_count + 2))
+  printf '%s\n' 'Checking packaged worker ACP connectors over TLS...'
+elif [[ "$HYBRID" == "true" ]]; then
   completion_count=$((case_count * 5))
   printf '%s\n' 'Checking three-agent hybrid review over TLS...'
 else

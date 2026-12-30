@@ -61,7 +61,7 @@ axum.workspace = true
 clap.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time", "sync", "net", "signal"] }
 trogon-dashboard-auth.workspace = true
-trogon-std = { workspace = true, features = ["tls"] }
+trogon-std = { workspace = true, features = ["signal", "tls"] }
 trogon-session-plan = { path = "../../session/trogon-session-plan" }
 trogon-team-nats = { path = "../trogon-team-nats" }
 async-nats = { workspace = true, features = ["service", "jetstream"] }

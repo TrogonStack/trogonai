@@ -1,0 +1,7 @@
+apiVersion: v2
+name: trogon-team-peer
+description: Run a one-shot team-peer Job against an existing approved ACP Session
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+kubeVersion: ">=1.29.0-0"

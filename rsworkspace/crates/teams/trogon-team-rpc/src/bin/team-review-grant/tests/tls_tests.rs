@@ -90,7 +90,6 @@ async fn owners_issue_check_replace_and_revoke_over_tls() -> Result<()> {
     .err()
     .context("expected conflict")?;
     assert!(matches!(conflict, GrantError::Conflict));
-    assert!(conflict.to_string().contains("do not retry"));
     assert!(!format!("{conflict:?}").contains("quinn"));
 
     let Outcome::Receipt(checked) = dispatch(

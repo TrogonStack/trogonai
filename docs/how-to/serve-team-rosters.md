@@ -804,6 +804,65 @@ approved review form and a fresh nonce for the current turn. Neither
 flag authorizes a tool call or a human decision. Omit both flags for
 review before the prompt.
 
+## Run team-peer as a Kubernetes Job
+
+Use the standalone `trogon-team-peer` chart to start one `team-peer` Job
+against an existing approved ACP Session. Install the release in the
+tenant's Kubernetes namespace. The chart mounts an existing NATS Secret
+and passes only Session identity plus worker mode flags. It does not
+provision hosts, guests, bindings, streams or credentials.
+
+Prepare the trusted binding and keep the worker's NATS scopes dedicated.
+Grant `peer` and `acp-client` to that connection. Add `input` for signed
+review and `private-role` for a role worker. Follow the
+[separate responder instructions](#separate-the-review-worker-from-the-acp-responder)
+to provision the ACP responder under its own credentials. Use separate
+Sessions and connections for `run` and `run-role`. Keep ordinary `work`
+grants off a private-role connection, and keep an ordinary `run` worker
+stopped on a Session that waits for private role offers.
+
+Create one Secret in the release namespace with `credentials.creds`. Set
+`ca: true` only when that Secret also holds `ca.crt` for a private CA.
+Set `natsUrl` to the TLS broker endpoint alone. Never put credentials,
+private request bodies, fencing tokens or tool permissions in values or
+flags.
+
+Supply exactly one complete `mode` object. Helm deep-merges maps, so do
+not mix `run` and `run-role` keys in the same values file.
+
+| Value | What to supply |
+| --- | --- |
+| `serviceImage.tag` and `serviceImage.digest` | Full build commit and `sha256:` digest of the matching `trogon-team-peer` image |
+| `natsUrl` | TLS broker URL, for example `tls://peer.example.invalid:4222` |
+| `credentialsSecret` | Name of the existing Secret with `credentials.creds` |
+| `ca` | `true` to mount `ca.crt` from that Secret, otherwise `false` |
+| `tenant`, `caller`, `connection`, `installation`, `session`, `collaboration` | Exact identity from the trusted binding |
+| `mode.kind` | `run` or `run-role` |
+| `mode.acpPrefix` | Dedicated lowercase ACP prefix for that Session |
+| `mode.maxTurns` | Positive turn limit required for `run` |
+| `mode.reviewProject` and `mode.reviewTeam` | Supply both for signed review in `run`. Omit both for autonomous turns |
+| `mode.reviewOnDemand` | Set to `true` with both review fields and the elicitation and reply grants to let ACP request review during a prompt |
+| `mode.role`, `mode.project`, `mode.team`, `mode.maxBudget`, `mode.waitSeconds` | Required for `run-role`. Use a positive integer budget up to 9007199254740991 and a wait of 1 to 300 seconds |
+| `activeDeadlineSeconds` | Optional Job deadline from 1 to 86400 seconds |
+| `imagePullSecrets` | Optional pull Secret names when the registry requires them |
+
+```sh
+chart=devops/helm/charts/trogon-team-peer
+helm lint --strict "$chart" -f "$TEAM_PEER_VALUES"
+helm install remy-run "$chart" -n "$NAMESPACE" -f "$TEAM_PEER_VALUES"
+kubectl -n "$NAMESPACE" logs job/remy-run-trogon-team-peer
+```
+
+The Job requests one completion with `backoffLimit: 0` and `restartPolicy: Never`.
+The chart never sets `ttlSecondsAfterFinished`. A finished Job does not
+mean the assignment completed exactly once. Before another attempt,
+confirm the previous Pod stopped, wait for the connector's ten-second
+lease to expire, and inspect the Peer receipt or Work claim. Use
+[Recover an uncertain turn](#recover-an-uncertain-turn) or
+[Check an assignment after disconnecting](#check-an-assignment-after-disconnecting)
+as needed. Uninstall the release, then install again only after that
+check.
+
 ## Resolve the Team and native Session independently
 
 Enable this check when the Team directory and the ACP provisioner can
@@ -3141,6 +3200,24 @@ interrupt the exchange. Owner-issued assignments use the separate owner
 API. The issuer, plan inputs and TLS provider endpoints are local test
 participants. These checks cover delivery and operator control. They do
 not assess answer quality or exercise a deployed identity provider.
+
+### Verify the packaged Peer connectors
+
+Run this check separately from the managed worker and hybrid suites.
+It starts the packaged `team-peer` processes against local TLS brokers
+and ACP responders. It does not install the Kubernetes Job.
+
+```sh
+mise run teams:live-handoff --apple --connectors
+```
+
+Expect five passes and seven model completions. Four cases send a
+fixed assignment and call Remy once each. They exercise an on-demand
+signed choice, a private claim alongside an ordinary offer, standing
+authority and a queued request after the sender reconnects. The fifth
+case pins both Sessions and calls the author, Remy and Quinn once each.
+The check rejects a missing or duplicate call in any case, even when
+the total stays at seven.
 
 ### Check worker recovery and Session ownership
 

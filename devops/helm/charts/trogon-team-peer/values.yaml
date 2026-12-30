@@ -1,0 +1,38 @@
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogon-team-peer
+  tag: ""
+  digest: ""
+imagePullSecrets: []
+
+# Explicit TLS broker endpoint. Never embed credentials in the URL.
+natsUrl: ""
+# Existing Secret with credentials.creds. Set ca to mount ca.crt from the same Secret.
+credentialsSecret: ""
+ca: false
+
+# Exact Session identity from the trusted binding. No messages, fencing tokens,
+# or tool permissions belong here.
+tenant: ""
+caller: ""
+connection: ""
+installation: ""
+session: ""
+collaboration: ""
+
+# Optional bounded Job deadline. Omit or leave null for no deadline.
+# The chart never sets ttlSecondsAfterFinished.
+activeDeadlineSeconds: null
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+# Discriminated worker mode is required at install time. Supply exactly one
+# complete object (Helm deep-merges maps, so do not mix run and run-role keys):
+#   mode.kind: run with required maxTurns and optional paired reviewProject/reviewTeam
+#   Set reviewOnDemand only with both review fields and the ACP reply grants.
+#   mode.kind: run-role with role, project, team, maxBudget, and waitSeconds

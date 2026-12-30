@@ -123,10 +123,14 @@ async fn main() -> ExitCode {
     match run(Options::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            let _ = writeln!(io::stderr().lock(), "team-review-grant failed: {error}");
+            let _ = write_failure(io::stderr().lock(), &error);
             ExitCode::FAILURE
         }
     }
+}
+
+fn write_failure(mut output: impl Write, error: &GrantError) -> io::Result<()> {
+    writeln!(output, "team-review-grant failed: {error}")
 }
 
 async fn run(options: Options) -> Result<(), GrantError> {

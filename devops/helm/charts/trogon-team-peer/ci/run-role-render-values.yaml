@@ -1,0 +1,21 @@
+serviceImage:
+  tag: "0000000000000000000000000000000000000000"
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+natsUrl: tls://peer.example.invalid:4222
+credentialsSecret: existing-team-peer-nats
+ca: false
+tenant: render-tenant
+caller: remy
+connection: conn-1
+installation: install-1
+session: session-1
+collaboration: collab-1
+activeDeadlineSeconds: 300
+mode:
+  kind: run-role
+  acpPrefix: checkout_reviewer
+  role: reviewer
+  project: shop
+  team: checkout
+  maxBudget: 3
+  waitSeconds: 30
