@@ -27,13 +27,6 @@ fn issuer_configuration_roundtrips_canonical_public_keys_in_rotation_order() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "display redaction is the contract under test; typed variants separately prove error classification"
-    )
-)]
 fn issuer_configuration_rejects_signing_material_without_echoing_it() {
     let issuer = KeyPair::new_account();
     let seed = issuer.seed().expect("seed");

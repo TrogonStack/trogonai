@@ -97,13 +97,6 @@ async fn provider_owned_volumes_are_refused() -> Result<(), Box<dyn std::error::
 }
 
 #[tokio::test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the test asserts the operator-facing message text itself"
-    )
-)]
 async fn a_bucket_that_cannot_be_opened_fails_the_purge() -> Result<(), Box<dyn std::error::Error>> {
     let record = test_drive_record("acme", "data0", "test-bucket")?;
     let error = purge_drive(&UnreachableStores, &record)

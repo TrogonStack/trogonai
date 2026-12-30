@@ -23,8 +23,9 @@ same class of drift with no governing rule.
 `trogon-proto` already ships
 [`trogon.nats.micro.v1alpha1`](https://github.com/TrogonStack/trogon-proto/blob/main/proto/trogon/nats/micro/v1alpha1/options.proto),
 a protocol-neutral set of options that attach NATS Services metadata to any
-protobuf `service` (`ServiceOptions`: `version`, `description`, `metadata`,
-`content_type`) and `rpc` method (`MethodOptions`: endpoint `metadata`). Its own
+protobuf `service` (`ServiceOptions` fields `version`, `description`, `metadata`,
+`content_type` and `subject_layouts`) and `rpc` method (`MethodOptions` fields
+`endpoint_subjects` and `metadata`). Its own
 example is a generic `OrderService`. This shared mechanism has no [ADR](../glossary/adr) governing
 what it means on the wire.
 
@@ -47,28 +48,41 @@ path. The [transport](../glossary/transport) is core NATS; the RPC semantics are
 ### 1. An annotated protobuf service is a NATS micro service
 
 A protobuf `service` carrying `option (trogon.nats.micro.v1alpha1.service)` is
-registered as one NATS micro service. Each `rpc` becomes a micro **endpoint**.
+registered as one NATS micro service. Each `rpc` has one handler, registered
+as a micro **endpoint** on each distinct subject for that method.
 `ServiceOptions.version`, `description`, and `metadata` populate the service's
 discovery record; `MethodOptions.metadata` populates the endpoint's. The proto
 `service` is the canonical wire contract, and the registered micro service must
 expose exactly its methods as endpoints.
 
-### 2. The subject is derived from the service and the method
+### 2. A server binds every route and a client selects one
 
-An endpoint's subject is `<group>.<EndpointName>`, where the group is a configured
-prefix plus the service name and the endpoint name is the `rpc` method name.
+Resolve subjects using the original protobuf names and case. An empty
+`endpoint_subjects` list inherits the service's `subject_layouts`. An empty
+layout list or `SUBJECT_LAYOUT_UNSPECIFIED` uses the binding's default,
+normally the prefix, service and method. Reject unknown layouts.
 
-| Field | NATS location | Rule |
-| --- | --- | --- |
-| Service | subject group | `<subject_prefix>.<service-name>` |
-| Method | endpoint subject suffix | The `rpc` method name. Mirrors gRPC `/package.Service/Method` |
-| Request | request payload | The request message bytes |
-| Reply | reply payload | The response message bytes |
+| Routing option | Concrete subjects |
+| --- | --- |
+| `SUBJECT_LAYOUT_PREFIX_SERVICE_METHOD` | `<prefix>.<service>.<method>`, with the protobuf package as the default prefix |
+| `SUBJECT_LAYOUT_PACKAGE_METHOD` | `<package>.<method>`, independent of the configured prefix |
+| Nonempty `endpoint_subjects` | Exactly the listed subjects, replacing all derived routes for the method |
 
-The request **message type** is a property of the endpoint (held from the service
-descriptor), never recovered by parsing the subject. Because micro subscribes only
-to declared endpoints, routing is structural: an unknown method has no
-subscription and is unroutable at the client.
+Validate every address before registration. TrogonAI requires 2 to 16
+nonempty tokens and at most 256 UTF-8 bytes per subject. Reject wildcards,
+whitespace and control characters. Subscribe once per distinct subject
+and reject collisions between methods in the same routing namespace.
+Grant permissions for each active route. Method metadata and the request
+and reply message types are the same on every route.
+
+Use the sole distinct subject automatically. When several remain, the
+client must explicitly choose one by value. Reject an ambiguous or undeclared
+choice before publishing. The list order carries no preference. Publish the
+request once and never retry it on another subject after a timeout.
+
+The request and reply payloads carry the corresponding protobuf messages.
+The service descriptor determines the message types. An unknown method has
+no subscription.
 
 ### 3. Success and error discriminate on the micro error header
 
@@ -102,13 +116,11 @@ authoritative. Error codes use the canonical `google.rpc.Code` space; HTTP
 familiarity comes from the canonical-to-HTTP mapping documented in `code.proto`,
 not from a second vocabulary on the wire.
 
-The micro error channel signals **service faults**: malformed input, timeouts,
-and handler failures, which micro also counts in `num_errors`. A defined
-*application-level negative outcome that still executed successfully* (for example
-a validation result the caller acts on) belongs in the typed response body, not on
-the error channel, so that `num_errors` stays a health signal rather than a
-business-outcome counter. Each specializing ADR defines its own outcome taxonomy
-over this rule.
+The micro error channel signals **service faults** such as malformed input,
+timeouts and handler failures. A defined *application-level negative outcome*
+from a successful execution belongs in the typed response body. This keeps
+`num_errors` useful as a health signal. Each specializing ADR defines its own
+outcome taxonomy over this rule.
 
 ### 4. Content type is negotiated from the service option
 
@@ -127,6 +139,16 @@ variants), version reporting, and per-endpoint stats are provided by NATS micro,
 so a service does not hand-roll a routing inventory. Endpoints subscribe on the
 micro default queue group `q` so replicas share load; the queue group is
 overridable at the service, group, or endpoint level.
+
+For a single subject, the discovery endpoint name is the RPC name. For
+multiple subjects, sort the distinct subjects by UTF-8 bytes and number
+the endpoints from one, for example `Say-1` and `Say-2`. Adding a subject
+can change these numbers. Clients select the advertised subject by value.
+
+The Rust binding publishes faults directly to preserve the complete
+`google.rpc.Status` body. These replies bypass the `async-nats` request
+and error counters. Use broker observations to count calls across all
+subjects when verifying delivery.
 
 ### 6. The binding is a shared layer
 

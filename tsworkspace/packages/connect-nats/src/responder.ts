@@ -24,9 +24,9 @@ import { maxTimerMs, readTimeout } from './deadline.js';
 import { Metadata } from './metadata.js';
 import { hasStreamControl, openCancelSubject, readControl, streamIdentity } from './protocol.js';
 import {
-  claimSubject,
   prepareEncoding,
   prepareEndpoint,
+  RouteClaims,
   type RoutingOptions,
   serviceOptions,
   validateSubject,
@@ -51,7 +51,7 @@ export interface NatsServiceOptions extends RoutingOptions, WireOptions {
   interceptors?: Interceptor[];
 }
 
-const registrations = new WeakMap<NatsConnection, Set<string>>();
+const registrations = new WeakMap<NatsConnection, Map<string, DescMethod>>();
 
 /** Register all methods as native micro endpoints. Stopping a service leaves the connection open. */
 export async function registerNatsService<S extends DescService>(
@@ -81,18 +81,23 @@ export async function registerNatsService<S extends DescService>(
     throw new ConnectError('NATS connection is unavailable', Code.Unavailable);
   }
   const discovery = serviceOptions(descriptor);
-  const subjects = new Map<string, DescMethod>();
   const { methods } = createServiceImplSpec(descriptor, implementation);
-  const active = registrations.get(connection) ?? new Set<string>();
+  const active = registrations.get(connection) ?? new Map<string, DescMethod>();
+  const routes = new RouteClaims(active);
   const replyPrefix = `${inboxPrefix}.`;
-  const endpoints = Object.values(methods).map((spec) => {
-    const { subject, metadata } = prepareEndpoint(spec.method, discovery, options);
-    claimSubject(subjects, subject, spec.method);
-    if (subject.startsWith(replyPrefix)) {
-      throw new ConnectError('RPC subjects must be outside the reply namespace', Code.InvalidArgument);
+  const endpoints = Object.values(methods).flatMap((spec) => {
+    const { subjects, metadata } = prepareEndpoint(spec.method, discovery, options);
+    for (const subject of subjects) {
+      if (subject.startsWith(replyPrefix)) {
+        throw new ConnectError('RPC subjects must be outside the reply namespace', Code.InvalidArgument);
+      }
+      if (active.has(subject)) throw new ConnectError(`Already serving ${subject}`, Code.AlreadyExists);
     }
-    if (active.has(subject)) throw new ConnectError(`Already serving ${subject}`, Code.AlreadyExists);
-    return { spec, subject, metadata, url: `nats:///${subject}` };
+    routes.claim(subjects, spec.method);
+    return subjects.map((subject, index) => {
+      const name = subjects.length === 1 ? spec.method.name : `${spec.method.name}-${index + 1}`;
+      return { spec, subject, name, metadata, url: `nats:///${subject}` };
+    });
   });
 
   const shutdown = new AbortController();
@@ -113,7 +118,7 @@ export async function registerNatsService<S extends DescService>(
 
   // Reserve before the first await so concurrent registrations cannot race.
   registrations.set(connection, active);
-  for (const { subject } of endpoints) active.add(subject);
+  for (const { subject, spec } of endpoints) active.set(subject, spec.method);
   const cancellations: Subscription[] = [];
   function release() {
     for (const sub of cancellations) sub.unsubscribe();
@@ -131,11 +136,11 @@ export async function registerNatsService<S extends DescService>(
       queue: options.queue,
     });
     void service.stopped.then(release);
-    for (const { spec, subject, metadata, url } of endpoints) {
+    for (const { spec, subject, name, metadata, url } of endpoints) {
       if (spec.kind === 'client_streaming' || spec.kind === 'bidi_streaming') {
         cancellations.push(listenForOpenCancels(config, subject));
       }
-      service.addEndpoint(spec.method.name, {
+      service.addEndpoint(name, {
         subject,
         metadata,
         handler: (_, msg) => {

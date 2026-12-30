@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { StatusSchema } from '@buf/googleapis_googleapis.bufbuild_es/google/rpc/status_pb.js';
-import { ContentType } from '@buf/trogonstack_trogon-proto.bufbuild_es/trogon/nats/micro/v1alpha1/options_pb.js';
+import {
+  ContentType,
+  SubjectLayout,
+} from '@buf/trogonstack_trogon-proto.bufbuild_es/trogon/nats/micro/v1alpha1/options_pb.js';
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf';
 import { StringValueSchema } from '@bufbuild/protobuf/wkt';
 import { Code, ConnectError, createClient } from '@connectrpc/connect';
@@ -49,6 +52,88 @@ test('native micro clients discover the service, call a remapped endpoint and se
   const say = stats.endpoints.find((endpoint) => endpoint.name === 'Say');
   assert.equal(say.num_requests, 2);
   assert.equal(say.num_errors, 1);
+});
+
+test('discovery advertises each distinct route and each client publishes only on its chosen subject', async (t) => {
+  const connection = await startNats(t);
+  const descriptor = fixture({
+    layouts: [SubjectLayout.PACKAGE_METHOD, SubjectLayout.PREFIX_SERVICE_METHOD],
+    subjects: ['legacy.echo.say', 'echo.say', 'echo.say'],
+  });
+  const service = await registerNatsService({ connection, queue: 'workers' }, descriptor, implementation);
+  t.after(() => service.stop());
+  const info = (await connection.request('$SRV.INFO.EchoService')).json();
+  const routes = [
+    ['Say-1', 'echo.say'],
+    ['Say-2', 'legacy.echo.say'],
+    ['Watch-1', 'example.echo.v1.EchoService.Watch'],
+    ['Watch-2', 'example.echo.v1.Watch'],
+  ];
+  assert.deepEqual(
+    info.endpoints,
+    routes.map(([name, subject]) => ({
+      name,
+      subject,
+      queue_group: 'workers',
+      metadata: name.startsWith('Say-') ? { operation: 'say' } : {},
+    })),
+  );
+  const before = connection.stats().outMsgs;
+  for (const selectSubject of [undefined, () => 'not.allowed']) {
+    const client = createClient(descriptor, createNatsTransport({ connection, selectSubject }));
+    await assert.rejects(client.say({}), { code: Code.InvalidArgument });
+    await assert.rejects(Array.fromAsync(client.watch({})), { code: Code.InvalidArgument });
+  }
+  assert.equal(connection.stats().outMsgs, before);
+  for (const [say, watch] of [
+    ['legacy.echo.say', 'example.echo.v1.Watch'],
+    ['echo.say', 'example.echo.v1.EchoService.Watch'],
+  ]) {
+    const selectSubject = t.mock.fn((method) => (method === descriptor.method.say ? say : watch));
+    const client = createClient(descriptor, createNatsTransport({ connection, selectSubject }));
+    assert.equal((await client.say({ value: say })).value, say);
+    assert.equal((await client.say({ value: say })).value, say);
+    assert.deepEqual(await Array.fromAsync(client.watch({ value: watch }), (r) => r.value), [watch]);
+    assert.equal(selectSubject.mock.callCount(), 2);
+  }
+  const stats = (await connection.request('$SRV.STATS.EchoService')).json();
+  assert.deepEqual(
+    stats.endpoints.map(({ subject, num_requests }) => [subject, num_requests]),
+    routes.map(([name, subject]) => [subject, name.startsWith('Say-') ? 2 : 1]),
+  );
+});
+
+test('a secondary subject must be safe and unclaimed before any endpoint is registered', async (t) => {
+  const connection = await startNats(t);
+  const subscribe = t.mock.method(connection, 'subscribe');
+  for (const secondary of ['example.echo.v1.Watch', '_INBOX.echo', 'echo.*']) {
+    const descriptor = fixture({ subjects: ['echo.say', secondary] });
+    await assert.rejects(registerNatsService({ connection }, descriptor, implementation), {
+      code: Code.InvalidArgument,
+    });
+  }
+  assert.equal(subscribe.mock.callCount(), 0);
+  const first = fixture({ subjects: ['echo.say', 'shared.say'] });
+  const second = fixture({ pkg: 'other.v1', subjects: ['other.say', 'shared.say'] });
+  const service = await registerNatsService({ connection }, first, implementation);
+  await assert.rejects(registerNatsService({ connection }, second, implementation), { code: Code.AlreadyExists });
+  await service.stop();
+  const replacement = await registerNatsService({ connection }, second, implementation);
+  await replacement.stop();
+});
+
+test('live stream control routes are protected in both registration orders and released at shutdown', async (t) => {
+  const connection = await startNats(t);
+  const streaming = fixture({ streamingInput: true, subjects: ['echo.say', 'legacy.echo.say'] });
+  const ordinary = fixture({ pkg: 'other.v1', subjects: ['other.say', 'legacy.echo.say._rpc.cancel'] });
+  for (const [first, second] of [
+    [streaming, ordinary],
+    [ordinary, streaming],
+  ]) {
+    const service = await registerNatsService({ connection }, first, {});
+    await assert.rejects(registerNatsService({ connection }, second, {}), { code: Code.InvalidArgument });
+    await service.stop();
+  }
 });
 
 test('an unannotated responder and client share the package prefix by default', async (t) => {

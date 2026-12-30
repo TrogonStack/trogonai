@@ -6,9 +6,10 @@ use bytes::Bytes;
 use trogon_nats::AdvancedMockNatsClient;
 use trogonai_proto::google::rpc::{Code, Status};
 use trogonai_proto::grpc_nats_micro::v1::{SayRequest, SayResponse};
+use trogonai_proto::nats::micro::v1alpha1::MethodOptions;
 
 use super::{RequestError, request};
-use crate::binding::{EndpointBinding, ServiceBinding};
+use crate::binding::{EndpointBinding, SelectionError, ServiceBinding};
 use crate::constants::HEADER_ERROR_CODE;
 use crate::content_type::ContentType;
 use crate::discovery_metadata::DiscoveryMetadata;
@@ -37,8 +38,8 @@ fn binding() -> ServiceBinding {
     .expect("derive the Say subject")
 }
 
-fn say_endpoint(binding: &ServiceBinding) -> &EndpointBinding {
-    binding.endpoints().first().expect("the Say endpoint is registered")
+fn say_endpoint(binding: &ServiceBinding) -> EndpointBinding {
+    binding.endpoint("Say", None).expect("the sole Say subject")
 }
 
 fn say(message: &str) -> SayRequest {
@@ -59,7 +60,7 @@ async fn decodes_a_successful_reply() {
 
     let response: SayResponse = request(
         &client,
-        say_endpoint(&binding),
+        &say_endpoint(&binding),
         ContentType::Protobuf,
         &say("hello"),
         REQUEST_TIMEOUT,
@@ -86,7 +87,7 @@ async fn surfaces_a_service_error_reply() {
 
     let error = request::<_, SayRequest, SayResponse>(
         &client,
-        say_endpoint(&binding),
+        &say_endpoint(&binding),
         ContentType::Protobuf,
         &say("hello"),
         REQUEST_TIMEOUT,
@@ -107,7 +108,7 @@ async fn keeps_the_transports_own_failure() {
 
     let error = request::<_, SayRequest, SayResponse>(
         &client,
-        say_endpoint(&binding),
+        &say_endpoint(&binding),
         ContentType::Protobuf,
         &say("hello"),
         REQUEST_TIMEOUT,
@@ -129,7 +130,7 @@ async fn reports_a_round_trip_that_outlives_its_deadline() {
 
     let error = request::<_, SayRequest, SayResponse>(
         &client,
-        say_endpoint(&binding),
+        &say_endpoint(&binding),
         ContentType::Protobuf,
         &say("hello"),
         REQUEST_TIMEOUT,
@@ -141,4 +142,42 @@ async fn reports_a_round_trip_that_outlives_its_deadline() {
         matches!(&error, RequestError::Timeout { subject } if subject == SAY_SUBJECT),
         "{error:?}"
     );
+}
+
+#[tokio::test]
+async fn selecting_an_allowed_route_publishes_exactly_once_regardless_of_list_order() {
+    for subjects in [["echo.send", "legacy.send"], ["legacy.send", "echo.send"]] {
+        let options = MethodOptions {
+            endpoint_subjects: subjects.into_iter().map(str::to_owned).collect(),
+            ..Default::default()
+        };
+        let binding = binding()
+            .with_method_options(MethodName::from_input(&MethodNameInput::new("Send")).unwrap(), options)
+            .unwrap();
+        let client = AdvancedMockNatsClient::new();
+        let reply = SayResponse {
+            message: Some("reached legacy".to_owned()),
+        };
+        client.set_response_wire(
+            "legacy.send",
+            HeaderMap::new(),
+            ContentType::Protobuf.encode(&reply).unwrap().into(),
+        );
+        assert!(matches!(
+            binding.endpoint("Send", None),
+            Err(SelectionError::Ambiguous(_))
+        ));
+        assert!(matches!(
+            binding.endpoint("Send", Some("other.send")),
+            Err(SelectionError::NotAllowed(_))
+        ));
+        assert!(client.requested_payloads().is_empty());
+
+        let endpoint = binding.endpoint("Send", Some("legacy.send")).unwrap();
+        let response: SayResponse = request(&client, &endpoint, ContentType::Protobuf, &say("hi"), REQUEST_TIMEOUT)
+            .await
+            .unwrap();
+        assert_eq!(response, reply);
+        assert_eq!(client.requested_payloads().len(), 1);
+    }
 }

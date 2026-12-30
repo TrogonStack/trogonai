@@ -140,6 +140,9 @@ jobs:
       - name: Run the component tests
         run: mise run --skip-tools github:workflows:ci-cargo:component-tests
 
+      - name: Verify the language component with rust-analyzer and fixture servers
+        run: mise run --skip-tools github:workflows:ci-cargo:language-services
+
   # Every rsworkspace test that Bazel tags manual or skips, split into shards
   # that each build their own crates. The shard lists live in the task.
   manual-tests:

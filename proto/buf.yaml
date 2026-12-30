@@ -27,7 +27,7 @@ lint:
   use:
     - STANDARD
     - HTTP_PATH_PACKAGE_VERSION
-    - NATS_RPC_SINGLE_SUBJECT
+    - NATS_RPC_SUBJECTS
   except:
     - FIELD_NOT_REQUIRED
   # `status.proto`, `code.proto`, and `error_details.proto` carry what travels
