@@ -22,7 +22,45 @@ pub(super) struct Member {
     pub pending_delivery: bool,
 }
 
+// run_claimed records a busy heartbeat, preparation, a turn reservation,
+// a reply and acknowledgment. Periodic heartbeats and retries cost extra.
+const PRIVATE_PROCESSING_EVENTS: u64 = 5;
+
+fn private_claim_events(state: &trogon_peer::PeerState) -> u64 {
+    let Some(batch) = state.batches.iter().find(|batch| state.batch_pending(batch)) else {
+        return PRIVATE_PROCESSING_EVENTS;
+    };
+    // Recovery reuses the prepared batch. With a committed managed reply
+    // only the busy heartbeat and acknowledgment still need Peer events.
+    if let [id] = batch.message_ids.as_slice()
+        && state.outbox.iter().any(|entry| {
+            entry
+                .idempotency_key
+                .as_deref()
+                .and_then(|key| key.strip_prefix("managed-reply-"))
+                == Some(id.as_str())
+                && entry.message.reply_to_message_id.as_ref() == Some(id)
+        })
+    {
+        return 2;
+    }
+    PRIVATE_PROCESSING_EVENTS - 1
+}
+
 impl Member {
+    pub(super) fn can_receive_private_assignment(&self) -> bool {
+        // Before selection the worker also needs an event for intake.
+        self.remaining_events() > PRIVATE_PROCESSING_EVENTS
+    }
+
+    pub(super) fn can_claim_private_request(&self) -> bool {
+        self.remaining_events() >= private_claim_events(self.history.state())
+    }
+
+    fn remaining_events(&self) -> u64 {
+        trogon_peer_service::MAX_HISTORY_EVENTS.saturating_sub(self.history.event_count())
+    }
+
     pub(super) fn delivery_status(&self, id: &str) -> &'static str {
         let state = self.history.state();
         if state.retirement(id).is_some() {
@@ -195,5 +233,41 @@ impl Host {
             });
         }
         Ok(Directory(members))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::private_claim_events;
+    use trogon_peer::PeerState;
+    use trogonai_proto::peers::v1alpha1::{MessageMetadata, OutboxEntry, PeerBatch};
+
+    #[test]
+    fn private_recovery_reuses_only_the_matching_committed_reply() {
+        let mut state = PeerState::default();
+        assert_eq!(private_claim_events(&state), 5);
+        state.batches.push(PeerBatch {
+            message_ids: vec!["request".into()],
+            ..Default::default()
+        });
+        assert_eq!(private_claim_events(&state), 4);
+        state.outbox.push(OutboxEntry {
+            idempotency_key: Some("managed-reply-other".into()),
+            message: MessageMetadata {
+                reply_to_message_id: Some("request".into()),
+                ..Default::default()
+            }
+            .into(),
+            ..Default::default()
+        });
+        assert_eq!(private_claim_events(&state), 4);
+        state.outbox[0].idempotency_key = Some("managed-reply-request".into());
+        assert_eq!(private_claim_events(&state), 2);
+        state.outbox[0].message = MessageMetadata {
+            reply_to_message_id: Some("other".into()),
+            ..Default::default()
+        }
+        .into();
+        assert_eq!(private_claim_events(&state), 4);
     }
 }

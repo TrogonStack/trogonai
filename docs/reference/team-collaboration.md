@@ -524,6 +524,15 @@ selection. They stay out of the public roster.
 The host considers other Agents in the same collaboration in ascending
 Peer ID order. It checks the live route, attachment, role revision, up to
 16 required capabilities, free claim capacity and pending deliveries.
+The host checks for at least six remaining Peer events at selection
+and again before acceptance. A worker needs room for intake, a busy
+heartbeat, preparation, turn reservation, reply and acknowledgment.
+After intake, a private claim needs five events. A prepared request needs
+four, or two when the worker has already committed its managed reply.
+The check reserves no space.
+A heartbeat can change eligibility between discovery and a private claim.
+Ordinary Work offers use a separate history.
+
 The sender’s outbox records the selector and chosen Peer together.
 An exact retry rechecks access to that Peer. A changed selector conflicts
 with the original request ID. By default a new Work offer requires a

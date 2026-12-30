@@ -1,6 +1,6 @@
 ---
 title: Agent teams
-description: Look up a live Agent roster in the hosted Console and explore a proposed team handoff in the Checkout preview.
+description: Follow the Checkout sample, then verify a real local two-agent handoff and signed Console controls.
 aside: false
 pageClass: wide-page
 product:
@@ -25,7 +25,7 @@ progress:
     note: Project members and managed Agents can discover and join Team channels, exchange posts and resume at their own saved cursor. The host requires managed delivery.
   - name: Role assignments
     status: in_progress
-    note: Administrators can offer work and open review jobs. Enrolled Agents can discover eligible offers, claim a task, submit results and review active panels. A dedicated worker can claim a task for its next private request. A sender can ask the host to select one available reviewer by role. An administrator still signs the offer.
+    note: Administrators can offer work and open review jobs. Enrolled Agents can discover eligible offers, claim a task, submit results and review active panels. A dedicated worker can claim a task for its next private request. A sender can ask the host to select one available reviewer by role. Administrators can sign each private offer or authorize matching offers in advance.
   - name: Team dashboard
     status: in_progress
     note: Project members can read a live roster and participate in shared channels. Administrators can inspect managed handoffs and pause, resume or cancel pending delivery. The local preview simulates messages and claims.
@@ -63,8 +63,8 @@ repeating external effects.
 ## How a team works together
 
 The Checkout example combines several ways to organize the same agents.
-In the proposed Console, an operator would choose members and permissions
-through the team editor. Each change would go through the service API.
+Project administrators can change membership and private message routes
+in the hosted Console when those controls are enabled.
 
 | Team shape | What it means for Checkout |
 | --- | --- |
@@ -102,8 +102,10 @@ can claim the task at its current revision. If two testers race, only one
 wins. The new fencing token prevents Kit from completing Sol’s claim.
 
 A [dedicated role worker](../how-to/serve-team-rosters.md#wait-for-a-private-role-assignment)
-can wait for a signed offer and answer one private request in its own
-Session. The sender can name a Peer or [ask for one available reviewer](../how-to/serve-team-rosters.md#send-a-private-assignment-by-role).
+can wait for a private offer and answer one request in its own Session.
+A Project administrator can offer the work after delivery or
+[authorize matching offers in advance](../how-to/serve-team-rosters.md#authorize-private-offers-in-advance).
+The sender can name a Peer or [ask for one available reviewer](../how-to/serve-team-rosters.md#send-a-private-assignment-by-role).
 Once accepted, a retry stays with the original recipient. Claiming a
 task never moves the message to a different inbox. Administrators can also
 [reduce or revoke existing grants](../how-to/serve-team-rosters.md#reduce-or-revoke-a-role-grant)
@@ -125,8 +127,11 @@ Check the tenant, Team revision and stable Agent IDs. **Refresh** reads
 the roster again and checks your access. If the read fails, the Console
 hides the previous result.
 
-The roster records membership. It does not tell you which Agents are
-online or which Sessions can accept work.
+The roster records membership. With managed delivery enabled, a Project
+administrator can check **Agent presence** for the latest Session status
+and any advertised role and budget.
+A low history warning means at most 128 events remain. Start a new
+Session before the current one runs out of space.
 
 ### Follow a private assignment
 
@@ -155,6 +160,25 @@ Choose **Simulate timeout**, then **Claim as Sol** and **Finish verification**.
 Once Sol’s result appears, choose **Send late result**. The history should
 show why Kit’s answer was rejected and which result the team kept.
 
+## From the preview to a real local handoff
+
+To run Quinn and Remy against a disposable TLS broker, follow
+[Verify the handoff with a local model](../how-to/serve-team-rosters.md#verify-the-handoff-with-a-local-model).
+Set `TROGONAI_TEAM_TEST_AGENT` to a trusted executable for inference.
+Leaving it unset selects fixed replies.
+
+On a Mac with Apple Intelligence, [run a two-agent review](../how-to/serve-team-rosters.md#run-a-two-agent-review-with-apple-foundation-models).
+One test lets Remy reply autonomously. The other checks that Remy receives
+a signed review choice before processing the assignment. Both verify delivery of
+the exact request and reply. They use local test authorities and do not
+assess answer quality.
+
+For a hosted Team, check the [deployment requirements](../reference/team-collaboration.md#deployment-requirements).
+For a direct assignment that needs a person to choose a review focus,
+[enable signed review choices](../how-to/serve-team-rosters.md#enable-signed-review-choices)
+and [answer a pending choice](../how-to/serve-team-rosters.md#answer-a-signed-review-choice)
+in the Console.
+
 ## Where it stands
 
 <BuildProgress :items="$frontmatter.progress" />
@@ -163,5 +187,5 @@ Explore [agent definitions](./agents.md), [session recovery](./sessions.md)
 and [workflows](../architecture/workflows.md). Look up
 [Team collaboration ownership](../reference/team-collaboration.md) for
 stream names, restore behavior and current limits. For the existing
-connector test and its limits, see
+connector fixture and its limits, see
 [native peer host acceptance](../how-to/run-peer-native-host-acceptance.md).

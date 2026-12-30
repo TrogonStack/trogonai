@@ -606,8 +606,74 @@ it('keeps separate history warnings after lease expiry without changing grant in
   expect(list.getAllByRole('status')).toHaveLength(2);
   expect(within(rows[0]!).getByText('Ready')).toBeVisible();
   expect(within(rows[1]!).getByRole('status')).toHaveTextContent('Peer history is full');
+  expect(within(rows[1]!).getByRole('status')).toHaveTextContent('New private assignments need a fresh Session');
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(within(rows[0]!).getByText('Offline')).toBeVisible();
   expect(within(rows[0]!).getByRole('status')).toHaveTextContent('Finish pending work');
+  expect(list.getAllByRole('button', { name: 'Inspect grant' })).toHaveLength(4);
+});
+
+it('hides advertised private terms on an exhausted Session while keeping heartbeat and grants', () => {
+  mount(
+    <AgentPresenceList
+      agents={[
+        presence({
+          agentId: 'agent:sol',
+          deliveryCapability: 'private_role_worker',
+          privateRoleId: 'builder',
+          privateMaxBudget: 3n,
+          historyCapacity: 'exhausted',
+        }),
+        presence({
+          agentId: 'agent:kit',
+          agentRevision: 2n,
+          deliveryCapability: 'private_role_worker',
+          privateRoleId: 'reviewer',
+          privateMaxBudget: 5n,
+          historyCapacity: 'low',
+        }),
+        presence({
+          agentId: 'agent:remy',
+          agentRevision: 3n,
+          deliveryCapability: 'private_role_worker',
+          privateRoleId: 'scribe',
+          privateMaxBudget: 7n,
+        }),
+        presence({
+          agentId: 'agent:sage',
+          agentRevision: 4n,
+          availability: 'offline',
+          deliveryCapability: '',
+          expiresAtMs: 0n,
+          historyCapacity: 'exhausted',
+          privateRoleId: 'stale-role',
+          privateMaxBudget: 9n,
+        }),
+      ]}
+      grants={grants()}
+    />,
+  );
+  const list = within(screen.getByRole('list', { name: 'Agent presence' }));
+  const rows = list.getAllByRole('listitem');
+  expect(rows).toHaveLength(4);
+
+  expect(within(rows[0]!).getByText('Ready')).toBeVisible();
+  expect(within(rows[0]!).getByText('Private role worker')).toBeVisible();
+  expect(within(rows[0]!).getByRole('status')).toHaveTextContent('New private assignments need a fresh Session');
+  expect(within(rows[0]!).queryByLabelText('Advertised role')).toBeNull();
+  expect(within(rows[0]!).queryByLabelText('Advertised maximum budget')).toBeNull();
+  expect(within(rows[0]!).queryByText('builder')).toBeNull();
+
+  expect(within(rows[1]!).getByLabelText('Advertised role')).toHaveTextContent('Advertised role reviewer');
+  expect(within(rows[1]!).getByLabelText('Advertised maximum budget')).toHaveTextContent('Max budget 5');
+  expect(within(rows[1]!).getByRole('status')).toHaveTextContent('Finish pending work');
+
+  expect(within(rows[2]!).getByLabelText('Advertised role')).toHaveTextContent('Advertised role scribe');
+  expect(within(rows[2]!).getByLabelText('Advertised maximum budget')).toHaveTextContent('Max budget 7');
+  expect(within(rows[2]!).queryByRole('status')).toBeNull();
+
+  expect(within(rows[3]!).getByText('Offline')).toBeVisible();
+  expect(within(rows[3]!).getByRole('status')).toHaveTextContent('Peer history is full');
+  expect(within(rows[3]!).queryByLabelText('Advertised role')).toBeNull();
   expect(list.getAllByRole('button', { name: 'Inspect grant' })).toHaveLength(4);
 });

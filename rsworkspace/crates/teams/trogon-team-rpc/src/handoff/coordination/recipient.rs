@@ -158,6 +158,9 @@ impl Host {
 }
 
 fn available(member: &Member, target: &PrivateRoleTarget) -> Result<bool, Error> {
+    if !member.can_receive_private_assignment() {
+        return Ok(false);
+    }
     let now = chrono::Utc::now();
     let state = member.history.state();
     let willingness = Willingness {
