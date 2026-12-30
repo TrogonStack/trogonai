@@ -57,6 +57,13 @@ pub(super) fn isolated_process(name: &str, body: impl FnOnce() -> TestResult) ->
     isolated(name, body)
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        debug_remnants,
+        reason = "the parent test captures why this worker process failed from its stderr"
+    )
+)]
 pub(crate) fn worker_main() -> i32 {
     if unsafe { libc::syscall(libc::SYS_gettid) } != unsafe { libc::getpid() } as libc::c_long {
         return 70;
@@ -902,6 +909,13 @@ pub(in crate::linux) fn worker_repeated_wait_refusal_reports_uncertainty_without
                 })();
                 match result {
                     Ok(()) => std::process::exit(0),
+                    #[cfg_attr(
+                        dylint_lib = "trogon_dylint_lints",
+                        allow(
+                            debug_remnants,
+                            reason = "the child process has no other way to report why its half of the test failed"
+                        )
+                    )]
                     Err(error) => {
                         eprintln!("{error}");
                         std::process::exit(1);

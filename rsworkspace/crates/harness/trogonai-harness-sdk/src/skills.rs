@@ -12,7 +12,7 @@ use trogonai_harness_contracts::{
 use trogonai_harness_skills::host_catalog::SKILL_TOOL_DESCRIPTION;
 pub use trogonai_harness_skills::{HostSkill, SkillCatalog, SkillError, SkillLimits};
 use trogonai_harness_skills::{HostSkillReadError, HostSkillReadRequest};
-use trogonai_harness_tools::skill::{SkillArguments, skill_presentation};
+use trogonai_harness_tools::skill::{SkillArguments, host_skill_input_schema, skill_presentation};
 use trogonai_harness_types::ToolName;
 
 /// Read-only `skill` tool backed strictly by an immutable host [`SkillCatalog`].
@@ -25,22 +25,11 @@ pub(crate) struct HostSkillTool {
 
 impl HostSkillTool {
     pub(crate) fn new(catalog: SkillCatalog) -> Self {
-        let input_schema = serde_json::json!({
-            "type": "object",
-            "properties": {
-                "name": { "type": "string", "description": "From the available skills list." },
-                "location": { "type": "string", "description": "As advertised." },
-                "resource": { "type": "string", "description": "Relative resource; defaults to SKILL.md." },
-                "offset": { "type": "integer", "description": "Byte offset from next_offset." }
-            },
-            "required": ["name"],
-            "additionalProperties": true
-        });
         Self {
             spec: ToolSpec {
                 name: const { ToolName::from_static("skill") },
                 description: SKILL_TOOL_DESCRIPTION.into(),
-                input_schema,
+                input_schema: host_skill_input_schema(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,
