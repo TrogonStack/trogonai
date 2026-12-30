@@ -72,6 +72,15 @@ class ImageMatricesTest(unittest.TestCase):
         self.assertEqual(amd64["trogonai-gateway"]["binaries"], "trogon-gateway:trogon-gateway")
         self.assertEqual(amd64["trogonai-board"]["binaries"], "board-server:board-server")
         self.assertEqual(amd64["trogonai-board"]["tools"], "rust buf")
+        workflows = [row for row in matrices["binary"]["include"] if row["service"] == "trogon-workflow-server"]
+        self.assertEqual({row["arch"] for row in workflows}, {"amd64", "arm64"})
+        for row in workflows:
+            self.assertEqual(row["tools"], "rust buf github:bytecodealliance/wasm-tools")
+            self.assertEqual(row["binaries"].split(), [
+                "trogon-workflow-server:trogon-workflow-server",
+                "trogon-workflows:trogon-workflows",
+                "trogonai-harness-cli:trogonai-agent",
+            ])
         self.assertEqual(amd64["trogon-sandbox-subprocess-worker"]["binaries"].split(), [
             "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
             "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd",

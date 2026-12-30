@@ -68,6 +68,33 @@ relay:
       cpu: "1"
       memory: 256Mi
 
+workflows:
+  enabled: false
+  # The server listens only inside the Console pod.
+  port: 8789
+  image:
+    repository: ghcr.io/trogonstack/images/trogonai/trogon-workflow-server
+    tag: ""
+    digest: ""
+  # A dedicated, existing PVC for one tenant's SQLite state and saved Sessions.
+  existingClaim: ""
+  # Existing Secrets with workflows.json and settings.json, respectively.
+  configSecret: ""
+  agentSettingsSecret: ""
+  # Provide a separate tenant identity for event or schedule subscriptions.
+  nats:
+    url: ""
+    credentialsSecret:
+      name: ""
+      key: credentials.creds
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "2"
+      memory: 1Gi
+
 natsAdministration:
   # Optional Console-owned read-only NATS inventory backend.
   enabled: false

@@ -16236,6 +16236,7 @@ dependencies = [
  "trogon-dashboard-auth",
  "trogon-github-workflows",
  "trogon-nats",
+ "trogon-scheduler-domain",
  "trogon-std",
  "trogon-workflows",
  "ulid",
