@@ -31,6 +31,7 @@ where
     remote_peer_id: McpPeerId,
     operation_timeout: Duration,
     subscription: N::Subscription,
+    inbound_prefix: String,
     inbound_rx: mpsc::Receiver<RxJsonRpcMessage<R>>,
     inbound_tx: mpsc::Sender<RxJsonRpcMessage<R>>,
     pending_replies: PendingReplies,
@@ -95,12 +96,15 @@ where
         operation_timeout: Duration,
         subject: impl nats::markers::Subscribable,
     ) -> Result<Self, NatsTransportError> {
-        let subscription =
-            nats.subscribe(subject.to_string())
-                .await
-                .map_err(|source| NatsTransportError::Subscribe {
-                    source: Box::new(source),
-                })?;
+        let subject = subject.to_string();
+        // Retain the final dot so a peer ID cannot match a longer ID with the same prefix.
+        let inbound_prefix = subject.trim_end_matches('>').to_owned();
+        let subscription = nats
+            .subscribe(subject)
+            .await
+            .map_err(|source| NatsTransportError::Subscribe {
+                source: Box::new(source),
+            })?;
         let (inbound_tx, inbound_rx) = mpsc::channel(64);
 
         Ok(Self {
@@ -109,6 +113,7 @@ where
             remote_peer_id,
             operation_timeout,
             subscription,
+            inbound_prefix,
             inbound_rx,
             inbound_tx,
             pending_replies: Arc::new(Mutex::new(HashMap::new())),
@@ -209,7 +214,7 @@ where
                     let message = message?;
                     crate::telemetry::transport::record_subject(&Span::current(), message.subject.as_str());
                     crate::telemetry::transport::record_direction(&Span::current(), "receive");
-                    match method_from_subject::<R>(message.subject.as_str()) {
+                    match method_from_subject(message.subject.as_str(), &self.inbound_prefix) {
                         Ok(method) => {
                             let headers = message.headers.clone().unwrap_or_default();
                             match wire::decode_rx::<R>(
@@ -305,18 +310,12 @@ fn method_for_message<R: ServiceRole>(item: &TxJsonRpcMessage<R>) -> Result<Stri
         .ok_or(NatsTransportError::MissingMethod)
 }
 
-fn method_from_subject<R: ServiceRole>(subject: &str) -> Result<String, NatsTransportError> {
-    let role_marker = if R::IS_CLIENT { ".client." } else { ".server." };
-    let role_pos = subject
-        .find(role_marker)
+fn method_from_subject(subject: &str, inbound_prefix: &str) -> Result<String, NatsTransportError> {
+    let suffix = subject
+        .strip_prefix(inbound_prefix)
         .ok_or_else(|| NatsTransportError::UnsupportedMethod {
             method: subject.to_string(),
         })?;
-    let suffix = &subject[role_pos + role_marker.len()..];
-    let suffix = suffix
-        .split_once('.')
-        .map(|(_, method_suffix)| method_suffix)
-        .unwrap_or(suffix);
     Ok(method_from_suffix(suffix)?)
 }
 
