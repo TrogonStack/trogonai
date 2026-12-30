@@ -192,6 +192,7 @@ function SessionInputPanelView({ project, teamId, tag, entries, onUnauthenticate
                 projectId={project}
                 teamId={teamId}
                 handoffId={selected.handoffId}
+                onBack={unload}
                 client={transport}
                 onUnauthenticated={() => {
                   unload();
@@ -213,10 +214,11 @@ type ReaderProps = {
   teamId: string;
   handoffId: string;
   client: SessionInputClient;
+  onBack: () => void;
   onUnauthenticated: () => void;
 };
 
-function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnauthenticated }: ReaderProps) {
+function SessionInputReader({ tag, projectId, teamId, handoffId, client, onBack, onUnauthenticated }: ReaderProps) {
   const queries = useQueryClient();
   const key = useMemo(() => inputKey(tag, projectId, teamId, handoffId), [tag, projectId, teamId, handoffId]);
   const [reviewing, setReviewing] = useState(false);
@@ -312,6 +314,9 @@ function SessionInputReader({ tag, projectId, teamId, handoffId, client, onUnaut
       className="bg-muted/40 grid gap-3 rounded-md border p-3"
     >
       <div className="flex flex-wrap items-center gap-2">
+        <Button type="button" size="sm" variant="outline" disabled={answer.isPending} onClick={onBack}>
+          Back to pending reviews
+        </Button>
         <span className="text-sm font-medium">Current request</span>
         <bdi className="text-muted-foreground font-mono text-xs wrap-anywhere">{handoffId}</bdi>
         <Button type="button" size="sm" variant="outline" className="ml-auto" disabled={busy} onClick={refresh}>
