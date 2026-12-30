@@ -32,7 +32,7 @@ pub enum ScheduleRequestError {
     InvalidHeaderName { name: &'static str },
     #[error("RRULE wakeup payload could not be encoded: {source}")]
     RRuleWakeupPayloadEncode {
-        #[source]
+        #[from]
         source: RRuleWakeupPayloadEncodeError,
     },
 }
@@ -72,9 +72,7 @@ impl ScheduleRequest {
     pub fn build_rrule_wakeup(schedule_id: &ScheduleId, at: DateTime<Utc>) -> Result<Self, ScheduleRequestError> {
         let subject = ScheduleSubject::execution(schedule_id);
         let target = ScheduleSubject::rrule_wakeup(schedule_id);
-        let payload = RRuleWakeupPayload::new(schedule_id.clone(), at)
-            .encode()
-            .map_err(|source| ScheduleRequestError::RRuleWakeupPayloadEncode { source })?;
+        let payload = RRuleWakeupPayload::new(schedule_id.clone(), at).encode()?;
 
         let mut headers = Vec::new();
         push_header(&mut headers, NATS_SCHEDULE_HEADER, at_schedule_value(at))?;

@@ -35,7 +35,7 @@ pub enum RRuleWakeupOutcome {
 pub enum RRuleWakeupError {
     #[error("RRULE wakeup payload is invalid: {source}")]
     Payload {
-        #[source]
+        #[from]
         source: RRuleWakeupPayloadDecodeError,
     },
     #[error("RRULE wakeup subject '{actual}' does not match expected subject '{expected}'")]
@@ -112,7 +112,7 @@ where
 {
     pub async fn process(&self, subject: &str, payload: &[u8]) -> Result<RRuleWakeupOutcome, RRuleWakeupError> {
         let subject = RRuleWakeupSubjectInput::new(subject);
-        let wakeup = RRuleWakeupPayload::decode(payload).map_err(|source| RRuleWakeupError::Payload { source })?;
+        let wakeup = RRuleWakeupPayload::decode(payload)?;
         let schedule_id = wakeup.schedule_id().clone();
         let occurrence_at = wakeup.occurrence_at();
         ensure_subject_matches_payload(&subject, &schedule_id)?;

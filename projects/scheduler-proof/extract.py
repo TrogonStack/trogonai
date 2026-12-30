@@ -61,15 +61,14 @@ def mutation(path, control):
     text = path.read_text()
     if control == "acceptDeleted":
         old = "Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() })"
-        start = text.index("Ok(Decision::event(")
-        new = text[start:text.index("\n            }", start)]
+        new = "Ok(Decision::event(ScheduleEvent::from(ScheduleResumed { id: command.id.clone() })))"
     elif control == "reviveDeleted":
         old = """Some(ScheduleEventCase::ScheduleResumed(_)) => {
-            if current_state == state_v1::StateValue::STATE_VALUE_DELETED {
-                state_v1::StateValue::STATE_VALUE_DELETED"""
-        new = old.rsplit("::", 1)[0] + "::STATE_VALUE_PRESENT_ENABLED"
+            if current_state == Lifecycle::Deleted {
+                Lifecycle::Deleted"""
+        new = old.rsplit("::", 1)[0] + "::PresentEnabled"
     elif control == "rejectAll":
-        old, new = "if state.completed == Some(true)", "if true"
+        old, new = "self.0.completed == Some(true)", "true"
     elif control == "wrongField":
         old, new = "put_string_field(1u32,", "put_string_field(2u32,"
     else:

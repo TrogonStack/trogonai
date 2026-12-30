@@ -161,7 +161,7 @@ pub enum RetryableError {
     /// A KV checkpoint operation failed transiently.
     #[error("transient checkpoint failure: {source}")]
     Checkpoint {
-        #[source]
+        #[from]
         source: CheckpointStoreError,
     },
     /// An execution schedule operation failed transiently.
@@ -470,11 +470,7 @@ where
                     source: Box::new(source),
                 })?;
             if !matches!(schedule_change_from_stream_event(&predecessor), Ok(None))
-                && !self
-                    .checkpoints
-                    .has_failure(&self.event_stream_name, sequence)
-                    .await
-                    .map_err(|source| RetryableError::Checkpoint { source })?
+                && !self.checkpoints.has_failure(&self.event_stream_name, sequence).await?
             {
                 return Err(RetryableError::PendingPredecessor);
             }
@@ -660,10 +656,7 @@ where
     }
 
     pub(super) async fn poison_failure(&self, failure: ProcessingFailureRecord) -> Result<Processed, RetryableError> {
-        self.checkpoints
-            .record_failure(&failure)
-            .await
-            .map_err(|source| RetryableError::Checkpoint { source })?;
+        self.checkpoints.record_failure(&failure).await?;
         Ok(Processed {
             outcome: ProcessedOutcome::DurableFailure,
             ack: AckAction::Term,
