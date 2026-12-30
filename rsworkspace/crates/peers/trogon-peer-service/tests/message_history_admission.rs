@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use trogon_decider_runtime::{AppendStreamRequest, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead};
-use trogon_peer::PeerId;
+use trogon_peer::{MessageId, PeerId};
 use trogon_peer_service::{
     ContentBinding, ContentSeal, HistoryError, MAX_HISTORY_EVENTS, MessageText, PeerAccess, PeerApplication,
-    PeerApplicationError, PeerPortError, PeerService,
+    PeerApplicationError, PeerPortError, PeerService, WorkLimit,
 };
 use trogonai_proto::peers::v1alpha1 as proto;
 mod support;
@@ -271,5 +271,85 @@ async fn exhausted_history_during_open_orphans_only_the_rejected_presentation() 
     assert_eq!(orphans.len(), 1);
     assert_eq!(records.len(), 1);
     assert!(records.contains_key(&orphans[0]));
+    Ok(())
+}
+
+enum BlockedWrite {
+    Intake,
+    Disposition,
+    Settlement,
+}
+
+#[tokio::test]
+async fn independent_delivery_after_blocked_intake() -> TestResult {
+    check_independent_delivery(BlockedWrite::Intake).await
+}
+
+#[tokio::test]
+async fn independent_delivery_after_blocked_disposition() -> TestResult {
+    check_independent_delivery(BlockedWrite::Disposition).await
+}
+
+#[tokio::test]
+async fn independent_delivery_after_blocked_settlement() -> TestResult {
+    check_independent_delivery(BlockedWrite::Settlement).await
+}
+
+async fn check_independent_delivery(write: BlockedWrite) -> TestResult {
+    let f = Fixture::new().await?;
+    let (_, available_ref) = f.add_peer("available").await?;
+    let blocked = PeerId::parse(f.b.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let available = PeerId::parse(available_ref.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let sender = PeerId::parse(f.a.peer_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let service = PeerService::new(f.store.clone(), f.policy.clone(), f.clock.clone());
+
+    let first = f.app().send(&f.alice, f.send("blocked", "capacity first")).await?;
+    if !matches!(write, BlockedWrite::Intake) {
+        // Make only the first body unavailable so it needs a terminal disposition.
+        f.content.bodies.lock().map_err(|_| PeerPortError::Unavailable)?.clear();
+    }
+    let mut next_request = f.send("independent", "still deliver");
+    next_request.recipient_peer_id = available_ref.peer_id.clone();
+    let second = f.app().send(&f.alice, next_request).await?;
+    let first_id = MessageId::new(first.message.message_id.clone().ok_or(PeerPortError::Integrity)?)?;
+    let second_id = MessageId::new(second.message.message_id.clone().ok_or(PeerPortError::Integrity)?)?;
+
+    let (full, dispositions) = match write {
+        BlockedWrite::Intake | BlockedWrite::Disposition => {
+            service.heartbeat(&f.bob, heartbeat_request(&f.b)).await?;
+            (&blocked, 0)
+        }
+        BlockedWrite::Settlement => {
+            service.heartbeat(&f.alice, heartbeat_request(&f.a)).await?;
+            (&sender, 1)
+        }
+    };
+    pad_after_heartbeat(&f.store, full, 0).await?;
+    assert!(f.history(&blocked).await?.inbox.is_empty());
+    assert!(f.history(&available).await?.inbox.is_empty());
+
+    let appends = f.store.appends.load(Ordering::SeqCst);
+    let ids = [first_id, second_id];
+    for _ in 0..2 {
+        let result = f.app().reconcile(&f.alice, &sender, &ids, WorkLimit::new(2)?).await;
+        assert!(matches!(
+            result,
+            Err(PeerApplicationError::Message(
+                trogon_decider_runtime::CommandError::ReplayLimitExceeded(_)
+            ))
+        ));
+        assert_eq!(
+            peer_event_count(&f.store, full).await?,
+            usize::try_from(MAX_HISTORY_EVENTS)?
+        );
+        let first_recipient = f.history(&blocked).await?;
+        assert!(first_recipient.inbox.is_empty());
+        assert_eq!(first_recipient.dispositions.len(), dispositions);
+        assert!(!f.history(&sender).await?.outbox[0].settlement.is_set());
+        let delivered = f.history(&available).await?;
+        assert_eq!(delivered.inbox.len(), 1);
+        assert_eq!(delivered.inbox[0].message, second.message);
+        assert_eq!(f.store.appends.load(Ordering::SeqCst), appends + 1 + dispositions);
+    }
     Ok(())
 }
