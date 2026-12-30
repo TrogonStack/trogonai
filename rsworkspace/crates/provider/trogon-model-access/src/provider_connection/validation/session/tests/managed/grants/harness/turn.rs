@@ -104,17 +104,25 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
     custody: &SessionCustody,
     authority: CompletionsAuthority,
 ) -> TurnHost {
+    let journal = PrimaryCompletionJournal::open(&session.js, routes.tenant.clone(), authority)
+        .await
+        .unwrap();
+    host_with_journal(session, access, custody, Arc::new(journal))
+}
+
+pub(in crate::provider_connection::validation::session::tests::managed) fn host_with_journal(
+    session: &ManagedSession,
+    access: &Policy,
+    custody: &SessionCustody,
+    completions: Arc<PrimaryCompletionJournal>,
+) -> TurnHost {
     TurnHost {
         outcome_writer: session.history.caller.clone(),
         installed_driver: access.driver.clone(),
         audience: NatsToken::new("model-access").unwrap(),
         supervisor: session.supervisor.clone(),
         custody: custody.client(),
-        completions: Arc::new(
-            PrimaryCompletionJournal::open(&session.js, routes.tenant.clone(), authority)
-                .await
-                .unwrap(),
-        ),
+        completions,
     }
 }
 

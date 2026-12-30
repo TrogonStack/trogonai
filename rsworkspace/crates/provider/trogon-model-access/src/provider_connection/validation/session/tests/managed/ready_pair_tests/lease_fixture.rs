@@ -3,6 +3,8 @@
 //! seals the initial history. Each supervisor connects again on replacement.
 //! Only the key custody adapters are in memory.
 
+mod journals;
+
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -142,7 +144,8 @@ impl InvalidationWatermark for WriterWatch {
 /// [`Self::connect_writer`] after sender replacement and [`Self::creator_codec`]
 /// for a separate creator lease. Call [`Self::stop`] to shut the fixture down.
 pub(super) struct LeaseFixture {
-    _cluster: TlsJetStreamCluster,
+    cluster: TlsJetStreamCluster,
+    journals: journals::JournalIdentities,
     pub(super) kms: Arc<InMemoryKeyManagement>,
     monitor: NatsConfig,
     writer_nats: NatsConfig,
@@ -176,7 +179,8 @@ impl LeaseFixture {
         let writer = NatsToken::new("writer").unwrap();
         let creator = NatsToken::new("creator").unwrap();
 
-        let cluster = TlsJetStreamCluster::start(&[
+        let journals = journals::JournalIdentities::new(tenant);
+        let mut roles = vec![
             (
                 bootstrap.clone(),
                 json!({
@@ -234,8 +238,9 @@ impl LeaseFixture {
                     "subscribe": [format!("{creator_inbox}.>")]
                 }),
             ),
-        ])
-        .await;
+        ];
+        roles.extend(journals.permissions());
+        let cluster = TlsJetStreamCluster::start(&roles).await;
 
         let bootstrap_config = cluster.config(&bootstrap).expect("bootstrap certificate");
         let bootstrap_client = connect_once(&bootstrap_config, bootstrap_config.auth.clone(), WAIT)
@@ -387,7 +392,8 @@ impl LeaseFixture {
             holder,
             shutdown,
             tasks,
-            _cluster: cluster,
+            cluster,
+            journals,
         }
     }
 

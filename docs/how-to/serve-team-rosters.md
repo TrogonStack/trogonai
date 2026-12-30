@@ -3165,9 +3165,18 @@ otherwise reads the active Docker context.
 
 Each check sends Quinn’s request to Remy and verifies the exact reply
 back at Quinn. A disposable TLS broker holds Team and Session history.
-A separate three-node TLS cluster serves Session sealing leases. The
-creator and supervisor use different identities. Every replacement
-supervisor opens a fresh invalidation watch before reading the Session.
+A separate three-node TLS cluster serves Session and
+[provider journal leases](../reference/provider-journal-leases.md).
+The Session creator and supervisor use different identities. Every
+replacement supervisor opens a fresh invalidation watch before reading
+the Session.
+
+Quinn and Remy use separate completion grants. Only Quinn can seal or
+open sender recovery records. Independent read-only clients inspect the
+retained envelopes for each issuer. The check compares the recorded
+generation and wraps with the registry and counts the seal reservations.
+A conflicting append still spends a unit even though it stores no record.
+
 For preissued assignments, the autonomous, signed approval, decline and
 expiry cases run both agents through `MonitoredSessionWriter::run_preissued_handoff_pair`.
 The owner-issued cases use `MonitoredSessionWriter::run_owned_handoff`.
@@ -3194,8 +3203,9 @@ duplicate invocation fails the run.
 
 Add `--host-replacement` to stop the sender worker and replace the Team
 host after the model answers. The test interrupts the original worker
-directly. The replacement uses the monitored `RecoverSender` role to
-confirm the sealed result without repeating the turn. The check then revokes
+directly. The replacement opens a fresh recovery lease connection and
+invalidation watch. It uses the monitored `RecoverSender` role to confirm
+the sealed result without repeating the turn. The check then revokes
 the supervisor's source grant. The old lease must stop working and a fresh
 admission must fail. The other two principals retain their grants. Expect
 four passes and twelve adapter completions.
