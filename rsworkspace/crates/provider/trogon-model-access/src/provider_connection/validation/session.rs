@@ -27,15 +27,13 @@ pub use attestation::{ReadyChallenge, ReadyConfiguration, ReadyLaunch, ReadyLaun
 pub use authority::{
     APPROVAL_STREAM, ApprovalLease, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, ApprovedEndCommand,
     ApprovedLaunch, ApprovedPrimaryAccess, ApprovedRecoveredExit, ApprovedStartCommand, ApprovedTurn, AttemptApprovals,
-    EndCommandPins, PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, TurnAccessPins,
-    approval_stream_config, approval_subjects,
+    EndCommandPins, PrimaryAccessPins, RecoveredExitPins, RegistryAssignmentPins, SourceAccessPins, StartCommandPins,
+    TurnAccessPins, approval_stream_config, approval_subjects,
 };
 pub use constants::{PRIMARY_COMPLETIONS_STREAM, PRIMARY_INVOCATIONS_STREAM, PRIMARY_INVOCATIONS_SUBJECTS};
 pub(in crate::provider_connection) use execute::TurnInventory;
 pub use execute::{ManagedTurnCall, TurnError, TurnHost, TurnReply, TurnRequest};
-pub use execution::{
-    IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisedSession, SupervisedSessionScope,
-};
+pub use execution::{IssuedExecutionCommand, IssuedLaunch, SupervisedAttempt, SupervisedSession};
 #[cfg(test)]
 pub(crate) use grant::CompletionGate;
 use grant::RetainedPrimaryCompletionSeal;
@@ -76,6 +74,14 @@ use super::{
     ProviderValidationReceipts, Sha256Digest, TenantAccount, ValidatedCredentialPin, issuer::ApprovedModel,
     responses_route, state_v1, v1alpha1,
 };
+
+/// Trusted tenant, Session and executor principal for one execution owner.
+#[derive(Clone)]
+pub struct SupervisedSessionScope {
+    pub tenant: TenantAccount,
+    pub key: SessionKey,
+    pub caller: SubjectPrincipal,
+}
 
 // Retain both authorities that authorized the first Ready read. A later
 // successful read must never replace a withdrawn source or plan lease.

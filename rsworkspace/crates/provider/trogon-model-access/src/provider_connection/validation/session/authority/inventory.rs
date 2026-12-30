@@ -12,6 +12,7 @@ mod stream;
 #[cfg(test)]
 mod tests;
 mod worker;
+pub use worker::RegistryAssignmentPins;
 
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 

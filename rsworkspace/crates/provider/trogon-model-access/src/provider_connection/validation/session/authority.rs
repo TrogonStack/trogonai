@@ -5,8 +5,8 @@
 mod inventory;
 pub use inventory::{
     APPROVAL_STREAM, ApprovalPermissions, ApprovalPermissionsError, ApprovalRole, AttemptApprovals, EndCommandPins,
-    PrimaryAccessPins, RecoveredExitPins, SourceAccessPins, StartCommandPins, TurnAccessPins, approval_stream_config,
-    approval_subjects,
+    PrimaryAccessPins, RecoveredExitPins, RegistryAssignmentPins, SourceAccessPins, StartCommandPins, TurnAccessPins,
+    approval_stream_config, approval_subjects,
 };
 
 use std::time::Instant;

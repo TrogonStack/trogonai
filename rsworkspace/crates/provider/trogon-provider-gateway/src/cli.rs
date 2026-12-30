@@ -198,6 +198,8 @@ pub(crate) enum Command {
     SessionApproval(crate::session_approval::Args),
     /// Verify a worker's live launch and model approvals without writing to history.
     SessionWorkerCheck(crate::session_approval::Connection),
+    /// Check launch, model and all three source approvals for one managed assignment.
+    SessionAssignmentCheck(crate::session_approval::Connection),
     /// Print offline JetStream approval stream config or one role's grants.
     SessionApprovalConfig {
         /// Tenant NATS account public key.

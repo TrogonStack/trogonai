@@ -1,4 +1,8 @@
 //! Worker checks use a dedicated reader alongside two independent owners.
+//! Assignment checks reuse the same mTLS fixture with a separate source owner.
+
+#[path = "assignment_check_tests.rs"]
+mod assignment_check_tests;
 
 use ed25519_dalek::SigningKey;
 use rand_core::OsRng;
@@ -91,16 +95,19 @@ async fn worker_reader_fixture() -> (
     NatsConfig,
     NatsConfig,
     NatsConfig,
+    NatsConfig,
 ) {
     let tenant = TenantAccount::parse(&KeyPair::new_account().public_key()).expect("tenant account");
     let launch = NatsToken::new(LAUNCH).expect("launch identity");
     let primary = NatsToken::new(PRIMARY).expect("primary identity");
     let reader = NatsToken::new(READER).expect("reader identity");
+    let source = NatsToken::new(SOURCE).expect("source identity");
     let (cluster, admin_config) = provisioned_cluster(
         &[
             (launch.clone(), role_permissions(&tenant, ApprovalRole::Launch)),
             (primary.clone(), role_permissions(&tenant, ApprovalRole::Primary)),
             (reader.clone(), role_permissions(&tenant, ApprovalRole::ReadOnly)),
+            (source.clone(), role_permissions(&tenant, ApprovalRole::Source)),
         ],
         &tenant,
     )
@@ -108,6 +115,7 @@ async fn worker_reader_fixture() -> (
     let launch_config = cluster.config(&launch).expect("launch certificate");
     let primary_config = cluster.config(&primary).expect("primary certificate");
     let reader_config = cluster.config(&reader).expect("reader certificate");
+    let source_config = cluster.config(&source).expect("source certificate");
     (
         cluster,
         tenant,
@@ -115,12 +123,14 @@ async fn worker_reader_fixture() -> (
         launch_config,
         primary_config,
         reader_config,
+        source_config,
     )
 }
 
 #[tokio::test]
 async fn packaged_session_worker_check_requires_live_paired_grants_without_writes() {
-    let (_cluster, tenant, admin_config, launch_config, primary_config, reader_config) = worker_reader_fixture().await;
+    let (_cluster, tenant, admin_config, launch_config, primary_config, reader_config, _source_config) =
+        worker_reader_fixture().await;
     let account = tenant.as_str();
     let expires = expiry_ms().to_string();
     let (supervisor_key, confirmation_key) = distinct_public_keys();

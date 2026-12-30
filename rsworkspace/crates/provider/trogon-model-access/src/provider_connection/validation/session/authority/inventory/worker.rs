@@ -6,6 +6,9 @@
 //! separate live signals and deadlines. It never manufactures pins, Ready
 //! objects, policy, source grants or runtime identity; those stay downstream.
 
+mod assignment;
+pub use assignment::RegistryAssignmentPins;
+
 #[cfg(test)]
 mod tests;
 
