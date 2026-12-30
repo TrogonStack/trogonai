@@ -9,7 +9,7 @@ pub use crate::verified::VerifiedPlanSourceLease;
 pub use constants::MAX_SCOPED_SOURCE_GRANTS;
 pub use managed::{ManagedPrimaryModelResolver, ManagedVerifiedPlanSourceLease};
 pub use primary::ManagedPrimaryResolver;
-pub use registry::RegistryReadyPlan;
+pub use registry::{RegistryReadyPlan, RegistryReadyPlanInventory};
 pub use runtime::ModelSelectionRuntime;
 pub use scoped::ScopedSessionSource;
 pub use turn::{ManagedTurnOwners, ManagedTurnPinParts, ManagedTurnPins, SealedTurnOutcomeEvidence};

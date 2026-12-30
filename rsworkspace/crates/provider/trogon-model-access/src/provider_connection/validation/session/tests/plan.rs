@@ -1,3 +1,5 @@
+mod registry_tests;
+
 use std::{sync::Arc, time::Instant};
 
 use async_nats::jetstream::Context;
@@ -13,7 +15,8 @@ use trogon_session_plan::{
     AgentRevisionReader, AgentRevisionWriter, DelegationOwnerContext, ManagedAssistantWriter, ManagedOutcomeWriter,
     ManagedPrimaryResolver, ManagedReadyPlanIdentity, ManagedUserMessageWriter, ManagedVerifiedPlanSourceLease,
     ModelSelectionRuntime, PlanError, PlanOwnerContext, PlanOwners, RegisteredPlanDecoder, RegistryReadyPlan,
-    VerifiedPlanSourceLease, provision_agent_configuration_artifact_stream, provision_agent_revision_history_stream,
+    RegistryReadyPlanInventory, VerifiedPlanSourceLease, provision_agent_configuration_artifact_stream,
+    provision_agent_revision_history_stream,
     wire::{agent, plan},
 };
 use trogon_session_store::{SessionAdmissionLease, SessionKey, wire};
@@ -444,26 +447,21 @@ pub(super) type RecoveryOwners =
     crate::provider_connection::session_rpc::RegistryOwners<ModelSelectionRuntime, ApprovalLease>;
 
 impl Inventory {
-    // Keep only the independently provisioned runtime, project and model pins.
-    // Reopen the protected streams over the replacement service's own connection.
+    fn deployment(&self) -> RegistryReadyPlanInventory {
+        RegistryReadyPlanInventory {
+            registry: registry_config(),
+            artifacts: artifact_config(),
+            key: self.key.clone(),
+            plan_digest: self.plan_digest,
+            interpreter: self.interpreter.clone(),
+            revision_deadline: self.deadline,
+        }
+    }
+
     pub(super) async fn reopen(&self, js: &Context) -> RegistryReadyPlan<ModelSelectionRuntime, ApprovalLease> {
-        let configuration = AgentConfigurationArtifactReader::open(js, artifact_config())
-            .await
-            .unwrap();
-        let reader = AgentRevisionReader::open(js.clone(), registry_config())
+        let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
+        RegistryReadyPlan::open(js, &self.deployment(), &self.resolver, policy)
             .await
             .unwrap()
-            .with_artifact_reader(configuration);
-        let source = AgentRevisionPlanSource::new(reader, self.interpreter.clone());
-        let retained = source
-            .admit(
-                self.resolver.project_id(),
-                self.resolver.revision().clone(),
-                self.deadline,
-            )
-            .await
-            .unwrap();
-        let policy = ApprovalLease::acquire(&self.model_policy, self.deadline);
-        RegistryReadyPlan::new(self.key.clone(), self.plan_digest, retained, policy, &self.resolver).unwrap()
     }
 }

@@ -30,8 +30,9 @@ pub use authority::{
 pub use composition::{
     CombinedLease, DelegationAuthority, MAX_SCOPED_SOURCE_GRANTS, ManagedPrimaryModelResolver, ManagedPrimaryResolver,
     ManagedTurnOwners, ManagedTurnPinParts, ManagedTurnPins, ManagedVerifiedPlanSourceLease, ModelSelectionRuntime,
-    PlanOwnerConfigError, PlanOwnerSet, ReadyPlanOwners, ReadyPlanSource, RegistryReadyPlan, ScopedSessionSource,
-    SealedTurnOutcomeEvidence, SessionSourceAuthority, VerifiedPlanSourceLease,
+    PlanOwnerConfigError, PlanOwnerSet, ReadyPlanOwners, ReadyPlanSource, RegistryReadyPlan,
+    RegistryReadyPlanInventory, ScopedSessionSource, SealedTurnOutcomeEvidence, SessionSourceAuthority,
+    VerifiedPlanSourceLease,
 };
 pub use decoder::{DecodedPlan, RegisteredPlanDecoder};
 pub use error::PlanError;

@@ -493,8 +493,9 @@ Ready evidence and Team assignment, and monitor revocation.
    `AttemptApprovals` handle, the retained `RegistryReadyPlan`, the trusted
    turn host and the measured guest. It opens the source watches. The
    worker watches launch and primary approval before opening the Session
-   and checks the lease again after admission. On replacement, reopen
-   the registry and configuration readers and reuse the retained pins.
+   and checks the lease again after admission. On replacement,
+   [reopen the registry plan](#verify-the-agent-before-session-start)
+   on a fresh reader connection and reuse the authorized pins.
 1. In the gateway library, call `MonitoredSessionWriter::run_worker` with
    the three broker configurations, lease configuration, `SessionStorage`,
    assignment and shutdown token. It waits for the monitor to catch up,
@@ -647,6 +648,14 @@ read access to the registry. Keep writes with the Agent platform.
    `RegistryReadyPlan::new` with the Session key, approved plan digest,
    retained revision and independent model policy lease. Obtain the
    digest from the launch inventory before reading Session history.
+1. For a replacement worker, build `RegistryReadyPlanInventory` with the
+   existing registry and configuration stream settings, Session key, plan
+   digest, approved `ModelSelectionRuntime` and revision deadline. Call
+   `RegistryReadyPlan::open` with a restricted JetStream context, that
+   inventory, the resolver and a live model policy lease. It opens both
+   stores and checks the active revision and original configuration within
+   five seconds. A missing store, policy withdrawal or either deadline
+   stops the read. The returned plan retains both authorities.
 1. Have the access owner call `approve_source` for each caller. Under
    the reader identity, pass the registry plan and those `SourceAccessPins`
    to `watch_plan_sources`. The tenant, Session key and digest must match.
