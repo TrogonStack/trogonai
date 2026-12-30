@@ -41,6 +41,7 @@ pub const ACCEPTED_COMMANDS: usize = 64;
 pub const PROJECTION_CAS_ATTEMPTS: u32 = 16;
 /// Events held in memory at once while a row or the read model is rebuilt.
 pub const REPLAY_BATCH: u64 = 256;
+pub const CHECKPOINT_INTERVAL: Duration = Duration::from_secs(10);
 pub const CONFLICT_RETRIES: u32 = 3;
 
 /// A status message is sent twice, as a header and in the body.

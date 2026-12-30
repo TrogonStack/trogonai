@@ -62,13 +62,14 @@ async fn serve(client: Client, js: &jetstream::Context) -> Result<()> {
     tasks.catch_up().await.context("rebuild the task read model")?;
     let timers = Timers::subscribe(client.clone(), &topology.events, topology.store.clone(), tasks.clone()).await?;
     let commands = TaskCommandHost::subscribe(client.clone(), topology.store, tasks.clone()).await?;
-    let queries = TaskQueryHost::subscribe(client.clone(), tasks).await?;
+    let queries = TaskQueryHost::subscribe(client.clone(), tasks.clone()).await?;
     client.flush().await?;
     tracing::info!(prefix = PREFIX, "task service ready");
     tokio::select! {
         result = Box::pin(commands.serve()) => result.context("command host failed")?,
         result = Box::pin(queries.serve()) => result.context("query host failed")?,
         result = Box::pin(timers.serve()) => result.context("timer processor failed")?,
+        never = Box::pin(tasks.keep_caught_up()) => match never {},
     }
     bail!("task service stopped unexpectedly")
 }

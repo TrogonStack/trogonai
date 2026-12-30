@@ -3,6 +3,7 @@
 //! commands replay from. Every row can be rebuilt from the events.
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
 use async_nats::jetstream::{
     kv,
@@ -21,7 +22,9 @@ use trogonai_proto::t3code_tasks::{TaskEventCase, state_v1alpha1, v1alpha1};
 
 use crate::commands::domain::{IdError, TaskId, TaskKey, TaskKeyError, owner_row_prefix};
 use crate::commands::state::TaskStateView;
-use crate::constants::{ACCEPTED_COMMANDS, CHECKPOINT_KEY, FINGERPRINT_HEADER, PROJECTION_CAS_ATTEMPTS, REPLAY_BATCH};
+use crate::constants::{
+    ACCEPTED_COMMANDS, CHECKPOINT_INTERVAL, CHECKPOINT_KEY, FINGERPRINT_HEADER, PROJECTION_CAS_ATTEMPTS, REPLAY_BATCH,
+};
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -230,6 +233,16 @@ impl Tasks {
             projected = until;
         }
         Ok(())
+    }
+
+    /// Keeps the checkpoint close to the tail, so a restart has little to replay.
+    pub async fn keep_caught_up(&self) -> Infallible {
+        loop {
+            tokio::time::sleep(CHECKPOINT_INTERVAL).await;
+            if let Err(error) = self.catch_up().await {
+                tracing::warn!(%error, "could not advance the task read model checkpoint");
+            }
+        }
     }
 
     /// Kept in the row bucket, so deleting the bucket also restarts the rebuild.

@@ -113,15 +113,17 @@ Acknowledge the message only after one of these outcomes.
 - `RUN_ALREADY_ACTIVE` or `TASK_DISABLED`: send `SkipTaskOccurrence` and
   acknowledge once it is accepted or answers one of the two `OCCURRENCE` reasons.
 
-On a timeout, `UNAVAILABLE` or `ABORTED`, nothing is settled. Leave the message
-unacknowledged and retry. Acknowledging it would lose the run.
+On a timeout, `UNAVAILABLE` or `ABORTED`, the command may or may not have been
+recorded. Leave the message unacknowledged and resend the same bytes with the same
+`command_id` until you get one of the outcomes above. A recorded command then
+returns its original acceptance. If the message is redelivered meanwhile, keep
+using the attempt you already have. A new `command_id` would answer
+`OCCURRENCE_ALREADY_CONSUMED` for a run you own but never started.
 
-Use a new random `command_id` for each delivery you handle, and keep it only in
-memory. If the reply is lost, resend the same bytes with the same `command_id` to
-get the original acceptance. Never derive it from the schedule id and sequence. A
-client that restarts would then receive the original acceptance for a redelivered
-message and run the task twice. With a new id it receives
-`OCCURRENCE_ALREADY_CONSUMED`.
+Give each delivery you handle a random `command_id` and keep it only in memory.
+Never derive it from the schedule id and sequence. A client that restarts would
+then receive the original acceptance for a redelivered message and run the task
+twice. With a new id it receives `OCCURRENCE_ALREADY_CONSUMED`.
 
 A run stays active until it is finished. When a client starts, it should read
 `active_run` for each task and finish any run it no longer has as failed.

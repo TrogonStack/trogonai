@@ -684,4 +684,18 @@ async fn a_long_history_is_rebuilt_in_batches() {
     let checkpoint = rows.get("checkpoint").await.unwrap().unwrap();
     assert_eq!(checkpoint.as_ref(), expected.revision.to_string().as_bytes());
     assert_eq!(get(&client, "alice", "task-1").await.unwrap(), expected);
+
+    // The next restart must not replay what a running service already projected.
+    let disable = wire::DisableTask {
+        task_id: "task-1".to_owned(),
+    };
+    let accepted = send(&client, "alice", &disable, None, None).await.unwrap();
+    timeout(BOUND, async {
+        while rows.get("checkpoint").await.unwrap().unwrap().as_ref() != accepted.stream_position.to_string().as_bytes()
+        {
+            sleep(POLL).await;
+        }
+    })
+    .await
+    .expect("the checkpoint did not follow new events");
 }
