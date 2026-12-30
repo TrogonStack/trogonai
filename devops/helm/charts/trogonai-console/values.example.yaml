@@ -18,9 +18,9 @@ relay:
       name: console-nats-credentials
 # Optional single Team host on loopback. Leave disabled unless you pin a Team
 # host image and separate NATS credentials. Managed peers always require Session
-# assignments. Runtime inventory checks stay off unless you set
-# managedPeers.requireRuntimeInventory. Managed work also needs the Agent
-# configuration stream settings.
+# assignments. Runtime inventory and signed review choices stay off unless you
+# set managedPeers.requireRuntimeInventory or managedPeers.sessionInput.
+# Managed work also needs the Agent configuration stream settings.
 # teamHost:
 #   enabled: true
 #   image:

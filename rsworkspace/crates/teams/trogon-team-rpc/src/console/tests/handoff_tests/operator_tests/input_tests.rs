@@ -40,16 +40,21 @@ async fn grant(grants: &SessionInputGrantPublisher, operator: &Operator) -> Resu
         .principal_id()
         .as_str()
         .to_owned();
-    Ok(grants
-        .issue(&TrustedSessionInputGrant {
-            tenant_id: "demo".into(),
-            project_id: "shop".into(),
-            team_id: "checkout".into(),
-            agent_id: "remy".into(),
-            person_id: person,
-            expires_at: u64::try_from(chrono::Utc::now().timestamp_millis())? + 300_000,
-        })
-        .await?)
+    let mut facts = TrustedSessionInputGrant {
+        tenant_id: "demo".into(),
+        project_id: "shop".into(),
+        team_id: "checkout".into(),
+        agent_id: "remy".into(),
+        person_id: person,
+        expires_at: u64::try_from(chrono::Utc::now().timestamp_millis())? + 300_000,
+    };
+    let original = grants.issue(&facts).await?;
+    facts.expires_at += 60_000;
+    // The policy writer lost its renewal response. Only the recovered
+    // receipt can withdraw access after the host is replaced.
+    grants.replace(&original, &facts).await?;
+    assert_eq!(grants.revoke(&original).await, Err(TeamServiceError::Conflict));
+    Ok(grants.check(&facts).await?)
 }
 
 async fn inventory(setup: &Setup) -> Result<SessionInputGrantPublisher> {

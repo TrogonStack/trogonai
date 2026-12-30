@@ -1,0 +1,6 @@
+{
+  "kind": "rust",
+  "binaries": [
+    "trogon-team-rpc:team-review-grant"
+  ]
+}

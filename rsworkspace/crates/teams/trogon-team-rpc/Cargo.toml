@@ -29,6 +29,10 @@ path = "src/bin/agent-placement/main.rs"
 name = "team-runtime-inventory"
 path = "src/bin/team-runtime-inventory/main.rs"
 
+[[bin]]
+name = "team-review-grant"
+path = "src/bin/team-review-grant/main.rs"
+
 [lints]
 workspace = true
 

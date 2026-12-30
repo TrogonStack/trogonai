@@ -355,3 +355,158 @@ async fn only_one_issuer_wins_and_foreign_tenants_cannot_write() -> TestResult {
     publisher.revoke(&receipt).await?;
     Ok(())
 }
+
+#[tokio::test]
+async fn check_recovers_the_exact_live_receipt_without_writing() -> TestResult {
+    let fixture = open_publisher().await?;
+    let desired = grant(now_ms()? + 60_000);
+    let issued = fixture.publisher.issue(&desired).await?;
+    let before = fixture.bucket.stream.get_info().await?.state.last_sequence;
+
+    let recovered = fixture.publisher.check(&desired).await?;
+    assert_eq!(recovered, issued);
+    assert_eq!(fixture.bucket.stream.get_info().await?.state.last_sequence, before);
+
+    let mut stale = desired.clone();
+    stale.expires_at = desired.expires_at.saturating_sub(1).max(1);
+    assert_eq!(
+        fixture.publisher.check(&stale).await.err(),
+        Some(TeamServiceError::Conflict)
+    );
+
+    let mut mismatched = desired.clone();
+    mismatched.person_id = "remy".into();
+    assert_eq!(
+        fixture.publisher.check(&mismatched).await.err(),
+        Some(TeamServiceError::NotFound)
+    );
+
+    let mut foreign = desired.clone();
+    foreign.tenant_id = "other".into();
+    assert_eq!(
+        fixture.publisher.check(&foreign).await.err(),
+        Some(TeamServiceError::Denied)
+    );
+
+    let other = SessionInputGrantPublisher::open(&fixture.js, TenantId { value: "other".into() }).await?;
+    assert_eq!(other.check(&desired).await.err(), Some(TeamServiceError::Denied));
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_refuses_malformed_revoked_and_mismatched_inputs() -> TestResult {
+    let fixture = open_publisher().await?;
+    let key = grant_key("shop", "checkout", "sol", "quinn");
+    let desired = grant(now_ms()? + 60_000);
+
+    assert_eq!(
+        fixture.publisher.check(&desired).await.err(),
+        Some(TeamServiceError::NotFound)
+    );
+
+    fixture.bucket.put(&key, b"{not-json".to_vec().into()).await?;
+    assert_eq!(
+        fixture.publisher.check(&desired).await.err(),
+        Some(TeamServiceError::InvalidInput)
+    );
+
+    let mut wildcard = desired.clone();
+    wildcard.agent_id = "sol.*".into();
+    assert_eq!(
+        fixture.publisher.check(&wildcard).await.err(),
+        Some(TeamServiceError::InvalidInput)
+    );
+
+    let revoked = open_publisher().await?;
+    let receipt = revoked.publisher.issue(&desired).await?;
+    revoked.publisher.revoke(&receipt).await?;
+    assert_eq!(
+        revoked.publisher.check(&desired).await.err(),
+        Some(TeamServiceError::NotFound)
+    );
+
+    let live = open_publisher().await?;
+    let issued = live.publisher.issue(&desired).await?;
+    let renewed = grant(now_ms()? + 120_000);
+    let next = live.publisher.replace(&issued, &renewed).await?;
+    assert_eq!(
+        live.publisher.check(&desired).await.err(),
+        Some(TeamServiceError::Conflict)
+    );
+    assert_eq!(live.publisher.check(&renewed).await?, next);
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_recovers_expired_grants_for_mutations_but_not_readers() -> TestResult {
+    let fixture = open_publisher().await?;
+    let expires_at = now_ms()?.saturating_sub(1).max(1);
+    let expired = grant(expires_at);
+    let key = grant_key("shop", "checkout", "sol", "quinn");
+    let record = crate::input_grant::InputGrantRecord::from_trusted(&expired)?;
+    let revision = fixture.bucket.put(&key, record.encode()?.into()).await?;
+
+    let grants = SessionInputGrants::open(&fixture.js, tenant()).await?;
+    assert_eq!(
+        grants.require(&person("quinn")?, "shop", "checkout", "sol").await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let recovered = fixture.publisher.check(&expired).await?;
+    assert_eq!(recovered.revision(), revision);
+    assert_eq!(recovered.expires_at(), expires_at);
+
+    let renewed = grant(now_ms()? + 60_000);
+    let next = fixture.publisher.replace(&recovered, &renewed).await?;
+    grants.require(&person("quinn")?, "shop", "checkout", "sol").await?;
+    assert_eq!(
+        fixture.publisher.check(&expired).await.err(),
+        Some(TeamServiceError::Conflict)
+    );
+    assert_eq!(fixture.publisher.check(&renewed).await?, next);
+
+    fixture.publisher.revoke(&next).await?;
+    assert_eq!(
+        grants.require(&person("quinn")?, "shop", "checkout", "sol").await,
+        Err(TeamServiceError::Denied)
+    );
+
+    let again = fixture.bucket.put(&key, record.encode()?.into()).await?;
+    let for_revoke = fixture.publisher.check(&expired).await?;
+    assert_eq!(for_revoke.revision(), again);
+    fixture.publisher.revoke(&for_revoke).await?;
+    assert_eq!(
+        fixture.publisher.check(&expired).await.err(),
+        Some(TeamServiceError::NotFound)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn check_preserves_bucket_creation_so_old_receipts_stay_invalid() -> TestResult {
+    let fixture = open_publisher().await?;
+    let desired = grant(now_ms()? + 60_000);
+    let old = fixture.publisher.issue(&desired).await?;
+    assert_eq!(fixture.publisher.check(&desired).await?, old);
+
+    fixture.js.delete_key_value(TEAM_INPUT_GRANTS).await?;
+    fixture
+        .js
+        .create_key_value(kv::Config {
+            bucket: TEAM_INPUT_GRANTS.into(),
+            history: 5,
+            ..Default::default()
+        })
+        .await?;
+    let replacement = SessionInputGrantPublisher::open(&fixture.js, tenant()).await?;
+    let new = replacement.issue(&desired).await?;
+    assert_eq!(replacement.check(&desired).await?, new);
+    assert_eq!(old.revision(), new.revision());
+    assert_eq!(
+        replacement.replace(&old, &desired).await.err(),
+        Some(TeamServiceError::Conflict)
+    );
+    assert_eq!(replacement.revoke(&old).await, Err(TeamServiceError::Conflict));
+    replacement.revoke(&new).await?;
+    Ok(())
+}

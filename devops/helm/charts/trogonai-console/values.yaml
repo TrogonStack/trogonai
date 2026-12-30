@@ -122,6 +122,7 @@ teamHost:
       name: ""
       key: vault-key-hex
     requireTurnRetryApproval: false
+    # Offer signed Session review choices. Requires managedPeers.enabled.
     sessionInput: false
     # Require live TEAM_DIRECTORY and TEAM_ACP_SESSIONS reads. Defaults off.
     requireRuntimeInventory: false

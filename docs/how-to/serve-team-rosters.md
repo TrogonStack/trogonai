@@ -1431,12 +1431,42 @@ Give the Team host read access. Keep the bucket private from workers and
 the browser. A grant never replaces Project administrator membership or
 a live managed Session.
 
-Open `trogon_team_nats::SessionInputGrantPublisher` with the trusted
-tenant and its JetStream context. The publisher never creates the bucket.
-Call `issue` with a `TrustedSessionInputGrant` and keep its receipt.
-Pass that receipt to `replace` with the same identity and a new future
-deadline, then use the returned receipt for the next operation. Call
-`revoke` with the latest receipt to remove access. A stale receipt cannot
+Use `team-review-grant` from the trusted policy service, with a dedicated
+[TLS operator identity](#prepare-the-tenant-account). The standalone
+`trogon-team-review-grant` image runs this command once per invocation.
+For `check`, allow publication only to `$JS.API.STREAM.INFO.KV_TEAM_INPUT_GRANTS`
+and `$JS.API.STREAM.MSG.GET.KV_TEAM_INPUT_GRANTS`. Allow subscriptions
+only on `_INBOX.teams.review-grant.>`. For mutations, give a separate writer
+the same permissions plus publication to each exact key it owns,
+`$KV.TEAM_INPUT_GRANTS.<hex project>.<hex team>.<hex agent>.<hex person>`.
+Encode each ID as lowercase hex over its UTF-8 bytes.
+
+Pass one JSON object of at most 4096 bytes on standard input. Capture
+standard output directly in the policy service. Keep receipts in its
+database and out of logs, the browser and worker inputs.
+
+```sh
+team-review-grant --operator-nats-file "$GRANT_OWNER_NATS_FILE" \
+  --tenant "$TENANT_ID" issue < "$GRANT_FACTS"
+```
+
+For example, the trusted service can supply this issue request.
+
+```json
+{"project_id":"shop","team_id":"checkout","agent_id":"remy","person_id":"<signed-person-id>","expires_at":1893456000000}
+```
+
+| Command | Input fields | Result |
+| --- | --- | --- |
+| `issue` | `project_id`, `team_id`, `agent_id`, `person_id`, `expires_at` | Creates the exact grant with a future deadline and returns its receipt. |
+| `check` | Same fields as `issue`, including the original deadline | Returns a receipt only for the exact current record. This read can recover an expired record without authorizing its use. |
+| `replace` | `receipt` object and a new future `expires_at` | Retains the identity and returns the new receipt. |
+| `revoke` | `receipt` object | Deletes the matching grant and returns a revoked status. |
+
+Use the exact issuer-scoped Person ID from Project membership. After a
+lost issue or replacement reply, run `check` with the intended facts before
+taking further action. After a lost revocation reply, verify the retained
+delete marker. Never replay an uncertain mutation. A stale receipt cannot
 change a newer grant. A retained deletion blocks fresh issuance for that
 key. Do not purge tombstones or replace the bucket during writes.
 

@@ -226,8 +226,19 @@ assert_manifest '
     ([.containers[] | select(.name != "team-host") | .args[]? | select(. == "--require-runtime-inventory")] | length) == 0 and
     (.containers[] | select(.name == "team-host") | (
       ([.args[] | select(. == "--require-runtime-inventory")] | length) == 1 and
-      ([.args[] | select(. == "--require-session-assignments")] | length) == 1)))
+      ([.args[] | select(. == "--require-session-assignments")] | length) == 1 and
+      ([.args[] | select(. == "--session-input")] | length) == 0)))
 ' "${work}/runtime-inventory.yaml"
+check_console "${work}/session-input.yaml" console,relay,team-host \
+  -f "${values}" -f "${work}/team-host.yaml" --set teamHost.managedPeers.sessionInput=true
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+    ([.containers[] | select(.name != "team-host") | .args[]? | select(. == "--session-input")] | length) == 0 and
+    (.containers[] | select(.name == "team-host") | (
+      ([.args[] | select(. == "--session-input")] | length) == 1 and
+      ([.args[] | select(. == "--managed-peers")] | length) == 1 and
+      ([.args[] | select(. == "--require-session-assignments")] | length) == 1)))
+' "${work}/session-input.yaml"
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=traefik \
   --set-string relay.oidc.clientId=https://apps.example.com/console@v2 \
   --set-string 'relay.oidc.requiredClaim=https://claims.example.com/groups=Console Operators' \
@@ -408,7 +419,9 @@ reject_values -f "${work}/team-host.yaml" \
   --set-string teamHost.nats.tls.existingSecret=existing-team-host-nats-tls
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.requireRolePolicy=true --set teamHost.managedWork.enabled=false
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedWork.teamDirectLimits=true --set teamHost.managedWork.teamWorkLimits=false
-reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.sessionInput=true --set teamHost.managedPeers.enabled=false
+reject_values --set teamHost.managedPeers.sessionInput=true
+reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.sessionInput=true \
+  --set teamHost.managedPeers.enabled=false --set teamHost.managedWork.enabled=false --set teamHost.managedWork.requireRolePolicy=false
 reject_values --set teamHost.managedPeers.traceHandoffs=true
 reject_values -f "${work}/team-host.yaml" --set teamHost.managedPeers.traceHandoffs=true \
   --set teamHost.managedPeers.enabled=false --set teamHost.managedWork.enabled=false --set teamHost.managedWork.requireRolePolicy=false
