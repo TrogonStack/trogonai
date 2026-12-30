@@ -20,13 +20,6 @@ fn emits_all_families() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the test asserts the operator-facing message text itself"
-    )
-)]
 fn the_error_names_the_registration_failure() {
     let error = BrokerMetricsError::from(prometheus::Error::Msg("duplicate".to_string()));
     assert!(error.to_string().contains("duplicate"));

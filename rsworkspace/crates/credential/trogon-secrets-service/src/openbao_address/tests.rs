@@ -86,13 +86,6 @@ fn an_empty_tls_switch_counts_as_unset() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "naming the switch is the contract under test; typed variants separately prove the classification"
-    )
-)]
 fn a_refusal_that_turns_on_the_tls_switch_names_it() {
     for refused in [
         OpenBaoAddressError::Plaintext,

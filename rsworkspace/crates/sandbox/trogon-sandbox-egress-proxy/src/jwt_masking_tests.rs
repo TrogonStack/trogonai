@@ -179,13 +179,6 @@ async fn the_registry_survives_the_handoff_with_jwt_shaped_sentinels() -> TestRe
 }
 
 #[tokio::test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the display never quoting the secret is the contract under test"
-    )
-)]
 async fn a_value_that_is_not_a_jwt_is_refused_with_a_typed_reason() -> TestResult<()> {
     for value in [
         "ghp_plainapitoken0123456789",
