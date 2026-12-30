@@ -328,7 +328,7 @@ async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<
     assert_eq!(vault_payload_count(&js).await?, 1);
 
     let request = Request::Named {
-        stream,
+        stream: stream.clone(),
         action: Action::Post(
             expected,
             Box::new(wire::PostToChannelRequest {
@@ -343,6 +343,95 @@ async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<
         channels.execute(&actor, request).await,
         Err(Error::HistoryLimit)
     ));
+    assert_eq!(vault_payload_count(&js).await?, 1);
+
+    let successor = ChannelStreamId::try_from(ChannelScope {
+        channel_id: "next".into(),
+        ..stream.scope().clone()
+    })?;
+    channels
+        .execute(
+            &actor,
+            Request::Named {
+                stream: successor,
+                action: Action::Create,
+            },
+        )
+        .await?;
+    let prepared = wire::PrepareChannelRotationResponse::decode_from_slice(
+        &channels
+            .execute(
+                &actor,
+                Request::Named {
+                    stream: stream.clone(),
+                    action: Action::PrepareRotation {
+                        expected,
+                        successor_id: "next".into(),
+                    },
+                },
+            )
+            .await?,
+    )?;
+    assert_eq!(
+        (prepared.revision, prepared.successor_revision),
+        (Some(last_post_rev), Some(1))
+    );
+    let still_exhausted = page().await?;
+    assert_eq!(still_exhausted.revision, Some(last_post_rev));
+    assert_eq!(still_exhausted.archived, Some(false));
+    assert!(still_exhausted.successor_channel_id.is_none());
+    assert_eq!(
+        still_exhausted.post_capacity,
+        Some(wire::ChannelPostCapacity::Exhausted.into())
+    );
+    assert_eq!(still_exhausted.posts, exhausted.posts);
+    assert_eq!(channels.execute(&actor, final_post()).await?, receipt);
+    let successor_revision =
+        NonZeroU64::new(prepared.successor_revision.ok_or("successor revision")?).ok_or("successor revision")?;
+    channels
+        .execute(
+            &actor,
+            Request::Named {
+                stream: stream.clone(),
+                action: Action::Rotate {
+                    expected,
+                    successor_id: "next".into(),
+                    successor_revision,
+                },
+            },
+        )
+        .await?;
+    let archived = page().await?;
+    assert_eq!(archived.successor_channel_id.as_deref(), Some("next"));
+    assert_eq!(archived.archived, Some(true));
+    assert_eq!(archived.posts, exhausted.posts);
+    assert_eq!(channels.execute(&actor, final_post()).await?, receipt);
+    let mut revision = last_post_rev + 1;
+    let other = Actor {
+        principal: CommandPrincipal::new(PrincipalKind::Person, PrincipalId::new("sol")?),
+        member: principal("sol")?,
+    };
+    for reader in [&actor, &other] {
+        for action in [
+            Action::Advance(NonZeroU64::new(revision).ok_or("cursor revision")?, last_post_rev),
+            Action::Leave(NonZeroU64::new(revision + 1).ok_or("leave revision")?),
+        ] {
+            channels
+                .execute(
+                    reader,
+                    Request::Named {
+                        stream: stream.clone(),
+                        action,
+                    },
+                )
+                .await?;
+            revision += 1;
+        }
+    }
+    let final_state = store.history(&stream).await?.0;
+    assert_eq!(final_state.snapshot().revision, Some(CHANNEL_HISTORY_LIMIT.get()));
+    assert!(final_state.snapshot().members.is_empty());
+    assert_eq!(final_state.successor_channel_id(), Some("next"));
     assert_eq!(vault_payload_count(&js).await?, 1);
     Ok(())
 }

@@ -21,6 +21,7 @@ fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
             mentions: vec![],
         }],
         post_capacity: capacity.map(EnumValue::from),
+        successor_channel_id: None,
     }
 }
 
@@ -28,8 +29,30 @@ fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
 fn channel_page_omits_post_capacity_for_older_hosts() -> Result<(), PeerMcpError> {
     let page = channel_page(joined_open(None))?;
     assert!(page.get("post_capacity").is_none());
+    assert!(page.get("successor_channel_id").is_none());
     assert_eq!(page["joined"], true);
     assert_eq!(page["posts"][0]["text"], "hello");
+    Ok(())
+}
+
+#[test]
+fn channel_page_projects_successor_for_archived_channels() -> Result<(), PeerMcpError> {
+    let mut member = joined_open(None);
+    member.archived = Some(true);
+    member.successor_channel_id = Some("reviews-2".into());
+    let page = channel_page(member)?;
+    assert_eq!(page["successor_channel_id"], "reviews-2");
+    assert!(page.get("post_capacity").is_none());
+
+    let mut outsider = joined_open(None);
+    outsider.joined = Some(false);
+    outsider.archived = Some(true);
+    outsider.cursor = None;
+    outsider.posts.clear();
+    outsider.successor_channel_id = Some("reviews-2".into());
+    let page = channel_page(outsider)?;
+    assert_eq!(page["joined"], false);
+    assert_eq!(page["successor_channel_id"], "reviews-2");
     Ok(())
 }
 

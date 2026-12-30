@@ -14,11 +14,13 @@ pub(super) const DELEGATION: &str = "/trogonai.teams.v1alpha1.TeamDelegationServ
 pub(super) const WORK: &str = "/trogonai.teams.v1alpha1.TeamWorkService/";
 pub(super) const JOB: &str = "/trogonai.teams.v1alpha1.TeamJobService/";
 pub(super) const CHANNEL: &str = "/trogonai.teams.v1alpha1.TeamChannelService/";
-pub(super) const CHANNEL_METHODS: [&str; 8] = [
+pub(super) const CHANNEL_METHODS: [&str; 10] = [
     "CreateChannel",
     "JoinChannel",
     "LeaveChannel",
     "ArchiveChannel",
+    "RotateChannel",
+    "PrepareChannelRotation",
     "PostToChannel",
     "AdvanceReaderCursor",
     "ReadChannel",

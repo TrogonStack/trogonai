@@ -33,7 +33,47 @@ async function unreadPosts(select: () => string): Promise<number | undefined> {
   return row?.unreadPosts;
 }
 
+async function prepareRotation(asOwner: () => string, asMember: () => string) {
+  const source = { ...ref, channelId: 'triage' };
+  const target = { ...ref, channelId: 'follow-up' };
+  await client(asOwner).createChannel(source);
+  await client(asMember).joinChannel({ ...source, expectedRevision: 1n });
+  const created = await client(asOwner).createChannel(target);
+  const prepare = {
+    ...source,
+    expectedRevision: 2n,
+    successorChannelId: target.channelId,
+  };
+  expect(await outcome(client(asMember).prepareChannelRotation(prepare))).toBe('PermissionDenied');
+  expect(await client(asOwner).prepareChannelRotation(prepare)).toEqual({
+    revision: 2n,
+    successorRevision: created.revision,
+  });
+  const rotation = {
+    ...prepare,
+    successorRevision: created.revision,
+  };
+  expect(await outcome(client(asMember).rotateChannel(rotation))).toBe('PermissionDenied');
+  expect(await client(asOwner).rotateChannel(rotation)).toEqual({ revision: 3n });
+  return async () => {
+    const archived = await client(asMember).readChannel(source);
+    expect(archived).toMatchObject({
+      archived: true,
+      joined: true,
+      cursor: 2n,
+      revision: 3n,
+      successorChannelId: target.channelId,
+    });
+    const destination = await client(asMember).readChannel(target);
+    expect(destination).toMatchObject({ joined: false, archived: false, posts: [], revision: 1n });
+    await client(asMember).joinChannel({ ...target, expectedRevision: destination.revision });
+    expect(await client(asMember).readChannel(target)).toMatchObject({ joined: true, cursor: 2n, revision: 2n });
+    expect(await client(asOwner).readChannel(target)).toMatchObject({ joined: false, posts: [] });
+  };
+}
+
 export async function prepareChannel(asOwner: () => string, asMember: () => string) {
+  const verifyRotation = await prepareRotation(asOwner, asMember);
   expect(await client(asOwner).createChannel(ref)).toEqual({ revision: 1n });
   expect(await client(asOwner).joinChannel({ ...ref, expectedRevision: 1n })).toEqual({ revision: 2n });
   expect(await client(asMember).joinChannel({ ...ref, expectedRevision: 2n })).toEqual({ revision: 3n });
@@ -88,6 +128,7 @@ export async function prepareChannel(asOwner: () => string, asMember: () => stri
 
   return {
     async afterReplacement() {
+      await verifyRotation();
       expect(await unreadPosts(asOwner)).toBe(0);
       expect(await unreadPosts(asMember)).toBe(1);
       expect((await client(asOwner).readChannel(ref)).cursor).toBe(4n);

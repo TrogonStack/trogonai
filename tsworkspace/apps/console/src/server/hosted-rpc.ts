@@ -20,6 +20,8 @@ export const teamChannelPaths: ReadonlySet<string> = new Set(
     'JoinChannel',
     'LeaveChannel',
     'ArchiveChannel',
+    'PrepareChannelRotation',
+    'RotateChannel',
     'PostToChannel',
     'AdvanceReaderCursor',
     'ReadChannel',

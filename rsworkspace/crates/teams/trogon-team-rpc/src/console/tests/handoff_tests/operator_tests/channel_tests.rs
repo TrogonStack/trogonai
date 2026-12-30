@@ -1,3 +1,4 @@
+mod rotation_tests;
 mod signed_readers_tests;
 
 use super::super::denied;

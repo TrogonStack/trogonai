@@ -7,7 +7,14 @@ use trogonai_proto::teams::{ChannelPost, ReadChannelResponse};
 ///
 /// Another client can advance the durable cursor between pages. Neither
 /// that cursor nor the exclusive continuation may be crossed backwards.
-pub fn valid_channel_page(page: &ReadChannelResponse, limit: u32, after_revision: Option<u64>) -> bool {
+///
+/// A successor must differ from the channel named in the read request.
+pub fn valid_channel_page(
+    page: &ReadChannelResponse,
+    limit: u32,
+    after_revision: Option<u64>,
+    source_channel_id: &str,
+) -> bool {
     let (Some(revision), Some(joined), Some(archived)) = (page.revision, page.joined, page.archived) else {
         return false;
     };
@@ -16,6 +23,7 @@ pub fn valid_channel_page(page: &ReadChannelResponse, limit: u32, after_revision
         || page.posts.len() > limit as usize
         || after_revision.is_some_and(|after| after == 0 || after > revision)
         || (archived && page.post_capacity.is_some())
+        || !valid_successor(page.successor_channel_id.as_deref(), archived, source_channel_id)
     {
         return false;
     }
@@ -39,6 +47,17 @@ pub fn valid_channel_page(page: &ReadChannelResponse, limit: u32, after_revision
     true
 }
 
+fn valid_successor(successor: Option<&str>, archived: bool, source_channel_id: &str) -> bool {
+    successor.is_none_or(|id| {
+        archived
+            && id != source_channel_id
+            && !id.is_empty()
+            && id.trim() == id
+            && id.len() <= 128
+            && !id.chars().any(char::is_control)
+    })
+}
+
 fn valid_post(post: &ChannelPost, id: &str) -> bool {
     let mut mentions = BTreeSet::new();
     MessageId::new(id).is_ok()
@@ -60,3 +79,6 @@ fn valid_post(post: &ChannelPost, id: &str) -> bool {
             .iter()
             .all(|name| mentions.insert(name) && ChannelPrincipal::new(name.as_str()).is_ok())
 }
+
+#[cfg(test)]
+mod tests;

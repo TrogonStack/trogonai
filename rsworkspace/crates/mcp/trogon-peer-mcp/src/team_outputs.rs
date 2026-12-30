@@ -54,6 +54,9 @@ pub(crate) fn channel_page(response: ReadChannelResponse) -> Result<Value, PeerM
     if let Some(post_capacity) = post_capacity {
         page.insert("post_capacity".into(), post_capacity.into());
     }
+    if let Some(successor) = response.successor_channel_id {
+        page.insert("successor_channel_id".into(), successor.into());
+    }
     Ok(Value::Object(page))
 }
 

@@ -33,6 +33,8 @@ export type ChannelSnapshot = {
   cursor: bigint;
   posts: ChannelPost[];
   postCapacity?: ChannelPostCapacity;
+  /** Present after rotation; authorized readers may see it even when unjoined. */
+  successorChannelId?: string;
 };
 
 export type ChannelSummary = {
@@ -76,6 +78,21 @@ export type ChannelClient = {
   archiveChannel(
     input: ChannelRef & {
       expectedRevision: bigint;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ revision: bigint }>;
+  prepareChannelRotation(
+    input: ChannelRef & {
+      expectedRevision: bigint;
+      successorChannelId: string;
+      signal?: AbortSignal;
+    },
+  ): Promise<{ revision: bigint; successorRevision: bigint }>;
+  rotateChannel(
+    input: ChannelRef & {
+      expectedRevision: bigint;
+      successorChannelId: string;
+      successorRevision: bigint;
       signal?: AbortSignal;
     },
   ): Promise<{ revision: bigint }>;
@@ -135,10 +152,25 @@ function postCapacityBand(reply: teamChannel.ReadChannelResponse): ChannelPostCa
   }
 }
 
+function successorChannelId(reply: teamChannel.ReadChannelResponse, channelId: string): string | undefined {
+  if (!isFieldSet(reply, teamChannel.ReadChannelResponseSchema.field.successorChannelId)) return undefined;
+  const successor = reply.successorChannelId;
+  // Discovery metadata is only valid on an archived channel and must name a different ID.
+  if (
+    !isFieldSet(reply, teamChannel.ReadChannelResponseSchema.field.archived) ||
+    !reply.archived ||
+    !opaqueChannelId(successor) ||
+    successor === channelId
+  )
+    invalid();
+  return successor;
+}
+
 function snapshot(
   reply: teamChannel.ReadChannelResponse,
   afterRevision: bigint | undefined,
   limit: number,
+  channelId: string,
 ): ChannelSnapshot {
   const { revision, joined, archived, cursor } = reply;
   if (
@@ -151,6 +183,7 @@ function snapshot(
   )
     invalid();
   const postCapacity = postCapacityBand(reply);
+  const successor = successorChannelId(reply, channelId);
   // Continuation is exclusive and post-based so non-post revisions never skip a message.
   let previous = afterRevision !== undefined && afterRevision > cursor ? afterRevision : cursor;
   const seen = new Set<string>();
@@ -178,6 +211,7 @@ function snapshot(
     cursor,
     posts,
     ...(postCapacity !== undefined ? { postCapacity } : {}),
+    ...(successor !== undefined ? { successorChannelId: successor } : {}),
   };
 }
 
@@ -270,7 +304,7 @@ export function channelClient(tag: string): ChannelClient {
         { ...scope(input), limit, afterRevision: input.afterRevision },
         { signal: input.signal },
       );
-      return snapshot(reply, input.afterRevision, limit);
+      return snapshot(reply, input.afterRevision, limit, input.channelId);
     },
     async createChannel(input) {
       return receipt(await client.createChannel(scope(input), { signal: input.signal }), 0n);
@@ -283,6 +317,30 @@ export function channelClient(tag: string): ChannelClient {
     },
     async archiveChannel(input) {
       return receipt(await client.archiveChannel(mutation(input), { signal: input.signal }), input.expectedRevision);
+    },
+    async prepareChannelRotation(input) {
+      const reply = await client.prepareChannelRotation(
+        {
+          ...mutation(input),
+          successorChannelId: input.successorChannelId,
+        },
+        { signal: input.signal },
+      );
+      if (reply.revision !== input.expectedRevision || !reply.successorRevision) invalid();
+      return { revision: reply.revision, successorRevision: reply.successorRevision };
+    },
+    async rotateChannel(input) {
+      return receipt(
+        await client.rotateChannel(
+          {
+            ...mutation(input),
+            successorChannelId: input.successorChannelId,
+            successorRevision: input.successorRevision,
+          },
+          { signal: input.signal },
+        ),
+        input.expectedRevision,
+      );
     },
     async postToChannel(input) {
       const { requestId, text, replyTo, mentions, signal } = input;

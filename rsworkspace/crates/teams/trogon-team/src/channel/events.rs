@@ -5,7 +5,7 @@ use trogon_decider_runtime::EventIdentity;
 use super::ChannelError;
 use super::domain::{ChannelPrincipal, ChannelScope, IdempotencyKey, MessageId, SealedPayloadRef};
 
-use super::constants::{ARCHIVED, CREATED, CURSOR, JOINED, LEFT, POSTED};
+use super::constants::{ARCHIVED, CREATED, CURSOR, JOINED, LEFT, POSTED, ROTATED};
 /// Ordered history for one multicast channel.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body")]
@@ -14,6 +14,7 @@ pub enum ChannelEvent {
     Joined(MemberJoined),
     Left(MemberLeft),
     Archived(ChannelArchived),
+    Rotated(ChannelRotated),
     Posted(MessagePosted),
     CursorAdvanced(ReaderCursorAdvanced),
 }
@@ -45,6 +46,13 @@ pub struct ChannelArchived {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRotated {
+    pub scope: ChannelScope,
+    pub revision: u64,
+    pub successor_channel_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MessagePosted {
     pub scope: ChannelScope,
     pub revision: u64,
@@ -71,6 +79,7 @@ impl ChannelEvent {
             Self::Joined(event) => event.revision,
             Self::Left(event) => event.revision,
             Self::Archived(event) => event.revision,
+            Self::Rotated(event) => event.revision,
             Self::Posted(event) => event.revision,
             Self::CursorAdvanced(event) => event.revision,
         }
@@ -82,6 +91,7 @@ impl ChannelEvent {
             Self::Joined(event) => &event.scope,
             Self::Left(event) => &event.scope,
             Self::Archived(event) => &event.scope,
+            Self::Rotated(event) => &event.scope,
             Self::Posted(event) => &event.scope,
             Self::CursorAdvanced(event) => &event.scope,
         }
@@ -112,6 +122,7 @@ impl EventType for ChannelEvent {
             Self::Joined(_) => JOINED,
             Self::Left(_) => LEFT,
             Self::Archived(_) => ARCHIVED,
+            Self::Rotated(_) => ROTATED,
             Self::Posted(_) => POSTED,
             Self::CursorAdvanced(_) => CURSOR,
         })
@@ -123,7 +134,7 @@ impl EventDecode for ChannelEvent {
 
     fn decode(event: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         match event.event_type {
-            CREATED | JOINED | LEFT | ARCHIVED | POSTED | CURSOR => {
+            CREATED | JOINED | LEFT | ARCHIVED | ROTATED | POSTED | CURSOR => {
                 let decoded =
                     serde_json::from_slice::<ChannelEvent>(event.payload).map_err(|_| ChannelError::CorruptPayload)?;
                 if decoded.event_type()? != event.event_type {

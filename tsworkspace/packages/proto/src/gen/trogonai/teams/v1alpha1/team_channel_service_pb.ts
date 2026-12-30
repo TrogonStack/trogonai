@@ -15,7 +15,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file trogonai/teams/v1alpha1/team_channel_service.proto.
  */
 export const file_trogonai_teams_v1alpha1_team_channel_service: GenFile = /*@__PURE__*/
-  fileDesc("CjJ0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NoYW5uZWxfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEiuQEKFENyZWF0ZUNoYW5uZWxSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKY2hhbm5lbF9pZBgDIAEoCUIHukgEcgIQASIpChVDcmVhdGVDaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQi2wEKEkpvaW5DaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiJwoTSm9pbkNoYW5uZWxSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBCLcAQoTTGVhdmVDaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiKAoUTGVhdmVDaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQi3gEKFUFyY2hpdmVDaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiKgoWQXJjaGl2ZUNoYW5uZWxSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBCK4AgoUUG9zdFRvQ2hhbm5lbFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpjaGFubmVsX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEhsKCnJlcXVlc3RfaWQYBSABKAlCB7pIBHICEAESGAoEdGV4dBgGIAEoCUIKukgHcgUQASiAEBIQCghyZXBseV90bxgHIAEoCRIQCghtZW50aW9ucxgIIAMoCSI9ChVQb3N0VG9DaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQSEgoKbWVzc2FnZV9pZBgCIAEoCSLzAQoaQWR2YW5jZVJlYWRlckN1cnNvclJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpjaGFubmVsX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEg4KBmN1cnNvchgFIAEoBCIvChtBZHZhbmNlUmVhZGVyQ3Vyc29yUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQi3gEKElJlYWRDaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESDQoFbGltaXQYBCABKA0SFgoOYWZ0ZXJfcmV2aXNpb24YBSABKAQidQoLQ2hhbm5lbFBvc3QSEAoIcmV2aXNpb24YASABKAQSEgoKbWVzc2FnZV9pZBgCIAEoCRIOCgZzZW5kZXIYAyABKAkSDAoEdGV4dBgEIAEoCRIQCghyZXBseV90bxgFIAEoCRIQCghtZW50aW9ucxgGIAMoCSLTAQoTUmVhZENoYW5uZWxSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBBIOCgZqb2luZWQYAiABKAgSEAoIYXJjaGl2ZWQYAyABKAgSDgoGY3Vyc29yGAQgASgEEjMKBXBvc3RzGAUgAygLMiQudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2hhbm5lbFBvc3QSQwoNcG9zdF9jYXBhY2l0eRgGIAEoDjIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNoYW5uZWxQb3N0Q2FwYWNpdHki4AEKE0xpc3RDaGFubmVsc1JlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIdCglwYWdlX3NpemUYAyABKA1CCrpIByoFGIABKAESJAoQYWZ0ZXJfY2hhbm5lbF9pZBgEIAEoCUIKukgHcgUQASiAASJ3Cg5DaGFubmVsU3VtbWFyeRIbCgpjaGFubmVsX2lkGAEgASgJQge6SARyAhABEhAKCHJldmlzaW9uGAIgASgEEg4KBmpvaW5lZBgDIAEoCBIQCghhcmNoaXZlZBgEIAEoCBIUCgx1bnJlYWRfcG9zdHMYBSABKA0icAoUTGlzdENoYW5uZWxzUmVzcG9uc2USOQoIY2hhbm5lbHMYASADKAsyJy50cm9nb25haS50ZWFtcy52MWFscGhhMS5DaGFubmVsU3VtbWFyeRIdChVuZXh0X2FmdGVyX2NoYW5uZWxfaWQYAiABKAkqpQEKE0NoYW5uZWxQb3N0Q2FwYWNpdHkSJQohQ0hBTk5FTF9QT1NUX0NBUEFDSVRZX1VOU1BFQ0lGSUVEEAASIwofQ0hBTk5FTF9QT1NUX0NBUEFDSVRZX0FWQUlMQUJMRRABEh0KGUNIQU5ORUxfUE9TVF9DQVBBQ0lUWV9MT1cQAhIjCh9DSEFOTkVMX1BPU1RfQ0FQQUNJVFlfRVhIQVVTVEVEEAMymAcKElRlYW1DaGFubmVsU2VydmljZRJuCg1DcmVhdGVDaGFubmVsEi0udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ3JlYXRlQ2hhbm5lbFJlcXVlc3QaLi50cm9nb25haS50ZWFtcy52MWFscGhhMS5DcmVhdGVDaGFubmVsUmVzcG9uc2USaAoLSm9pbkNoYW5uZWwSKy50cm9nb25haS50ZWFtcy52MWFscGhhMS5Kb2luQ2hhbm5lbFJlcXVlc3QaLC50cm9nb25haS50ZWFtcy52MWFscGhhMS5Kb2luQ2hhbm5lbFJlc3BvbnNlEmsKDExlYXZlQ2hhbm5lbBIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkxlYXZlQ2hhbm5lbFJlcXVlc3QaLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5MZWF2ZUNoYW5uZWxSZXNwb25zZRJxCg5BcmNoaXZlQ2hhbm5lbBIuLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkFyY2hpdmVDaGFubmVsUmVxdWVzdBovLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkFyY2hpdmVDaGFubmVsUmVzcG9uc2USbgoNUG9zdFRvQ2hhbm5lbBItLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlBvc3RUb0NoYW5uZWxSZXF1ZXN0Gi4udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUG9zdFRvQ2hhbm5lbFJlc3BvbnNlEoABChNBZHZhbmNlUmVhZGVyQ3Vyc29yEjMudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQWR2YW5jZVJlYWRlckN1cnNvclJlcXVlc3QaNC50cm9nb25haS50ZWFtcy52MWFscGhhMS5BZHZhbmNlUmVhZGVyQ3Vyc29yUmVzcG9uc2USaAoLUmVhZENoYW5uZWwSKy50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWFkQ2hhbm5lbFJlcXVlc3QaLC50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWFkQ2hhbm5lbFJlc3BvbnNlEmsKDExpc3RDaGFubmVscxIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkxpc3RDaGFubmVsc1JlcXVlc3QaLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5MaXN0Q2hhbm5lbHNSZXNwb25zZWIIZWRpdGlvbnNw6Qc", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
+  fileDesc("CjJ0cm9nb25haS90ZWFtcy92MWFscGhhMS90ZWFtX2NoYW5uZWxfc2VydmljZS5wcm90bxIXdHJvZ29uYWkudGVhbXMudjFhbHBoYTEiuQEKFENyZWF0ZUNoYW5uZWxSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKY2hhbm5lbF9pZBgDIAEoCUIHukgEcgIQASIpChVDcmVhdGVDaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQi2wEKEkpvaW5DaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiJwoTSm9pbkNoYW5uZWxSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBCLcAQoTTGVhdmVDaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiKAoUTGVhdmVDaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQi3gEKFUFyY2hpdmVDaGFubmVsUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAAiKgoWQXJjaGl2ZUNoYW5uZWxSZXNwb25zZRIQCghyZXZpc2lvbhgBIAEoBCKsAgoUUm90YXRlQ2hhbm5lbFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpjaGFubmVsX2lkGAMgASgJQge6SARyAhABEiIKEWV4cGVjdGVkX3JldmlzaW9uGAQgASgEQge6SAQyAiAAEigKFHN1Y2Nlc3Nvcl9jaGFubmVsX2lkGAUgASgJQgq6SAdyBRABKIABEiMKEnN1Y2Nlc3Nvcl9yZXZpc2lvbhgGIAEoBEIHukgEMgIgACIpChVSb3RhdGVDaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQiuAIKFFBvc3RUb0NoYW5uZWxSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKY2hhbm5lbF9pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIbCgpyZXF1ZXN0X2lkGAUgASgJQge6SARyAhABEhgKBHRleHQYBiABKAlCCrpIB3IFEAEogBASEAoIcmVwbHlfdG8YByABKAkSEAoIbWVudGlvbnMYCCADKAkiPQoVUG9zdFRvQ2hhbm5lbFJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgEEhIKCm1lc3NhZ2VfaWQYAiABKAki8wEKGkFkdmFuY2VSZWFkZXJDdXJzb3JSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESGwoKY2hhbm5lbF9pZBgDIAEoCUIHukgEcgIQARIiChFleHBlY3RlZF9yZXZpc2lvbhgEIAEoBEIHukgEMgIgABIOCgZjdXJzb3IYBSABKAQiLwobQWR2YW5jZVJlYWRlckN1cnNvclJlc3BvbnNlEhAKCHJldmlzaW9uGAEgASgEIt4BChJSZWFkQ2hhbm5lbFJlcXVlc3QSSgoKcHJvamVjdF9pZBgBIAEoCzIuLnRyb2dvbmFpLnByb2plY3RzLnByb2plY3RzLnYxYWxwaGExLlByb2plY3RJZEIGukgDyAEBEjgKB3RlYW1faWQYAiABKAsyHy50cm9nb25haS50ZWFtcy52MWFscGhhMS5UZWFtSWRCBrpIA8gBARIbCgpjaGFubmVsX2lkGAMgASgJQge6SARyAhABEg0KBWxpbWl0GAQgASgNEhYKDmFmdGVyX3JldmlzaW9uGAUgASgEInUKC0NoYW5uZWxQb3N0EhAKCHJldmlzaW9uGAEgASgEEhIKCm1lc3NhZ2VfaWQYAiABKAkSDgoGc2VuZGVyGAMgASgJEgwKBHRleHQYBCABKAkSEAoIcmVwbHlfdG8YBSABKAkSEAoIbWVudGlvbnMYBiADKAki8QEKE1JlYWRDaGFubmVsUmVzcG9uc2USEAoIcmV2aXNpb24YASABKAQSDgoGam9pbmVkGAIgASgIEhAKCGFyY2hpdmVkGAMgASgIEg4KBmN1cnNvchgEIAEoBBIzCgVwb3N0cxgFIAMoCzIkLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNoYW5uZWxQb3N0EkMKDXBvc3RfY2FwYWNpdHkYBiABKA4yLC50cm9nb25haS50ZWFtcy52MWFscGhhMS5DaGFubmVsUG9zdENhcGFjaXR5EhwKFHN1Y2Nlc3Nvcl9jaGFubmVsX2lkGAcgASgJIuABChNMaXN0Q2hhbm5lbHNSZXF1ZXN0EkoKCnByb2plY3RfaWQYASABKAsyLi50cm9nb25haS5wcm9qZWN0cy5wcm9qZWN0cy52MWFscGhhMS5Qcm9qZWN0SWRCBrpIA8gBARI4Cgd0ZWFtX2lkGAIgASgLMh8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuVGVhbUlkQga6SAPIAQESHQoJcGFnZV9zaXplGAMgASgNQgq6SAcqBRiAASgBEiQKEGFmdGVyX2NoYW5uZWxfaWQYBCABKAlCCrpIB3IFEAEogAEidwoOQ2hhbm5lbFN1bW1hcnkSGwoKY2hhbm5lbF9pZBgBIAEoCUIHukgEcgIQARIQCghyZXZpc2lvbhgCIAEoBBIOCgZqb2luZWQYAyABKAgSEAoIYXJjaGl2ZWQYBCABKAgSFAoMdW5yZWFkX3Bvc3RzGAUgASgNInAKFExpc3RDaGFubmVsc1Jlc3BvbnNlEjkKCGNoYW5uZWxzGAEgAygLMicudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQ2hhbm5lbFN1bW1hcnkSHQoVbmV4dF9hZnRlcl9jaGFubmVsX2lkGAIgASgJIpACCh1QcmVwYXJlQ2hhbm5lbFJvdGF0aW9uUmVxdWVzdBJKCgpwcm9qZWN0X2lkGAEgASgLMi4udHJvZ29uYWkucHJvamVjdHMucHJvamVjdHMudjFhbHBoYTEuUHJvamVjdElkQga6SAPIAQESOAoHdGVhbV9pZBgCIAEoCzIfLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlRlYW1JZEIGukgDyAEBEhsKCmNoYW5uZWxfaWQYAyABKAlCB7pIBHICEAESIgoRZXhwZWN0ZWRfcmV2aXNpb24YBCABKARCB7pIBDICIAASKAoUc3VjY2Vzc29yX2NoYW5uZWxfaWQYBSABKAlCCrpIB3IFEAEogAEiYAoeUHJlcGFyZUNoYW5uZWxSb3RhdGlvblJlc3BvbnNlEhkKCHJldmlzaW9uGAEgASgEQge6SAQyAiAAEiMKEnN1Y2Nlc3Nvcl9yZXZpc2lvbhgCIAEoBEIHukgEMgIgACqlAQoTQ2hhbm5lbFBvc3RDYXBhY2l0eRIlCiFDSEFOTkVMX1BPU1RfQ0FQQUNJVFlfVU5TUEVDSUZJRUQQABIjCh9DSEFOTkVMX1BPU1RfQ0FQQUNJVFlfQVZBSUxBQkxFEAESHQoZQ0hBTk5FTF9QT1NUX0NBUEFDSVRZX0xPVxACEiMKH0NIQU5ORUxfUE9TVF9DQVBBQ0lUWV9FWEhBVVNURUQQAzKUCQoSVGVhbUNoYW5uZWxTZXJ2aWNlEm4KDUNyZWF0ZUNoYW5uZWwSLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5DcmVhdGVDaGFubmVsUmVxdWVzdBouLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkNyZWF0ZUNoYW5uZWxSZXNwb25zZRJoCgtKb2luQ2hhbm5lbBIrLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkpvaW5DaGFubmVsUmVxdWVzdBosLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkpvaW5DaGFubmVsUmVzcG9uc2USawoMTGVhdmVDaGFubmVsEiwudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuTGVhdmVDaGFubmVsUmVxdWVzdBotLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkxlYXZlQ2hhbm5lbFJlc3BvbnNlEnEKDkFyY2hpdmVDaGFubmVsEi4udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQXJjaGl2ZUNoYW5uZWxSZXF1ZXN0Gi8udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQXJjaGl2ZUNoYW5uZWxSZXNwb25zZRJuCg1Sb3RhdGVDaGFubmVsEi0udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUm90YXRlQ2hhbm5lbFJlcXVlc3QaLi50cm9nb25haS50ZWFtcy52MWFscGhhMS5Sb3RhdGVDaGFubmVsUmVzcG9uc2USbgoNUG9zdFRvQ2hhbm5lbBItLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlBvc3RUb0NoYW5uZWxSZXF1ZXN0Gi4udHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUG9zdFRvQ2hhbm5lbFJlc3BvbnNlEoABChNBZHZhbmNlUmVhZGVyQ3Vyc29yEjMudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuQWR2YW5jZVJlYWRlckN1cnNvclJlcXVlc3QaNC50cm9nb25haS50ZWFtcy52MWFscGhhMS5BZHZhbmNlUmVhZGVyQ3Vyc29yUmVzcG9uc2USaAoLUmVhZENoYW5uZWwSKy50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWFkQ2hhbm5lbFJlcXVlc3QaLC50cm9nb25haS50ZWFtcy52MWFscGhhMS5SZWFkQ2hhbm5lbFJlc3BvbnNlEmsKDExpc3RDaGFubmVscxIsLnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLkxpc3RDaGFubmVsc1JlcXVlc3QaLS50cm9nb25haS50ZWFtcy52MWFscGhhMS5MaXN0Q2hhbm5lbHNSZXNwb25zZRKJAQoWUHJlcGFyZUNoYW5uZWxSb3RhdGlvbhI2LnRyb2dvbmFpLnRlYW1zLnYxYWxwaGExLlByZXBhcmVDaGFubmVsUm90YXRpb25SZXF1ZXN0GjcudHJvZ29uYWkudGVhbXMudjFhbHBoYTEuUHJlcGFyZUNoYW5uZWxSb3RhdGlvblJlc3BvbnNlYghlZGl0aW9uc3DpBw", [file_buf_validate_validate, file_trogonai_projects_projects_v1alpha1_identity, file_trogonai_teams_v1alpha1_identity]);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.CreateChannelRequest
@@ -209,6 +209,67 @@ export const ArchiveChannelResponseSchema: GenMessage<ArchiveChannelResponse> = 
   messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 7);
 
 /**
+ * @generated from message trogonai.teams.v1alpha1.RotateChannelRequest
+ */
+export type RotateChannelRequest = Message<"trogonai.teams.v1alpha1.RotateChannelRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: string channel_id = 3;
+   */
+  channelId: string;
+
+  /**
+   * @generated from field: uint64 expected_revision = 4;
+   */
+  expectedRevision: bigint;
+
+  /**
+   * Already-created open successor in the same team, checked at this revision.
+   *
+   * @generated from field: string successor_channel_id = 5;
+   */
+  successorChannelId: string;
+
+  /**
+   * @generated from field: uint64 successor_revision = 6;
+   */
+  successorRevision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.RotateChannelRequest.
+ * Use `create(RotateChannelRequestSchema)` to create a new message.
+ */
+export const RotateChannelRequestSchema: GenMessage<RotateChannelRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 8);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.RotateChannelResponse
+ */
+export type RotateChannelResponse = Message<"trogonai.teams.v1alpha1.RotateChannelResponse"> & {
+  /**
+   * @generated from field: uint64 revision = 1;
+   */
+  revision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.RotateChannelResponse.
+ * Use `create(RotateChannelResponseSchema)` to create a new message.
+ */
+export const RotateChannelResponseSchema: GenMessage<RotateChannelResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 9);
+
+/**
  * @generated from message trogonai.teams.v1alpha1.PostToChannelRequest
  */
 export type PostToChannelRequest = Message<"trogonai.teams.v1alpha1.PostToChannelRequest"> & {
@@ -260,7 +321,7 @@ export type PostToChannelRequest = Message<"trogonai.teams.v1alpha1.PostToChanne
  * Use `create(PostToChannelRequestSchema)` to create a new message.
  */
 export const PostToChannelRequestSchema: GenMessage<PostToChannelRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 8);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 10);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.PostToChannelResponse
@@ -282,7 +343,7 @@ export type PostToChannelResponse = Message<"trogonai.teams.v1alpha1.PostToChann
  * Use `create(PostToChannelResponseSchema)` to create a new message.
  */
 export const PostToChannelResponseSchema: GenMessage<PostToChannelResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 9);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 11);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.AdvanceReaderCursorRequest
@@ -319,7 +380,7 @@ export type AdvanceReaderCursorRequest = Message<"trogonai.teams.v1alpha1.Advanc
  * Use `create(AdvanceReaderCursorRequestSchema)` to create a new message.
  */
 export const AdvanceReaderCursorRequestSchema: GenMessage<AdvanceReaderCursorRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 10);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 12);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.AdvanceReaderCursorResponse
@@ -336,7 +397,7 @@ export type AdvanceReaderCursorResponse = Message<"trogonai.teams.v1alpha1.Advan
  * Use `create(AdvanceReaderCursorResponseSchema)` to create a new message.
  */
 export const AdvanceReaderCursorResponseSchema: GenMessage<AdvanceReaderCursorResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 11);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 13);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ReadChannelRequest
@@ -376,7 +437,7 @@ export type ReadChannelRequest = Message<"trogonai.teams.v1alpha1.ReadChannelReq
  * Use `create(ReadChannelRequestSchema)` to create a new message.
  */
 export const ReadChannelRequestSchema: GenMessage<ReadChannelRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 12);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 14);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ChannelPost
@@ -418,7 +479,7 @@ export type ChannelPost = Message<"trogonai.teams.v1alpha1.ChannelPost"> & {
  * Use `create(ChannelPostSchema)` to create a new message.
  */
 export const ChannelPostSchema: GenMessage<ChannelPost> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 13);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 15);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ReadChannelResponse
@@ -455,6 +516,14 @@ export type ReadChannelResponse = Message<"trogonai.teams.v1alpha1.ReadChannelRe
    * @generated from field: trogonai.teams.v1alpha1.ChannelPostCapacity post_capacity = 6;
    */
   postCapacity: ChannelPostCapacity;
+
+  /**
+   * Only present after rotation. Available to all authorized channel readers as
+   * discovery metadata.
+   *
+   * @generated from field: string successor_channel_id = 7;
+   */
+  successorChannelId: string;
 };
 
 /**
@@ -462,7 +531,7 @@ export type ReadChannelResponse = Message<"trogonai.teams.v1alpha1.ReadChannelRe
  * Use `create(ReadChannelResponseSchema)` to create a new message.
  */
 export const ReadChannelResponseSchema: GenMessage<ReadChannelResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 14);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 16);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ListChannelsRequest
@@ -499,7 +568,7 @@ export type ListChannelsRequest = Message<"trogonai.teams.v1alpha1.ListChannelsR
  * Use `create(ListChannelsRequestSchema)` to create a new message.
  */
 export const ListChannelsRequestSchema: GenMessage<ListChannelsRequest> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 15);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 17);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ChannelSummary
@@ -540,7 +609,7 @@ export type ChannelSummary = Message<"trogonai.teams.v1alpha1.ChannelSummary"> &
  * Use `create(ChannelSummarySchema)` to create a new message.
  */
 export const ChannelSummarySchema: GenMessage<ChannelSummary> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 16);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 18);
 
 /**
  * @generated from message trogonai.teams.v1alpha1.ListChannelsResponse
@@ -564,7 +633,70 @@ export type ListChannelsResponse = Message<"trogonai.teams.v1alpha1.ListChannels
  * Use `create(ListChannelsResponseSchema)` to create a new message.
  */
 export const ListChannelsResponseSchema: GenMessage<ListChannelsResponse> = /*@__PURE__*/
-  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 17);
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 19);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.PrepareChannelRotationRequest
+ */
+export type PrepareChannelRotationRequest = Message<"trogonai.teams.v1alpha1.PrepareChannelRotationRequest"> & {
+  /**
+   * @generated from field: trogonai.projects.projects.v1alpha1.ProjectId project_id = 1;
+   */
+  projectId?: ProjectId | undefined;
+
+  /**
+   * @generated from field: trogonai.teams.v1alpha1.TeamId team_id = 2;
+   */
+  teamId?: TeamId | undefined;
+
+  /**
+   * @generated from field: string channel_id = 3;
+   */
+  channelId: string;
+
+  /**
+   * @generated from field: uint64 expected_revision = 4;
+   */
+  expectedRevision: bigint;
+
+  /**
+   * Already-created open successor in the same team.
+   *
+   * @generated from field: string successor_channel_id = 5;
+   */
+  successorChannelId: string;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.PrepareChannelRotationRequest.
+ * Use `create(PrepareChannelRotationRequestSchema)` to create a new message.
+ */
+export const PrepareChannelRotationRequestSchema: GenMessage<PrepareChannelRotationRequest> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 20);
+
+/**
+ * @generated from message trogonai.teams.v1alpha1.PrepareChannelRotationResponse
+ */
+export type PrepareChannelRotationResponse = Message<"trogonai.teams.v1alpha1.PrepareChannelRotationResponse"> & {
+  /**
+   * Observed source revision.
+   *
+   * @generated from field: uint64 revision = 1;
+   */
+  revision: bigint;
+
+  /**
+   * @generated from field: uint64 successor_revision = 2;
+   */
+  successorRevision: bigint;
+};
+
+/**
+ * Describes the message trogonai.teams.v1alpha1.PrepareChannelRotationResponse.
+ * Use `create(PrepareChannelRotationResponseSchema)` to create a new message.
+ */
+export const PrepareChannelRotationResponseSchema: GenMessage<PrepareChannelRotationResponse> = /*@__PURE__*/
+  messageDesc(file_trogonai_teams_v1alpha1_team_channel_service, 21);
 
 /**
  * Additional posts that fit after reserving space for catch-up, leave and archive.
@@ -641,6 +773,19 @@ export const TeamChannelService: GenService<{
     output: typeof ArchiveChannelResponseSchema;
   },
   /**
+   * Authorized Console admins only. The successor must already exist later in
+   * the same team and be checked open with room at the observed revision.
+   * Rotation records a link only: no automatic join, forwarding, or history
+   * transfer.
+   *
+   * @generated from rpc trogonai.teams.v1alpha1.TeamChannelService.RotateChannel
+   */
+  rotateChannel: {
+    methodKind: "unary";
+    input: typeof RotateChannelRequestSchema;
+    output: typeof RotateChannelResponseSchema;
+  },
+  /**
    * @generated from rpc trogonai.teams.v1alpha1.TeamChannelService.PostToChannel
    */
   postToChannel: {
@@ -671,6 +816,19 @@ export const TeamChannelService: GenService<{
     methodKind: "unary";
     input: typeof ListChannelsRequestSchema;
     output: typeof ListChannelsResponseSchema;
+  },
+  /**
+   * Authenticated Console administrators only. Read-only: verifies the source
+   * is open at expected_revision and the successor was created later, is open
+   * with room, and belongs to the same Team. Does not reserve. Never discloses
+   * identifiers outside the supplied scope.
+   *
+   * @generated from rpc trogonai.teams.v1alpha1.TeamChannelService.PrepareChannelRotation
+   */
+  prepareChannelRotation: {
+    methodKind: "unary";
+    input: typeof PrepareChannelRotationRequestSchema;
+    output: typeof PrepareChannelRotationResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_trogonai_teams_v1alpha1_team_channel_service, 0);

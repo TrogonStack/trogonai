@@ -1,5 +1,5 @@
 /// Maximum durable events for one channel stream. Writes that would exceed it fail.
-/// Ordinary activity dynamically reserves exits, catch-up advances, and an archive slot.
+/// Ordinary activity dynamically reserves exits, catch-up advances, and one archive/rotate slot.
 pub const CHANNEL_HISTORY_LIMIT: std::num::NonZeroU64 = std::num::NonZeroU64::MIN.saturating_add(4095);
 
 /// Inclusive upper bound of [`super::ChannelPostCapacity::Low`].
@@ -11,5 +11,6 @@ pub(super) const CREATED: &str = "trogonai.teams.channel.v1.ChannelCreated";
 pub(super) const JOINED: &str = "trogonai.teams.channel.v1.MemberJoined";
 pub(super) const LEFT: &str = "trogonai.teams.channel.v1.MemberLeft";
 pub(super) const ARCHIVED: &str = "trogonai.teams.channel.v1.ChannelArchived";
+pub(super) const ROTATED: &str = "trogonai.teams.channel.v1.ChannelRotated";
 pub(super) const POSTED: &str = "trogonai.teams.channel.v1.MessagePosted";
 pub(super) const CURSOR: &str = "trogonai.teams.channel.v1.ReaderCursorAdvanced";

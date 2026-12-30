@@ -10,6 +10,15 @@ pub(super) enum Action {
     Join(NonZeroU64),
     Leave(NonZeroU64),
     Archive(NonZeroU64),
+    PrepareRotation {
+        expected: NonZeroU64,
+        successor_id: String,
+    },
+    Rotate {
+        expected: NonZeroU64,
+        successor_id: String,
+        successor_revision: NonZeroU64,
+    },
     Post(NonZeroU64, Box<wire::PostToChannelRequest>),
     Advance(NonZeroU64, u64),
     Read(usize, Option<u64>),
@@ -58,7 +67,7 @@ impl Request {
         matches!(
             self,
             Self::Named {
-                action: Action::Create | Action::Archive(_),
+                action: Action::Create | Action::Archive(_) | Action::PrepareRotation { .. } | Action::Rotate { .. },
                 ..
             }
         )
@@ -115,6 +124,29 @@ impl Request {
                 ArchiveChannelRequest,
                 r,
                 Action::Archive(revision(r.expected_revision)?)
+            ),
+            "PrepareChannelRotation" => decode!(
+                body,
+                tenant,
+                project,
+                PrepareChannelRotationRequest,
+                r,
+                Action::PrepareRotation {
+                    expected: revision(r.expected_revision)?,
+                    successor_id: r.successor_channel_id.ok_or(Error::InvalidInput)?,
+                }
+            ),
+            "RotateChannel" => decode!(
+                body,
+                tenant,
+                project,
+                RotateChannelRequest,
+                r,
+                Action::Rotate {
+                    expected: revision(r.expected_revision)?,
+                    successor_id: r.successor_channel_id.ok_or(Error::InvalidInput)?,
+                    successor_revision: revision(r.successor_revision)?,
+                }
             ),
             "PostToChannel" => decode!(
                 body,

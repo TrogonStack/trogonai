@@ -17,11 +17,14 @@ fn channel_grants_stay_scoped_to_channel_methods() -> anyhow::Result<()> {
     let subjects = channel_publish_subjects(&account()?, &principal()?)?;
     assert_eq!(subjects.len(), TEAM_CHANNEL_AGENT_METHODS.len());
     assert!(subjects.iter().any(|subject| subject.ends_with(".ListChannels")));
-    assert!(
-        !subjects
-            .iter()
-            .any(|subject| subject.ends_with(".CreateChannel") || subject.ends_with(".ArchiveChannel"))
-    );
+    for admin_method in [
+        ".CreateChannel",
+        ".ArchiveChannel",
+        ".RotateChannel",
+        ".PrepareChannelRotation",
+    ] {
+        assert!(!subjects.iter().any(|subject| subject.ends_with(admin_method)));
+    }
     for method in TEAM_CHANNEL_AGENT_METHODS {
         assert!(subjects.iter().any(|subject| subject.ends_with(method)));
     }
