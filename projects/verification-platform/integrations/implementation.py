@@ -37,7 +37,12 @@ ORIGINAL_TASK = (
     "Preserve the Rust formatting and make the smallest idiomatic change."
 )
 # Previously signed Board briefs remain bound to their original text and the same Rust oracle.
-TASK = ORIGINAL_TASK + " Derive PartialEq and Eq on ResumeSchedule without changing any other code."
+DERIVE_TASK = ORIGINAL_TASK + " Derive PartialEq and Eq on ResumeSchedule without changing any other code."
+TASK = (
+    "Guard ResumeSchedule equality by schedule identity for duplicate detection. "
+    "The generated command already derives PartialEq and Eq. Add a compile-time Eq assertion "
+    "in resume_schedule.rs without changing any other code."
+)
 IDENTITY_TEST = "resume_command_compares_schedule_identity"
 ORACLE = b"""
 #[test]
@@ -56,9 +61,22 @@ ORIGINAL_SYSTEM = (
     "an exact, unique old_string and new_string. The current file is provided below. "
     "Keep the patch focused. Do not use a shell. After making the edit, stop and summarize it."
 )
-SYSTEM = ORIGINAL_SYSTEM.replace("current file", "current command declaration")
-EDIT = "Only the declaration above is in scope. Edit the single derive line in resume_schedule.rs with edit_file now."
+DERIVE_SYSTEM = ORIGINAL_SYSTEM.replace("current file", "current command declaration")
+DERIVE_EDIT = "Only the declaration above is in scope. Edit the single derive line in resume_schedule.rs with edit_file now."
 DECLARATION = r"(?m)^#\[derive\([A-Za-z, ]+\)\]\npub struct ResumeSchedule \{\n    pub id: ScheduleId,\n\}$"
+SYSTEM = ORIGINAL_SYSTEM.replace("current file", "insertion point")
+DECIDER = "impl Decider for ResumeSchedule {"
+EDIT = (
+    "Immediately before this line insert an anonymous const _: () block. Inside it define an empty "
+    "const fn assert_eq<T: Eq>() then call it for ResumeSchedule. Leave a blank line after the block. "
+    "Use edit_file now."
+)
+ASSERTION = b"""const _: () = {
+    const fn assert_eq<T: Eq>() {}
+    assert_eq::<ResumeSchedule>();
+};
+
+"""
 TOOLS = "-shell,-write_file,-create_folder,-delete_file,-rename_file,-copy_file,-list_files,-grep_files,-glob_files"
 FLAGS = ["--offline", "--host", "127.0.0.1", "--no-webui", "--no-agent", "--log-disable",
          "--parallel", "1", "--ctx-size", "16384", "--threads", "3", "--jinja",
@@ -81,15 +99,34 @@ def original_contract():
     return ref([ORIGINAL_SYSTEM, TOOLS, FLAGS, candidate.TEST, str(candidate.INPUT), digest(ORACLE)])
 
 
+def derive_contract():
+    return ref([DERIVE_SYSTEM, DERIVE_EDIT, DECLARATION, TOOLS, FLAGS, candidate.TEST,
+                str(candidate.INPUT), digest(ORACLE)])
+
+
 def contract():
-    return ref([SYSTEM, EDIT, DECLARATION, TOOLS, FLAGS, candidate.TEST, str(candidate.INPUT), digest(ORACLE)])
+    return ref([SYSTEM, EDIT, DECIDER, digest(ASSERTION), TOOLS, FLAGS, candidate.TEST,
+                str(candidate.INPUT), digest(ORACLE)])
+
+
+def task_for(base):
+    text = base.decode()
+    if re.search(r"\bstruct\s+ResumeSchedule\b", text):
+        require(len(re.findall(DECLARATION, text)) == 1, "expected one ResumeSchedule declaration")
+        return DERIVE_TASK
+    require(text.count(DECIDER) == 1 and DECIDER in text.splitlines() and ASSERTION not in base,
+            "expected one ResumeSchedule assertion site")
+    return TASK
 
 
 def edit_prompt(base, task):
     # Board and the receipt retain the launch identity. It is not part of the edit.
-    matches = re.findall(DECLARATION, base.decode())
-    require(len(matches) == 1, "expected one ResumeSchedule declaration")
-    return f"{task}\n\n{FILE}\n{matches[0]}\n\n{EDIT}"
+    if task_for(base) == TASK:
+        require(task == TASK, "expected the generated command assignment")
+        return f"{task}\n\n{FILE}\n{DECIDER}\n\n{EDIT}"
+    require(task in (ORIGINAL_TASK, DERIVE_TASK), "expected the command declaration assignment")
+    declaration = re.search(DECLARATION, base.decode()).group()
+    return f"{task}\n\n{FILE}\n{declaration}\n\n{DERIVE_EDIT}"
 
 
 def profile(model):
@@ -97,16 +134,19 @@ def profile(model):
             "server": file_hash(server_binary()), "harness": file_hash(BIN / "trogonai-agent"),
             "edit_tool": file_hash(candidate.COMPONENTS / "trogonai-edit-tool.wasm"),
             "read_tool": file_hash(candidate.COMPONENTS / "trogonai-workspace-read-tool.wasm"),
-            "contract": contract()}
+            "contract": contract() if task_for(candidate.SOURCE.read_bytes()) == TASK else derive_contract()}
 
 
 def scope(project, design_ref, source):
     request = source["request"]
     settings = request["profile"]
     files = {"model_digest", "server", "harness", "edit_tool", "read_tool"}
-    require(settings["provider"] == PROVIDER and settings["model"] == MODEL
-            and settings["contract"] in (original_contract(), contract())
-            and request["task"] in (ORIGINAL_TASK, TASK)
+    if task_for(candidate.SOURCE.read_bytes()) == TASK:
+        approved = request["task"] == TASK and settings["contract"] == contract()
+    else:
+        approved = (request["task"] in (ORIGINAL_TASK, DERIVE_TASK)
+                    and settings["contract"] in (original_contract(), derive_contract()))
+    require(approved and settings["provider"] == PROVIDER and settings["model"] == MODEL
             and all(re.fullmatch("[a-f0-9]{64}", settings[k]) for k in files),
             "invalid offline implementation request")
     return {"project": project, "design_ref": design_ref,
@@ -152,6 +192,7 @@ def track_failure(state, launch):
 
 def harness(home, launch, base, request, model, entering):
     prompt = edit_prompt(base, request["task"])
+    system = SYSTEM if request["task"] == TASK else DERIVE_SYSTEM
     workspace = home / "workspace"
     workspace.mkdir()
     save(workspace / FILE, base)
@@ -171,7 +212,7 @@ def harness(home, launch, base, request, model, entering):
         wait_for_model(process, number)
         entering(Phase.INFERENCE)
         raw = run([BIN / "trogonai-agent", "ask", "--json", "--max-duration", "240",
-                   "--system", SYSTEM, "--tools", TOOLS, "--deny", "bash",
+                   "--system", system, "--tools", TOOLS, "--deny", "bash",
                    "--allow", "edit_file:" + FILE, "--", prompt],
                   cwd=workspace, env=env, timeout=260)
         require(process.poll() is None, "offline model server stopped during inference")
@@ -203,6 +244,11 @@ def bound_scope(state, brief, request_ref=None):
 
 
 def check_scope(base, output):
+    if task_for(base) == TASK:
+        anchor = DECIDER.encode()
+        require(output == base.replace(anchor, ASSERTION + anchor, 1),
+                "only the approved compile-time Eq assertion can run locally")
+        return
     pattern = rb"(?m)^#\[derive\(([A-Za-z, ]+)\)\]\npub struct ResumeSchedule \{"
 
     def parts(data):

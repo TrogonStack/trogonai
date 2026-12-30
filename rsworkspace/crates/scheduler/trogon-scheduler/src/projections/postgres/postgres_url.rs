@@ -22,7 +22,7 @@ pub struct PostgresUrl {
 #[derive(Debug, thiserror::Error)]
 pub enum PostgresUrlError {
     #[error("Postgres URL is malformed: {0}")]
-    Malformed(#[source] url::ParseError),
+    Malformed(#[from] url::ParseError),
     #[error("Postgres URL scheme `{0}` is not supported; use postgres:// or postgresql://")]
     UnsupportedScheme(String),
     #[error("Postgres URL: {0}")]
@@ -30,12 +30,12 @@ pub enum PostgresUrlError {
     #[error("PGSSLMODE: {0}")]
     EnvSslMode(#[source] PostgresTlsError),
     #[error("Postgres URL is not usable: {0}")]
-    Unusable(#[source] sqlx::Error),
+    Unusable(#[from] sqlx::Error),
 }
 
 impl PostgresUrl {
     pub fn parse(raw: &str, env: &impl ReadEnv) -> Result<Self, PostgresUrlError> {
-        let url = Url::parse(raw).map_err(PostgresUrlError::Malformed)?;
+        let url = Url::parse(raw)?;
         if !POSTGRES_URL_SCHEMES.contains(&url.scheme()) {
             return Err(PostgresUrlError::UnsupportedScheme(url.scheme().to_owned()));
         }
@@ -58,8 +58,7 @@ impl PostgresUrl {
         // The driver logs the name and value of every parameter it does not know. A
         // `?` in an unescaped password turns the rest of it into such a parameter.
         let mut options =
-            tracing::dispatcher::with_default(&tracing::Dispatch::none(), || PgConnectOptions::from_url(&url))
-                .map_err(PostgresUrlError::Unusable)?
+            tracing::dispatcher::with_default(&tracing::Dispatch::none(), || PgConnectOptions::from_url(&url))?
                 .ssl_mode(tls.into());
         options = match &root_cert {
             Some(PostgresRootCert::File(path)) => options.ssl_root_cert(path),
