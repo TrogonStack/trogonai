@@ -2,11 +2,14 @@
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -70,8 +73,8 @@ impl Decider for ResumeSchedule {
     type DecideError = ResumeScheduleError;
 }
 """
-        text = implementation.edit_prompt(source, implementation.TASK)
-        self.assertIn(implementation.TASK, text)
+        text = implementation.edit_prompt(source, implementation.DERIVE_TASK)
+        self.assertIn(implementation.DERIVE_TASK, text)
         self.assertIn("#[derive(Debug, Clone)]", text)
         self.assertIn("pub id: ScheduleId,", text)
         self.assertNotIn("ResumeScheduleError", text)
@@ -79,14 +82,102 @@ impl Decider for ResumeSchedule {
         self.assertNotIn("PartialEq, Eq", text)
         for changed in (source + source, source.replace(b"pub struct ResumeSchedule", b"struct Other")):
             with self.assertRaises(ValueError):
-                implementation.edit_prompt(changed, implementation.TASK)
-        self.assertNotEqual(implementation.contract(), implementation.original_contract())
+                implementation.edit_prompt(changed, implementation.DERIVE_TASK)
+        self.assertNotEqual(implementation.derive_contract(), implementation.original_contract())
 
-    def test_decider_without_the_command_declaration_cannot_launch_the_model(self):
-        with self.assertRaisesRegex(ValueError, "expected one ResumeSchedule declaration"):
-            implementation.harness(self.root, "launch", candidate.SOURCE.read_bytes(),
-                                   {"task": implementation.TASK}, None, None)
-        self.assertFalse((self.root / "workspace").exists())
+    def test_generated_command_assignment_executes_and_inspects_the_real_decider(self):
+        self.state.mkdir()
+        base = candidate.SOURCE.read_bytes()
+        anchor = b"impl Decider for ResumeSchedule {"
+        assertion = b"""const _: () = {
+    const fn assert_eq<T: Eq>() {}
+    assert_eq::<ResumeSchedule>();
+};
+
+"""
+        accepted = base.replace(anchor, assertion + anchor)
+        profile = dict.fromkeys(("model_digest", "server", "harness", "edit_tool", "read_tool"), "a" * 64)
+        profile.update(provider=implementation.PROVIDER, model=implementation.MODEL, contract=implementation.contract())
+        task = implementation.TASK
+        source = {"resume_digest": digest(base), "test_digest": digest(candidate.TESTS.read_bytes()),
+                  "request": {"profile": profile, "task": task}, "path": str(candidate.INPUT),
+                  "revision": "a" * 40, "tree": "b" * 40}
+        self.assertEqual(implementation.task_for(base), task)
+        self.assertEqual(implementation.scope("project", "design", source)["task"], task)
+
+        def ask(argv, *, cwd, **kwargs):
+            if argv[0] == "rustfmt":
+                self.assertEqual((cwd / candidate.DECIDE).read_bytes(), accepted)
+                return b""
+            prompt = argv[-1]
+            self.assertIn(task, prompt)
+            self.assertIn(anchor.decode(), prompt)
+            self.assertNotIn(assertion.decode(), prompt)
+            self.assertIn("edit_file:resume_schedule.rs", argv)
+            path = cwd / implementation.FILE
+            self.assertEqual(path.read_bytes(), base)
+            path.write_bytes(accepted)
+            return json.dumps({"tool_calls": [{"name": "edit_file", "status": "success"}],
+                               "exit_code": 0, "model": implementation.MODEL, "session_id": "test"})
+
+        def prepare(workspace):
+            decider = workspace / candidate.DECIDE
+            tests = decider.with_suffix("") / "tests.rs"
+            tests.parent.mkdir(parents=True)
+            decider.write_bytes(base)
+            tests.write_bytes(candidate.TESTS.read_bytes())
+
+        def regression(workspace, variant):
+            decider = workspace / candidate.DECIDE
+            tests = decider.with_suffix("") / "tests.rs"
+            self.assertEqual(decider.read_bytes(), accepted)
+            self.assertEqual(tests.read_bytes(), candidate.TESTS.read_bytes() + implementation.ORACLE)
+            return dict.fromkeys(re.findall(r"(?m)^#\[test\]\nfn (\w+)\(", tests.read_text()), "ok")
+
+        process = Mock()
+        process.poll.return_value = None
+        authorize = Mock()
+        with (
+            patch.object(implementation, "profile", return_value=profile),
+            patch.object(implementation, "port", return_value=1234),
+            patch.object(implementation, "server_binary", return_value=self.root),
+            patch.object(implementation, "service", return_value=nullcontext(process)),
+            patch.object(implementation, "wait_for_model"),
+            patch.object(implementation, "run", side_effect=ask),
+            patch.object(candidate, "prepare", side_effect=prepare),
+            patch.object(candidate, "regression", side_effect=regression),
+        ):
+            implementation.execute(self.state, "launch", authorize, source, self.root)
+        authorize.assert_called_once()
+        result = implementation.inspect(self.state, "launch", source)
+        self.assertEqual(result["candidate_digest"], digest(accepted))
+        self.assertNotEqual(result["candidate_digest"], source["resume_digest"])
+        for refused in (base, accepted.replace(b"T: Eq", b"T: PartialEq"), accepted + b"fn extra() {}",
+                        accepted.replace(b"assert_eq::<ResumeSchedule>();", b""),
+                        accepted.replace(b"Lifecycle::Deleted", b"Lifecycle::Missing")):
+            with self.assertRaises(ValueError):
+                implementation.regress(self.root / "unused", source, base, refused)
+            self.assertFalse((self.root / "unused").exists())
+        (self.state / "candidate.rs").write_bytes(accepted + b"fn extra() {}")
+        with self.assertRaises(ValueError):
+            implementation.inspect(self.state, "launch", source)
+
+    def test_generated_assignment_rejects_old_briefs_and_mismatched_contracts(self):
+        base = candidate.SOURCE.read_bytes()
+        profile = dict.fromkeys(("model_digest", "server", "harness", "edit_tool", "read_tool"), "a" * 64)
+        profile.update(provider=implementation.PROVIDER, model=implementation.MODEL)
+        for task, contract in ((implementation.TASK, implementation.derive_contract()),
+                               (implementation.TASK, implementation.original_contract()),
+                               (implementation.ORIGINAL_TASK, implementation.original_contract()),
+                               (implementation.DERIVE_TASK, implementation.derive_contract()),
+                               (implementation.DERIVE_TASK, implementation.contract())):
+            request = {"task": task, "profile": dict(profile, contract=contract)}
+            with self.assertRaises(ValueError):
+                implementation.scope("project", "design", {"request": request})
+        for changed in (base + base, base.replace(b"impl Decider", b"impl Other"),
+                        b"#[derive(Debug, Clone)]\npub struct ResumeSchedule {\n    pub id: ScheduleId,\n}\n"):
+            with self.assertRaises(ValueError):
+                implementation.edit_prompt(changed, implementation.TASK)
 
     def test_signed_contract_cannot_change_command_fields(self):
         manifests = """kind: Command
