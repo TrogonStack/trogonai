@@ -111,22 +111,49 @@ The container verifies a release in isolation. Deployment validation also
 requires the actual worker image, network policy, approved model route and
 supervisor. Never treat emulated Linux timings as production measurements.
 
+## Check the isolated container
+
+Use `--preflight` separately from benchmark options. It needs a local
+`node:26-slim` image for the target architecture, or a `WORKER_IMAGE` with
+Node at `/usr/local/bin/node`. It opens a temporary loopback listener and
+checks for a kernel network-unreachable result under `--network none`.
+It reads the mounted artifacts without starting the agent or calling a model.
+
+```sh
+./linux-worker "$AGENT" embedded --preflight
+./linux-worker "$AGENT" "$GUEST" --preflight
+```
+
+By default the launcher computes SHA-256 digests on the host to verify that
+the container sees the same files. Supply the expected digests from a trusted
+release manifest to verify the artifacts independently. The digest variables
+below override the host values. To require the Docker test locally, run
+`TROGONAI_HOSTED_DOCKER_TEST=1 node --test test_preflight.mjs`.
+
 ## Check an existing worker
 
-Run the preflight under the same account, filesystem and environment as the
-worker. The command sends the probe source to Node on standard input.
+Run the probe with the worker account, filesystem and environment. Set
+`TROGONAI_HOSTED_EXPECTED_AGENT_SHA256` to the lowercase SHA-256 digest of
+the executable from the release manifest. If `TROGONAI_HOSTED_COMPONENT`
+selects an external guest, use an absolute path and set
+`TROGONAI_HOSTED_EXPECTED_COMPONENT_SHA256` to the guest digest. Leave that
+digest unset for the embedded guest and native execution.
 
 ```sh
 node --input-type=module < worker-preflight.mjs
 ```
 
-Check each replica. A nonzero status means a prerequisite failed. Compare
-`agent_sha256` with the digest of the intended release binary. The probe
-checks for Linux, a non-root account, an executable on PATH, a single
-loopback model route, the presence of the proxy key and a reachable TCP
-listener. An explicitly selected external guest must be a readable file.
-The probe sends no HTTP request or credential. A successful TCP handshake
-does not verify model access, guest compatibility or the network policy.
+Check each replica. The probe requires Linux, a non-root account, matching
+artifacts, one loopback model route, a proxy key and a reachable listener.
+It sends no HTTP request or credential. A nonzero exit status signals a
+failed prerequisite. Inspect `failures` for individual reasons.
+
+By default `checks.egress_denied` is null. In an isolated environment set
+`TROGONAI_HOSTED_VERIFY_EGRESS=1` to attempt a TCP connection to the reserved
+documentation address `192.0.2.1:443`. Only `ENETUNREACH` passes. A timeout
+or refusal is inconclusive and fails the check. This result only covers
+that destination. A successful preflight leaves model access, guest
+execution and the full network policy to be tested separately.
 
 Use a disposable replica with the same image, service account, network
 policy, resource limits and supervisor before sending a trial. Check the
