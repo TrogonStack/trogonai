@@ -175,6 +175,11 @@ The checks cover an autonomous reply, a signed review choice and recovery
 after a lost response. They verify the exact request and reply using
 local test authorities. You can also [use another local model](../how-to/serve-team-rosters.md#verify-the-handoff-with-a-local-model).
 
+To include Sage as an independent reviewer, run the
+[three-agent review](../how-to/serve-team-rosters.md#verify-a-three-agent-review-across-host-replacement).
+It checks that a replacement host delivers the completed review and
+that private replies stay out of the shared channel.
+
 For a hosted Team, check the [deployment requirements](../reference/team-collaboration.md#deployment-requirements).
 For a direct assignment that needs a person to choose a review focus,
 [enable signed review choices](../how-to/serve-team-rosters.md#enable-signed-review-choices)
