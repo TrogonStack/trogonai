@@ -39,35 +39,11 @@ impl ManagedSession {
     ) {
         let managed = case.is_managed();
         let releases = custody.audit.releases().len();
-        let owned = matches!(
-            case,
-            JoinedRpc::OwnedBoth
-                | JoinedRpc::OwnedBothAutonomous
-                | JoinedRpc::ManagedOwnedBoth
-                | JoinedRpc::ManagedOwnedBothAutonomous
-                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
-        );
+        let owned = case.is_owned();
         let decline = matches!(case, JoinedRpc::ManagedAssignedDecline);
         let withdrawn = matches!(case, JoinedRpc::ManagedAssignedWithdrawn);
-        let signed = matches!(
-            case,
-            JoinedRpc::AssignedBoth
-                | JoinedRpc::ManagedAssignedBoth
-                | JoinedRpc::ManagedAssignedDecline
-                | JoinedRpc::ManagedAssignedWithdrawn
-                | JoinedRpc::ManagedOwnedBoth
-                | JoinedRpc::OwnedBoth
-                | JoinedRpc::LostSenderWorkerHostReplace
-                | JoinedRpc::ManagedLostSenderWorkerHostReplace
-                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
-        );
-        let lost_worker = matches!(
-            case,
-            JoinedRpc::LostSenderWorker
-                | JoinedRpc::LostSenderWorkerHostReplace
-                | JoinedRpc::ManagedLostSenderWorkerHostReplace
-                | JoinedRpc::ManagedOwnedLostSenderWorkerHostReplace
-        );
+        let signed = case.is_signed();
+        let lost_worker = case.loses_worker();
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
         let review = reviewer.verify(review_routes).await.unwrap();
@@ -240,7 +216,7 @@ impl ManagedSession {
         };
         let (sender_approvals, sender, lead_config, lead_provider, lead_pin) =
             prepare(self, routes, "quinn", "checkout_lead", lead_sealing.clone()).await;
-        let (_review_approvals, review_worker, review_config, review_provider, review_pin) = prepare(
+        let (review_approvals, review_worker, review_config, review_provider, review_pin) = prepare(
             reviewer,
             review_routes,
             "remy",
@@ -260,6 +236,46 @@ impl ManagedSession {
         let mut lead_prompts = observe_session_prompts(&observer, "checkout_lead", "session-quinn").await;
         let mut review_prompts = observe_prompts(&observer).await;
         let owner = broker.owner_config();
+        if matches!(case, JoinedRpc::ManagedAssignedBothAutonomous) {
+            // A mismatched issuer receipt must fail through the monitored entry
+            // point before enrollment. The matching attempt can still run below.
+            let (launch, policy) = review_approvals.read(broker).await;
+            let PreparedPeer::Monitored(inputs) = Box::pin(prepare_worker(
+                reviewer,
+                review_routes,
+                &review_approvals,
+                launch,
+                policy,
+                turn::completions_authority(&review_routes.tenant),
+                true,
+                None,
+            ))
+            .await
+            else {
+                unreachable!()
+            };
+            let role = HandoffRole::Recipient {
+                rpc: &owner,
+                review: peers::repeat_connection(&review_config),
+                assignment: PreissuedAssignment::Autonomous(ExpectedAssignment::for_session(&lead_runtime).unwrap()),
+                inventory: &sources,
+                expected_revision: std::num::NonZeroU64::new(inventory[1].4.unwrap() + 1).unwrap(),
+            };
+            let result = tokio::time::timeout(
+                Duration::from_secs(30),
+                Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role)),
+            )
+            .await
+            .unwrap();
+            assert!(matches!(
+                result,
+                Err(PreissuedSessionReviewError::Session(SessionPeerError::Peer(
+                    TeamBindingError::Assignment
+                )))
+            ));
+            assert!(sessions.entry(&binding_key(&review_runtime)).await.unwrap().is_none());
+            assert_eq!(custody.audit.releases().len(), releases);
+        }
         let task = peer::assignment_text().await.unwrap();
         let assignment = DirectAssignment::for_session(&review_runtime, "review-installed", task.clone())
             .unwrap()
@@ -392,6 +408,8 @@ impl ManagedSession {
                                 rpc: &owner,
                                 review: review_config,
                                 assignment: mode,
+                                inventory: &sources,
+                                expected_revision: std::num::NonZeroU64::new(inventory[1].4.unwrap()).unwrap(),
                             };
                             Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role)).await
                         }
@@ -485,6 +503,8 @@ impl ManagedSession {
                                     review: lead_config,
                                     assignment,
                                     journal: &journal,
+                                    inventory: &sources,
+                                    expected_revision: std::num::NonZeroU64::new(inventory[0].4.unwrap()).unwrap(),
                                 };
                                 Box::pin(issuer_fixture().run_handoff(js, inputs.0, inputs.1, role)).await
                             }
@@ -495,6 +515,8 @@ impl ManagedSession {
                                     review: lead_config,
                                     assignment,
                                     journal: &journal,
+                                    inventory: &sources,
+                                    expected_revision: std::num::NonZeroU64::new(inventory[0].4.unwrap()).unwrap(),
                                 };
                                 Box::pin(worker.run_handoff_once(js, role, stop)).await
                             }

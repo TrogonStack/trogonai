@@ -526,7 +526,13 @@ ID. Keep the turn issuer separate from the workers.
 
 Choose the role before reading any message. Give both active roles a
 Session RPC configuration and a `PreissuedSessionReview` with separate
-Peer and ACP responder connections.
+Peer and ACP responder connections. Open `TeamRuntimeInventory` with
+read access to the ACP and directory records. For each active role, pass
+that handle as `inventory` and the revision returned when the issuer
+created that worker's assignment as `expected_revision`. Keep it separate
+from the Session turn revision. After verifying Ready, the worker checks
+the assignment against both runtime owners before enrollment. If the
+receipt is stale, reconcile with the issuer before retrying.
 
 - Use `HandoffRole::Recipient` with the expected sender and either
   `SignedReview` or `Autonomous`.
@@ -544,21 +550,18 @@ Cancellation (`Ok(None)`) or a monitor failure can arrive after the broker
 commits an acknowledgment. Reconcile delivery before retrying. Never
 resend a request solely because the worker stopped.
 
-If you manage the writer watch directly, keep the following calls inside
-the monitored callback.
+If you manage the writer watch directly, call
+`ManagedSessionWorker::run_handoff_once` inside the monitored callback
+on each side. Pass the Team store connection, the same typed role and
+the shutdown future. Use `SignedReview` for a person's choice or
+`Autonomous` for an assigned task that can proceed without input.
+The sender accepts only the reply to its direct assignment.
 
-1. On the receiving worker, call
-   `ManagedSessionWorker::run_preissued_session_assignment_once` with the
-   expected sender. Select `SignedReview` to require a person's choice
-   before the prompt, or `Autonomous` to accept the assigned task directly.
-2. On the sending worker, call
-   `ManagedSessionWorker::run_preissued_session_reply_once` with the direct
-   assignment. This worker accepts only the reply to that assignment.
-3. Have the independent issuer check the received task and approve the
-   exact rendered prompt, including any signed review focus. For the
-   return turn, verify the reply against the send receipt before approving
-   the sender's prompt. Use the corresponding Session, actor, outcome
-   writer, attempt, plan digest and Started digest for each approval.
+Have the independent issuer check the received task and approve the
+exact rendered prompt, including any signed review focus. For the
+return turn, verify the reply against the send receipt before approving
+the sender's prompt. Use the corresponding Session, actor, outcome
+writer, attempt, plan digest and Started digest for each approval.
 
 The signed choice alone cannot start the model. Each reserved turn waits
 up to five seconds for its first approval. A mismatched, expired or
@@ -589,8 +592,8 @@ Both the supplied expiry and the original capped deadline must remain
 live. Recovery cannot send, run the model, renew ownership or retire
 either record. Preissued and exclusive journals are incompatible.
 
-With preissued assignments, use `run_journaled_session_reply_once` to
-retain the sender's request before dispatch. Bind the recovery journal
+With preissued assignments, `HandoffRole::Sender` retains the sender's
+request before dispatch. Bind the recovery journal
 to its own sealing authority. If the request conflicts with a retained
 request for the same attempt, the sender stops before sending.
 
@@ -1152,6 +1155,12 @@ Await the worker inside its supervisor. Stopping the owner cancels any
 in-flight invocation. It cannot undo a provider call that already ran.
 
 ### Deliver the reply to the sender's installed Session
+
+The lower-level `SessionWorker` calls below read the live assignment.
+They do not check an independent issuer receipt against the ACP and
+directory records. For that check, use the
+[managed handoff roles](#approve-both-sides-of-a-managed-handoff)
+on both sides. Never retry a rejected managed handoff through these calls.
 
 Give each Session its own assignment, restricted Peer client, ACP
 responder and prefix. The launch owner can attach both workers to

@@ -74,3 +74,15 @@ pub(super) async fn wait_past_enrollment<T>(
     .await
     .unwrap()
 }
+
+pub(super) fn repeat_connection(source: &PreissuedSessionReview) -> PreissuedSessionReview {
+    PreissuedSessionReview {
+        broker: source.broker.clone(),
+        peer: source.peer.clone(),
+        client: source.client.clone(),
+        responder: source.responder.clone(),
+        acp_prefix: source.acp_prefix.clone(),
+        revision: source.revision,
+        turn_id: source.turn_id,
+    }
+}

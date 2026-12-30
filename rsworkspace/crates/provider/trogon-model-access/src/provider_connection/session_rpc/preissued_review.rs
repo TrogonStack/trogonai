@@ -20,7 +20,9 @@ use trogon_session_store::{
     AssistantOutcomeAuthority, AssistantStartAuthority, SessionAdmissionLease, SessionFactCodec, SessionKey,
     UserMessageAuthority,
 };
-use trogon_team_nats::{TeamRuntimeInventory, TrustedTeamSessionRuntime, VerifiedBrokerAccount};
+use trogon_team_nats::{
+    TeamRuntimeInventory, TeamSessionAssignmentPublisher, TrustedTeamSessionRuntime, VerifiedBrokerAccount,
+};
 use trogon_team_rpc::{
     DirectAssignment, DirectRecovery, ExpectedAssignment, ReviewPromptStrategy, TrustedPeerRun, TrustedPeerRunError,
     run_enrolled_once, run_enrolled_sender_once,
@@ -117,7 +119,7 @@ impl OwnedSessionAssignment {
     }
 }
 
-enum TurnRole<'a> {
+pub(super) enum TurnRole<'a> {
     Review(Option<ExpectedAssignment>),
     Autonomous(ExpectedAssignment),
     Sender(DirectAssignment, Option<&'a SenderRecoveryJournal>),
@@ -133,9 +135,14 @@ impl From<PreissuedAssignment> for TurnRole<'_> {
 }
 
 /// How this Ready handoff obtains Peer inventory before ownership starts.
-enum LaunchInventory {
-    /// Claim independently preissued nonexclusive inventory at a pinned revision.
+pub(super) enum LaunchInventory<'a> {
+    /// Claim independently preissued nonexclusive inventory.
     Preissued,
+    /// Confirm the issuer receipt and both runtime owners at a pinned revision.
+    Checked {
+        inventory: &'a TeamRuntimeInventory,
+        expected_revision: NonZeroU64,
+    },
     /// Issue exclusive inventory from the trusted execution owner.
     Owned(OwnedSessionAssignment),
 }
@@ -186,7 +193,7 @@ pub(super) fn require_live_expiry(expires_at_ms: u64) -> Result<(), PreissuedSes
 }
 
 async fn claim_launch(
-    inventory: LaunchInventory,
+    inventory: LaunchInventory<'_>,
     ready: &VerifiedReadyRoute,
     broker: VerifiedBrokerAccount,
     js: &async_nats::jetstream::Context,
@@ -194,6 +201,23 @@ async fn claim_launch(
 ) -> Result<OwnedPeerLaunch, PreissuedSessionReviewError> {
     match inventory {
         LaunchInventory::Preissued => Ok(OwnedPeerLaunch::from_preissued(ready, broker, js, peer).await?),
+        LaunchInventory::Checked {
+            inventory,
+            expected_revision,
+        } => {
+            let assignments = TeamSessionAssignmentPublisher::open(js)
+                .await
+                .map_err(|_| TeamBindingError::Assignment)?;
+            Ok(OwnedPeerLaunch::from_preissued_inventory(
+                ready,
+                broker,
+                &assignments,
+                peer,
+                inventory,
+                expected_revision,
+            )
+            .await?)
+        }
         LaunchInventory::Owned(OwnedSessionAssignment { runtime, expires_at_ms }) => {
             // Match the preissued claim: refuse a broker that does
             // not pin this verified Ready route before ownership.
@@ -260,7 +284,7 @@ fn assign_enrolled_run(
 }
 
 async fn prepare_installed_peer<'a>(
-    inventory: LaunchInventory,
+    inventory: LaunchInventory<'_>,
     role: TurnRole<'a>,
     ready: &VerifiedReadyRoute,
     access: Arc<ApprovedPrimaryAccess>,
@@ -483,7 +507,7 @@ where
         nats: &NatsConfig,
         js: &async_nats::jetstream::Context,
         review: PreissuedSessionReview,
-        inventory: LaunchInventory,
+        inventory: LaunchInventory<'_>,
         role: TurnRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
@@ -699,12 +723,12 @@ where
         .await
     }
 
-    async fn run_installed_turn(
+    pub(super) async fn run_installed_turn(
         self,
         nats: &NatsConfig,
         js: &async_nats::jetstream::Context,
         review: PreissuedSessionReview,
-        inventory: LaunchInventory,
+        inventory: LaunchInventory<'_>,
         role: TurnRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {

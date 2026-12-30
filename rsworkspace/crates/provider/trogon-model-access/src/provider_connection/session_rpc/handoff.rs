@@ -1,18 +1,24 @@
 //! Typed role dispatch for one supervised Team Session handoff.
 
+use std::num::NonZeroU64;
+
 use trogon_decider_runtime::{StreamAppend, StreamRead};
 use trogon_nats::NatsConfig;
 use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
 use trogon_session_store::{SessionFactCodec, SessionKey};
+use trogon_team_nats::TeamRuntimeInventory;
 use trogon_team_rpc::DirectAssignment;
 
 use super::super::validation::session::{ApprovedLaunch, ReadyEvidenceReader, SenderRecoveryJournal};
+use super::preissued_review::{LaunchInventory, TurnRole};
 use super::{
     ManagedSessionWorker, OwnedSessionAssignment, PreissuedAssignment, PreissuedSessionReview,
     PreissuedSessionReviewError, SenderReconnect,
 };
 
 /// Only the deployment owner can select a role and its correlation pins.
+/// For a new enrollment, supply the assignment issuer's revision alongside
+/// read access to both runtime owners. The Session turn revision is unrelated.
 pub enum HandoffRole<'a> {
     /// Retain the request before dispatch and consume its correlated reply.
     Sender {
@@ -20,12 +26,16 @@ pub enum HandoffRole<'a> {
         review: PreissuedSessionReview,
         assignment: DirectAssignment,
         journal: &'a SenderRecoveryJournal,
+        inventory: &'a TeamRuntimeInventory,
+        expected_revision: NonZeroU64,
     },
     /// Receive a pinned assignment under the owner's autonomous or signed review policy.
     Recipient {
         rpc: &'a NatsConfig,
         review: PreissuedSessionReview,
         assignment: PreissuedAssignment,
+        inventory: &'a TeamRuntimeInventory,
+        expected_revision: NonZeroU64,
     },
     /// Confirm a sealed completion without sending again or starting an ACP responder.
     RecoverSender {
@@ -83,31 +93,44 @@ where
         role: HandoffRole<'_>,
         shutdown: impl Future<Output = ()>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
-        match role {
+        let (rpc, review, inventory, expected_revision, turn) = match role {
             HandoffRole::Recipient {
                 rpc,
                 review,
                 assignment,
-            } => Box::pin(self.run_preissued_session_assignment_once(rpc, team, review, assignment, shutdown)).await,
+                inventory,
+                expected_revision,
+            } => (rpc, review, inventory, expected_revision, TurnRole::from(assignment)),
             HandoffRole::Sender {
                 rpc,
                 review,
                 assignment,
                 journal,
-            } => {
-                Box::pin(self.run_journaled_session_reply_once(rpc, team, review, assignment, journal, shutdown)).await
-            }
+                inventory,
+                expected_revision,
+            } => (
+                rpc,
+                review,
+                inventory,
+                expected_revision,
+                TurnRole::Sender(assignment, Some(journal)),
+            ),
             HandoffRole::RecoverSender { journal, connection } => {
                 tokio::pin!(shutdown);
-                tokio::select! {
+                return tokio::select! {
                     biased;
                     () = &mut shutdown => Ok(None),
                     result = Box::pin(
                         self.recover_journaled_session_reply_once(team, journal, connection),
                     ) => result.map(Some),
-                }
+                };
             }
-        }
+        };
+        let checked = LaunchInventory::Checked {
+            inventory,
+            expected_revision,
+        };
+        Box::pin(self.run_installed_turn(rpc, team, review, checked, turn, shutdown)).await
     }
 
     /// Dispatch one owner-issued handoff by typed role. Only `Ok(Some(()))`
