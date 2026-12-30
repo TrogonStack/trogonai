@@ -20,7 +20,7 @@ use super::profile::{InvalidationProfile, ProfileError};
 /// Failure while binding or publishing a Session sealing-key invalidation.
 #[derive(Debug, thiserror::Error)]
 pub enum ProtectedInvalidationError {
-    #[error("only a SESSION_EVENTS stream series with a checksummed account NKey is supported")]
+    #[error("only a checksummed account NKey series for the bound stream is supported")]
     Series,
     #[error("the sealing key invalidation stream does not meet its protected KV profile")]
     Configuration,
@@ -81,11 +81,24 @@ impl ProtectedInvalidationPublisher {
         Self::open(context, replicas).await
     }
 
-    /// Writes versioned `KEY_USE_DENIED` for `series` and returns the acknowledged
-    /// revision. Fails closed when the profile weakens or the stream incarnation
-    /// changes before or after the put, and when the put is not acknowledged.
+    /// Writes versioned `KEY_USE_DENIED` for a Session `series` and returns the
+    /// acknowledged revision. Fails closed when the profile weakens or the stream
+    /// incarnation changes before or after the put, and when the put is not
+    /// acknowledged.
     pub async fn publish_key_use_denied(&self, series: &SeriesId) -> Result<u64, ProtectedInvalidationError> {
-        let key = series_key(series)?;
+        self.publish_key_use_denied_for_stream(series, SESSION_EVENTS_STREAM)
+            .await
+    }
+
+    /// Writes versioned `KEY_USE_DENIED` for a series whose store token is
+    /// `expected_stream`. Public Session publication stays `SESSION_EVENTS`-only;
+    /// journal invalidation uses this privately with a boot-pinned journal stream.
+    pub(crate) async fn publish_key_use_denied_for_stream(
+        &self,
+        series: &SeriesId,
+        expected_stream: &str,
+    ) -> Result<u64, ProtectedInvalidationError> {
+        let key = series_key(series, expected_stream)?;
         let value = encode_key_use_denied()?;
         self.profile.inspect(&self.context, &self.scope).await?;
         let revision = self
@@ -120,8 +133,8 @@ impl ProtectedInvalidationPublisher {
     }
 }
 
-fn series_key(series: &SeriesId) -> Result<String, ProtectedInvalidationError> {
-    if !matches!(series.store(), StoreName::Stream(stream) if stream.as_str() == SESSION_EVENTS_STREAM) {
+pub(crate) fn series_key(series: &SeriesId, expected_stream: &str) -> Result<String, ProtectedInvalidationError> {
+    if !matches!(series.store(), StoreName::Stream(stream) if stream.as_str() == expected_stream) {
         return Err(ProtectedInvalidationError::Series);
     }
     if !KeyPair::from_public_key(series.tenant().as_str()).is_ok_and(|key| key.key_pair_type() == KeyPairType::Account)

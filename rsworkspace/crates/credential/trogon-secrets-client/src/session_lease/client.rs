@@ -16,12 +16,9 @@ use trogonai_proto::sealing::v1::session_lease_request;
 use trogonai_proto::sealing::v1::{
     DataKeySeriesId, SealSessionLeaseRequest, SessionLeaseGrant, SessionLeaseKey, SessionLeaseRequest,
 };
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
 
-use super::constants::{
-    MAX_LIFETIME, MAX_REQUEST_BYTES, MAX_XKEY_BOX_BYTES, MIN_LIFETIME, MIN_XKEY_BOX_BYTES, REQUIRED_CUTOVER_SEQUENCE,
-    SESSION_EVENTS_STORE, XKV1_PREFIX,
-};
+use super::constants::{MAX_REQUEST_BYTES, REQUIRED_CUTOVER_SEQUENCE, SESSION_EVENTS_STORE};
 use super::session_lease_inbox_prefix;
 use super::session_lease_subject;
 use super::wire::SessionLeaseWire;
@@ -29,7 +26,9 @@ use super::{
     SessionInvalidationWatermark, SessionLeaseClientConfig, SessionLeaseError, SessionLeaseOperation,
     SessionLeaseRefusalReason,
 };
-use crate::ServiceXkey;
+use crate::sealing_lease_transport::{
+    GrantBoxError, grant_lifetime_secs, open_xkv1_grant, share_wraps_within_lease_bounds, xkv1_box_framing_ok,
+};
 
 /// Asks the secrets service for one SESSION_EVENTS sealing lease over core
 /// NATS request/reply.
@@ -204,11 +203,15 @@ where
             }
             sealing_lease_reply::Outcome::XkeySealedGrant(sealed) => sealed,
         };
-        if !sealed.starts_with(XKV1_PREFIX) || sealed.len() < MIN_XKEY_BOX_BYTES || sealed.len() > MAX_XKEY_BOX_BYTES {
+        if !xkv1_box_framing_ok(&sealed) {
             return Err(SessionLeaseError::MalformedReply);
         }
 
-        let opened = open_grant_box(&requester, self.config.service_xkey(), &sealed)?;
+        let opened = match open_xkv1_grant(&requester, self.config.service_xkey(), &sealed) {
+            Ok(opened) => opened,
+            Err(GrantBoxError::Unseal) => return Err(SessionLeaseError::Unseal),
+            Err(GrantBoxError::TooLarge) => return Err(SessionLeaseError::MalformedReply),
+        };
         let mut grant = wire.decode_grant(&opened)?;
         drop(opened);
         let result = (|| {
@@ -274,42 +277,18 @@ fn session_events_series(tenant: &str) -> SeriesId {
     SeriesId::new(tenant, StoreName::from(store))
 }
 
-fn open_grant_box(
-    requester: &XKey,
-    service: &ServiceXkey,
-    sealed: &[u8],
-) -> Result<Zeroizing<Vec<u8>>, SessionLeaseError> {
-    let opened = Zeroizing::new(
-        requester
-            .open(sealed, service.key())
-            .map_err(|_| SessionLeaseError::Unseal)?,
-    );
-    if opened.len() > super::constants::MAX_GRANT_BYTES {
-        return Err(SessionLeaseError::MalformedReply);
-    }
-    Ok(opened)
-}
-
 fn grant_lifetime(grant: &SessionLeaseGrant) -> Result<Duration, SessionLeaseError> {
     let lifetime = grant.lifetime.as_option().ok_or(SessionLeaseError::MalformedReply)?;
     let lifetime = Duration::try_from(lifetime.clone()).map_err(|_| SessionLeaseError::MalformedReply)?;
-    if lifetime < MIN_LIFETIME || lifetime > MAX_LIFETIME {
-        return Err(SessionLeaseError::MalformedReply);
-    }
-    Ok(lifetime)
+    grant_lifetime_secs(lifetime).ok_or(SessionLeaseError::MalformedReply)
 }
 
 fn validate_wraps(wraps: &ShareWraps) -> Result<(), SessionLeaseError> {
-    let shares = wraps.as_slice();
-    if !(1..=2).contains(&shares.len())
-        || matches!(shares, [a, b] if a.kek_ref() == b.kek_ref())
-        || shares
-            .iter()
-            .any(|share| share.kek_ref().as_str().len() > 4096 || share.wrapped_dek().as_bytes().len() > 65_536)
-    {
-        return Err(SessionLeaseError::GrantMismatch);
+    if share_wraps_within_lease_bounds(wraps) {
+        Ok(())
+    } else {
+        Err(SessionLeaseError::GrantMismatch)
     }
-    Ok(())
 }
 
 fn parse_seal_grant(grant: &SessionLeaseGrant, expected_series: &SeriesId) -> Result<SealLease, SessionLeaseError> {

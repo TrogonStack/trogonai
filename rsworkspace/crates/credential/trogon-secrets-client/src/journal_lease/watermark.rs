@@ -1,0 +1,1 @@
+pub use trogon_sealing::InvalidationWatermark as JournalInvalidationWatermark;

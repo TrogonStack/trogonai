@@ -1,14 +1,18 @@
 //! Write-once sealed commands for a pending generation. Only an authorized
 //! Session append establishes a completed turn.
 
-#[cfg(any(test, feature = "trusted-acp-peer"))]
 mod constants;
+mod retained;
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 mod sender_recovery;
 mod shared;
 
-#[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use constants::SENDER_RECOVERY_STREAM;
+pub use retained::{
+    DEFAULT_MAX_PREFIX_SCAN as JOURNAL_DEFAULT_MAX_PREFIX_SCAN, OldestRetainedJournalGeneration,
+    OldestRetainedJournalGenerationError, OldestRetainedJournalGenerationReader, oldest_retained_journal_generation,
+    primary_completion_series, sender_recovery_series,
+};
 #[cfg(any(test, feature = "trusted-acp-peer"))]
 pub use sender_recovery::{SenderRecoveryJournal, sender_recovery_subjects};
 

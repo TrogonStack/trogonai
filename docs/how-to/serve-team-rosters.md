@@ -625,6 +625,22 @@ and checks launch authority before and after compilation. It opens the
 source watches and calls the same paired supervisor. The host still
 supplies the trusted inventory and credentials for each worker.
 
+To use [provider journal leases](../reference/provider-journal-leases.md),
+run this pair inside Model Access's
+`provider_connection::monitored_journal::HandoffJournalConnections::run`.
+Pass the authenticated tenant and the same shutdown token to the journal
+supervisor. Use a separate primary completion principal for each worker.
+Give the sender its own recovery grant. Each connection needs access to
+the existing journal stream, its own lease client and a read-only
+invalidation monitor. The recipient must have no recovery grant.
+
+In the callback, set each turn host's `completions` to its corresponding
+journal and borrow `recovery` for the sender role. Keep the whole exchange
+inside the callback. The outer result confirms whether the journal
+supervisor finished the callback. Check the inner handoff result separately.
+If either supervisor returns no confirmation, reconcile the original
+delivery before starting another attempt.
+
 For separate supervisors, run `MonitoredSessionWriter::run_preissued_handoff`
 on each side. Also use that single-worker entry point for `RecoverSender`.
 Never start another pair to recover an uncertain outcome.

@@ -7,10 +7,12 @@ include!("trogonai.platform.sealing.v1.data_key_ref.rs");
 include!("trogonai.platform.sealing.v1.wrapping_algorithm.rs");
 include!("trogonai.platform.sealing.v1.dek_wrap.rs");
 include!("trogonai.platform.sealing.v1.files_generation_record.rs");
+include!("trogonai.platform.sealing.v1.journal_generation_record.rs");
+include!("trogonai.platform.sealing.v1.sealing_lease.rs");
+include!("trogonai.platform.sealing.v1.journal_lease.rs");
 include!("trogonai.platform.sealing.v1.sealing_algorithm.rs");
 include!("trogonai.platform.sealing.v1.sealed_content.rs");
 include!("trogonai.platform.sealing.v1.sealing_key_invalidation.rs");
-include!("trogonai.platform.sealing.v1.sealing_lease.rs");
 include!("trogonai.platform.sealing.v1.session_generation_record.rs");
 include!("trogonai.platform.sealing.v1.session_lease.rs");
 #[allow(
@@ -31,6 +33,7 @@ pub mod __buffa {
         #[allow(unused_imports)]
         use super::*;
         include!("trogonai.platform.sealing.v1.sealing_lease.__oneof.rs");
+        include!("trogonai.platform.sealing.v1.journal_lease.__oneof.rs");
         include!("trogonai.platform.sealing.v1.session_lease.__oneof.rs");
     }
     /// Register this package's `Any` type entries and extension entries.
@@ -40,8 +43,7 @@ pub mod __buffa {
         reg.register_json_any(super::__DATA_KEY_REF_JSON_ANY);
         reg.register_json_any(super::__DEK_WRAP_JSON_ANY);
         reg.register_json_any(super::__FILES_GENERATION_RECORD_JSON_ANY);
-        reg.register_json_any(super::__SEALED_CONTENT_JSON_ANY);
-        reg.register_json_any(super::__SEALING_KEY_INVALIDATION_JSON_ANY);
+        reg.register_json_any(super::__JOURNAL_GENERATION_RECORD_JSON_ANY);
         reg.register_json_any(super::__SEALING_LEASE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SEAL_LEASE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SEALING_LEASE_KEY_JSON_ANY);
@@ -49,6 +51,12 @@ pub mod __buffa {
         reg.register_json_any(super::__SEALING_LEASE_FAILURE_JSON_ANY);
         reg.register_json_any(super::__SEALING_LEASE_GRANT_JSON_ANY);
         reg.register_json_any(super::__SEAL_LEASE_RESERVATION_JSON_ANY);
+        reg.register_json_any(super::__JOURNAL_LEASE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__SEAL_JOURNAL_LEASE_REQUEST_JSON_ANY);
+        reg.register_json_any(super::__JOURNAL_LEASE_KEY_JSON_ANY);
+        reg.register_json_any(super::__JOURNAL_LEASE_GRANT_JSON_ANY);
+        reg.register_json_any(super::__SEALED_CONTENT_JSON_ANY);
+        reg.register_json_any(super::__SEALING_KEY_INVALIDATION_JSON_ANY);
         reg.register_json_any(super::__SESSION_GENERATION_RECORD_JSON_ANY);
         reg.register_json_any(super::__SESSION_LEASE_REQUEST_JSON_ANY);
         reg.register_json_any(super::__SEAL_SESSION_LEASE_REQUEST_JSON_ANY);

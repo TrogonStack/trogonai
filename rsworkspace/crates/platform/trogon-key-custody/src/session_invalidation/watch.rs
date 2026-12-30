@@ -25,7 +25,7 @@ use super::state::{
 /// Failure while binding or running a Session invalidation watch.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionInvalidationWatchError {
-    #[error("only a SESSION_EVENTS stream series with a checksummed account NKey is supported")]
+    #[error("only a checksummed account NKey series for the bound stream is supported")]
     Series,
     #[error("the sealing key invalidation stream does not meet its protected KV profile")]
     Configuration,
@@ -185,7 +185,7 @@ impl SessionInvalidationWatch {
     ///
     /// Production requires at least three replicas.
     pub async fn bind(context: jetstream::Context, series: SeriesId) -> Result<Self, SessionInvalidationWatchError> {
-        Self::open(context, series, MINIMUM_REPLICAS).await
+        Self::open(context, series, SESSION_EVENTS_STREAM, MINIMUM_REPLICAS).await
     }
 
     /// Test/support binding that may lower the replica floor against a single-node JetStream.
@@ -198,7 +198,33 @@ impl SessionInvalidationWatch {
         if replicas < 1 {
             return Err(SessionInvalidationWatchError::Configuration);
         }
-        Self::open(context, series, replicas).await
+        Self::open(context, series, SESSION_EVENTS_STREAM, replicas).await
+    }
+
+    /// Opens an existing protected bucket for one series whose store token is `expected_stream`.
+    ///
+    /// Public Session constructors stay `SESSION_EVENTS`-only; journal invalidation uses this
+    /// privately with a boot-pinned provider journal stream name.
+    pub(crate) async fn bind_for_stream(
+        context: jetstream::Context,
+        series: SeriesId,
+        expected_stream: &'static str,
+    ) -> Result<Self, SessionInvalidationWatchError> {
+        Self::open(context, series, expected_stream, MINIMUM_REPLICAS).await
+    }
+
+    /// Test/support binding for a non-Session stream against a single-node JetStream.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) async fn bind_for_stream_with_replicas(
+        context: jetstream::Context,
+        series: SeriesId,
+        expected_stream: &'static str,
+        replicas: usize,
+    ) -> Result<Self, SessionInvalidationWatchError> {
+        if replicas < 1 {
+            return Err(SessionInvalidationWatchError::Configuration);
+        }
+        Self::open(context, series, expected_stream, replicas).await
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -210,6 +236,7 @@ impl SessionInvalidationWatch {
     async fn open(
         context: jetstream::Context,
         series: SeriesId,
+        expected_stream: &str,
         replicas: usize,
     ) -> Result<Self, SessionInvalidationWatchError> {
         #[cfg(not(any(test, feature = "test-support")))]
@@ -217,7 +244,7 @@ impl SessionInvalidationWatch {
             return Err(SessionInvalidationWatchError::Configuration);
         }
 
-        let key = series_key(&series)?;
+        let key = series_key(&series, expected_stream)?;
         let kv_key = NativeKvKey::new(key.as_str()).map_err(|_| SessionInvalidationWatchError::Configuration)?;
         let bucket = NatsToken::new(SEALING_KEY_INVALIDATIONS_BUCKET)
             .map_err(|_| SessionInvalidationWatchError::Configuration)?;
@@ -504,8 +531,8 @@ enum LiveOutcome {
     Done,
 }
 
-fn series_key(series: &SeriesId) -> Result<String, SessionInvalidationWatchError> {
-    if !matches!(series.store(), StoreName::Stream(stream) if stream.as_str() == SESSION_EVENTS_STREAM) {
+pub(crate) fn series_key(series: &SeriesId, expected_stream: &str) -> Result<String, SessionInvalidationWatchError> {
+    if !matches!(series.store(), StoreName::Stream(stream) if stream.as_str() == expected_stream) {
         return Err(SessionInvalidationWatchError::Series);
     }
     if !KeyPair::from_public_key(series.tenant().as_str()).is_ok_and(|key| key.key_pair_type() == KeyPairType::Account)
