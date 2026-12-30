@@ -48,6 +48,7 @@ impl ManagedSession {
         let js = &self.js;
         let author = self.verify(routes).await.unwrap();
         let review = reviewer.verify(review_routes).await.unwrap();
+        let before = spend::observe(self, reviewer).await;
         let reviewer_id = &review.identity().agent_revision().agent_id;
         let project = &author.identity().project_id().value;
         let (lead_runtime, review_runtime) =
@@ -952,7 +953,8 @@ impl ManagedSession {
         }
         assert_eq!(lead_pin.expected.get().is_some(), lead_runs);
         assert_eq!(review_pin.expected.get().is_some(), review_runs);
-        spend::check(self, reviewer, lead_runs, review_runs).await;
+        let after = spend::observe(self, reviewer).await;
+        spend::check(&before, &after, [lead_runs, review_runs]);
         // Read the durable command streams after both workers have stopped.
         for (prefix, runs) in [("checkout_lead", lead_runs), ("checkout_reviewer", review_runs)] {
             if !runs {
