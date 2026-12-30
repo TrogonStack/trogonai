@@ -2,8 +2,8 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-#[path = "hosted_acp/policy.rs"]
-mod policy;
+#[path = "hosted_acp/policy_tests.rs"]
+mod policy_tests;
 mod support;
 
 use std::collections::VecDeque;

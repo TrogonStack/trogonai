@@ -9,8 +9,8 @@
 #[path = "support/native_image_disk.rs"]
 mod native_image_disk;
 mod support;
-#[path = "terminal_mcp_component/turns.rs"]
-mod turns;
+#[path = "terminal_mcp_component/turns_tests.rs"]
+mod turns_tests;
 
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
