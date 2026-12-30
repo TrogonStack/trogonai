@@ -118,6 +118,13 @@ pub(crate) fn failure(error: &str, path: &str) -> String {
         .to_json()
 }
 
+/// The body a read sends when the operating system refused a read the host
+/// admitted: the native tool's words, so the model is told the OS, not the
+/// permission policy, is what denied it.
+pub(crate) fn access_denied(path: &str) -> String {
+    ExecutionFailure::access_denied(tool_name(), std::path::Path::new(path), "AccessDenied").to_json()
+}
+
 /// The body a read sends when the target is not a regular file.
 pub(crate) fn not_a_regular_file(path: &str) -> String {
     ExecutionFailure::new(tool_name(), "read_file requires a regular file")
