@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 
 import type { HandoffEntry } from './activity-client';
 import type { SessionInputClient, SessionInputView } from './session-input-client';
-import { sessionInputExpired, useSessionInputExpired } from './session-input-display';
+import { formatSessionInputRemaining, sessionInputExpired, useSessionInputNow } from './session-input-display';
 
 const concurrency = 3;
 const scanLimit = 100;
@@ -21,15 +21,18 @@ type Props = {
   onUnauthenticated: () => void;
 };
 
+function compareMatches(a: Match, b: Match): number {
+  if (a.expiresAtMs !== b.expiresAtMs) return a.expiresAtMs < b.expiresAtMs ? -1 : 1;
+  return a.handoffId < b.handoffId ? -1 : a.handoffId > b.handoffId ? 1 : 0;
+}
+
 export function PendingSessionReviews({ projectId, teamId, choices, client, onOpen, onUnauthenticated }: Props) {
   const active = useRef<AbortController | null>(null);
   const [status, setStatus] = useState<'idle' | 'checking' | 'complete' | 'incomplete'>('idle');
   const [matches, setMatches] = useState<Match[]>([]);
-  const earliest = matches.reduce<bigint | undefined>(
-    (time, match) => (time === undefined || match.expiresAtMs < time ? match.expiresAtMs : time),
-    undefined,
-  );
-  const expired = useSessionInputExpired(earliest);
+  const earliest = matches[0]?.expiresAtMs;
+  const nowMs = useSessionInputNow(earliest);
+  const expired = earliest !== undefined && sessionInputExpired(earliest, nowMs);
 
   useEffect(() => () => active.current?.abort(), []);
   useEffect(() => {
@@ -65,7 +68,7 @@ export function PendingSessionReviews({ projectId, teamId, choices, client, onOp
             incomplete = true;
           } else if (view.state === 'pending' && !sessionInputExpired(view.expiresAtMs, Date.now())) {
             const match = { handoffId, expiresAtMs: view.expiresAtMs };
-            setMatches((current) => [...current, match]);
+            setMatches((current) => [...current, match].sort(compareMatches));
           }
         } catch (error) {
           if (signal.aborted) return;
@@ -107,21 +110,25 @@ export function PendingSessionReviews({ projectId, teamId, choices, client, onOp
             : 'No pending reviews found on this page.')}
       </p>
       {matches.map(({ handoffId, expiresAtMs }) => (
-        <Button
-          key={handoffId}
-          type="button"
-          variant="outline"
-          size="sm"
-          className="h-auto max-w-full wrap-anywhere whitespace-normal"
-          onClick={() => {
-            if (!sessionInputExpired(expiresAtMs, Date.now())) {
-              cancel();
-              onOpen(handoffId);
-            }
-          }}
-        >
-          Open review for {handoffId}
-        </Button>
+        <div key={handoffId} className="flex max-w-full flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-auto max-w-full wrap-anywhere whitespace-normal"
+            onClick={() => {
+              if (!sessionInputExpired(expiresAtMs, Date.now())) {
+                cancel();
+                onOpen(handoffId);
+              }
+            }}
+          >
+            Open review for {handoffId}
+          </Button>
+          <p className="text-muted-foreground text-sm tabular-nums">
+            {formatSessionInputRemaining(expiresAtMs, nowMs)}
+          </p>
+        </div>
       ))}
     </section>
   );

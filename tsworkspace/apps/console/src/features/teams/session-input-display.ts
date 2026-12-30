@@ -1,5 +1,5 @@
 import { Code } from '@connectrpc/connect';
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { type SessionInputChoice, type SessionInputDecision, type SessionInputState } from './session-input-client';
 
@@ -55,6 +55,39 @@ export function formatSessionInputExpiry(expiresAtMs: bigint): string {
 
 export function sessionInputExpired(expiresAtMs: bigint, nowMs: number): boolean {
   return BigInt(nowMs) >= expiresAtMs;
+}
+
+export function formatSessionInputRemaining(expiresAtMs: bigint, nowMs: number): string {
+  const remaining = expiresAtMs - BigInt(nowMs);
+  const seconds = remaining > 0n ? (remaining + 999n) / 1000n : 0n;
+  return `${seconds} s remaining`;
+}
+
+// Share one timer across the list and wake at the nearest deadline even between ticks.
+export function useSessionInputNow(expiresAtMs: bigint | undefined): number {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (expiresAtMs === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      const now = Date.now();
+      setNowMs(now);
+      const remaining = Number(expiresAtMs) - now;
+      if (remaining <= 0) return;
+      timer = setTimeout(arm, Math.min(1000, remaining));
+    };
+    arm();
+    const onFocus = () => {
+      clearTimeout(timer);
+      arm();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [expiresAtMs]);
+  return nowMs;
 }
 
 export function useSessionInputExpired(expiresAtMs: bigint | undefined) {

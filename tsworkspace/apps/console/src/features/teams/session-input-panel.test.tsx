@@ -983,3 +983,59 @@ it('checks at most one hundred eligible handoffs per Find click', async () => {
   expect(await screen.findByRole('button', { name: 'Open review for scan-1' })).toBeVisible();
   expect(await screen.findByRole('button', { name: 'Open review for scan-100' })).toBeVisible();
 });
+
+it('orders pending reviews by deadline then ID and opens only freshly loaded choices', async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const early = BigInt(start + 2_500);
+  const late = BigInt(start + 5_000);
+  const release = new Map<string, (view: SessionInputView) => void>();
+  const client = mockClient({
+    getSessionInput: vi.fn(({ handoffId }) => {
+      if (release.has(handoffId)) {
+        return Promise.resolve(input({ handoffId, requestId: 'req-late-open', expiresAtMs: late }));
+      }
+      return new Promise<SessionInputView>((resolve) => {
+        release.set(handoffId, resolve);
+      });
+    }),
+  });
+  render(page({ client, entries: ['late', 'zeta', 'alpha'].map((handoffId) => entry({ handoffId })) }));
+  fireEvent.click(screen.getByRole('button', { name: 'Find pending reviews' }));
+  expect(release.size).toBe(3);
+  await act(async () => {
+    release.get('late')?.(input({ handoffId: 'late', expiresAtMs: late }));
+  });
+  expect(screen.getByRole('button', { name: 'Open review for late' })).toBeVisible();
+  expect(screen.getByText('5 s remaining')).toBeVisible();
+
+  await act(async () => {
+    release.get('zeta')?.(input({ handoffId: 'zeta', expiresAtMs: early }));
+    release.get('alpha')?.(input({ handoffId: 'alpha', expiresAtMs: early }));
+  });
+  const opens = () => screen.getAllByRole('button', { name: /^Open review for / });
+  expect(opens().map((button) => button.textContent)).toEqual([
+    'Open review for alpha',
+    'Open review for zeta',
+    'Open review for late',
+  ]);
+  expect(screen.getAllByText('3 s remaining')).toHaveLength(2);
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(screen.getAllByText('2 s remaining')).toHaveLength(2);
+  expect(screen.getByText('4 s remaining')).toBeVisible();
+
+  await act(() => vi.advanceTimersByTimeAsync(1_500));
+  expect(opens()).toHaveLength(1);
+  expect(screen.getByText('3 s remaining')).toBeVisible();
+  expect(client.getSessionInput).toHaveBeenCalledTimes(3);
+  fireEvent.click(screen.getByRole('button', { name: 'Open review for late' }));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  const current = within(screen.getByRole('region', { name: 'Current review choice' }));
+  expect(current.getByText('req-late-open')).toBeVisible();
+  expect(current.getByRole('timer')).toHaveTextContent('3 s remaining');
+  expect(client.getSessionInput).toHaveBeenCalledTimes(4);
+  await act(() => vi.advanceTimersByTimeAsync(2_499));
+  expect(current.queryByRole('timer')).toBeNull();
+  expect(current.queryByRole('button', { name: 'Security' })).toBeNull();
+  expect(client.answerSessionInput).not.toHaveBeenCalled();
+});
