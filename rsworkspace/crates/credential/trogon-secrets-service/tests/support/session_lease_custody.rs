@@ -16,7 +16,13 @@ use trogon_secrets_service::broker_token_envelope::{
 };
 use zeroize::Zeroizing;
 
-use super::{key, purpose, tenant_id};
+fn purpose() -> KeyPurpose {
+    KeyPurpose::new("sealing").expect("purpose")
+}
+
+fn key(name: &str) -> KeyRef {
+    KeyRef::new(name).expect("key ref")
+}
 
 #[derive(Clone, Default)]
 pub(super) struct FakeHistory {
@@ -132,17 +138,17 @@ impl UnwrapDek for SharedKms {
     }
 }
 
-pub(super) fn historical(generation: u32, key_ref: &KeyRef) -> HistoricalKey {
+fn historical(generation: u32, key_ref: &KeyRef) -> HistoricalKey {
     HistoricalKey {
         generation: NonZeroU32::new(generation).expect("generation"),
         key_ref: key_ref.clone(),
     }
 }
 
-pub(super) fn key_binding(key_ref: &KeyRef, state: KeyState) -> KeyBinding {
+fn key_binding(tenant: &TenantId, key_ref: &KeyRef, state: KeyState) -> KeyBinding {
     KeyBinding::new(
         key_ref.clone(),
-        tenant_id(),
+        tenant.clone(),
         purpose(),
         state,
         KeyAdmission::Enabled,
@@ -151,7 +157,9 @@ pub(super) fn key_binding(key_ref: &KeyRef, state: KeyState) -> KeyBinding {
     )
 }
 
+/// Install the platform sealing key for the supplied tenant into the fixture custody adapters.
 pub(super) fn install_platform(
+    tenant: &TenantId,
     history: &FakeHistory,
     tiers: &FakeTiers,
     admission: &FixtureAdmission,
@@ -160,9 +168,9 @@ pub(super) fn install_platform(
     let platform = key("platform-key");
     history.lock().push(historical(1, &platform));
     tiers.insert(&platform, TenantKeyTier::Platform);
-    admission.insert(key_binding(&platform, KeyState::Active));
+    admission.insert(key_binding(tenant, &platform, KeyState::Active));
     kms.0
-        .install_key(platform.clone(), tenant_id(), purpose(), Zeroizing::new([9u8; 32]))
+        .install_key(platform.clone(), tenant.clone(), purpose(), Zeroizing::new([9u8; 32]))
         .expect("install platform");
     platform
 }

@@ -1,0 +1,78 @@
+//! Typed role dispatch for one supervised Team Session handoff.
+
+use trogon_decider_runtime::{StreamAppend, StreamRead};
+use trogon_nats::NatsConfig;
+use trogon_session_plan::{ManagedPlanSourceLease, PlanOwners};
+use trogon_session_store::{SessionFactCodec, SessionKey};
+use trogon_team_rpc::DirectAssignment;
+
+use super::super::validation::session::{ApprovedLaunch, ReadyEvidenceReader, SenderRecoveryJournal};
+use super::{
+    ManagedSessionWorker, PreissuedAssignment, PreissuedSessionReview, PreissuedSessionReviewError, SenderReconnect,
+};
+
+/// Only the deployment owner can select a role and its correlation pins.
+pub enum HandoffRole<'a> {
+    /// Retain the request before dispatch and consume its correlated reply.
+    Sender {
+        rpc: &'a NatsConfig,
+        review: PreissuedSessionReview,
+        assignment: DirectAssignment,
+        journal: &'a SenderRecoveryJournal,
+    },
+    /// Receive a pinned assignment under the owner's autonomous or signed review policy.
+    Recipient {
+        rpc: &'a NatsConfig,
+        review: PreissuedSessionReview,
+        assignment: PreissuedAssignment,
+    },
+    /// Confirm a sealed completion without sending again or starting an ACP responder.
+    RecoverSender {
+        journal: &'a SenderRecoveryJournal,
+        connection: SenderReconnect,
+    },
+}
+
+impl<S, O, C, E> ManagedSessionWorker<S, O, C, E, ApprovedLaunch>
+where
+    E: ReadyEvidenceReader + 'static,
+    S: StreamRead<SessionKey> + StreamAppend<SessionKey> + 'static,
+    O: PlanOwners<PlanLease: ManagedPlanSourceLease> + 'static,
+    C: SessionFactCodec + 'static,
+{
+    /// Dispatch one supervised handoff by typed role. Only `Ok(Some(()))`
+    /// confirms protocol completion, including a signed decline. Cancellation
+    /// can return `Ok(None)` after a durable effect. Reconcile before retrying.
+    pub async fn run_handoff_once(
+        self,
+        team: &async_nats::jetstream::Context,
+        role: HandoffRole<'_>,
+        shutdown: impl Future<Output = ()>,
+    ) -> Result<Option<()>, PreissuedSessionReviewError> {
+        match role {
+            HandoffRole::Recipient {
+                rpc,
+                review,
+                assignment,
+            } => Box::pin(self.run_preissued_session_assignment_once(rpc, team, review, assignment, shutdown)).await,
+            HandoffRole::Sender {
+                rpc,
+                review,
+                assignment,
+                journal,
+            } => {
+                Box::pin(self.run_journaled_session_reply_once(rpc, team, review, assignment, journal, shutdown)).await
+            }
+            HandoffRole::RecoverSender { journal, connection } => {
+                tokio::pin!(shutdown);
+                tokio::select! {
+                    biased;
+                    () = &mut shutdown => Ok(None),
+                    result = Box::pin(
+                        self.recover_journaled_session_reply_once(team, journal, connection),
+                    ) => result.map(Some),
+                }
+            }
+        }
+    }
+}

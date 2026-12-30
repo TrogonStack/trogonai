@@ -475,9 +475,36 @@ source access and the plan before dispatch.
 
 ### Approve both sides of a managed handoff
 
-Build with `trusted-acp-peer`. Attach two managed workers as above, each
-with its own Ready Session, preissued assignment and fresh turn ID.
-Keep the turn issuer separate from the workers.
+Enable `trusted-acp-peer` in the gateway library. Run
+`MonitoredSessionWriter::run_preissued_handoff` for each side with a
+`MonitoredHandoff` from the gateway's `monitored_session_writer` module.
+Supply the monitor and writer identities described above, a restricted
+Team store connection, Session storage and the worker's managed assignment.
+Each side needs its own Ready Session, preissued assignment and fresh turn
+ID. Keep the turn issuer separate from the workers.
+
+Choose the role before reading any message. Give both active roles a
+Session RPC configuration and a `PreissuedSessionReview` with separate
+Peer and ACP responder connections.
+
+- Use `HandoffRole::Recipient` with the expected sender and either
+  `SignedReview` or `Autonomous`.
+- Use `HandoffRole::Sender` with the direct assignment and a
+  `SenderRecoveryJournal` backed by its own sealing authority.
+- After losing a sender, use `HandoffRole::RecoverSender` with the same
+  journal and a fresh `SenderReconnect`. Recovery requires the original
+  live claim and matching sealed completion. It cannot resend the message
+  or run the model.
+
+A result of `Ok(Some(()))` confirms the exchange. A signed decline also
+completes the exchange without running the reviewer model. Shutdown takes
+priority over resuming a pending callback, including sender recovery.
+Cancellation (`Ok(None)`) or a monitor failure can arrive after the broker
+commits an acknowledgment. Reconcile delivery before retrying. Never
+resend a request solely because the worker stopped.
+
+If you manage the writer watch directly, keep the following calls inside
+the monitored callback.
 
 1. On the receiving worker, call
    `ManagedSessionWorker::run_preissued_session_assignment_once` with the
@@ -2817,7 +2844,11 @@ refuses to run without an adapter. It uses `DOCKER_HOST` when set and
 otherwise reads the active Docker context.
 
 Each check sends Quinn’s request to Remy and verifies the exact reply
-back at Quinn. The checks use separate Sessions and a disposable TLS broker.
+back at Quinn. A disposable TLS broker holds Team and Session history.
+A separate three-node TLS cluster serves Session sealing leases. The
+creator and supervisor use different identities. Every replacement
+supervisor opens a fresh invalidation watch before reading the Session.
+The key store and identity provider are local test fixtures.
 
 1. Remy answers without operator input.
 2. The Team host passes a signed review choice to Remy before the untrusted

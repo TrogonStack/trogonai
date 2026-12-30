@@ -20,6 +20,7 @@ const READY_PERSON: &str = "person.fixture";
 
 /// TLS JetStream broker for verified Ready Session to packaged Peer handoff tests.
 pub(crate) struct Broker {
+    pub(super) leases: Option<super::lease_fixture::LeaseFixture>,
     pub(super) server: TlsTestServer,
     pub(crate) account_id: String,
     service: KeyPair,
@@ -147,6 +148,14 @@ fn peer_acp_grants(caller: &str, publish: &mut Vec<String>, subscribe: &mut Vec<
 }
 
 impl Broker {
+    pub(in super::super::super) async fn creator_codec(&self) -> Option<super::super::super::history::Codec> {
+        let leases = self.leases.as_ref()?;
+        Some(super::super::super::history::Codec::Leased(
+            leases.creator_codec().await,
+            leases.kms.clone(),
+        ))
+    }
+
     pub(crate) async fn start() -> Self {
         Self::with_review_input(false).await
     }
@@ -268,6 +277,7 @@ impl Broker {
         );
         let server = TlsTestServer::start_with_configuration(&configuration).await;
         Self {
+            leases: None,
             server,
             account_id,
             service,

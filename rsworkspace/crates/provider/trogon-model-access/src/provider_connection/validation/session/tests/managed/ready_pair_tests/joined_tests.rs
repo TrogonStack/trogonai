@@ -86,8 +86,24 @@ async fn probe(client: &async_nats::Client, tenant: &str, person: &str) -> async
         .unwrap()
 }
 
+impl JoinedRpc {
+    fn is_managed(self) -> bool {
+        matches!(
+            self,
+            JoinedRpc::ManagedLostSenderResponse
+                | JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedAssignedBothAutonomous
+                | JoinedRpc::ManagedAssignedDecline
+                | JoinedRpc::ManagedAssignedWithdrawn
+                | JoinedRpc::ManagedOwnedBoth
+                | JoinedRpc::ManagedOwnedBothAutonomous
+                | JoinedRpc::ManagedLostSenderWorkerHostReplace
+        )
+    }
+}
+
 async fn check(case: JoinedRpc) {
-    let broker = Broker::with_review_input(matches!(
+    let mut broker = Broker::with_review_input(matches!(
         case,
         JoinedRpc::SignedReview
             | JoinedRpc::GuestReview
@@ -107,12 +123,19 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::DeclineReview
     ))
     .await;
+    if case.is_managed() {
+        let tenant = crate::provider_connection::validation::session::TenantAccount::parse(&broker.account_id).unwrap();
+        broker.leases = Some(Box::pin(super::lease_fixture::LeaseFixture::start(&tenant)).await);
+    }
     Box::pin(run_managed_session(
         Some(measured_guest()),
         Endpoint::OpenAi,
         Check::ReadyPairJoinedRpc(&broker, case),
     ))
     .await;
+    if let Some(leases) = broker.leases {
+        leases.stop().await;
+    }
 }
 
 #[tokio::test]

@@ -62,7 +62,7 @@ pub(in crate::provider_connection::validation::session::tests::managed) fn stora
     session_rpc::SessionStorage {
         sessions: session.js.clone(),
         profile: trogon_session_store::SessionStreamProfile::new(
-            SESSION_STREAM,
+            session.history.codec.stream_name(),
             session.history.key.namespace().clone(),
             1,
         )
@@ -149,7 +149,11 @@ pub(in crate::provider_connection::validation::session::tests::managed) async fn
         .await
         .unwrap();
     let runtime = &runtime;
-    let stream = session.js.get_stream(SESSION_STREAM).await.unwrap();
+    let stream = session
+        .js
+        .get_stream(session.history.codec.stream_name())
+        .await
+        .unwrap();
     let count = async || stream.get_info().await.unwrap().state.messages;
     let before = count().await;
     let releases = custody.audit.releases().len();

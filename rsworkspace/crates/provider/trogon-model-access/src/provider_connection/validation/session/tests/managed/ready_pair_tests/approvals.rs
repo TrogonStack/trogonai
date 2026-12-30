@@ -79,6 +79,10 @@ impl Issued {
         }
     }
 
+    pub(super) fn primary_pins(&self) -> PrimaryAccessPins {
+        self.primary.clone()
+    }
+
     pub(super) async fn read(&self, broker: &Broker) -> (ApprovedLaunch, ApprovedPrimaryAccess) {
         let reader = AttemptApprovals::open(&broker.approval_reader().await, self.launch.tenant.clone())
             .await

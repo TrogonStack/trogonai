@@ -8,6 +8,7 @@ workspace_crate(
     },
     compile_data = [
         "src/provider_connection/commands/configuration-descriptor.json",
+        "//rsworkspace/crates/credential/trogon-secrets-service:tests/support/session_lease_custody.rs",
         "//rsworkspace/crates/harness/trogonai-harness-wasmtime-host:tests/support/artifacts.rs",
         "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/agent/model.rs",
         "//rsworkspace/crates/teams/trogon-team-rpc:src/console/tests/handoff_tests/agent/server.rs",
