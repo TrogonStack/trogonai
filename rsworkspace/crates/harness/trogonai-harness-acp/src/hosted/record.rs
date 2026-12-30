@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 use std::sync::Mutex;
+use std::sync::atomic::Ordering;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,6 +45,7 @@ struct Progress {
     received: Vec<String>,
     calls: Vec<Value>,
     transcript: Vec<Message>,
+    omitted_history_messages: usize,
 }
 
 pub(crate) struct TurnRecord {
@@ -89,18 +91,21 @@ impl TurnRecord {
         Some(messages)
     }
 
-    pub(crate) fn answered(&self, report: &ModelCallReport<'_>) -> Option<Vec<String>> {
-        if !self.export && !self.usage && !self.track {
+    pub(crate) fn answered(&self, report: &ModelCallReport<'_>, omitted: &[Message]) -> Option<Vec<String>> {
+        if !self.export && !self.usage && !self.track && omitted.is_empty() {
             return Some(Vec::new());
         }
         let mut state = self.progress.lock().ok()?;
+        state.omitted_history_messages = omitted.len();
         if self.export {
-            // Use the last accepted model input. It includes replayed history, corrections
-            // and the actual tool results. The system prompt belongs to the next host.
-            state.transcript = report
-                .sent
+            state.transcript = omitted
                 .iter()
-                .skip_while(|message| matches!(message, Message::System { .. }))
+                .chain(
+                    report
+                        .sent
+                        .iter()
+                        .skip_while(|message| matches!(message, Message::System { .. })),
+                )
                 .cloned()
                 .collect();
             state.transcript.push(Message::assistant(
@@ -147,6 +152,8 @@ impl TurnRecord {
 
 impl HostedTurn {
     pub(crate) fn finish(&self, ending: TerminalOutcome) -> TerminalOutcome {
+        // The agent can reject an oversized request after admission but before transport.
+        self.requests.approved.store(false, Ordering::SeqCst);
         let ending = self
             .tool_state
             .as_ref()
@@ -158,6 +165,7 @@ impl HostedTurn {
             && !record.usage
             && self.tool_state.is_none()
             && self.response_scope.is_none()
+            && !self.auto_fit_context
         {
             return ending;
         }
@@ -168,6 +176,9 @@ impl HostedTurn {
             ));
         };
         let mut meta = Value::Object(Default::default());
+        if self.auto_fit_context {
+            meta["omittedHistoryMessages"] = Value::from(state.omitted_history_messages);
+        }
         if let Some(tools) = &self.tool_state {
             meta["toolBatches"] = tools.batches();
         }

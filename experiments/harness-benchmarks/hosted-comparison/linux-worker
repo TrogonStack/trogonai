@@ -1,21 +1,50 @@
 #!/usr/bin/env bash
 # Smoke-test the selected release with no inherited model or filesystem access.
 set -euo pipefail
-if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "usage: linux-worker AGENT [HOSTED_GUEST|embedded]" >&2
+if [[ $# -lt 1 ]]; then
+  echo "usage: linux-worker AGENT [HOSTED_GUEST|embedded] [--pi-root DIR] [--baseline-agent PATH] [--rounds N] [--concurrency N]" >&2
   exit 2
 fi
 root="$(cd "$(dirname "$0")" && pwd -P)"
+platform="${WORKER_PLATFORM:-linux/amd64}"
+image="${WORKER_IMAGE:-python:3.14-slim-bookworm}"
 mounts=(-v "$(realpath "$1"):/worker/agent:ro" -v "$root/compare.py:/worker/compare.py:ro")
+shift
 options=()
-if [[ ${2:-} == embedded ]]; then
+if [[ ${1:-} == embedded ]]; then
   options+=(--embedded --verify-supervisor)
-elif [[ $# -eq 2 ]]; then
-  mounts+=(-v "$(realpath "$2"):/worker/hosted.wasm:ro")
+  shift
+elif [[ $# -gt 0 && $1 != --* ]]; then
+  mounts+=(-v "$(realpath "$1"):/worker/hosted.wasm:ro")
   options+=(--component /worker/hosted.wasm --verify-supervisor)
+  shift
 fi
-docker run --rm --init --platform linux/amd64 --pull never --read-only --network none \
+while [[ $# -gt 0 ]]; do
+  if [[ $# -lt 2 || $2 == --* ]]; then
+    echo "Missing option value" >&2
+    exit 2
+  fi
+  case "$1" in
+    --pi-root)
+      modules="$(realpath "$2/node_modules")"
+      for package in pi-ai pi-agent-core; do
+        [[ -f "$modules/@earendil-works/$package/package.json" ]] || { echo "Missing $package" >&2; exit 2; }
+      done
+      mounts+=(-v "$modules:/worker/pi/node_modules:ro" -v "$root/pi.mjs:/worker/pi.mjs:ro")
+      options+=(--pi-root /worker/pi)
+      ;;
+    --baseline-agent)
+      mounts+=(-v "$(realpath "$2"):/worker/baseline:ro")
+      options+=(--baseline-agent /worker/baseline)
+      ;;
+    --rounds|--concurrency) options+=("$1" "$2") ;;
+    *) echo "Unsupported worker option" >&2; exit 2 ;;
+  esac
+  shift 2
+done
+image_id="$(docker image inspect --format '{{.Id}}' "$image")"
+docker run --rm --init --platform "$platform" --pull never --read-only --network none \
   --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges=true \
   --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777,size=64m \
-  "${mounts[@]}" python:3.14-slim-bookworm \
-  python -B /worker/compare.py /worker/agent --rounds 1 --timeout 180 "${options[@]}"
+  --entrypoint python "${mounts[@]}" "$image_id" \
+  -B /worker/compare.py /worker/agent --rounds 1 --timeout 180 --isolated-image "$image_id" "${options[@]}"

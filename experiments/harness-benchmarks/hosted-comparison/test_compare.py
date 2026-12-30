@@ -8,10 +8,77 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from compare import Route, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
+from compare import main, run_trials, summarize, Route, extends, matches_workload, totals, usage_total, verify_supervisor, INSTRUCTIONS
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_each_condition_runs_first_and_reuses_only_its_own_opening(self):
+        args = SimpleNamespace(rounds=3, concurrency=2, live_port=None, isolated_image=None)
+        def record(_, name, case, history, prompt, initial, index):
+            seed = (history[0]["text"] if history else prompt).split(".")[0]
+            if case in ("extended", "edited"):
+                self.assertEqual(initial, (name, seed, index))
+            return dict(case=case, harness=name), (name, seed, index)
+        names = ["native", "pi", "embedded"]
+        with patch("compare.trial", side_effect=record), patch("builtins.print"):
+            rows = list(run_trials(args, names))
+        first = [r["harness"] for r in rows if r["case"] == "initial" and r["client"] == 0]
+        self.assertEqual(first[::3], names)
+
+    def test_failures_keep_their_cost_and_batch_time_but_do_not_improve_latency(self):
+        rows = [
+            dict(round=0, case="initial", passed=True, batch_seconds=2, first_text_ms=10, terminal_ms=30,
+                 initialize_ms=6, exit_ms=50, input_tokens=150, cached_tokens=80, priced_usd=0.3),
+            dict(round=0, case="initial", passed=False, batch_seconds=2, first_text_ms=1, terminal_ms=5,
+                 initialize_ms=1, exit_ms=6, input_tokens=50, cached_tokens=20, priced_usd=0.2),
+            dict(round=1, case="initial", passed=True, batch_seconds=3, first_text_ms=20, terminal_ms=50,
+                 initialize_ms=8, exit_ms=70, input_tokens=200, cached_tokens=100, priced_usd=0.5),
+        ]
+        report = summarize(rows)
+        self.assertEqual(report["answers_per_active_second"], 2 / 5)
+        self.assertEqual(report["median_ms"], 15)
+        self.assertEqual(report["startup"]["p95_ms"], 8)
+        self.assertEqual(report["completion"]["median_ms"], 40)
+        self.assertEqual(report["shutdown_included"]["p95_ms"], 70)
+        self.assertEqual(report["by_case"]["initial"]["usd_per_success"], 0.5)
+        self.assertEqual(report["cache_read_fraction"], 0.5)
+        self.assertEqual(report["uncached_tokens"], 200)
+        del rows[0]["cached_tokens"]
+        self.assertIsNone(summarize(rows)["cache_read_fraction"])
+        self.assertIsNone(summarize(rows)["uncached_tokens"])
+
+    def test_scripted_faults_stay_out_of_answer_latency_and_throughput(self):
+        report = summarize([dict(case="cancel", passed=True, first_text_ms=11, cancel_to_terminal_ms=8),
+                            dict(case="disconnect", passed=False)])
+        self.assertEqual(report["cancellation"]["median_ms"], 8)
+        self.assertEqual(report["samples"], 0)
+        self.assertIsNone(report["answers_per_active_second"])
+        self.assertIsNone(report["usd_per_success"])
+        self.assertEqual(report["passed"], 1)
+
+    def test_failed_worker_isolation_prevents_any_trial(self):
+        with (patch("sys.argv", ["compare", "agent", "--isolated-image", "image"]),
+              patch("compare.isolated_worker", return_value={"outbound_unreachable": False}),
+              patch("compare.run_trials") as run, patch("builtins.print")):
+            self.assertEqual(main(), 1)
+            run.assert_not_called()
+
+    def test_surviving_process_fails_the_run_even_if_the_answer_is_correct(self):
+        with (patch("sys.argv", ["compare", __file__, "--isolated-image", "image", "--rounds", "1"]),
+              patch("compare.isolated_worker", return_value={"loopback_only": True}),
+              patch("compare.remaining_worker_processes", side_effect=[1, 0, 0, 0, 0, 0, 0]),
+              patch("compare.trial", side_effect=lambda *args: (dict(case=args[2], harness="native",
+                    passed=True, round=0), None)), patch("builtins.print")):
+            self.assertEqual(main(), 1)
+
+    def test_live_gate_fails_if_the_proxy_omits_usage_even_when_the_answer_passes(self):
+        with (patch("sys.argv", ["compare", __file__, "--model", "test", "--live-port", "8080",
+                                "--prices", "4", "2", "6", "--require-usage"]),
+              patch.dict(os.environ, BENCHMARK_PROXY_KEY="fixture"),
+              patch("compare.run_trials", return_value=[dict(case="initial", harness="native",
+                    passed=True, round=0, batch_seconds=1, usage_missing=True)]), patch("builtins.print")):
+            self.assertEqual(main(), 1)
+
     def test_supervisor_requires_a_timely_exit_without_output(self):
         args = SimpleNamespace(agent=Path("agent"), model="sample", component=None, embedded=True)
         for elapsed, code, output, expected in [
