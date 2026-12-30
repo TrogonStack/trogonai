@@ -489,3 +489,84 @@ fn hosted_v2_resuming_before_approval_preserves_the_route_and_cancellation_scope
     assert_eq!(idle(&client)["stopReason"], "cancelled");
     assert_eq!(provider.request_count(), 0);
 }
+
+#[test]
+fn hosted_v2_retry_after_cancelled_dispatch_returns_the_same_acceptance_without_another_effect() {
+    let provider = Provider::hosted(vec![Reply::Tool {
+        id: "sent",
+        name: "send",
+        arguments: json!({}),
+    }]);
+    let home = tempfile::tempdir().expect("empty home");
+    let mut client = launch(&provider, home.path());
+    let id = connect(&mut client);
+    let prompt = json!({"sessionId":id,"prompt":[{"type":"text","text":"Send once"}],"idempotencyKey":"dispatch"});
+    let accepted = client.call("session/prompt", prompt.clone());
+    assert!(accepted["result"]["messageId"].is_string(), "{accepted}");
+    let dispatched = loop {
+        let frame = next(&client);
+        match frame["method"].as_str() {
+            Some("session/update") => assert_ne!(frame["params"]["update"]["state"], "idle", "{frame}"),
+            Some("_libtrogonai/before_model_call" | "_libtrogonai/before_tool_call") => {
+                answer(&mut client, &frame, json!({"messages":[]}));
+            }
+            Some("session/request_permission") => client.allow_once(&frame),
+            Some("_libtrogonai/tool_call") => break frame,
+            _ => panic!("unexpected frame {frame}"),
+        }
+    };
+    assert_eq!(dispatched["params"]["toolCallId"], "sent");
+    client.send(&json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":id}}));
+    let cancellation = next(&client);
+    assert_eq!(cancellation["method"], "$/cancel_request", "{cancellation}");
+    assert_eq!(cancellation["params"]["requestId"], dispatched["id"]);
+    let ended = idle(&client);
+    assert_eq!(ended["error"]["data"]["code"], "TOOL_OUTCOME_UNKNOWN", "{ended}");
+    answer(&mut client, &dispatched, json!({"toolCallId":"sent","content":"done"}));
+    assert_eq!(client.call("session/prompt", prompt)["result"], accepted["result"]);
+    assert_eq!(
+        client.call("session/status", json!({"sessionId":id}))["result"]["state"]["state"],
+        "idle"
+    );
+    assert_eq!(provider.request_count(), 1);
+}
+
+#[test]
+fn hosted_v2_overflow_requires_fresh_approval_and_preserves_the_exported_tool_exchange() {
+    let provider = Provider::hosted(vec![
+        Reply::Refusal("context_length_exceeded"),
+        Reply::TextWithUsage("Done."),
+    ]);
+    let home = tempfile::tempdir().expect("empty home");
+    let mut client = launch(&provider, home.path());
+    let mut parameters = initialize();
+    let options = &mut parameters["capabilities"]["_meta"]["libtrogonai"]["hosted"];
+    options["autoFitContext"] = json!(true);
+    options["history"] = json!([
+        {"role":"user","text":"Earlier question"},
+        {"role":"assistant","toolCalls":[{"id":"old","name":"send","input":{}}]},
+        {"role":"tool","toolCallId":"old","name":"send","text":"Earlier result"}
+    ]);
+    let initialized = client.call("initialize", parameters);
+    assert_eq!(initialized["result"]["protocolVersion"], 2, "{initialized}");
+    let session = client.new_session(std::path::Path::new("/"));
+    let first = checkpoint(&mut client, &session);
+    answer(&mut client, &first, json!({"messages":[]}));
+    let retry = next(&client);
+    assert_eq!(retry["method"], "_libtrogonai/before_model_call", "{retry}");
+    assert_ne!(retry["id"], first["id"]);
+    assert_eq!(retry["params"]["step"], 1);
+    assert_eq!(provider.request_count(), 1);
+    assert_eq!(provider.request(0)["messages"][3]["tool_call_id"], "old");
+    answer(&mut client, &retry, json!({"messages":[]}));
+    let ended = idle(&client);
+    assert_eq!(ended["stopReason"], "end_turn", "{ended}");
+    assert_eq!(provider.request_count(), 2);
+    let shortened = provider.request(1);
+    assert_eq!(shortened["messages"].as_array().expect("messages").len(), 2);
+    assert_eq!(shortened["messages"][1]["content"], "Send it");
+    let receipt = &ended["_meta"]["libtrogonai/hosted"];
+    assert_eq!(receipt["omittedHistoryMessages"], 3);
+    assert_eq!(receipt["history"][2]["toolCallId"], "old");
+    assert_eq!(receipt["history"][4]["text"], "Done.");
+}

@@ -1,0 +1,445 @@
+use std::sync::atomic::Ordering;
+
+use super::*;
+use crate::fixture::{Collected, server_host};
+use crate::prompt::handle_prompt::AcpPromptHandler;
+use crate::prompt_seam::PromptHandler;
+use crate::server::dispatch;
+use crate::session_backend::{NoSessionBackend, SessionBackend};
+use futures_executor::block_on;
+use serde_json::json;
+use trogonai_harness_host::memory::{ScriptedReply, ScriptedTransport};
+
+// The fixture's advancing timer expires the gateway deadline on its first poll.
+struct PendingTimer;
+
+#[async_trait::async_trait]
+impl trogonai_harness_host::Timer for PendingTimer {
+    async fn sleep(&self, _: std::time::Duration) {
+        std::future::pending().await
+    }
+}
+
+#[derive(Clone)]
+struct Proxy(Arc<ScriptedTransport>);
+
+#[async_trait::async_trait]
+impl HttpTransport for Proxy {
+    async fn send(&self, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+        self.0.send(request).await
+    }
+}
+
+struct Turn {
+    server: ServerState<HostedTransport<Proxy>>,
+    frames: Collected,
+    proxy: Arc<ScriptedTransport>,
+}
+
+impl Turn {
+    fn start(window: usize, options: Value, script: ScriptedTransport) -> Self {
+        let protocol = if options["jsonResponses"] == true {
+            "openai-responses"
+        } else {
+            "openai-chat-completions"
+        };
+        let registry = Registry::parse_json(&json!({"localproxy":{
+            "protocol":protocol,"base_url":"http://127.0.0.1:8123/v1",
+            "auth":{"type":"bearer","env":"TROGONAI_HOSTED_PROXY_KEY"},
+            "model_metadata":{"hosted-model":{"context_window":window,"max_output_tokens":256,"supports_tool_use":true}}
+        }}).to_string()).unwrap();
+        let route = HostedRoute::new(registry, Credential::new("fixture").unwrap()).unwrap();
+        let frames = Collected::default();
+        let proxy = Arc::new(script);
+        let mut host = server_host();
+        host.timer = Arc::new(PendingTimer);
+        let mut server = route.server(Proxy(proxy.clone()), Box::new(frames.clone()), host);
+        let backend: Rc<dyn SessionBackend<_>> = Rc::new(NoSessionBackend);
+        let handler: Rc<dyn PromptHandler<_>> = Rc::new(AcpPromptHandler);
+        let mut request = |id, method: &str, params| {
+            let message = jsonrpc::Message {
+                id: Some(jsonrpc::RequestId::Integer(id)),
+                method: method.to_owned(),
+                params: Some(params),
+                ..Default::default()
+            };
+            block_on(dispatch(&mut server, &message, &backend, &handler)).unwrap();
+        };
+        request(
+            1,
+            "initialize",
+            json!({"protocolVersion":1,"clientCapabilities":{"_meta":{"libtrogonai":{
+                "instructions":"Keep these instructions.",
+                "tools":[{"name":"lookup","description":"Lookup","inputSchema":{"type":"object"}}],
+                "hosted":options
+            }}}}),
+        );
+        let init: Value = serde_json::from_str(&frames.frames()[0]).unwrap();
+        assert!(
+            init["result"]["_meta"]["libtrogonai"]["hosted"]["features"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("autoFitContext"))
+        );
+        request(2, "session/new", json!({"cwd":"/","mcpServers":[]}));
+        let session: Value = serde_json::from_str(&frames.frames()[1]).unwrap();
+        request(
+            3,
+            "session/prompt",
+            json!({"sessionId":session["result"]["sessionId"],
+            "prompt":[{"type":"text","text":"Current question"}]}),
+        );
+        server.reap_active_prompt_if_ready().unwrap();
+        Self { server, frames, proxy }
+    }
+
+    fn has_approval(&self) -> bool {
+        self.server
+            .connection
+            .borrow()
+            .hosted
+            .as_ref()
+            .unwrap()
+            .requests
+            .approved
+            .load(Ordering::SeqCst)
+    }
+
+    fn last(&self) -> Value {
+        serde_json::from_str(self.frames.frames().last().unwrap()).unwrap()
+    }
+
+    fn answer(&mut self, method: &str, call: u64, response: Value) -> u64 {
+        assert_eq!(self.last()["params"]["call"], call, "{}", self.last());
+        self.respond(method, response)
+    }
+
+    fn respond(&mut self, method: &str, response: Value) -> u64 {
+        let request = self.last();
+        assert_eq!(request["method"], method, "{request}");
+        let id = request["id"].as_u64().unwrap();
+        assert!(self.server.outbound.deliver(id, Some(response), None));
+        self.server.reap_active_prompt_if_ready().unwrap();
+        id
+    }
+
+    fn approve(&mut self, call: u64) -> u64 {
+        self.answer("_libtrogonai/before_model_call", call, json!({"messages":[]}))
+    }
+
+    fn body(&self, index: usize) -> Value {
+        serde_json::from_slice(self.proxy.sent()[index].body.as_deref().unwrap()).unwrap()
+    }
+}
+
+fn completion(delta: Value, finish: &str) -> ScriptedReply {
+    let stream = format!(
+        "data: {}\n\ndata: {}\n\ndata: [DONE]\n\n",
+        json!({"choices":[{"index":0,"delta":delta,"finish_reason":null}]}),
+        json!({"choices":[{"index":0,"delta":{},"finish_reason":finish}]})
+    );
+    ScriptedReply::new(200)
+        .header("content-type", "text/event-stream")
+        .body(stream.as_bytes())
+}
+
+fn success() -> ScriptedReply {
+    completion(json!({"content":"Done."}), "stop")
+}
+
+fn overflow() -> ScriptedReply {
+    ScriptedReply::new(400).body(br#"{"error":{"code":"context_length_exceeded"}}"#)
+}
+
+fn options() -> Value {
+    json!({"version":1,"maxSteps":1,"autoFitContext":true,"exportHistory":true,"history":[
+        {"role":"user","text":"Old question"},
+        {"role":"assistant","text":"Old answer"},
+        {"role":"user","text":"Latest lookup"},
+        {"role":"assistant","toolCalls":[{"id":"check","name":"lookup","input":{}}]},
+        {"role":"tool","toolCallId":"check","name":"lookup","text":"Located"},
+        {"role":"assistant","text":"Latest answer"}
+    ]})
+}
+
+#[test]
+fn hosted_fitting_keeps_complete_recent_exchanges_and_exports_the_full_transcript() {
+    let mut settings = options();
+    settings["history"][0]["text"] = json!("old ".repeat(5000));
+    let mut turn = Turn::start(4096, settings.clone(), ScriptedTransport::new().answering(success()));
+    turn.approve(1);
+    let reply = turn.last();
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    let metadata = &reply["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 2);
+    assert_eq!(metadata["history"][0], settings["history"][0]);
+    assert_eq!(metadata["history"][6]["text"], "Current question");
+    assert_eq!(metadata["history"][7]["text"], "Done.");
+    let body = turn.body(0);
+    let messages = body["messages"].as_array().unwrap();
+    assert!(
+        messages[0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Keep these instructions.")
+    );
+    assert_eq!(messages[1]["content"], "Latest lookup");
+    assert_eq!(messages[2]["tool_calls"][0]["id"], "check");
+    assert_eq!(messages[3]["tool_call_id"], "check");
+    assert_eq!(messages[4]["content"], "Latest answer");
+    assert_eq!(messages[5]["content"], "Current question");
+}
+
+#[test]
+fn hosted_overflow_renews_admission_and_keeps_corrections_in_arrival_order() {
+    let mut settings = options();
+    settings["trackCorrections"] = json!(true);
+    settings["callUsage"] = json!(true);
+    let mut turn = Turn::start(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(overflow()).answering(success()),
+    );
+    assert!(turn.proxy.sent().is_empty());
+    assert_eq!(turn.last()["params"]["step"], 1);
+    let first = json!({"id":"one","text":"First correction"});
+    let second = json!({"id":"two","text":"Second correction"});
+    let stale = turn.answer("_libtrogonai/before_model_call", 1, json!({"messages":[first]}));
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert!(!turn.server.outbound.deliver(stale, Some(json!({"messages":[]})), None));
+    assert_eq!(turn.last()["params"]["step"], 1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    let fresh = turn.answer("_libtrogonai/before_model_call", 2, json!({"messages":[first,second]}));
+    assert_ne!(stale, fresh);
+    assert_eq!(turn.proxy.sent().len(), 2);
+    assert!(turn.body(0).to_string().contains("Old question"));
+    let retry = turn.body(1);
+    let contents: Vec<_> = retry["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["content"].as_str().unwrap())
+        .collect();
+    assert!(contents[0].contains("Keep these instructions."));
+    assert_eq!(
+        contents[1..],
+        ["Current question", "First correction", "Second correction"]
+    );
+    assert_eq!(turn.last()["params"]["receivedMessageIds"], json!(["one", "two"]));
+    turn.answer("_libtrogonai/after_model_call", 2, json!({"messages":[]}));
+    assert_eq!(turn.last()["result"]["stopReason"], "end_turn");
+    assert!(turn.server.outbound.pending_ids().is_empty());
+    assert!(!turn.has_approval());
+    assert_eq!(turn.proxy.sent().len(), 2);
+    let metadata = &turn.last()["result"]["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(metadata["omittedHistoryMessages"], 6);
+    assert_eq!(metadata["calls"].as_array().unwrap().len(), 1);
+    assert_eq!(metadata["calls"][0]["step"], 1);
+    assert_eq!(metadata["calls"][0]["call"], 2);
+    assert_eq!(metadata["calls"][0]["attempt"], 2);
+    assert_eq!(metadata["history"][0]["text"], "Old question");
+    assert_eq!(metadata["history"][9]["text"], "Done.");
+}
+
+#[test]
+fn hosted_overflow_needs_a_new_valid_approval_and_stops_after_one_retry() {
+    let script = || {
+        ScriptedTransport::new()
+            .answering(ScriptedReply::new(413))
+            .answering(overflow())
+    };
+    let mut refused = Turn::start(4096, options(), script());
+    refused.approve(1);
+    refused.answer("_libtrogonai/before_model_call", 2, json!({}));
+    assert_eq!(refused.last()["result"]["stopReason"], "refusal");
+    assert_eq!(refused.proxy.sent().len(), 1);
+
+    let mut exhausted = Turn::start(4096, options(), script());
+    exhausted.approve(1);
+    exhausted.approve(2);
+    assert_eq!(exhausted.proxy.sent().len(), 2);
+    assert_eq!(exhausted.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+}
+
+#[test]
+fn hosted_fitting_never_replays_uncertain_outcomes_stream_errors_or_unrelated_refusals() {
+    let interrupted = ScriptedReply::new(200).header("content-type","text/event-stream")
+        .body(b"data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"partial\"}}]}\n\ndata: {\"error\":{\"message\":\"context_length_exceeded\"}}\n\n");
+    for script in [
+        ScriptedTransport::new().answering(ScriptedReply::new(400).body(b"invalid tool schema")),
+        ScriptedTransport::new().answering(ScriptedReply::new(504).body(b"context_length_exceeded")),
+        ScriptedTransport::new().answering(interrupted),
+        ScriptedTransport::new().refusing(HttpError::Transport {
+            message: "context_length_exceeded".to_owned(),
+            possibly_delivered: true,
+        }),
+        ScriptedTransport::new().refusing(HttpError::InvalidRequest("context_length_exceeded".to_owned())),
+    ] {
+        let mut turn = Turn::start(4096, options(), script);
+        turn.approve(1);
+        assert_eq!(turn.proxy.sent().len(), 1);
+        assert_eq!(turn.last()["id"], 3, "{}", turn.last());
+        assert!(turn.last().get("error").is_some(), "{}", turn.last());
+    }
+}
+
+#[test]
+fn hosted_history_is_whole_by_default_and_an_oversized_live_suffix_is_never_clipped() {
+    let mut settings = options();
+    settings.as_object_mut().unwrap().remove("autoFitContext");
+    let mut turn = Turn::start(4096, settings.clone(), ScriptedTransport::new().answering(overflow()));
+    turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+    settings["history"][0]["text"] = json!("old ".repeat(5000));
+    let mut over = Turn::start(4096, settings, ScriptedTransport::new());
+    over.approve(1);
+    assert!(over.proxy.sent().is_empty());
+    assert_eq!(over.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+
+    let mut live = Turn::start(4096, options(), ScriptedTransport::new());
+    live.answer(
+        "_libtrogonai/before_model_call",
+        1,
+        json!({"messages":["correction ".repeat(5000)]}),
+    );
+    assert!(live.proxy.sent().is_empty());
+    assert!(!live.has_approval());
+    assert_eq!(live.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+}
+
+#[test]
+fn hosted_overflow_cannot_discard_unanswered_history_or_retry_a_request_without_reducible_history() {
+    let mut settings = options();
+    settings["history"] = json!([{"role":"user","text":"Pending question"}]);
+    let mut turn = Turn::start(4096, settings, ScriptedTransport::new().answering(overflow()));
+    turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert!(turn.body(0).to_string().contains("Pending question"));
+    assert_eq!(turn.last()["error"]["data"]["code"], "CONTEXT_CAPACITY_EXCEEDED");
+}
+
+fn tool_request() -> ScriptedReply {
+    completion(
+        json!({"tool_calls":[{
+            "index":0,"id":"live","type":"function","function":{"name":"lookup","arguments":"{}"}
+        }]}),
+        "tool_calls",
+    )
+}
+
+fn answer_tool(turn: &mut Turn) {
+    let permission = turn.last();
+    let option = permission["params"]["options"]
+        .as_array()
+        .expect("permission options")
+        .iter()
+        .find(|option| option["kind"] == "allow_once")
+        .expect("one dispatch");
+    turn.respond(
+        "session/request_permission",
+        json!({"outcome":{"outcome":"selected","optionId":option["optionId"]}}),
+    );
+    turn.respond("_libtrogonai/before_tool_call", json!({"messages":[]}));
+    turn.respond(
+        "_libtrogonai/tool_call",
+        json!({"toolCallId":"live","content":"Completed"}),
+    );
+}
+
+#[test]
+fn hosted_overflow_after_a_live_tool_does_not_repeat_the_model_or_dispatch() {
+    let mut settings = options();
+    settings["history"][0]["text"] = json!("old ".repeat(5000));
+    settings["maxSteps"] = json!(2);
+    settings["reconcileTools"] = json!(true);
+    let mut turn = Turn::start(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(tool_request()).answering(overflow()),
+    );
+    turn.approve(1);
+    answer_tool(&mut turn);
+    turn.approve(2);
+    assert_eq!(turn.proxy.sent().len(), 2);
+    assert!(turn.body(1).to_string().contains("Completed"));
+    let failure = &turn.last()["error"]["data"];
+    assert_eq!(failure["code"], "CONTEXT_CAPACITY_EXCEEDED");
+    assert_eq!(failure["hosted"]["omittedHistoryMessages"], 2);
+    assert_eq!(failure["hosted"]["toolBatches"][0][0]["outcome"], "succeeded");
+}
+
+#[test]
+fn hosted_context_retry_cannot_reuse_a_responses_storage_grant() {
+    let mut settings = options();
+    settings["jsonResponses"] = json!(true);
+    settings["responseScope"] = json!("turn");
+    let answer = ScriptedReply::json(
+        r#"{"id":"resp_ok","status":"completed","output":[{"type":"message","role":"assistant","id":"msg_ok","content":[{"type":"output_text","text":"Done."}]}]}"#,
+    );
+    let mut turn = Turn::start(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(overflow()).answering(answer),
+    );
+    turn.answer(
+        "_libtrogonai/before_model_call",
+        1,
+        json!({"messages":[],"responses":{"store":true,"expiresAt":4102444800_u64}}),
+    );
+    assert_eq!(turn.body(0)["store"], true);
+    turn.approve(2);
+    assert_eq!(turn.body(1)["store"], false);
+    assert!(turn.body(1).get("previous_response_id").is_none());
+    assert_eq!(turn.last()["result"]["stopReason"], "end_turn");
+}
+
+#[test]
+fn hosted_context_retry_at_max_steps_has_two_approvals_two_posts_and_one_tool_dispatch() {
+    let mut settings = options();
+    settings["maxSteps"] = json!(1);
+    settings["reconcileTools"] = json!(true);
+    let mut turn = Turn::start(
+        4096,
+        settings,
+        ScriptedTransport::new().answering(overflow()).answering(tool_request()),
+    );
+    assert!(turn.proxy.sent().is_empty());
+    let first = turn.approve(1);
+    assert_eq!(turn.proxy.sent().len(), 1);
+    assert!(!turn.has_approval());
+    let retry = turn.approve(2);
+    assert!(!turn.has_approval());
+    assert_ne!(first, retry);
+    assert_eq!(turn.proxy.sent().len(), 2);
+    answer_tool(&mut turn);
+    let result = &turn.last()["result"];
+    assert_eq!(result["stopReason"], "max_turn_requests");
+    let hosted = &result["_meta"]["libtrogonai"]["hosted"];
+    assert_eq!(
+        hosted["toolBatches"],
+        json!([[{"toolCallId":"live","name":"lookup","outcome":"succeeded"}]])
+    );
+    assert_eq!(hosted["history"][8]["text"], "Completed");
+    assert!(turn.server.outbound.pending_ids().is_empty());
+    assert!(!turn.has_approval());
+    assert_eq!(turn.proxy.sent().len(), 2);
+    let callbacks: Vec<_> = turn
+        .frames
+        .frames()
+        .iter()
+        .map(|frame| serde_json::from_str::<Value>(frame).unwrap())
+        .filter(|frame| frame.get("id").is_some())
+        .filter_map(|frame| frame["method"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        callbacks,
+        [
+            "_libtrogonai/before_model_call",
+            "_libtrogonai/before_model_call",
+            "session/request_permission",
+            "_libtrogonai/before_tool_call",
+            "_libtrogonai/tool_call",
+        ]
+    );
+}

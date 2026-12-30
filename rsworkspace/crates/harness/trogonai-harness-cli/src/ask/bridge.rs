@@ -1048,16 +1048,18 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             seams: super::mcp_bridge::HeadlessMcpCallSeams::from_ctx(self),
         });
 
+        let mut search_tool = trogonai_harness_tools::capability_search::CapabilitySearchTool::new(managed_skills_dir)
+            .with_symlink_authorities(self.cfg.skill_symlink_authorities.clone())
+            .with_catalog(catalog.clone());
+        if self.no_skills {
+            search_tool = search_tool.without_skills();
+        }
         #[allow(
             clippy::arc_with_non_send_sync,
             reason = "CapabilitySearchTool is Arc'd only to satisfy Registry::register's Arc<dyn Tool>; \
                       it closes over the same !Send catalog as the Arc above"
         )]
-        let search_tool = Arc::new(
-            trogonai_harness_tools::capability_search::CapabilitySearchTool::new(managed_skills_dir)
-                .with_symlink_authorities(self.cfg.skill_symlink_authorities.clone())
-                .with_catalog(catalog.clone()),
-        );
+        let search_tool = Arc::new(search_tool);
         if let Err(error) = self.deps.tool_registry.register(search_tool) {
             let _ = (self.deps.write_stderr)(&format!(
                 "trogonai-agent ask: warning: capability_search tool registration failed; error={error}\n"

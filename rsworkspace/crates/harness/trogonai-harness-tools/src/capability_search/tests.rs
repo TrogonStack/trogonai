@@ -96,6 +96,21 @@ fn an_uncancelled_call_with_the_same_arguments_still_finds_the_skill() {
     assert!(outcome.content.contains("deploy"));
 }
 
+#[test]
+fn without_skills_leaves_installed_skills_unread() {
+    let files = MemoryFileSystem::new().with_file(
+        "/work/.trogonai-agent/skills/deploy/SKILL.md",
+        skill_file("deploy", "Ship it to production"),
+    );
+    let tool = CapabilitySearchTool::new("/managed/skills").without_skills();
+
+    let outcome = block_on(tool.call(json!({"query": "deploy"}), &context(files))).expect("the search runs");
+    let parsed: Value = serde_json::from_str(&outcome.content).expect("json");
+
+    assert_eq!(parsed["skills"].as_array().map(Vec::len), Some(0));
+    assert!(!outcome.content.contains("deploy"));
+}
+
 /// A catalogue whose `search` blocks until released, so a test can land a
 /// cancellation while the call is genuinely in flight rather than before
 /// it starts.
