@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+#MISE description="Verify local Team handoffs with a model executable"
+#USAGE flag "--apple" help="Compile the repository Swift adapter into a private temp directory and clean it up on exit"
+#
+# Local operator check for the Apple Foundation Models recipe in
+# docs/how-to/serve-team-rosters.md, plus the managed lost-sender recovery case.
+# Requires Docker and either --apple or an absolute TROGONAI_TEAM_TEST_AGENT.
+# Refuses the fixture fallback that cargo uses when the agent is unset.
+set -euo pipefail
+
+ROOT="${MISE_PROJECT_ROOT:-$(git rev-parse --show-toplevel)}"
+cd "$ROOT"
+
+SWIFT_ADAPTER="rsworkspace/crates/teams/trogon-team-rpc/tests/fixtures/team-local-model.swift"
+TEST_TARGET="//rsworkspace/crates/provider/trogon-model-access:trogon-model-access_test"
+cases=(
+  ready_pair_joined_rpc_two_preissued_guests_managed_autonomous_over_tls
+  ready_pair_joined_rpc_two_preissued_guests_managed_over_tls
+  ready_pair_joined_rpc_recovers_lost_sender_response_managed_over_tls
+)
+APPLE="${usage_apple:-false}"
+scratch=""
+agent=""
+
+cleanup() {
+  local status=$?
+  if [[ -n "$scratch" ]]; then
+    rm -rf -- "$scratch"
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+
+die() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+resolve_docker_host() {
+  local host="${DOCKER_HOST:-}"
+  if [[ -n "$host" ]]; then
+    printf '%s\n' "$host"
+    return 0
+  fi
+  command -v docker >/dev/null 2>&1 || die "docker is required to resolve DOCKER_HOST"
+  host="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
+  [[ -n "$host" ]] || die "docker context did not provide a DOCKER_HOST"
+  printf '%s\n' "$host"
+}
+
+verify_agent() {
+  local path=$1
+  [[ "$path" == /* ]] || die "TROGONAI_TEAM_TEST_AGENT must be an absolute executable path"
+  [[ -e "$path" ]] || die "TROGONAI_TEAM_TEST_AGENT does not exist"
+  [[ -f "$path" ]] || die "TROGONAI_TEAM_TEST_AGENT must be a regular file"
+  [[ -x "$path" ]] || die "TROGONAI_TEAM_TEST_AGENT must be executable"
+}
+
+compile_apple_agent() {
+  [[ -f "$SWIFT_ADAPTER" ]] || die "missing Swift adapter at $SWIFT_ADAPTER"
+  command -v xcrun >/dev/null 2>&1 || die "xcrun is required for --apple"
+  scratch="$(mktemp -d "${TMPDIR:-/tmp}/trogonai-team-live-handoff.XXXXXXXX")"
+  agent="$(cd "$scratch" && pwd)/team-local-model"
+  xcrun swiftc -warnings-as-errors "$SWIFT_ADAPTER" -o "$agent"
+  verify_agent "$agent"
+}
+
+# Only emit fixed diagnostics. A failed assertion in the raw Bazel stream
+# may include a prompt. Require one response per role in each named case.
+require_results() {
+  awk -v expected="${cases[*]}" '
+    BEGIN {
+      count = split(expected, names, " ")
+      for (i = 1; i <= count; ++i) wanted[names[i]] = 1
+    }
+    /^test .*::[a-z_]+ [.][.][.]/ {
+      name = $2
+      sub(/^.*::/, "", name)
+      seen[name]++
+    }
+    /Local test agent (author|session-remy|session-quinn) completed with [1-9][0-9]* bytes$/ {
+      calls[name, $(NF-4)]++
+    }
+    /^test result:/ {
+      summaries++
+      passed = $4
+      failed = $6
+      ignored = $8
+      ok = ($3 == "ok." && $5 == "passed;" && $7 == "failed;" && $9 == "ignored;")
+    }
+    function reject(reason) { print reason > "/dev/stderr"; exit 1 }
+    END {
+      if (!passed) reject("live handoff reported zero passing tests")
+      if (ignored) reject("live handoff reported ignored tests")
+      if (!ok || summaries != 1 || failed || passed != count) reject("unexpected live handoff test results")
+      for (name in wanted) {
+        if (seen[name] != 1 || calls[name, "author"] != 1 ||
+            calls[name, "session-remy"] != 1 || calls[name, "session-quinn"] != 1)
+          reject("missing real-model completions or duplicate calls in " name)
+      }
+    }
+  '
+}
+
+if [[ "$APPLE" == "true" ]]; then
+  compile_apple_agent
+elif [[ -n "${TROGONAI_TEAM_TEST_AGENT:-}" ]]; then
+  agent="$TROGONAI_TEAM_TEST_AGENT"
+  verify_agent "$agent"
+else
+  die "pass --apple or set TROGONAI_TEAM_TEST_AGENT to an absolute executable (fixture fallback is refused)"
+fi
+
+export DOCKER_HOST
+DOCKER_HOST="$(resolve_docker_host)"
+export TROGONAI_TEAM_TEST_AGENT="$agent"
+
+printf '%s\n' 'Checking autonomous delivery, signed review and lost-response recovery over TLS...'
+bazel test \
+  --config=ci \
+  --lockfile_mode=error \
+  --strategy=TestRunner=local \
+  --nocache_test_results \
+  --jobs=2 \
+  --test_env=DOCKER_HOST \
+  --test_env=TROGONAI_TEAM_TEST_AGENT \
+  --test_env=RUST_MIN_STACK=67108864 \
+  --test_arg=--test-threads=1 \
+  "${cases[@]/#/--test_arg=}" \
+  --color=no \
+  --test_arg=--nocapture \
+  --test_output=all \
+  --test_timeout=1200 \
+  "$TEST_TARGET" 2>&1 | require_results || {
+    status=("${PIPESTATUS[@]}")
+    if ((status[0] != 0)); then
+      printf 'Bazel handoff run failed (exit %s). Check Docker and model availability.\n' "${status[0]}" >&2
+      exit "${status[0]}"
+    fi
+    exit "${status[1]}"
+  }
+printf '%s\n' 'Passed all 3 handoffs with 9 local adapter completions and no ignored tests.'
