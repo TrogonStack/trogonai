@@ -33,9 +33,13 @@ function page(revision: bigint, joined = true) {
 }
 
 function listed(
-  channels: Array<{ channelId: string; revision: bigint; joined?: boolean; archived?: boolean }> = [
-    { channelId: 'reviews', revision: 3n, joined: true },
-  ],
+  channels: Array<{
+    channelId: string;
+    revision: bigint;
+    joined?: boolean;
+    archived?: boolean;
+    unreadPosts?: number;
+  }> = [{ channelId: 'reviews', revision: 3n, joined: true }],
   nextAfterChannelId = '',
 ) {
   return response(
@@ -48,6 +52,7 @@ function listed(
             revision: channel.revision,
             joined: channel.joined ?? false,
             archived: channel.archived ?? false,
+            ...(channel.unreadPosts !== undefined ? { unreadPosts: channel.unreadPosts } : {}),
           }),
         ),
         ...(nextAfterChannelId ? { nextAfterChannelId } : {}),
@@ -75,10 +80,11 @@ it('lists, reads and posts over session-bound Connect and drops stale content on
   );
   const request = vi
     .fn<typeof fetch>()
-    .mockResolvedValueOnce(listed())
+    .mockResolvedValueOnce(listed([{ channelId: 'reviews', revision: 3n, joined: true, unreadPosts: 1 }]))
     .mockResolvedValueOnce(page(3n))
     .mockResolvedValueOnce(send)
-    .mockResolvedValueOnce(new Response(null, { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } }));
+    .mockResolvedValueOnce(new Response(null, { status: 409, headers: { 'TrogonAI-Session': 'mismatch' } }))
+    .mockResolvedValueOnce(listed([{ channelId: 'reviews', revision: 4n, joined: true, unreadPosts: 2 }]));
   vi.stubGlobal('fetch', request);
   const expired = vi.fn();
   render(
@@ -93,11 +99,13 @@ it('lists, reads and posts over session-bound Connect and drops stale content on
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(expired).toHaveBeenCalledOnce());
   expect(screen.queryByText('Reviewed')).toBeNull();
+  expect(screen.queryByLabelText(/unread post/)).toBeNull();
   expect(request.mock.calls.map(([path]) => path)).toEqual([
     service + 'ListChannels',
     service + 'ReadChannel',
     service + 'PostToChannel',
     service + 'ReadChannel',
+    service + 'ListChannels',
   ]);
   for (const [, init] of request.mock.calls) {
     expect(init).toMatchObject({ method: 'POST', credentials: 'same-origin', redirect: 'error', cache: 'no-store' });
@@ -200,6 +208,45 @@ it('omits post capacity when an older host leaves the field unset', async () => 
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(page(3n)));
   const snapshot = await channelClient('verified').readChannel(input);
   expect(snapshot).not.toHaveProperty('postCapacity');
+});
+
+it('carries joined unread counts including zero and archived membership', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValueOnce(
+      listed([
+        { channelId: 'alpha', revision: 5n, joined: true, unreadPosts: 2 },
+        { channelId: 'beta', revision: 3n, joined: true, archived: true, unreadPosts: 0 },
+        { channelId: 'gamma', revision: 4n, joined: false },
+      ]),
+    ),
+  );
+  await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).resolves.toEqual([
+    { channelId: 'alpha', revision: 5n, joined: true, archived: false, unreadPosts: 2 },
+    { channelId: 'beta', revision: 3n, joined: true, archived: true, unreadPosts: 0 },
+    { channelId: 'gamma', revision: 4n, joined: false, archived: false },
+  ]);
+});
+
+it('omits unread counts when an older host leaves the field unset', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(listed([{ channelId: 'reviews', revision: 3n, joined: true }])));
+  const [summary] = await channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' });
+  expect(summary).not.toHaveProperty('unreadPosts');
+});
+
+it.each([
+  { channelId: 'unjoined-zero', revision: 5n, joined: false, archived: false, unreadPosts: 0 },
+  { channelId: 'unjoined', revision: 5n, joined: false, archived: false, unreadPosts: 1 },
+  { channelId: 'full', revision: 5n, joined: true, archived: false, unreadPosts: 4 },
+  { channelId: 'fresh', revision: 2n, joined: true, archived: false, unreadPosts: 1 },
+  { channelId: 'closed', revision: 3n, joined: true, archived: true, unreadPosts: 1 },
+  { channelId: 'missing-archive', revision: 5n, joined: true, unreadPosts: 1 },
+])('rejects invalid unread metadata for $channelId', async (channel) => {
+  const reply = create(wire.ListChannelsResponseSchema, { channels: [channel] });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(toBinary(wire.ListChannelsResponseSchema, reply))));
+  await expect(channelClient('verified').listChannels({ project: 'shop', teamId: 'checkout' })).rejects.toMatchObject({
+    code: Code.DataLoss,
+  });
 });
 
 it('rejects unspecified, unknown or contradictory post capacity values', async () => {

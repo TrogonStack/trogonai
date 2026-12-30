@@ -8,13 +8,15 @@ use trogon_decider_runtime::{
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_team::{
-    CHANNEL_HISTORY_LIMIT, ChannelCreated, ChannelError, ChannelEvent, ChannelPrincipal, ChannelScope, ChannelStreamId,
-    IdempotencyKey, MemberJoined, MessageId, MessagePosted, PostToChannel, SealedPayloadRef,
+    CHANNEL_HISTORY_LIMIT, ChannelArchived, ChannelCreated, ChannelError, ChannelEvent, ChannelPrincipal, ChannelScope,
+    ChannelState, ChannelStreamId, IdempotencyKey, MemberJoined, MemberLeft, MessageId, MessagePosted, PostToChannel,
+    ReaderCursorAdvanced, SealedPayloadRef,
 };
 use trogon_team_nats::{ChannelJetStreamStore, ChannelStoreConfig};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams::{self as wire, TenantId};
 
+use super::commands::count_unread_posts;
 use super::page::{PageMode, parse_page, take_page};
 use super::request::{Action, Request};
 use super::{Actor, Channels};
@@ -67,6 +69,114 @@ fn bounded_pages_continue_only_when_more_ids_remain() -> Result<(), Error> {
 const TENANT: &str = "vaulttenant";
 /// Two unread members need 2 leaves + 2 catch-ups + 1 open-archive slot.
 const TWO_READER_EXIT_RESERVE: u64 = 5;
+
+fn created() -> Result<ChannelEvent, ChannelError> {
+    Ok(ChannelEvent::Created(ChannelCreated {
+        scope: scope()?,
+        revision: 1,
+    }))
+}
+
+fn joined(name: &str, revision: u64) -> Result<ChannelEvent, ChannelError> {
+    Ok(ChannelEvent::Joined(MemberJoined {
+        scope: scope()?,
+        revision,
+        principal: principal(name)?,
+    }))
+}
+
+fn left(name: &str, revision: u64) -> Result<ChannelEvent, ChannelError> {
+    Ok(ChannelEvent::Left(MemberLeft {
+        scope: scope()?,
+        revision,
+        principal: principal(name)?,
+    }))
+}
+
+fn posted(name: &str, message: &str, revision: u64) -> Result<ChannelEvent, ChannelError> {
+    Ok(ChannelEvent::Posted(MessagePosted {
+        scope: scope()?,
+        revision,
+        message_id: MessageId::new(message)?,
+        sender: principal(name)?,
+        payload: payload(revision as u8)?,
+        reply_to: None,
+        mentions: vec![],
+        dedup_key: IdempotencyKey::new(format!("dedup-{message}"))?,
+    }))
+}
+
+fn cursor_advanced(name: &str, revision: u64, cursor: u64) -> Result<ChannelEvent, ChannelError> {
+    Ok(ChannelEvent::CursorAdvanced(ReaderCursorAdvanced {
+        scope: scope()?,
+        revision,
+        principal: principal(name)?,
+        cursor,
+    }))
+}
+
+fn archived(revision: u64) -> Result<ChannelEvent, ChannelError> {
+    Ok(ChannelEvent::Archived(ChannelArchived {
+        scope: scope()?,
+        revision,
+    }))
+}
+
+#[test]
+fn unread_count_tracks_visible_posts_past_cursor_and_rejoin() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut events = vec![
+        created()?,
+        joined("ada", 2)?,
+        joined("sol", 3)?,
+        posted("ada", "own", 4)?,
+        posted("sol", "peer", 5)?,
+        cursor_advanced("ada", 6, 4)?,
+    ];
+    let mid = ChannelState::replay(&stream()?, &events)?;
+    // Cursor stopped after "own"; "peer" is still unread. Own posts count, and
+    // join/leave/cursor revisions themselves never do.
+    assert_eq!(count_unread_posts(&mid, &principal("ada")?)?, Some(1));
+    assert_eq!(count_unread_posts(&mid, &principal("sol")?)?, Some(2));
+    assert_eq!(count_unread_posts(&mid, &principal("kit")?)?, None);
+
+    events.extend([
+        left("ada", 7)?,
+        posted("sol", "while-away", 8)?,
+        joined("ada", 9)?,
+        posted("sol", "after-rejoin", 10)?,
+        posted("ada", "own-again", 11)?,
+        cursor_advanced("sol", 12, 11)?,
+    ]);
+    let state = ChannelState::replay(&stream()?, &events)?;
+    // After leave/rejoin, only posts under the current join remain.
+    assert_eq!(count_unread_posts(&state, &principal("ada")?)?, Some(2));
+    assert_eq!(count_unread_posts(&state, &principal("sol")?)?, Some(0));
+    assert_eq!(count_unread_posts(&state, &principal("kit")?)?, None);
+    Ok(())
+}
+
+#[test]
+fn unread_count_keeps_archived_members_and_fails_closed_on_broken_cursor()
+-> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let events = [created()?, joined("ada", 2)?, posted("ada", "tip", 3)?, archived(4)?];
+    let archived_state = ChannelState::replay(&stream()?, &events)?;
+    assert_eq!(count_unread_posts(&archived_state, &principal("ada")?)?, Some(1));
+    assert_eq!(count_unread_posts(&archived_state, &principal("sol")?)?, None);
+
+    let reader = principal("ada")?;
+    for cursor in [None, Some(1), Some(5)] {
+        let mut broken = archived_state.snapshot().clone();
+        broken.cursors.clear();
+        if let Some(value) = cursor {
+            broken.cursors.insert(reader.clone(), value);
+        }
+        assert!(matches!(
+            count_unread_posts(&ChannelState::from(broken), &reader),
+            Err(Error::InvalidHistory)
+        ));
+    }
+    Ok(())
+}
 
 fn scope() -> Result<ChannelScope, ChannelError> {
     ChannelScope::new(TENANT, "shop", "checkout", "reviews")

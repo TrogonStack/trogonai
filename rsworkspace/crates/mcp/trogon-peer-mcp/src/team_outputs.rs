@@ -71,25 +71,26 @@ pub(crate) fn channel_summaries(response: ListChannelsResponse) -> Result<Value,
             return Err(PeerMcpError::InvalidMetadata);
         }
         last_channel_id = Some(channel_id.clone());
-        channels.push(Value::Object(Map::from_iter([
+        let revision = channel
+            .revision
+            .filter(|n| *n > 0)
+            .ok_or(PeerMcpError::InvalidMetadata)?;
+        let joined = channel.joined.ok_or(PeerMcpError::InvalidMetadata)?;
+        let archived = channel.archived.ok_or(PeerMcpError::InvalidMetadata)?;
+        let mut row = Map::from_iter([
             ("channel_id".into(), channel_id.into()),
-            (
-                "revision".into(),
-                channel
-                    .revision
-                    .filter(|n| *n > 0)
-                    .ok_or(PeerMcpError::InvalidMetadata)?
-                    .into(),
-            ),
-            (
-                "joined".into(),
-                channel.joined.ok_or(PeerMcpError::InvalidMetadata)?.into(),
-            ),
-            (
-                "archived".into(),
-                channel.archived.ok_or(PeerMcpError::InvalidMetadata)?.into(),
-            ),
-        ])));
+            ("revision".into(), revision.into()),
+            ("joined".into(), joined.into()),
+            ("archived".into(), archived.into()),
+        ]);
+        if let Some(count) = channel.unread_posts {
+            let minimum = if archived { 3 } else { 2 };
+            if !joined || revision < u64::from(count) + minimum {
+                return Err(PeerMcpError::InvalidMetadata);
+            }
+            row.insert("unread_posts".into(), count.into());
+        }
+        channels.push(Value::Object(row));
     }
     let mut page = Map::from_iter([("channels".into(), Value::Array(channels))]);
     if let Some(next) = response.next_after_channel_id {

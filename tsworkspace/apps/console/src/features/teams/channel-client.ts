@@ -40,6 +40,8 @@ export type ChannelSummary = {
   revision: bigint;
   joined: boolean;
   archived: boolean;
+  /** Joined members only, including archived. Zero is known; omitted means unknown. */
+  unreadPosts?: number;
 };
 
 export type ChannelRef = {
@@ -197,16 +199,37 @@ function precedes(left: Uint8Array, right: Uint8Array) {
   return left.length < right.length;
 }
 
+function unreadPostCount(channel: teamChannel.ChannelSummary): number | undefined {
+  if (!isFieldSet(channel, teamChannel.ChannelSummarySchema.field.unreadPosts)) return undefined;
+  // Creation, membership and any archive each occupy a non-post revision.
+  const minimum = channel.archived ? 3n : 2n;
+  if (
+    !channel.joined ||
+    !isFieldSet(channel, teamChannel.ChannelSummarySchema.field.archived) ||
+    BigInt(channel.unreadPosts) + minimum > channel.revision
+  )
+    invalid();
+  return channel.unreadPosts;
+}
+
 function summaries(reply: teamChannel.ListChannelsResponse, after: string): ChannelSummary[] {
   if (reply.channels.length > CHANNEL_PAGE_SIZE) invalid();
   const encoder = new TextEncoder();
   let previous = encoder.encode(after);
-  const page = reply.channels.map(({ channelId, revision, joined, archived }) => {
+  const page = reply.channels.map((channel) => {
+    const { channelId, revision, joined, archived } = channel;
     if (!opaqueChannelId(channelId) || !revision) invalid();
     const current = encoder.encode(channelId);
     if (!precedes(previous, current)) invalid();
     previous = current;
-    return { channelId, revision, joined, archived };
+    const unreadPosts = unreadPostCount(channel);
+    return {
+      channelId,
+      revision,
+      joined,
+      archived,
+      ...(unreadPosts !== undefined ? { unreadPosts } : {}),
+    };
   });
   if (reply.nextAfterChannelId && reply.nextAfterChannelId !== page.at(-1)?.channelId) invalid();
   return page;

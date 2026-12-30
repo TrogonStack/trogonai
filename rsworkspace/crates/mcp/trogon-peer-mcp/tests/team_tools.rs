@@ -401,6 +401,7 @@ fn default_channel_list() -> ListChannelsResponse {
             revision: Some(2),
             joined: Some(true),
             archived: Some(false),
+            unread_posts: None,
         }],
         next_after_channel_id: None,
     }
@@ -412,6 +413,7 @@ fn channel_summary(channel_id: &str, revision: u64) -> ChannelSummary {
         revision: Some(revision),
         joined: Some(true),
         archived: Some(false),
+        unread_posts: None,
     }
 }
 
@@ -542,9 +544,14 @@ async fn channel_tools_use_trusted_scope_and_requester_identity_only() {
     assert_eq!(listed["channels"].as_array().expect("channels").len(), 1);
     assert_eq!(listed["channels"][0]["channel_id"], "reviews");
     assert!(listed.get("next_after_channel_id").is_none());
+    assert!(listed["channels"][0].get("unread_posts").is_none());
     assert!(listed["channels"][0].get("text").is_none());
     assert!(listed["channels"][0].get("posts").is_none());
     assert!(listed["channels"][0].get("message_id").is_none());
+    let list_tool = ServerHandler::get_tool(&adapter, "team_channel_list").expect("list tool");
+    let list_description = list_tool.description.as_deref().expect("list description");
+    assert!(list_description.contains("unread_posts"));
+    assert!(list_description.contains("omitted count is unknown"));
     assert!(ServerHandler::get_tool(&adapter, "team_job_get").is_none());
 
     let page = result_json(
@@ -916,6 +923,71 @@ async fn channel_list_pages_opt_in_and_rejects_cursor_without_size() {
 }
 
 #[tokio::test]
+async fn channel_list_projects_member_unread_posts_without_extra_reads() {
+    let channel = channel_backend(ListChannelsResponse {
+        channels: vec![
+            ChannelSummary {
+                channel_id: Some("alpha".into()),
+                revision: Some(5),
+                joined: Some(true),
+                archived: Some(false),
+                unread_posts: Some(2),
+            },
+            ChannelSummary {
+                channel_id: Some("beta".into()),
+                revision: Some(3),
+                joined: Some(true),
+                archived: Some(true),
+                unread_posts: Some(0),
+            },
+        ],
+        next_after_channel_id: None,
+    });
+    let calls = channel.calls.clone();
+    let list_response = channel.list_response.clone();
+    let adapter = team_adapter(Some(channel), None, None);
+    bind(&adapter).await;
+
+    let listed = result_json(
+        adapter
+            .invoke(request("team_channel_list", json!({})))
+            .await
+            .expect("list"),
+    );
+    assert_eq!(listed["channels"][0]["unread_posts"], 2);
+    assert_eq!(listed["channels"][1]["unread_posts"], 0);
+    assert_eq!(calls.lock().expect("calls").len(), 1);
+
+    for invalid in [
+        ChannelSummary {
+            channel_id: Some("outsider".into()),
+            revision: Some(5),
+            joined: Some(false),
+            archived: Some(false),
+            unread_posts: Some(0),
+        },
+        ChannelSummary {
+            channel_id: Some("full".into()),
+            revision: Some(5),
+            joined: Some(true),
+            archived: Some(false),
+            unread_posts: Some(4),
+        },
+    ] {
+        *list_response.lock().expect("list") = ListChannelsResponse {
+            channels: vec![invalid],
+            next_after_channel_id: None,
+        };
+        let error = adapter
+            .invoke(request("team_channel_list", json!({})))
+            .await
+            .expect_err("invalid unread metadata");
+        assert_eq!(error.code(), PeerMcpErrorCode::InvalidMetadata);
+    }
+    assert_eq!(calls.lock().expect("calls").len(), 3);
+}
+
+#[tokio::test]
 async fn work_list_maps_private_only_on_mixed_pages_without_leaking_binding() {
     let mut unbound = offer("task-c", 3);
     unbound.private_only = Some(false);
@@ -1106,6 +1178,7 @@ async fn list_tools_reject_injected_args_and_validate_bounded_pages() {
                 revision: Some(1),
                 joined: Some(false),
                 archived: Some(false),
+                unread_posts: None,
             })
             .collect(),
         next_after_channel_id: None,

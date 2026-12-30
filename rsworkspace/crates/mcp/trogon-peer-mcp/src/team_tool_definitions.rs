@@ -11,9 +11,10 @@ pub(crate) fn team_tool(name: &str) -> Option<Tool> {
         "team_channel_list" => Some(tool::<ChannelListInput>(
             "team_channel_list",
             "List authorized Team channel summaries for the configured Project and Team. Returns channel_id, \
-             revision, joined and archived. Excludes message content. next_after_channel_id appears only when \
-             another page exists. Omit page_size for the legacy full list. Pass page_size (1..=128) to page. \
-             after_channel_id is an exclusive cursor from a prior next_after_channel_id and requires page_size. \
+             revision, joined and archived. Joined rows, including archived, may include unread_posts when the host \
+             reports it. An omitted count is unknown. Excludes message content. next_after_channel_id appears \
+             only when another page exists. Omit page_size for the legacy full list. Pass page_size (1..=128) to \
+             page. after_channel_id is an exclusive cursor from a prior next_after_channel_id and requires page_size. \
              Does not start a turn or perform administration.",
         )),
         "team_channel_read" => Some(tool::<ChannelReadInput>(
