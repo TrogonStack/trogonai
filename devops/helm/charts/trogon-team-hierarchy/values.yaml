@@ -1,0 +1,40 @@
+serviceImage:
+  repository: ghcr.io/trogonstack/images/trogonai/trogon-team-hierarchy
+  tag: ""
+  digest: ""
+imagePullSecrets: []
+
+# Exact tenant id shared by both hierarchy owners.
+tenant: ""
+
+projectLifecycleFeed:
+  # Existing Secret with operator-nats.toml and any TLS or credentials files it references.
+  operatorNatsSecret: ""
+  eventsStream: ""
+  snapshotsBucket: ""
+  subjectPrefix: ""
+  checkpointsBucket: ""
+  pollIntervalMs: 1000
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi
+
+agentPlacement:
+  # Separate existing Secret; never share the Project lifecycle owner identity.
+  operatorNatsSecret: ""
+  eventsStream: ""
+  snapshotsBucket: ""
+  subjectPrefix: ""
+  checkpointsBucket: ""
+  pollIntervalMs: 1000
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi

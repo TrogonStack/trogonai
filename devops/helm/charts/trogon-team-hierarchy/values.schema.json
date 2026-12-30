@@ -1,0 +1,84 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["serviceImage", "tenant", "projectLifecycleFeed", "agentPlacement"],
+  "definitions": {
+    "secret": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+    },
+    "resourceName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[a-zA-Z0-9_][a-zA-Z0-9_-]*$"
+    },
+    "subjectPrefix": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255,
+      "pattern": "^[^\\s\\p{Cc}.*>\\-][^\\s\\p{Cc}.*>]*(\\.[^\\s\\p{Cc}.*>]+)*$"
+    },
+    "pollIntervalMs": {
+      "type": "integer",
+      "minimum": 100,
+      "maximum": 60000
+    },
+    "feed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operatorNatsSecret",
+        "eventsStream",
+        "snapshotsBucket",
+        "subjectPrefix",
+        "checkpointsBucket",
+        "pollIntervalMs"
+      ],
+      "properties": {
+        "operatorNatsSecret": { "$ref": "#/definitions/secret" },
+        "eventsStream": { "$ref": "#/definitions/resourceName" },
+        "snapshotsBucket": { "$ref": "#/definitions/resourceName" },
+        "subjectPrefix": { "$ref": "#/definitions/subjectPrefix" },
+        "checkpointsBucket": { "$ref": "#/definitions/resourceName" },
+        "pollIntervalMs": { "$ref": "#/definitions/pollIntervalMs" },
+        "resources": { "type": "object" }
+      }
+    }
+  },
+  "properties": {
+    "serviceImage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest"],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
+        },
+        "tag": { "type": "string", "pattern": "^(pr-([1-9][0-9]*-)?)?[0-9a-f]{40}$" },
+        "digest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": { "name": { "$ref": "#/definitions/secret" } }
+      }
+    },
+    "tenant": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[^\\s\\p{Cc}*>\\-]([^\\p{Cc}*>]*[^\\s\\p{Cc}*>])?$"
+    },
+    "projectLifecycleFeed": { "$ref": "#/definitions/feed" },
+    "agentPlacement": { "$ref": "#/definitions/feed" }
+  }
+}

@@ -75,6 +75,12 @@ class ImageMatricesTest(unittest.TestCase):
         self.assertFalse(images["trogon-team-rpc"])
         self.assertEqual(amd64["trogon-team-rpc"]["binaries"], "trogon-team-rpc:trogon-team-rpc")
         self.assertEqual(amd64["trogon-team-rpc"]["tools"], "rust")
+        self.assertFalse(images["trogon-team-hierarchy"])
+        self.assertEqual(amd64["trogon-team-hierarchy"]["binaries"].split(), [
+            "trogon-team-rpc:project-lifecycle-feed",
+            "trogon-team-rpc:agent-placement",
+        ])
+        self.assertEqual(amd64["trogon-team-hierarchy"]["tools"], "rust")
         self.assertEqual(amd64["trogon-sandbox-subprocess-worker"]["binaries"].split(), [
             "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
             "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd",
@@ -83,6 +89,24 @@ class ImageMatricesTest(unittest.TestCase):
             "trogon-sandbox-wasmkernel-worker:trogon-sandbox-wasmkernel-worker",
             "trogon-sandbox-wasmkernel-host:trogon-sandbox-wasmkernel-host",
         ])
+
+    def test_same_crate_can_publish_two_distinct_binaries(self):
+        self.image(
+            "hierarchy-owner",
+            '{"kind":"rust","binaries":["owner-crate:feed","owner-crate:placement"]}',
+        )
+
+        result = self.matrices(write_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        matrices = dict(line.split("=", 1) for line in self.output.read_text().splitlines())
+        self.assertEqual(json.loads(matrices["images"]), {"include": [
+            {"service": "hierarchy-owner", "tooling": False},
+        ]})
+        self.assertEqual(json.loads(matrices["binary"]), {"include": [
+            {"service": "hierarchy-owner", "arch": arch, "runner": runner,
+             "binaries": "owner-crate:feed owner-crate:placement", "tools": "rust"}
+            for arch, runner in [("amd64", "ubuntu-24.04"), ("arm64", "ubuntu-24.04-arm")]
+        ]})
 
     def test_invalid_catalog_writes_no_partial_outputs(self):
         self.image("a-worker", '{"kind":"rust"}')
