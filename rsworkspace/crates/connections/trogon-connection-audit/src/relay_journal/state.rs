@@ -19,7 +19,7 @@ pub enum RelayPhase {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum TerminalOutcome {
+pub enum RelayInvocationOutcome {
     Completed { result: String, response_bytes: u64 },
     NotSent { reason: String },
     OutcomeUnknown { reason: String },
@@ -36,7 +36,7 @@ pub struct RelayInvocationState {
     workload: bool,
     acceptance: Option<AcceptanceRecorded>,
     terminal_event_id: Option<String>,
-    terminal: Option<TerminalOutcome>,
+    terminal: Option<RelayInvocationOutcome>,
     terminal_provider_status: Option<u16>,
     terminal_provider_bytes_read: Option<u64>,
 }
@@ -175,7 +175,7 @@ pub enum RelayEvolveError {
 }
 
 impl DeciderTerminal for RelayInvocationState {
-    type Outcome = TerminalOutcome;
+    type Outcome = RelayInvocationOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         self.terminal.as_ref()
@@ -265,13 +265,13 @@ impl Evolve<RelayInvocationEvent> for RelayInvocationState {
                 let terminal = match terminal {
                     Terminal::Completed {
                         result, response_bytes, ..
-                    } => TerminalOutcome::Completed {
+                    } => RelayInvocationOutcome::Completed {
                         result: result.clone(),
                         response_bytes: *response_bytes,
                     },
-                    Terminal::NotSent { reason, .. } => TerminalOutcome::NotSent { reason: reason.clone() },
+                    Terminal::NotSent { reason, .. } => RelayInvocationOutcome::NotSent { reason: reason.clone() },
                     Terminal::OutcomeUnknown { reason, .. } => {
-                        TerminalOutcome::OutcomeUnknown { reason: reason.clone() }
+                        RelayInvocationOutcome::OutcomeUnknown { reason: reason.clone() }
                     }
                 };
                 Ok(Self {

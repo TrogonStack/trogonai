@@ -46,19 +46,26 @@ pub struct UploadTicket {
     pub expires_at: u64,
 }
 
+/// The object published by the finished attachment upload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AttachmentUploadOutcome {
+    pub object_key: String,
+}
+
 /// Where a started upload stands. Each stage carries the selected object once there is one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UploadStage {
     Pending,
     Uploaded(String),
-    Finished(String),
+    Finished(AttachmentUploadOutcome),
 }
 
 impl UploadStage {
     pub fn object_key(&self) -> Option<&str> {
         match self {
             Self::Pending => None,
-            Self::Uploaded(key) | Self::Finished(key) => Some(key),
+            Self::Uploaded(key) => Some(key),
+            Self::Finished(outcome) => Some(&outcome.object_key),
         }
     }
 }
@@ -97,7 +104,9 @@ impl Evolve<v1::UploadEvent> for UploadState {
             },
             UploadEventCase::Finished(finished) => match &mut self.upload {
                 Some((_, stage @ UploadStage::Uploaded(_))) if stage.object_key() == Some(&finished.object_key) => {
-                    *stage = UploadStage::Finished(finished.object_key.clone());
+                    *stage = UploadStage::Finished(AttachmentUploadOutcome {
+                        object_key: finished.object_key.clone(),
+                    });
                 }
                 Some(_) => return Err(UploadError::Invalid("upload finish")),
                 None => return Err(UploadError::Missing),
@@ -108,11 +117,11 @@ impl Evolve<v1::UploadEvent> for UploadState {
 }
 
 impl Terminal for UploadState {
-    type Outcome = String;
+    type Outcome = AttachmentUploadOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         match self.stage()? {
-            UploadStage::Finished(key) => Some(key),
+            UploadStage::Finished(outcome) => Some(outcome),
             UploadStage::Pending | UploadStage::Uploaded(_) => None,
         }
     }
@@ -284,7 +293,7 @@ impl SnapshotPayloadDecode for UploadState {
         let stage = match (snapshot.object_key, snapshot.finished) {
             (None, false) => UploadStage::Pending,
             (Some(key), false) => UploadStage::Uploaded(key),
-            (Some(key), true) => UploadStage::Finished(key),
+            (Some(object_key), true) => UploadStage::Finished(AttachmentUploadOutcome { object_key }),
             (None, true) => return Err(UploadError::Invalid("upload snapshot").into()),
         };
         Ok(Self {

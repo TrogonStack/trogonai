@@ -531,7 +531,7 @@ fn reject_a_second_outcome() {
             attempt_id: a.clone(),
             outcome: UseOutcome::Failed(UseFailureReason::SiteUnreachable),
         })
-        .then_terminal(AttemptCompletion::Succeeded);
+        .then_terminal(VaultUseAttemptOutcome::Succeeded);
     TestCase::<CompleteLoginSignIn>::new()
         .given([
             started(&a, &id, UseKind::LoginSignIn),
@@ -541,7 +541,7 @@ fn reject_a_second_outcome() {
             attempt_id: a.clone(),
             outcome: UseOutcome::Succeeded(website()),
         })
-        .then_terminal(AttemptCompletion::Failed);
+        .then_terminal(VaultUseAttemptOutcome::Failed);
 }
 
 #[test]
@@ -588,13 +588,13 @@ fn attempt_state_tracks_status() {
     assert_eq!(started_state.grant_id(), Some(grant(&id, UseKind::LoginSignIn)));
     let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
     assert_eq!(done.status(), Some(AttemptStatus::Succeeded));
-    assert_eq!(done.terminal_outcome(), Some(&AttemptCompletion::Succeeded));
+    assert_eq!(done.terminal_outcome(), Some(&VaultUseAttemptOutcome::Succeeded));
     let failed: AttemptState = fold([
         started(&a, &id, UseKind::LoginSignIn),
         sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
     ]);
     assert_eq!(failed.status(), Some(AttemptStatus::Failed));
-    assert_eq!(failed.terminal_outcome(), Some(&AttemptCompletion::Failed));
+    assert_eq!(failed.terminal_outcome(), Some(&VaultUseAttemptOutcome::Failed));
     assert!(event_attempt_id(&signed_in(&a, &id)).is_some());
     assert!(event_attempt_id(&v1alpha1::VaultUseAttemptEvent::default()).is_none());
 }
@@ -777,7 +777,7 @@ fn reject_claiming_an_attempt_that_has_an_outcome_or_no_stream() {
     TestCase::<ClaimVaultUseAttempt>::new()
         .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
         .when(claim(&a, "worker-a", 0))
-        .then_terminal(AttemptCompletion::Succeeded);
+        .then_terminal(VaultUseAttemptOutcome::Succeeded);
     TestCase::<ClaimVaultUseAttempt>::new()
         .given_no_history()
         .when(claim(&a, "worker-a", 0))

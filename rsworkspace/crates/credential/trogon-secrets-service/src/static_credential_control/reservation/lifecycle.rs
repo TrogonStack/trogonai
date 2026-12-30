@@ -76,10 +76,10 @@ fn is_pending(phase: Option<ControlRequestPhase>) -> bool {
     )
 }
 
-fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<&'static ReservationOutcome> {
+fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<&'static StaticCredentialReservationOutcome> {
     match phase? {
-        ControlRequestPhase::Committed => Some(&ReservationOutcome::Committed),
-        ControlRequestPhase::Failed => Some(&ReservationOutcome::Failed),
+        ControlRequestPhase::Committed => Some(&StaticCredentialReservationOutcome::Committed),
+        ControlRequestPhase::Failed => Some(&StaticCredentialReservationOutcome::Failed),
         _ => None,
     }
 }
@@ -108,13 +108,13 @@ impl LifecycleState {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum ReservationOutcome {
+pub(super) enum StaticCredentialReservationOutcome {
     Committed,
     Failed,
 }
 
 impl Terminal for LifecycleState {
-    type Outcome = ReservationOutcome;
+    type Outcome = StaticCredentialReservationOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         reservation_outcome(self.present()?.receipt.phase.as_known())

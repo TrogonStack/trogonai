@@ -21,7 +21,7 @@ use super::{AcquisitionPort, AdmissionError, AdmittedInvocation, BrokerOnlyAcqui
 use crate::acquisition::VerifiedCredential;
 use crate::journal::{
     ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
-    RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
+    RelayInvocationOutcome, RelayInvocationState, RelayJournal, RelayPhase,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -985,7 +985,7 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        TerminalOutcome::NotSent {
+                        RelayInvocationOutcome::NotSent {
                             reason: "durable acceptance was not acknowledged".to_owned(),
                         },
                     ))
@@ -1017,7 +1017,7 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        TerminalOutcome::NotSent {
+                        RelayInvocationOutcome::NotSent {
                             reason: "send intent was not acknowledged".to_owned(),
                         },
                     ))
@@ -1030,7 +1030,7 @@ where
                     .record_terminal(RecordTerminal::new(
                         key.clone(),
                         owner_fence,
-                        TerminalOutcome::OutcomeUnknown {
+                        RelayInvocationOutcome::OutcomeUnknown {
                             reason: "send intent acknowledgement was lost; no provider request was sent".to_owned(),
                         },
                     ))
@@ -1059,7 +1059,7 @@ where
                 .record_terminal(RecordTerminal::new(
                     key.clone(),
                     owner_fence,
-                    TerminalOutcome::NotSent {
+                    RelayInvocationOutcome::NotSent {
                         reason: reason.to_owned(),
                     },
                 ))
@@ -1083,7 +1083,7 @@ where
             .record_terminal(RecordTerminal::new(
                 key.clone(),
                 owner_fence,
-                TerminalOutcome::OutcomeUnknown {
+                RelayInvocationOutcome::OutcomeUnknown {
                     reason: reason.to_owned(),
                 },
             ))
@@ -1117,7 +1117,7 @@ where
                 JournaledHttpOutcome::ResponseRejected(rejection),
             ),
         };
-        let terminal = TerminalOutcome::Completed {
+        let terminal = RelayInvocationOutcome::Completed {
             result: result.to_owned(),
             response_bytes,
         };

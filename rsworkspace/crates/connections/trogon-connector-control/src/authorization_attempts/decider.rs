@@ -580,25 +580,25 @@ fn failure(
 
 /// The final disposition of an authorization attempt.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AuthorizationOutcome {
+pub enum AuthorizationAttemptOutcome {
     Completed,
     Failed,
     Expired,
     Cancelled,
 }
 
-fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<&'static AuthorizationOutcome> {
+fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<&'static AuthorizationAttemptOutcome> {
     match phase {
-        v1::AuthorizationAttemptPhase::Completed => Some(&AuthorizationOutcome::Completed),
-        v1::AuthorizationAttemptPhase::Failed => Some(&AuthorizationOutcome::Failed),
-        v1::AuthorizationAttemptPhase::Expired => Some(&AuthorizationOutcome::Expired),
-        v1::AuthorizationAttemptPhase::Cancelled => Some(&AuthorizationOutcome::Cancelled),
+        v1::AuthorizationAttemptPhase::Completed => Some(&AuthorizationAttemptOutcome::Completed),
+        v1::AuthorizationAttemptPhase::Failed => Some(&AuthorizationAttemptOutcome::Failed),
+        v1::AuthorizationAttemptPhase::Expired => Some(&AuthorizationAttemptOutcome::Expired),
+        v1::AuthorizationAttemptPhase::Cancelled => Some(&AuthorizationAttemptOutcome::Cancelled),
         _ => None,
     }
 }
 
 impl Terminal for AuthorizationAttemptState {
-    type Outcome = AuthorizationOutcome;
+    type Outcome = AuthorizationAttemptOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         terminal_phase(self.phase()?)

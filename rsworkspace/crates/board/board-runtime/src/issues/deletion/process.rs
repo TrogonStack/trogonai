@@ -93,11 +93,16 @@ impl Evolve<DeletionStepRecorded> for DeletionProcess {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IssueDeletionOutcome {
+    Completed,
+}
+
 impl Terminal for DeletionProcess {
-    type Outcome = DeletionStep;
+    type Outcome = IssueDeletionOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.reached.as_ref().filter(|step| **step == DeletionStep::Completed)
+        (self.reached == Some(DeletionStep::Completed)).then_some(&IssueDeletionOutcome::Completed)
     }
 }
 

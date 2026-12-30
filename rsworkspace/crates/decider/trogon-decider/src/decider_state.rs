@@ -7,6 +7,8 @@ use std::ops::Deref;
 /// [`std::convert::Infallible`] and explicitly returns `None`.
 pub trait Terminal {
     /// The domain value that explains how this instance ended.
+    /// Name it `<DomainSubject>Outcome`, for example `VaultUseAttemptOutcome`,
+    /// so callers can identify the instance from the error alone.
     type Outcome: Clone + std::fmt::Debug + Send + Sync + 'static;
 
     /// Borrows the existing outcome, or returns `None` while commands are possible.

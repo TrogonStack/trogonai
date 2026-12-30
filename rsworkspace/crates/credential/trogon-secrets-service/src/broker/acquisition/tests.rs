@@ -129,7 +129,10 @@ fn folds_the_full_success_and_publication_path() {
             }),
         )))
         .expect("published");
-    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyPublished));
+    assert_eq!(
+        state.terminal_outcome(),
+        Some(&BrokerAcquisitionOutcome::ReplyPublished)
+    );
 
     let status = state.status().expect("status");
     let custody = status.custody.expect("custody");
@@ -161,11 +164,14 @@ fn an_unknown_publication_outcome_ends_the_acquisition() {
         acquisition_ref: reserve.acquisition_ref.clone(),
     };
     let (state, _) = trogon_decider::evaluate_decision(state, &unknown).expect("record unknown publication");
-    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyOutcomeUnknown));
+    assert_eq!(
+        state.terminal_outcome(),
+        Some(&BrokerAcquisitionOutcome::ReplyOutcomeUnknown)
+    );
     assert!(matches!(
         trogon_decider::evaluate_decision(state, &reserve),
         Err(trogon_decider::DecisionError::Terminal(
-            AcquisitionOutcome::ReplyOutcomeUnknown
+            BrokerAcquisitionOutcome::ReplyOutcomeUnknown
         ))
     ));
 }
@@ -235,7 +241,7 @@ fn failure_before_dispatch_is_terminal() {
         .expect("accepted")
         .evolve(&failed)
         .expect("failed");
-    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::Failed));
+    assert_eq!(state.terminal_outcome(), Some(&BrokerAcquisitionOutcome::Failed));
     let status = state.status().expect("status");
     assert!(matches!(
         status.custody,
@@ -264,7 +270,7 @@ fn withheld_requires_a_successful_custody_outcome() {
             }),
         )))
         .expect("withheld");
-    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyWithheld));
+    assert_eq!(state.terminal_outcome(), Some(&BrokerAcquisitionOutcome::ReplyWithheld));
     let status = state.status().expect("status");
     let Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =
         status.custody

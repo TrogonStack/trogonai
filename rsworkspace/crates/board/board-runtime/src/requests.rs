@@ -2,7 +2,7 @@ use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    request_binding::{BindRequest, RequestBinding, RequestBindingState},
+    request_binding::{BindRequest, RequestBinding, RequestBindingOutcome, RequestBindingState},
     thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
@@ -94,7 +94,7 @@ impl Store {
         .await;
         match result {
             Ok(out) => out.state.binding().cloned().context("missing request binding"),
-            Err(CommandError::Terminal(binding)) => Ok(binding),
+            Err(CommandError::Terminal(RequestBindingOutcome::Bound(binding))) => Ok(binding),
             Err(error) => Err(error.into()),
         }
     }

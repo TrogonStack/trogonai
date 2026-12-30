@@ -229,15 +229,18 @@ pub(crate) fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<
     validate_definition(supplied)
 }
 
-/// The release can no longer be used.
+/// The final disposition of a connector release.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ReleaseBlocked;
+pub enum ConnectorReleaseOutcome {
+    Blocked,
+}
 
 impl Terminal for ReleaseState {
-    type Outcome = ReleaseBlocked;
+    type Outcome = ConnectorReleaseOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked).then_some(&ReleaseBlocked)
+        (self.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked)
+            .then_some(&ConnectorReleaseOutcome::Blocked)
     }
 }
 

@@ -64,7 +64,7 @@ fn folds_claim_links_reservation_and_success() {
             })),
         ))
         .expect("succeeded");
-    assert_eq!(state.terminal_outcome(), Some(&CustodyOutcome::Succeeded));
+    assert_eq!(state.terminal_outcome(), Some(&CustodyOperationOutcome::Succeeded));
     let receipt = state.receipt().expect("receipt");
     assert!(matches!(
         receipt.settlement,
@@ -102,7 +102,7 @@ fn rejects_events_after_terminal_settlement() {
         .expect("claimed")
         .evolve(&failed)
         .expect("failed");
-    assert_eq!(state.terminal_outcome(), Some(&CustodyOutcome::Failed));
+    assert_eq!(state.terminal_outcome(), Some(&CustodyOperationOutcome::Failed));
     assert_eq!(
         state.evolve(&CustodyOperationEvent::from_parts(
             operation(),

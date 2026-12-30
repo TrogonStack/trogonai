@@ -87,7 +87,9 @@ fn a_completed_batch_returns_its_winning_manifest() {
     TestCase::new()
         .given([AdmissionEvent::Completed(manifest.clone())])
         .when(record(AdmissionEvent::Started(attempt("two"))))
-        .then_terminal(Arc::new(manifest));
+        .then_terminal(TaskBatchAdmissionOutcome {
+            manifest: Arc::new(manifest),
+        });
 }
 
 #[test]
@@ -104,6 +106,7 @@ fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
         .unwrap()
         .evolve(&AdmissionEvent::Accepted(manifest))
         .unwrap();
+    assert_eq!(state.terminal_outcome(), None);
     TestCase::new()
         .given_state(state)
         .when(record(AdmissionEvent::Completed(empty)))

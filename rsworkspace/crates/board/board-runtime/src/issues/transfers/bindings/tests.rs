@@ -7,10 +7,12 @@ const BOARD: &str = "brd_01jd0000000000000000000060";
 const ROOT: &str = "iss_01jd000000brd0000000000000";
 
 fn home(board: &str) -> Binding {
-    Binding::Home(v1::IssueLocation {
-        board: board.into(),
-        id: ROOT.into(),
-        number: 3,
+    Binding::Home(IssueHomeBindingOutcome {
+        location: v1::IssueLocation {
+            board: board.into(),
+            id: ROOT.into(),
+            number: 3,
+        },
     })
 }
 
@@ -99,7 +101,7 @@ fn only_home_bindings_are_permanent() {
     let state = Bound::default();
     assert_eq!(state.terminal_outcome(), None);
     let home_state = state.evolve(&home(BOARD)).unwrap();
-    assert_eq!(home_state.terminal_outcome().unwrap().board, BOARD);
+    assert_eq!(home_state.terminal_outcome().unwrap().location.board, BOARD);
     assert_eq!(
         Bound::default().evolve(&owner(1, BOARD)).unwrap().terminal_outcome(),
         None

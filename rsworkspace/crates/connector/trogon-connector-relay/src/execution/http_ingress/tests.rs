@@ -42,7 +42,7 @@ use crate::execution::{
     HttpEffectResponse, HttpInvocationRevalidator, JournaledHttpExecutor, RevalidatedAuthority, RevalidationRequest,
     SendAuthorization, TransportLimits,
 };
-use crate::journal::{DeciderJournal, RelayInvocationKey, RelayPhase, TerminalOutcome};
+use crate::journal::{DeciderJournal, RelayInvocationKey, RelayInvocationOutcome, RelayPhase};
 
 const RELAY_ORIGIN: &str = "https://relay.example.invalid";
 const TENANT: &str = "fixture-tenant";
@@ -951,7 +951,7 @@ async fn input_rejection_keeps_the_audit_receipt_and_returns_400_before_custody(
     assert_eq!(recorded.phase(), RelayPhase::NotSent);
     assert_eq!(
         recorded.terminal_outcome(),
-        Some(&TerminalOutcome::NotSent {
+        Some(&RelayInvocationOutcome::NotSent {
             reason: "INPUT_REJECTED".to_owned(),
         }),
     );

@@ -4,7 +4,7 @@ use trogonai_proto::connections::audit::v1alpha1::{ModelInferenceUse, WorkloadUs
 use super::acknowledgement::RelayAuditAcknowledgement;
 use super::event::{AcceptanceRecorded, Claimed, OwnerFenced, RelayInvocationEvent, SendIntent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
-use super::state::{RelayEvolveError, RelayInvocationState, RelayPhase, TerminalOutcome};
+use super::state::{RelayEvolveError, RelayInvocationOutcome, RelayInvocationState, RelayPhase};
 
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum RelayCommandError {
@@ -372,14 +372,14 @@ pub struct RecordTerminal {
     key: RelayInvocationKey,
     pub owner_fence: u64,
     pub restore_epoch: u64,
-    pub outcome: TerminalOutcome,
+    pub outcome: RelayInvocationOutcome,
     provider_status: Option<u16>,
     provider_bytes_read: Option<u64>,
     stream_id: String,
 }
 
 impl RecordTerminal {
-    pub fn new(key: RelayInvocationKey, owner_fence: u64, outcome: TerminalOutcome) -> Self {
+    pub fn new(key: RelayInvocationKey, owner_fence: u64, outcome: RelayInvocationOutcome) -> Self {
         let stream_id = key.stream_id();
         Self {
             key,
@@ -440,7 +440,7 @@ impl Decider for RecordTerminal {
             return Err(RelayCommandError::OwnerFenceMismatch);
         }
         let has_evidence = command.provider_status.is_some() || command.provider_bytes_read.is_some();
-        if (has_evidence && !matches!(command.outcome, TerminalOutcome::Completed { .. }))
+        if (has_evidence && !matches!(command.outcome, RelayInvocationOutcome::Completed { .. }))
             || command
                 .provider_status
                 .is_some_and(|status| !(200..=599).contains(&status))
@@ -449,7 +449,7 @@ impl Decider for RecordTerminal {
         }
         let event_id = command.key.audit_event_id(RelayAuditEvent::Completion);
         let terminal = match (&command.outcome, state.phase()) {
-            (TerminalOutcome::Completed { result, response_bytes }, RelayPhase::SendIntent) => {
+            (RelayInvocationOutcome::Completed { result, response_bytes }, RelayPhase::SendIntent) => {
                 if result.is_empty() {
                     return Err(RelayCommandError::MissingResult);
                 }
@@ -463,7 +463,7 @@ impl Decider for RecordTerminal {
                     provider_bytes_read: command.provider_bytes_read,
                 }
             }
-            (TerminalOutcome::NotSent { reason }, RelayPhase::Claimed | RelayPhase::Audited) => {
+            (RelayInvocationOutcome::NotSent { reason }, RelayPhase::Claimed | RelayPhase::Audited) => {
                 if reason.is_empty() {
                     return Err(RelayCommandError::MissingResult);
                 }
@@ -474,7 +474,7 @@ impl Decider for RecordTerminal {
                     reason: reason.clone(),
                 }
             }
-            (TerminalOutcome::OutcomeUnknown { reason }, RelayPhase::SendIntent) => {
+            (RelayInvocationOutcome::OutcomeUnknown { reason }, RelayPhase::SendIntent) => {
                 if reason.is_empty() {
                     return Err(RelayCommandError::MissingResult);
                 }

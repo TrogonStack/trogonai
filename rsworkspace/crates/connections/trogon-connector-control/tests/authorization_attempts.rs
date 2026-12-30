@@ -296,7 +296,7 @@ fn decider_walks_the_consent_lifecycle() {
     assert_eq!(state.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Completed));
     assert_eq!(
         state.terminal_outcome(),
-        Some(&authorization_attempts::AuthorizationOutcome::Completed)
+        Some(&authorization_attempts::AuthorizationAttemptOutcome::Completed)
     );
     assert_eq!(state.present().expect("present").authorization_generation, Some(1));
 }
@@ -384,7 +384,7 @@ fn capture_decides_scope_and_account_failures() {
     assert_eq!(failed.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Failed));
     assert_eq!(
         failed.terminal_outcome(),
-        Some(&authorization_attempts::AuthorizationOutcome::Failed)
+        Some(&authorization_attempts::AuthorizationAttemptOutcome::Failed)
     );
     let event = events.first();
     assert_eq!(

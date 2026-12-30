@@ -152,7 +152,7 @@ pub enum AcquisitionEvolveError {
 
 /// The final disposition of one acquisition.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AcquisitionOutcome {
+pub enum BrokerAcquisitionOutcome {
     /// Access acquisition failed.
     Failed,
     /// The acquired access reply was published.
@@ -164,15 +164,15 @@ pub enum AcquisitionOutcome {
 }
 
 impl Terminal for AcquisitionState {
-    type Outcome = AcquisitionOutcome;
+    type Outcome = BrokerAcquisitionOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         match self.present()?.phase.as_ref()? {
-            Phase::Failed(_) => Some(&AcquisitionOutcome::Failed),
+            Phase::Failed(_) => Some(&BrokerAcquisitionOutcome::Failed),
             Phase::Succeeded(success) => match success.reply.as_ref()? {
-                Reply::ReplyPublished(_) => Some(&AcquisitionOutcome::ReplyPublished),
-                Reply::ReplyWithheld(_) => Some(&AcquisitionOutcome::ReplyWithheld),
-                Reply::ReplyOutcomeUnknown(_) => Some(&AcquisitionOutcome::ReplyOutcomeUnknown),
+                Reply::ReplyPublished(_) => Some(&BrokerAcquisitionOutcome::ReplyPublished),
+                Reply::ReplyWithheld(_) => Some(&BrokerAcquisitionOutcome::ReplyWithheld),
+                Reply::ReplyOutcomeUnknown(_) => Some(&BrokerAcquisitionOutcome::ReplyOutcomeUnknown),
                 _ => None,
             },
             _ => None,

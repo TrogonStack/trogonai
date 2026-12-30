@@ -319,15 +319,18 @@ pub enum EvolveError {
     ReplacementOutOfOrder,
 }
 
-/// The item has been permanently destroyed.
+/// How the vault item ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ItemDestroyed;
+pub enum VaultItemOutcome {
+    /// The item was permanently destroyed.
+    Destroyed,
+}
 
 impl Terminal for ItemState {
-    type Outcome = ItemDestroyed;
+    type Outcome = VaultItemOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.lifecycle()? == ItemLifecycle::Destroyed).then_some(&ItemDestroyed)
+        (self.lifecycle()? == ItemLifecycle::Destroyed).then_some(&VaultItemOutcome::Destroyed)
     }
 }
 

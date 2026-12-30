@@ -14,8 +14,13 @@ use trogonai_proto::issues::v1;
 use crate::{Family, Store};
 
 #[derive(Clone, Debug, PartialEq)]
+struct IssueHomeBindingOutcome {
+    location: v1::IssueLocation,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 enum Binding {
-    Home(v1::IssueLocation),
+    Home(IssueHomeBindingOutcome),
     Owner(Box<v1::Transfer>),
 }
 
@@ -47,7 +52,7 @@ impl EventEncode for Binding {
     type Error = Infallible;
     fn encode(&self) -> Result<Vec<u8>, Self::Error> {
         Ok(match self {
-            Self::Home(home) => home.encode_to_vec(),
+            Self::Home(home) => home.location.encode_to_vec(),
             Self::Owner(owner) => owner.encode_to_vec(),
         })
     }
@@ -67,17 +72,16 @@ impl EventDecode for Binding {
     type Error = BindingError;
     fn decode(data: EventData<'_>) -> Result<EventDecodeOutcome<Self>, Self::Error> {
         let event = match data.event_type {
-            "issue.home" => Self::Home(
-                <v1::IssueLocation as buffa::Message>::decode_from_slice(data.payload)
-                    .map_err(|_| BindingError::Invalid)?,
-            ),
+            "issue.home" => Self::Home(IssueHomeBindingOutcome {
+                location: v1::IssueLocation::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
+            }),
             "issue.owner" => Self::Owner(Box::new(
                 <v1::Transfer as buffa::Message>::decode_from_slice(data.payload).map_err(|_| BindingError::Invalid)?,
             )),
             _ => return Err(BindingError::Invalid),
         };
         match &event {
-            Binding::Home(home) => validate_home(home)?,
+            Binding::Home(home) => validate_home(&home.location)?,
             Binding::Owner(owner) => {
                 crate::issues::proto::transfer_from_proto(owner).map_err(|_| BindingError::Invalid)?;
             }
@@ -118,7 +122,7 @@ impl Evolve<Binding> for Bound {
 }
 
 impl Terminal for Bound {
-    type Outcome = v1::IssueLocation;
+    type Outcome = IssueHomeBindingOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         match self.0.as_ref()? {
@@ -184,10 +188,12 @@ impl Store {
     ) -> Result<()> {
         let owner = Box::new(crate::issues::proto::transfer_to_proto(transfer));
         let id = &transfer.receipt.source.id;
-        let home = v1::IssueLocation {
-            board: transfer.home.clone(),
-            id: id.clone(),
-            number: transfer.home_number,
+        let home = IssueHomeBindingOutcome {
+            location: v1::IssueLocation {
+                board: transfer.home.clone(),
+                id: id.clone(),
+                number: transfer.home_number,
+            },
         };
         let owner_subject = format!("trogonai.board.v1.events.{}.issue_owner.{id}", transfer.home);
         let canonical = self.for_board(&transfer.home).await?;

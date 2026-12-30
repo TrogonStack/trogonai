@@ -176,7 +176,9 @@ fn deprecates_then_blocks_a_release() {
     assert_eq!(release.standing.to_i32(), v1::ConnectorReleaseStanding::Blocked as i32);
     assert!(matches!(
         trogon_decider::evaluate_decision(state.clone(), &block),
-        Err(trogon_decider::DecisionError::Terminal(ReleaseBlocked))
+        Err(trogon_decider::DecisionError::Terminal(
+            ConnectorReleaseOutcome::Blocked
+        ))
     ));
     assert!(release.deprecation.is_set());
     assert_eq!(

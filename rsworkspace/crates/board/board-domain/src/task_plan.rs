@@ -9,6 +9,8 @@
 
 use sha2::{Digest, Sha256};
 use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
+/// The winning receipt is also the outcome borrowed from the plan snapshot.
+pub use trogonai_proto::board::tasks::v1::TaskPlanRecorded as TaskPlanOutcome;
 use trogonai_proto::board::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
@@ -75,7 +77,7 @@ impl Evolve<TaskPlanEvent> for TaskPlanState {
 }
 
 impl Terminal for TaskPlanState {
-    type Outcome = TaskPlanRecorded;
+    type Outcome = TaskPlanOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         self.recorded()
@@ -91,7 +93,7 @@ pub struct RecordTaskPlan {
 
 impl RecordTaskPlan {
     /// Resolve a retry against the winning receipt before returning its thread ids.
-    pub fn resolve(&self, recorded: TaskPlanRecorded) -> Result<Vec<String>, PlanError> {
+    pub fn resolve(&self, recorded: TaskPlanOutcome) -> Result<Vec<String>, PlanError> {
         if recorded.actor != self.receipt.actor
             || recorded.key != self.receipt.key
             || self.plan_id != plan_id(&recorded.actor, &recorded.key)

@@ -207,15 +207,18 @@ fn discard_reason_matches(reason: StageDiscardReason, evidence: &StageDiscardEvi
     }
 }
 
-/// The staged credential material has been destroyed.
+/// How the staged credential ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct StageDestroyed;
+pub enum StagedCredentialOutcome {
+    /// The staged credential material was destroyed.
+    Destroyed,
+}
 
 impl Terminal for StagedCredentialState {
-    type Outcome = StageDestroyed;
+    type Outcome = StagedCredentialOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(&StageDestroyed)
+        (self.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(&StagedCredentialOutcome::Destroyed)
     }
 }
 

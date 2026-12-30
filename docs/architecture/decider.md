@@ -65,7 +65,13 @@ rule once on its state. `terminal_outcome()` borrows the domain value that
 explains how the stream ended. An open-ended state declares
 `type Outcome = std::convert::Infallible` and returns `None`.
 
-For example, Scheduler can resume a paused schedule and remove a completed
+Name the concrete type `<DomainSubject>Outcome`. Use the full subject a
+caller needs to identify the instance outside its module. In
+`Err(DecisionError::Terminal(VaultUseAttemptOutcome::Succeeded))`, the vault
+use attempt succeeded earlier. The current command was rejected. The
+`Terminal` variant already tells the caller that the instance has ended.
+
+Scheduler can resume a paused schedule and remove a completed
 schedule. Only a removed schedule yields `Some(&ScheduleOutcome::Removed)`.
 Board schedules have a different lifecycle. Finishing, cancellation and
 revoked access each end a Board schedule.

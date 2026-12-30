@@ -3255,10 +3255,15 @@ impl crate::Terminal for TestState {
 }
 
 #[derive(Debug, Default)]
-struct RemovalState(Option<String>);
+struct RemovalState(Option<RemovalOutcome>);
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemovalOutcome {
+    id: String,
+}
 
 impl crate::Terminal for RemovalState {
-    type Outcome = String;
+    type Outcome = RemovalOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         self.0.as_ref()
@@ -3270,7 +3275,7 @@ impl Evolve<TestEvent> for RemovalState {
 
     fn evolve(self, event: &TestEvent) -> Result<Self, Self::Error> {
         match event {
-            TestEvent::Removed { id } => Ok(Self(Some(id.clone()))),
+            TestEvent::Removed { id } => Ok(Self(Some(RemovalOutcome { id: id.clone() }))),
             TestEvent::Broken { .. } => Err(TestCommandError::BrokenEvent),
             _ => Ok(self),
         }
@@ -3305,7 +3310,7 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     let command = RemoveOnce::default();
     let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
     assert_eq!(
-        crate::Terminal::terminal_outcome(&result.state).map(String::as_str),
+        crate::Terminal::terminal_outcome(&result.state).map(|outcome| outcome.id.as_str()),
         Some("alpha")
     );
     assert_eq!(result.events.len(), 1);
@@ -3317,7 +3322,7 @@ fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome()
     assert_eq!(outcome.observed, Some(result.stream_position));
     let error = outcome.result.unwrap_err();
     assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
-    assert!(matches!(error, CommandError::Terminal(id) if id == "alpha"));
+    assert!(matches!(error, CommandError::Terminal(RemovalOutcome { id }) if id == "alpha"));
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
 }
@@ -3331,7 +3336,7 @@ fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
             .with_conflict_retry(retry_limit(1))
             .execute(),
     );
-    assert!(matches!(result, Err(CommandError::Terminal(id)) if id == "alpha"));
+    assert!(matches!(result, Err(CommandError::Terminal(RemovalOutcome { id })) if id == "alpha"));
     assert_eq!(command.0.load(Ordering::SeqCst), 1);
     assert_eq!(runtime.attempts(), 1);
     assert!(runtime.appended_events.lock().unwrap().is_empty());

@@ -17,12 +17,12 @@ pub enum TaskClaimState {
         request: ClaimOpened,
         pin: ClaimPinned,
     },
-    Won(Arc<WinningClaim>),
+    Won(Arc<TaskClaimOutcome>),
 }
 
 /// The request that won the claim and the task it pinned.
 #[derive(Clone, Debug, PartialEq)]
-pub struct WinningClaim {
+pub struct TaskClaimOutcome {
     pub request: ClaimOpened,
     pub pin: ClaimPinned,
 }
@@ -63,7 +63,7 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
             (Self::Pinned { request, pin }, Some(Event::Won(win)))
                 if pin.attempt == win.attempt && pin.thread == win.thread =>
             {
-                Ok(Self::Won(Arc::new(WinningClaim { request, pin })))
+                Ok(Self::Won(Arc::new(TaskClaimOutcome { request, pin })))
             }
             _ => Err(ClaimError::InvalidTransition),
         }
@@ -71,7 +71,7 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
 }
 
 impl Terminal for TaskClaimState {
-    type Outcome = Arc<WinningClaim>;
+    type Outcome = Arc<TaskClaimOutcome>;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         match self {

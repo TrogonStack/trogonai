@@ -2,7 +2,8 @@ use trogon_decider_runtime::{CommandError, CommandExecution, InMemoryStore, Term
 
 use super::{
     AcceptReservation, ControlRequestPhase, ControlRequestRecord, ImportLegacyReservation, LifecycleError,
-    ReservationOutcome, ReservationSnapshot, ReservationState, ReservationTransition, SecretRef, UpdateReservation,
+    ReservationSnapshot, ReservationState, ReservationTransition, SecretRef, StaticCredentialReservationOutcome,
+    UpdateReservation,
 };
 
 fn snapshot(phase: ControlRequestPhase, state: ReservationState) -> ReservationSnapshot {
@@ -82,7 +83,10 @@ async fn expired_claim_cannot_settle_after_takeover() {
         .execute()
         .await
         .expect("settle");
-    assert_eq!(execution.state.terminal_outcome(), Some(&ReservationOutcome::Committed));
+    assert_eq!(
+        execution.state.terminal_outcome(),
+        Some(&StaticCredentialReservationOutcome::Committed)
+    );
     assert_eq!(
         execution.state.present().expect("present").state,
         ReservationState::Settled
@@ -99,12 +103,15 @@ async fn imported_terminal_reservation_replays_without_reclaiming() {
     };
     let recorded = CommandExecution::new(&store, &import).execute().await.expect("import");
     assert_eq!(recorded.state.present(), Some(&import.snapshot));
-    assert_eq!(recorded.state.terminal_outcome(), Some(&ReservationOutcome::Committed));
+    assert_eq!(
+        recorded.state.terminal_outcome(),
+        Some(&StaticCredentialReservationOutcome::Committed)
+    );
     assert!(matches!(
         CommandExecution::new(&store, &claim(stream_id, b"later-owner", 100))
             .execute()
             .await,
-        Err(CommandError::Terminal(ReservationOutcome::Committed))
+        Err(CommandError::Terminal(StaticCredentialReservationOutcome::Committed))
     ));
     assert!(CommandExecution::new(&store, &import).execute().await.is_err());
 }

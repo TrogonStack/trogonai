@@ -35,7 +35,7 @@ fn a_bound_key_never_moves() {
     TestCase::<BindRequest>::new()
         .given([bound("thr_1")])
         .when(bind("thr_2"))
-        .then_terminal(binding("thr_1"));
+        .then_terminal(RequestBindingOutcome::Bound(binding("thr_1")));
 }
 
 #[test]

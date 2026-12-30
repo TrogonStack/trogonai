@@ -61,6 +61,11 @@ impl buffa::Message for RunTwoStepPlan {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlanState {
+    progress: TwoStepPlanOutcome,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TwoStepPlanOutcome {
     pub steps_applied: u32,
 }
 
@@ -78,12 +83,12 @@ buffa::impl_default_instance!(PlanState);
 
 impl buffa::Message for PlanState {
     fn compute_size(&self, _cache: &mut buffa::SizeCache) -> u32 {
-        let size = 1u64 + buffa::types::uint32_encoded_len(self.steps_applied) as u64;
+        let size = 1u64 + buffa::types::uint32_encoded_len(self.progress.steps_applied) as u64;
         buffa::saturate_size(size)
     }
 
     fn write_to(&self, _cache: &mut buffa::SizeCache, buf: &mut impl buffa::EncodeSink) {
-        buffa::types::put_uint32_field(1u32, self.steps_applied, buf);
+        buffa::types::put_uint32_field(1u32, self.progress.steps_applied, buf);
     }
 
     fn merge_field(
@@ -95,7 +100,7 @@ impl buffa::Message for PlanState {
         match tag.field_number() {
             1u32 => {
                 buffa::encoding::check_wire_type(tag, buffa::encoding::WireType::Varint)?;
-                self.steps_applied = buffa::types::decode_uint32(buf)?;
+                self.progress.steps_applied = buffa::types::decode_uint32(buf)?;
             }
             _ => {
                 buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
@@ -105,7 +110,7 @@ impl buffa::Message for PlanState {
     }
 
     fn clear(&mut self) {
-        self.steps_applied = 0;
+        self.progress.steps_applied = 0;
     }
 }
 
@@ -120,10 +125,10 @@ pub enum PlanEvent {
 pub struct PlanEvolveError;
 
 impl Terminal for PlanState {
-    type Outcome = u32;
+    type Outcome = TwoStepPlanOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.steps_applied != 0).then_some(&self.steps_applied)
+        (self.progress.steps_applied != 0).then_some(&self.progress)
     }
 }
 
@@ -132,7 +137,9 @@ impl Evolve<PlanEvent> for PlanState {
 
     fn evolve(self, _event: &PlanEvent) -> Result<Self, Self::Error> {
         Ok(Self {
-            steps_applied: self.steps_applied + 1,
+            progress: TwoStepPlanOutcome {
+                steps_applied: self.progress.steps_applied + 1,
+            },
         })
     }
 }
@@ -200,7 +207,7 @@ impl Decider for RunTwoStepPlan {
             .execute(|_state, _command| Decision::event(PlanEvent::StepOneApplied))
             .execute(|state, _command| {
                 Decision::event(PlanEvent::StepTwoApplied {
-                    steps_observed_before: state.steps_applied,
+                    steps_observed_before: state.progress.steps_applied,
                 })
             })
             .into()

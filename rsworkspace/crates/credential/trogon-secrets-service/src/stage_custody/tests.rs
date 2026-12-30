@@ -25,7 +25,7 @@ use super::ports::{
     StageMaterialPromotion, StageTarget, StageTerminalAttempt,
 };
 use super::service::{CloseEvidence, StageCustodyService};
-use super::state::{StageDestroyed, StagedLifecycle};
+use super::state::{StagedCredentialOutcome, StagedLifecycle};
 use super::store::StageStore;
 use super::wire::{get_staged, resolve_failure};
 use super::{StageError, live_secret_ref_for_connection, staged_secret_ref_for_attempt};
@@ -695,7 +695,10 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .load_by_secret_ref(&staged_ref())
         .await
         .expect("stage snapshot");
-    assert_eq!(snapshot.state.terminal_outcome(), Some(&StageDestroyed));
+    assert_eq!(
+        snapshot.state.terminal_outcome(),
+        Some(&StagedCredentialOutcome::Destroyed)
+    );
     let staged = snapshot.present().expect("promoted stage");
     assert_eq!(staged.lifecycle, StagedLifecycle::Destroyed);
     assert!(staged.cleanup_debt.is_empty());

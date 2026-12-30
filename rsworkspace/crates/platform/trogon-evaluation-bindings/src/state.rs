@@ -24,15 +24,15 @@ pub struct EvaluationBindingState {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BindingOutcome {
+pub enum EvaluationBindingOutcome {
     Unbound,
 }
 
 impl Terminal for EvaluationBindingState {
-    type Outcome = BindingOutcome;
+    type Outcome = EvaluationBindingOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.status == BindingStatus::Unbound).then_some(&BindingOutcome::Unbound)
+        (self.status == BindingStatus::Unbound).then_some(&EvaluationBindingOutcome::Unbound)
     }
 }
 

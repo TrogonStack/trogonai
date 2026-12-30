@@ -69,7 +69,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
             message_id: None,
         })
         .unwrap();
-    assert_eq!(finished.terminal_outcome(), Some(&ScheduleOutcome::Finished));
+    assert_eq!(finished.terminal_outcome(), Some(&BoardScheduleOutcome::Finished));
     let finished = finished.0.unwrap();
     assert_eq!(finished.status, ScheduleStatus::Finished);
     assert_eq!(finished.delivered, 2);
@@ -77,8 +77,8 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
 #[test]
 fn canceled_or_revoked_schedules_never_start_an_occurrence() {
     for (terminal, outcome) in [
-        (ScheduleEvent::Canceled, ScheduleOutcome::Canceled),
-        (ScheduleEvent::AccessRevoked, ScheduleOutcome::AccessRevoked),
+        (ScheduleEvent::Canceled, BoardScheduleOutcome::Canceled),
+        (ScheduleEvent::AccessRevoked, BoardScheduleOutcome::AccessRevoked),
     ] {
         let state = scheduled().evolve(&terminal).unwrap();
         assert_eq!(state.terminal_outcome(), Some(&outcome));

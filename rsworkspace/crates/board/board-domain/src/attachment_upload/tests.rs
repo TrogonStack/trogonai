@@ -87,7 +87,9 @@ fn finishing_publishes_only_the_selected_object_once() {
     TestCase::<UploadCommand>::new()
         .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
         .when(finish(OBJECT))
-        .then_terminal(OBJECT.to_owned());
+        .then_terminal(AttachmentUploadOutcome {
+            object_key: OBJECT.into(),
+        });
 }
 
 #[test]
@@ -97,7 +99,9 @@ fn every_stage_survives_a_snapshot() {
         None,
         Some(UploadStage::Pending),
         Some(UploadStage::Uploaded(OBJECT.into())),
-        Some(UploadStage::Finished(OBJECT.into())),
+        Some(UploadStage::Finished(AttachmentUploadOutcome {
+            object_key: OBJECT.into(),
+        })),
     ];
     for (applied, stage) in stages.iter().enumerate() {
         let state = history[..applied]
@@ -109,7 +113,7 @@ fn every_stage_survives_a_snapshot() {
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
         assert_eq!(
-            decoded.terminal_outcome().map(String::as_str),
+            decoded.terminal_outcome().map(|outcome| outcome.object_key.as_str()),
             (applied == history.len()).then_some(OBJECT)
         );
     }

@@ -143,14 +143,16 @@ impl Evolve<Record> for Prefix {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PrefixDeleted;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IssueTransferPrefixOutcome {
+    Deleted,
+}
 
 impl Terminal for Prefix {
-    type Outcome = PrefixDeleted;
+    type Outcome = IssueTransferPrefixOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.deleted.then_some(&PrefixDeleted)
+        self.deleted.then_some(&IssueTransferPrefixOutcome::Deleted)
     }
 }
 
@@ -317,7 +319,10 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
         {
             Ok(_) => continue,
             Err(CommandError::Decide(PrefixError::Recorded)) => return Ok(()),
-            Err(CommandError::Decide(PrefixError::Divergent) | CommandError::Terminal(PrefixDeleted)) => {
+            Err(
+                CommandError::Decide(PrefixError::Divergent)
+                | CommandError::Terminal(IssueTransferPrefixOutcome::Deleted),
+            ) => {
                 return Err(ContentError::Collision.into());
             }
             Err(error) => return Err(error.into()),
@@ -385,9 +390,9 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         .await
     {
         Ok(_) | Err(CommandError::Decide(PrefixError::Recorded)) => Ok(()),
-        Err(CommandError::Decide(PrefixError::Divergent) | CommandError::Terminal(PrefixDeleted)) => {
-            Err(ContentError::Collision.into())
-        }
+        Err(
+            CommandError::Decide(PrefixError::Divergent) | CommandError::Terminal(IssueTransferPrefixOutcome::Deleted),
+        ) => Err(ContentError::Collision.into()),
         Err(error) => Err(error.into()),
     }
 }

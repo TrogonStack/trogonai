@@ -85,10 +85,12 @@ impl Store {
         .await;
         match result {
             Ok(out) => Ok(Ok(out.state)),
-            Err(CommandError::Terminal(selected)) => Ok(Err(match &command.action {
+            Err(CommandError::Terminal(outcome)) => Ok(Err(match &command.action {
                 UploadAction::Start(_) => UploadError::AlreadyStarted,
                 UploadAction::Select { .. } => UploadError::AlreadyUploaded,
-                UploadAction::Finish { object_key } if *object_key == selected => UploadError::AlreadyFinished,
+                UploadAction::Finish { object_key } if *object_key == outcome.object_key => {
+                    UploadError::AlreadyFinished
+                }
                 UploadAction::Finish { .. } => UploadError::OtherObject,
             })),
             Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
@@ -289,7 +291,7 @@ impl Store {
 
     pub(super) async fn finished_attachment_key(&self, board: &str, id: &str) -> Result<Option<String>> {
         Ok(match self.upload(board, id).await?.stage() {
-            Some(UploadStage::Finished(key)) => Some(key.clone()),
+            Some(UploadStage::Finished(outcome)) => Some(outcome.object_key.clone()),
             _ => None,
         })
     }

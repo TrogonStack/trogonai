@@ -2,7 +2,7 @@
 
 use crate::execution::linear_response_policy::{LINEAR_RESPONSE_POLICY_ID, LINEAR_RESPONSE_POLICY_SHA256};
 use crate::execution::{ConcurrencyBudget, EgressPolicy, HttpEffect, TransportLimits};
-use crate::journal::{RelayJournal, TerminalOutcome};
+use crate::journal::{RelayInvocationOutcome, RelayJournal};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
@@ -671,7 +671,7 @@ async fn rejected_provider_response_is_durable_without_upstream_content() {
     let terminal = journal.load(&key).await.unwrap();
     assert_eq!(
         terminal.terminal_outcome(),
-        Some(&TerminalOutcome::Completed {
+        Some(&RelayInvocationOutcome::Completed {
             result: "PROVIDER_RESPONSE_REJECTED".to_owned(),
             response_bytes: 0,
         }),

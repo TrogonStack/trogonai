@@ -14,14 +14,14 @@ use super::{
 /// The data schemas one board registered, in registration order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardSchemaRegistry {
-    schemas: RegisteredBoardSchemas,
+    schemas: BoardSchemaRegistryOutcome,
 }
 
 /// The immutable registrations that determine whether a retry matches an existing version.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct RegisteredBoardSchemas(Arc<Vec<RegisteredBoardSchema>>);
+pub struct BoardSchemaRegistryOutcome(Arc<Vec<RegisteredBoardSchema>>);
 
-impl RegisteredBoardSchemas {
+impl BoardSchemaRegistryOutcome {
     pub fn registration_error(&self, schema: &RegisteredBoardSchema) -> Option<BoardSchemaDecideError> {
         let existing = self.find(&schema.name, schema.version)?;
         Some(if !equivalent(&existing.schema, &schema.schema) {
@@ -65,7 +65,7 @@ impl Evolve<v1::BoardSchemaEvent> for BoardSchemaRegistry {
 }
 
 impl Terminal for BoardSchemaRegistry {
-    type Outcome = RegisteredBoardSchemas;
+    type Outcome = BoardSchemaRegistryOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         (self.schemas.0.len() >= MAX_BOARD_SCHEMAS).then_some(&self.schemas)

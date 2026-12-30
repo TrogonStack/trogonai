@@ -2,7 +2,9 @@ use buffa::Message as _;
 use trogon_decider::{DecisionError, EventData, EventDecode, Evolve, Terminal, evaluate_decision};
 use trogonai_proto::issues::v1;
 
-use super::{DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRecorded, RecordDeletionStep};
+use super::{
+    DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRecorded, IssueDeletionOutcome, RecordDeletionStep,
+};
 
 fn command(step: DeletionStep) -> RecordDeletionStep {
     RecordDeletionStep {
@@ -70,7 +72,7 @@ fn a_completed_process_rejects_every_step() {
     ] {
         assert!(matches!(
             evaluate_decision(reached(&[DeletionStep::Completed]), &command(step)),
-            Err(DecisionError::Terminal(DeletionStep::Completed))
+            Err(DecisionError::Terminal(IssueDeletionOutcome::Completed))
         ));
     }
 }
@@ -94,9 +96,9 @@ fn a_completed_marker_decodes_as_a_completed_process() {
     assert_eq!(marker.step, DeletionStep::Completed);
     assert_eq!(marker.record, record);
     let state = DeletionProcess::default().evolve(&marker).unwrap();
-    assert_eq!(state.terminal_outcome(), Some(&DeletionStep::Completed));
+    assert_eq!(state.terminal_outcome(), Some(&IssueDeletionOutcome::Completed));
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::Started)),
-        Err(DecisionError::Terminal(DeletionStep::Completed))
+        Err(DecisionError::Terminal(IssueDeletionOutcome::Completed))
     ));
 }

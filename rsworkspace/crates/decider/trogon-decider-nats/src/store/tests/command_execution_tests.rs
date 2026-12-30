@@ -751,11 +751,16 @@ impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CreationOutcome {
+    Created,
+}
+
 impl trogon_decider_runtime::Terminal for CreateState {
-    type Outcome = Self;
+    type Outcome = CreationOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        matches!(self, Self::Created).then_some(self)
+        matches!(self, Self::Created).then_some(&CreationOutcome::Created)
     }
 }
 

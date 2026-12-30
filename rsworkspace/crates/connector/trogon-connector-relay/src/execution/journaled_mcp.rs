@@ -27,7 +27,7 @@ use super::{
 };
 use crate::journal::{
     ClaimInvocation, RecordAcceptance, RecordSendIntent, RecordTerminal, RelayInvocationKey, RelayInvocationKeyError,
-    RelayInvocationState, RelayJournal, RelayPhase, TerminalOutcome,
+    RelayInvocationOutcome, RelayInvocationState, RelayJournal, RelayPhase,
 };
 
 /// Opaque MCP binding identity fixed by trusted admission.
@@ -739,7 +739,7 @@ where
             self.record_terminal_with_restore(
                 authority,
                 state.restore_epoch(),
-                TerminalOutcome::NotSent {
+                RelayInvocationOutcome::NotSent {
                     reason: "restore epoch did not match the admitted invocation".to_owned(),
                 },
             )
@@ -953,7 +953,7 @@ where
                         RecordTerminal::new(
                             key,
                             authority.owner_fence(),
-                            TerminalOutcome::NotSent {
+                            RelayInvocationOutcome::NotSent {
                                 reason: "durable acceptance was not acknowledged".to_owned(),
                             },
                         )
@@ -997,7 +997,7 @@ where
                         RecordTerminal::new(
                             key,
                             authority.owner_fence(),
-                            TerminalOutcome::NotSent {
+                            RelayInvocationOutcome::NotSent {
                                 reason: "send intent was not acknowledged".to_owned(),
                             },
                         )
@@ -1015,7 +1015,7 @@ where
                         RecordTerminal::new(
                             key,
                             authority.owner_fence(),
-                            TerminalOutcome::OutcomeUnknown {
+                            RelayInvocationOutcome::OutcomeUnknown {
                                 reason: "send intent acknowledgement was lost; no provider request was sent".to_owned(),
                             },
                         )
@@ -1046,7 +1046,7 @@ where
                     RecordTerminal::new(
                         key,
                         authority.owner_fence(),
-                        TerminalOutcome::NotSent {
+                        RelayInvocationOutcome::NotSent {
                             reason: reason.to_owned(),
                         },
                     )
@@ -1062,7 +1062,7 @@ where
         &self,
         authority: &McpExecutionAuthority,
         restore_epoch: u64,
-        outcome: TerminalOutcome,
+        outcome: RelayInvocationOutcome,
     ) -> Result<(), JournaledMcpError> {
         let key = authority.journal_key()?;
         self.journal
@@ -1098,7 +1098,7 @@ where
                 RecordTerminal::new(
                     key,
                     authority.owner_fence(),
-                    TerminalOutcome::OutcomeUnknown {
+                    RelayInvocationOutcome::OutcomeUnknown {
                         reason: reason.to_owned(),
                     },
                 )
@@ -1113,7 +1113,7 @@ where
         authority: &McpExecutionAuthority,
         response: McpToolResponse,
     ) -> JournaledMcpOutcome {
-        let terminal = TerminalOutcome::Completed {
+        let terminal = RelayInvocationOutcome::Completed {
             result: MCP_TOOL_RESULT.to_owned(),
             response_bytes: 0,
         };

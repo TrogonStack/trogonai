@@ -54,7 +54,7 @@ fn refuses_to_rebind_under_the_id_of_an_unbound_binding() {
     TestCase::<BindRubric>::new()
         .given([bound(), unbound()])
         .when(bind_command())
-        .then_terminal(crate::BindingOutcome::Unbound);
+        .then_terminal(crate::EvaluationBindingOutcome::Unbound);
 }
 
 #[test]

@@ -4,10 +4,10 @@ use buffa::Message;
 use sha2::{Digest, Sha256};
 
 use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
+pub use trogonai_proto::issues::v1::__buffa::oneof::transfer_decision::Decision as IssueTransferOutcome;
 use trogonai_proto::issues::v1::{
-    __buffa::oneof::{transfer_decision::Decision as Outcome, transfer_process_event::Event},
-    TransferDecision, TransferEffectConfirmed, TransferLock, TransferProcessDecision, TransferProcessEvent,
-    TransferRejection, TransferReservationManifest, TransferStep,
+    __buffa::oneof::transfer_process_event::Event, TransferDecision, TransferEffectConfirmed, TransferLock,
+    TransferProcessDecision, TransferProcessEvent, TransferRejection, TransferReservationManifest, TransferStep,
 };
 
 use crate::issue_book::TransferId;
@@ -43,8 +43,8 @@ pub struct RecordTransferProgress {
 
 fn decision_identity(decision: &TransferDecision) -> Option<(&str, bool)> {
     match decision.decision.as_ref()? {
-        Outcome::Accepted(arrival) => Some((&arrival.transfer.receipt.transfer_id, true)),
-        Outcome::Rejected(rejection) => Some((&rejection.transfer_id, false)),
+        IssueTransferOutcome::Accepted(arrival) => Some((&arrival.transfer.receipt.transfer_id, true)),
+        IssueTransferOutcome::Rejected(rejection) => Some((&rejection.transfer_id, false)),
     }
 }
 
@@ -272,7 +272,7 @@ impl TransferProcess {
                     });
                 }
                 if let Some(plan) = &self.plan
-                    && matches!(plan.decision.decision.as_ref(), Some(Outcome::Accepted(_)))
+                    && matches!(plan.decision.decision.as_ref(), Some(IssueTransferOutcome::Accepted(_)))
                 {
                     return Err(ProcessError::Conflict);
                 }
@@ -374,7 +374,7 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
 }
 
 impl Terminal for TransferProcess {
-    type Outcome = Outcome;
+    type Outcome = IssueTransferOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         if !self.completed {
@@ -383,8 +383,8 @@ impl Terminal for TransferProcess {
         // A completed transfer may still admit a late reservation manifest or cancellation.
         let outcome = self.plan.as_ref()?.decision.decision.as_ref()?;
         match outcome {
-            Outcome::Accepted(_) if self.manifest.is_some() || self.fence.is_none() => Some(outcome),
-            Outcome::Rejected(_) if self.reservation_rejection.is_some() => Some(outcome),
+            IssueTransferOutcome::Accepted(_) if self.manifest.is_some() || self.fence.is_none() => Some(outcome),
+            IssueTransferOutcome::Rejected(_) if self.reservation_rejection.is_some() => Some(outcome),
             _ => None,
         }
     }

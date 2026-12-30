@@ -65,7 +65,7 @@ pub enum CustodyOperationEvolveError {
 
 /// The settlement of a custody operation, without its credential material.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CustodyOutcome {
+pub enum CustodyOperationOutcome {
     /// Custody acquired access.
     Succeeded,
     /// Custody could not acquire access.
@@ -73,12 +73,12 @@ pub enum CustodyOutcome {
 }
 
 impl Terminal for CustodyOperationState {
-    type Outcome = CustodyOutcome;
+    type Outcome = CustodyOperationOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         match self.present()?.receipt.as_option()?.settlement.as_ref()? {
-            custody_operation_receipt::Settlement::Succeeded(_) => Some(&CustodyOutcome::Succeeded),
-            custody_operation_receipt::Settlement::Failed(_) => Some(&CustodyOutcome::Failed),
+            custody_operation_receipt::Settlement::Succeeded(_) => Some(&CustodyOperationOutcome::Succeeded),
+            custody_operation_receipt::Settlement::Failed(_) => Some(&CustodyOperationOutcome::Failed),
             _ => None,
         }
     }

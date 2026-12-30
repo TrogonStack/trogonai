@@ -4,11 +4,11 @@ use std::convert::Infallible;
 use std::fmt::Display;
 
 use trogon_agent_vault_domain::attempt::{
-    AttemptCompletion, ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError,
+    ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError, VaultUseAttemptOutcome,
 };
 use trogon_agent_vault_domain::evidence::EvidenceError;
 use trogon_agent_vault_domain::grant::{GrantVaultUseError, RevokeVaultUseGrantError};
-use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, ItemDestroyed};
+use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, VaultItemOutcome};
 use trogon_agent_vault_domain::vault::{
     AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
 };
@@ -102,8 +102,8 @@ impl From<Infallible> for ServiceError {
     }
 }
 
-impl From<AttemptCompletion> for ServiceError {
-    fn from(outcome: AttemptCompletion) -> Self {
+impl From<VaultUseAttemptOutcome> for ServiceError {
+    fn from(outcome: VaultUseAttemptOutcome) -> Self {
         Self::refused_code(
             "ATTEMPT_ALREADY_COMPLETED",
             format!("attempt already completed ({outcome:?})"),
@@ -111,9 +111,11 @@ impl From<AttemptCompletion> for ServiceError {
     }
 }
 
-impl From<ItemDestroyed> for ServiceError {
-    fn from(_: ItemDestroyed) -> Self {
-        Self::refused_code("ITEM_WRONG_LIFECYCLE", "item is destroyed")
+impl From<VaultItemOutcome> for ServiceError {
+    fn from(outcome: VaultItemOutcome) -> Self {
+        match outcome {
+            VaultItemOutcome::Destroyed => Self::refused_code("ITEM_WRONG_LIFECYCLE", "item is destroyed"),
+        }
     }
 }
 

@@ -57,7 +57,7 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
     );
     assert_eq!(pinned.terminal_outcome(), None);
     let won = apply(&pinned, win.clone()).unwrap();
-    let expected = WinningClaim { request, pin: second };
+    let expected = TaskClaimOutcome { request, pin: second };
     assert_eq!(won.terminal_outcome().map(Arc::as_ref), Some(&expected));
     for transition in [
         Event::from(win),

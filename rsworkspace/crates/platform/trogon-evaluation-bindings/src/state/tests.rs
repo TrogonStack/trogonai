@@ -29,7 +29,10 @@ fn folds_bound_recorded_and_unbound() {
     assert!(bound_state.recorded_results.contains("result-1"));
 
     let unbound_state = fold(&[bound(), recorded, unbound()]).unwrap();
-    assert_eq!(unbound_state.terminal_outcome(), Some(&BindingOutcome::Unbound));
+    assert_eq!(
+        unbound_state.terminal_outcome(),
+        Some(&EvaluationBindingOutcome::Unbound)
+    );
     assert_eq!(unbound_state.status, BindingStatus::Unbound);
 }
 

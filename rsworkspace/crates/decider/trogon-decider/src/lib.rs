@@ -43,6 +43,11 @@
 //! #[derive(Debug, PartialEq, Eq)]
 //! enum OrderState {
 //!     New,
+//!     Finished(OrderOutcome),
+//! }
+//!
+//! #[derive(Clone, Debug, PartialEq, Eq)]
+//! enum OrderOutcome {
 //!     Placed { customer_id: String },
 //! }
 //!
@@ -59,20 +64,20 @@
 //!
 //!     fn evolve(self, event: &OrderEvent) -> Result<Self, Self::Error> {
 //!         match event {
-//!             OrderEvent::Placed { customer_id, .. } => Ok(Self::Placed {
+//!             OrderEvent::Placed { customer_id, .. } => Ok(Self::Finished(OrderOutcome::Placed {
 //!                 customer_id: customer_id.clone(),
-//!             }),
+//!             })),
 //!         }
 //!     }
 //! }
 //!
 //! impl Terminal for OrderState {
-//!     type Outcome = String;
+//!     type Outcome = OrderOutcome;
 //!
 //!     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
 //!         match self {
 //!             Self::New => None,
-//!             Self::Placed { customer_id } => Some(customer_id),
+//!             Self::Finished(outcome) => Some(outcome),
 //!         }
 //!     }
 //! }
@@ -101,9 +106,10 @@
 //! };
 //! let state = OrderState::default();
 //! let (placed, _) = evaluate_decision(state, &command).unwrap();
-//! assert_eq!(placed.terminal_outcome().map(String::as_str), Some("alice"));
-//! assert_eq!(Active::try_new(&placed).unwrap_err(), TerminalError { outcome: "alice".into() });
-//! assert_eq!(evaluate_decision(placed, &command), Err(DecisionError::Terminal("alice".into())));
+//! let outcome = OrderOutcome::Placed { customer_id: "alice".into() };
+//! assert_eq!(placed.terminal_outcome(), Some(&outcome));
+//! assert_eq!(Active::try_new(&placed).unwrap_err(), TerminalError { outcome: outcome.clone() });
+//! assert_eq!(evaluate_decision(placed, &command), Err(DecisionError::Terminal(outcome)));
 //! ```
 
 mod act;

@@ -9,10 +9,8 @@ use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit,
 use trogonai_proto::issues::v1;
 
 use super::constants::STEP_RETRIES;
-use super::fence::FenceDeletedIssue;
-use super::fence::IssueFenced;
-use super::process::DeletionProcessError;
-use super::process::{DeletionStep, RecordDeletionStep};
+use super::fence::{FenceDeletedIssue, IssueDeletionFenceOutcome};
+use super::process::{DeletionProcessError, DeletionStep, IssueDeletionOutcome, RecordDeletionStep};
 use super::subjects::DeletionSubjects;
 use super::{DeletedIssue, DeletedThread};
 use crate::issues::proto;
@@ -169,7 +167,7 @@ impl DeletionProjection {
             // A resumed or concurrent run already recorded this step.
             Err(
                 CommandError::Decide(DeletionProcessError::AlreadyRecorded)
-                | CommandError::Terminal(DeletionStep::Completed),
+                | CommandError::Terminal(IssueDeletionOutcome::Completed),
             ) => Ok(()),
             Err(error @ CommandError::DecodeEvent(_)) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
@@ -190,7 +188,7 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
-            Err(CommandError::Terminal(IssueFenced)) => Ok(()),
+            Err(CommandError::Terminal(IssueDeletionFenceOutcome::Fenced)) => Ok(()),
             Err(error @ CommandError::DecodeEvent(_)) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }

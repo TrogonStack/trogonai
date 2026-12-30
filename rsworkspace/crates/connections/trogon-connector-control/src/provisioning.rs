@@ -161,13 +161,15 @@ impl EventDecode for ProvisioningRecorded {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ProvisioningComplete;
+enum ProvisioningIntentOutcome {
+    Recorded,
+}
 
 impl Terminal for ProvisioningState {
-    type Outcome = ProvisioningComplete;
+    type Outcome = ProvisioningIntentOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        self.0.as_ref().map(|_| &ProvisioningComplete)
+        self.0.as_ref().map(|_| &ProvisioningIntentOutcome::Recorded)
     }
 }
 

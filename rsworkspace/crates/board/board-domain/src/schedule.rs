@@ -235,20 +235,20 @@ impl Evolve<ScheduleEvent> for ScheduleState {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ScheduleOutcome {
+pub enum BoardScheduleOutcome {
     Finished,
     Canceled,
     AccessRevoked,
 }
 
 impl Terminal for ScheduleState {
-    type Outcome = ScheduleOutcome;
+    type Outcome = BoardScheduleOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         match self.0.as_ref()?.status {
-            ScheduleStatus::Finished => Some(&ScheduleOutcome::Finished),
-            ScheduleStatus::Canceled => Some(&ScheduleOutcome::Canceled),
-            ScheduleStatus::AccessRevoked => Some(&ScheduleOutcome::AccessRevoked),
+            ScheduleStatus::Finished => Some(&BoardScheduleOutcome::Finished),
+            ScheduleStatus::Canceled => Some(&BoardScheduleOutcome::Canceled),
+            ScheduleStatus::AccessRevoked => Some(&BoardScheduleOutcome::AccessRevoked),
             ScheduleStatus::Pending { .. } | ScheduleStatus::Delivering { .. } => None,
         }
     }

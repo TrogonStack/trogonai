@@ -21,7 +21,7 @@ use trogonai_proto::hierarchy::v1alpha1::NodeId;
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 
 use crate::journal::{
-    JetStreamRelayJournal, RELAY_TERMINAL_EVENT_TYPE, RelayInvocationKey, RelayInvocationState, TerminalOutcome,
+    JetStreamRelayJournal, RELAY_TERMINAL_EVENT_TYPE, RelayInvocationKey, RelayInvocationOutcome, RelayInvocationState,
 };
 
 use super::journaled_mcp::MCP_TOOL_RESULT;
@@ -224,14 +224,14 @@ fn audit_duration(from: &Timestamp, until: &Timestamp) -> Result<ProtoDuration, 
 }
 
 fn completed_fact(
-    outcome: &TerminalOutcome,
+    outcome: &RelayInvocationOutcome,
     status: Option<u16>,
     provider_bytes_read: Option<u64>,
     total_duration: ProtoDuration,
     is_mcp_tool: bool,
 ) -> Result<ConnectionUseCompleted, CompletionError> {
     let (result, response_bytes, absence) = match outcome {
-        TerminalOutcome::Completed { result, response_bytes }
+        RelayInvocationOutcome::Completed { result, response_bytes }
             if result == MCP_TOOL_RESULT && is_mcp_tool && status.is_none() && provider_bytes_read.is_none() =>
         {
             (
@@ -240,7 +240,7 @@ fn completed_fact(
                 ProviderRequestAbsence::McpToolResponse,
             )
         }
-        TerminalOutcome::Completed { result, response_bytes } => {
+        RelayInvocationOutcome::Completed { result, response_bytes } => {
             let result = match result.as_str() {
                 "upstream" if status.is_some() => ConnectionUseResult::Completed,
                 "CREDENTIAL_RESPONSE_REJECTED" => ConnectionUseResult::CredentialResponseRejected,
@@ -255,7 +255,7 @@ fn completed_fact(
             };
             (result, provider_bytes_read.unwrap_or(*response_bytes), absence)
         }
-        TerminalOutcome::NotSent { reason } => {
+        RelayInvocationOutcome::NotSent { reason } => {
             let result = match reason.as_str() {
                 "INPUT_REJECTED" => ConnectionUseResult::InputRejected,
                 "authorization generation was superseded" => ConnectionUseResult::ConnectionSuperseded,
@@ -265,7 +265,7 @@ fn completed_fact(
             };
             (result, 0, ProviderRequestAbsence::NotDispatched)
         }
-        TerminalOutcome::OutcomeUnknown { .. } => (
+        RelayInvocationOutcome::OutcomeUnknown { .. } => (
             ConnectionUseResult::ProviderOutcomeUnknown,
             0,
             ProviderRequestAbsence::NoResponse,

@@ -121,15 +121,18 @@ pub(crate) fn verify_configuration(configuration: &v1::CommittedConfiguration) -
     Ok(())
 }
 
-/// The connection has been revoked.
+/// The final disposition of a connection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ConnectionRevoked;
+pub enum ConnectionOutcome {
+    Revoked,
+}
 
 impl Terminal for ConnectionState {
-    type Outcome = ConnectionRevoked;
+    type Outcome = ConnectionOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.present()?.lifecycle.as_known()? == v1::ConnectionLifecycle::Revoked).then_some(&ConnectionRevoked)
+        (self.present()?.lifecycle.as_known()? == v1::ConnectionLifecycle::Revoked)
+            .then_some(&ConnectionOutcome::Revoked)
     }
 }
 
