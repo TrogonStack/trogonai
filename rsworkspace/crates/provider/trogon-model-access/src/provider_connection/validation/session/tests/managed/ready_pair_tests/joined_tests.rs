@@ -51,6 +51,7 @@ pub(in super::super::super) enum JoinedRpc {
     AssignedBoth,
     AssignedBothAutonomous,
     ManagedAssignedBoth,
+    ManagedRegistryPair,
     ManagedAssignedBothAutonomous,
     ManagedAssignedDecline,
     ManagedAssignedExpired,
@@ -105,6 +106,7 @@ impl JoinedRpc {
             self,
             JoinedRpc::AssignedBoth
                 | JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedRegistryPair
                 | JoinedRpc::ManagedAssignedDecline
                 | JoinedRpc::ManagedAssignedExpired
                 | JoinedRpc::ManagedAssignedWithdrawn
@@ -131,6 +133,7 @@ impl JoinedRpc {
             self,
             JoinedRpc::ManagedLostSenderResponse
                 | JoinedRpc::ManagedAssignedBoth
+                | JoinedRpc::ManagedRegistryPair
                 | JoinedRpc::ManagedAssignedBothAutonomous
                 | JoinedRpc::ManagedAssignedDecline
                 | JoinedRpc::ManagedAssignedExpired
@@ -151,6 +154,7 @@ async fn check(case: JoinedRpc) {
             | JoinedRpc::AssignedReview
             | JoinedRpc::AssignedBoth
             | JoinedRpc::ManagedAssignedBoth
+            | JoinedRpc::ManagedRegistryPair
             | JoinedRpc::ManagedAssignedDecline
             | JoinedRpc::ManagedAssignedExpired
             | JoinedRpc::ManagedAssignedWithdrawn
@@ -338,6 +342,7 @@ impl ManagedSession {
             JoinedRpc::AssignedBoth
             | JoinedRpc::AssignedBothAutonomous
             | JoinedRpc::ManagedAssignedBoth
+            | JoinedRpc::ManagedRegistryPair
             | JoinedRpc::ManagedAssignedBothAutonomous
             | JoinedRpc::ManagedAssignedDecline
             | JoinedRpc::ManagedAssignedExpired

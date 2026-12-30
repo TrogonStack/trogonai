@@ -9,6 +9,12 @@ use trogon_secrets_client::{
 
 use super::error::HandoffJournalConfigError;
 
+/// Public keys of the two independent journal lease issuers.
+pub struct JournalIssuers {
+    pub primary: ServiceXkey,
+    pub recovery: ServiceXkey,
+}
+
 /// Trusted host pins for one managed handoff's three journal holders.
 ///
 /// The host supplies the authenticated tenant and the admitted runtime

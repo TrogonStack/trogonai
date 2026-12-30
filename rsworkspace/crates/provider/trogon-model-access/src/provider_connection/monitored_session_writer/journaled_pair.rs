@@ -8,13 +8,6 @@ use std::sync::Arc;
 use async_nats::jetstream::Context;
 use tokio_util::sync::CancellationToken;
 use trogon_identity_types::SubjectPrincipal;
-use trogon_model_access::provider_connection::monitored_journal::HandoffJournalConnections;
-use trogon_model_access::provider_connection::session_rpc::{
-    ManagedRelease, RegistryHandoffRecipient, RegistryHandoffSender, SessionStorage,
-};
-use trogon_model_access::provider_connection::validation::session::{
-    AttemptApprovals, PrimaryCompletionJournal, RegistryAssignmentPins, SupervisorReady, TurnHost,
-};
 use trogon_nats::{NatsConfig, NatsToken};
 use trogon_secrets_client::{JournalLeaseClientConfig, ReleaseClient, SessionLeaseClientConfig};
 use trogon_session_plan::{RegistryReadyPlan, RuntimePlanInterpreter, wire::plan::ModelDriverRef};
@@ -23,6 +16,13 @@ use trogon_std::time::SystemClock;
 
 use super::preissued_prepare::{
     ManagedHandoffWorker, RegistryHandoffError, require_handoff_scope, run_registry_handoff_pair,
+};
+use crate::provider_connection::monitored_journal::HandoffJournalConnections;
+use crate::provider_connection::session_rpc::{
+    ManagedRelease, RegistryHandoffRecipient, RegistryHandoffSender, SessionStorage,
+};
+use crate::provider_connection::validation::session::{
+    AttemptApprovals, PrimaryCompletionJournal, RegistryAssignmentPins, SupervisorReady, TurnHost,
 };
 
 /// Trusted turn-host inputs before the journal supervisor installs completions.
@@ -51,6 +51,9 @@ pub struct JournaledHandoffWorker<'a, I, P> {
     pub team: &'a Context,
     pub lease: SessionLeaseClientConfig,
     pub storage: SessionStorage,
+    /// Test-only one-shot TLS transport installed onto the prepared assignment.
+    #[cfg(test)]
+    pub(crate) turn_transport: Option<crate::provider_connection::transport::ProviderTransport>,
 }
 
 impl ManagedHandoffHost {
@@ -89,6 +92,8 @@ impl<'a, I: RuntimePlanInterpreter, P: SessionAdmissionLease> JournaledHandoffWo
             team: self.team,
             lease: self.lease,
             storage: self.storage,
+            #[cfg(test)]
+            turn_transport: self.turn_transport,
         }
     }
 }
