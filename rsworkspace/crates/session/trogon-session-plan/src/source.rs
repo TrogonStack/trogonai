@@ -1,5 +1,3 @@
-#[cfg(feature = "native")]
-use crate::owner::PlanSourceLease;
 use crate::{
     decoder::{DecodedPlan, RegisteredPlanDecoder},
     error::PlanError,
@@ -21,6 +19,17 @@ pub trait RuntimePlanInterpreter: Send + Sync {
         original: &agent::AgentConfiguration,
         plan: &plan::SessionExecutionPlan,
     ) -> Result<agent::NativeConfiguration, PlanError>;
+}
+
+/// Implemented at the actual resource owners. Source bytes and registration
+/// metadata remain usable only while this original authority remains live.
+#[cfg(feature = "native")]
+pub trait PlanSourceLease: SessionAdmissionLease {
+    fn revision(&self) -> &agent::AgentRevisionRef;
+    fn original_configuration(&self) -> Result<&[u8], PlanError>;
+    fn candidate(&self) -> Option<&session::CandidateRef>;
+    fn project_id(&self) -> &str;
+    fn interpreter(&self) -> &dyn RuntimePlanInterpreter;
 }
 
 /// Independent owner inputs for a registered extension with no managed resources.

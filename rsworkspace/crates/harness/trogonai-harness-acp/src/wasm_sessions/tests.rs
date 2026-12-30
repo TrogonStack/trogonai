@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use futures_executor::block_on;
 use trogonai_harness_host::memory::OfflineTransport;
-use trogonai_harness_types::Credential;
+use trogonai_harness_types::{ContentHash, Credential};
 use trogonai_harness_workspace::root::WorkspaceRoot;
 
 use super::*;
@@ -17,8 +17,10 @@ use std::num::{NonZeroU64, NonZeroUsize};
 use trogonai_harness_contracts::PermissionMode::{Ask, Auto, Yolo};
 use trogonai_harness_session::durable::DurableBytes;
 use trogonai_harness_session::durable_state::{ProviderAttempts, RecoveryCheckpointDisposition, RecoveryToolState};
+use trogonai_harness_session::task_contract::TaskContractRecord;
 use trogonai_harness_session::turn_authority::TurnAuthority;
 use trogonai_harness_tooling::{Mode, Modes, ReadOnlyTools};
+use trogonai_harness_types::contract::{Baseline, TaskContract};
 use trogonai_harness_types::service_tier::{PremiumLatencyCapability, ServiceTierPreference, ServiceTierSelection};
 use trogonai_harness_types::{ExecutionMemory, ModelRecoveryAction, ModelRecoveryCause, ProviderId, UserTurn};
 
@@ -1914,10 +1916,6 @@ fn history_window_wasm_runtime_retires_only_the_adoption_before_the_new_checkpoi
 
 #[test]
 fn portable_contract_keeps_baseline_and_claims_and_refuses_relaxation_on_reopen() {
-    use trogonai_harness_session::task_contract::TaskContractRecord;
-    use trogonai_harness_types::ContentHash;
-    use trogonai_harness_types::contract::{Baseline, TaskContract};
-
     let sink = Collected::default();
     let mut state = initialized_state(sink.clone());
     let backend = WasmSessionBackend::new(MemoryStore::default());

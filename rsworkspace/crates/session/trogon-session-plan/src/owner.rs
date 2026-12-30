@@ -1,3 +1,4 @@
+pub use crate::source::{PlanSourceLease, RuntimePlanInterpreter};
 use crate::{
     decoder::DecodedPlan,
     error::PlanError,
@@ -39,18 +40,6 @@ pub enum DelegationSource<'a> {
         dispatch_ordinal: u64,
         parent_position: trogon_decider_runtime::StreamPosition,
     },
-}
-
-pub use crate::source::RuntimePlanInterpreter;
-
-/// Implemented at the actual resource owners. Source bytes and registration
-/// metadata remain usable only while this original authority remains live.
-pub trait PlanSourceLease: SessionAdmissionLease {
-    fn revision(&self) -> &agent::AgentRevisionRef;
-    fn original_configuration(&self) -> Result<&[u8], PlanError>;
-    fn candidate(&self) -> Option<&session::CandidateRef>;
-    fn project_id(&self) -> &str;
-    fn interpreter(&self) -> &dyn RuntimePlanInterpreter;
 }
 
 pub trait PlanOwners: Send + Sync {

@@ -12,10 +12,12 @@ use trogon_decider_runtime::{
 use trogon_nats::jetstream::JetStreamPublishMessage;
 use trogon_std::{NowV7, UuidV7Generator};
 
+use self::RegistrationStorageError::InvalidRegistration;
 use super::{
     AgentRevisionHistory, AgentRevisionHistoryConfig, AgentRevisionHistoryError, AgentRevisionReadError,
     AgentRevisionStreamId, DEFAULT_MAX_AGENT_REVISION_EVENTS, MAX_AGENT_EVENT_BYTES, MAX_AGENT_HISTORY_BYTES,
 };
+use crate::wire::agent::__buffa::oneof::agent_event::Event as Transition;
 use crate::{
     AgentConfigurationArtifactReadError, AgentConfigurationArtifactReader, AgentConfigurationArtifactStoreConfig,
     AgentConfigurationArtifactStoreError, AgentConfigurationArtifactWriteError, AgentConfigurationArtifactWriter,
@@ -138,9 +140,6 @@ fn registration_envelope(
     event: AgentRegistryEvent,
     artifact: &agent::StoredAgentConfiguration,
 ) -> Result<Event, RegistrationStorageError> {
-    use RegistrationStorageError::InvalidRegistration;
-    use agent::__buffa::oneof::agent_event::Event as Transition;
-
     let reference = match event.0.event.as_ref() {
         Some(Transition::AgentProvisioned(e)) if e.agent_id == id.as_str() => &e.configuration_ref,
         Some(Transition::AgentRevisionActivated(e)) if e.revision.reference.agent_id == id.as_str() => {

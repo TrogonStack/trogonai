@@ -5,6 +5,8 @@ use futures_executor::block_on;
 use serde_json::json;
 use trogonai_harness_contracts::PermissionMode;
 use trogonai_harness_host::memory::{MemoryFileSystem, memory_host};
+use trogonai_harness_permissions::command_effect::TargetOs;
+use trogonai_harness_tooling::command_admission::{CommandContext, ShellAuthorizationSource};
 use trogonai_harness_types::{SessionId, ToolCallId};
 
 use super::*;
@@ -51,8 +53,6 @@ fn refusal(arguments: Value) -> String {
 fn browser_shell_executes_only_the_admitted_workspace_command() {
     let recorder = Arc::new(Recorder::default());
     let tool = BrowserWorkspaceShell::new(recorder.clone());
-    use trogonai_harness_permissions::command_effect::TargetOs;
-    use trogonai_harness_tooling::command_admission::{CommandContext, ShellAuthorizationSource};
     let mut request = CommandContext::new("pwd", "/work", false, TargetOs::Linux);
     let bind = |request: &CommandContext| {
         tool.with_execution_authority(&CommandExecutionAuthority::ShellAllowed {
