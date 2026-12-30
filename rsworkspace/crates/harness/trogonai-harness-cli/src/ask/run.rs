@@ -1326,6 +1326,10 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     /// permission ladder asks selection rather than existence.
     pub(crate) selected_dynamic_mcp_tools: crate::ask::mcp_bridge::SelectedDynamicMcpTools,
     pub(crate) no_skills: bool,
+    /// The per-model-call plugin this run selected, when the launcher named
+    /// one. A child turn receives a child hook from that plugin, not the
+    /// parent turn's composed hook.
+    pub(crate) model_call_plugin: RefCell<Option<trogonai_harness_agent::model_call_plugin::ModelCallPlugin>>,
 }
 
 impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
@@ -1508,6 +1512,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             managed_executions,
             selected_dynamic_mcp_tools: Default::default(),
             no_skills: false,
+            model_call_plugin: RefCell::new(None),
         }
     }
 
@@ -2194,7 +2199,7 @@ pub(crate) fn run(
     context_registry: ContextRegistry,
     mut tool_registry: ToolRegistry,
     subagent_provider: Option<Arc<super::subagent_provider::AskSubagentProvider<NativeHttpTransport>>>,
-    model_call: Option<Arc<dyn trogonai_harness_agent::model_call_hook::ModelCallHook>>,
+    model_call: Option<trogonai_harness_agent::model_call_plugin::ModelCallPlugin>,
 ) -> io::Result<u8> {
     let mut route = launch_route(&cfg.run_modifiers);
     let command_route = options::run_route(args);
@@ -2220,8 +2225,10 @@ pub(crate) fn run(
         true,
         subagent_provider,
     )?;
-    if let Some(hook) = model_call {
+    if let Some(plugin) = model_call {
+        let hook = plugin.clone().hook(None);
         deps.process_queued_prompt = Rc::new(move |ctx, semantic, lifecycle, config, queued| {
+            *ctx.model_call_plugin.borrow_mut() = Some(plugin.clone());
             Box::pin(crate::ask::agent_deps::process_queued_prompt_with_model_call(
                 ctx,
                 semantic,

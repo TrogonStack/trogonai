@@ -67,6 +67,17 @@ impl ModelCallPlugin {
     pub fn hook(self, inner: Option<Arc<dyn ModelCallHook>>) -> Arc<dyn ModelCallHook> {
         Arc::new(PluginHook { plugin: self, inner })
     }
+
+    /// The hook a child turn runs: this plugin, shown only the outline of
+    /// each request, and with no parent hook behind it.
+    #[must_use]
+    pub fn child_hook(&self) -> Arc<dyn ModelCallHook> {
+        Self {
+            connector: Arc::clone(&self.connector),
+            excerpts: false,
+        }
+        .hook(None)
+    }
 }
 
 struct PluginHook {
@@ -76,6 +87,10 @@ struct PluginHook {
 
 #[async_trait(?Send)]
 impl ModelCallHook for PluginHook {
+    fn child_hook(&self) -> Option<Arc<dyn ModelCallHook>> {
+        Some(self.plugin.child_hook())
+    }
+
     fn typed_statuses(&self) -> bool {
         self.inner.as_ref().is_some_and(|inner| inner.typed_statuses())
     }
