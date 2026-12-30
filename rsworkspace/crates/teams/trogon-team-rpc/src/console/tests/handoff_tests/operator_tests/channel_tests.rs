@@ -1,4 +1,4 @@
-mod signed_readers;
+mod signed_readers_tests;
 
 use super::super::denied;
 use super::*;
