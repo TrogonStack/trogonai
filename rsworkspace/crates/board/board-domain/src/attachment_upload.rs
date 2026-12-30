@@ -5,7 +5,7 @@
 //! payload as the attachment. The stream's expected version serializes racing
 //! payloads, so exactly one is ever selected.
 use std::convert::Infallible;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -107,9 +107,14 @@ impl Evolve<v1::UploadEvent> for UploadState {
     }
 }
 
-impl DeciderState<v1::UploadEvent> for UploadState {
-    fn is_terminal(&self) -> bool {
-        matches!(self.stage(), Some(UploadStage::Finished(_)))
+impl Terminal for UploadState {
+    type Outcome = String;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.stage()? {
+            UploadStage::Finished(key) => Some(key),
+            UploadStage::Pending | UploadStage::Uploaded(_) => None,
+        }
     }
 }
 
@@ -142,7 +147,7 @@ impl Decider for UploadCommand {
         &self.key
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &command.action {
             UploadAction::Start(ticket) => {
                 if state.upload.is_some() {
@@ -157,12 +162,14 @@ impl Decider for UploadCommand {
                 }
                 Ok(Decision::event(selected(object_key)))
             }
-            UploadAction::Finish { object_key } => match state.stage().ok_or(UploadError::Missing)? {
-                UploadStage::Pending => Err(UploadError::NotUploaded),
-                UploadStage::Finished(_) => Err(UploadError::AlreadyFinished),
-                UploadStage::Uploaded(selected) if selected == object_key => Ok(Decision::event(finished(object_key))),
-                UploadStage::Uploaded(_) => Err(UploadError::OtherObject),
-            },
+            UploadAction::Finish { object_key } => {
+                let stage = state.stage().ok_or(UploadError::Missing)?;
+                let selected = stage.object_key().ok_or(UploadError::NotUploaded)?;
+                if selected != object_key {
+                    return Err(UploadError::OtherObject);
+                }
+                Ok(Decision::event(finished(object_key)))
+            }
         }
     }
 }

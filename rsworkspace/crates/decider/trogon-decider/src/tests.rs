@@ -26,9 +26,11 @@ impl Evolve<&'static str> for TestState {
     }
 }
 
-impl DeciderState<&'static str> for TestState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for TestState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -43,7 +45,7 @@ impl Decider for TestCommand {
         "alpha"
     }
 
-    fn decide(state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(if state.0 == 1 { "created" } else { "updated" }))
     }
 }
@@ -63,9 +65,11 @@ impl Evolve<&'static str> for PublishState {
     }
 }
 
-impl DeciderState<&'static str> for PublishState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for PublishState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -83,7 +87,7 @@ impl Decider for PublishCommand {
         "alpha"
     }
 
-    fn decide(state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.created {
             return Err(TestError::Decide);
         }
@@ -94,7 +98,7 @@ impl Decider for PublishCommand {
 #[test]
 fn a_rejected_command_does_not_imply_a_terminal_state() {
     let state = PublishState::default();
-    assert!(!state.is_terminal());
+    assert_eq!(state.terminal_outcome(), None);
     assert_eq!(
         evaluate_decision(state, &PublishCommand),
         Err(DecisionError::Decide(TestError::Decide))

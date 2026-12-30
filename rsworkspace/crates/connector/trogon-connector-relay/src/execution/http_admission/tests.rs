@@ -6,6 +6,7 @@ use crate::journal::{RelayJournal, TerminalOutcome};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+use trogon_decider::Terminal as _;
 use trogonai_proto::connections::catalog::v1alpha1::{
     ApiDestination, CredentialInjection, ProxyProfile, api_destination::Authentication, credential_injection::Placement,
 };
@@ -669,7 +670,7 @@ async fn rejected_provider_response_is_durable_without_upstream_content() {
     assert_eq!(rejection.status(), 502);
     let terminal = journal.load(&key).await.unwrap();
     assert_eq!(
-        terminal.terminal(),
+        terminal.terminal_outcome(),
         Some(&TerminalOutcome::Completed {
             result: "PROVIDER_RESPONSE_REJECTED".to_owned(),
             response_bytes: 0,

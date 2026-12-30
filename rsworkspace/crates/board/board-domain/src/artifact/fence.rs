@@ -1,5 +1,5 @@
 use super::{ArtifactError, ArtifactEvent, ArtifactOutcome, Artifacts, v1};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 pub struct ChangeTransferFence<'a> {
     pub stream: &'a str,
@@ -20,7 +20,7 @@ impl Decider for ChangeTransferFence<'_> {
         self.stream
     }
 
-    fn decide(state: &Artifacts, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+    fn decide(state: Active<'_, Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
         let closed = state.released_transfers.iter().any(|id| id == cmd.transfer);
         let held = state.transfer_fence.as_deref();
         if cmd.release && closed || !cmd.release && held == Some(cmd.transfer) {

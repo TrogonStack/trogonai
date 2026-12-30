@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 
 use crate::event_codec::KeyBackendEvent;
@@ -35,12 +35,10 @@ impl Decider for PauseKeyBackendCommand {
         &self.key_backend_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let registration = state.registration().ok_or(KeyCustodyDecideError::NotFound)?;
-        match registration.lifecycle {
-            pb::KeyBackendLifecycle::Retired => return Err(KeyCustodyDecideError::Retired),
-            pb::KeyBackendLifecycle::Active => {}
-            _ => return Err(KeyCustodyDecideError::NotActive),
+        if registration.lifecycle != pb::KeyBackendLifecycle::Active {
+            return Err(KeyCustodyDecideError::NotActive);
         }
         if registration.admission == pb::KeyBackendAdmission::Paused {
             return Err(KeyCustodyDecideError::AlreadyPaused);

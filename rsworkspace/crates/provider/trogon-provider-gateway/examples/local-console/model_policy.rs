@@ -12,9 +12,9 @@ use trogon_decider_nats::{
     ensure_stream, require_protected_history, subject_current_position,
 };
 use trogon_decider_runtime::{
-    CommandExecution, CommandId, Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome,
-    EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit,
-    StreamPosition, StreamRead, WritePrecondition,
+    Active, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode,
+    EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest, ReplayLimit, StreamPosition,
+    StreamRead, Terminal, WritePrecondition,
 };
 use trogon_policy_eval::{
     Action, AgentId, Chain, Effective, EnforcementMode, Evaluator, InMemoryPolicyView, ModelCeiling, ModelId, Phase,
@@ -128,9 +128,11 @@ enum InvalidError {
     Transition,
 }
 
-impl DeciderState<Event> for State {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for State {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -201,7 +203,8 @@ impl<const FIRST: bool> Decider for Set<FIRST> {
         &self.agent
     }
 
-    fn decide(state: &State, change: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, State>, change: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         if FIRST != matches!(state, State::Missing) {
             return Err(InvalidError::Transition);
         }
@@ -375,7 +378,7 @@ fn evaluate(snapshot: PolicySnapshot, agent: AgentId, model: ModelId) -> bool {
 mod tests {
     use super::*;
     use trogon_decider_nats::append_stream;
-    use trogon_decider_runtime::{Event as Envelope, EventId, Headers};
+    use trogon_decider_runtime::{DecisionError, Event as Envelope, EventId, Headers, evaluate_decision};
     use trogon_nats::test_support::JetStreamTestServer;
 
     fn agent() -> AgentId {
@@ -437,7 +440,10 @@ mod tests {
             agent: agent(),
             command: assignment(&AgentId::new("agent.b").unwrap(), &model()),
         };
-        assert!(Set::<true>::decide(&State::Missing, &mismatch).is_err());
+        assert!(matches!(
+            evaluate_decision(State::Missing, &mismatch),
+            Err(DecisionError::Decide(InvalidError::Agent))
+        ));
     }
 
     async fn append(policy: &ModelPolicy, event: Event) {

@@ -3,7 +3,7 @@ use board_domain::{
     issue_book::TransferId,
     thread::{ThreadChange, ThreadChangeCase, ThreadError, ThreadEvent, ThreadState},
 };
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::threads::v1::{
     TransferFenceAcquired, TransferFenceDeclined, TransferFenceReleased, transfer_fence_declined::Reason,
@@ -41,7 +41,7 @@ impl Decider for Fence<'_> {
         self.thread
     }
 
-    fn decide(state: &ThreadState, cmd: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<'_, ThreadState>, cmd: &Self) -> Result<Decision<Self>, ThreadError> {
         let owner = cmd.owner.as_str();
         if let Some(prior) = state
             .declined_transfer_fences

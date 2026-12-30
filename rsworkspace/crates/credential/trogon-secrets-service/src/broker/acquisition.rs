@@ -5,7 +5,7 @@
 //! stream; replay never acquires material or grants publication rights.
 
 use buffa::MessageField;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::secrets::broker::state::v1alpha1::{
     SuccessfulAcquisition, acquisition::Phase, successful_acquisition::Reply,
@@ -150,15 +150,32 @@ pub enum AcquisitionEvolveError {
     AcceptanceScopeMismatch,
 }
 
-impl DeciderState<AcquisitionEvent> for AcquisitionState {
-    fn is_terminal(&self) -> bool {
-        match self.present().and_then(|acquisition| acquisition.phase.as_ref()) {
-            Some(Phase::Failed(_)) => true,
-            Some(Phase::Succeeded(success)) => matches!(
-                success.reply,
-                Some(Reply::ReplyPublished(_) | Reply::ReplyWithheld(_) | Reply::ReplyOutcomeUnknown(_))
-            ),
-            _ => false,
+/// The final disposition of one acquisition.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AcquisitionOutcome {
+    /// Access acquisition failed.
+    Failed,
+    /// The acquired access reply was published.
+    ReplyPublished,
+    /// The reply was withheld.
+    ReplyWithheld,
+    /// The reply's publication could not be confirmed.
+    ReplyOutcomeUnknown,
+}
+
+impl Terminal for AcquisitionState {
+    type Outcome = AcquisitionOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.present()?.phase.as_ref()? {
+            Phase::Failed(_) => Some(&AcquisitionOutcome::Failed),
+            Phase::Succeeded(success) => match success.reply.as_ref()? {
+                Reply::ReplyPublished(_) => Some(&AcquisitionOutcome::ReplyPublished),
+                Reply::ReplyWithheld(_) => Some(&AcquisitionOutcome::ReplyWithheld),
+                Reply::ReplyOutcomeUnknown(_) => Some(&AcquisitionOutcome::ReplyOutcomeUnknown),
+                _ => None,
+            },
+            _ => None,
         }
     }
 }
@@ -523,7 +540,7 @@ impl Decider for AcceptAcquisition {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(AcquisitionCommandError::AlreadyExists);
         }
@@ -566,7 +583,8 @@ impl Decider for RecordDispatch {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         if !matches!(acquisition.phase, Some(Phase::Accepted(_))) {
@@ -601,7 +619,8 @@ impl Decider for RecordOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -638,7 +657,8 @@ impl Decider for RecordSucceeded {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -676,7 +696,8 @@ impl Decider for RecordFailed {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         let valid = match (&acquisition.phase, command.failure.origin.as_ref()) {
@@ -722,7 +743,8 @@ impl Decider for ReserveReply {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -756,7 +778,8 @@ impl Decider for RecordReplyPublished {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {
@@ -791,7 +814,8 @@ impl Decider for RecordReplyWithheld {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
@@ -835,7 +859,8 @@ impl Decider for WithholdAwaitingReply {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         if command.reason == ReplyWithholdingReason::REPLY_WITHHOLDING_REASON_UNSPECIFIED {
@@ -873,7 +898,8 @@ impl Decider for RecordReplyOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let acquisition = present(state)?;
         require_ref(state, &command.acquisition_ref)?;
         match &acquisition.phase {

@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::{decode_pending_write_state, write_failed_to_proto};
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
 use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
 
 use super::state::CredentialDecideError;
@@ -29,7 +29,7 @@ impl Decider for RecordCredentialWriteFailure {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
 
         let CredentialStateSnapshotCase::PendingWrite(pending) = current else {

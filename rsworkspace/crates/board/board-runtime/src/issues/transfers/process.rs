@@ -2,11 +2,14 @@ use crate::access::Caller;
 use crate::issues::proto::transfer_lock_to_proto;
 use anyhow::{Context, Result};
 use board_domain::board::source_admission::{AdmissionError, AdmitSourceTransfer, Outcome};
-use board_domain::issue_book::TransferLock;
-use board_domain::transfer_process::{ProcessError, RecordTransferProgress};
+use board_domain::issue_book::{TransferId, TransferLock};
+use board_domain::transfer_process::{ProcessError, RecordTransferProgress, TransferProcess};
 use buffa::Message;
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
+use trogon_decider::Evolve;
+use trogon_decider_runtime::{
+    CommandError, CommandExecution, ConflictRetryLimit, ReadFrom, ReadStreamRequest, StreamRead,
+};
 use trogonai_proto::board::v1::SourceTransferAdmissionRecorded;
 use trogonai_proto::issues::v1::TransferProcessEvent;
 use trogonai_proto::issues::v1::{TransferEffectConfirmed, TransferSourceAdmission, TransferStep};
@@ -14,6 +17,25 @@ use trogonai_proto::issues::v1::{TransferEffectConfirmed, TransferSourceAdmissio
 use crate::{Family, Store};
 
 impl Store {
+    pub(super) async fn transfer_process_state(&self, board: &str, id: &TransferId) -> Result<TransferProcess> {
+        let history = self
+            .aggregate(board, Family::IssueTransfer)?
+            .read_stream(ReadStreamRequest {
+                stream_id: id.as_str(),
+                from: ReadFrom::Beginning,
+            })
+            .await?;
+        let mut state = TransferProcess::default();
+        for record in history.events {
+            let event = record
+                .decode::<TransferProcessEvent>()?
+                .into_decoded()
+                .context("unexpected transfer process event")?;
+            state = state.evolve(&event)?;
+        }
+        Ok(state)
+    }
+
     pub(super) async fn start_transfer_process(&self, lock: &TransferLock) -> Result<()> {
         self.record_transfer_progress(
             &lock.identity.source.board,
@@ -122,6 +144,12 @@ impl Store {
         {
             Ok(_) => Ok(true),
             Err(CommandError::Decide(ProcessError::AlreadyRecorded)) => Ok(false),
+            Err(CommandError::AlreadyTerminal(_)) => {
+                self.transfer_process_state(board, &command.id)
+                    .await?
+                    .verify_recorded(&command.event)?;
+                Ok(false)
+            }
             Err(error) => Err(error.into()),
         }
     }

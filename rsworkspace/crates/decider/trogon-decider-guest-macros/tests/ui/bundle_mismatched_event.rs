@@ -65,7 +65,7 @@ impl Decider for WrongEventCommand {
         "wrong"
     }
 
-    fn decide(_state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_: trogon_decider::Active<'_, Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Err(WrongEventDecideError)
     }
 }
@@ -88,9 +88,3 @@ export_decider!(
 );
 
 fn main() {}
-
-impl trogon_decider::DeciderState<WrongEvent> for ScheduleState {
-    fn is_terminal(&self) -> bool {
-        false
-    }
-}

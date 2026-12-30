@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::evaluation::bindings::v1alpha1::{self as v1, EvaluationBinding};
 use trogonai_proto::policy::subjects::v1alpha1::__buffa::oneof::policy_subject::Subject;
 
@@ -96,8 +96,7 @@ impl Decider for BindRubric {
         &self.binding_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        // A bound or unbound stream both refuse: rebinding is a new binding id.
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.status != BindingStatus::Missing {
             return Err(EvaluationBindingDecideError::AlreadyExists);
         }

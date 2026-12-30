@@ -8,8 +8,8 @@
 //! this crate's `[package.metadata.decider-test] exempt` key, and not consumed by any other crate.
 
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
-    StateSnapshot, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    StateSnapshot, Terminal, WritePrecondition,
 };
 use trogon_decider_guest_sdk::export_decider;
 
@@ -116,18 +116,14 @@ pub enum PlanEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum PlanDecideError {
-    #[error("plan already ran")]
-    AlreadyRan,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid plan event")]
 pub struct PlanEvolveError;
 
-impl DeciderState<PlanEvent> for PlanState {
-    fn is_terminal(&self) -> bool {
-        self.steps_applied != 0
+impl Terminal for PlanState {
+    type Outcome = u32;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        (self.steps_applied != 0).then_some(&self.steps_applied)
     }
 }
 
@@ -192,17 +188,14 @@ impl Decider for RunTwoStepPlan {
     type StreamId = str;
     type State = PlanState;
     type Event = PlanEvent;
-    type DecideError = PlanDecideError;
+    type DecideError = std::convert::Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
         &self.stream_id
     }
 
-    fn decide(state: &PlanState, _command: &Self) -> Result<Decision<Self>, PlanDecideError> {
-        if state.steps_applied != 0 {
-            return Err(PlanDecideError::AlreadyRan);
-        }
+    fn decide(_state: Active<'_, PlanState>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Decision::<Self>::act()
             .execute(|_state, _command| Decision::event(PlanEvent::StepOneApplied))
             .execute(|state, _command| {

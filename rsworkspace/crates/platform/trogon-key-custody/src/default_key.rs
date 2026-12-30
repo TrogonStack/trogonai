@@ -14,8 +14,8 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use buffa::{Message as _, MessageField};
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError,
-    EventType, Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType,
+    Evolve, Terminal, WritePrecondition,
 };
 use trogon_decider_nats::{
     EnsureStreamError, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
@@ -162,9 +162,11 @@ pub enum DefaultKeyEvolveError {
     IdentityMismatch,
 }
 
-impl DeciderState<DefaultKeyEvent> for DefaultKeyState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for DefaultKeyState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -281,7 +283,7 @@ impl Decider for SetDefaultKeyCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.initial_only && state.current().is_some() {
             return Err(SetDefaultKeyDecideError::AlreadyInitialized);
         }

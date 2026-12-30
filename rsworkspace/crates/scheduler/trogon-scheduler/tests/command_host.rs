@@ -200,6 +200,12 @@ async fn nats_commands_require_ownership_and_replay_the_original_acceptance() {
     let resumed = accepted(send(&client, ALICE, &resume).await);
     assert_eq!(accepted(send(&client, ALICE, &pause).await), paused);
     let removed = accepted(send(&client, ALICE, &remove).await);
+    let fresh_resume = request(v1::ResumeSchedule {
+        schedule_id: id.to_string(),
+    });
+    let rejection = refused(send(&client, ALICE, &fresh_resume).await, Code::FAILED_PRECONDITION);
+    assert_eq!(rejection.domain, "scheduler.schedules");
+    assert_eq!(rejection.reason, "SCHEDULE_DELETED");
     let history = store
         .event_store
         .read_stream(ReadStreamRequest {

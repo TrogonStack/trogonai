@@ -1,7 +1,7 @@
 use std::num::NonZeroU64;
 
 use serde_json::{Value, json};
-use trogon_decider::{DeciderState, Evolve, testing::TestCase};
+use trogon_decider::{Evolve, Terminal, testing::TestCase};
 
 use super::*;
 use crate::board::Principal;
@@ -88,12 +88,26 @@ fn board_schema_versions_are_immutable_and_capped() {
         .collect();
     let mut registry = BoardSchemaRegistry::default();
     for event in &full {
-        assert!(!registry.is_terminal());
+        assert!(registry.terminal_outcome().is_none());
         registry = registry.evolve(event).unwrap();
     }
-    assert!(registry.is_terminal());
-    TestCase::<RegisterBoardSchema>::new()
-        .given(full)
-        .when(register(board_schema("another", 1, json!(true))))
-        .then_error(BoardSchemaDecideError::TooMany);
+    let at_capacity = registry.terminal_outcome().unwrap();
+    let existing = board_schema("fixture", 1, json!(true));
+    let conflicting = board_schema("fixture", 1, json!(false));
+    let new = board_schema("another", 1, json!(true));
+    assert_eq!(
+        at_capacity.registration_error(&existing),
+        Some(BoardSchemaDecideError::AlreadyRegistered(Box::new(existing.clone())))
+    );
+    assert_eq!(
+        at_capacity.registration_error(&conflicting),
+        Some(BoardSchemaDecideError::ImmutableDefinition)
+    );
+    assert_eq!(at_capacity.registration_error(&new), None);
+    for schema in [existing, conflicting, new] {
+        TestCase::<RegisterBoardSchema>::new()
+            .given(full.clone())
+            .when(register(schema))
+            .then_terminal(at_capacity.clone());
+    }
 }

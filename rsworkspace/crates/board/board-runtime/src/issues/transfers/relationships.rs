@@ -8,7 +8,7 @@ use board_domain::issue_relationships::{IssueGraph, RelationshipEvent, Relations
 use board_domain::transfer_process::RecordTransferProgress;
 use buffa::Message;
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit, Headers};
@@ -711,7 +711,8 @@ impl Decider for CopyTransferEdges<'_> {
     fn stream_id(&self) -> &str {
         GRAPH_ID
     }
-    fn decide(graph: &IssueGraph, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+    fn decide(graph: Active<'_, IssueGraph>, cmd: &Self) -> Result<Decision<Self>, TransferGraphError> {
+        let graph = graph.into_state();
         let source = TransferEdges::from_proto(&cmd.intent.source);
         let baseline = cmd.intent.baseline.as_option().map(TransferEdges::from_proto);
         let changes = copy_candidates(graph, cmd.issue, &source, baseline.as_ref());

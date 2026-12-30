@@ -335,7 +335,7 @@ def mixed(name, text, files):
     return result
 
 
-SCHEDULER_CONTROLS = {"reviveDeleted", "acceptDeleted", "rejectAll", "wrongField"}
+SCHEDULER_CONTROLS = {"reviveDeleted", "admitDeleted", "acceptDeleted", "rejectAll", "wrongField"}
 JOURNAL_CONTROLS = {
     "headerInsertTwice",
     "eventCloneDropsPayload",

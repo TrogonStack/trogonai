@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::teams::{TeamCreated, TeamEvent};
 
 use super::{TeamError, TeamState, TeamStreamId};
@@ -29,7 +29,7 @@ impl Decider for CreateTeam {
         &self.team
     }
 
-    fn decide(state: &TeamState, command: &Self) -> Result<Decision<Self>, TeamError> {
+    fn decide(state: Active<'_, TeamState>, command: &Self) -> Result<Decision<Self>, TeamError> {
         state.require_missing()?;
         Ok(Decision::event(TeamEvent {
             event: TeamCreated {

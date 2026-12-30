@@ -12,10 +12,11 @@
 // contract, but only after their expected revision has been proved current.
 
 use std::collections::BTreeSet;
+use std::convert::Infallible;
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageField;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ProtectedHistoryError};
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandId, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity,
@@ -67,9 +68,11 @@ pub struct ConnectionPermissionWriteEvent(pub ConnectionPermissionEvent);
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ConnectionPermissionWriteState(pub ConnectionPermissionState);
 
-impl DeciderState<ConnectionPermissionWriteEvent> for ConnectionPermissionWriteState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for ConnectionPermissionWriteState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -306,7 +309,7 @@ impl Decider for InitializeConnectionPermissionCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_some() {
             return Err(ConnectionPermissionCommandError::AlreadyInitialized);
         }
@@ -382,7 +385,7 @@ impl Decider for SetConnectionPermissionCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_none() {
             return Err(ConnectionPermissionCommandError::NotInitialized);
         }
@@ -443,7 +446,7 @@ impl Decider for ClearConnectionPermissionCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.0.initialized().is_none() {
             return Err(ConnectionPermissionCommandError::NotInitialized);
         }
@@ -1122,6 +1125,7 @@ where
             DecideError = ConnectionPermissionCommandError,
         >,
 {
+    let state = trogon_decider::Active::try_new(state).unwrap_or_else(|never| match never {});
     match C::decide(state, command).map_err(ConnectionPermissionWriteError::Command)? {
         Decision::Events(events) => events
             .into_vec()

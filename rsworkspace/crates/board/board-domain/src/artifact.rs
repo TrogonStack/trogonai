@@ -11,7 +11,7 @@ use media::MediaChange;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 
 pub use trogonai_proto::board::artifacts::state_v1;
 pub use trogonai_proto::board::artifacts::v1;
@@ -347,7 +347,8 @@ impl Decider for ArtifactCommand {
         &self.stream_id
     }
 
-    fn decide(state: &Artifacts, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+    fn decide(state: Active<'_, Artifacts>, cmd: &Self) -> Result<Decision<Self>, ArtifactError> {
+        let state = state.into_state();
         if let Some(receipt) = &cmd.receipt
             && let Some(previous) = state.applied(&cmd.actor, &receipt.key)
         {
@@ -509,9 +510,11 @@ impl Evolve<ArtifactEvent> for Artifacts {
     }
 }
 
-impl DeciderState<ArtifactEvent> for Artifacts {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for Artifacts {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 

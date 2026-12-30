@@ -11,7 +11,7 @@
 //! that must not give back a key another write for the same owner still relies on releases with the
 //! fingerprint it reserved with, and that other write shares the key first with [`ShareReservation`].
 
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogonai_proto::board::reservations::{ReservationEventCase, state_v1, v1};
 
 mod provisional;
@@ -154,9 +154,11 @@ impl Evolve<v1::ReservationEvent> for ReservationState {
     }
 }
 
-impl DeciderState<v1::ReservationEvent> for ReservationState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for ReservationState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -171,7 +173,7 @@ impl Decider for ReservationCommand {
         &self.key
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ReservationError> {
         if let Some(provisional) = state.0.provisional.as_option() {
             return Err(ReservationError::AlreadyReserved {
                 owner: provisional.transfer_id.clone(),
@@ -213,7 +215,7 @@ impl Decider for ReleaseCommand {
         &self.key
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ReservationError> {
         match state.owner() {
             Some(owner)
                 if owner == command.owner

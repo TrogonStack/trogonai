@@ -58,9 +58,11 @@ impl Evolve<BatchEvent> for BatchState {
     }
 }
 
-impl trogon_decider::DeciderState<BatchEvent> for BatchState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider::Terminal for BatchState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -75,7 +77,10 @@ impl Decider for AppendBatch {
         "batch"
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::events(Events::from_first(
             BatchEvent::Valid,
             vec![command.second],

@@ -3,7 +3,7 @@ use super::{
     validate_content,
 };
 use thiserror::Error;
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 
 pub struct SaveTaskOutputs {
     pub stream_id: String,
@@ -34,7 +34,7 @@ impl Decider for SaveTaskOutputs {
         &self.stream_id
     }
 
-    fn decide(state: &Artifacts, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Artifacts>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(receipt) = state
             .task_outputs
             .iter()

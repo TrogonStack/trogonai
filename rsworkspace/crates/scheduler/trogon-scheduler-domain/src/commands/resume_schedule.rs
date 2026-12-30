@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::domain::ScheduleId;
@@ -12,8 +12,6 @@ pub struct ResumeSchedule {
 pub enum ResumeScheduleError {
     #[error("schedule '{id}' does not exist")]
     ScheduleNotFound { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule '{id}' is already active")]
     AlreadyActive { id: ScheduleId },
     #[error("schedule '{id}' has already completed its recurrence")]
@@ -42,24 +40,18 @@ impl Decider for ResumeSchedule {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(ResumeScheduleError::MissingStateValue);
         };
-        let Some(current_state) = value.as_known() else {
-            return Err(ResumeScheduleError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
+        match value.as_known() {
+            Some(state_v1::StateValue::STATE_VALUE_MISSING) => {
                 Err(ResumeScheduleError::ScheduleNotFound { id: command.id.clone() })
             }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED => {
+            Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED) => {
                 Err(ResumeScheduleError::AlreadyActive { id: command.id.clone() })
             }
-            state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED => {
+            Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED) => {
                 if state.completed == Some(true) {
                     return Err(ResumeScheduleError::AlreadyCompleted { id: command.id.clone() });
                 }
@@ -72,7 +64,7 @@ impl Decider for ResumeSchedule {
                     ),
                 }))
             }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => Err(ResumeScheduleError::UnknownStateValue { value: 0 }),
+            _ => Err(ResumeScheduleError::UnknownStateValue { value: value.to_i32() }),
         }
     }
 }

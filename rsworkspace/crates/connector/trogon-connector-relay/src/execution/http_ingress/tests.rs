@@ -3,6 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
+use trogon_decider::Terminal as _;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use buffa::MessageField;
@@ -949,7 +950,7 @@ async fn input_rejection_keeps_the_audit_receipt_and_returns_400_before_custody(
     let recorded = ingress.executor().journal().load(&key).await.unwrap();
     assert_eq!(recorded.phase(), RelayPhase::NotSent);
     assert_eq!(
-        recorded.terminal(),
+        recorded.terminal_outcome(),
         Some(&TerminalOutcome::NotSent {
             reason: "INPUT_REJECTED".to_owned(),
         }),

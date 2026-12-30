@@ -35,7 +35,13 @@ fn a_bound_key_never_moves() {
     TestCase::<BindRequest>::new()
         .given([bound("thr_1")])
         .when(bind("thr_2"))
-        .then_error(RequestBindingError::AlreadyBound);
+        .then_terminal(binding("thr_1"));
+}
+
+#[test]
+fn replay_rejects_a_second_binding() {
+    let state = RequestBindingState::default().evolve(&bound("thr_1")).unwrap();
+    assert_eq!(state.evolve(&bound("thr_2")), Err(RequestBindingError::AlreadyBound));
 }
 
 #[test]

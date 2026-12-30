@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, num::NonZeroU64};
 
 use serde_json::Value;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogonai_proto::board::schemas::{SchemaEventCase, v1};
 
 use super::{
@@ -37,9 +37,11 @@ impl Evolve<v1::SchemaEvent> for SchemaVersions {
     }
 }
 
-impl DeciderState<v1::SchemaEvent> for SchemaVersions {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for SchemaVersions {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -62,7 +64,8 @@ impl Decider for RegisterSchemaVersion {
         &self.subject
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         match state.get(command.version) {
             Some(existing) if *existing == command.definition => Err(SchemaDecideError::AlreadyRegistered),
             Some(_) => Err(SchemaDecideError::DefinitionConflict),

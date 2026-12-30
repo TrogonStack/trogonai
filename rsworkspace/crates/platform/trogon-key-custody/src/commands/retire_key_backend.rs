@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 
 use crate::event_codec::KeyBackendEvent;
@@ -34,11 +34,8 @@ impl Decider for RetireKeyBackendCommand {
         &self.key_backend_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let registration = state.registration().ok_or(KeyCustodyDecideError::NotFound)?;
-        if registration.lifecycle == pb::KeyBackendLifecycle::Retired {
-            return Err(KeyCustodyDecideError::Retired);
-        }
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        state.registration().ok_or(KeyCustodyDecideError::NotFound)?;
         let retired = pb::KeyBackendRetired {
             key_backend_id: backend_id_message(command.key_backend_id.clone()),
         };

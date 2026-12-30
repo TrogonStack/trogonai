@@ -29,7 +29,7 @@ use board_domain::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::board::inbox::v1;
 
@@ -186,7 +186,7 @@ where
         clippy::disallowed_methods,
         reason = "scoped command dispatch must delegate to the wrapped decider"
     )]
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match C::decide(state, command.command)? {
             Decision::Events(events) => Ok(Decision::Events(events)),
             Decision::Act(_) => Err(InboxError::Invalid("inbox act intent")),

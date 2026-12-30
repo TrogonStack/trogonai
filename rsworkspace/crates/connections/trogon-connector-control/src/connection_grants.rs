@@ -11,7 +11,7 @@ pub mod workload;
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageField, MessageName as _};
 use trogon_decider::{
-    DeciderState, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve,
+    EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType, Evolve, Terminal,
 };
 use trogon_decider_nats::{
     JetStreamStore, ProtectedHistoryError, StreamStoreError, StreamSubject, StreamSubjectResolver, SubjectScope,
@@ -305,12 +305,22 @@ fn validate_terms(terms: &v1::ConnectionGrantTerms) -> Result<(), ConnectionGran
     Ok(())
 }
 
-impl DeciderState<ConnectionGrantEvent> for ConnectionGrantState {
-    fn is_terminal(&self) -> bool {
-        matches!(
-            self.present().and_then(|grant| grant.lifecycle.as_known()),
-            Some(v1::ConnectionGrantLifecycle::Revoked | v1::ConnectionGrantLifecycle::Expired)
-        )
+/// Why the grant can no longer be used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConnectionGrantOutcome {
+    Revoked,
+    Expired,
+}
+
+impl Terminal for ConnectionGrantState {
+    type Outcome = ConnectionGrantOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.present()?.lifecycle.as_known()? {
+            v1::ConnectionGrantLifecycle::Revoked => Some(&ConnectionGrantOutcome::Revoked),
+            v1::ConnectionGrantLifecycle::Expired => Some(&ConnectionGrantOutcome::Expired),
+            _ => None,
+        }
     }
 }
 

@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskReactorStateSnapshot,
     v1::{__buffa::oneof::task_reactor_event::Event, TaskReactorEvent},
@@ -71,9 +71,11 @@ impl Evolve<TaskReactorEvent> for TaskReactor {
     }
 }
 
-impl DeciderState<TaskReactorEvent> for TaskReactor {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for TaskReactor {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -87,7 +89,8 @@ impl Decider for React {
     fn stream_id(&self) -> &str {
         "reactor"
     }
-    fn decide(state: &TaskReactor, command: &Self) -> Result<Decision<Self>, StaleReactionError> {
+    fn decide(state: Active<'_, TaskReactor>, command: &Self) -> Result<Decision<Self>, StaleReactionError> {
+        let state = state.into_state();
         let event = TaskReactorEvent {
             event: Some(command.0.clone()),
         };

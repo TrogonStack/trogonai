@@ -1,6 +1,8 @@
+use std::convert::Infallible;
+
 use base64::Engine as _;
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -279,10 +281,12 @@ fn validate_provisioning(
     Ok(connection)
 }
 
-impl DeciderState<ProviderAccountClaimEvent> for ProviderAccountClaimState {
-    fn is_terminal(&self) -> bool {
+impl Terminal for ProviderAccountClaimState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         // A released account can be held again.
-        false
+        None
     }
 }
 
@@ -546,7 +550,7 @@ impl Decider for HoldProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(claim) = state.present() {
             return Err(match claim.lifecycle.as_known() {
                 Some(v1::ProviderAccountClaimLifecycle::Released) => {
@@ -594,7 +598,7 @@ impl Decider for HoldProvisionedAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if let Some(claim) = state.present() {
             return Err(match claim.lifecycle.as_known() {
                 Some(v1::ProviderAccountClaimLifecycle::Released) => {
@@ -634,7 +638,7 @@ impl Decider for ReholdProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let claim = state.present().ok_or(ProviderAccountClaimCommandError::NotFound)?;
         match claim.lifecycle.as_known() {
             Some(v1::ProviderAccountClaimLifecycle::Released) => {}
@@ -689,7 +693,8 @@ impl Decider for BindProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         Ok(Decision::event(decide_bind(state, &command.0)?))
     }
 }
@@ -710,7 +715,8 @@ impl Decider for ReleaseProviderAccount {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         Ok(Decision::event(decide_release(state, &command.0)?))
     }
 }
@@ -738,7 +744,8 @@ impl Decider for ClaimTransition {
         }
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         match command {
             Self::Bind(command) => Ok(Decision::event(decide_bind(state, command)?)),
             Self::Release(command) => Ok(Decision::event(decide_release(state, command)?)),

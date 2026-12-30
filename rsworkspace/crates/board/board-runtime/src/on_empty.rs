@@ -1,7 +1,7 @@
 //! Runs a command only while its stream is still empty.
 
 use trogon_decider::{
-    Decider, Decision, DecisionError, EvolveError, SnapshotCadence, WritePrecondition, evaluate_decision,
+    Active, Decider, Decision, DecisionError, EvolveError, SnapshotCadence, TerminalOutcome, WritePrecondition,
 };
 
 /// Runs `C` under the runtime's [`WritePrecondition::NoStream`] guard.
@@ -21,7 +21,7 @@ where
     type StreamId = C::StreamId;
     type State = C::State;
     type Event = C::Event;
-    type DecideError = DecisionError<C::DecideError, EvolveError<C>>;
+    type DecideError = DecisionError<C::DecideError, EvolveError<C>, TerminalOutcome<C>>;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
     const SNAPSHOT_CADENCE: SnapshotCadence = C::SNAPSHOT_CADENCE;
 
@@ -29,8 +29,8 @@ where
         self.0.stream_id()
     }
 
-    fn decide(state: &C::State, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let (_, events) = evaluate_decision(state.clone(), cmd.0)?;
+    fn decide(state: Active<'_, C::State>, cmd: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let (_, events) = state.evaluate(cmd.0)?;
         Ok(Decision::events(events))
     }
 }

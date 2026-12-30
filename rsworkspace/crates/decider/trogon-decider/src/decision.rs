@@ -1,4 +1,4 @@
-use super::{Act, ActBuilder, Decider, Events, Evolve, EvolveError};
+use super::{Act, ActBuilder, Active, Decider, Events, Evolve, EvolveError, TerminalOutcome};
 
 /// Outcome of [`Decider::decide`].
 ///
@@ -17,22 +17,30 @@ where
     Act(Act<C>),
 }
 
+/// Failure to admit a command, decide it, or apply its events.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[doc(hidden)]
-pub enum DecisionError<DecideError, EvolveError> {
+pub enum DecisionError<DecideError, EvolveError, Outcome = std::convert::Infallible> {
+    /// The stream had already ended before this command.
+    #[error("stream already terminal")]
+    AlreadyTerminal(Outcome),
+    /// The domain rejected the admitted command.
     #[error("decide failed: {0}")]
     Decide(#[source] DecideError),
+    /// An event could not be applied to the provisional state.
     #[error("evolve failed: {0}")]
     Evolve(#[source] EvolveError),
 }
 
-#[doc(hidden)]
+/// A successful decision returns the complete batch and its resulting state.
 pub type DecisionResult<C> = Result<
     (<C as Decider>::State, Events<<C as Decider>::Event>),
-    DecisionError<<C as Decider>::DecideError, EvolveError<C>>,
+    DecisionError<<C as Decider>::DecideError, EvolveError<C>, TerminalOutcome<C>>,
 >;
 
-#[doc(hidden)]
+/// Checks admission once, then applies the whole decision atomically in memory.
+///
+/// Reaching a terminal outcome during this decision is a success. The next
+/// command sees [`DecisionError::AlreadyTerminal`] before its domain logic runs.
 #[allow(
     clippy::disallowed_methods,
     reason = "decider runtime entry point; the disallowed_methods rule targets test code calling decide/evolve directly"
@@ -41,9 +49,28 @@ pub fn evaluate_decision<C>(state: C::State, command: &C) -> DecisionResult<C>
 where
     C: Decider,
 {
-    C::decide(&state, command)
+    let active = Active::try_new(&state).map_err(DecisionError::AlreadyTerminal)?;
+    C::decide(active, command)
         .map_err(DecisionError::Decide)?
         .handle(state, command)
+}
+
+impl<S> Active<'_, S> {
+    /// Delegates an admitted decision to a command on the same state.
+    ///
+    /// Resolves any `Act` against a copy of the checked state. A wrapper can
+    /// reuse the resulting events without checking admission a second time.
+    #[allow(clippy::disallowed_methods, reason = "delegation uses the same checked state")]
+    pub fn evaluate<C>(self, command: &C) -> DecisionResult<C>
+    where
+        C: Decider<State = S>,
+        S: Clone + crate::DeciderState<C::Event>,
+    {
+        let state = (*self).clone();
+        C::decide(self, command)
+            .map_err(DecisionError::Decide)?
+            .handle(state, command)
+    }
 }
 
 impl<C> Decision<C>
@@ -69,7 +96,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+    /// # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
     /// # struct PlaceAndDiscount { order_id: String }
     /// # #[derive(Debug, PartialEq, Eq)]
     /// # enum OrderEvent {
@@ -93,8 +120,9 @@ where
     /// #         match event { OrderEvent::Placed { .. } | OrderEvent::Discounted { .. } => Ok(Self::Placed) }
     /// #     }
     /// # }
-    /// # impl DeciderState<OrderEvent> for OrderState {
-    /// #     fn is_terminal(&self) -> bool { false }
+    /// # impl Terminal for OrderState {
+    /// #     type Outcome = std::convert::Infallible;
+    /// #     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
     /// # }
     /// # impl Decider for PlaceAndDiscount {
     /// #     type StreamId = str;
@@ -103,7 +131,7 @@ where
     /// #     type DecideError = PlaceAndDiscountError;
     /// #     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
     /// #     fn stream_id(&self) -> &str { &self.order_id }
-    /// #     fn decide(_: &OrderState, cmd: &Self) -> Result<Decision<Self>, PlaceAndDiscountError> {
+    /// #     fn decide(_: Active<'_, OrderState>, cmd: &Self) -> Result<Decision<Self>, PlaceAndDiscountError> {
     /// #         Ok(Decision::event(OrderEvent::Placed { order_id: cmd.order_id.clone() }))
     /// #     }
     /// # }
@@ -125,12 +153,11 @@ where
         ActBuilder::new()
     }
 
-    #[doc(hidden)]
     #[allow(
         clippy::disallowed_methods,
         reason = "decider runtime entry point; the disallowed_methods rule targets test code calling decide/evolve directly"
     )]
-    pub fn handle(self, mut state: C::State, command: &C) -> DecisionResult<C> {
+    pub(crate) fn handle(self, mut state: C::State, command: &C) -> DecisionResult<C> {
         match self {
             Self::Events(events) => {
                 for event in events.iter() {

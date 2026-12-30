@@ -6,7 +6,7 @@
 //! evidence. A replayed event never grants dispatch or provider I/O rights.
 
 use buffa::MessageField;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogonai_proto::secrets::broker::custody::state::v1alpha1::CustodyOperation;
 use trogonai_proto::secrets::broker::custody::v1alpha1::{
     CredentialRefreshRef, CustodyOperationClaimed, CustodyOperationReceipt, CustodyOperationRef,
@@ -63,16 +63,24 @@ pub enum CustodyOperationEvolveError {
     MissingField,
 }
 
-impl DeciderState<CustodyOperationEvent> for CustodyOperationState {
-    fn is_terminal(&self) -> bool {
-        use custody_operation_receipt::Settlement;
+/// The settlement of a custody operation, without its credential material.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CustodyOutcome {
+    /// Custody acquired access.
+    Succeeded,
+    /// Custody could not acquire access.
+    Failed,
+}
 
-        matches!(
-            self.present()
-                .and_then(|operation| operation.receipt.as_option())
-                .and_then(|receipt| receipt.settlement.as_ref()),
-            Some(Settlement::Succeeded(_) | Settlement::Failed(_))
-        )
+impl Terminal for CustodyOperationState {
+    type Outcome = CustodyOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.present()?.receipt.as_option()?.settlement.as_ref()? {
+            custody_operation_receipt::Settlement::Succeeded(_) => Some(&CustodyOutcome::Succeeded),
+            custody_operation_receipt::Settlement::Failed(_) => Some(&CustodyOutcome::Failed),
+            _ => None,
+        }
     }
 }
 
@@ -276,7 +284,7 @@ impl Decider for ClaimCustodyOperation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(CustodyOperationCommandError::AlreadyExists);
         }
@@ -309,7 +317,8 @@ impl Decider for LinkCustodyRefresh {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
         pending(current)?;
@@ -364,7 +373,8 @@ impl Decider for ReserveConsumptiveExchange {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
         pending(current)?;
@@ -397,7 +407,8 @@ impl Decider for RecordCustodyOutcomeUnknown {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
         pending(current)?;
@@ -428,7 +439,8 @@ impl Decider for RecordCustodySucceeded {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
         match current
@@ -469,7 +481,8 @@ impl Decider for RecordCustodyFailed {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = present(state)?;
         require_ref(state, &command.operation)?;
         match current

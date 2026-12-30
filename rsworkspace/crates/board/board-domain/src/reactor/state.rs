@@ -1,6 +1,6 @@
 use std::{collections::BTreeMap, convert::Infallible};
 
-use trogon_decider::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -75,9 +75,11 @@ impl Evolve<v1::ReactorEvent> for ReactorState {
     }
 }
 
-impl DeciderState<v1::ReactorEvent> for ReactorState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for ReactorState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 

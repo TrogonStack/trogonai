@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::ProviderConnectionId;
@@ -56,7 +56,7 @@ impl Decider for RegisterProviderConnection {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match state.state.as_ref() {
             Some(state_v1::state::State::Missing(_)) => Ok(Decision::event(v1alpha1::ProviderConnectionEvent {
                 event: Some(v1alpha1::provider_connection_event::Event::Registered(Box::new(

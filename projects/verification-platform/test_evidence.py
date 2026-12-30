@@ -282,6 +282,10 @@ class OwnerEvidenceTest(unittest.TestCase):
 
         name = "scheduler-proof"
         self.assertEqual(ev.programs()[name].argv[-1], "--check")
+        self.assertIn("admitDeleted", ev.owner.SCHEDULER_CONTROLS)
+        for source in ("decider/trogon-decider/src/decider_state.rs", "decider/trogon-decider/src/decision.rs",
+                       "scheduler/trogon-scheduler-domain/src/commands/state.rs"):
+            self.assertIn(f"rsworkspace/crates/{source}", ev.programs()[name].inputs)
         path = ev.owner.SOURCES[name] + "/Properties.lean"
         content = (ev.ROOT / path).read_bytes()
         laws = re.findall(r"^theorem (\w+)", content.decode(), re.MULTILINE)

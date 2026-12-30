@@ -11,7 +11,7 @@ use crate::task::{TaskEventCase, TaskStatusCase};
 pub use crate::thread_error::ThreadError;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, DeciderState, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, WritePrecondition};
 pub use trogonai_proto::board::threads::ThreadEventPayloadError as EventDecodeError;
 use trogonai_proto::board::threads::v1;
 use trogonai_proto::board::threads::v1::__buffa::oneof::attachment::Source;
@@ -2725,9 +2725,11 @@ impl Evolve<ThreadEvent> for ThreadState {
     }
 }
 
-impl DeciderState<ThreadEvent> for ThreadState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for ThreadState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -2748,7 +2750,7 @@ impl Decider for ThreadWrite<'_> {
         self.command.stream_id()
     }
 
-    fn decide(state: &ThreadState, write: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<'_, ThreadState>, write: &Self) -> Result<Decision<Self>, ThreadError> {
         let events = state.decide_with_retention(write.command, write.live_run_details)?;
         Ok(Decision::events(Events::from_vec(events).ok_or(ThreadError::NoChange)?))
     }
@@ -2765,7 +2767,7 @@ impl Decider for ThreadCommand {
         &self.thread_id
     }
 
-    fn decide(state: &ThreadState, command: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<'_, ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
         let events = Events::from_vec(state.decide(command)?).ok_or(ThreadError::NoChange)?;
         Ok(Decision::events(events))
     }

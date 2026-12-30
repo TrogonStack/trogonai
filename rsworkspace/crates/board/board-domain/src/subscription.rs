@@ -3,7 +3,7 @@
 //! The stream's expected version serializes racing subscribe and unsubscribe requests, so the
 //! notification floor is always the position recorded by the latest subscription.
 use std::convert::Infallible;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -62,9 +62,11 @@ impl Evolve<v1::SubscriptionEvent> for SubscriptionState {
     }
 }
 
-impl DeciderState<v1::SubscriptionEvent> for SubscriptionState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for SubscriptionState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -86,7 +88,7 @@ impl Decider for Subscribe {
         &self.subscription
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.position.is_some() {
             return Err(SubscriptionError::AlreadySubscribed);
         }
@@ -115,7 +117,7 @@ impl Decider for Unsubscribe {
         &self.subscription
     }
 
-    fn decide(state: &Self::State, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.position.is_none() {
             return Err(SubscriptionError::NotSubscribed);
         }

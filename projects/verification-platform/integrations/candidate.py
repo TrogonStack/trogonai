@@ -29,11 +29,12 @@ from local import (
 
 sys.path.insert(0, str(ROOT / "projects/scheduler-proof"))
 try:
-    from extract import DECIDE, mutation, prepare
+    from extract import ADMISSION, DECIDE, EVALUATE, EVOLVE, mutation, prepare
 finally:
     sys.path.pop(0)
 
 SOURCE = RUST / DECIDE
+STATE = RUST / EVOLVE
 INPUT = SOURCE.relative_to(ROOT)
 TESTS = SOURCE.with_suffix("") / "tests.rs"
 COMPONENTS = RUST / "target/components"
@@ -44,27 +45,28 @@ TEST = ["cargo", "test", "--locked", "--offline", "-p", "trogon-scheduler-domain
 REMOVED = "given_when_then_rejects_resuming_deleted_jobs"
 REPLAYED = "deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume"
 PAUSED = "given_when_then_supports_resume_job_decider"
-CONTRACT = {"id": "scheduler-resume", "goal": "Restore the reviewed ResumeSchedule deletion guard.",
+CONTRACT = {"id": "scheduler-resume", "goal": "Restore the reviewed ResumeSchedule decision for admitted states.",
             "checks": [{"id": "exact-source", "run": ["cmp", "approved.rs", "resume_schedule.rs"],
                         "timeout_secs": 10}],
             "protect": ["approved.rs"], "max_attempts": 1}
 PROFILE = {"provider": PROVIDER, "model": MODEL, "contract": CONTRACT, "tool": "write_file",
-           "path": "resume_schedule.rs", "control": "acceptDeleted", "test": TEST}
+           "path": "resume_schedule.rs", "controls": ["acceptDeleted", "admitDeleted"], "test": TEST}
 
 
 def identity(revision):
     require(re.fullmatch(r"[0-9a-f]{40,64}", revision), "invalid Git revision")
     tree = run(["git", "rev-parse", revision + "^{tree}"]).decode().strip()
-    for path in (SOURCE, TESTS):
+    for path in (SOURCE, TESTS, STATE, RUST / ADMISSION, RUST / EVALUATE):
         require(path.read_bytes() == run(["git", "show", f"{revision}:{path.relative_to(ROOT)}"]),
                 "checkout differs from the pinned Scheduler inputs")
     return {"revision": revision, "tree": tree, "path": str(INPUT), "resume_digest": digest(SOURCE.read_bytes()),
-            "test_digest": digest(TESTS.read_bytes()), "recipe": TEST}
+            "state_digest": digest(STATE.read_bytes()), "test_digest": digest(TESTS.read_bytes()), "recipe": TEST}
 
 
 def scope(project, design_ref, source):
     return {"project": project, "design_ref": design_ref, "profile_ref": ref(PROFILE),
-            "base_ref": ref({"original": source, "acceptDeleted": digest(mutation(SOURCE, "acceptDeleted").encode())})}
+            "base_ref": ref({"original": source, "acceptDeleted": digest(mutation(SOURCE, "acceptDeleted").encode()),
+                             "admitDeleted": digest(mutation(STATE, "admitDeleted").encode())})}
 
 
 def provider(token, launch, candidate):
@@ -155,7 +157,7 @@ def regression(workspace, variant):
     result = subprocess.run(TEST, cwd=workspace, capture_output=True, check=False, timeout=600)
     outcomes = dict(re.findall(r"^test commands::resume_schedule::tests::(\w+) \.\.\. (ok|FAILED)$",
                                result.stdout.decode(), re.MULTILINE))
-    control = variant == "acceptDeleted"
+    control = variant in PROFILE["controls"]
     require(result.returncode == (101 if control else 0), f"Scheduler {variant} could not run")
     check_results(outcomes, control)
     return outcomes
@@ -180,6 +182,12 @@ def execute(state, launch, authorize):
         root = Path(directory)
         workspace = root / "rsworkspace"
         prepare(workspace)
+        # Admission now runs before the command. Only the disposable test runner
+        # disables and restores it. The Harness can still write just the command.
+        state_path = workspace / EVOLVE
+        original_state = state_path.read_bytes()
+        require(original_state == STATE.read_bytes(), "state snapshot changed")
+        state_path.write_text(mutation(state_path, "admitDeleted"))
         (workspace / DECIDE).write_bytes(base)
         require((workspace / DECIDE.with_suffix("") / "tests.rs").read_bytes() == TESTS.read_bytes(),
                 "test snapshot changed")
@@ -187,6 +195,8 @@ def execute(state, launch, authorize):
         authorize()
         candidate, receipt = harness(root, launch, base, approved)
         (workspace / DECIDE).write_bytes(candidate)
+        controls["admitDeleted"] = regression(workspace, "admitDeleted")
+        state_path.write_bytes(original_state)
         controls["restored"] = regression(workspace, "restored")
     save(state / "candidate.rs", candidate)
     save(state / "change.patch", patch(base, candidate))
@@ -196,12 +206,15 @@ def execute(state, launch, authorize):
 
 def inspect(state, launch, source):
     controls, receipt = read(state / "controls.json"), read(state / "harness.json")
-    check_results(controls["acceptDeleted"], True)
+    require(set(controls) == {*PROFILE["controls"], "restored"}, "missing control")
     check_results(controls["restored"], False)
-    require(controls["acceptDeleted"].keys() == controls["restored"].keys(), "missing regression")
+    for control in PROFILE["controls"]:
+        check_results(controls[control], True)
+        require(controls[control].keys() == controls["restored"].keys(), "missing regression")
     candidate = (state / "candidate.rs").read_bytes()
     diff = (state / "change.patch").read_bytes()
     require(candidate == SOURCE.read_bytes() and digest(candidate) == source["resume_digest"]
+            and digest(STATE.read_bytes()) == source["state_digest"]
             and diff == patch(mutation(SOURCE, "acceptDeleted").encode(), candidate)
             and receipt["launch_key"] == launch and receipt["provider"] == PROVIDER
             and receipt["exit_code"] == 0 and receipt["candidate_digest"] == digest(candidate)

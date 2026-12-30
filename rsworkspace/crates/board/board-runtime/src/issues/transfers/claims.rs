@@ -1,16 +1,14 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use board_domain::{
     issue_book::{TransferId, TransferLock, TransferRejection},
     reservation::ClaimAction,
-    transfer_process::{RecordTransferProgress, TransferProcess, reservation_digest},
+    transfer_process::{RecordTransferProgress, reservation_digest},
 };
-use trogon_decider::Evolve;
-use trogon_decider_runtime::{ReadFrom, ReadStreamRequest, StreamRead};
 use trogonai_proto::issues::v1::{TransferProcessEvent, TransferReservationManifest, TransferReservationsCancelled};
 
 use super::errors::Rejection;
 use crate::{
-    Family, Store,
+    Store,
     issues::proto::transfer_rejection_to_proto,
     reservation::{Reserved, message_identity, thread_identity},
 };
@@ -22,24 +20,6 @@ impl Store {
             .await?
             .reservation_manifest()
             .cloned())
-    }
-    pub(super) async fn transfer_process_state(&self, board: &str, id: &TransferId) -> Result<TransferProcess> {
-        let history = self
-            .aggregate(board, Family::IssueTransfer)?
-            .read_stream(ReadStreamRequest {
-                stream_id: id.as_str(),
-                from: ReadFrom::Beginning,
-            })
-            .await?;
-        let mut state = TransferProcess::default();
-        for record in history.events {
-            let event = record
-                .decode::<TransferProcessEvent>()?
-                .into_decoded()
-                .context("unexpected transfer process event")?;
-            state = state.evolve(&event)?;
-        }
-        Ok(state)
     }
 
     pub(super) async fn acquire_transfer_claims(

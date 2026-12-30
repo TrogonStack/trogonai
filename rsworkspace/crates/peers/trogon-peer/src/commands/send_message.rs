@@ -2,7 +2,7 @@ use super::domain::*;
 use super::state::PeerState;
 use super::{EvolveError, MessageError, state};
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::peers::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct SendMessage {
@@ -66,7 +66,8 @@ impl Decider for SendMessage {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+        let state = state.into_state();
         super::heartbeat::guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let enrollment = state.enrollment.as_option().ok_or(EvolveError::MissingEnrollment)?;
         let mut message = trogonai_proto::peers::v1alpha1::MessageMetadata {

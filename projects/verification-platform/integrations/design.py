@@ -71,7 +71,7 @@ def manifests(project):
     add("CommandSlice", "resume", TITLE, command=command, **human, emittedEvents=emitted, scenarios=[
         {"id": "removed", "title": "Removal is final", "doc": TITLE,
          "given": [event("created"), event("paused"), event("removed")], "when": command,
-         "reject": {"reasonCode": "SCHEDULE_DELETED", "doc": "ResumeScheduleError::ScheduleDeleted"}},
+         "reject": {"reasonCode": "SCHEDULE_DELETED", "doc": "AlreadyTerminal(ScheduleOutcome::Removed)"}},
         {"id": "paused", "title": "A paused schedule resumes", "doc": "Emit ScheduleResumed.",
          "given": [event("created"), event("paused")], "when": command, "emit": {"events": emitted}},
     ])

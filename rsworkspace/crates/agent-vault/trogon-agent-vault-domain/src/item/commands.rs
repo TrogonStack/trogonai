@@ -2,7 +2,7 @@
 //! once; every later transition uses `StreamUnchanged` so two writers cannot both
 //! move the same item (ADR#0119, section 5).
 
-use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::state::{CardStage, ItemLifecycle, ItemState};
@@ -79,8 +79,8 @@ macro_rules! add_decider {
                 self.evidence.item_id()
             }
 
-            fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-                command.decide_add(state)
+            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+                command.decide_add(state.into_state())
             }
         }
     };
@@ -295,8 +295,8 @@ macro_rules! item_decider {
                 &self.item_id
             }
 
-            fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-                command.decide_item(state)
+            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+                command.decide_item(state.into_state())
             }
         }
     };

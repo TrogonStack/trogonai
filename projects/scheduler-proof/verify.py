@@ -11,7 +11,7 @@ from pathlib import Path
 
 from extract import (
     CRATES, DECIDE, DOMAIN, ENCODER, EVOLVE, EXCLUDED, REPO, SNAPSHOT_TREES, WIRE, WORKSPACE,
-    extract, mutation, prepare,
+    check_admission, extract, mutation, prepare,
 )
 from project import project
 from setup import HERE, RUST, check, digest
@@ -26,13 +26,14 @@ THEOREMS = {
     "pausedIsReachable", "resumedIsEnabled", "pausedReplayWireBytes", "completionMarksDisabledSchedule",
 }
 CONTROLS = {
-    "acceptDeleted": (DECIDE, "deletedRejectsResume",
+    "admitDeleted": ((EVOLVE,), "deletedRejectsResume", "resume id .Deleted none = .unknownState 4"),
+    "acceptDeleted": ((EVOLVE, DECIDE), "deletedRejectsResume",
                       'resume id .Deleted none = .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 1 id)'),
-    "reviveDeleted": (EVOLVE, "deletedStaysDeleted",
+    "reviveDeleted": ((EVOLVE,), "deletedStaysDeleted",
                       "(evolve .Deleted none .Resumed).1 = .Enabled"),
-    "rejectAll": (DECIDE, "incompleteCanResume",
+    "rejectAll": ((DECIDE,), "incompleteCanResume",
                   "resume id .Disabled (some false) = .reject .AlreadyCompleted id"),
-    "wrongField": (ENCODER, "incompleteCanResume",
+    "wrongField": ((ENCODER,), "incompleteCanResume",
                    'resume id .Disabled none = .append "trogonai.scheduler.schedules.v1.ScheduleResumed" (stringField 2 id)'),
 }
 
@@ -61,6 +62,7 @@ def extraction_hashes(workspace):
 
 def inputs(tools, snapshot=None):
     workspace = snapshot / "rsworkspace" if snapshot else WORKSPACE
+    check_admission(workspace)
     properties = snapshot / PROPERTIES.name if snapshot else PROPERTIES
     files = [
         HERE / "toolchain.json", *sorted(HERE.glob("*.py")),
@@ -147,6 +149,7 @@ def result(identity, axioms, controls, directory):
         "assumptions": [
             "One ordered stream, known lifecycle state and well-formed event cases",
             "Charon and the reviewed LLBC evaluator preserve the relevant Rust semantics",
+            "Generic command admission follows the source-checked Active::try_new and evaluate_decision contracts",
             "Schedule ID rendering yields the supplied 40 bytes and modeled library calls obey their contracts",
             "Buffa encodes the observed string field using standard protobuf framing",
         ],
@@ -179,24 +182,27 @@ def verify(tools, root):
     axioms = prove(root, domain, wire)
     print(f"Lean accepted {len(axioms)} scheduler theorems", flush=True)
     controls = {}
-    for control, (file, _, _) in CONTROLS.items():
+    for control, (files, _, _) in CONTROLS.items():
         directory = root / control
         directory.mkdir()
         changed = directory / "mutant.llbc"
-        path = workspace / file
-        if path.is_symlink() or not path.resolve().is_relative_to(workspace):
-            raise SystemExit("Mutation outside disposable workspace")
-        original = path.read_bytes()
+        originals = {}
         try:
-            path.write_text(mutation(path, control))
-            if file == ENCODER:
+            for file in files:
+                path = workspace / file
+                if path.is_symlink() or not path.resolve().is_relative_to(workspace):
+                    raise SystemExit("Mutation outside disposable workspace")
+                originals[path] = path.read_bytes()
+                path.write_text(mutation(path, control))
+            if files == (ENCODER,):
                 extract(tools, workspace, WIRE, changed)
                 controls[control] = prove(directory, domain, changed, control)
             else:
                 extract(tools, workspace, DOMAIN, changed)
                 controls[control] = prove(directory, changed, wire, control)
         finally:
-            path.write_bytes(original)
+            for path, original in originals.items():
+                path.write_bytes(original)
     return axioms, controls
 
 

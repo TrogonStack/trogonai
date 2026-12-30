@@ -108,9 +108,7 @@ fn given_when_then_rejects_pausing_deleted_jobs() {
         .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .given([removed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .when(pause_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(PauseScheduleError::ScheduleDeleted {
-            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
-        });
+        .then_terminal(crate::ScheduleOutcome::Removed);
 }
 
 #[test]
@@ -120,10 +118,6 @@ fn decide_errors_display_user_facing_messages() {
     assert_eq!(
         PauseScheduleError::ScheduleNotFound { id: id.clone() }.to_string(),
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
-    );
-    assert_eq!(
-        PauseScheduleError::ScheduleDeleted { id: id.clone() }.to_string(),
-        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
     );
     assert_eq!(
         PauseScheduleError::AlreadyPaused { id }.to_string(),

@@ -124,9 +124,7 @@ fn rejects_adding_deleted_schedule_ids() {
         .given([added("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .given([removed()])
         .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::ScheduleDeleted {
-            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
-        });
+        .then_terminal(crate::ScheduleOutcome::Removed);
 }
 
 #[test]
@@ -142,10 +140,6 @@ fn decide_errors_display_user_facing_messages() {
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' already exists"
     );
     assert_eq!(
-        CreateScheduleDecideError::ScheduleDeleted { id: id.clone() }.to_string(),
-        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
-    );
-    assert_eq!(
         CreateScheduleDecideError::MissingStateValue.to_string(),
         "state value is missing"
     );
@@ -159,12 +153,7 @@ fn decide_errors_display_user_facing_messages() {
         "schedule duration is invalid: duration must fit the protobuf Duration range: max 315576000000s, got 315576000000.000000001s"
     );
     assert!(err.source().is_some());
-    assert!(
-        CreateScheduleDecideError::AlreadyExists { id: id.clone() }
-            .source()
-            .is_none()
-    );
-    assert!(CreateScheduleDecideError::ScheduleDeleted { id }.source().is_none());
+    assert!(CreateScheduleDecideError::AlreadyExists { id }.source().is_none());
     assert!(CreateScheduleDecideError::MissingStateValue.source().is_none());
     assert!(
         CreateScheduleDecideError::UnknownStateValue { value: 123 }

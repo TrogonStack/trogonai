@@ -1266,6 +1266,7 @@ fn decided_connection_event<C>(state: &ConnectionState, command: &C) -> Result<C
 where
     C: Decider<State = ConnectionState, Event = ConnectionEvent, DecideError = ConnectionDecideError>,
 {
+    let state = trogon_decider::Active::try_new(state).map_err(|_| RuntimeError::CommandConflict)?;
     match C::decide(state, command).map_err(|error| RuntimeError::Command(error.to_string()))? {
         Decision::Events(events) => {
             let mut events = events.into_vec();

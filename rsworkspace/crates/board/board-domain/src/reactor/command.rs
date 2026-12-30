@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 use super::{
     ReactorDecideError,
@@ -35,7 +35,7 @@ impl Decider for IssueCommand {
         &self.stream
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let lane = state.lane(&command.lane);
         let step = &command.pending.step;
         if let Some(pending) = lane.pending {
@@ -89,7 +89,7 @@ impl Decider for SettleStep {
         &self.stream
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let lane = state.lane(&command.lane);
         match lane.pending {
             Some(pending) if pending.step == command.step && command.attempt.as_ref() == Some(&pending.attempt) => {}
@@ -132,7 +132,7 @@ impl Decider for FailStep {
         &self.stream
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let lane = state.lane(&command.lane);
         match lane.pending {
             Some(pending)

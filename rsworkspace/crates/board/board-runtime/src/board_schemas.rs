@@ -243,26 +243,29 @@ impl BoardSchemas {
         };
         let execution = CommandExecution::new(self.journal().await?, &command)
             .with_conflict_retry(ConflictRetryLimit::try_new(RETRIES)?);
-        match Box::pin(execution.execute()).await {
-            Ok(_) => Ok(SchemaRegistration {
-                schema: command.schema.into(),
-                created: true,
-            }),
-            Err(CommandError::Decide(BoardSchemaDecideError::AlreadyRegistered(existing))) => Ok(SchemaRegistration {
+        let rejection = match Box::pin(execution.execute()).await {
+            Ok(_) => {
+                return Ok(SchemaRegistration {
+                    schema: command.schema.into(),
+                    created: true,
+                });
+            }
+            Err(CommandError::AlreadyTerminal(registrations)) => registrations
+                .registration_error(&command.schema)
+                .ok_or(BoardSchemaError::TooMany)?,
+            Err(CommandError::Decide(error)) => error,
+            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
+                return Err(BoardSchemaError::Contended.into());
+            }
+            Err(error) => return Err(error.into()),
+        };
+        match rejection {
+            BoardSchemaDecideError::AlreadyRegistered(existing) => Ok(SchemaRegistration {
                 schema: (*existing).into(),
                 created: false,
             }),
-            Err(CommandError::Decide(BoardSchemaDecideError::ImmutableDefinition)) => {
-                Err(BoardSchemaError::ImmutableDefinition.into())
-            }
-            Err(CommandError::Decide(BoardSchemaDecideError::ImmutableDescription)) => {
-                Err(BoardSchemaError::ImmutableDescription.into())
-            }
-            Err(CommandError::Decide(BoardSchemaDecideError::TooMany)) => Err(BoardSchemaError::TooMany.into()),
-            Err(CommandError::Append(JournalError::Conflict) | CommandError::PreconditionConflict(_)) => {
-                Err(BoardSchemaError::Contended.into())
-            }
-            Err(error) => Err(error.into()),
+            BoardSchemaDecideError::ImmutableDefinition => Err(BoardSchemaError::ImmutableDefinition.into()),
+            BoardSchemaDecideError::ImmutableDescription => Err(BoardSchemaError::ImmutableDescription.into()),
         }
     }
 }

@@ -8,7 +8,7 @@
 //! thread ids back, and any other fingerprint is refused.
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskPlanStateSnapshot,
     v1::{__buffa::oneof::task_plan_event::Event, TaskPlanEvent, TaskPlanRecorded},
@@ -26,10 +26,6 @@ pub fn plan_id(actor: &str, key: &str) -> String {
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlanError {
-    /// The key already records a plan with the same fingerprint. No event is emitted; callers use
-    /// the recorded thread ids. `Events` cannot be empty, so an idempotent replay is a typed outcome.
-    #[error("plan already recorded")]
-    AlreadyRecorded { threads: Vec<String> },
     #[error("plan idempotency key reused for a different plan")]
     KeyConflict,
     #[error("invalid task plan receipt")]
@@ -78,9 +74,11 @@ impl Evolve<TaskPlanEvent> for TaskPlanState {
     }
 }
 
-impl DeciderState<TaskPlanEvent> for TaskPlanState {
-    fn is_terminal(&self) -> bool {
-        self.recorded().is_some()
+impl Terminal for TaskPlanState {
+    type Outcome = TaskPlanRecorded;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.recorded()
     }
 }
 
@@ -92,6 +90,20 @@ pub struct RecordTaskPlan {
 }
 
 impl RecordTaskPlan {
+    /// Resolve a retry against the winning receipt before returning its thread ids.
+    pub fn resolve(&self, recorded: TaskPlanRecorded) -> Result<Vec<String>, PlanError> {
+        if recorded.actor != self.receipt.actor
+            || recorded.key != self.receipt.key
+            || self.plan_id != plan_id(&recorded.actor, &recorded.key)
+        {
+            return Err(PlanError::Invalid);
+        }
+        if recorded.fingerprint != self.receipt.fingerprint {
+            return Err(PlanError::KeyConflict);
+        }
+        Ok(recorded.threads)
+    }
+
     pub fn new(receipt: TaskPlanRecorded) -> Self {
         Self {
             plan_id: plan_id(&receipt.actor, &receipt.key),
@@ -111,22 +123,10 @@ impl Decider for RecordTaskPlan {
         &self.plan_id
     }
 
-    fn decide(state: &TaskPlanState, command: &Self) -> Result<Decision<Self>, PlanError> {
+    fn decide(_: Active<'_, TaskPlanState>, command: &Self) -> Result<Decision<Self>, PlanError> {
         let receipt = &command.receipt;
         if command.plan_id != plan_id(&receipt.actor, &receipt.key) {
             return Err(PlanError::Invalid);
-        }
-        if let Some(recorded) = state.recorded() {
-            if recorded.actor != receipt.actor || recorded.key != receipt.key {
-                return Err(PlanError::Invalid);
-            }
-            return Err(if recorded.fingerprint == receipt.fingerprint {
-                PlanError::AlreadyRecorded {
-                    threads: recorded.threads.clone(),
-                }
-            } else {
-                PlanError::KeyConflict
-            });
         }
         let mut seen = std::collections::BTreeSet::new();
         if receipt.actor.is_empty()

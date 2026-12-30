@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use trogon_decider_runtime::{DeciderState, Evolve};
+use trogon_decider_runtime::{Evolve, Terminal as DeciderTerminal};
 
 use super::event::{AcceptanceRecorded, Claimed, RelayInvocationEvent, Terminal};
 use super::key::{RelayAuditEvent, RelayInvocationKey};
@@ -16,12 +16,6 @@ pub enum RelayPhase {
     Completed,
     NotSent,
     OutcomeUnknown,
-}
-
-impl RelayPhase {
-    pub const fn is_terminal(self) -> bool {
-        matches!(self, Self::Completed | Self::NotSent | Self::OutcomeUnknown)
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -97,10 +91,6 @@ impl RelayInvocationState {
         self.terminal_event_id()
     }
 
-    pub const fn terminal(&self) -> Option<&TerminalOutcome> {
-        self.terminal.as_ref()
-    }
-
     pub const fn terminal_provider_status(&self) -> Option<u16> {
         self.terminal_provider_status
     }
@@ -122,7 +112,7 @@ impl RelayInvocationState {
     /// A non-terminal receipt always has an owner in flight, so it can never
     /// authorize pruning even if the caller's retention view is stale.
     pub fn may_prune_nonce(&self, retention: &NonceRetention, now: SystemTime) -> Result<(), NoncePruneRefusal> {
-        if !self.phase.is_terminal() {
+        if self.terminal_outcome().is_none() {
             return Err(NoncePruneRefusal::OwnerInFlight);
         }
         retention.may_prune(now)
@@ -184,9 +174,11 @@ pub enum RelayEvolveError {
     RestoreEpochMismatch,
 }
 
-impl DeciderState<RelayInvocationEvent> for RelayInvocationState {
-    fn is_terminal(&self) -> bool {
-        self.phase.is_terminal()
+impl DeciderTerminal for RelayInvocationState {
+    type Outcome = TerminalOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.terminal.as_ref()
     }
 }
 

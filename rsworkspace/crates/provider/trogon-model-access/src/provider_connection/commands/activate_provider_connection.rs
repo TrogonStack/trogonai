@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::{
@@ -50,8 +50,6 @@ pub enum ActivateProviderConnectionError {
     NotFound,
     #[error("provider connection is already active")]
     NotPending,
-    #[error("provider connection has been permanently revoked")]
-    Revoked,
     #[error("provider connection state is invalid: {0}")]
     InvalidState(#[source] ProviderConnectionValidationError),
     #[error("command connection id does not match the stream state")]
@@ -88,8 +86,8 @@ impl Decider for ActivateProviderConnection {
         &self.connection_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        validate_state(state).map_err(ActivateProviderConnectionError::InvalidState)?;
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        validate_state(&state).map_err(ActivateProviderConnectionError::InvalidState)?;
         let connection = match state.state.as_ref() {
             Some(state_v1::state::State::Present(connection)) => connection,
             Some(state_v1::state::State::Missing(_)) | None => {
@@ -107,21 +105,8 @@ impl Decider for ActivateProviderConnection {
             return Err(ActivateProviderConnectionError::ConnectionIdMismatch);
         }
 
-        match connection.lifecycle.as_known() {
-            Some(v1alpha1::ProviderConnectionLifecycle::Pending) => {}
-            Some(v1alpha1::ProviderConnectionLifecycle::Active) => {
-                return Err(ActivateProviderConnectionError::NotPending);
-            }
-            Some(v1alpha1::ProviderConnectionLifecycle::Revoked) => {
-                return Err(ActivateProviderConnectionError::Revoked);
-            }
-            Some(v1alpha1::ProviderConnectionLifecycle::Unspecified) | None => {
-                return Err(ActivateProviderConnectionError::InvalidState(
-                    ProviderConnectionValidationError::InvalidConnectionLifecycle {
-                        value: connection.lifecycle.to_i32(),
-                    },
-                ));
-            }
+        if connection.lifecycle.as_known() != Some(v1alpha1::ProviderConnectionLifecycle::Pending) {
+            return Err(ActivateProviderConnectionError::NotPending);
         }
 
         let pending_binding = connection

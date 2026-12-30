@@ -128,6 +128,7 @@ where
             Ok(result) => Ok(RRuleWakeupOutcome::Recorded {
                 stream_position: result.stream_position,
             }),
+            Err(CommandError::AlreadyTerminal(outcome)) => Ok(wakeup_outcome_from_terminal(outcome)),
             Err(CommandError::Decide(source)) => wakeup_outcome_from_rejection(source),
             Err(error) => Err(command_error(error)),
         }
@@ -180,15 +181,20 @@ fn ensure_subject_matches_payload(
     })
 }
 
+fn wakeup_outcome_from_terminal(outcome: crate::ScheduleOutcome) -> RRuleWakeupOutcome {
+    match outcome {
+        crate::ScheduleOutcome::Removed => RRuleWakeupOutcome::Obsolete {
+            reason: RRuleWakeupObsoleteReason::Deleted,
+        },
+    }
+}
+
 fn wakeup_outcome_from_rejection(
     source: RecordScheduleOccurrenceError,
 ) -> Result<RRuleWakeupOutcome, RRuleWakeupError> {
     match source {
         RecordScheduleOccurrenceError::ScheduleNotFound { .. } => Ok(RRuleWakeupOutcome::Obsolete {
             reason: RRuleWakeupObsoleteReason::Missing,
-        }),
-        RecordScheduleOccurrenceError::ScheduleDeleted { .. } => Ok(RRuleWakeupOutcome::Obsolete {
-            reason: RRuleWakeupObsoleteReason::Deleted,
         }),
         RecordScheduleOccurrenceError::OccurrenceAlreadyRecorded { .. }
         | RecordScheduleOccurrenceError::OccurrenceNotPending { .. } => Ok(RRuleWakeupOutcome::DuplicateStale),
@@ -205,6 +211,7 @@ type WakeupCommandError<ReadStreamError, AppendStreamError> = CommandError<
     ScheduleEventPayloadError,
     ScheduleEventPayloadError,
     ScheduleEventPayloadError,
+    crate::ScheduleOutcome,
 >;
 
 fn command_error<ReadStreamError, AppendStreamError>(

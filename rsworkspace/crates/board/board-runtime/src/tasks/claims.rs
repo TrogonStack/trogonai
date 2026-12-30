@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use sha2::{Digest, Sha256};
 use trogon_decider::{EventData, EventDecode, Evolve};
 use trogon_decider_nats::TROGON_EVENT_TYPE;
-use trogon_decider_runtime::{CommandExecution, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, Headers};
 use trogonai_proto::board::tasks::v1::{self, __buffa::oneof::task_claim_event::Event};
 
 use super::{ClaimNext, Claimant, TaskQueue, clock_ms};
@@ -167,7 +167,7 @@ impl TaskQueue<'_> {
         for id in ids {
             let history = self.claim_history(board, &id).await?;
             let settled = match &history.state {
-                TaskClaimState::Won { .. } => history.last_time_ms.is_some_and(|at| at <= cutoff_ms),
+                TaskClaimState::Won(_) => history.last_time_ms.is_some_and(|at| at <= cutoff_ms),
                 _ => false,
             };
             if !settled {
@@ -228,6 +228,10 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(true),
+            Err(CommandError::AlreadyTerminal(winner)) => {
+                ensure!(winner.request == command.request, ClaimError::KeyConflict);
+                Ok(true)
+            }
             Err(error) => {
                 let error = anyhow::Error::from(error);
                 if matches!(
@@ -255,6 +259,12 @@ impl TaskQueue<'_> {
             .execute()
             .await
         {
+            if let CommandError::AlreadyTerminal(winner) = error {
+                if let Event::Opened(candidate) = &command.transition {
+                    ensure!(winner.request == **candidate, ClaimError::KeyConflict);
+                }
+                return Ok(());
+            }
             let error = anyhow::Error::from(error);
             if !is_revision_conflict(&error)
                 && !matches!(

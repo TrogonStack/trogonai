@@ -1,11 +1,14 @@
 //! What a service operation can answer other than success.
 
+use std::convert::Infallible;
 use std::fmt::Display;
 
-use trogon_agent_vault_domain::attempt::{ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError};
+use trogon_agent_vault_domain::attempt::{
+    AttemptCompletion, ClaimVaultUseAttemptError, CompleteUseError, RequestVaultItemUseError,
+};
 use trogon_agent_vault_domain::evidence::EvidenceError;
 use trogon_agent_vault_domain::grant::{GrantVaultUseError, RevokeVaultUseGrantError};
-use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError};
+use trogon_agent_vault_domain::item::{AddItemError, ItemCommandError, ItemDestroyed};
 use trogon_agent_vault_domain::vault::{
     AdmitVaultItemError, CloseAgentVaultError, OpenAgentVaultError, ReleaseVaultItemError,
 };
@@ -93,12 +96,34 @@ impl From<&EvidenceError> for ServiceError {
     }
 }
 
-pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE>(
-    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE>,
+impl From<Infallible> for ServiceError {
+    fn from(never: Infallible) -> Self {
+        match never {}
+    }
+}
+
+impl From<AttemptCompletion> for ServiceError {
+    fn from(outcome: AttemptCompletion) -> Self {
+        Self::refused_code(
+            "ATTEMPT_ALREADY_COMPLETED",
+            format!("attempt already completed ({outcome:?})"),
+        )
+    }
+}
+
+impl From<ItemDestroyed> for ServiceError {
+    fn from(_: ItemDestroyed) -> Self {
+        Self::refused_code("ITEM_WRONG_LIFECYCLE", "item is destroyed")
+    }
+}
+
+pub(crate) fn map_command_error<D, Ev, RS, RR, AP, ET, EE, DE, Outcome>(
+    error: CommandError<D, Ev, RS, RR, AP, ET, EE, DE, Outcome>,
     is_conflict: impl FnOnce(&AP) -> bool,
 ) -> ServiceError
 where
     D: Refusal,
+    Outcome: std::fmt::Debug + Into<ServiceError>,
     Ev: Display,
     RS: Display,
     RR: Display,
@@ -108,6 +133,7 @@ where
     DE: Display,
 {
     match error {
+        CommandError::AlreadyTerminal(outcome) => outcome.into(),
         CommandError::Decide(refusal) => ServiceError::refused(&refusal),
         CommandError::Unauthorized(error) => ServiceError::Denied(error.to_string()),
         CommandError::Overloaded(error) => ServiceError::Overloaded(error.to_string()),

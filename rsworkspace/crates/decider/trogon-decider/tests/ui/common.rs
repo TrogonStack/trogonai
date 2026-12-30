@@ -37,8 +37,11 @@ impl Decider for TestCommand {
         "alpha"
     }
 
-    fn decide(state: &TestState, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state {
+    fn decide(
+        state: trogon_decider::Active<'_, TestState>,
+        _command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
+        match state.into_state() {
             TestState::Missing => Ok(Decision::event(TestEvent::Registered)),
             TestState::Present => Err(TestDecisionError::AlreadyRegistered),
         }
@@ -62,8 +65,10 @@ impl trogon_decider::Evolve<TestEvent> for TestState {
     }
 }
 
-impl trogon_decider::DeciderState<TestEvent> for TestState {
-    fn is_terminal(&self) -> bool {
-        matches!(self, Self::Present)
+impl trogon_decider::Terminal for TestState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }

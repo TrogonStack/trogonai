@@ -5,7 +5,7 @@ use board_domain::board::{
     GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 use trogon_decider_nats::JetStreamStoreError;
 use trogon_decider_runtime::{ConflictRetryLimit, ExecutionResult};
 
@@ -35,7 +35,8 @@ impl Decider for BoardMutation {
         &self.board
     }
 
-    fn decide(state: &Board, cmd: &Self) -> Result<Decision<Self>, AccessError> {
+    fn decide(state: Active<'_, Board>, cmd: &Self) -> Result<Decision<Self>, AccessError> {
+        let state = state.into_state();
         let caller = &cmd.caller;
         let access = &caller.access;
         match &cmd.action {
@@ -134,7 +135,7 @@ impl Decider for GrantMutation {
         &self.board
     }
 
-    fn decide(state: &Board, command: &Self) -> Result<Decision<Self>, GrantWriteError> {
+    fn decide(state: Active<'_, Board>, command: &Self) -> Result<Decision<Self>, GrantWriteError> {
         let events = state.decide_grant_change(
             &command.access,
             command.scope.as_ref(),

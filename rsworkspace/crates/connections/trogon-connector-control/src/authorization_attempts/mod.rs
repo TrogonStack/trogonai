@@ -30,7 +30,7 @@ pub use consent::{
 };
 pub use decider::{
     AttemptTransition, AuthorizationAttemptCommandError, AuthorizationAttemptEvent, AuthorizationAttemptEvolveError,
-    AuthorizationAttemptState, BeginAuthorization, authorization_status,
+    AuthorizationAttemptState, AuthorizationOutcome, BeginAuthorization, authorization_status,
 };
 pub use post_exchange::{
     AccountIdentity, CustodyRouteError, DEFAULT_CUSTODY_TIMEOUT, IdentityError, IdentityProbeRequest,

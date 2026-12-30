@@ -5,7 +5,7 @@ use trogon_credential_domain::{
     CredentialId, CredentialIdentity, CredentialKey, CredentialMetadata, CredentialRef, CredentialStatus,
     CredentialVersion,
 };
-use trogon_decider_runtime::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider_runtime::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::gateway::credentials::{state_v1, v1};
 
 #[repr(transparent)]
@@ -20,9 +20,11 @@ impl Default for CredentialState {
     }
 }
 
-impl DeciderState<v1::CredentialEvent> for CredentialState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for CredentialState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 

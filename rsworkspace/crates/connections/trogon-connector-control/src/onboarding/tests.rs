@@ -232,7 +232,12 @@ impl OnboardingStore for FakeStore {
             .map(|id| id.value.clone())
             .unwrap_or_default();
         let state = ConnectionState::default();
-        let event = match ReserveConnectionCommand::decide(&state, &command).expect("decide") {
+        let event = match ReserveConnectionCommand::decide(
+            trogon_decider::Active::try_new(&state).expect("active state"),
+            &command,
+        )
+        .expect("decide")
+        {
             trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
             _ => panic!("unexpected act"),
         };
@@ -265,7 +270,12 @@ impl OnboardingStore for FakeStore {
                 )),
             ),
         });
-        let event = match UpdateConnectionCommand::decide(&state, &command).expect("decide") {
+        let event = match UpdateConnectionCommand::decide(
+            trogon_decider::Active::try_new(&state).expect("active state"),
+            &command,
+        )
+        .expect("decide")
+        {
             trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
             _ => panic!("unexpected act"),
         };

@@ -5,7 +5,7 @@
 
 use buffa::{Message as _, MessageName as _};
 use sha2::{Digest as _, Sha256};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -37,8 +37,6 @@ pub enum ConnectorReleaseDecideError {
     NotFound,
     #[error("release is not published")]
     NotPublished,
-    #[error("release is already blocked")]
-    AlreadyBlocked,
     #[error("release id is required")]
     MissingReleaseId,
     #[error("connector id is required")]
@@ -231,10 +229,15 @@ pub(crate) fn validate_publish(command: &v1::PublishConnectorRelease) -> Result<
     validate_definition(supplied)
 }
 
-impl DeciderState<ReleaseEvent> for ReleaseState {
-    fn is_terminal(&self) -> bool {
-        self.present()
-            .is_some_and(|release| release.standing.as_known() == Some(v1::ConnectorReleaseStanding::Blocked))
+/// The release can no longer be used.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReleaseBlocked;
+
+impl Terminal for ReleaseState {
+    type Outcome = ReleaseBlocked;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        (self.present()?.standing.as_known()? == v1::ConnectorReleaseStanding::Blocked).then_some(&ReleaseBlocked)
     }
 }
 
@@ -325,7 +328,7 @@ impl Decider for PublishRelease {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectorReleaseDecideError::AlreadyExists);
         }
@@ -360,17 +363,13 @@ impl Decider for DeprecateRelease {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let release = state.present().ok_or(ConnectorReleaseDecideError::NotFound)?;
         if release.release_id != command.0.release_id || release.resource_parent != command.0.resource_parent {
             return Err(ConnectorReleaseDecideError::IdentityMismatch);
         }
-        match release.standing.to_i32() {
-            x if x == v1::ConnectorReleaseStanding::Published as i32 => {}
-            x if x == v1::ConnectorReleaseStanding::Deprecated as i32 => {
-                return Err(ConnectorReleaseDecideError::NotPublished);
-            }
-            _ => return Err(ConnectorReleaseDecideError::AlreadyBlocked),
+        if release.standing.as_known() != Some(v1::ConnectorReleaseStanding::Published) {
+            return Err(ConnectorReleaseDecideError::NotPublished);
         }
         if let Some(successor) = command
             .0
@@ -412,13 +411,10 @@ impl Decider for BlockRelease {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let release = state.present().ok_or(ConnectorReleaseDecideError::NotFound)?;
         if release.release_id != command.0.release_id || release.resource_parent != command.0.resource_parent {
             return Err(ConnectorReleaseDecideError::IdentityMismatch);
-        }
-        if release.standing.to_i32() == v1::ConnectorReleaseStanding::Blocked as i32 {
-            return Err(ConnectorReleaseDecideError::AlreadyBlocked);
         }
         if command.0.reason.to_i32() == v1::ConnectorReleaseBlockReason::Unspecified as i32 {
             return Err(ConnectorReleaseDecideError::InvalidDefinition(

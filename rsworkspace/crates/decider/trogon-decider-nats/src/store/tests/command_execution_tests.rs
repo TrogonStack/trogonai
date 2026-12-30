@@ -67,10 +67,6 @@ impl EventDecode for CreatedEvent {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("stream already exists")]
-struct AlreadyExistsError;
-
 #[derive(Debug, Clone)]
 struct CreateCommand {
     stream_id: String,
@@ -94,26 +90,26 @@ impl Decider for CreateCommand {
     type StreamId = str;
     type State = CreateState;
     type Event = CreatedEvent;
-    type DecideError = AlreadyExistsError;
+    type DecideError = std::convert::Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
 
     fn stream_id(&self) -> &Self::StreamId {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        state: trogon_decider_runtime::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         command
             .observed_states
             .lock()
             .expect("lock observed states")
             .push(*state);
 
-        match state {
-            CreateState::Missing => Ok(Decision::event(CreatedEvent {
-                stream_id: command.stream_id.clone(),
-            })),
-            CreateState::Created => Err(AlreadyExistsError),
-        }
+        Ok(Decision::event(CreatedEvent {
+            stream_id: command.stream_id.clone(),
+        }))
     }
 }
 
@@ -183,7 +179,10 @@ impl Decider for AppendCommand {
         &self.stream_id
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
             stream_id: command.stream_id.clone(),
         }))
@@ -218,7 +217,10 @@ impl Decider for ExistingAppendCommand {
         &self.stream_id
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
             stream_id: command.stream_id.clone(),
         }))
@@ -258,7 +260,10 @@ impl Decider for UnguardedAppendCommand {
         &self.stream_id
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(AppendedEvent {
             stream_id: command.stream_id.clone(),
         }))
@@ -746,9 +751,11 @@ impl trogon_decider_runtime::Evolve<CreatedEvent> for CreateState {
     }
 }
 
-impl trogon_decider_runtime::DeciderState<CreatedEvent> for CreateState {
-    fn is_terminal(&self) -> bool {
-        matches!(self, Self::Created)
+impl trogon_decider_runtime::Terminal for CreateState {
+    type Outcome = Self;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        matches!(self, Self::Created).then_some(self)
     }
 }
 
@@ -763,8 +770,10 @@ impl trogon_decider_runtime::Evolve<AppendedEvent> for AppendState {
     }
 }
 
-impl trogon_decider_runtime::DeciderState<AppendedEvent> for AppendState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider_runtime::Terminal for AppendState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }

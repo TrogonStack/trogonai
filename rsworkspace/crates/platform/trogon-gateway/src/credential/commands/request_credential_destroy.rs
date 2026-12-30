@@ -2,7 +2,7 @@ use trogon_credential_aggregate::proto::{
     decode_cleanup_failed_state, decode_destroyed_state, decode_revoked_state, destroy_requested_to_proto,
 };
 use trogon_credential_domain::{CredentialDestroyReason, CredentialKey, CredentialRef};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
 use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
 
 use super::state::{CredentialDecideError, ensure_recorded_ref};
@@ -40,7 +40,7 @@ impl Decider for RequestCredentialDestroy {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
         match current {
             CredentialStateSnapshotCase::Revoked(revoked) => {

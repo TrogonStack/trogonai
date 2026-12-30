@@ -33,9 +33,11 @@ impl Evolve<RecordEvent> for RecordState {
     }
 }
 
-impl trogon_decider_runtime::DeciderState<RecordEvent> for RecordState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider_runtime::Terminal for RecordState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -58,7 +60,10 @@ impl Decider for RecordCommand {
         &self.id
     }
 
-    fn decide(_state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        _command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(RecordEvent))
     }
 }

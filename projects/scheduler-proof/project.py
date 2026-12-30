@@ -50,6 +50,27 @@ def marshal(proto, event):
             raise ValueError(f"Unexpected encoder output {other}")
 
 
+def admit_and_decide(domain, proto, terminal, decide, state, command):
+    # check_admission pins the generic Rust control flow modeled here. The
+    # scheduler classification and admitted decision both come from LLBC.
+    match domain.evaluate(terminal, state):
+        case Value("Some", (Value("Removed", ()),)):
+            return ".alreadyTerminal .Removed"
+        case Value("None", ()):
+            pass
+        case other:
+            raise ValueError(f"Unexpected terminal outcome {other}")
+    match domain.evaluate(decide, Value("Active", (state,)), command):
+        case Value("Err", (Value(error, (v,)),)) if v is IDENTIFIER:
+            return f".reject .{error} id"
+        case Value("Err", (Value("UnknownStateValue", (int(value),)),)):
+            return f".unknownState {value}"
+        case Value("Ok", (Value("One", (event,)),)):
+            return marshal(proto, event)
+        case other:
+            raise ValueError(f"Unexpected decision {other}")
+
+
 def project(domain_path, proto_path):
     proto = Crate(proto_path)
     domain = Crate(domain_path, proto)
@@ -60,6 +81,8 @@ def project(domain_path, proto_path):
     fields = [f["name"] for f in domain.declaration(STATE + "::State")["Struct"]]
     decider = COMMANDS + "::resume_schedule"
     decide = domain.method(decider + "::decide", decider + "::ResumeSchedule")
+    domain.require_variants(COMMANDS + "::state::ScheduleOutcome", {"Removed"})
+    terminal = domain.method(COMMANDS + "::state::terminal_outcome", COMMANDS + "::state::ScheduleState")
     evolve = domain.method(COMMANDS + "::state::evolve")
     command = record(domain, decider + "::ResumeSchedule", id=IDENTIFIER)
     if domain.evaluate(domain.method(decider + "::stream_id", decider + "::ResumeSchedule"), command) is not IDENTIFIER:
@@ -71,13 +94,7 @@ def project(domain_path, proto_path):
             state = record(domain, STATE + "::State",
                            state=some(Value(tag)), completed=completed)
             wrapped = Value("ScheduleState", (state,))
-            match domain.evaluate(decide, wrapped, command):
-                case Value("Err", (Value(error, (v,)),)) if v is IDENTIFIER:
-                    result = f".reject .{error} id"
-                case Value("Ok", (Value("One", (event,)),)):
-                    result = marshal(proto, event)
-                case other:
-                    raise ValueError(f"Unexpected decision {other}")
+            result = admit_and_decide(domain, proto, terminal, decide, wrapped, command)
             resume.append(f"  | .{status}, {flag} => {result}")
             for change, payload in events(domain):
                 event = record(domain, PROTO + "::ScheduleEvent", event=some(Value(payload.tag, (payload,))))
@@ -104,9 +121,14 @@ inductive Change where
   | OccurrenceRecorded | OccurrenceScheduled | Completed
 
 inductive Rejection where
-  | ScheduleNotFound | AlreadyActive | ScheduleDeleted | AlreadyCompleted
+  | ScheduleNotFound | AlreadyActive | AlreadyCompleted
+
+inductive ScheduleOutcome where
+  | Removed
 
 inductive Output where
+  | alreadyTerminal (outcome : ScheduleOutcome)
+  | unknownState (value : Int)
   | reject (reason : Rejection) (id : List UInt8)
   | append (eventType : String) (payload : List UInt8)
 

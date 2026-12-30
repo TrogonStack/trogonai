@@ -10,7 +10,7 @@ pub use constants::{STARTER_ALREADY_INITIALIZED, TENANT_DEFINITIONS_STREAM_ID};
 use crate::issue::{FieldValue, IssueError};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -210,9 +210,11 @@ impl Evolve<v1::TenantDefinitionsEvent> for TenantDefinitionsState {
     }
 }
 
-impl DeciderState<v1::TenantDefinitionsEvent> for TenantDefinitionsState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for TenantDefinitionsState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -234,7 +236,7 @@ impl Decider for ChangeTenantDefinition {
         TENANT_DEFINITIONS_STREAM_ID
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let event = state
             .catalog()?
             .edit(&command.id, command.expected, command.definition.clone())?;
@@ -256,7 +258,7 @@ impl Decider for InitializeTenantDefinitions {
         TENANT_DEFINITIONS_STREAM_ID
     }
 
-    fn decide(state: &Self::State, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, _: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.starter_initialized() {
             return Err(IssueError::Invalid(STARTER_ALREADY_INITIALIZED));
         }

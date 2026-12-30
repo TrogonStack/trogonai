@@ -141,9 +141,7 @@ fn given_when_then_rejects_resuming_deleted_jobs() {
         .given([paused("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .given([removed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::ScheduleDeleted {
-            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
-        });
+        .then_terminal(crate::ScheduleOutcome::Removed);
 }
 
 #[test]
@@ -153,10 +151,6 @@ fn errors_display_user_facing_messages() {
     assert_eq!(
         ResumeScheduleError::ScheduleNotFound { id: id.clone() }.to_string(),
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
-    );
-    assert_eq!(
-        ResumeScheduleError::ScheduleDeleted { id: id.clone() }.to_string(),
-        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
     );
     assert_eq!(
         ResumeScheduleError::AlreadyActive { id: id.clone() }.to_string(),
@@ -221,9 +215,7 @@ fn deleted_schedule_stays_deleted_across_replayed_creation_pause_and_resume() {
     TestCase::<ResumeSchedule>::new()
         .given([added(id), removed(id), added(id), paused(id), resumed(id)])
         .when(resume_job_command(id))
-        .then_error(ResumeScheduleError::ScheduleDeleted {
-            id: ScheduleId::parse(id).unwrap(),
-        });
+        .then_terminal(crate::ScheduleOutcome::Removed);
 }
 
 #[test]

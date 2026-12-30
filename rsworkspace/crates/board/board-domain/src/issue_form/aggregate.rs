@@ -5,7 +5,7 @@ use crate::{board::ChannelPath, issue::IssueError};
 use buffa::MessageField;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -88,9 +88,11 @@ impl Evolve<v1::IssueFormEvent> for IssueFormState {
     }
 }
 
-impl DeciderState<v1::IssueFormEvent> for IssueFormState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for IssueFormState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -112,7 +114,7 @@ impl Decider for SaveIssueForm {
         &self.form.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         command.form.validate()?;
         let revision = state.next_revision(command.expected)?;
         if state
@@ -150,7 +152,7 @@ impl Decider for DeleteIssueForm {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let revision = state.next_revision(command.expected)?;
         if state.form.is_none() {
             return Err(IssueError::Missing);

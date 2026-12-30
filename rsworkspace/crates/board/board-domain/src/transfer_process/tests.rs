@@ -55,11 +55,18 @@ fn rejection_replay_requires_every_subject_and_its_original_digest() {
         assert_eq!(state.validate_confirmation(&divergent), Err(ProcessError::Conflict));
     }
     let finished = state.evolve(&completed).unwrap();
-    assert!(!finished.is_terminal());
+    assert_eq!(finished.terminal_outcome(), None);
     let cancellation = TransferReservationsCancelled {
         decision: rejection.into(),
     };
     let finished = finished.evolve(&event(cancellation.into())).unwrap();
-    assert!(finished.is_terminal());
+    assert!(matches!(finished.terminal_outcome(), Some(Outcome::Rejected(_))));
+    finished.verify_recorded(&completed).unwrap();
+    let mut divergent = effects[0].clone();
+    divergent.input_digest[0] = 2;
+    assert_eq!(
+        finished.verify_recorded(&event(Event::Confirmed(Box::new(divergent)))),
+        Err(ProcessError::Conflict)
+    );
     assert_eq!(finished.evolve(&completed).unwrap_err(), ProcessError::AlreadyRecorded);
 }

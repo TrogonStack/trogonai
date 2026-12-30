@@ -1,5 +1,5 @@
 use super::{ReservationError, ReservationState, v1};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ClaimAction {
@@ -27,7 +27,7 @@ impl Decider for TransferClaim<'_> {
         self.key
     }
 
-    fn decide(state: &ReservationState, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
+    fn decide(state: Active<'_, ReservationState>, cmd: &Self) -> Result<Decision<Self>, ReservationError> {
         let claim = v1::TransferClaim {
             transfer_id: cmd.transfer.into(),
             owner: cmd.owner.into(),

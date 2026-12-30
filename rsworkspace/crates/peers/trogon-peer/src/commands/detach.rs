@@ -2,7 +2,7 @@ use super::domain::{AttachmentRef, PeerId, TrustedPeerOwner};
 use super::state::{self, EvolveError, PeerState};
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::peers::v1alpha1::{self as proto, PeerEvent};
 
@@ -53,7 +53,7 @@ impl Decider for Detach {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, DetachError> {
+    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, DetachError> {
         let enrollment = state.enrollment.as_option().ok_or(DetachError::MissingEnrollment)?;
         let identity = state::parse_enrollment(enrollment)?;
         if identity.owner() != &command.owner {

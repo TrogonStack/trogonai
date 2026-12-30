@@ -1,5 +1,5 @@
 use super::{AccessContext, Board, BoardEvent, ChannelPath, board_event, v1};
-use trogon_decider::{Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PermitError {
@@ -60,7 +60,7 @@ impl Decider for PermitCommand<'_> {
         self.board
     }
 
-    fn decide(board: &Board, command: &Self) -> Result<Decision<Self>, PermitError> {
+    fn decide(board: Active<'_, Board>, command: &Self) -> Result<Decision<Self>, PermitError> {
         let state = &board.view;
         let event = match &command.action {
             PermitAction::Acquire { input, caller } => {

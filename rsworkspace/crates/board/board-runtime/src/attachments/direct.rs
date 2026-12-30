@@ -85,6 +85,12 @@ impl Store {
         .await;
         match result {
             Ok(out) => Ok(Ok(out.state)),
+            Err(CommandError::AlreadyTerminal(selected)) => Ok(Err(match &command.action {
+                UploadAction::Start(_) => UploadError::AlreadyStarted,
+                UploadAction::Select { .. } => UploadError::AlreadyUploaded,
+                UploadAction::Finish { object_key } if *object_key == selected => UploadError::AlreadyFinished,
+                UploadAction::Finish { .. } => UploadError::OtherObject,
+            })),
             Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
             Err(error) => Err(error.into()),
         }

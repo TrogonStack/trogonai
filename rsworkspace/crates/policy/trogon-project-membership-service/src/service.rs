@@ -2,21 +2,20 @@
 //! it is committed, brings the membership bucket up to it before answering, so
 //! an accepted grant or revoke is visible to the Agent Vault service already.
 
-use std::error::Error;
 use std::fmt::Display;
 use std::sync::Arc;
 
 use buffa::Message as _;
-use trogon_decider::{Decider, EvolveError};
+use trogon_decider::Decider;
 use trogon_decider_runtime::{
-    AppendFailure, CommandAuthorizer, CommandExecution, CommandPrincipal, EventDecode, EventEncode, EventIdentity,
-    EventType, StreamAppend, StreamRead,
+    AppendFailure, CommandAuthorizer, CommandExecution, CommandPrincipal, StreamAppend, StreamRead,
 };
 use trogon_project_membership_domain::{
-    EstablishProjectMembership, GrantProjectRole, PrincipalId, ProjectId, ProjectRole, RevokeProjectRole,
+    EstablishProjectMembership, GrantProjectRole, PrincipalId, ProjectId, ProjectMembershipStateView, ProjectRole,
+    RevokeProjectRole,
 };
-use trogonai_proto::project_memberships::ProjectMembershipRequestCase;
 use trogonai_proto::project_memberships::service_v1alpha1 as proto;
+use trogonai_proto::project_memberships::{ProjectMembershipRequestCase, v1alpha1::ProjectMembershipEvent};
 
 use crate::authorization::{MembershipAuthorizer, MembershipCommand};
 use crate::constants::CONFLICT_RETRIES;
@@ -116,15 +115,11 @@ impl<S: MembershipStore> MembershipService<S> {
 
     async fn run<C>(&self, command: &C, principal: &CommandPrincipal) -> Result<(), ServiceError>
     where
-        C: Decider<StreamId = ProjectId> + Sync + MembershipCommand,
-        C::State: Send,
+        C: Decider<StreamId = ProjectId, State = ProjectMembershipStateView, Event = ProjectMembershipEvent>
+            + Sync
+            + MembershipCommand,
         C::DecideError: Refusal,
-        C::Event: Clone + EventType + EventIdentity + EventEncode + EventDecode,
         MembershipAuthorizer: CommandAuthorizer<C>,
-        EvolveError<C>: Display,
-        <C::Event as EventType>::Error: Error + Send + Sync + 'static,
-        <C::Event as EventEncode>::Error: Error + Send + Sync + 'static,
-        <C::Event as EventDecode>::Error: Error + Send + Sync + 'static,
     {
         let store = &self.inner.store;
         CommandExecution::new(store, command)

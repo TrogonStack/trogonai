@@ -87,7 +87,7 @@ fn the_second_step_observes_state_evolved_by_the_first() {
         stream_id: "plan-7".to_owned(),
     };
     assert_eq!(command.stream_id(), "plan-7");
-    assert!(!PlanState::default().is_terminal());
+    assert_eq!(PlanState::default().terminal_outcome(), None);
     let completed = TestCase::<RunTwoStepPlan>::new()
         .given_no_history()
         .when(command)
@@ -97,7 +97,7 @@ fn the_second_step_observes_state_evolved_by_the_first() {
                 steps_observed_before: 1,
             },
         ]);
-    assert!(completed.resulting_state().is_terminal());
+    assert_eq!(completed.resulting_state().terminal_outcome(), Some(&2));
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn replay_prevents_running_a_plan_again() {
         .when(RunTwoStepPlan {
             stream_id: "plan-7".to_owned(),
         })
-        .then_error(PlanDecideError::AlreadyRan);
+        .then_terminal(1);
 }
 
 #[test]

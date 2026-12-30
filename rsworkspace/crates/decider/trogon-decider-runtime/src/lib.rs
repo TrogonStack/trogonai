@@ -144,7 +144,7 @@ pub use trogon_decider::testing;
 #[cfg(feature = "test-support")]
 pub use trogon_decider::testing::{History, TestCase, ThenError, ThenEvents, ThenExpectation};
 pub use trogon_decider::{
-    Act, ActBuilder, Decider, DeciderState, Decision, Events, Evolve, EvolveError, SnapshotCadence, StateSnapshot,
-    WritePrecondition,
+    Act, ActBuilder, Active, Decider, DeciderState, Decision, DecisionError, DecisionResult, Events, Evolve,
+    EvolveError, SnapshotCadence, StateSnapshot, Terminal, TerminalOutcome, WritePrecondition, evaluate_decision,
 };
 pub use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};

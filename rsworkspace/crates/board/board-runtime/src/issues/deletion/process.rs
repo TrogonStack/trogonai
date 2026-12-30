@@ -8,7 +8,7 @@ use std::convert::Infallible;
 
 use buffa::Message as _;
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
     WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
@@ -93,9 +93,11 @@ impl Evolve<DeletionStepRecorded> for DeletionProcess {
     }
 }
 
-impl DeciderState<DeletionStepRecorded> for DeletionProcess {
-    fn is_terminal(&self) -> bool {
-        self.reached == Some(DeletionStep::Completed)
+impl Terminal for DeletionProcess {
+    type Outcome = DeletionStep;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.reached.as_ref().filter(|step| **step == DeletionStep::Completed)
     }
 }
 
@@ -110,7 +112,7 @@ impl Decider for RecordDeletionStep {
         &self.stream_id
     }
 
-    fn decide(state: &DeletionProcess, command: &Self) -> Result<Decision<Self>, DeletionProcessError> {
+    fn decide(state: Active<'_, DeletionProcess>, command: &Self) -> Result<Decision<Self>, DeletionProcessError> {
         if state.reached >= Some(command.step) {
             return Err(DeletionProcessError::AlreadyRecorded);
         }

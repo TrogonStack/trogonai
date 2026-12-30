@@ -45,6 +45,7 @@ impl Store {
                 feed.command(&OnEmpty(command)).with_headers(headers).execute().await,
                 |error| match error {
                     DecisionError::Decide(error) => Ok(error),
+                    DecisionError::AlreadyTerminal(never) => match never {},
                     DecisionError::Evolve(error) => Err(error.into()),
                 },
             ),

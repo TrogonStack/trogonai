@@ -1,4 +1,6 @@
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use std::sync::Arc;
+
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogonai_proto::board::schemas::{BoardSchemaEventCase, v1};
 
 use super::{
@@ -12,18 +14,39 @@ use super::{
 /// The data schemas one board registered, in registration order.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoardSchemaRegistry {
-    schemas: Vec<RegisteredBoardSchema>,
+    schemas: RegisteredBoardSchemas,
+}
+
+/// The immutable registrations that determine whether a retry matches an existing version.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RegisteredBoardSchemas(Arc<Vec<RegisteredBoardSchema>>);
+
+impl RegisteredBoardSchemas {
+    pub fn registration_error(&self, schema: &RegisteredBoardSchema) -> Option<BoardSchemaDecideError> {
+        let existing = self.find(&schema.name, schema.version)?;
+        Some(if !equivalent(&existing.schema, &schema.schema) {
+            BoardSchemaDecideError::ImmutableDefinition
+        } else if existing.description != schema.description {
+            BoardSchemaDecideError::ImmutableDescription
+        } else {
+            BoardSchemaDecideError::AlreadyRegistered(Box::new(existing.clone()))
+        })
+    }
+
+    fn find(&self, name: &str, version: u32) -> Option<&RegisteredBoardSchema> {
+        self.0
+            .iter()
+            .find(|schema| schema.name == name && schema.version == version)
+    }
 }
 
 impl BoardSchemaRegistry {
     pub fn find(&self, name: &str, version: u32) -> Option<&RegisteredBoardSchema> {
-        self.schemas
-            .iter()
-            .find(|schema| schema.name == name && schema.version == version)
+        self.schemas.find(name, version)
     }
 
     pub fn into_schemas(self) -> Vec<RegisteredBoardSchema> {
-        self.schemas
+        Arc::unwrap_or_clone(self.schemas.0)
     }
 }
 
@@ -32,16 +55,20 @@ impl Evolve<v1::BoardSchemaEvent> for BoardSchemaRegistry {
 
     fn evolve(mut self, event: &v1::BoardSchemaEvent) -> Result<Self, Self::Error> {
         match event.event.as_ref() {
-            Some(BoardSchemaEventCase::Registered(event)) => self.schemas.push(board_schema_from_proto(event)?),
+            Some(BoardSchemaEventCase::Registered(event)) => {
+                Arc::make_mut(&mut self.schemas.0).push(board_schema_from_proto(event)?)
+            }
             None => return Err(SchemaEvolveError::Invalid("board schema event")),
         }
         Ok(self)
     }
 }
 
-impl DeciderState<v1::BoardSchemaEvent> for BoardSchemaRegistry {
-    fn is_terminal(&self) -> bool {
-        self.schemas.len() >= MAX_BOARD_SCHEMAS
+impl Terminal for BoardSchemaRegistry {
+    type Outcome = RegisteredBoardSchemas;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        (self.schemas.0.len() >= MAX_BOARD_SCHEMAS).then_some(&self.schemas)
     }
 }
 
@@ -63,19 +90,10 @@ impl Decider for RegisterBoardSchema {
         &self.subject
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let schema = &command.schema;
-        if let Some(existing) = state.find(&schema.name, schema.version) {
-            if !equivalent(&existing.schema, &schema.schema) {
-                return Err(BoardSchemaDecideError::ImmutableDefinition);
-            }
-            if existing.description != schema.description {
-                return Err(BoardSchemaDecideError::ImmutableDescription);
-            }
-            return Err(BoardSchemaDecideError::AlreadyRegistered(Box::new(existing.clone())));
-        }
-        if state.schemas.len() >= MAX_BOARD_SCHEMAS {
-            return Err(BoardSchemaDecideError::TooMany);
+        if let Some(error) = state.schemas.registration_error(schema) {
+            return Err(error);
         }
         Ok(Decision::event(board_schema_registered(schema)))
     }

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use async_nats::jetstream::{self, kv};
 use buffa::MessageName as _;
-use trogon_decider_runtime::{CommandId, DeciderState as _, EventEncode as _, EventType as _};
+use trogon_decider_runtime::{CommandId, EventEncode as _, EventType as _, Terminal as _};
 use trogon_nats::test_support::JetStreamTestServer;
 use trogonai_proto::connections::authorization_attempts::state::v1alpha1 as state_v1;
 use trogonai_proto::connections::authorization_attempts::v1alpha1 as attempts_v1;
@@ -291,10 +291,13 @@ fn decider_walks_the_consent_lifecycle() {
 
     let (state, _) = trogon_decider::evaluate_decision(state, &capture(&["read", "write"])).expect("capture");
     assert!(state.present().expect("present").captured.is_set());
-    assert!(!state.is_terminal());
+    assert!(state.terminal_outcome().is_none());
     let (state, _) = trogon_decider::evaluate_decision(state, &complete(1)).expect("complete");
     assert_eq!(state.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Completed));
-    assert!(state.is_terminal());
+    assert_eq!(
+        state.terminal_outcome(),
+        Some(&authorization_attempts::AuthorizationOutcome::Completed)
+    );
     assert_eq!(state.present().expect("present").authorization_generation, Some(1));
 }
 
@@ -379,7 +382,10 @@ fn capture_decides_scope_and_account_failures() {
     let (failed, events) =
         trogon_decider::evaluate_decision(state, &capture(&["write"])).expect("capture decides failure");
     assert_eq!(failed.phase(), Some(attempts_v1::AuthorizationAttemptPhase::Failed));
-    assert!(failed.is_terminal());
+    assert_eq!(
+        failed.terminal_outcome(),
+        Some(&authorization_attempts::AuthorizationOutcome::Failed)
+    );
     let event = events.first();
     assert_eq!(
         event.event_type().expect("event type"),

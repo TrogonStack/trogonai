@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::peers::v1alpha1::{self as proto, PeerEvent};
 
@@ -76,7 +76,7 @@ impl Decider for Attach {
     fn stream_id(&self) -> &Self::StreamId {
         self.identity.peer_id()
     }
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let enrollment = state.enrollment.as_option().ok_or(AttachError::MissingEnrollment)?;
         if state::parse_enrollment(enrollment)? != command.identity {
             return Err(AttachError::IdentityMismatch);

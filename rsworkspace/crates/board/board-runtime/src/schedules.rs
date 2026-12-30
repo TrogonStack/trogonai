@@ -113,9 +113,10 @@ impl Schedules {
         let command = RemoveSchedule::new(timer_id(board, id, due));
         match Box::pin(CommandExecution::new(&self.timers.event_store, &command).execute()).await {
             Ok(_)
-            | Err(trogon_decider_runtime::CommandError::Decide(
-                RemoveScheduleError::ScheduleNotFound { .. } | RemoveScheduleError::ScheduleDeleted { .. },
-            )) => Ok(()),
+            | Err(
+                CommandError::Decide(RemoveScheduleError::ScheduleNotFound { .. })
+                | CommandError::AlreadyTerminal(trogon_scheduler::ScheduleOutcome::Removed),
+            ) => Ok(()),
             Err(error) => Err(error.into()),
         }
     }
@@ -165,11 +166,15 @@ impl Schedules {
         let adapter = self.store.aggregate(board, Family::Schedule)?;
         let cmd = ScheduleCommand { id: id.into(), event };
         let execution = CommandExecution::new(&adapter, &cmd).with_headers(Headers::from_entries([("actor", actor)])?);
-        Box::pin(execution.execute())
-            .await?
-            .state
-            .0
-            .context("missing schedule after write")
+        match Box::pin(execution.execute()).await {
+            Ok(written) => written.state.0.context("missing schedule after write"),
+            Err(CommandError::AlreadyTerminal(_)) => Err(match cmd.event {
+                ScheduleEvent::Created { .. } => ScheduleError::Exists,
+                _ => ScheduleError::Inactive,
+            }
+            .into()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Sets the alarm for the occurrence a schedule waits for.
@@ -204,9 +209,8 @@ impl Schedules {
         match Box::pin(CommandExecution::new(&self.timers.event_store, &create).execute()).await {
             Ok(_)
             | Err(
-                CommandError::Decide(
-                    CreateScheduleDecideError::AlreadyExists { .. } | CreateScheduleDecideError::ScheduleDeleted { .. },
-                )
+                CommandError::Decide(CreateScheduleDecideError::AlreadyExists { .. })
+                | CommandError::AlreadyTerminal(trogon_scheduler::ScheduleOutcome::Removed)
                 | CommandError::Append(SchedulerError::OptimisticConcurrencyConflict { .. }),
             ) => Ok(()),
             Err(error) => Err(error.into()),
@@ -941,7 +945,7 @@ impl Schedules {
         .await;
         match result {
             Ok(written) => Ok(Applied::Taken(written.state.0.context("missing schedule after write")?)),
-            Err(CommandError::Decide(ScheduleError::Inactive)) => {
+            Err(CommandError::Decide(ScheduleError::Inactive) | CommandError::AlreadyTerminal(_)) => {
                 Ok(Applied::Refused(Self::load(&self.store, board, id).await?))
             }
             Err(error) => Err(error.into()),

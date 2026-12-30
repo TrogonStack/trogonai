@@ -583,11 +583,10 @@ where
             .execute()
             .await
         {
-            Ok(_) => Ok(()),
+            // A later removal in the stream purges the timer.
+            Ok(_) | Err(CommandError::AlreadyTerminal(crate::ScheduleOutcome::Removed)) => Ok(()),
             Err(CommandError::Decide(rejection)) => match rejection {
-                // The event that removed the schedule comes later in the stream and purges its timer.
-                ScheduleNextOccurrenceError::ScheduleDeleted { .. }
-                | ScheduleNextOccurrenceError::AlreadyArmed { .. }
+                ScheduleNextOccurrenceError::AlreadyArmed { .. }
                 | ScheduleNextOccurrenceError::AlreadyCompleted { .. }
                 | ScheduleNextOccurrenceError::SchedulePaused { .. } => Ok(()),
                 other => Err(RetryableError::ArmSchedule {

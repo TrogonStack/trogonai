@@ -3,7 +3,7 @@
 //! The first request to bind a key fixes the thread and reply it lands on. The stream's expected
 //! version serializes racing requests, so every retry of a key resolves to the same destination.
 use std::convert::Infallible;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -12,7 +12,7 @@ use trogonai_proto::board::requests::{RequestEventCase, RequestStateSnapshotPayl
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RequestBindingError {
-    /// The key is already bound. Callers resolve the request against the existing binding.
+    /// The stream contains a second binding for the same key.
     #[error("request key is already bound")]
     AlreadyBound,
     #[error("invalid {0}")]
@@ -59,9 +59,11 @@ impl Evolve<v1::RequestEvent> for RequestBindingState {
     }
 }
 
-impl DeciderState<v1::RequestEvent> for RequestBindingState {
-    fn is_terminal(&self) -> bool {
-        self.binding.is_some()
+impl Terminal for RequestBindingState {
+    type Outcome = RequestBinding;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.binding()
     }
 }
 
@@ -76,17 +78,14 @@ impl Decider for BindRequest {
     type StreamId = str;
     type State = RequestBindingState;
     type Event = v1::RequestEvent;
-    type DecideError = RequestBindingError;
+    type DecideError = Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
         &self.key
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        if state.binding.is_some() {
-            return Err(RequestBindingError::AlreadyBound);
-        }
+    fn decide(_: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(v1::RequestEvent {
             event: Some(RequestEventCase::Bound(Box::new(binding_to_proto(&command.binding)))),
         }))

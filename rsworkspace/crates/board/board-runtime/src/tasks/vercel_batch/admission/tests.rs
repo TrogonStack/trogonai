@@ -82,6 +82,15 @@ fn cancelled_batch_plan_chunks_do_not_count_toward_a_new_attempt() {
 }
 
 #[test]
+fn a_completed_batch_returns_its_winning_manifest() {
+    let manifest = (*attempt("one").manifest).clone();
+    TestCase::new()
+        .given([AdmissionEvent::Completed(manifest.clone())])
+        .when(record(AdmissionEvent::Started(attempt("two"))))
+        .then_terminal(Arc::new(manifest));
+}
+
+#[test]
 fn completed_manifest_cannot_omit_an_accepted_item_to_skip_readiness() {
     let attempt = attempt("one");
     let mut manifest = (*attempt.manifest).clone();

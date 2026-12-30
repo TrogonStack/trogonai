@@ -1,6 +1,6 @@
 use anyhow::Result;
 use board_domain::{issue::IssueError, issue_book::TransferCommand};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 
 use super::{TransferEvent, TransferSagaEvent};
 use crate::{
@@ -32,7 +32,8 @@ impl Decider for ApplyTransfer<'_> {
         STREAM
     }
 
-    fn decide(book: &Book, command: &Self) -> Result<Decision<Self>, LedgerError> {
+    fn decide(book: Active<'_, Book>, command: &Self) -> Result<Decision<Self>, LedgerError> {
+        let book = book.into_state();
         if let TransferCommand::Lock(lock) = &command.command
             && book.transfers.saga.lock(&lock.id).is_none()
         {

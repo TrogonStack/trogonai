@@ -328,7 +328,8 @@ impl<'a> TaskQueue<'a> {
                 let (state, pin_sequence) = self.claim_state(board, &id).await?;
                 match state {
                     TaskClaimState::Empty => continue,
-                    TaskClaimState::Won { pin, .. } => {
+                    TaskClaimState::Won(winner) => {
+                        let pin = &winner.pin;
                         let state = self.claimed_state(board, &pin.thread, req).await?;
                         if state
                             .task()

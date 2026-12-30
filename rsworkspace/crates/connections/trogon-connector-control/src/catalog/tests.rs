@@ -115,7 +115,7 @@ fn decide_event<C: Decider<State = ReleaseState, Event = ReleaseEvent>>(
     state: &ReleaseState,
     command: &C,
 ) -> ReleaseEvent {
-    match C::decide(state, command).expect("decide") {
+    match C::decide(trogon_decider::Active::try_new(state).expect("active state"), command).expect("decide") {
         Decision::Events(events) => events.into_iter().next().expect("one event"),
         _ => panic!("unexpected act decision"),
     }
@@ -139,7 +139,11 @@ fn publishes_and_folds_a_release() {
 fn rejects_a_digest_over_different_bytes() {
     let mut command = publish();
     command.0.definition_digest = digest(b"other").into();
-    let error = PublishRelease::decide(&ReleaseState::default(), &command).expect_err("digest must fail");
+    let error = PublishRelease::decide(
+        trogon_decider::Active::try_new(&ReleaseState::default()).expect("active state"),
+        &command,
+    )
+    .expect_err("digest must fail");
     assert_eq!(error, ConnectorReleaseDecideError::DigestMismatch);
 }
 
@@ -170,6 +174,10 @@ fn deprecates_then_blocks_a_release() {
     let state = state.evolve(&event).expect("evolve");
     let release = state.present().expect("present release");
     assert_eq!(release.standing.to_i32(), v1::ConnectorReleaseStanding::Blocked as i32);
+    assert!(matches!(
+        trogon_decider::evaluate_decision(state.clone(), &block),
+        Err(trogon_decider::DecisionError::AlreadyTerminal(ReleaseBlocked))
+    ));
     assert!(release.deprecation.is_set());
     assert_eq!(
         release.block_reason.map(|reason| reason.to_i32()),
@@ -207,7 +215,7 @@ fn refuses_standing_changes_for_a_different_release_identity() {
     ] {
         block.0.resource_parent = parent;
         block.0.release_id = id;
-        assert!(BlockRelease::decide(&state, &block).is_err());
+        assert!(BlockRelease::decide(trogon_decider::Active::try_new(&state).expect("active state"), &block).is_err());
         blocked.resource_parent = block.0.resource_parent.clone();
         blocked.release_id = block.0.release_id.clone();
         assert!(

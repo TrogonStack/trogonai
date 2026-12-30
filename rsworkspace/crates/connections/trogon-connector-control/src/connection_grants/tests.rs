@@ -1,7 +1,7 @@
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use trogon_decider::{
-    DeciderState as _, EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _,
+    EventData, EventDecode as _, EventDecodeOutcome, EventEncode as _, EventType as _, Evolve as _, Terminal as _,
 };
 use trogonai_proto::agents::agents::v1alpha1::AgentRevisionRef;
 use trogonai_proto::connections::grants::v1alpha1 as v1;
@@ -14,7 +14,7 @@ use trogonai_proto::policy::subjects::v1alpha1::{PolicyRuleKind, PolicyRuleRef, 
 use trogonai_proto::projects::projects::v1alpha1::ProjectId;
 use trogonai_proto::session::sessions::v1alpha1::SessionId;
 
-use super::{ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantState};
+use super::{ConnectionGrantEvent, ConnectionGrantEvolveError, ConnectionGrantOutcome, ConnectionGrantState};
 
 fn project(value: &str) -> types::ProjectResourceParent {
     types::ProjectResourceParent {
@@ -194,7 +194,7 @@ fn folds_prepare_activate_renew_and_revoke() {
         revoked(&parent),
     ])
     .expect("valid history");
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&ConnectionGrantOutcome::Revoked));
     let grant = state.present().expect("present grant");
     assert_eq!(grant.lifecycle.as_known(), Some(v1::ConnectionGrantLifecycle::Revoked));
     assert_eq!(
@@ -215,7 +215,10 @@ fn folds_prepare_activate_renew_and_revoke() {
 fn folds_expiry_from_prepared_and_activated() {
     let parent = project("session-project");
     let prepared_expiry = replay(&[prepared(&parent, 100), expired(&parent)]).expect("prepared expiry");
-    assert!(prepared_expiry.is_terminal());
+    assert_eq!(
+        prepared_expiry.terminal_outcome(),
+        Some(&ConnectionGrantOutcome::Expired)
+    );
     assert_eq!(
         prepared_expiry.present().and_then(|grant| grant.lifecycle.as_known()),
         Some(v1::ConnectionGrantLifecycle::Expired)

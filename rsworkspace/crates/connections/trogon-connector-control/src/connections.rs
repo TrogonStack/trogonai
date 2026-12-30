@@ -4,7 +4,7 @@
 //! Credential material stays in custody behind opaque references.
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -121,10 +121,15 @@ pub(crate) fn verify_configuration(configuration: &v1::CommittedConfiguration) -
     Ok(())
 }
 
-impl DeciderState<ConnectionEvent> for ConnectionState {
-    fn is_terminal(&self) -> bool {
-        self.present()
-            .is_some_and(|connection| connection.lifecycle.as_known() == Some(v1::ConnectionLifecycle::Revoked))
+/// The connection has been revoked.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ConnectionRevoked;
+
+impl Terminal for ConnectionState {
+    type Outcome = ConnectionRevoked;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        (self.present()?.lifecycle.as_known()? == v1::ConnectionLifecycle::Revoked).then_some(&ConnectionRevoked)
     }
 }
 
@@ -252,7 +257,7 @@ impl Decider for ReserveConnection {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectionDecideError::AlreadyExists);
         }
@@ -286,8 +291,15 @@ impl Decider for ReserveConnection {
     }
 }
 
-impl UpdateConnection {
-    fn stream_id(&self) -> &str {
+impl Decider for UpdateConnection {
+    type StreamId = str;
+    type State = ConnectionState;
+    type Event = ConnectionEvent;
+    type DecideError = ConnectionDecideError;
+
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &Self::StreamId {
         let id = match self {
             UpdateConnection::Activate(command) => &command.connection_id,
             UpdateConnection::CompleteReconnect(command) => &command.connection_id,
@@ -298,13 +310,12 @@ impl UpdateConnection {
         id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
     }
 
-    fn decide(&self, state: &ConnectionState) -> Result<Decision<Self>, ConnectionDecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let connection = state.present().ok_or(ConnectionDecideError::NotFound)?;
         let lifecycle = connection.lifecycle.to_i32();
         let pending = v1::ConnectionLifecycle::Pending as i32;
-        let revoked = v1::ConnectionLifecycle::Revoked as i32;
         let aborted = v1::ConnectionLifecycle::Aborted as i32;
-        let event = match self {
+        let event = match command {
             UpdateConnection::Activate(command) => {
                 if lifecycle != pending {
                     return Err(ConnectionDecideError::LifecycleConflict);
@@ -331,7 +342,7 @@ impl UpdateConnection {
                 }))
             }
             UpdateConnection::CompleteReconnect(command) => {
-                if matches!(lifecycle, x if x == pending || x == revoked || x == aborted) {
+                if lifecycle == pending || lifecycle == aborted {
                     return Err(ConnectionDecideError::LifecycleConflict);
                 }
                 let authorization = command
@@ -353,7 +364,7 @@ impl UpdateConnection {
                 }))
             }
             UpdateConnection::ReplaceBindings(command) => {
-                if matches!(lifecycle, x if x == pending || x == revoked || x == aborted) {
+                if lifecycle == pending || lifecycle == aborted {
                     return Err(ConnectionDecideError::LifecycleConflict);
                 }
                 if command.bindings.is_empty() {
@@ -377,9 +388,6 @@ impl UpdateConnection {
                 }))
             }
             UpdateConnection::Revoke(command) => {
-                if lifecycle == revoked {
-                    return Err(ConnectionDecideError::LifecycleConflict);
-                }
                 v1::connection_event::Event::Revoked(Box::new(v1::ConnectionRevoked {
                     connection_id: command.connection_id.clone(),
                     trigger: command.trigger,
@@ -400,23 +408,6 @@ impl UpdateConnection {
         Ok(Decision::event(ConnectionEvent(v1::ConnectionEvent {
             event: Some(event),
         })))
-    }
-}
-
-impl Decider for UpdateConnection {
-    type StreamId = str;
-    type State = ConnectionState;
-    type Event = ConnectionEvent;
-    type DecideError = ConnectionDecideError;
-
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &Self::StreamId {
-        UpdateConnection::stream_id(self)
-    }
-
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        command.decide(state)
     }
 }
 

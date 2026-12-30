@@ -1,5 +1,7 @@
-"""Compile the original crates and one-change controls in a disposable Cargo workspace."""
+"""Compile the original crates and mutation controls in a disposable Cargo workspace."""
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -13,10 +15,37 @@ DOMAIN = Path("crates/scheduler/trogon-scheduler-domain")
 WIRE = Path("crates/platform/trogonai-proto")
 DECIDE = DOMAIN / "src/commands/resume_schedule.rs"
 EVOLVE = DOMAIN / "src/commands/state.rs"
-CRATES = (DOMAIN, WIRE, Path("crates/decider/trogon-decider"))
+DECIDER = Path("crates/decider/trogon-decider")
+ADMISSION = DECIDER / "src/decider_state.rs"
+EVALUATE = DECIDER / "src/decision.rs"
+CRATES = (DOMAIN, WIRE, DECIDER)
 SNAPSHOT_TREES = (*CRATES, Path(".cargo"))
 EXCLUDED = {".git", "target"}
 ENCODER = WIRE / "src/gen/trogonai.scheduler.schedules.v1.schedule_resumed.rs"
+
+
+# The domain LLBC calls into the generic Decider library through opaque methods.
+# Bind each trusted behavior to its reviewed, whitespace-normalized Rust definition.
+ADMISSION_CONTRACTS = (
+    (ADMISSION, "try_new", "return the existing outcome or wrap the active state",
+     "6cc0da385b73d5173320431a06353d8f39d8a5d9d695b4141e3457d777bf66c3"),
+    (ADMISSION, "deref", "borrow the original checked state",
+     "4674edcdd39cdbff4ea6197a7ed21010aa7eecefecacbe50d39a806e2ad242f9"),
+    (EVALUATE, "evaluate_decision", "check admission once before deciding and handling the decision",
+     "acc5b83bf1d5f8b2ae9535bd0c5c4e22f3297fdbff63c72bf652d81188d2679f"),
+)
+
+
+def check_admission(workspace):
+    for path, method, contract, expected in ADMISSION_CONTRACTS:
+        source = (workspace / path).read_text()
+        pattern = rf"^([ \t]*)(?:pub )?fn {method}[<(].*?^\1\}}$"
+        definitions = list(re.finditer(pattern, source, re.MULTILINE | re.DOTALL))
+        if len(definitions) != 1:
+            raise ValueError(f"Expected one {method} definition in {path}")
+        normalized = " ".join(definitions[0].group().split())
+        if hashlib.sha256(normalized.encode()).hexdigest() != expected:
+            raise ValueError(f"Review changed {method} in {path}. Expected it to {contract}")
 
 
 def prepare(workspace):
@@ -59,10 +88,13 @@ def extract(tools, workspace, crate, output):
 
 def mutation(path, control):
     text = path.read_text()
-    if control == "acceptDeleted":
-        old = "Err(ResumeScheduleError::ScheduleDeleted { id: command.id.clone() })"
-        start = text.index("Ok(Decision::event(")
-        new = text[start:text.index("\n            }", start)]
+    if control in ("admitDeleted", "acceptDeleted") and path.name == EVOLVE.name:
+        old = """(self.state == Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_DELETED)))
+            .then_some(&ScheduleOutcome::Removed)"""
+        new = "None"
+    elif control == "acceptDeleted":
+        old = "Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED) => {"
+        new = "Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED | state_v1::StateValue::STATE_VALUE_DELETED) => {"
     elif control == "reviveDeleted":
         old = """Some(ScheduleEventCase::ScheduleResumed(_)) => {
             if current_state == state_v1::StateValue::STATE_VALUE_DELETED {

@@ -1,5 +1,5 @@
 use super::{AccessContext, Board, BoardEvent, ChannelPath, Permission, board_event, v1};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 pub use v1::source_transfer_admission_recorded::Outcome;
 
 pub struct AdmitSourceTransfer<'a> {
@@ -38,7 +38,8 @@ impl Decider for AdmitSourceTransfer<'_> {
         self.board
     }
 
-    fn decide(state: &Board, cmd: &Self) -> Result<Decision<Self>, AdmissionError> {
+    fn decide(state: Active<'_, Board>, cmd: &Self) -> Result<Decision<Self>, AdmissionError> {
+        let state = state.into_state();
         if let Some(prior) = state.source_admission(cmd.id) {
             return Err(if prior.input_digest.as_slice() == cmd.digest {
                 AdmissionError::Recorded(prior.outcome)

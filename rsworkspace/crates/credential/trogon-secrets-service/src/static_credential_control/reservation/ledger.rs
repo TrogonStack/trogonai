@@ -141,7 +141,7 @@ impl<S: StaticReservationStore> StaticReservationLedger<S> {
                 if current.revision != entry.revision
                     || matches!(
                         error,
-                        CommandError::Decide(LifecycleError::Busy | LifecycleError::Settled)
+                        CommandError::AlreadyTerminal(_) | CommandError::Decide(LifecycleError::Busy)
                     )
                 {
                     Ok(ReservationClaim::NotClaimed(Box::new(current)))

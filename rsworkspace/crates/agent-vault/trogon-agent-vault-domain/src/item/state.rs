@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::agent_vault::{
     VaultItemEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
@@ -319,9 +319,15 @@ pub enum EvolveError {
     ReplacementOutOfOrder,
 }
 
-impl DeciderState<v1alpha1::VaultItemEvent> for ItemState {
-    fn is_terminal(&self) -> bool {
-        self.lifecycle() == Some(ItemLifecycle::Destroyed)
+/// The item has been permanently destroyed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ItemDestroyed;
+
+impl Terminal for ItemState {
+    type Outcome = ItemDestroyed;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        (self.lifecycle()? == ItemLifecycle::Destroyed).then_some(&ItemDestroyed)
     }
 }
 

@@ -116,8 +116,8 @@ impl Decider for TestCommand {
         self.id
     }
 
-    fn decide(state: &TestState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match (&command.action, state) {
+    fn decide(state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        match (&command.action, state.into_state()) {
             (TestAction::Register, TestState::Missing) => Ok(Decision::event(TestEvent::Registered {
                 id: command.id.to_string(),
             })),
@@ -450,7 +450,7 @@ fn unfinished_test_case_panics_on_drop() {
     .unwrap_err();
 
     let message = panic_message(&panic);
-    assert!(message.contains("test cases must be completed with .then(...) or .then_error(...)"));
+    assert!(message.contains("test cases must be completed with .then(...), .then_error(...), or .then_terminal(...)"));
 }
 
 #[test]
@@ -659,8 +659,10 @@ impl crate::Evolve<TestEvent> for TestState {
     }
 }
 
-impl crate::DeciderState<TestEvent> for TestState {
-    fn is_terminal(&self) -> bool {
-        false
+impl crate::Terminal for TestState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }

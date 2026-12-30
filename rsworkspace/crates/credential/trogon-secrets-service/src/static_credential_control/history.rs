@@ -1,8 +1,9 @@
+use std::convert::Infallible;
 use std::future::Future;
 use std::str::FromStr;
 
 use buffa::MessageField;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     CommandExecution, CommandId, EventDecodeOutcome, ReadFrom, ReadStreamRequest, StreamAppend, StreamRead,
 };
@@ -218,10 +219,12 @@ struct EmptyStaticStream {
     any: bool,
 }
 
-impl DeciderState<CredentialHistoryEvent> for EmptyStaticStream {
-    fn is_terminal(&self) -> bool {
+impl Terminal for EmptyStaticStream {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         // This creation check cannot establish when the credential's shared history ends.
-        false
+        None
     }
 }
 
@@ -258,7 +261,7 @@ impl Decider for EstablishStaticCredential {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.any {
             return Err(StaticCredentialHistoryError::Conflict);
         }

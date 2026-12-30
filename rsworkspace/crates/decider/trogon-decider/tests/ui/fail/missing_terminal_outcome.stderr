@@ -1,0 +1,7 @@
+error[E0046]: not all trait items implemented, missing: `terminal_outcome`
+  --> tests/ui/fail/missing_terminal_outcome.rs:15:1
+   |
+15 | impl Terminal for State {
+   | ^^^^^^^^^^^^^^^^^^^^^^^ missing `terminal_outcome` in implementation
+   |
+   = help: implement the missing item: `fn terminal_outcome(&self) -> Option<&<Self as Terminal>::Outcome> { todo!() }`

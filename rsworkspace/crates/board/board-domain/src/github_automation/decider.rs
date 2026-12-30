@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use chrono::DateTime;
 
-use trogon_decider::{Decider, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, WritePrecondition};
 
 use crate::issue::IssueStatus;
 
@@ -35,7 +35,8 @@ impl Decider for GitHubAutomationCommand {
         &self.board
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let events = match &command.intent {
             AutomationIntent::SaveRule(input) => save_rule(state, input)?,
             AutomationIntent::SaveLink(input) => save_link(state, input)?,

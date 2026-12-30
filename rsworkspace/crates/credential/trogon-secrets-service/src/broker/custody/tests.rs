@@ -54,7 +54,7 @@ fn folds_claim_links_reservation_and_success() {
             custody_operation_event::Event::OutcomeUnknown(Box::default()),
         ))
         .expect("unknown");
-    assert!(!state.is_terminal());
+    assert!(state.terminal_outcome().is_none());
     let state = state
         .evolve(&CustodyOperationEvent::from_parts(
             operation(),
@@ -64,7 +64,7 @@ fn folds_claim_links_reservation_and_success() {
             })),
         ))
         .expect("succeeded");
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&CustodyOutcome::Succeeded));
     let receipt = state.receipt().expect("receipt");
     assert!(matches!(
         receipt.settlement,
@@ -102,7 +102,7 @@ fn rejects_events_after_terminal_settlement() {
         .expect("claimed")
         .evolve(&failed)
         .expect("failed");
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&CustodyOutcome::Failed));
     assert_eq!(
         state.evolve(&CustodyOperationEvent::from_parts(
             operation(),

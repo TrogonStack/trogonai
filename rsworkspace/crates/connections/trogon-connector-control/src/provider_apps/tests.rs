@@ -68,7 +68,7 @@ fn decide_event<C: Decider<State = ProviderAppState, Event = ProviderAppEvent>>(
     state: &ProviderAppState,
     command: &C,
 ) -> ProviderAppEvent {
-    match C::decide(state, command).expect("decide") {
+    match C::decide(trogon_decider::Active::try_new(state).expect("active state"), command).expect("decide") {
         Decision::Events(events) => events.into_iter().next().expect("one event"),
         _ => panic!("unexpected act decision"),
     }
@@ -160,7 +160,9 @@ fn revokes_and_records_cleanup_once() {
     let state = state.evolve(&event).expect("cleanup");
     let app = state.present().expect("present app");
     assert_eq!(app.cleanup.len(), 1);
-    let error = <UpdateApp as Decider>::decide(&state, &cleanup).expect_err("duplicate cleanup");
+    let error =
+        <UpdateApp as Decider>::decide(trogon_decider::Active::try_new(&state).expect("active state"), &cleanup)
+            .expect_err("duplicate cleanup");
     assert_eq!(error, ProviderAppDecideError::CleanupAlreadyRecorded);
 }
 

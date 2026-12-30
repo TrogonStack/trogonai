@@ -4,7 +4,7 @@ error: unused `TestCase` that must be used
 10 |     TestCase::<TestCommand>::new().given_no_history();
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    |
-   = note: test cases must be completed with .then(...) or .then_error(...)
+   = note: test cases must be completed with .then(...), .then_error(...), or .then_terminal(...)
 note: the lint level is defined here
   --> tests/ui/fail/unused_chain.rs:1:9
    |

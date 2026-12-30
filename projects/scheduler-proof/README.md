@@ -1,7 +1,8 @@
 # Scheduler replay and resume verification
 
-A removed schedule must reject resume after any finite sequence of later
-events on the same ordered stream. A paused, incomplete schedule must still
+After removal and any finite suffix of later events on the same ordered stream,
+a new resume must return `AlreadyTerminal(ScheduleOutcome::Removed)` before
+the domain decision runs. A paused, incomplete schedule must still
 emit one `trogonai.scheduler.schedules.v1.ScheduleResumed` event. For a
 40-byte rendered schedule ID (`sch_<uuid>`), its protobuf payload must be
 `0a 28` followed by the exact ID bytes.
@@ -26,16 +27,18 @@ tests separately to exercise the command runtime and the outgoing message.
 
 [extract.py](extract.py) uses Charon to read compiler output for the original
 [resume Decider](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/resume_schedule.rs),
-[event fold](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs)
+[terminal outcome and event fold](../../rsworkspace/crates/scheduler/trogon-scheduler-domain/src/commands/state.rs)
 and [protobuf codec](../../rsworkspace/crates/platform/trogonai-proto/src/scheduler/schedules/codec.rs).
 Cargo builds disposable copies of the domain crate with its defaults and
 the protobuf crate with only the `schedules` feature. Production code has
 no verification hooks.
 
 [llbc.py](llbc.py) interprets the relevant branches in Charon's structured
-intermediate representation. [project.py](project.py) checks the stream ID,
-runs the decision, follows the event conversion, and reads the type name and
-string field emitted by the generated encoder. It specializes the fold and
+intermediate representation. [project.py](project.py) checks the stream ID
+and evaluates `ScheduleState::terminal_outcome`. A removed schedule returns
+its existing outcome. Otherwise the projection passes the active state to
+`ResumeSchedule::decide`, follows the event conversion, and reads the type name
+and string field emitted by the generated encoder. It specializes the fold and
 decision for each known lifecycle state and each completion flag (absent,
 false or true). Creation can be scheduled or paused. The ID stays symbolic.
 A changed event, status or state inventory requires review.
@@ -47,7 +50,7 @@ completion only. Other state fields can change.
 
 | Given | When | Then | Lean theorem |
 | --- | --- | --- | --- |
-| Any known state | Replay removal and any finite suffix | Stay deleted and reject resume with the same ID | `removalPreventsResume` |
+| Any known state | Replay removal and any finite suffix | Stay deleted and return `AlreadyTerminal(Removed)` | `removalPreventsResume` |
 | Missing | Create enabled, pause, then request resume | Produce the exact type and payload | `pausedReplayWireBytes` |
 | Disabled, completion absent or false | Request resume | Encode the ID as field 1 | `resumedWireBytes` |
 | Disabled | Replay resume | Become enabled | `resumedIsEnabled` |
@@ -60,6 +63,14 @@ Lean checks the generated functions. The correspondence to Rust depends on
 the pinned compiler, Charon, the Python evaluator and the projection. This
 translation is trusted. Aeneas supplies the Charon distribution. Its Lean
 backend cannot currently translate the original fold.
+
+The domain extraction treats generic Decider calls as opaque. The evaluator
+models the admission check in [`Active::try_new` and `Deref`](../../rsworkspace/crates/decider/trogon-decider/src/decider_state.rs)
+and the ordering in [`evaluate_decision`](../../rsworkspace/crates/decider/trogon-decider/src/decision.rs).
+The runner checks the whitespace-normalized Rust definitions against reviewed
+hashes. A changed definition stops the proof for review. This source check
+leaves the correspondence between generic dispatch and the model as an
+assumption. Replay folds the entire history without running admission.
 
 The input must be one ordered stream with known states and well-formed
 events. The model assumes normal return, standard option and result behavior,
@@ -81,17 +92,26 @@ writers, recovery and durable persistence are outside this check.
 
 ## Interpret failures and evidence
 
-Each control changes one disposable Rust source while keeping the properties
-fixed. The runner requires a failure at the intended theorem and a separate
-Lean witness for the changed behavior. A compilation error cannot pass a
-control.
+The controls change disposable Rust sources while keeping the properties
+fixed. Bypassing admission alone still causes a rejection because the admitted
+command treats deletion as an unknown state. The acceptance control also lets
+the command handle deletion like a paused schedule. The runner requires a
+failure at the intended theorem and a separate Lean witness for the changed
+behavior. A compilation error cannot pass a control.
 
 | Source change | Required counterexample |
 | --- | --- |
-| Accept deleted | Deleted with no completion flag emits resume |
+| Bypass admission | Deleted with no completion flag reports `UnknownStateValue { value: 4 }` |
+| Bypass admission and accept deleted | Deleted with no completion flag emits resume |
 | Revive on replay | Deleted followed by resume becomes enabled |
 | Reject every resume | Disabled with completion false rejects as completed |
 | Change the protobuf field | Disabled with completion absent encodes field 2 |
+
+The [scripted product rehearsal](../verification-platform/integrations/candidate.py)
+also exercises both deletion controls. The runner disables admission in a
+disposable copy while Harness restores only `resume_schedule.rs`. The deletion
+tests must still fail until the runner restores `state.rs`. The restored suite
+must then pass.
 
 `.evidence/result.json` records the Git revision, input hashes, tool identities,
 assumptions, theorem inventory, controls and hashes of the generated artifacts.

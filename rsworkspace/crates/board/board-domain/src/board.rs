@@ -34,7 +34,7 @@ pub use grant_types::{
 };
 pub use grant_writes::{GrantChange, GrantRemoval};
 pub use snapshot_codec::BoardSnapshotDecodeError;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 
 pub fn valid_prefixed_ulid(value: &str, prefix: &str) -> bool {
     let Some(id) = value.strip_prefix(prefix) else {
@@ -1031,9 +1031,11 @@ impl Evolve<BoardEvent> for Board {
     }
 }
 
-impl DeciderState<BoardEvent> for Board {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for Board {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -1047,7 +1049,7 @@ impl Decider for BoardCommand {
     fn stream_id(&self) -> &str {
         &self.board_id
     }
-    fn decide(state: &Board, command: &Self) -> Result<Decision<Self>, BoardError> {
+    fn decide(state: Active<'_, Board>, command: &Self) -> Result<Decision<Self>, BoardError> {
         state.decide(&command.action).map(Decision::event)
     }
 }

@@ -3,10 +3,10 @@
 //! calls; its outcome is recorded once against the stream (`StreamUnchanged`),
 //! so a processor that retries cannot record two outcomes.
 
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;
 
-use super::state::{AttemptState, AttemptStatus};
+use super::state::AttemptState;
 use crate::constants::COMMAND_SNAPSHOT_CADENCE;
 use crate::domain::{
     AttemptId, DispatchId, LeaseId, Money, Origin, ProcessorChargeRef, SessionId, UseFailureReason, UseKind,
@@ -83,7 +83,7 @@ impl Decider for RequestVaultItemUse {
         &self.attempt_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.exists() {
             return Err(RequestVaultItemUseError::AlreadyStarted {
                 attempt_id: command.attempt_id.clone(),
@@ -153,11 +153,6 @@ pub struct ClaimVaultUseAttempt {
 pub enum ClaimVaultUseAttemptError {
     #[error("attempt '{attempt_id}' has no stream")]
     NotFound { attempt_id: AttemptId },
-    #[error("attempt '{attempt_id}' already has an outcome: {status}")]
-    AlreadyCompleted {
-        attempt_id: AttemptId,
-        status: &'static str,
-    },
     #[error("attempt '{attempt_id}' is at claim {actual}, not {expected}")]
     ClaimMoved {
         attempt_id: AttemptId,
@@ -170,7 +165,6 @@ impl ClaimVaultUseAttemptError {
     pub const fn reason_code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "ATTEMPT_NOT_FOUND",
-            Self::AlreadyCompleted { .. } => "ATTEMPT_ALREADY_COMPLETED",
             Self::ClaimMoved { .. } => "ATTEMPT_CLAIM_MOVED",
         }
     }
@@ -188,18 +182,12 @@ impl Decider for ClaimVaultUseAttempt {
         &self.attempt_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        let (Some(status), Some(item_id)) = (state.status(), state.item_id()) else {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let (Some(_), Some(item_id)) = (state.status(), state.item_id()) else {
             return Err(ClaimVaultUseAttemptError::NotFound {
                 attempt_id: command.attempt_id.clone(),
             });
         };
-        if status != AttemptStatus::Started {
-            return Err(ClaimVaultUseAttemptError::AlreadyCompleted {
-                attempt_id: command.attempt_id.clone(),
-                status: status.as_str(),
-            });
-        }
         if state.claim_number() != command.claims_seen {
             return Err(ClaimVaultUseAttemptError::ClaimMoved {
                 attempt_id: command.attempt_id.clone(),
@@ -228,11 +216,6 @@ pub enum UseOutcome<S> {
 pub enum CompleteUseError {
     #[error("attempt '{attempt_id}' has no stream")]
     NotFound { attempt_id: AttemptId },
-    #[error("attempt '{attempt_id}' already has an outcome: {status}")]
-    AlreadyCompleted {
-        attempt_id: AttemptId,
-        status: &'static str,
-    },
     #[error("attempt '{attempt_id}' is a {actual} use, not a {expected} use")]
     WrongUseKind {
         attempt_id: AttemptId,
@@ -250,30 +233,23 @@ impl CompleteUseError {
     pub const fn reason_code(&self) -> &'static str {
         match self {
             Self::NotFound { .. } => "ATTEMPT_NOT_FOUND",
-            Self::AlreadyCompleted { .. } => "ATTEMPT_ALREADY_COMPLETED",
             Self::WrongUseKind { .. } => "ATTEMPT_WRONG_USE_KIND",
             Self::ReasonNotApplicable { .. } => "FAILURE_REASON_NOT_APPLICABLE",
         }
     }
 }
 
-fn check_open(
-    state: &AttemptState,
+fn check_completion(
+    state: Active<'_, AttemptState>,
     attempt_id: &AttemptId,
     expected: UseKind,
     failure: Option<UseFailureReason>,
 ) -> Result<crate::domain::ItemId, CompleteUseError> {
-    let (Some(status), Some(actual), Some(item_id)) = (state.status(), state.use_kind(), state.item_id()) else {
+    let (Some(_), Some(actual), Some(item_id)) = (state.status(), state.use_kind(), state.item_id()) else {
         return Err(CompleteUseError::NotFound {
             attempt_id: attempt_id.clone(),
         });
     };
-    if status != AttemptStatus::Started {
-        return Err(CompleteUseError::AlreadyCompleted {
-            attempt_id: attempt_id.clone(),
-            status: status.as_str(),
-        });
-    }
     if actual != expected {
         return Err(CompleteUseError::WrongUseKind {
             attempt_id: attempt_id.clone(),
@@ -306,12 +282,12 @@ macro_rules! complete_decider {
                 &self.attempt_id
             }
 
-            fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
                 let failure = match &command.outcome {
                     UseOutcome::Failed(reason) => Some(*reason),
                     UseOutcome::Succeeded(_) => None,
                 };
-                let item_id = check_open(state, &command.attempt_id, $use_kind, failure)?;
+                let item_id = check_completion(state, &command.attempt_id, $use_kind, failure)?;
                 Ok(Decision::event(attempt_event(command.event(&item_id))))
             }
         }

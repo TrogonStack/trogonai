@@ -5,7 +5,7 @@ use trogonai_proto::issues::v1::TransferStep;
 use anyhow::Result;
 use buffa::Message;
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
     WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity, Headers};
@@ -117,9 +117,14 @@ impl Evolve<Binding> for Bound {
     }
 }
 
-impl DeciderState<Binding> for Bound {
-    fn is_terminal(&self) -> bool {
-        matches!(self.0, Some(Binding::Home(_)))
+impl Terminal for Bound {
+    type Outcome = v1::IssueLocation;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.0.as_ref()? {
+            Binding::Home(home) => Some(home),
+            Binding::Owner(_) => None,
+        }
     }
 }
 
@@ -137,7 +142,7 @@ impl Decider for Bind<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: &Bound, cmd: &Self) -> Result<Decision<Self>, BindingError> {
+    fn decide(state: Active<'_, Bound>, cmd: &Self) -> Result<Decision<Self>, BindingError> {
         state.compare(&cmd.binding)?;
         Ok(Decision::event(cmd.binding.clone()))
     }
@@ -158,6 +163,13 @@ impl Store {
             .await
         {
             Ok(_) | Err(CommandError::Decide(BindingError::AlreadyBound | BindingError::Stale)) => Ok(()),
+            Err(CommandError::AlreadyTerminal(home)) => {
+                if command.binding == Binding::Home(home) {
+                    Ok(())
+                } else {
+                    Err(BindingError::Conflict.into())
+                }
+            }
             Err(CommandError::Decide(error)) => Err(error.into()),
             Err(error) => Err(error.into()),
         }

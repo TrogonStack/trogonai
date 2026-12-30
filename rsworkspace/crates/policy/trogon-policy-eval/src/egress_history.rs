@@ -4,9 +4,9 @@ use std::collections::BTreeSet;
 
 use buffa::{Inline, Message as _, MessageField, MessageName as _};
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, CommandExecution, CommandId, Decider, DeciderState, Decision, EventData, EventDecode,
+    Active, AppendFailure, CommandError, CommandExecution, CommandId, Decider, Decision, EventData, EventDecode,
     EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType, Evolve, ReadFrom, ReadStreamRequest,
-    StreamAppend, StreamPosition, StreamRead, WritePrecondition,
+    StreamAppend, StreamPosition, StreamRead, Terminal, WritePrecondition,
 };
 use trogonai_proto::policy::egress_permissions::v1alpha1::{
     ClearEgressPermission, EgressPermissionCleared, EgressPermissionInitialized, EgressPermissionPolicy,
@@ -123,9 +123,11 @@ impl EventDecode for EgressPermissionEvent {
     }
 }
 
-impl DeciderState<EgressPermissionEvent> for EgressPermissionState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for EgressPermissionState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -204,7 +206,7 @@ impl Decider for InitializeEgressHistory {
         &self.subject
     }
 
-    fn decide(state: &EgressPermissionState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.genesis().is_some() {
             return Err(EgressPermissionError::AlreadyInitialized);
         }
@@ -302,7 +304,7 @@ impl Decider for ChangeEgressHistory {
         &self.subject
     }
 
-    fn decide(state: &EgressPermissionState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, EgressPermissionState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_subject(
             command
                 .subject_wire

@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::{EnumValue, MessageField};
-use trogon_decider::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::agent_vault::{
     VaultUseAttemptEventCase as Case, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1,
 };
@@ -176,9 +176,22 @@ pub enum EvolveError {
     WrongUseKind,
 }
 
-impl DeciderState<v1alpha1::VaultUseAttemptEvent> for AttemptState {
-    fn is_terminal(&self) -> bool {
-        matches!(self.status(), Some(AttemptStatus::Succeeded | AttemptStatus::Failed))
+/// The final disposition of a use attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AttemptCompletion {
+    Succeeded,
+    Failed,
+}
+
+impl Terminal for AttemptState {
+    type Outcome = AttemptCompletion;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.status()? {
+            AttemptStatus::Succeeded => Some(&AttemptCompletion::Succeeded),
+            AttemptStatus::Failed => Some(&AttemptCompletion::Failed),
+            AttemptStatus::Started => None,
+        }
     }
 }
 

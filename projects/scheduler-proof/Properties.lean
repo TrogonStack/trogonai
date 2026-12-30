@@ -27,14 +27,14 @@ theorem deletionSurvivesReplay (c : Option Bool) (suffix : List Change) :
     exact ih _
 
 theorem deletedRejectsResume (id : List UInt8) (c : Option Bool) :
-    resume id .Deleted c = .reject .ScheduleDeleted id := by
+    resume id .Deleted c = .alreadyTerminal .Removed := by
   cases c with
   | none => rfl
   | some b => cases b <;> rfl
 
 theorem removalPreventsResume (id : List UInt8) (s : Status) (c : Option Bool) (suffix : List Change) :
     let final := replay (s, c) (.Removed :: suffix)
-    resume id final.1 final.2 = .reject .ScheduleDeleted id := by
+    resume id final.1 final.2 = .alreadyTerminal .Removed := by
   change resume id (replay (evolve s c .Removed) suffix).1
     (replay (evolve s c .Removed) suffix).2 = _
   rw [removedIsDeleted, deletionSurvivesReplay, deletedRejectsResume]

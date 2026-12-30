@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::{activated_to_proto, decode_pending_write_state};
 use trogon_credential_domain::{CredentialKey, CredentialMetadata};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
 use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
 
 use super::state::{CredentialDecideError, ensure_active_metadata, ensure_recorded_identity};
@@ -32,7 +32,7 @@ impl Decider for ActivateCredentialWrite {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
         let pending = match current {
             CredentialStateSnapshotCase::PendingWrite(pending) => pending,

@@ -26,22 +26,22 @@ pub trait Decider: Sized {
     const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 ```
 
 Each state implements `Default` for the no-history value, `Evolve<Event>` for event replay,
-and `DeciderState<Event>` for the required
-[`state.is_terminal()`](../../../../docs/architecture/decider.md#when-state-is-terminal)
-query. The WIT session does not expose this query.
+and [`Terminal`](../../../../docs/architecture/decider.md#when-state-is-terminal) for its lifetime.
+The guest checks admission once per command. An existing outcome is a WIT
+`rejected` response with code `already-terminal`. The typed outcome stays in the guest.
 
 For snapshots the state also implements `StateSnapshot` to name its protobuf `Payload` type.
 The standard `From<Payload>` and `AsRef<Payload>` implementations restore the state and borrow
 the payload for encoding. Native stores keep using the protobuf payload type.
 
 `decide` returns a `Decision<Self>`, which is either a flat batch of events
-(`Decision::Events`) or an `Act` plan: a chain of steps, each re-evaluating `decide` against the
-state produced by the previous step, that folds into one ordered event batch. The guest bridge
+(`Decision::Events`) or an `Act` plan whose steps observe the state produced by previous
+steps and produce one ordered batch. The guest bridge
 (`decide_command` below) evaluates both forms through the same `evaluate_decision` entry point
 the native runtime uses, so a decider's WASM behavior is identical to its native behavior,
 `Decision::Act` included.

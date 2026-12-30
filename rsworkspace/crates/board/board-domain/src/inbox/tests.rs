@@ -71,7 +71,7 @@ fn scan_advance_requires_the_matching_predecessor_without_ordering_opaque_tokens
         cursor: "mmm-opaque".into(),
     };
     assert_eq!(
-        AdvanceInboxScan::decide(&state, &stale).unwrap_err(),
+        AdvanceInboxScan::decide(Active::try_new(&state).unwrap(), &stale).unwrap_err(),
         InboxError::ScanConflict
     );
     assert_eq!(state.cursor.as_deref(), Some("aaa-opaque"));
@@ -108,7 +108,7 @@ fn stale_scan_observations_cannot_replay_old_attention() {
         observation: observe("event-2", "cursor-2"),
     };
     assert_eq!(
-        ObserveScannedInbox::decide(&state, &stale).unwrap_err(),
+        ObserveScannedInbox::decide(Active::try_new(&state).unwrap(), &stale).unwrap_err(),
         InboxError::ScanConflict
     );
     assert_eq!(state, before);

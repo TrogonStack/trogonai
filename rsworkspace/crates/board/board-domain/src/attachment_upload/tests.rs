@@ -87,7 +87,7 @@ fn finishing_publishes_only_the_selected_object_once() {
     TestCase::<UploadCommand>::new()
         .given([started(&ticket()), selected(OBJECT), finished(OBJECT)])
         .when(finish(OBJECT))
-        .then_error(UploadError::AlreadyFinished);
+        .then_terminal(OBJECT.to_owned());
 }
 
 #[test]
@@ -108,6 +108,9 @@ fn every_stage_survives_a_snapshot() {
         let encoded = SnapshotPayloadEncode::encode(&state).unwrap();
         let decoded = <UploadState as SnapshotPayloadDecode>::decode(SnapshotPayloadData::new(&encoded)).unwrap();
         assert_eq!(decoded, state);
-        assert_eq!(decoded.is_terminal(), applied == history.len());
+        assert_eq!(
+            decoded.terminal_outcome().map(String::as_str),
+            (applied == history.len()).then_some(OBJECT)
+        );
     }
 }

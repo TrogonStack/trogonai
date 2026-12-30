@@ -1,6 +1,6 @@
 use buffa::{EnumValue, Message, MessageField};
 use trogon_decider::testing::TestCase;
-use trogon_decider::{Decider, DeciderState, WritePrecondition};
+use trogon_decider::{Decider, Terminal, WritePrecondition};
 use trogonai_proto::agents::agents::v1alpha1::Digest;
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
@@ -9,9 +9,9 @@ use super::commands::domain::{
     TrustedProviderValidationReceipt, VerifiedProviderValidation,
 };
 use super::commands::{
-    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionState,
-    ProviderConnectionValidationError, RegisterProviderConnection, RegisterProviderConnectionError,
-    RevokeProviderConnection, RevokeProviderConnectionError, evolve,
+    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionOutcome,
+    ProviderConnectionState, ProviderConnectionValidationError, RegisterProviderConnection,
+    RegisterProviderConnectionError, RevokeProviderConnection, evolve,
 };
 
 pub(super) use crate::test_registration::registration;
@@ -135,7 +135,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(register_command(&registration))
         .then([registered_event(&registration)]);
 
-    assert!(!registered.resulting_state().is_terminal());
+    assert!(registered.resulting_state().terminal_outcome().is_none());
     let pending = present(registered.resulting_state());
     assert_eq!(
         pending.lifecycle.as_known(),
@@ -166,7 +166,7 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(activation_for(&registration))
         .then([activated_event(&registration)]);
 
-    assert!(!activated.resulting_state().is_terminal());
+    assert!(activated.resulting_state().terminal_outcome().is_none());
     let active = present(activated.resulting_state());
     assert_eq!(
         active.lifecycle.as_known(),
@@ -183,7 +183,10 @@ fn register_activate_revoke_preserves_bytes_digests_and_binding_state() {
         .when(RevokeProviderConnection::new(connection_id()))
         .then([revoked_event(&registration)]);
 
-    assert!(revoked.resulting_state().is_terminal());
+    assert_eq!(
+        revoked.resulting_state().terminal_outcome(),
+        Some(&ProviderConnectionOutcome::Revoked)
+    );
     let revoked = present(revoked.resulting_state());
     assert_eq!(
         revoked.lifecycle.as_known(),
@@ -395,7 +398,7 @@ fn replay_rejects_invalid_events_and_unknown_variants() {
 }
 
 #[test]
-fn activation_and_revocation_are_terminal_after_revocation() {
+fn all_commands_report_the_existing_revocation() {
     let registration = registration();
     let history = vec![
         registered_event(&registration),
@@ -403,15 +406,20 @@ fn activation_and_revocation_are_terminal_after_revocation() {
         revoked_event(&registration),
     ];
 
+    TestCase::<RegisterProviderConnection>::new()
+        .given(history.clone())
+        .when(register_command(&registration))
+        .then_terminal(ProviderConnectionOutcome::Revoked);
+
     TestCase::<ActivateProviderConnection>::new()
         .given(history.clone())
         .when(activation_for(&registration))
-        .then_error(ActivateProviderConnectionError::Revoked);
+        .then_terminal(ProviderConnectionOutcome::Revoked);
 
     TestCase::<RevokeProviderConnection>::new()
         .given(history)
         .when(RevokeProviderConnection::new(connection_id()))
-        .then_error(RevokeProviderConnectionError::Revoked);
+        .then_terminal(ProviderConnectionOutcome::Revoked);
 }
 
 #[test]

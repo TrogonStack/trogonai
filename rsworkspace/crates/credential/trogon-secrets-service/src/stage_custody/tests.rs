@@ -5,8 +5,8 @@ use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
 use nkeys::KeyPair;
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, DeciderState as _, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, ReadFrom, ReadStreamRequest, ReadStreamResponse,
+    StreamAppend, StreamEvent, StreamPosition, StreamRead, StreamWritePrecondition, Terminal as _,
 };
 use trogonai_proto::connections::types::v1alpha1::{
     AccessExpiry, AuthorizationAttemptId, AuthorizationAttemptRef, CleanupObligationKind, ConnectionId,
@@ -25,7 +25,7 @@ use super::ports::{
     StageMaterialPromotion, StageTarget, StageTerminalAttempt,
 };
 use super::service::{CloseEvidence, StageCustodyService};
-use super::state::StagedLifecycle;
+use super::state::{StageDestroyed, StagedLifecycle};
 use super::store::StageStore;
 use super::wire::{get_staged, resolve_failure};
 use super::{StageError, live_secret_ref_for_connection, staged_secret_ref_for_attempt};
@@ -677,7 +677,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .expect("stage snapshot");
     let staged = snapshot.present().expect("present");
     assert_eq!(staged.lifecycle, StagedLifecycle::Retired);
-    assert!(!snapshot.state.is_terminal());
+    assert!(snapshot.state.terminal_outcome().is_none());
     assert!(
         staged
             .cleanup_debt
@@ -695,7 +695,7 @@ async fn failed_material_destroy_records_cleanup_debt() {
         .load_by_secret_ref(&staged_ref())
         .await
         .expect("stage snapshot");
-    assert!(snapshot.state.is_terminal());
+    assert_eq!(snapshot.state.terminal_outcome(), Some(&StageDestroyed));
     let staged = snapshot.present().expect("promoted stage");
     assert_eq!(staged.lifecycle, StagedLifecycle::Destroyed);
     assert!(staged.cleanup_debt.is_empty());

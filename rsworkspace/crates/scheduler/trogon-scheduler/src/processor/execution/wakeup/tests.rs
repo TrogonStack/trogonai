@@ -288,6 +288,27 @@ async fn wakeup_for_paused_schedule_without_pending_occurrence_is_duplicate_stal
     assert_eq!(store.events(&id.to_string()).len(), 1);
 }
 
+#[tokio::test]
+async fn a_wakeup_after_removal_is_obsolete_without_another_append() {
+    let (store, id) = store_with_schedule(ScheduleEventStatus::Scheduled).await;
+    CommandExecution::new(&store, &crate::RemoveSchedule::new(id.clone()))
+        .execute()
+        .await
+        .unwrap();
+    let before = store.events(&id.to_string()).len();
+    let outcome = RRuleWakeupProcessor::new(store.clone())
+        .process(&wakeup_subject(&id), &wakeup_payload(&id))
+        .await
+        .unwrap();
+    assert_eq!(
+        outcome,
+        RRuleWakeupOutcome::Obsolete {
+            reason: RRuleWakeupObsoleteReason::Deleted,
+        }
+    );
+    assert_eq!(store.events(&id.to_string()).len(), before);
+}
+
 #[test]
 fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
     let id = schedule_id();
@@ -295,12 +316,6 @@ fn command_rejections_map_to_acknowledgeable_wakeup_outcomes() {
         wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::ScheduleNotFound { id: id.clone() }).unwrap(),
         RRuleWakeupOutcome::Obsolete {
             reason: RRuleWakeupObsoleteReason::Missing,
-        }
-    );
-    assert_eq!(
-        wakeup_outcome_from_rejection(RecordScheduleOccurrenceError::ScheduleDeleted { id: id.clone() }).unwrap(),
-        RRuleWakeupOutcome::Obsolete {
-            reason: RRuleWakeupObsoleteReason::Deleted,
         }
     );
     assert_eq!(

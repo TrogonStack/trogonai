@@ -203,7 +203,7 @@ fn removed() -> v1::ScheduleEvent {
 #[test]
 fn schedule_is_terminal_only_after_removal() {
     let mut schedule = ScheduleState::default();
-    assert!(!schedule.is_terminal());
+    assert!(schedule.terminal_outcome().is_none());
     for event in [
         created(v1::ScheduleStatus {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
@@ -214,11 +214,11 @@ fn schedule_is_terminal_only_after_removal() {
         completed(),
     ] {
         schedule = schedule.evolve(&event).unwrap();
-        assert!(!schedule.is_terminal(), "{event:?}");
+        assert!(schedule.terminal_outcome().is_none(), "{event:?}");
     }
 
     let after_removal = schedule.evolve(&removed()).unwrap();
-    assert!(after_removal.is_terminal());
+    assert_eq!(after_removal.terminal_outcome(), Some(&ScheduleOutcome::Removed));
 }
 
 #[test]

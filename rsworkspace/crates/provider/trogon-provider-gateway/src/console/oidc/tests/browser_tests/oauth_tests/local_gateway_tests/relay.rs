@@ -2,6 +2,7 @@ use std::num::{NonZeroU16, NonZeroUsize};
 use std::sync::Arc;
 use std::time::Duration;
 use trogon_connector_relay::{RelayInvocationKey, RelayJournal, TerminalOutcome};
+use trogon_decider::Terminal as _;
 
 use async_nats::jetstream;
 use axum::{
@@ -147,7 +148,7 @@ impl Relay {
         )
         .ok()?;
         let state = self.journal.store.load(&key).await.ok()?;
-        let TerminalOutcome::Completed { result, .. } = state.terminal()? else {
+        let TerminalOutcome::Completed { result, .. } = state.terminal_outcome()? else {
             return None;
         };
         Some((

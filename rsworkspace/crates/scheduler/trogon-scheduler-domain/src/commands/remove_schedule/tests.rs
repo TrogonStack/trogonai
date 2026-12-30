@@ -102,9 +102,7 @@ fn given_when_then_rejects_removing_deleted_job() {
         .given([added("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .given([removed("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45")])
         .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::ScheduleDeleted {
-            id: ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap(),
-        });
+        .then_terminal(crate::ScheduleOutcome::Removed);
 }
 
 #[test]
@@ -112,12 +110,8 @@ fn errors_display_user_facing_messages() {
     let id = ScheduleId::parse("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45").unwrap();
 
     assert_eq!(
-        RemoveScheduleError::ScheduleNotFound { id: id.clone() }.to_string(),
+        RemoveScheduleError::ScheduleNotFound { id }.to_string(),
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
-    );
-    assert_eq!(
-        RemoveScheduleError::ScheduleDeleted { id }.to_string(),
-        "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' was deleted"
     );
     assert_eq!(
         RemoveScheduleError::MissingStateValue.to_string(),

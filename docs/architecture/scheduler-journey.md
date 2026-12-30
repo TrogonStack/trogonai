@@ -62,7 +62,7 @@ The [Scheduler](/product/scheduler) receives `ResumeSchedule` from the phone. Th
   </li>
   <li>
     <strong>Decide</strong>
-    <span>The Rust Decider returns <code>ScheduleDeleted</code>. For a paused, unfinished schedule it proposes <code>ScheduleResumed</code>.</span>
+    <span>The runtime returns <code>AlreadyTerminal(ScheduleOutcome::Removed)</code> before calling the Decider. For a paused, unfinished schedule it proposes <code>ScheduleResumed</code>.</span>
   </li>
   <li>
     <strong>Append</strong>

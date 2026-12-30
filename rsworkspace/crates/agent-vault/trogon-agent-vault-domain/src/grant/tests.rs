@@ -1,4 +1,4 @@
-use trogon_decider::{DeciderState as _, Evolve, TestCase};
+use trogon_decider::{Evolve, Terminal as _, TestCase};
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::*;
@@ -202,7 +202,7 @@ fn grant_state_tracks_liveness_and_routes_events() {
     let dead = grant_with([granted(&id, UseKind::LoginSignIn), revoked(&id, UseKind::LoginSignIn)]);
     assert!(dead.exists());
     assert!(!dead.is_live());
-    assert!(!dead.is_terminal());
+    assert!(dead.terminal_outcome().is_none());
     assert!(event_grant_id(&granted(&id, UseKind::LoginSignIn)).is_some());
     assert!(event_grant_id(&v1alpha1::VaultUseGrantEvent::default()).is_none());
 }

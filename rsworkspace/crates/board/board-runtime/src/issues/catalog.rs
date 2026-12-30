@@ -10,7 +10,7 @@ use board_domain::{
     issue_catalog::{CatalogEntry, CatalogKind},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{ConflictRetryLimit, Headers};
 
 pub use super::CatalogEvent;
@@ -31,7 +31,8 @@ impl Decider for Edit {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, IssueError> {
+    fn decide(book: Active<'_, Book>, cmd: &Self) -> Result<Decision<Self>, IssueError> {
+        let book = book.into_state();
         let current = book.catalog.entries.get(&cmd.id);
         let revision = book.catalog.revisions.get(&cmd.id).copied().unwrap_or_default();
         if revision != cmd.expected {

@@ -3,7 +3,7 @@
 //! two concurrent adds of one name cannot both succeed and an add cannot race a
 //! close (ADR#0119, section 4).
 
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::state::VaultState;
@@ -67,7 +67,7 @@ impl Decider for OpenAgentVault {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.is_open() {
             return Err(OpenAgentVaultError::AlreadyOpen {
                 vault_id: command.vault_id.clone(),
@@ -151,7 +151,7 @@ impl Decider for AdmitVaultItem {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let vault_id = command.vault_id.clone();
         if !state.is_open() {
             return Err(AdmitVaultItemError::VaultNotOpen { vault_id });
@@ -224,7 +224,7 @@ impl Decider for ReleaseVaultItem {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.admits(&command.item_id) {
             return Err(ReleaseVaultItemError::ItemNotAdmitted {
                 vault_id: command.vault_id.clone(),
@@ -285,7 +285,7 @@ impl Decider for CloseAgentVault {
         &self.vault_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let vault_id = command.vault_id.clone();
         if !state.is_open() {
             return Err(CloseAgentVaultError::VaultNotOpen { vault_id });

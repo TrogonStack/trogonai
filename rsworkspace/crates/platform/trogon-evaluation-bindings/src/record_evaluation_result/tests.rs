@@ -216,7 +216,7 @@ fn refuses_a_binding_that_is_unbound() {
     TestCase::<RecordEvaluationResult>::new()
         .given([bound(), unbound()])
         .when(clear(vec![], &[]))
-        .then_error(EvaluationBindingDecideError::NotFound);
+        .then_terminal(crate::BindingOutcome::Unbound);
 }
 
 #[test]

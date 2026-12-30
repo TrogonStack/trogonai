@@ -1,6 +1,6 @@
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
 use trogonai_proto::convert::{TimestampConversionError, timestamp_from_datetime};
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
@@ -26,8 +26,6 @@ pub struct ScheduleNextOccurrence {
 pub enum ScheduleNextOccurrenceError {
     #[error("schedule '{id}' does not exist")]
     ScheduleNotFound { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule '{id}' is paused")]
     SchedulePaused { id: ScheduleId },
     #[error("schedule '{id}' already has a pending occurrence")]
@@ -83,24 +81,18 @@ impl Decider for ScheduleNextOccurrence {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(ScheduleNextOccurrenceError::MissingStateValue);
         };
-        let Some(current_state) = value.as_known() else {
-            return Err(ScheduleNextOccurrenceError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
+        match value.as_known() {
+            Some(state_v1::StateValue::STATE_VALUE_MISSING) => {
                 Err(ScheduleNextOccurrenceError::ScheduleNotFound { id: command.id.clone() })
             }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(ScheduleNextOccurrenceError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED => {
+            Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED) => {
                 Err(ScheduleNextOccurrenceError::SchedulePaused { id: command.id.clone() })
             }
-            state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED => {
+            Some(state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED) => {
                 if state.completed == Some(true) {
                     return Err(ScheduleNextOccurrenceError::AlreadyCompleted { id: command.id.clone() });
                 }
@@ -137,9 +129,7 @@ impl Decider for ScheduleNextOccurrence {
 
                 Ok(Decision::event(event))
             }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => {
-                Err(ScheduleNextOccurrenceError::UnknownStateValue { value: 0 })
-            }
+            _ => Err(ScheduleNextOccurrenceError::UnknownStateValue { value: value.to_i32() }),
         }
     }
 }

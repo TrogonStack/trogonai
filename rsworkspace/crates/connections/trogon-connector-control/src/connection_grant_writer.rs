@@ -20,7 +20,7 @@ use async_nats::jetstream::{self, kv};
 use async_trait::async_trait;
 use buffa::MessageField;
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{Decider, DeciderState as _, Decision, Evolve as _, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve as _, Terminal as _, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, JetStreamStoreError, ProtectedHistoryError, SubjectScope, require_protected_history,
 };
@@ -953,7 +953,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if history.state.is_terminal() {
+        if history.state.terminal_outcome().is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         self.execute(scope, command_id, &command, Some(expected_revision)).await
@@ -995,7 +995,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if history.state.is_terminal() {
+        if history.state.terminal_outcome().is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1040,7 +1040,7 @@ impl ConnectionGrantWriter {
         {
             return Ok(write);
         }
-        if history.state.is_terminal() {
+        if history.state.terminal_outcome().is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -1123,7 +1123,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if history.state.is_terminal() {
+        if history.state.terminal_outcome().is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         let authority = self
@@ -1157,7 +1157,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if history.state.is_terminal() {
+        if history.state.terminal_outcome().is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if timestamp_gt(grant_expiry(grant)?, &self.clock.now()) {
@@ -1193,7 +1193,7 @@ impl ConnectionGrantWriter {
             return Ok(write);
         }
         let grant = history.state.present().ok_or(ConnectionGrantCommandError::NotFound)?;
-        if history.state.is_terminal() {
+        if history.state.terminal_outcome().is_some() {
             return Ok(unchanged(history.stream_revision));
         }
         if grant.lifecycle.as_known() != Some(v1::ConnectionGrantLifecycle::Prepared) {
@@ -1550,6 +1550,9 @@ impl ConnectionGrantWriter {
                     return Ok(write);
                 }
                 Err(match error {
+                    trogon_decider_runtime::CommandError::AlreadyTerminal(_) => {
+                        ConnectionGrantWriteError::Command(ConnectionGrantCommandError::LifecycleConflict)
+                    }
                     trogon_decider_runtime::CommandError::Decide(error) => ConnectionGrantWriteError::Command(error),
                     trogon_decider_runtime::CommandError::Append(
                         JetStreamStoreError::OptimisticConcurrencyConflict(_),
@@ -1738,8 +1741,8 @@ macro_rules! transition_decider {
                 self.grant_id()
             }
 
-            fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-                $decide(state, command)
+            fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+                $decide(state.into_state(), command)
             }
         }
     };
@@ -1757,7 +1760,7 @@ impl Decider for PrepareConnectionGrant {
         self.grant_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ConnectionGrantCommandError::AlreadyExists);
         }
@@ -2395,6 +2398,7 @@ fn decided_event<C>(
 where
     C: Decider<State = ConnectionGrantState, Event = ConnectionGrantEvent, DecideError = ConnectionGrantCommandError>,
 {
+    let state = trogon_decider::Active::try_new(state).map_err(|_| ConnectionGrantWriteError::CommandIdConflict)?;
     match C::decide(state, command) {
         Ok(Decision::Events(events)) if events.len() == 1 => Ok(events
             .into_iter()

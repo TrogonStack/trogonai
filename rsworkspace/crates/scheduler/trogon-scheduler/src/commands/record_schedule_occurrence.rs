@@ -1,5 +1,7 @@
 use chrono::{DateTime, Utc};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, Events, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{
+    Active, CommandSnapshotPolicy, Decider, Decision, Events, FrequencySnapshot, WritePrecondition,
+};
 use trogonai_proto::convert::TimestampConversionError;
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
@@ -20,8 +22,6 @@ pub struct RecordScheduleOccurrence {
 pub enum RecordScheduleOccurrenceError {
     #[error("schedule '{id}' does not exist")]
     ScheduleNotFound { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule '{id}' already recorded occurrence at {last_recorded_at}")]
     OccurrenceAlreadyRecorded {
         id: ScheduleId,
@@ -88,21 +88,18 @@ impl Decider for RecordScheduleOccurrence {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(RecordScheduleOccurrenceError::MissingStateValue);
         };
-        let Some(current_state) = value.as_known() else {
-            return Err(RecordScheduleOccurrenceError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
+        match value.as_known() {
+            Some(state_v1::StateValue::STATE_VALUE_MISSING) => {
                 Err(RecordScheduleOccurrenceError::ScheduleNotFound { id: command.id.clone() })
             }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(RecordScheduleOccurrenceError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED | state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED => {
+            Some(
+                current_state @ (state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED
+                | state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED),
+            ) => {
                 if let Some(last_recorded_at) = state.last_occurrence_at.as_option() {
                     let last_recorded_at = trogonai_proto::convert::datetime_from_timestamp(last_recorded_at)
                         .map_err(|source| RecordScheduleOccurrenceError::LastRecordedAt { source })?;
@@ -191,9 +188,7 @@ impl Decider for RecordScheduleOccurrence {
 
                 Ok(Decision::events(Events::from_first(recorded, vec![follow_up])))
             }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => {
-                Err(RecordScheduleOccurrenceError::UnknownStateValue { value: 0 })
-            }
+            _ => Err(RecordScheduleOccurrenceError::UnknownStateValue { value: value.to_i32() }),
         }
     }
 }

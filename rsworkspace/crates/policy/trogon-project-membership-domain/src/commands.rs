@@ -4,7 +4,7 @@
 
 use std::num::NonZeroU64;
 
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::project_memberships::v1alpha1;
 
 use crate::ids::{PrincipalId, ProjectId};
@@ -72,7 +72,7 @@ impl Decider for EstablishProjectMembership {
         &self.project_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.exists() {
             return Err(EstablishProjectMembershipError::AlreadyEstablished {
                 project_id: command.project_id.clone(),
@@ -138,7 +138,7 @@ impl Decider for GrantProjectRole {
         &self.project_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let project_id = command.project_id.clone();
         if !state.exists() {
             return Err(GrantProjectRoleError::NotEstablished { project_id });
@@ -220,7 +220,7 @@ impl Decider for RevokeProjectRole {
         &self.project_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let project_id = command.project_id.clone();
         if !state.exists() {
             return Err(RevokeProjectRoleError::NotEstablished { project_id });

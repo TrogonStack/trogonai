@@ -108,7 +108,7 @@ fn folds_the_full_success_and_publication_path() {
         .expect("dispatched")
         .evolve(&succeeded())
         .expect("succeeded");
-    assert!(!state.is_terminal());
+    assert!(state.terminal_outcome().is_none());
     let AcquisitionState::Present(acquisition) = &state else {
         panic!("expected a present acquisition");
     };
@@ -121,7 +121,7 @@ fn folds_the_full_success_and_publication_path() {
             }),
         )))
         .expect("reserved");
-    assert!(!state.is_terminal());
+    assert!(state.terminal_outcome().is_none());
     let state = state
         .evolve(&AcquisitionEvent::from_event(acquisition_event::Event::ReplyPublished(
             Box::new(AcquisitionReplyPublished {
@@ -129,7 +129,7 @@ fn folds_the_full_success_and_publication_path() {
             }),
         )))
         .expect("published");
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyPublished));
 
     let status = state.status().expect("status");
     let custody = status.custody.expect("custody");
@@ -139,6 +139,34 @@ fn folds_the_full_success_and_publication_path() {
     assert!(matches!(
         completed.reply.publication,
         Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_reply_status::Publication::Published(_))
+    ));
+}
+
+#[test]
+fn an_unknown_publication_outcome_ends_the_acquisition() {
+    let state = AcquisitionState::default()
+        .evolve(&accepted())
+        .expect("accepted")
+        .evolve(&dispatched())
+        .expect("dispatched")
+        .evolve(&succeeded())
+        .expect("succeeded");
+    let reserve = ReserveReply {
+        stream_id: "acquisition".to_owned(),
+        acquisition_ref: acquisition_ref(),
+    };
+    let (state, _) = trogon_decider::evaluate_decision(state, &reserve).expect("reserve reply");
+    let unknown = RecordReplyOutcomeUnknown {
+        stream_id: reserve.stream_id.clone(),
+        acquisition_ref: reserve.acquisition_ref.clone(),
+    };
+    let (state, _) = trogon_decider::evaluate_decision(state, &unknown).expect("record unknown publication");
+    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyOutcomeUnknown));
+    assert!(matches!(
+        trogon_decider::evaluate_decision(state, &reserve),
+        Err(trogon_decider::DecisionError::AlreadyTerminal(
+            AcquisitionOutcome::ReplyOutcomeUnknown
+        ))
     ));
 }
 
@@ -207,7 +235,7 @@ fn failure_before_dispatch_is_terminal() {
         .expect("accepted")
         .evolve(&failed)
         .expect("failed");
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::Failed));
     let status = state.status().expect("status");
     assert!(matches!(
         status.custody,
@@ -236,7 +264,7 @@ fn withheld_requires_a_successful_custody_outcome() {
             }),
         )))
         .expect("withheld");
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&AcquisitionOutcome::ReplyWithheld));
     let status = state.status().expect("status");
     let Some(trogonai_proto::secrets::broker::v1alpha1::acquisition_status::Custody::Succeeded(completed)) =
         status.custody

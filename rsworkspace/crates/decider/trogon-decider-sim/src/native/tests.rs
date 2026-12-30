@@ -100,9 +100,11 @@ impl trogon_decider::Evolve<CounterEvent> for CounterState {
     }
 }
 
-impl trogon_decider::DeciderState<CounterEvent> for CounterState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider::Terminal for CounterState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -117,7 +119,10 @@ impl Decider for Increment {
         "counter"
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        state: trogon_decider::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         if state.0 + i64::from(command.amount) > 100 {
             return Err(CounterError::TooLarge);
         }

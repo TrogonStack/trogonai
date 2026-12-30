@@ -1,5 +1,5 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::convert::{DurationConversionError, duration_from_std};
 use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
@@ -22,8 +22,6 @@ pub struct CreateSchedule {
 pub enum CreateScheduleDecideError {
     #[error("schedule '{id}' already exists")]
     AlreadyExists { id: ScheduleId },
-    #[error("schedule '{id}' was deleted")]
-    ScheduleDeleted { id: ScheduleId },
     #[error("schedule duration is invalid: {source}")]
     DurationConversion {
         #[source]
@@ -47,15 +45,12 @@ impl Decider for CreateSchedule {
         &self.id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let Some(value) = state.state.as_ref() else {
             return Err(CreateScheduleDecideError::MissingStateValue);
         };
-        let Some(current_state) = value.as_known() else {
-            return Err(CreateScheduleDecideError::UnknownStateValue { value: value.to_i32() });
-        };
-        match current_state {
-            state_v1::StateValue::STATE_VALUE_MISSING => {
+        match value.as_known() {
+            Some(state_v1::StateValue::STATE_VALUE_MISSING) => {
                 let mut schedule = v1::Schedule::try_from(&ScheduleEventSchedule::from(&command.schedule))
                     .map_err(|source| CreateScheduleDecideError::DurationConversion { source })?;
                 schedule.catchup_window = command
@@ -82,15 +77,10 @@ impl Decider for CreateSchedule {
                     ),
                 }))
             }
-            state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED | state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED => {
-                Err(CreateScheduleDecideError::AlreadyExists { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_DELETED => {
-                Err(CreateScheduleDecideError::ScheduleDeleted { id: command.id.clone() })
-            }
-            state_v1::StateValue::STATE_VALUE_UNSPECIFIED => {
-                Err(CreateScheduleDecideError::UnknownStateValue { value: 0 })
-            }
+            Some(
+                state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED | state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED,
+            ) => Err(CreateScheduleDecideError::AlreadyExists { id: command.id.clone() }),
+            _ => Err(CreateScheduleDecideError::UnknownStateValue { value: value.to_i32() }),
         }
     }
 }

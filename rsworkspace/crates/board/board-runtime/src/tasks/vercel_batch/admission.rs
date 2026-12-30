@@ -2,14 +2,14 @@
 //! AdmissionState here for manifest acceptance, per-item readiness and completion.
 //! Recovery must replay the attempt identity that acquired the manifest reservations.
 
-use std::{collections::BTreeMap, convert::Infallible};
+use std::{collections::BTreeMap, convert::Infallible, sync::Arc};
 
 use anyhow::{Context, Result};
 use board_domain::reservation::{ClaimAction, ReservationError};
 use buffa::Message;
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
     WritePrecondition,
 };
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit, EventIdentity};
@@ -88,7 +88,7 @@ impl EventDecode for AdmissionEvent {
 pub(super) struct AdmissionState {
     current: Option<TaskBatchReservationAttempt>,
     cancelled: BTreeMap<String, TaskBatchReservationAttempt>,
-    accepted: Option<TaskBatchManifest>,
+    accepted: Option<Arc<TaskBatchManifest>>,
     chunks: Vec<Vec<u8>>,
     ready: usize,
     complete: bool,
@@ -204,7 +204,7 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                 self.ready += 1;
             }
             AdmissionEvent::Completed(manifest) => {
-                self.accepted = Some(manifest.clone());
+                self.accepted = Some(Arc::new(manifest.clone()));
                 self.complete = true;
             }
             AdmissionEvent::Accepted(manifest) => {
@@ -212,7 +212,7 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                     .current
                     .as_ref()
                     .is_some_and(|a| !same_attempt(&a.manifest, manifest))
-                    || self.accepted.as_ref().is_some_and(|a| a != manifest)
+                    || self.accepted.as_deref().is_some_and(|a| a != manifest)
                     || manifest
                         .reservation_attempt_id
                         .as_ref()
@@ -220,7 +220,7 @@ impl Evolve<AdmissionEvent> for AdmissionState {
                 {
                     return Err(BatchAdmissionError::Conflict);
                 }
-                self.accepted = Some(manifest.clone());
+                self.accepted = Some(Arc::new(manifest.clone()));
                 self.current = None;
                 self.chunks.clear();
             }
@@ -229,9 +229,11 @@ impl Evolve<AdmissionEvent> for AdmissionState {
     }
 }
 
-impl DeciderState<AdmissionEvent> for AdmissionState {
-    fn is_terminal(&self) -> bool {
-        self.complete
+impl Terminal for AdmissionState {
+    type Outcome = Arc<TaskBatchManifest>;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.accepted.as_ref().filter(|_| self.complete)
     }
 }
 
@@ -256,7 +258,7 @@ impl Decider for RecordAttempt<'_> {
     fn stream_id(&self) -> &str {
         self.key
     }
-    fn decide(state: &AdmissionState, command: &Self) -> Result<Decision<Self>, BatchAdmissionError> {
+    fn decide(state: Active<'_, AdmissionState>, command: &Self) -> Result<Decision<Self>, BatchAdmissionError> {
         match &command.event {
             AdmissionEvent::Chunk(chunk) => {
                 if !state.current.as_ref().is_some_and(|a| a.attempt_id == chunk.attempt_id) {
@@ -303,15 +305,12 @@ impl Decider for RecordAttempt<'_> {
                 if (ready.index as usize) < state.ready {
                     return Err(BatchAdmissionError::AlreadyRecorded);
                 }
-                if ready.index as usize != state.ready || state.complete {
+                if ready.index as usize != state.ready {
                     return Err(BatchAdmissionError::Conflict);
                 }
                 return Ok(Decision::event(command.event.clone()));
             }
             AdmissionEvent::Completed(manifest) => {
-                if state.complete {
-                    return Err(BatchAdmissionError::AlreadyRecorded);
-                }
                 let accepted = state.accepted.as_ref().ok_or(BatchAdmissionError::Conflict)?;
                 if !same_attempt(accepted, manifest)
                     || accepted.items != manifest.items
@@ -477,6 +476,19 @@ impl Store {
                 progress.put(key, result.stream_position.as_u64(), std::sync::Arc::new(result.state));
                 Ok(())
             }
+            Err(CommandError::AlreadyTerminal(manifest)) => match &command.event {
+                AdmissionEvent::Completed(_) => Ok(()),
+                AdmissionEvent::Ready(ready)
+                    if manifest.thread_ids.get(ready.index as usize) == Some(&ready.thread) =>
+                {
+                    Ok(())
+                }
+                AdmissionEvent::Ready(_) => Err(BatchAdmissionError::Conflict.into()),
+                AdmissionEvent::Chunk(_) => Err(BatchAdmissionError::Cancelled.into()),
+                AdmissionEvent::Started(_) | AdmissionEvent::Cancelled(_) | AdmissionEvent::Accepted(_) => {
+                    Err(BatchAdmissionError::Accepted.into())
+                }
+            },
             Err(CommandError::Decide(BatchAdmissionError::AlreadyRecorded)) => Ok(()),
             Err(CommandError::Decide(error)) => Err(error.into()),
             Err(error) => Err(error.into()),

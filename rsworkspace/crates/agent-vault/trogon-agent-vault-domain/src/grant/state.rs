@@ -1,7 +1,8 @@
+use std::convert::Infallible;
 use std::ops::Deref;
 
 use buffa::MessageField;
-use trogon_decider::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::agent_vault::{VaultUseGrantEventCase, state_v1alpha1 as state, types_v1alpha1 as types, v1alpha1};
 
 use crate::domain::{AgentId, GrantId, ItemId, ProjectId, UseKind, VaultId};
@@ -92,10 +93,12 @@ pub enum EvolveError {
     ForeignGrant,
 }
 
-impl DeciderState<v1alpha1::VaultUseGrantEvent> for GrantState {
-    fn is_terminal(&self) -> bool {
+impl Terminal for GrantState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         // A revoked grant can be issued again on the same stream.
-        false
+        None
     }
 }
 

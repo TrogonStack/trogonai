@@ -9,7 +9,7 @@ use trogon_std::time::{EpochClock, SystemClock};
 use super::journal::{PreparedWakeup, WakeupAppendJournal, WakeupJournalEntry, WakeupJournalError};
 use super::{
     RRuleWakeupError, RRuleWakeupOutcome, RRuleWakeupSubjectInput, command_error, ensure_subject_matches_payload,
-    wakeup_command_id, wakeup_outcome_from_rejection,
+    wakeup_command_id, wakeup_outcome_from_rejection, wakeup_outcome_from_terminal,
 };
 use crate::commands::{RecordScheduleOccurrence, domain::ScheduleId};
 use crate::processor::execution::reconciliation::RRuleWakeupPayload;
@@ -91,14 +91,20 @@ where
                 stream_position: result.stream_position,
             }),
             Err(CommandError::Append(source)) => Err(source),
-            Err(CommandError::Decide(source)) => {
-                if let Some(entry) = self.journal.load(command_id, schedule_id).await? {
-                    store.recover(&entry, schedule_id).await.map(recorded)
-                } else {
-                    wakeup_outcome_from_rejection(source).map_err(DurableWakeupError::Wakeup)
+            Err(error) => {
+                if matches!(error, CommandError::Decide(_) | CommandError::AlreadyTerminal(_))
+                    && let Some(entry) = self.journal.load(command_id, schedule_id).await?
+                {
+                    return store.recover(&entry, schedule_id).await.map(recorded);
+                }
+                match error {
+                    CommandError::AlreadyTerminal(outcome) => Ok(wakeup_outcome_from_terminal(outcome)),
+                    CommandError::Decide(source) => {
+                        wakeup_outcome_from_rejection(source).map_err(DurableWakeupError::Wakeup)
+                    }
+                    other => Err(DurableWakeupError::Wakeup(command_error(other))),
                 }
             }
-            Err(error) => Err(DurableWakeupError::Wakeup(command_error(error))),
         }
     }
 }

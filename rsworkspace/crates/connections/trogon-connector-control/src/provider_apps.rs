@@ -5,8 +5,10 @@
 //! keeps client identity, lifecycle, discovery, and cleanup facts, never
 //! credential material.
 
+use std::convert::Infallible;
+
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -247,10 +249,12 @@ fn replace_role_credential(
     }
 }
 
-impl DeciderState<ProviderAppEvent> for ProviderAppState {
-    fn is_terminal(&self) -> bool {
+impl Terminal for ProviderAppState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         // Cleanup steps can still be recorded after revocation.
-        false
+        None
     }
 }
 
@@ -480,7 +484,7 @@ impl Decider for ReserveApp {
             .unwrap_or_default()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(ProviderAppDecideError::AlreadyExists);
         }
@@ -499,8 +503,15 @@ impl Decider for ReserveApp {
     }
 }
 
-impl UpdateApp {
-    fn stream_id(&self) -> &str {
+impl Decider for UpdateApp {
+    type StreamId = str;
+    type State = ProviderAppState;
+    type Event = ProviderAppEvent;
+    type DecideError = ProviderAppDecideError;
+
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &Self::StreamId {
         let id = match self {
             UpdateApp::Activate(command) => &command.provider_app_id,
             UpdateApp::FailRegistration(command) => &command.provider_app_id,
@@ -516,7 +527,7 @@ impl UpdateApp {
         id.as_option().map(|id| id.value.as_str()).unwrap_or_default()
     }
 
-    fn decide(&self, state: &ProviderAppState) -> Result<Decision<Self>, ProviderAppDecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let app = state.present().ok_or(ProviderAppDecideError::NotFound)?;
         let current = lifecycle(app);
         let pending = v1::ProviderAppLifecycle::Pending as i32;
@@ -524,7 +535,7 @@ impl UpdateApp {
         let disabled = v1::ProviderAppLifecycle::Disabled as i32;
         let degraded = v1::ProviderAppLifecycle::Degraded as i32;
         let revoked = v1::ProviderAppLifecycle::Revoked as i32;
-        let event = match self {
+        let event = match command {
             UpdateApp::Activate(command) => {
                 if current != pending {
                     return Err(ProviderAppDecideError::LifecycleConflict);
@@ -664,23 +675,6 @@ impl UpdateApp {
         Ok(Decision::event(ProviderAppEvent(v1::ProviderAppEvent {
             event: Some(event),
         })))
-    }
-}
-
-impl Decider for UpdateApp {
-    type StreamId = str;
-    type State = ProviderAppState;
-    type Event = ProviderAppEvent;
-    type DecideError = ProviderAppDecideError;
-
-    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
-
-    fn stream_id(&self) -> &Self::StreamId {
-        UpdateApp::stream_id(self)
-    }
-
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        command.decide(state)
     }
 }
 

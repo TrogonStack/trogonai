@@ -23,7 +23,7 @@ pub trait Decider: Sized {
     const SNAPSHOT_CADENCE: SnapshotCadence = SnapshotCadence::Never;
 
     fn stream_id(&self) -> &Self::StreamId;
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 
 pub trait Evolve<Event>: Sized {
@@ -31,24 +31,28 @@ pub trait Evolve<Event>: Sized {
     fn evolve(self, event: &Event) -> Result<Self, Self::Error>;
 }
 
-pub trait DeciderState<Event>: Default + Evolve<Event> {
-    fn is_terminal(&self) -> bool;
+pub trait Terminal {
+    type Outcome: Clone + std::fmt::Debug + Send + Sync + 'static;
+    fn terminal_outcome(&self) -> Option<&Self::Outcome>;
 }
+
+pub trait DeciderState<Event>: Default + Evolve<Event> + Terminal {}
+
+impl<S, Event> DeciderState<Event> for S where S: Default + Evolve<Event> + Terminal {}
 ```
 
-Every state used by a command must implement `DeciderState<Event>` explicitly.
-Projections that only replay events can implement `Evolve<Event>` alone.
+A command's state must explicitly implement `Terminal`. Together with `Default`
+and `Evolve<Event>` this satisfies `DeciderState<Event>`. A projection that only
+replays events can implement `Evolve<Event>` alone.
 
-The state's `Default` seeds state with no events applied. Its `Evolve<Event>` folds one stored event into
-state and is the only place state changes. `decide` evaluates a command against the current
-state and returns a `Decision`, never mutating anything itself. When a rejection crosses the
-WASM boundary, the bridge surfaces it with the constant `"rejected"` code on the WIT
-`domain-error` and carries the typed error's causal chain in its `details` pairs.
+`Default` supplies the state before any events. `Evolve<Event>` applies each
+stored event in order. The command's `decide` function receives a checked borrow
+of the resulting state and proposes events without mutating it.
 
 A generated protobuf message's `Default` may differ from the state before any events are
 applied. For example, `CredentialStateSnapshot::default()` has `state: None`, while credential
 replay starts with `CredentialMissingState`. A local `#[repr(transparent)]` wrapper can supply
-that semantic `Default` and implement `Evolve` and `DeciderState` in the domain crate, as permitted by
+that semantic `Default` and implement `Evolve` and `Terminal` in the domain crate, as permitted by
 [ADR#0045](../adr/0045-event-sourced-service-module-layout.md). It contains only the generated
 message. `StateSnapshot::Payload` names that message for snapshot storage, with `From` and
 `AsRef` providing the consuming and borrowed conversions. Loading an existing snapshot
@@ -56,18 +60,42 @@ preserves its fields; only replay without a snapshot starts from `Default`.
 
 ### When state is terminal
 
-`state.is_terminal()` returns `true` when no future command can change this instance.
-Define the rule once on `DeciderState<Event>` so commands sharing the same state
-and event types agree. For an open-ended lifetime, return `false` explicitly.
-Omitting the method is a compile error.
+A stream is terminal when no further command can change it. Define this
+rule once on its state. `terminal_outcome()` borrows the domain value that
+explains how the stream ended. An open-ended state declares
+`type Outcome = std::convert::Infallible` and returns `None`.
 
-For example, a paused schedule can resume. Even a completed schedule can still be
-removed. Only `ScheduleRemoved` leaves the schedule permanently deleted.
+For example, Scheduler can resume a paused schedule and remove a completed
+schedule. Only a removed schedule yields `Some(&ScheduleOutcome::Removed)`.
+Board schedules have a different lifecycle. Finishing, cancellation and
+revoked access each end a Board schedule.
 
-Once a host knows an instance has reached the end of its lifetime, it can release
-the cached state. That keeps memory use tied to active instances instead of every
-instance ever created. The query leaves replay and command handling unchanged.
-Archiving or deleting events remains a separate retention decision under
+`evaluate_decision(state, &command)` checks the outcome once at the start of
+each attempt. `Active::try_new` is the only public constructor of the borrow
+that `Decider::decide` accepts. A raw `&State` fails to compile.
+
+- When removal succeeds, the caller receives the events and resulting state.
+  Read `result.state.terminal_outcome()` on the native execution result.
+- When a later command encounters that state, domain logic never runs.
+  The pure API returns `DecisionError::AlreadyTerminal(ScheduleOutcome::Removed)`.
+  Native execution returns `CommandError::AlreadyTerminal(ScheduleOutcome::Removed)`
+  without appending events or writing a snapshot.
+- When an active stream rejects a particular command, the error is
+  `Decide(domain_error)`. Other commands may still succeed.
+
+Replay folds the entire history, including the suffix after a snapshot.
+An optimistic retry repeats admission against the newly replayed state.
+A creation command with `NoStream` starts from the initial state and relies
+on the store's append guard to detect an existing stream.
+
+An `Act` is one decision. Its steps see provisional state, even if an
+intermediate event would make that state terminal. All steps must succeed
+before the batch can be appended. An evolution failure still rejects the
+whole batch. The next command checks the final state.
+
+The WASM guest maps `AlreadyTerminal` to a WIT business rejection with code
+`already-terminal`. The typed value remains in the guest. Other domain
+rejections use `rejected`. Event retention is a separate decision under
 [ADR#0029](../adr/0029-decider-retention-and-truncation-watermark.md).
 
 ### Write preconditions
@@ -139,10 +167,10 @@ Each `.execute` call returns a new typestate `ActChain<C, S>` (`S: Steps<C>`, bu
 `#[doc(hidden)]` implementation detail. Converting the finished chain into a
 `Result<Decision<C>, C::DecideError>` boxes the whole plan exactly once into an `Act<C>`, so
 `Decision` can hold either form as one uniform type. `evaluate_decision`
-(`crates/decider/trogon-decider/src/decision.rs`, `#[doc(hidden)]`) is the shared entry point both the
-native runtime and the WASM guest bridge call: `C::decide` then, for an `Act`, runs each step
-in turn, folding that step's events via `Evolve::evolve` before handing the resulting state to the
-next step. This is why `Decision::Act` behaves identically on both paths: neither path
+(`crates/decider/trogon-decider/src/decision.rs`) is the shared entry point for the
+native runtime and the WASM guest bridge. It checks admission, calls `C::decide`
+and runs any `Act` steps in order. Each step's events are folded via
+`Evolve::evolve` before the next step runs. This is why `Decision::Act` behaves identically on both paths: neither path
 reimplements the stepping logic.
 
 ## Why each append targets one stream
@@ -262,8 +290,8 @@ the earlier chunks by the time the limit is reached. The command still fails wit
 the execution differs.
 
 `CommandError<DecideError, EvolveError, ReadSnapshotError, ReadStreamError, AppendStreamError,
-EventTypeError, PayloadEncodeError, DecodeError>` normalizes failures by phase
-(`Decide`, `Evolve`, `ReadSnapshot`, `ReadStream`, `Append`, `EventType`, `EventEncode`,
+EventTypeError, PayloadEncodeError, DecodeError, Outcome>` normalizes failures by phase
+(`AlreadyTerminal`, `Decide`, `Evolve`, `ReadSnapshot`, `ReadStream`, `Append`, `EventType`, `EventEncode`,
 `DecodeEvent`, `SnapshotAheadOfStream`, `ReadAfterOverflow`, `ReplayLimitExceeded`,
 `PreconditionConflict`, `Overloaded`) while preserving each phase's concrete source error
 type.
@@ -761,7 +789,8 @@ Four layers, from unit-level to conformance-level:
 - **`TestCase`** (`trogon-decider/src/testing.rs`) is a given/when/then typestate builder for
   unit-testing a native `Decider` directly: seed a `History<C::Event>`, issue a command,
   assert the resulting `Decision` via a `Then`-style expectation (exact event equality via
-  `.then(...)`, or the exact expected `DecideError` value via `.then_error(...)`), and
+  `.then(...)`, a domain error via `.then_error(...)`, or an existing outcome via
+  `.then_terminal(...)`), and
   optionally assert the post-decision state.
 - **`trogon-decider-sim`** is the native-vs-wasm parity harness. `SimHost`/`SimInstance`
   (`host.rs`) load a compiled component and run every guest call against the same resource

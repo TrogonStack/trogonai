@@ -3,7 +3,7 @@ use std::error::Error;
 
 use async_nats::jetstream::{self, kv};
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_nats::{
     JetStreamStore, StreamSubject, StreamSubjectResolver, SubjectScope, SubjectState, subject_current_position,
 };
@@ -160,9 +160,14 @@ impl EventDecode for ProvisioningRecorded {
     }
 }
 
-impl DeciderState<ProvisioningRecorded> for ProvisioningState {
-    fn is_terminal(&self) -> bool {
-        self.0.is_some()
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ProvisioningComplete;
+
+impl Terminal for ProvisioningState {
+    type Outcome = ProvisioningComplete;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.0.as_ref().map(|_| &ProvisioningComplete)
     }
 }
 
@@ -192,10 +197,7 @@ impl Decider for RecordProvisioning {
         self.0.operation_id.value.as_str()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
-        if state.0.is_some() {
-            return Err(ProvisioningError::Conflict);
-        }
+    fn decide(_state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ProvisioningError> {
         require_intent(&command.0)?;
         Ok(Decision::event(ProvisioningRecorded(command.0.clone())))
     }

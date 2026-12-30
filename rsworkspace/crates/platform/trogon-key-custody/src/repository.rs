@@ -27,6 +27,7 @@ pub type CustodyCommandError<ReadError, AppendError> = CommandError<
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
     EventPayloadError<buffa::DecodeError>,
+    crate::KeyBackendOutcome,
 >;
 
 /// Successful command execution result.

@@ -8,7 +8,7 @@ use std::{
     num::{NonZeroU32, NonZeroU64},
     time::Duration,
 };
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::EventIdentity;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -234,12 +234,23 @@ impl Evolve<ScheduleEvent> for ScheduleState {
     }
 }
 
-impl DeciderState<ScheduleEvent> for ScheduleState {
-    fn is_terminal(&self) -> bool {
-        matches!(
-            self.0.as_ref().map(|view| &view.status),
-            Some(ScheduleStatus::Finished | ScheduleStatus::Canceled | ScheduleStatus::AccessRevoked)
-        )
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScheduleOutcome {
+    Finished,
+    Canceled,
+    AccessRevoked,
+}
+
+impl Terminal for ScheduleState {
+    type Outcome = ScheduleOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self.0.as_ref()?.status {
+            ScheduleStatus::Finished => Some(&ScheduleOutcome::Finished),
+            ScheduleStatus::Canceled => Some(&ScheduleOutcome::Canceled),
+            ScheduleStatus::AccessRevoked => Some(&ScheduleOutcome::AccessRevoked),
+            ScheduleStatus::Pending { .. } | ScheduleStatus::Delivering { .. } => None,
+        }
     }
 }
 
@@ -257,7 +268,8 @@ impl Decider for ScheduleCommand {
     fn stream_id(&self) -> &str {
         &self.id
     }
-    fn decide(state: &Self::State, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
+    fn decide(state: Active<'_, Self::State>, cmd: &Self) -> Result<Decision<Self>, ScheduleError> {
+        let state = state.into_state();
         state.clone().evolve(&cmd.event)?;
         Ok(Decision::event(cmd.event.clone()))
     }

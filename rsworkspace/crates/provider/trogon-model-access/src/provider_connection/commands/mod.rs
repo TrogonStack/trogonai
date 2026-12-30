@@ -13,6 +13,6 @@ mod wire;
 pub use activate_provider_connection::{ActivateProviderConnection, ActivateProviderConnectionError};
 pub use register_provider_connection::{RegisterProviderConnection, RegisterProviderConnectionError};
 pub use revoke_provider_connection::{RevokeProviderConnection, RevokeProviderConnectionError};
-pub use state::{EvolveError, ProviderConnectionState, evolve};
+pub use state::{EvolveError, ProviderConnectionOutcome, ProviderConnectionState, evolve};
 pub use validation::ProviderConnectionValidationError;
 pub(crate) use validation::validate_state;

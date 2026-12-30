@@ -263,8 +263,8 @@ impl Decider for TestCommand {
         &self.id
     }
 
-    fn decide(state: &TestState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match (state, command.action) {
+    fn decide(state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        match (state.into_state(), command.action) {
             (TestState::Missing, TestAction::Register) => {
                 Ok(Decision::event(TestEvent::Registered { id: command.id.clone() }))
             }
@@ -334,8 +334,8 @@ impl Decider for RequiredRegisterCommand {
         &self.id
     }
 
-    fn decide(state: &TestState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state {
+    fn decide(state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        match state.into_state() {
             TestState::Missing => Ok(Decision::event(TestEvent::Registered { id: command.id.clone() })),
             TestState::Present { .. } => Err(TestDecisionError::AlreadyRegistered),
         }
@@ -360,7 +360,7 @@ impl Decider for ExistingOnlyCommand {
         &self.id
     }
 
-    fn decide(_state: &TestState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(_state: crate::Active<'_, TestState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(TestEvent::StateChanged {
             id: command.id.clone(),
             enabled: false,
@@ -1866,16 +1866,13 @@ fn required_command_rule_uses_required_stream_write_precondition() {
 }
 
 #[test]
-#[allow(
-    clippy::disallowed_methods,
-    reason = "unit-tests a decide guard on a fixture command; the runtime suite uses FakeRuntime, not the TestCase harness"
-)]
 fn required_register_decision_rejects_present_state() {
     let command = RequiredRegisterCommand::new("alpha");
-
-    let error = RequiredRegisterCommand::decide(&TestState::Present { enabled: true }, &command).unwrap_err();
-
-    assert_eq!(error, TestDecisionError::AlreadyRegistered);
+    let error = trogon_decider::evaluate_decision(TestState::Present { enabled: true }, &command).unwrap_err();
+    assert_eq!(
+        error,
+        trogon_decider::DecisionError::Decide(TestDecisionError::AlreadyRegistered)
+    );
 }
 
 #[test]
@@ -3249,8 +3246,112 @@ impl crate::Evolve<TestEvent> for TestState {
     }
 }
 
-impl crate::DeciderState<TestEvent> for TestState {
-    fn is_terminal(&self) -> bool {
-        false
+impl crate::Terminal for TestState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
+}
+
+#[derive(Debug, Default)]
+struct RemovalState(Option<String>);
+
+impl crate::Terminal for RemovalState {
+    type Outcome = String;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.0.as_ref()
+    }
+}
+
+impl Evolve<TestEvent> for RemovalState {
+    type Error = TestCommandError;
+
+    fn evolve(self, event: &TestEvent) -> Result<Self, Self::Error> {
+        match event {
+            TestEvent::Removed { id } => Ok(Self(Some(id.clone()))),
+            TestEvent::Broken { .. } => Err(TestCommandError::BrokenEvent),
+            _ => Ok(self),
+        }
+    }
+}
+
+#[derive(Default)]
+struct RemoveOnce(AtomicUsize);
+
+impl Decider for RemoveOnce {
+    type StreamId = str;
+    type State = RemovalState;
+    type Event = TestEvent;
+    type DecideError = std::convert::Infallible;
+    const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
+
+    fn stream_id(&self) -> &str {
+        "alpha"
+    }
+
+    fn decide(_: crate::Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        command.0.fetch_add(1, Ordering::SeqCst);
+        Ok(Decision::event(TestEvent::Removed {
+            id: command.stream_id().into(),
+        }))
+    }
+}
+
+#[test]
+fn ending_the_stream_succeeds_and_a_later_attempt_returns_the_existing_outcome() {
+    let runtime = ContendedRuntime::losing(0);
+    let command = RemoveOnce::default();
+    let result = block_on(CommandExecution::new(&runtime, &command).execute()).unwrap();
+    assert_eq!(
+        crate::Terminal::terminal_outcome(&result.state).map(String::as_str),
+        Some("alpha")
+    );
+    assert_eq!(result.events.len(), 1);
+    let runtime = runtime.starting_at(
+        result.stream_position,
+        vec![stream_event(1, result.events.first().clone())],
+    );
+    let outcome = block_on(CommandExecution::new(&runtime, &command).execute_observed());
+    assert_eq!(outcome.observed, Some(result.stream_position));
+    let error = outcome.result.unwrap_err();
+    assert_eq!(decision_outcome_for_error(&error), attribute::DecisionOutcome::Rejected);
+    assert!(matches!(error, CommandError::AlreadyTerminal(id) if id == "alpha"));
+    assert_eq!(command.0.load(Ordering::SeqCst), 1);
+    assert_eq!(runtime.attempts(), 1);
+}
+
+#[test]
+fn a_retry_checks_the_outcome_left_by_the_other_writer_before_deciding_again() {
+    let runtime = ContendedRuntime::losing(1).writing(TestEvent::Removed { id: "alpha".into() });
+    let command = RemoveOnce::default();
+    let result = block_on(
+        CommandExecution::new(&runtime, &command)
+            .with_conflict_retry(retry_limit(1))
+            .execute(),
+    );
+    assert!(matches!(result, Err(CommandError::AlreadyTerminal(id)) if id == "alpha"));
+    assert_eq!(command.0.load(Ordering::SeqCst), 1);
+    assert_eq!(runtime.attempts(), 1);
+    assert!(runtime.appended_events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn replay_does_not_stop_at_a_terminal_prefix_or_hide_an_evolution_failure() {
+    let runtime = ContendedRuntime::losing(0).starting_at(
+        position(2),
+        vec![
+            stream_event(1, TestEvent::Removed { id: "alpha".into() }),
+            stream_event(2, TestEvent::Broken { id: "alpha".into() }),
+        ],
+    );
+    let command = RemoveOnce::default();
+    let result = block_on(CommandExecution::new(&runtime, &command).execute());
+    assert!(matches!(
+        result,
+        Err(CommandError::Evolve(TestCommandError::BrokenEvent))
+    ));
+    assert_eq!(command.0.load(Ordering::SeqCst), 0);
+    assert_eq!(runtime.attempts(), 0);
 }

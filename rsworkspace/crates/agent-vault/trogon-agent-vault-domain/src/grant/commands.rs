@@ -1,7 +1,7 @@
 //! Grant-stream commands. A grant stream id is derived from item, agent and use
 //! kind, so one live grant per combination is a stream rule.
 
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::state::GrantState;
@@ -74,7 +74,7 @@ impl Decider for GrantVaultUse {
         &self.grant_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let kind: ItemKind = command.evidence.kind();
         if kind.use_kind() != command.use_kind {
             return Err(GrantVaultUseError::UseKindMismatch {
@@ -131,7 +131,7 @@ impl Decider for RevokeVaultUseGrant {
         &self.grant_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !state.is_live() {
             return Err(RevokeVaultUseGrantError::NotLive {
                 grant_id: command.grant_id.clone(),

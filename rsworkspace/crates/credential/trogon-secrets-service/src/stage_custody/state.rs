@@ -1,5 +1,5 @@
 use buffa_types::google::protobuf::Timestamp;
-use trogon_decider::{DeciderState, Evolve};
+use trogon_decider::{Evolve, Terminal};
 use trogonai_proto::connections::types::v1alpha1::{
     AuthorizationAttemptRef, CleanupObligationKind, ConnectionId, CredentialResourceParent, ProjectResourceParent,
     StageDiscardEvidence, StageDiscardTerminalOutcome, StagePromotionBinding, StagePromotionProtection,
@@ -207,10 +207,15 @@ fn discard_reason_matches(reason: StageDiscardReason, evidence: &StageDiscardEvi
     }
 }
 
-impl DeciderState<CredentialHistoryEvent> for StagedCredentialState {
-    fn is_terminal(&self) -> bool {
-        self.present()
-            .is_some_and(|staged| staged.lifecycle == StagedLifecycle::Destroyed)
+/// The staged credential material has been destroyed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StageDestroyed;
+
+impl Terminal for StagedCredentialState {
+    type Outcome = StageDestroyed;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        (self.present()?.lifecycle == StagedLifecycle::Destroyed).then_some(&StageDestroyed)
     }
 }
 

@@ -1,6 +1,6 @@
 use anyhow::{Result, ensure};
 use board_domain::reservation::ClaimAction;
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogon_decider_runtime::{CommandError, ConflictRetryLimit};
 pub(super) use trogonai_proto::issues::state_v1::issue_root_attempt_entry::Phase;
 use trogonai_proto::issues::{LedgerEvent, v1};
@@ -49,7 +49,7 @@ impl Decider for Record<'_> {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, RootError> {
+    fn decide(book: Active<'_, Book>, cmd: &Self) -> Result<Decision<Self>, RootError> {
         let attempt = cmd.attempt;
         let entry = book.root_attempts.get(&attempt.attempt_id);
         if entry.is_some_and(|prior| prior.attempt.as_option() != Some(attempt)) {

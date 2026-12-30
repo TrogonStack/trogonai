@@ -2,7 +2,7 @@ use std::error::Error as _;
 
 use trogon_decider::{
     Decider, DecisionError, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, EvolveError,
-    evaluate_decision,
+    TerminalOutcome, evaluate_decision,
 };
 
 /// Abstraction over whatever concrete WIT-generated command-envelope type a guest's generated
@@ -53,8 +53,7 @@ pub trait DecideErrorView {
 
 /// Typed failures raised while bridging a [`Decider`] across the WASM boundary.
 ///
-/// Each variant carries the originating error as a `#[source]` field (preserving the causal
-/// chain) and maps to a stable wire `code`; the human-readable `message` is rendered from
+/// Each variant maps to a stable wire `code`. The human-readable `message` is rendered from
 /// `Display` only when projecting into [`DomainErrorParts`] at the WIT boundary.
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
@@ -79,6 +78,9 @@ pub enum BridgeError {
     /// State evolution failed while folding a decoded event into state.
     #[error("failed to evolve state: {0}")]
     Evolve(#[source] Box<dyn std::error::Error>),
+    /// Admission failed. The domain outcome stays in the guest's state.
+    #[error("stream already terminal")]
+    AlreadyTerminal,
     /// A business-rule rejection raised by `decide`.
     #[error("{source}")]
     Rejected {
@@ -100,13 +102,14 @@ impl BridgeError {
             Self::UnknownCommandType { .. } | Self::CommandDecode(_) | Self::CommandConvert(_) => "invalid-command",
             Self::EventDecode(_) => "decode-failed",
             Self::Evolve(_) => "evolve-failed",
+            Self::AlreadyTerminal => "already-terminal",
             Self::Rejected { .. } => "rejected",
             Self::EventEncode(_) | Self::EventTypeResolve(_) => "encode-failed",
         }
     }
 
     fn is_rejection(&self) -> bool {
-        matches!(self, Self::Rejected { .. })
+        matches!(self, Self::AlreadyTerminal | Self::Rejected { .. })
     }
 }
 
@@ -214,14 +217,14 @@ where
 }
 
 /// Project a [`DecisionError`] into a [`BridgeError`], mirroring the native runtime's
-/// handling of the same failure type (see `trogon-decider-runtime`'s `append_decision` and
-/// `trogon_decider::testing`'s `decide_events`).
-fn map_decision_failure<C>(failure: DecisionError<C::DecideError, EvolveError<C>>) -> BridgeError
+/// handling of the same failure type in `append_decision`.
+fn map_decision_failure<C>(failure: DecisionError<C::DecideError, EvolveError<C>, TerminalOutcome<C>>) -> BridgeError
 where
     C: Decider<DecideError: 'static>,
     EvolveError<C>: 'static,
 {
     match failure {
+        DecisionError::AlreadyTerminal(_) => BridgeError::AlreadyTerminal,
         DecisionError::Decide(source) => BridgeError::Rejected {
             source: Box::new(source),
         },

@@ -1,14 +1,13 @@
 //! Fence command for the thread and artifact subjects of a deleted issue.
 //!
 //! A fence moves the subject version, so a writer that resolved the subject
-//! before the deletion fails its optimistic append. Fencing an already fenced
-//! subject is rejected with [`FenceError::AlreadyFenced`], which the process
-//! manager treats as success, so a retried step never writes a second fence.
+//! before the deletion fails its optimistic append. A retried step sees
+//! the terminal [`IssueFenced`] outcome and never writes a second fence.
 
 use std::convert::Infallible;
 
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
     WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
@@ -32,11 +31,8 @@ pub(super) struct Fence {
     fenced: bool,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub(super) enum FenceError {
-    #[error("issue subject already fenced")]
-    AlreadyFenced,
-}
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct IssueFenced;
 
 impl Evolve<DeletionFenced> for Fence {
     type Error = Infallible;
@@ -46,9 +42,11 @@ impl Evolve<DeletionFenced> for Fence {
     }
 }
 
-impl DeciderState<DeletionFenced> for Fence {
-    fn is_terminal(&self) -> bool {
-        self.fenced
+impl Terminal for Fence {
+    type Outcome = IssueFenced;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.fenced.then_some(&IssueFenced)
     }
 }
 
@@ -56,17 +54,14 @@ impl Decider for FenceDeletedIssue {
     type StreamId = str;
     type State = Fence;
     type Event = DeletionFenced;
-    type DecideError = FenceError;
+    type DecideError = Infallible;
     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 
     fn stream_id(&self) -> &str {
         &self.stream_id
     }
 
-    fn decide(state: &Fence, command: &Self) -> Result<Decision<Self>, FenceError> {
-        if state.fenced {
-            return Err(FenceError::AlreadyFenced);
-        }
+    fn decide(_: Active<'_, Fence>, command: &Self) -> Result<Decision<Self>, Infallible> {
         Ok(Decision::event(DeletionFenced {
             payload: command.payload.clone(),
         }))

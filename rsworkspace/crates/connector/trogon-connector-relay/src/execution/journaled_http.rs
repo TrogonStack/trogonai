@@ -9,6 +9,7 @@
 //! send, and a replay returns safe status without a provider response body.
 
 use std::future::Future;
+use trogon_decider::Terminal as _;
 
 use trogon_decider_runtime::StreamPosition;
 use trogonai_proto::connections::types::v1alpha1::{
@@ -1136,7 +1137,7 @@ where
                     && state.owner_fence() == owner_fence
                     && state.terminal_provider_status() == provider_status
                     && state.terminal_provider_bytes_read() == provider_bytes_read
-                    && state.terminal() == Some(&terminal) =>
+                    && state.terminal_outcome() == Some(&terminal) =>
             {
                 outcome
             }

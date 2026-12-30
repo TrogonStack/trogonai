@@ -37,7 +37,7 @@ use trogon_decider_nats_server::{
 use trogon_decider_runtime::{
     CommandError, CommandExecution, CommandPrincipal, EventEncode, EventId, EventType, Headers, StreamPosition,
 };
-use trogon_scheduler_domain::{CommandWireError, ScheduleState};
+use trogon_scheduler_domain::{CommandWireError, ScheduleOutcome, ScheduleState};
 use trogonai_proto::decider::v1::{DecideResponse, DecidedEvent};
 use trogonai_proto::google::rpc::Status;
 use trogonai_proto::scheduler::schedules::{
@@ -264,9 +264,21 @@ impl<A: Fn(&CommandPrincipal, SubjectAccess<'_>) -> bool + Send + Sync> Schedule
             ) => {
                 return Err(status::faulted(FaultClass::InvalidRequest, &error));
             }
+            Err(error @ CommandError::AlreadyTerminal(ScheduleOutcome::Removed)) => {
+                history
+                    .check_rejection("already-terminal", &error.to_string())
+                    .await
+                    .map_err(|fault| status::faulted(FaultClass::Internal, &fault))?;
+                return Err(status::rejected(
+                    "scheduler.schedules",
+                    "SCHEDULE_DELETED",
+                    format!("schedule '{}' was deleted", command.stream_id()),
+                    &[],
+                ));
+            }
             Err(CommandError::Decide(error)) => {
                 history
-                    .check_rejection(&error.to_string())
+                    .check_rejection("rejected", &error.to_string())
                     .await
                     .map_err(|fault| status::faulted(FaultClass::Internal, &fault))?;
                 return Err(error.status());

@@ -35,7 +35,7 @@ fn refuses_a_binding_that_is_already_unbound() {
     TestCase::<UnbindRubric>::new()
         .given([bound(), unbound()])
         .when(unbind_command())
-        .then_error(EvaluationBindingDecideError::NotFound);
+        .then_terminal(crate::BindingOutcome::Unbound);
 }
 
 #[test]

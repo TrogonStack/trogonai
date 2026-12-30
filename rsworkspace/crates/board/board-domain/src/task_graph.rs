@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogonai_proto::board::tasks::{
     state_v1::TaskGraphStateSnapshot,
     v1::{__buffa::oneof::task_graph_event::Event, TaskGraphEvent, TaskNeedsProposed, TaskRegistered},
@@ -156,9 +156,11 @@ impl Evolve<TaskGraphEvent> for TaskGraph {
     }
 }
 
-impl DeciderState<TaskGraphEvent> for TaskGraph {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for TaskGraph {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -172,7 +174,8 @@ impl Decider for TaskGraphCommand {
     fn stream_id(&self) -> &str {
         "graph"
     }
-    fn decide(state: &TaskGraph, command: &Self) -> Result<Decision<Self>, GraphError> {
+    fn decide(state: Active<'_, TaskGraph>, command: &Self) -> Result<Decision<Self>, GraphError> {
+        let state = state.into_state();
         if let Event::Proposed(proposal) = &command.0
             && state
                 .row(&proposal.task)

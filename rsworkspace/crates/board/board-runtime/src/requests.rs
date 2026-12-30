@@ -2,7 +2,7 @@ use crate::{Store, access::Caller, thread_history::ThreadHistory};
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use board_domain::{
-    request_binding::{BindRequest, RequestBinding, RequestBindingError, RequestBindingState},
+    request_binding::{BindRequest, RequestBinding, RequestBindingState},
     thread::{TaskCommand, ThreadAction, ThreadCommand, ThreadError, ThreadState, VERCEL_POST_KEY_PREFIX},
 };
 use sha2::{Digest, Sha256};
@@ -83,8 +83,8 @@ fn request_slot(board: &str, owner: &str, key: &str) -> Result<String> {
 }
 
 impl Store {
-    /// Appends one binding to a request key stream. Domain rejections come back in the inner result.
-    async fn run_request(&self, command: &BindRequest) -> Result<Result<RequestBindingState, RequestBindingError>> {
+    /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
+    async fn bind_slot(&self, command: &BindRequest) -> Result<RequestBinding> {
         let store = self.requests.store()?;
         let result = Box::pin(
             CommandExecution::new(&store, command)
@@ -93,8 +93,8 @@ impl Store {
         )
         .await;
         match result {
-            Ok(out) => Ok(Ok(out.state)),
-            Err(CommandError::Decide(error) | CommandError::Evolve(error)) => Ok(Err(error)),
+            Ok(out) => out.state.binding().cloned().context("missing request binding"),
+            Err(CommandError::AlreadyTerminal(binding)) => Ok(binding),
             Err(error) => Err(error.into()),
         }
     }
@@ -106,21 +106,6 @@ impl Store {
             .await?
             .binding()
             .cloned())
-    }
-
-    /// Binds a slot, or returns the binding that already won it. Bindings are never removed.
-    async fn bind_slot(&self, command: &BindRequest) -> Result<RequestBinding> {
-        match self.run_request(command).await? {
-            Ok(state) => state.binding().cloned().context("missing request binding"),
-            Err(RequestBindingError::AlreadyBound) => self
-                .requests
-                .state::<RequestBindingState, v1::RequestEvent>(&command.key)
-                .await?
-                .binding()
-                .cloned()
-                .context("missing request binding"),
-            Err(error) => Err(error.into()),
-        }
     }
 
     pub(crate) async fn read_owned_bound_post(

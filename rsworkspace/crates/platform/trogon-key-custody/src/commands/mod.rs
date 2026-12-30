@@ -36,8 +36,6 @@ pub enum KeyCustodyDecideError {
     NotPending,
     #[error("operation requires an active registration")]
     NotActive,
-    #[error("registration has been permanently retired")]
-    Retired,
     #[error("registration is already paused")]
     AlreadyPaused,
     #[error("resume requires a paused registration")]

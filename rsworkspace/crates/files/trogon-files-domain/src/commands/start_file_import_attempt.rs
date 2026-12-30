@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, SnapshotCadence, WritePrecondition};
 use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::files::imports::v1alpha1;
 
@@ -71,7 +71,7 @@ impl Decider for StartFileImportAttempt {
         &self.file_import_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.check_invariants()?;
         let Some(attempt) = state.attempt(command.attempt) else {
             return Err(StartFileImportAttemptError::UnknownAttempt {

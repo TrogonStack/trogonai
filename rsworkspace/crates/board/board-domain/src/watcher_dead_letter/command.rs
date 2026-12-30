@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::board::watchers::v1;
 
 use super::{DeadLetterDecideError, proto::dead_lettered, state::DeadLetters, values::DeadLetter};
@@ -21,7 +21,7 @@ impl Decider for DeadLetterDelivery {
         &self.subject
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.contains(&command.dead_letter.delivery_id) {
             return Err(DeadLetterDecideError::AlreadyDeadLettered);
         }

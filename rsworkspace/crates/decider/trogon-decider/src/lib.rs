@@ -26,7 +26,7 @@
 //! # Example
 //!
 //! ```
-//! use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+//! use trogon_decider::{Active, Decider, Decision, DecisionError, Evolve, Terminal, WritePrecondition, evaluate_decision};
 //!
 //! struct PlaceOrder {
 //!     order_id: String,
@@ -42,12 +42,6 @@
 //! enum OrderState {
 //!     New,
 //!     Placed { customer_id: String },
-//! }
-//!
-//! #[derive(thiserror::Error, Debug, PartialEq, Eq)]
-//! enum PlaceOrderError {
-//!     #[error("order is already placed")]
-//!     AlreadyPlaced,
 //! }
 //!
 //! #[derive(thiserror::Error, Debug, PartialEq, Eq)]
@@ -70,9 +64,14 @@
 //!     }
 //! }
 //!
-//! impl DeciderState<OrderEvent> for OrderState {
-//!     fn is_terminal(&self) -> bool {
-//!         matches!(self, Self::Placed { .. })
+//! impl Terminal for OrderState {
+//!     type Outcome = String;
+//!
+//!     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+//!         match self {
+//!             Self::New => None,
+//!             Self::Placed { customer_id } => Some(customer_id),
+//!         }
 //!     }
 //! }
 //!
@@ -80,20 +79,17 @@
 //!     type StreamId = str;
 //!     type State = OrderState;
 //!     type Event = OrderEvent;
-//!     type DecideError = PlaceOrderError;
+//!     type DecideError = std::convert::Infallible;
 //!
-//!     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::NoStream;
+//!     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 //!
 //!     fn stream_id(&self) -> &Self::StreamId { &self.order_id }
 //!
-//!     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, PlaceOrderError> {
-//!         match state {
-//!             OrderState::Placed { .. } => Err(PlaceOrderError::AlreadyPlaced),
-//!             OrderState::New => Ok(Decision::event(OrderEvent::Placed {
-//!                 order_id: command.order_id.clone(),
-//!                 customer_id: command.customer_id.clone(),
-//!             })),
-//!         }
+//!     fn decide(_: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+//!         Ok(Decision::event(OrderEvent::Placed {
+//!             order_id: command.order_id.clone(),
+//!             customer_id: command.customer_id.clone(),
+//!         }))
 //!     }
 //! }
 //!
@@ -102,9 +98,9 @@
 //!     customer_id: "alice".into(),
 //! };
 //! let state = OrderState::default();
-//! assert!(!state.is_terminal());
-//! let decision = PlaceOrder::decide(&state, &command);
-//! assert!(decision.is_ok());
+//! let (placed, _) = evaluate_decision(state, &command).unwrap();
+//! assert_eq!(placed.terminal_outcome().map(String::as_str), Some("alice"));
+//! assert_eq!(evaluate_decision(placed, &command), Err(DecisionError::AlreadyTerminal("alice".into())));
 //! ```
 
 mod act;
@@ -121,10 +117,8 @@ mod write_precondition;
 pub use act::{Act, ActBuilder};
 #[doc(hidden)]
 pub use act::{ActChain, ActRun, First, Steps, Then};
-pub use decider_state::DeciderState;
-pub use decision::Decision;
-#[doc(hidden)]
-pub use decision::{DecisionError, DecisionResult, evaluate_decision};
+pub use decider_state::{Active, DeciderState, Terminal};
+pub use decision::{Decision, DecisionError, DecisionResult, evaluate_decision};
 pub use event::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventPayloadError, EventType};
 pub use events::Events;
 pub use snapshot_cadence::SnapshotCadence;
@@ -144,6 +138,9 @@ pub trait Evolve<Event>: Sized {
 
 /// Replay error selected by a decider's state type.
 pub type EvolveError<C> = <<C as Decider>::State as Evolve<<C as Decider>::Event>>::Error;
+
+/// Domain outcome selected by a decider's state type.
+pub type TerminalOutcome<C> = <<C as Decider>::State as Terminal>::Outcome;
 
 /// Decision-making for a typed command.
 ///
@@ -180,7 +177,7 @@ pub trait Decider: Sized {
     fn stream_id(&self) -> &Self::StreamId;
 
     /// Decides which events the command produces against the current state.
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
 }
 
 #[cfg(test)]

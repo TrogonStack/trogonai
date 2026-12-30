@@ -4,13 +4,62 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import verify
-from extract import CRATES, DECIDE, EVOLVE, ENCODER, WIRE, WORKSPACE, mutation, prepare
-from llbc import Crate
-from project import STATE, STATES
+from extract import (
+    ADMISSION, CRATES, DECIDE, EVALUATE, EVOLVE, ENCODER, WIRE, WORKSPACE,
+    check_admission, mutation, prepare,
+)
+from llbc import Crate, IDENTIFIER, NONE, Value, some
+from project import STATE, STATES, admit_and_decide
 from verify import OUTPUT, PROPERTIES, REPO, check, inputs, validate
+
+
+class AdmissionTests(unittest.TestCase):
+    def test_a_changed_admission_guard_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            for source in (ADMISSION, EVALUATE):
+                (workspace / source).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(WORKSPACE / source, workspace / source)
+            check_admission(workspace)
+            for source, original, changed, method in (
+                (ADMISSION, "Err(outcome.clone())", "Ok(Self { state })", "try_new"),
+                (ADMISSION, "self.state", "unreachable!()", "deref"),
+                (EVALUATE, "DecisionError::AlreadyTerminal", "DecisionError::Decide", "evaluate_decision"),
+            ):
+                with self.subTest(method=method):
+                    path = workspace / source
+                    text = path.read_text()
+                    path.write_text(text.replace(original, changed))
+                    with self.assertRaisesRegex(ValueError, f"Review changed {method}"):
+                        check_admission(workspace)
+                    path.write_text(text)
+
+    def test_removed_short_circuits_but_an_active_state_reaches_decide(self):
+        domain = Mock()
+        wrapped, command = object(), object()
+        domain.evaluate.return_value = some(Value("Removed"))
+        result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
+        self.assertEqual(result, ".alreadyTerminal .Removed")
+        domain.evaluate.assert_called_once_with("terminal", wrapped)
+        domain.reset_mock()
+        domain.evaluate.side_effect = [NONE, Value("Err", (Value("AlreadyActive", (IDENTIFIER,)),))]
+        result = admit_and_decide(domain, None, "terminal", "decide", wrapped, command)
+        self.assertEqual(result, ".reject .AlreadyActive id")
+        self.assertEqual(domain.evaluate.call_args_list, [
+            call("terminal", wrapped), call("decide", Value("Active", (wrapped,)), command),
+        ])
+
+    def test_admission_bypass_and_acceptance_are_distinct_controls(self):
+        self.assertEqual(verify.CONTROLS["admitDeleted"][0], (EVOLVE,))
+        self.assertEqual(verify.CONTROLS["acceptDeleted"][0], (EVOLVE, DECIDE))
+        bypass = mutation(WORKSPACE / EVOLVE, "admitDeleted")
+        self.assertNotIn(".then_some(&ScheduleOutcome::Removed)", bypass)
+        self.assertEqual(bypass, mutation(WORKSPACE / EVOLVE, "acceptDeleted"))
+        decision = mutation(WORKSPACE / DECIDE, "acceptDeleted")
+        self.assertIn("| state_v1::StateValue::STATE_VALUE_DELETED", decision)
 
 
 class InputTests(unittest.TestCase):
@@ -123,7 +172,8 @@ class EvidenceTests(unittest.TestCase):
             validate({**self.identity, "revision": "another revision"}, self.directory)
 
     def test_changed_source_or_specification(self):
-        for path in (WORKSPACE / EVOLVE, WORKSPACE / DECIDE, WORKSPACE / ENCODER, PROPERTIES):
+        for path in (WORKSPACE / EVOLVE, WORKSPACE / DECIDE, WORKSPACE / ENCODER,
+                     WORKSPACE / ADMISSION, WORKSPACE / EVALUATE, PROPERTIES):
             with self.subTest(path=path):
                 files = self.identity["files_sha256"].copy()
                 key = str(path.relative_to(REPO))

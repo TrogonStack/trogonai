@@ -11,7 +11,7 @@
 //! # Command emits events
 //!
 //! ```
-//! use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+//! use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 //! use trogon_decider::testing::TestCase;
 //!
 //! #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,8 +47,9 @@
 //!     }
 //! }
 //!
-//! impl DeciderState<AccountEvent> for AccountState {
-//!     fn is_terminal(&self) -> bool { false }
+//! impl Terminal for AccountState {
+//!     type Outcome = std::convert::Infallible;
+//!     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
 //! }
 //!
 //! impl Decider for OpenAccount {
@@ -63,8 +64,8 @@
 //!         self.account_id
 //!     }
 //!
-//!     fn decide(state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-//!         match state {
+//!     fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+//!         match state.into_state() {
 //!             AccountState::Missing => Ok(Decision::event(AccountEvent::Opened)),
 //!             AccountState::Open => Err(AccountError::AlreadyOpen),
 //!         }
@@ -80,7 +81,7 @@
 //! # Command rejects
 //!
 //! ```
-//! # use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+//! # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 //! # use trogon_decider::testing::TestCase;
 //! #
 //! # #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,8 +113,9 @@
 //! #         match event { AccountEvent::Opened => Ok(Self::Open) }
 //! #     }
 //! # }
-//! # impl DeciderState<AccountEvent> for AccountState {
-//! #     fn is_terminal(&self) -> bool { false }
+//! # impl Terminal for AccountState {
+//! #     type Outcome = std::convert::Infallible;
+//! #     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
 //! # }
 //! # impl Decider for OpenAccount {
 //! #     type StreamId = str;
@@ -123,8 +125,8 @@
 //! #     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
 //! #
 //! #     fn stream_id(&self) -> &Self::StreamId { self.account_id }
-//! #     fn decide(state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-//! #         match state {
+//! #     fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+//! #         match state.into_state() {
 //! #             AccountState::Missing => Ok(Decision::event(AccountEvent::Opened)),
 //! #             AccountState::Open => Err(AccountError::AlreadyOpen),
 //! #         }
@@ -139,7 +141,7 @@
 
 use std::{fmt::Debug, marker::PhantomData};
 
-use crate::{Decider, DecisionError, Events, Evolve, EvolveError, evaluate_decision};
+use crate::{Decider, DecisionError, DecisionResult, Events, Evolve, EvolveError, TerminalOutcome, evaluate_decision};
 
 /// Prior events used to rebuild decider state in tests.
 ///
@@ -301,7 +303,7 @@ where
     /// # Example
     ///
     /// ```
-    /// # use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+    /// # use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
     /// # use trogon_decider::testing::TestCase;
     /// #
     /// # #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,8 +335,9 @@ where
     /// #         match event { AccountEvent::Opened => Ok(Self::Open) }
     /// #     }
     /// # }
-    /// # impl DeciderState<AccountEvent> for AccountState {
-    /// #     fn is_terminal(&self) -> bool { false }
+    /// # impl Terminal for AccountState {
+    /// #     type Outcome = std::convert::Infallible;
+    /// #     fn terminal_outcome(&self) -> Option<&Self::Outcome> { None }
     /// # }
     /// # impl Decider for OpenAccount {
     /// #     type StreamId = str;
@@ -344,8 +347,8 @@ where
     /// #     const WRITE_PRECONDITION: WritePrecondition = WritePrecondition::StreamUnchanged;
     /// #
     /// #     fn stream_id(&self) -> &Self::StreamId { self.account_id }
-    /// #     fn decide(state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-    /// #         match state {
+    /// #     fn decide(state: Active<'_, Self::State>, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    /// #         match state.into_state() {
     /// #             AccountState::Missing => Ok(Decision::event(AccountEvent::Opened)),
     /// #             AccountState::Open => Err(AccountError::AlreadyOpen),
     /// #         }
@@ -379,19 +382,6 @@ pub struct ThenError<Event, Error> {
     given: History<Event>,
     error: Error,
 }
-
-#[doc(hidden)]
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DecisionEvaluationFailure<DecideError, EvolveError> {
-    Decide(DecideError),
-    Evolve(EvolveError),
-}
-
-#[doc(hidden)]
-pub type DecisionEvaluation<C> = Result<
-    (Events<<C as Decider>::Event>, <C as Decider>::State),
-    DecisionEvaluationFailure<<C as Decider>::DecideError, EvolveError<C>>,
->;
 
 impl<Event, Error> ThenError<Event, Error> {
     /// Stream id resolved from the command used in the test case.
@@ -440,9 +430,9 @@ type StateAssertion<State> = Box<dyn FnOnce(&State)>;
 /// Given-when-then test case for one [`Decider`] command.
 ///
 /// `TestCase` uses typestate so the chain must be completed in the supported order:
-/// choose prior history, provide the command, then assert emitted events or a decision
-/// error. Invalid chains fail to compile in the trybuild tests.
-#[must_use = "test cases must be completed with .then(...) or .then_error(...)"]
+/// choose prior history, provide the command, then assert emitted events, a domain
+/// error, or a pre-existing terminal outcome. Invalid chains fail to compile in the trybuild tests.
+#[must_use = "test cases must be completed with .then(...), .then_error(...), or .then_terminal(...)"]
 pub struct TestCase<C, Stage = Start> {
     marker: PhantomData<fn() -> C>,
     stage: Option<Stage>,
@@ -663,8 +653,33 @@ where
             command,
         } = self.complete_into_stage();
         assert_expected_state(expected_state, &state);
-        let actual = decide_events::<C>(state, &command);
+        let actual = evaluate_decision(state, &command);
         expectation.assert_matches(history, &command, actual)
+    }
+
+    /// Asserts that the stream already had this outcome before the command.
+    pub fn then_terminal(self, expected: TerminalOutcome<C>) -> ThenError<C::Event, TerminalOutcome<C>>
+    where
+        TerminalOutcome<C>: PartialEq,
+    {
+        let When {
+            history,
+            state,
+            expected_state,
+            command,
+        } = self.complete_into_stage();
+        assert_expected_state(expected_state, &state);
+        let outcome = match evaluate_decision(state, &command) {
+            Err(DecisionError::AlreadyTerminal(outcome)) => outcome,
+            Err(error) => panic!("then_terminal(...) expected an existing outcome, got {error:?}"),
+            Ok((_, events)) => panic!("then_terminal(...) expected an existing outcome, got {events:?}"),
+        };
+        assert_eq!(outcome, expected, "then_terminal(...) outcome did not match");
+        ThenError {
+            stream_id: command.stream_id().to_string(),
+            given: history,
+            error: outcome,
+        }
     }
 
     /// Asserts the command returns the expected decision error.
@@ -676,18 +691,21 @@ where
             command,
         } = self.complete_into_stage();
         assert_expected_state(expected_state, &state);
-        let actual = decide_events::<C>(state, &command);
+        let actual = evaluate_decision(state, &command);
 
         match actual {
-            Err(DecisionEvaluationFailure::Decide(error)) => assert_eq!(
+            Err(DecisionError::AlreadyTerminal(outcome)) => {
+                panic!("then_error(...) expected a domain error, but the stream already ended with {outcome:?}")
+            }
+            Err(DecisionError::Decide(error)) => assert_eq!(
                 error, expected_error,
                 "then_error(...) expected an exact domain error, but the error did not match"
             ),
-            Err(DecisionEvaluationFailure::Evolve(error)) => panic!(
+            Err(DecisionError::Evolve(error)) => panic!(
                 "then_error(...) expected a decide error, but emitted events could not be evolved:\nexpected error = {:?}\nactual evolve error = {:?}",
                 expected_error, error,
             ),
-            Ok((events, _state)) => panic!(
+            Ok((_state, events)) => panic!(
                 "then_error(...) expected an error, but decide(...) emitted events:\nexpected error = {:?}\nactual events = {:?}",
                 expected_error,
                 events.as_slice(),
@@ -706,7 +724,7 @@ impl<C, Stage> Drop for TestCase<C, Stage> {
     fn drop(&mut self) {
         assert!(
             self.completed || std::thread::panicking(),
-            "test cases must be completed with .then(...) or .then_error(...)"
+            "test cases must be completed with .then(...), .then_error(...), or .then_terminal(...)"
         );
     }
 }
@@ -721,7 +739,7 @@ where
     type Output;
 
     /// Asserts `actual` matches this expectation, panicking with a diagnostic otherwise.
-    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionEvaluation<C>) -> Self::Output;
+    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionResult<C>) -> Self::Output;
 }
 
 impl<C, E> ThenExpectation<C> for Events<E>
@@ -735,7 +753,7 @@ where
 {
     type Output = ThenEvents<C::Event, C::State>;
 
-    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionEvaluation<C>) -> Self::Output {
+    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionResult<C>) -> Self::Output {
         assert_events_match::<C>(
             self.into_vec().into_iter().map(Into::into).collect(),
             given,
@@ -755,7 +773,7 @@ where
 {
     type Output = ThenEvents<C::Event, C::State>;
 
-    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionEvaluation<C>) -> Self::Output {
+    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionResult<C>) -> Self::Output {
         assert!(
             !self.is_empty(),
             "expected events in then(...), but event expectations must be non-empty"
@@ -775,7 +793,7 @@ where
 {
     type Output = ThenEvents<C::Event, C::State>;
 
-    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionEvaluation<C>) -> Self::Output {
+    fn assert_matches(self, given: History<C::Event>, command: &C, actual: DecisionResult<C>) -> Self::Output {
         assert!(
             N > 0,
             "expected events in then(...), but event expectations must be non-empty"
@@ -793,7 +811,7 @@ fn assert_events_match<C>(
     expected: Vec<C::Event>,
     given: History<C::Event>,
     command: &C,
-    actual: DecisionEvaluation<C>,
+    actual: DecisionResult<C>,
 ) -> ThenEvents<C::Event, C::State>
 where
     C: Decider,
@@ -803,7 +821,7 @@ where
     C::StreamId: std::fmt::Display,
 {
     match actual {
-        Ok((events, resulting_state)) => {
+        Ok((resulting_state, events)) => {
             assert_eq!(
                 events.as_slice(),
                 expected.as_slice(),
@@ -816,26 +834,18 @@ where
                 resulting_state,
             }
         }
-        Err(DecisionEvaluationFailure::Decide(error)) => panic!(
+        Err(DecisionError::AlreadyTerminal(outcome)) => {
+            panic!("then(...) expected events, but the stream already ended with {outcome:?}")
+        }
+        Err(DecisionError::Decide(error)) => panic!(
             "then(...) expected events, but decide(...) returned an error:\nexpected events = {:?}\nactual error = {:?}",
             expected, error,
         ),
-        Err(DecisionEvaluationFailure::Evolve(error)) => panic!(
+        Err(DecisionError::Evolve(error)) => panic!(
             "then(...) expected events, but emitted events could not be evolved:\nexpected events = {:?}\nactual evolve error = {:?}",
             expected, error,
         ),
     }
-}
-
-fn decide_events<C>(state: C::State, command: &C) -> DecisionEvaluation<C>
-where
-    C: Decider,
-{
-    let (state, events) = evaluate_decision(state, command).map_err(|failure| match failure {
-        DecisionError::Decide(error) => DecisionEvaluationFailure::Decide(error),
-        DecisionError::Evolve(error) => DecisionEvaluationFailure::Evolve(error),
-    })?;
-    Ok((events, state))
 }
 
 fn assert_expected_state<State>(expected: Option<StateAssertion<State>>, actual: &State) {

@@ -6,7 +6,7 @@ use v1::AuthorizationFailureReason as Reason;
 use std::collections::BTreeSet;
 
 use buffa::{Message as _, MessageName as _};
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventPayloadError, EventType,
 };
@@ -578,19 +578,30 @@ fn failure(
     }
 }
 
-fn is_terminal_phase(phase: v1::AuthorizationAttemptPhase) -> bool {
-    matches!(
-        phase,
-        v1::AuthorizationAttemptPhase::Completed
-            | v1::AuthorizationAttemptPhase::Failed
-            | v1::AuthorizationAttemptPhase::Expired
-            | v1::AuthorizationAttemptPhase::Cancelled
-    )
+/// The final disposition of an authorization attempt.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthorizationOutcome {
+    Completed,
+    Failed,
+    Expired,
+    Cancelled,
 }
 
-impl DeciderState<AuthorizationAttemptEvent> for AuthorizationAttemptState {
-    fn is_terminal(&self) -> bool {
-        self.phase().is_some_and(is_terminal_phase)
+fn terminal_phase(phase: v1::AuthorizationAttemptPhase) -> Option<&'static AuthorizationOutcome> {
+    match phase {
+        v1::AuthorizationAttemptPhase::Completed => Some(&AuthorizationOutcome::Completed),
+        v1::AuthorizationAttemptPhase::Failed => Some(&AuthorizationOutcome::Failed),
+        v1::AuthorizationAttemptPhase::Expired => Some(&AuthorizationOutcome::Expired),
+        v1::AuthorizationAttemptPhase::Cancelled => Some(&AuthorizationOutcome::Cancelled),
+        _ => None,
+    }
+}
+
+impl Terminal for AuthorizationAttemptState {
+    type Outcome = AuthorizationOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        terminal_phase(self.phase()?)
     }
 }
 
@@ -901,7 +912,7 @@ fn validate_failure_transition(
         .phase
         .as_known()
         .ok_or_else(|| invalid("attempt phase is invalid"))?;
-    if is_terminal_phase(phase) {
+    if terminal_phase(phase).is_some() {
         return Err(AuthorizationAttemptEvolveError::LifecycleConflict);
     }
     let reason = failure
@@ -957,7 +968,7 @@ impl Decider for BeginAuthorization {
         self.attempt_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if state.present().is_some() {
             return Err(AuthorizationAttemptCommandError::AlreadyExists);
         }
@@ -1073,7 +1084,7 @@ impl Decider for AttemptTransition {
         self.attempt_id()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let attempt = state.present().ok_or(AuthorizationAttemptCommandError::NotFound)?;
         let attempt_id = match command {
             Self::ClaimCallback(command) => command.attempt_id.as_option(),

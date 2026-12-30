@@ -5,7 +5,7 @@ use crate::issue::IssueStatus;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
     WritePrecondition,
 };
 use trogon_decider_runtime::EventIdentity;
@@ -337,7 +337,7 @@ impl Decider for ProjectCommand {
         &self.parent
     }
 
-    fn decide(state: &ProjectState, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, ProjectState>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !command.can_edit {
             return Err(ProjectError::Denied);
         }
@@ -579,9 +579,11 @@ impl Evolve<ProjectEvent> for ProjectState {
     }
 }
 
-impl DeciderState<ProjectEvent> for ProjectState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for ProjectState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 

@@ -97,9 +97,13 @@ fn owner(revision: u64, destination: &str) -> Binding {
 #[test]
 fn only_home_bindings_are_permanent() {
     let state = Bound::default();
-    assert!(!state.is_terminal());
-    assert!(state.evolve(&home(BOARD)).unwrap().is_terminal());
-    assert!(!Bound::default().evolve(&owner(1, BOARD)).unwrap().is_terminal());
+    assert_eq!(state.terminal_outcome(), None);
+    let home_state = state.evolve(&home(BOARD)).unwrap();
+    assert_eq!(home_state.terminal_outcome().unwrap().board, BOARD);
+    assert_eq!(
+        Bound::default().evolve(&owner(1, BOARD)).unwrap().terminal_outcome(),
+        None
+    );
 }
 
 #[tokio::test]

@@ -533,7 +533,7 @@ fn decided<C>(state: &C::State, command: &C) -> C::Event
 where
     C: Decider,
 {
-    match C::decide(state, command).expect("command decides") {
+    match C::decide(trogon_decider::Active::try_new(state).expect("active state"), command).expect("command decides") {
         Decision::Events(events) => events.into_iter().next().expect("one event"),
         _ => panic!("unexpected deferred decision"),
     }
@@ -649,7 +649,7 @@ fn deciders_follow_the_generated_lifecycle_and_preconditions() {
 
     assert_eq!(
         RevokeConnectionGrant::decide(
-            &prepared,
+            trogon_decider::Active::try_new(&prepared).expect("active state"),
             &revoke_command("grant-1", v1::ConnectionGrantRevocationReason::Orphaned)
         )
         .err(),

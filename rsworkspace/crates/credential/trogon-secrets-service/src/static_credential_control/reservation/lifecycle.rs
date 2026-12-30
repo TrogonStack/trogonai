@@ -2,8 +2,8 @@ use std::convert::Infallible;
 
 use serde::{Deserialize, Serialize};
 use trogon_decider_runtime::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType,
-    Evolve, WritePrecondition,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventIdentity, EventType,
+    Evolve, Terminal, WritePrecondition,
 };
 use trogonai_proto::connections::control::v1alpha1::{ControlRequestPhase, ControlRequestRecord};
 use trogonai_proto::secrets::v1alpha1::SecretRef;
@@ -25,7 +25,7 @@ impl ReservationSnapshot {
             ReservationState::InProgress { owner, expires_at } => {
                 is_pending(phase) && !owner.is_empty() && *expires_at > 0
             }
-            ReservationState::Settled => is_terminal(phase),
+            ReservationState::Settled => reservation_outcome(phase).is_some(),
         };
         if self.candidate.id.is_empty()
             || !valid_state
@@ -76,11 +76,12 @@ fn is_pending(phase: Option<ControlRequestPhase>) -> bool {
     )
 }
 
-fn is_terminal(phase: Option<ControlRequestPhase>) -> bool {
-    matches!(
-        phase,
-        Some(ControlRequestPhase::Committed | ControlRequestPhase::Failed)
-    )
+fn reservation_outcome(phase: Option<ControlRequestPhase>) -> Option<&'static ReservationOutcome> {
+    match phase? {
+        ControlRequestPhase::Committed => Some(&ReservationOutcome::Committed),
+        ControlRequestPhase::Failed => Some(&ReservationOutcome::Failed),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -106,10 +107,17 @@ impl LifecycleState {
     }
 }
 
-impl DeciderState<LifecycleEvent> for LifecycleState {
-    fn is_terminal(&self) -> bool {
-        self.present()
-            .is_some_and(|snapshot| snapshot.state == ReservationState::Settled)
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum ReservationOutcome {
+    Committed,
+    Failed,
+}
+
+impl Terminal for LifecycleState {
+    type Outcome = ReservationOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        reservation_outcome(self.present()?.receipt.phase.as_known())
     }
 }
 
@@ -187,7 +195,7 @@ impl ReservationTransition {
             Self::Settle { owner, receipt } => {
                 snapshot.require_owner(owner)?;
                 snapshot.require_receipt_identity(receipt)?;
-                if !is_terminal(receipt.phase.as_known()) {
+                if reservation_outcome(receipt.phase.as_known()).is_none() {
                     return Err(LifecycleError::InvalidReceipt);
                 }
                 Ok(())
@@ -311,7 +319,7 @@ impl Decider for AcceptReservation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_empty()?;
         command.snapshot.validate_acceptance()?;
         Ok(Decision::event(LifecycleEvent::Accepted(Box::new(
@@ -337,7 +345,7 @@ impl Decider for ImportLegacyReservation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         state.require_empty()?;
         command.snapshot.validate()?;
         Ok(Decision::event(LifecycleEvent::Imported(Box::new(
@@ -363,7 +371,7 @@ impl Decider for UpdateReservation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let snapshot = state.present().ok_or(LifecycleError::NotAccepted)?;
         command.transition.validate(snapshot)?;
         Ok(Decision::event(LifecycleEvent::Updated(Box::new(

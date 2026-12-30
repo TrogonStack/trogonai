@@ -75,9 +75,14 @@ impl Evolve<FixtureEvent> for FixtureState {
     }
 }
 
-impl trogon_decider::DeciderState<FixtureEvent> for FixtureState {
-    fn is_terminal(&self) -> bool {
-        matches!(self, Self::Funded { .. })
+impl trogon_decider::Terminal for FixtureState {
+    type Outcome = u32;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self {
+            Self::Funded { amount } => Some(amount),
+            _ => None,
+        }
     }
 }
 
@@ -111,7 +116,10 @@ impl Decider for OpenAndFund {
         &self.id
     }
 
-    fn decide(_state: &FixtureState, _command: &Self) -> Result<Decision<Self>, FixtureDecideError> {
+    fn decide(
+        _state: trogon_decider::Active<'_, FixtureState>,
+        _command: &Self,
+    ) -> Result<Decision<Self>, FixtureDecideError> {
         Decision::act()
             .execute(|state: &FixtureState, command: &Self| match state {
                 FixtureState::New => Ok(Decision::event(FixtureEvent::Opened { id: command.id.clone() })),
@@ -237,6 +245,24 @@ fn act_decision_matches_native_evaluation() {
     assert_eq!(folded_state, native_state);
 }
 
+#[test]
+fn an_existing_outcome_stays_typed_natively_and_is_a_safe_wire_rejection() {
+    let state = FixtureState::Funded { amount: 42 };
+    let command = OpenAndFund {
+        id: "acct-1".to_string(),
+        amount: 99,
+    };
+    let error = decide_command::<OpenAndFund, WireError, WireEvent>(&command, &state).unwrap_err();
+    assert_eq!(error.kind, WireErrorKind::Rejected);
+    assert_eq!(error.code, "already-terminal");
+    assert_eq!(error.message, "stream already terminal");
+    assert!(error.details.is_empty());
+    assert_eq!(
+        evaluate_decision(state, &command),
+        Err(trogon_decider::DecisionError::AlreadyTerminal(42))
+    );
+}
+
 /// A rejection raised by an `Act` chain's first step, when invoked against a state that step
 /// does not accept, must surface through the bridge with the same stable error code the
 /// native path would classify it with.
@@ -266,6 +292,7 @@ fn act_rejection_matches_native_evaluation() {
         trogon_decider::DecisionError::Decide(error) => {
             assert_eq!(error, FixtureDecideError::AlreadyOpen);
         }
+        trogon_decider::DecisionError::AlreadyTerminal(_) => panic!("unexpected terminal state"),
         trogon_decider::DecisionError::Evolve(_) => panic!("expected a decide rejection, not an evolve failure"),
     }
 }

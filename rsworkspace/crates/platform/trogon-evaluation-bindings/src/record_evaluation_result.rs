@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::evaluation::bindings::v1alpha1 as v1;
 
 use crate::constants::MAX_FINDINGS;
@@ -85,7 +85,7 @@ impl Decider for RecordEvaluationResult {
         &self.binding_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if !matches!(state.status, BindingStatus::Bound(_)) {
             return Err(EvaluationBindingDecideError::NotFound);
         }

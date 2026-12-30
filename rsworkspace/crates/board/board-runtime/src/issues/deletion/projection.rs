@@ -10,7 +10,7 @@ use trogonai_proto::issues::v1;
 
 use super::constants::STEP_RETRIES;
 use super::fence::FenceDeletedIssue;
-use super::fence::FenceError;
+use super::fence::IssueFenced;
 use super::process::DeletionProcessError;
 use super::process::{DeletionStep, RecordDeletionStep};
 use super::subjects::DeletionSubjects;
@@ -167,7 +167,10 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed or concurrent run already recorded this step.
-            Err(CommandError::Decide(DeletionProcessError::AlreadyRecorded)) => Ok(()),
+            Err(
+                CommandError::Decide(DeletionProcessError::AlreadyRecorded)
+                | CommandError::AlreadyTerminal(DeletionStep::Completed),
+            ) => Ok(()),
             Err(error @ CommandError::DecodeEvent(_)) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }
@@ -187,7 +190,7 @@ impl DeletionProjection {
         match result {
             Ok(_) => Ok(()),
             // A resumed process finds the fence it wrote before the crash.
-            Err(CommandError::Decide(FenceError::AlreadyFenced)) => Ok(()),
+            Err(CommandError::AlreadyTerminal(IssueFenced)) => Ok(()),
             Err(error @ CommandError::DecodeEvent(_)) => {
                 Err(anyhow::Error::from(error).context(UnreadableDeletionError))
             }

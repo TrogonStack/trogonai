@@ -1,4 +1,6 @@
-use trogon_decider::{Decider, DeciderState, Decision, Events, Evolve, WritePrecondition};
+use std::sync::Arc;
+
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, WritePrecondition};
 use trogonai_proto::board::tasks::v1::{
     __buffa::oneof::task_claim_event::Event, ClaimOpened, ClaimPinned, TaskClaimEvent,
 };
@@ -15,10 +17,14 @@ pub enum TaskClaimState {
         request: ClaimOpened,
         pin: ClaimPinned,
     },
-    Won {
-        request: ClaimOpened,
-        pin: ClaimPinned,
-    },
+    Won(Arc<WinningClaim>),
+}
+
+/// The request that won the claim and the task it pinned.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WinningClaim {
+    pub request: ClaimOpened,
+    pub pin: ClaimPinned,
 }
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -57,16 +63,21 @@ impl Evolve<TaskClaimEvent> for TaskClaimState {
             (Self::Pinned { request, pin }, Some(Event::Won(win)))
                 if pin.attempt == win.attempt && pin.thread == win.thread =>
             {
-                Ok(Self::Won { request, pin })
+                Ok(Self::Won(Arc::new(WinningClaim { request, pin })))
             }
             _ => Err(ClaimError::InvalidTransition),
         }
     }
 }
 
-impl DeciderState<TaskClaimEvent> for TaskClaimState {
-    fn is_terminal(&self) -> bool {
-        matches!(self, Self::Won { .. })
+impl Terminal for TaskClaimState {
+    type Outcome = Arc<WinningClaim>;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        match self {
+            Self::Won(winner) => Some(winner),
+            _ => None,
+        }
     }
 }
 
@@ -86,7 +97,7 @@ impl Decider for TaskClaimCommand {
         &self.subject_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ClaimError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
         Ok(Decision::event(state.transition(&command.transition)?))
     }
 }
@@ -95,9 +106,7 @@ impl TaskClaimState {
     fn transition(&self, transition: &Event) -> Result<TaskClaimEvent, ClaimError> {
         match (self, transition) {
             (
-                TaskClaimState::Idle { request, .. }
-                | TaskClaimState::Pinned { request, .. }
-                | TaskClaimState::Won { request, .. },
+                TaskClaimState::Idle { request, .. } | TaskClaimState::Pinned { request, .. },
                 Event::Opened(candidate),
             ) => {
                 return Err(if request == candidate.as_ref() {
@@ -107,11 +116,6 @@ impl TaskClaimState {
                 });
             }
             (TaskClaimState::Pinned { pin, .. }, Event::Pinned(candidate)) if pin == candidate.as_ref() => {
-                return Err(ClaimError::AlreadyApplied);
-            }
-            (TaskClaimState::Won { pin, .. }, Event::Won(candidate))
-                if pin.attempt == candidate.attempt && pin.thread == candidate.thread =>
-            {
                 return Err(ClaimError::AlreadyApplied);
             }
             _ => {}
@@ -144,7 +148,7 @@ impl Decider for OpenTaskClaim {
         &self.subject_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ClaimError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ClaimError> {
         let opening = state.transition(&command.request.clone().into())?;
         let Some(pin) = &command.candidate else {
             return Ok(Decision::event(opening));

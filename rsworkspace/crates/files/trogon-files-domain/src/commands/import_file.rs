@@ -1,4 +1,4 @@
-use trogon_decider::{Decider, Decision, Events, SnapshotCadence, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, SnapshotCadence, WritePrecondition};
 use trogonai_proto::files::imports::v1alpha1;
 
 use super::domain::{
@@ -104,7 +104,7 @@ impl Decider for ImportFile {
         &self.file_import_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let file_import_id = command.file_import_id.to_proto();
         if !state.is_requested() {
             return Ok(Decision::event(v1alpha1::FileImportEvent {

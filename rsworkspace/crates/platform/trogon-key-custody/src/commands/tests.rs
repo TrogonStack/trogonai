@@ -1,10 +1,10 @@
 use buffa::MessageField;
-use trogon_decider::{Decider, DeciderState, evaluate_decision};
+use trogon_decider::{Decider, DecisionError, Terminal, evaluate_decision};
 use trogonai_proto::platform::key_custody::v1alpha1 as pb;
 
 use super::*;
 use crate::event_codec::{KEY_BACKEND_EVENT_TYPE, KeyBackendEvent};
-use crate::state::KeyCustodyState;
+use crate::state::{KeyBackendOutcome, KeyCustodyState};
 use crate::test_support::{
     binding_validation, connected_validation, failed_validation, openbao_locator, platform_configuration,
     tenant_configuration,
@@ -17,8 +17,9 @@ where
     evaluate_decision(state, command)
         .map(|(state, _events)| state)
         .map_err(|error| match error {
-            trogon_decider::DecisionError::Decide(error) => error,
-            trogon_decider::DecisionError::Evolve(error) => match error {
+            DecisionError::AlreadyTerminal(outcome) => panic!("unexpected terminal outcome: {outcome:?}"),
+            DecisionError::Decide(error) => error,
+            DecisionError::Evolve(error) => match error {
                 crate::state::EvolveError::MissingEvent => KeyCustodyDecideError::Invalid("event"),
                 _ => KeyCustodyDecideError::Invalid("evolve"),
             },
@@ -132,15 +133,18 @@ fn failed_resume_stays_paused() {
 fn retired_is_terminal() {
     let retire = RetireKeyBackendCommand::new("backend-1").expect("valid retire");
     let state = active();
-    assert!(!state.is_terminal());
+    assert!(state.terminal_outcome().is_none());
     let retired = decide(state, &retire).expect("retire succeeds");
-    assert!(retired.is_terminal());
+    assert_eq!(retired.terminal_outcome(), Some(&KeyBackendOutcome::Retired));
     assert_eq!(
         retired.registration().expect("registered").lifecycle,
         pb::KeyBackendLifecycle::Retired
     );
     let pause = PauseKeyBackendCommand::new("backend-1").expect("valid pause");
-    assert_eq!(decide(retired, &pause), Err(KeyCustodyDecideError::Retired));
+    assert!(matches!(
+        evaluate_decision(retired, &pause),
+        Err(DecisionError::AlreadyTerminal(KeyBackendOutcome::Retired))
+    ));
 }
 
 fn bind_command(key_ref: &str) -> BindExternalKeyCommand {

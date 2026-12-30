@@ -2,7 +2,7 @@ use std::ops::Deref;
 
 use buffa::{MessageField, ProtoBox};
 use chrono::{DateTime, Utc};
-use trogon_decider::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::convert::datetime_from_timestamp;
 use trogonai_proto::files::imports::{AttemptOutcomeKind, FileImportEventCase, state_v1alpha1 as state, v1alpha1};
 use trogonai_proto::files::types_v1alpha1 as types;
@@ -176,9 +176,11 @@ pub(crate) fn attempt_status(attempt: &state::Attempt) -> Result<AttemptStatus<'
     }
 }
 
-impl DeciderState<v1alpha1::FileImportEvent> for FileImportState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for FileImportState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 

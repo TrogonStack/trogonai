@@ -1,5 +1,5 @@
 use buffa::Message as _;
-use trogon_decider::{DeciderState, DecisionError, EventData, EventDecode, Evolve, evaluate_decision};
+use trogon_decider::{DecisionError, EventData, EventDecode, Evolve, Terminal, evaluate_decision};
 use trogonai_proto::issues::v1;
 
 use super::{DeletionProcess, DeletionProcessError, DeletionStep, DeletionStepRecorded, RecordDeletionStep};
@@ -36,8 +36,11 @@ fn steps_record_in_order_exactly_once() {
     ];
     for (index, step) in order.iter().enumerate() {
         let state = reached(&order[..index]);
-        assert!(!state.is_terminal());
+        assert_eq!(state.terminal_outcome(), None);
         assert!(evaluate_decision(state, &command(*step)).is_ok());
+        if *step == DeletionStep::Completed {
+            continue;
+        }
         let done = reached(&order[..=index]);
         assert!(matches!(
             evaluate_decision(done, &command(*step)),
@@ -67,7 +70,7 @@ fn a_completed_process_rejects_every_step() {
     ] {
         assert!(matches!(
             evaluate_decision(reached(&[DeletionStep::Completed]), &command(step)),
-            Err(DecisionError::Decide(DeletionProcessError::AlreadyRecorded))
+            Err(DecisionError::AlreadyTerminal(DeletionStep::Completed))
         ));
     }
 }
@@ -91,9 +94,9 @@ fn a_completed_marker_decodes_as_a_completed_process() {
     assert_eq!(marker.step, DeletionStep::Completed);
     assert_eq!(marker.record, record);
     let state = DeletionProcess::default().evolve(&marker).unwrap();
-    assert!(state.is_terminal());
+    assert_eq!(state.terminal_outcome(), Some(&DeletionStep::Completed));
     assert!(matches!(
         evaluate_decision(state, &command(DeletionStep::Started)),
-        Err(DecisionError::Decide(DeletionProcessError::AlreadyRecorded))
+        Err(DecisionError::AlreadyTerminal(DeletionStep::Completed))
     ));
 }

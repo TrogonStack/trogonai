@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use trogon_decider::{DeciderState, Evolve};
+use trogon_decider::{Evolve, Terminal};
 
 #[derive(Default)]
 struct State;
@@ -12,6 +12,8 @@ impl Evolve<()> for State {
     }
 }
 
-impl DeciderState<()> for State {}
+impl Terminal for State {
+    type Outcome = Infallible;
+}
 
 fn main() {}

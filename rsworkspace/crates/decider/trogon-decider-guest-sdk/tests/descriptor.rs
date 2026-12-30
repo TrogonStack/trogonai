@@ -80,9 +80,11 @@ impl Evolve<PausedEvent> for DeclaredState {
     }
 }
 
-impl trogon_decider::DeciderState<PausedEvent> for DeclaredState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider::Terminal for DeclaredState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -141,7 +143,10 @@ impl<P: Declaration> Decider for DeclaredCommand<P> {
         self.0.schedule_id()
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(PausedEvent(v1::SchedulePaused {
             schedule_id: command.0.schedule_id().to_string(),
         })))

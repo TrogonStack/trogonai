@@ -1,4 +1,4 @@
-use trogon_decider::{DeciderState as _, Evolve, TestCase};
+use trogon_decider::{Evolve, Terminal as _, TestCase};
 use trogonai_proto::agent_vault::v1alpha1;
 
 use super::*;
@@ -531,10 +531,7 @@ fn reject_a_second_outcome() {
             attempt_id: a.clone(),
             outcome: UseOutcome::Failed(UseFailureReason::SiteUnreachable),
         })
-        .then_error(CompleteUseError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "succeeded",
-        });
+        .then_terminal(AttemptCompletion::Succeeded);
     TestCase::<CompleteLoginSignIn>::new()
         .given([
             started(&a, &id, UseKind::LoginSignIn),
@@ -544,10 +541,7 @@ fn reject_a_second_outcome() {
             attempt_id: a.clone(),
             outcome: UseOutcome::Succeeded(website()),
         })
-        .then_error(CompleteUseError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "failed",
-        });
+        .then_terminal(AttemptCompletion::Failed);
 }
 
 #[test]
@@ -585,7 +579,7 @@ fn attempt_state_tracks_status() {
     let id = item(1);
     let started_state: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn)]);
     assert_eq!(started_state.status(), Some(AttemptStatus::Started));
-    assert!(!started_state.is_terminal());
+    assert!(started_state.terminal_outcome().is_none());
     assert_eq!(started_state.attempt_id(), Some(a.clone()));
     assert_eq!(started_state.item_id(), Some(id.clone()));
     assert_eq!(started_state.agent_id(), Some(agent()));
@@ -594,13 +588,13 @@ fn attempt_state_tracks_status() {
     assert_eq!(started_state.grant_id(), Some(grant(&id, UseKind::LoginSignIn)));
     let done: AttemptState = fold([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)]);
     assert_eq!(done.status(), Some(AttemptStatus::Succeeded));
-    assert!(done.is_terminal());
+    assert_eq!(done.terminal_outcome(), Some(&AttemptCompletion::Succeeded));
     let failed: AttemptState = fold([
         started(&a, &id, UseKind::LoginSignIn),
         sign_in_failed(&a, &id, UseFailureReason::SiteUnreachable),
     ]);
     assert_eq!(failed.status(), Some(AttemptStatus::Failed));
-    assert!(failed.is_terminal());
+    assert_eq!(failed.terminal_outcome(), Some(&AttemptCompletion::Failed));
     assert!(event_attempt_id(&signed_in(&a, &id)).is_some());
     assert!(event_attempt_id(&v1alpha1::VaultUseAttemptEvent::default()).is_none());
 }
@@ -676,14 +670,6 @@ fn attempt_reason_codes_are_stable() {
     assert_eq!(
         CompleteUseError::NotFound { attempt_id: a.clone() }.reason_code(),
         "ATTEMPT_NOT_FOUND"
-    );
-    assert_eq!(
-        CompleteUseError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "x"
-        }
-        .reason_code(),
-        "ATTEMPT_ALREADY_COMPLETED"
     );
     assert_eq!(
         CompleteUseError::WrongUseKind {
@@ -791,10 +777,7 @@ fn reject_claiming_an_attempt_that_has_an_outcome_or_no_stream() {
     TestCase::<ClaimVaultUseAttempt>::new()
         .given([started(&a, &id, UseKind::LoginSignIn), signed_in(&a, &id)])
         .when(claim(&a, "worker-a", 0))
-        .then_error(ClaimVaultUseAttemptError::AlreadyCompleted {
-            attempt_id: a.clone(),
-            status: "succeeded",
-        });
+        .then_terminal(AttemptCompletion::Succeeded);
     TestCase::<ClaimVaultUseAttempt>::new()
         .given_no_history()
         .when(claim(&a, "worker-a", 0))

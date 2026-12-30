@@ -5,7 +5,7 @@
 //! separate, idempotent command keyed by the task and its lease epoch, issued
 //! after this one commits.
 
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::board::threads::v1::TaskOutputIntent;
 
 use crate::task::TaskCommand;
@@ -28,7 +28,7 @@ impl Decider for CompleteTaskWithOutputs {
         &self.command.thread_id
     }
 
-    fn decide(state: &ThreadState, command: &Self) -> Result<Decision<Self>, ThreadError> {
+    fn decide(state: Active<'_, ThreadState>, command: &Self) -> Result<Decision<Self>, ThreadError> {
         if !matches!(
             command.command.action,
             ThreadAction::Task {

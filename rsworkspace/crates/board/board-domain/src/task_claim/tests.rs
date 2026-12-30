@@ -25,19 +25,25 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
     let idle = apply(&TaskClaimState::Empty, request.clone()).unwrap();
     assert_eq!(apply(&idle, request.clone()), Err(ClaimError::AlreadyApplied));
     assert_eq!(
-        apply(&idle, ClaimOpened { wait_ms: 1, ..request }),
+        apply(
+            &idle,
+            ClaimOpened {
+                wait_ms: 1,
+                ..request.clone()
+            }
+        ),
         Err(ClaimError::KeyConflict)
     );
     let pinned = apply(&idle, first.clone()).unwrap();
     assert_eq!(apply(&pinned, first.clone()), Err(ClaimError::AlreadyApplied));
     let idle = apply(&pinned, miss).unwrap();
-    assert!(!idle.is_terminal());
+    assert_eq!(idle.terminal_outcome(), None);
     assert_eq!(apply(&idle, first.clone()), Err(ClaimError::InvalidTransition));
     let second = ClaimPinned { attempt: 2, ..first };
     let pinned = apply(&idle, second.clone()).unwrap();
     let win = ClaimWon {
         attempt: 2,
-        thread: second.thread,
+        thread: second.thread.clone(),
     };
     assert_eq!(
         apply(
@@ -49,18 +55,25 @@ fn one_request_can_retry_a_miss_and_has_one_terminal_winner() {
         ),
         Err(ClaimError::InvalidTransition)
     );
-    assert!(!pinned.is_terminal());
+    assert_eq!(pinned.terminal_outcome(), None);
     let won = apply(&pinned, win.clone()).unwrap();
-    assert!(won.is_terminal());
-    assert_eq!(apply(&won, win), Err(ClaimError::AlreadyApplied));
-    assert_eq!(
-        apply(
-            &won,
-            ClaimPinned {
-                attempt: 3,
-                ..Default::default()
-            }
-        ),
-        Err(ClaimError::InvalidTransition)
-    );
+    let expected = WinningClaim { request, pin: second };
+    assert_eq!(won.terminal_outcome().map(Arc::as_ref), Some(&expected));
+    for transition in [
+        Event::from(win),
+        ClaimPinned {
+            attempt: 3,
+            ..Default::default()
+        }
+        .into(),
+    ] {
+        let command = TaskClaimCommand {
+            subject_id: "claim".into(),
+            transition,
+        };
+        assert!(matches!(
+            trogon_decider::evaluate_decision(won.clone(), &command),
+            Err(trogon_decider::DecisionError::AlreadyTerminal(winner)) if *winner == expected
+        ));
+    }
 }

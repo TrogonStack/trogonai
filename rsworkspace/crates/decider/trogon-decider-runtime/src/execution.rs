@@ -25,7 +25,7 @@ use crate::{
     EventType, Events, Evolve, EvolveError, Headers, ReplayBounds, ReplayChunkSize, ReplayCursor, ReplayLimit,
     SnapshotCadence, StreamEvent, WritePrecondition,
 };
-use trogon_decider::{DecisionError, StateSnapshot, evaluate_decision};
+use trogon_decider::{DecisionError, StateSnapshot, TerminalOutcome, evaluate_decision};
 use trogon_semconv::{attribute, metric, span};
 use trogon_std::{NowV7, UuidV7Generator};
 
@@ -119,11 +119,11 @@ pub fn resolve_write_precondition(
     }
 }
 
-fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE>(
-    error: &CommandError<D, EV, RS, RD, A, ET, EE, DE>,
+fn decision_outcome_for_error<D, EV, RS, RD, A, ET, EE, DE, O>(
+    error: &CommandError<D, EV, RS, RD, A, ET, EE, DE, O>,
 ) -> attribute::DecisionOutcome {
     match error {
-        CommandError::Decide(_) => attribute::DecisionOutcome::Rejected,
+        CommandError::AlreadyTerminal(_) | CommandError::Decide(_) => attribute::DecisionOutcome::Rejected,
         CommandError::Overloaded(_) => attribute::DecisionOutcome::Shed,
         CommandError::Unauthorized(_) => attribute::DecisionOutcome::Denied,
         _ => attribute::DecisionOutcome::Faulted,
@@ -453,6 +453,7 @@ pub type CommandResult<C, ReadSnapshotError, ReadStreamError, AppendStreamError>
         CommandEventTypeError<C>,
         CommandEventPayloadEncodeError<C>,
         CommandEventDecodeError<C>,
+        TerminalOutcome<C>,
     >,
 >;
 
@@ -472,7 +473,11 @@ pub enum CommandError<
     EventTypeError,
     PayloadEncodeError,
     DecodeError,
+    Outcome = std::convert::Infallible,
 > {
+    /// The stream had already ended before the command was admitted.
+    #[error("stream already terminal")]
+    AlreadyTerminal(Outcome),
     /// The command could not decide because the domain rejected it.
     #[error("command decision failed: {0}")]
     Decide(#[source] DecideError),
@@ -718,7 +723,9 @@ enum ReplayStreamError<EvolveError, DecodeError> {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError> {
+enum AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError, Outcome> {
+    #[error("stream already terminal")]
+    AlreadyTerminal(Outcome),
     #[error("{0}")]
     Decide(#[source] DecideError),
     #[error("{0}")]
@@ -742,6 +749,7 @@ impl<
     EventTypeError,
     PayloadEncodeError,
     DecodeError,
+    Outcome,
 > From<ReplayStreamError<EvolveError, DecodeError>>
     for CommandError<
         DecideError,
@@ -752,6 +760,7 @@ impl<
         EventTypeError,
         PayloadEncodeError,
         DecodeError,
+        Outcome,
     >
 {
     fn from(error: ReplayStreamError<EvolveError, DecodeError>) -> Self {
@@ -771,7 +780,8 @@ impl<
     EventTypeError,
     PayloadEncodeError,
     DecodeError,
-> From<AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError>>
+    Outcome,
+> From<AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError, Outcome>>
     for CommandError<
         DecideError,
         EvolveError,
@@ -781,12 +791,21 @@ impl<
         EventTypeError,
         PayloadEncodeError,
         DecodeError,
+        Outcome,
     >
 {
     fn from(
-        error: AppendDecisionError<DecideError, EvolveError, AppendStreamError, EventTypeError, PayloadEncodeError>,
+        error: AppendDecisionError<
+            DecideError,
+            EvolveError,
+            AppendStreamError,
+            EventTypeError,
+            PayloadEncodeError,
+            Outcome,
+        >,
     ) -> Self {
         match error {
+            AppendDecisionError::AlreadyTerminal(outcome) => Self::AlreadyTerminal(outcome),
             AppendDecisionError::Decide(error) => Self::Decide(error),
             AppendDecisionError::Evolve(error) => Self::Evolve(error),
             AppendDecisionError::Append(error) => Self::Append(error),
@@ -845,6 +864,7 @@ impl<
     EventTypeError,
     PayloadEncodeError,
     DecodeError,
+    Outcome,
 > From<LoadReplayError<ReadSnapshotError, ReadStreamError>>
     for CommandError<
         DecideError,
@@ -855,6 +875,7 @@ impl<
         EventTypeError,
         PayloadEncodeError,
         DecodeError,
+        Outcome,
     >
 {
     fn from(error: LoadReplayError<ReadSnapshotError, ReadStreamError>) -> Self {
@@ -1566,6 +1587,7 @@ impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
             CommandAppendStreamError<E, C>,
             CommandEventTypeError<C>,
             CommandEventPayloadEncodeError<C>,
+            TerminalOutcome<C>,
         >,
     >
     where
@@ -1585,6 +1607,7 @@ impl<E, C, S, G, A, Auth> CommandExecution<'_, E, C, S, G, A, Auth> {
         );
 
         let (state, events) = evaluate_decision(state, self.command).map_err(|failure| match failure {
+            DecisionError::AlreadyTerminal(outcome) => AppendDecisionError::AlreadyTerminal(outcome),
             DecisionError::Decide(error) => AppendDecisionError::Decide(error),
             DecisionError::Evolve(error) => AppendDecisionError::Evolve(error),
         })?;

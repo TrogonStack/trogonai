@@ -4,7 +4,7 @@ pub use super::heartbeat_error::HeartbeatError;
 use super::state::{self, EvolveError, PeerState};
 use buffa::MessageField;
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::convert::timestamp_from_datetime;
 use trogonai_proto::peers::v1alpha1::{self as proto, PeerEvent};
 
@@ -51,7 +51,8 @@ impl Decider for Heartbeat {
     fn stream_id(&self) -> &PeerId {
         self.attachment.peer_id()
     }
-    fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, HeartbeatError> {
+    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, HeartbeatError> {
+        let state = state.into_state();
         let previous = guard_live_attachment(state, &command.owner, &command.attachment, command.now)?;
         let previous_activity = state
             .active_at

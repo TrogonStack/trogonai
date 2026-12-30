@@ -19,7 +19,7 @@ use super::commands::{
     CloseStageCommand, DestroyStageMaterialCommand, ProtectStagePromotionCommand, RecordStageCleanupDebtCommand,
     StageTokenBundleCommand,
 };
-use super::error::StageStoreError;
+use super::error::{StageCommandError, StageStoreError};
 use super::state::StagedCredentialState;
 use crate::broker_credential_history::{
     CredentialHistoryEvent, CredentialHistoryStore, PromoteTokenSet, ReconnectTokenSet, credential_history_stream_id,
@@ -34,6 +34,7 @@ macro_rules! execute_stage {
             .await;
         match result {
             Ok(result) => Ok(result.stream_position.as_u64()),
+            Err(CommandError::AlreadyTerminal(_)) => Err(StageStoreError::Command(StageCommandError::NotStaged)),
             Err(CommandError::Decide(error)) => Err(StageStoreError::Command(error)),
             Err(CommandError::Append(error)) => Err(match $self.history.inner().classify_append_failure(&error) {
                 AppendFailure::WriteConflict => StageStoreError::Conflict,

@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use buffa::Message;
 use sha2::{Digest, Sha256};
 
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogonai_proto::issues::v1::{
     __buffa::oneof::{transfer_decision::Decision as Outcome, transfer_process_event::Event},
     TransferDecision, TransferEffectConfirmed, TransferLock, TransferProcessDecision, TransferProcessEvent,
@@ -120,6 +120,15 @@ impl TransferProcess {
 
     pub fn reservation_manifest(&self) -> Option<&TransferReservationManifest> {
         self.manifest.as_ref()
+    }
+
+    /// A retry is idempotent only when its evidence matches the completed transfer.
+    pub fn verify_recorded(&self, event: &TransferProcessEvent) -> Result<(), ProcessError> {
+        match self.validate(event.event.as_ref().ok_or(ProcessError::Conflict)?) {
+            Err(ProcessError::AlreadyRecorded) => Ok(()),
+            Err(error) => Err(error),
+            Ok(()) => Err(ProcessError::OutOfOrder),
+        }
     }
 
     fn validate(&self, event: &Event) -> Result<(), ProcessError> {
@@ -326,7 +335,7 @@ impl Decider for RecordTransferProgress {
         self.id.as_str()
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, ProcessError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, ProcessError> {
         let event = command.event.event.as_ref().ok_or(ProcessError::Conflict)?;
         let identity = match event {
             Event::Started(lock) => &lock.transfer_id,
@@ -364,16 +373,19 @@ impl Evolve<TransferProcessEvent> for TransferProcess {
     }
 }
 
-impl DeciderState<TransferProcessEvent> for TransferProcess {
-    fn is_terminal(&self) -> bool {
+impl Terminal for TransferProcess {
+    type Outcome = Outcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         if !self.completed {
-            return false;
+            return None;
         }
         // A completed transfer may still admit a late reservation manifest or cancellation.
-        match self.plan.as_ref().and_then(|plan| plan.decision.decision.as_ref()) {
-            Some(Outcome::Accepted(_)) => self.manifest.is_some() || self.fence.is_none(),
-            Some(Outcome::Rejected(_)) => self.reservation_rejection.is_some(),
-            None => false,
+        let outcome = self.plan.as_ref()?.decision.decision.as_ref()?;
+        match outcome {
+            Outcome::Accepted(_) if self.manifest.is_some() || self.fence.is_none() => Some(outcome),
+            Outcome::Rejected(_) if self.reservation_rejection.is_some() => Some(outcome),
+            _ => None,
         }
     }
 }

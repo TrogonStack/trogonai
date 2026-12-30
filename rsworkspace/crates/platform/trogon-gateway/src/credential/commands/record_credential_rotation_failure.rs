@@ -1,6 +1,6 @@
 use trogon_credential_aggregate::proto::{active_credential_ref, decode_message_field, rotation_failed_to_proto};
 use trogon_credential_domain::{CredentialFailureReason, CredentialKey, CredentialRef};
-use trogon_decider_runtime::{CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
+use trogon_decider_runtime::{Active, CommandSnapshotPolicy, Decider, Decision, FrequencySnapshot, WritePrecondition};
 use trogonai_proto::gateway::credentials::{CredentialStateSnapshotCase, v1};
 
 use super::state::{CredentialDecideError, ensure_recorded_ref};
@@ -34,7 +34,7 @@ impl Decider for RecordCredentialRotationFailure {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         let current = state.state.as_ref().ok_or(CredentialDecideError::MissingState)?;
         let CredentialStateSnapshotCase::RotationPending(rotation) = current else {
             return Err(CredentialDecideError::CredentialRotationNotPending {

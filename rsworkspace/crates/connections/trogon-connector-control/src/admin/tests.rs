@@ -92,7 +92,9 @@ impl AdminMutationStore for BarrierMutations {
 
 fn release_state(command: &PublishRelease) -> ConnectorRelease {
     let state = crate::catalog::ReleaseState::default();
-    let event = match PublishRelease::decide(&state, command).expect("decide") {
+    let event = match PublishRelease::decide(trogon_decider::Active::try_new(&state).expect("active state"), command)
+        .expect("decide")
+    {
         trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
         _ => panic!("unexpected act"),
     };
@@ -102,7 +104,9 @@ fn release_state(command: &PublishRelease) -> ConnectorRelease {
 
 fn app_state(command: &ReserveApp) -> ProviderApp {
     let state = ProviderAppState::default();
-    let event = match ReserveApp::decide(&state, command).expect("decide") {
+    let event = match ReserveApp::decide(trogon_decider::Active::try_new(&state).expect("active state"), command)
+        .expect("decide")
+    {
         trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
         _ => panic!("unexpected act"),
     };
@@ -310,7 +314,9 @@ impl AdminStore for MemoryStore {
                 )),
             ),
         });
-        let event = match UpdateApp::decide(&state, &command).expect("decide") {
+        let event = match UpdateApp::decide(trogon_decider::Active::try_new(&state).expect("active state"), &command)
+            .expect("decide")
+        {
             trogon_decider::Decision::Events(events) => events.into_iter().next().expect("event"),
             _ => panic!("unexpected act"),
         };

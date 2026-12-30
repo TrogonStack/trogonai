@@ -410,7 +410,7 @@ where
         let claim_transition = AttemptTransition::ClaimCallback(claim);
         if let Err(error) = trogon_decider::evaluate_decision(attempt_state.clone(), &claim_transition) {
             return match error {
-                DecisionError::Decide(_) => Ok(CallbackReply::Neutral),
+                DecisionError::AlreadyTerminal(_) | DecisionError::Decide(_) => Ok(CallbackReply::Neutral),
                 DecisionError::Evolve(error) => Err(CallbackError::Internal(error.to_string())),
             };
         }

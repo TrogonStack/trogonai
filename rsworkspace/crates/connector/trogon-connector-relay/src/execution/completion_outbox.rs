@@ -1,4 +1,5 @@
 use std::time::Duration;
+use trogon_decider::Terminal as _;
 
 use async_nats::jetstream::consumer::{AckPolicy, DeliverPolicy, PullConsumer, pull};
 use async_nats::jetstream::{AckKind, Message};
@@ -132,7 +133,7 @@ pub(super) async fn publish_completion(
     timestamp: Timestamp,
 ) -> Result<(), OutboxError> {
     let key = state.key().ok_or(CompletionError::InvalidReceipt)?;
-    let outcome = state.terminal().ok_or(CompletionError::InvalidReceipt)?;
+    let outcome = state.terminal_outcome().ok_or(CompletionError::InvalidReceipt)?;
     let event_id = state.completion_event_id().ok_or(CompletionError::InvalidReceipt)?;
     if event_id != key.completion_event_id() {
         return Err(CompletionError::InvalidReceipt.into());

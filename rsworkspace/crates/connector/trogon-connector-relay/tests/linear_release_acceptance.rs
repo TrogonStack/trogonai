@@ -4,6 +4,7 @@ use std::convert::Infallible;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use trogon_decider::Terminal as _;
 
 use async_nats::ConnectOptions;
 use buffa::Message as _;
@@ -844,7 +845,10 @@ async fn uncertain_send_is_terminal_and_never_retried() {
         .await
         .unwrap();
     assert_eq!(state.phase(), RelayPhase::OutcomeUnknown);
-    assert!(matches!(state.terminal(), Some(TerminalOutcome::OutcomeUnknown { .. })));
+    assert!(matches!(
+        state.terminal_outcome(),
+        Some(TerminalOutcome::OutcomeUnknown { .. })
+    ));
 
     let replay = exec.execute(&invocation, LinearReadRequest, OWNER_FENCE).await.unwrap();
     assert_eq!(

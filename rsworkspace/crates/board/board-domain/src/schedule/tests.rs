@@ -42,7 +42,7 @@ fn scheduled() -> ScheduleState {
 #[test]
 fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
     let first = scheduled().evolve(&ScheduleEvent::Started { due_at_ms: 100 }).unwrap();
-    assert!(!first.is_terminal());
+    assert_eq!(first.terminal_outcome(), None);
     assert_eq!(
         first.clone().evolve(&ScheduleEvent::Canceled),
         Err(ScheduleError::InFlight)
@@ -60,7 +60,7 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
         }),
         Err(ScheduleError::Inactive)
     );
-    assert!(!next.is_terminal());
+    assert_eq!(next.terminal_outcome(), None);
     let finished = next
         .evolve(&ScheduleEvent::Started { due_at_ms: 110 })
         .unwrap()
@@ -69,16 +69,26 @@ fn interval_includes_the_until_deadline_and_rejects_duplicate_completions() {
             message_id: None,
         })
         .unwrap();
-    assert!(finished.is_terminal());
+    assert_eq!(finished.terminal_outcome(), Some(&ScheduleOutcome::Finished));
     let finished = finished.0.unwrap();
     assert_eq!(finished.status, ScheduleStatus::Finished);
     assert_eq!(finished.delivered, 2);
 }
 #[test]
 fn canceled_or_revoked_schedules_never_start_an_occurrence() {
-    for terminal in [ScheduleEvent::Canceled, ScheduleEvent::AccessRevoked] {
+    for (terminal, outcome) in [
+        (ScheduleEvent::Canceled, ScheduleOutcome::Canceled),
+        (ScheduleEvent::AccessRevoked, ScheduleOutcome::AccessRevoked),
+    ] {
         let state = scheduled().evolve(&terminal).unwrap();
-        assert!(state.is_terminal());
+        assert_eq!(state.terminal_outcome(), Some(&outcome));
+        trogon_decider::testing::TestCase::<ScheduleCommand>::new()
+            .given([created(), terminal])
+            .when(ScheduleCommand {
+                id: "schedule".into(),
+                event: ScheduleEvent::Started { due_at_ms: 100 },
+            })
+            .then_terminal(outcome);
         assert_eq!(
             state.evolve(&ScheduleEvent::Started { due_at_ms: 100 }),
             Err(ScheduleError::Inactive)

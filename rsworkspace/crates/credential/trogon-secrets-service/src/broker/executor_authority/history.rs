@@ -5,7 +5,9 @@
 //! owner snapshot exactly aligned with the registration facts that were
 //! authorized.
 
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use std::convert::Infallible;
+
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 
 use super::{AuthoritativeExecutorRegistration, ExecutorProjectScope, ExecutorRegistrationKey};
 
@@ -120,7 +122,8 @@ impl Decider for IssueExecutorRegistration {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         validate_registration(&command.registration)?;
         require_stream_scope(state, &command.registration)?;
         require_expected_revision(state, command.expected_revision)?;
@@ -172,7 +175,8 @@ impl Decider for WithdrawExecutorRegistration {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         let current = match state {
             ExecutorRegistrationState::Missing => return Err(ExecutorRegistrationCommandError::Missing),
             ExecutorRegistrationState::Withdrawn(_) => {
@@ -190,10 +194,12 @@ impl Decider for WithdrawExecutorRegistration {
     }
 }
 
-impl DeciderState<ExecutorRegistrationEvent> for ExecutorRegistrationState {
-    fn is_terminal(&self) -> bool {
+impl Terminal for ExecutorRegistrationState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
         // A withdrawn registration can be reissued at a higher revision.
-        false
+        None
     }
 }
 

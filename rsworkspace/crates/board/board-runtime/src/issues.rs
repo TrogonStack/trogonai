@@ -527,7 +527,7 @@ use std::{
     num::NonZeroU64,
     time::{SystemTime, UNIX_EPOCH},
 };
-use trogon_decider::{Decider, Decision, EventDecode, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, EventDecode, WritePrecondition};
 use trogon_decider_runtime::{
     AppendFailure, CommandError, ConflictRetryLimit, Headers, ReadFrom, ReadStreamRequest, StreamAppend,
     StreamPosition, StreamRead,
@@ -754,7 +754,8 @@ impl Decider for Mutation {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(book: &Book, cmd: &Self) -> Result<Decision<Self>, MutationError> {
+    fn decide(book: Active<'_, Book>, cmd: &Self) -> Result<Decision<Self>, MutationError> {
+        let book = book.into_state();
         let event = Self::issue_event(book, cmd)?;
         let mut record = event.ledger_event().map_err(IssueError::from)?;
         if let Some(attempt) = &cmd.root_attempt {
@@ -789,7 +790,7 @@ impl Decider for Prepared {
     fn stream_id(&self) -> &str {
         STREAM
     }
-    fn decide(_: &Book, cmd: &Self) -> Result<Decision<Self>, std::convert::Infallible> {
+    fn decide(_: Active<'_, Book>, cmd: &Self) -> Result<Decision<Self>, std::convert::Infallible> {
         Ok(Decision::event(cmd.event.clone()))
     }
 }

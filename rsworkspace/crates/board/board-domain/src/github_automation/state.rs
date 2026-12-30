@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
-use trogon_decider::{DeciderState, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve};
+use trogon_decider::{EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal};
 use trogon_decider_runtime::EventIdentity;
 
 use super::constants::{GITHUB_AUTOMATION_EVENT_TYPE, MAX_AUDIT_ENTRIES, MAX_NOTIFICATIONS};
@@ -247,8 +247,10 @@ impl Evolve<GitHubAutomationEvent> for GitHubAutomationState {
     }
 }
 
-impl DeciderState<GitHubAutomationEvent> for GitHubAutomationState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for GitHubAutomationState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }

@@ -1,7 +1,7 @@
 use std::ops::Deref;
 
 use buffa::EnumValue;
-use trogon_decider::{DeciderState, Evolve, StateSnapshot};
+use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::model_access::provider_connections::{state::v1alpha1 as state_v1, v1alpha1};
 
 use super::domain::{CredentialBindingId, ProviderConnectionId, ProviderValidationId};
@@ -19,11 +19,20 @@ impl Default for ProviderConnectionState {
     }
 }
 
-impl DeciderState<v1alpha1::ProviderConnectionEvent> for ProviderConnectionState {
-    fn is_terminal(&self) -> bool {
-        present_connection(&self.0).is_ok_and(|connection| {
-            connection.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Revoked)
-        })
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderConnectionOutcome {
+    Revoked,
+}
+
+impl Terminal for ProviderConnectionState {
+    type Outcome = ProviderConnectionOutcome;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        present_connection(&self.0)
+            .is_ok_and(|connection| {
+                connection.lifecycle.as_known() == Some(v1alpha1::ProviderConnectionLifecycle::Revoked)
+            })
+            .then_some(&ProviderConnectionOutcome::Revoked)
     }
 }
 

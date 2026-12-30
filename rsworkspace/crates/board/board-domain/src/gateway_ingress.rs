@@ -7,7 +7,7 @@
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use trogon_decider::{Decider, DeciderState, Decision, Events, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -443,9 +443,11 @@ impl Evolve<GatewayBindingEvent> for GatewayBindingState {
     }
 }
 
-impl DeciderState<GatewayBindingEvent> for GatewayBindingState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for GatewayBindingState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -481,7 +483,7 @@ impl Decider for BindGatewayLocation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.board_id.trim().is_empty() {
             return Err(GatewayIngressError::InvalidBoard);
         }
@@ -538,7 +540,7 @@ impl Decider for UnbindGatewayLocation {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.stream_id != gateway_binding_stream_id(&command.integration, &command.location) {
             return Err(GatewayIngressError::StreamMismatch);
         }
@@ -814,9 +816,11 @@ impl Evolve<GatewayIngressEvent> for GatewayIngressState {
     }
 }
 
-impl DeciderState<GatewayIngressEvent> for GatewayIngressState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for GatewayIngressState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -925,7 +929,8 @@ impl Decider for RecordGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         if command.delivery.delivery_id.trim().is_empty() || command.retention.is_zero() {
             return Err(GatewayIngressError::InvalidEvent);
         }
@@ -1018,7 +1023,8 @@ impl Decider for DismissGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         if command.stream_id != gateway_poison_stream_id(&command.integration) {
             return Err(GatewayIngressError::StreamMismatch);
         }
@@ -1094,7 +1100,8 @@ impl Decider for ReplayGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         if command.stream_id != gateway_poison_stream_id(&command.integration) {
             return Err(GatewayIngressError::StreamMismatch);
         }
@@ -1162,7 +1169,8 @@ impl Decider for ExpireGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+        let state = state.into_state();
         if command.stream_id != gateway_poison_stream_id(&command.integration) {
             return Err(GatewayIngressError::StreamMismatch);
         }
@@ -1212,7 +1220,7 @@ impl Decider for LocateGatewayPoison {
         &self.stream_id
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         if command.stream_id != gateway_poison_stream_id(&command.integration) {
             return Err(GatewayIngressError::StreamMismatch);
         }

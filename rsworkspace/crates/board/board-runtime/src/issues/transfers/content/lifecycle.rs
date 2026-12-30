@@ -3,7 +3,7 @@ use super::{ContentPhase, TransferContentState};
 use crate::{Family, Store};
 use anyhow::Result;
 use std::collections::BTreeSet;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, Terminal, WritePrecondition};
 use trogon_decider_runtime::{CommandError, CommandExecution, ConflictRetryLimit};
 use trogonai_proto::issues::v1;
 
@@ -66,9 +66,11 @@ impl Evolve<LifecycleEvent> for Lifecycle {
     }
 }
 
-impl DeciderState<LifecycleEvent> for Lifecycle {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for Lifecycle {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -86,7 +88,7 @@ impl Decider for ChangePhase<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: &Lifecycle, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
+    fn decide(state: Active<'_, Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
         let next = cmd.next;
         if state.cancelled.contains(&next.transfer_id) {
             return Err(LifecycleError::Conflict);
@@ -169,7 +171,7 @@ impl Decider for Cancel<'_> {
     fn stream_id(&self) -> &str {
         self.issue
     }
-    fn decide(state: &Lifecycle, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
+    fn decide(state: Active<'_, Lifecycle>, cmd: &Self) -> Result<Decision<Self>, LifecycleError> {
         if state.cancelled.contains(cmd.transfer) {
             return Err(LifecycleError::Recorded);
         }

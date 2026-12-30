@@ -3,7 +3,7 @@ use super::domain::*;
 use super::state::PeerState;
 use super::{MessageError, state};
 use chrono::{DateTime, Utc};
-use trogon_decider::{Decider, Decision, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, WritePrecondition};
 use trogonai_proto::peers::v1alpha1::PeerEvent;
 #[derive(Debug, Clone)]
 pub struct DisposeMessage {
@@ -35,7 +35,8 @@ impl Decider for DisposeMessage {
     fn stream_id(&self) -> &PeerId {
         &self.evidence.recipient
     }
-    fn decide(state: &PeerState, command: &Self) -> Result<Decision<Self>, MessageError> {
+    fn decide(state: Active<'_, PeerState>, command: &Self) -> Result<Decision<Self>, MessageError> {
+        let state = state.into_state();
         super::intake_guard::recipient_evidence(state, &command.evidence, command.now)?;
         if let Some(entry) = state
             .inbox

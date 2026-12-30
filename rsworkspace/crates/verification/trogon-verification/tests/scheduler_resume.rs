@@ -10,8 +10,7 @@ use trogon_decider_runtime::{
 };
 use trogon_nats::test_support::JetStreamTestServer;
 use trogon_scheduler::{
-    CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, ResumeScheduleError, ScheduleEventCase,
-    SchedulerError,
+    CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule, ScheduleEventCase, ScheduleOutcome, SchedulerError,
     commands::domain::{
         Delivery, MessageContent, Schedule, ScheduleEventStatus, ScheduleHeaders, ScheduleId, ScheduleMessage,
     },
@@ -198,7 +197,7 @@ async fn removal_fences_an_already_decided_resume_and_replay_preserves_deletion(
     assert_eq!(recovered.observed, Some(removed.stream_position));
     assert!(matches!(
         recovered.result,
-        Err(CommandError::Decide(ResumeScheduleError::ScheduleDeleted { id: rejected })) if rejected == id
+        Err(CommandError::AlreadyTerminal(ScheduleOutcome::Removed))
     ));
     assert_eq!(
         fresh

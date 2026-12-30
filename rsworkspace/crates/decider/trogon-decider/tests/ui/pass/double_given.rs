@@ -40,8 +40,11 @@ impl Decider for TestCommand {
         "alpha"
     }
 
-    fn decide(state: &Self::State, _command: &Self) -> Result<Decision<Self>, Self::DecideError> {
-        match state {
+    fn decide(
+        state: trogon_decider::Active<'_, Self::State>,
+        _command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
+        match state.into_state() {
             TestState::Disabled => Ok(Decision::event(TestEvent::Removed)),
             _ => Err(TestDecisionError::NotDisabled),
         }
@@ -75,8 +78,10 @@ impl trogon_decider::Evolve<TestEvent> for TestState {
     }
 }
 
-impl trogon_decider::DeciderState<TestEvent> for TestState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider::Terminal for TestState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }

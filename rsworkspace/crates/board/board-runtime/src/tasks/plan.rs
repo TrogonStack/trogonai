@@ -6,7 +6,7 @@ use board_domain::task_plan::{PlanError, RecordTaskPlan, TaskPlanState, plan_id}
 use board_domain::thread::{Content, Labels, ThreadAction, ThreadCommand, ThreadState};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use trogon_decider_runtime::{CommandExecution, Headers};
+use trogon_decider_runtime::{CommandError, CommandExecution, Headers};
 use trogonai_proto::board::tasks::v1::{TaskPlanEvent, TaskPlanRecorded};
 use ulid::Ulid;
 
@@ -28,6 +28,7 @@ pub struct PlanTask {
     pub assignee: Option<String>,
 }
 
+#[cfg(all(test, feature = "test-support"))]
 fn plan_error(error: &anyhow::Error) -> Option<&PlanError> {
     error.chain().find_map(|cause| cause.downcast_ref::<PlanError>())
 }
@@ -262,14 +263,13 @@ impl TaskQueue<'_> {
             .await
         {
             Ok(_) => Ok(Some(command.receipt.threads)),
+            Err(CommandError::AlreadyTerminal(recorded)) => Ok(Some(command.resolve(recorded)?)),
             Err(error) => {
                 let error = anyhow::Error::from(error);
-                match plan_error(&error) {
-                    Some(PlanError::AlreadyRecorded { threads }) => Ok(Some(threads.clone())),
-                    // Surface the refusal on its own, with the same message a recorded receipt gives.
-                    Some(PlanError::KeyConflict) => Err(PlanError::KeyConflict.into()),
-                    _ if is_revision_conflict(&error) => Ok(None),
-                    _ => Err(error),
+                if is_revision_conflict(&error) {
+                    Ok(None)
+                } else {
+                    Err(error)
                 }
             }
         }

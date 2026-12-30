@@ -5,7 +5,7 @@ mod snapshot;
 
 pub use trogon_scheduler_domain::{
     CreateSchedule, CreateScheduleDecideError, EvolveError, PauseSchedule, PauseScheduleError, RemoveSchedule,
-    RemoveScheduleError, ResumeSchedule, ResumeScheduleError,
+    RemoveScheduleError, ResumeSchedule, ResumeScheduleError, ScheduleOutcome,
 };
 
 pub use record_schedule_occurrence::{RecordScheduleOccurrence, RecordScheduleOccurrenceError};

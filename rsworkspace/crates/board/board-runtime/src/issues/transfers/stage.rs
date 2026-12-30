@@ -6,7 +6,7 @@ use buffa::Message;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use trogon_decider::{
-    Decider, DeciderState, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve,
+    Active, Decider, Decision, EventData, EventDecode, EventDecodeOutcome, EventEncode, EventType, Evolve, Terminal,
     WritePrecondition,
 };
 use trogon_decider_nats::{StreamSubject, record_stream_message, subject_current_position};
@@ -143,9 +143,14 @@ impl Evolve<Record> for Prefix {
     }
 }
 
-impl DeciderState<Record> for Prefix {
-    fn is_terminal(&self) -> bool {
-        self.deleted
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct PrefixDeleted;
+
+impl Terminal for Prefix {
+    type Outcome = PrefixDeleted;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        self.deleted.then_some(&PrefixDeleted)
     }
 }
 
@@ -164,8 +169,8 @@ impl Decider for AppendPrefix<'_> {
     fn stream_id(&self) -> &str {
         self.subject
     }
-    fn decide(state: &Prefix, command: &Self) -> Result<Decision<Self>, PrefixError> {
-        if state.deleted || !command.digests.starts_with(&state.entries) {
+    fn decide(state: Active<'_, Prefix>, command: &Self) -> Result<Decision<Self>, PrefixError> {
+        if !command.digests.starts_with(&state.entries) {
             return Err(PrefixError::Divergent);
         }
         if let Some(record) = command.records.get(state.entries.len()) {
@@ -312,7 +317,9 @@ async fn apply(store: &Store, subject: &str, records: &[Record], seal: Option<&s
         {
             Ok(_) => continue,
             Err(CommandError::Decide(PrefixError::Recorded)) => return Ok(()),
-            Err(CommandError::Decide(PrefixError::Divergent)) => return Err(ContentError::Collision.into()),
+            Err(CommandError::Decide(PrefixError::Divergent) | CommandError::AlreadyTerminal(PrefixDeleted)) => {
+                return Err(ContentError::Collision.into());
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -350,10 +357,7 @@ impl Decider for FencePrefix<'_> {
     fn stream_id(&self) -> &str {
         self.subject
     }
-    fn decide(state: &Prefix, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
-        if state.deleted {
-            return Err(PrefixError::Divergent);
-        }
+    fn decide(state: Active<'_, Prefix>, cmd: &Self) -> Result<Decision<Self>, PrefixError> {
         let payload = trogonai_proto::issues::v1::TransferContentFence {
             transfer_id: cmd.transfer_id.into(),
         }
@@ -381,7 +385,9 @@ pub(super) async fn append_fence(store: &Store, subject: &str, transfer_id: &str
         .await
     {
         Ok(_) | Err(CommandError::Decide(PrefixError::Recorded)) => Ok(()),
-        Err(CommandError::Decide(PrefixError::Divergent)) => Err(ContentError::Collision.into()),
+        Err(CommandError::Decide(PrefixError::Divergent) | CommandError::AlreadyTerminal(PrefixDeleted)) => {
+            Err(ContentError::Collision.into())
+        }
         Err(error) => Err(error.into()),
     }
 }

@@ -15,8 +15,8 @@ use trogonai_proto::model_access::provider_connections::v1alpha1::provider_conne
 
 use super::commands::domain::{ProviderConnectionId, ProviderValidationId};
 use super::commands::{
-    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionState,
-    RegisterProviderConnection, RegisterProviderConnectionError, RevokeProviderConnection,
+    ActivateProviderConnection, ActivateProviderConnectionError, EvolveError, ProviderConnectionOutcome,
+    ProviderConnectionState, RegisterProviderConnection, RegisterProviderConnectionError, RevokeProviderConnection,
     RevokeProviderConnectionError,
 };
 use super::history::{LoadedHistory, ProviderConnectionHistory, ProviderConnectionHistoryError, fold_events};
@@ -54,6 +54,8 @@ pub enum ProviderConnectionManagementError {
     },
     #[error("provider connection command id was used for a different operation")]
     CommandConflict,
+    #[error("provider connection has been permanently revoked")]
+    Revoked,
     #[error("provider connection registration was rejected: {0}")]
     Register(#[from] RegisterProviderConnectionError),
     #[error("provider connection activation was rejected: {0}")]
@@ -367,6 +369,9 @@ where
     ProviderConnectionManagementError: From<C::DecideError>,
 {
     let (_, events) = evaluate_decision(state, command).map_err(|error| match error {
+        DecisionError::AlreadyTerminal(ProviderConnectionOutcome::Revoked) => {
+            ProviderConnectionManagementError::Revoked
+        }
         DecisionError::Decide(source) => source.into(),
         DecisionError::Evolve(source) => ProviderConnectionManagementError::Evolve(source),
     })?;

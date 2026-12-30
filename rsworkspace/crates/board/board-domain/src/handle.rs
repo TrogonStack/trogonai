@@ -6,7 +6,7 @@ use crate::board::{BoardStateError, owner_to_proto};
 use crate::watcher::Owner;
 use buffa::MessageField;
 use std::convert::Infallible;
-use trogon_decider::{Decider, DeciderState, Decision, Evolve, StateSnapshot, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Evolve, StateSnapshot, Terminal, WritePrecondition};
 use trogon_decider_runtime::{
     InvalidSnapshotTypeNameError, SnapshotPayloadData, SnapshotPayloadDecode, SnapshotPayloadEncode, SnapshotType,
     SnapshotTypeName,
@@ -77,9 +77,11 @@ impl Evolve<v1::HandleEvent> for HandleState {
     }
 }
 
-impl DeciderState<v1::HandleEvent> for HandleState {
-    fn is_terminal(&self) -> bool {
-        false
+impl Terminal for HandleState {
+    type Outcome = Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -101,7 +103,7 @@ impl Decider for ReserveHandle {
         &self.handle
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &state.holder {
             Some(holder) if holder == &command.holder => Err(HandleError::AlreadyHeld),
             Some(_) => Err(HandleError::AlreadyReserved),
@@ -132,7 +134,7 @@ impl Decider for ReleaseHandle {
         &self.handle
     }
 
-    fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(state: Active<'_, Self::State>, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
         match &state.holder {
             None => Err(HandleError::NotReserved),
             Some(holder) if holder != &command.holder => Err(HandleError::NotOwner),

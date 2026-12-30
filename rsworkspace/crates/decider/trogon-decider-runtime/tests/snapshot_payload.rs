@@ -84,9 +84,11 @@ impl Evolve<Added> for CounterState {
     }
 }
 
-impl trogon_decider_runtime::DeciderState<Added> for CounterState {
-    fn is_terminal(&self) -> bool {
-        false
+impl trogon_decider_runtime::Terminal for CounterState {
+    type Outcome = std::convert::Infallible;
+
+    fn terminal_outcome(&self) -> Option<&Self::Outcome> {
+        None
     }
 }
 
@@ -137,7 +139,10 @@ impl Decider for Add {
         "counter-1"
     }
 
-    fn decide(_state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError> {
+    fn decide(
+        _state: trogon_decider_runtime::Active<'_, Self::State>,
+        command: &Self,
+    ) -> Result<Decision<Self>, Self::DecideError> {
         Ok(Decision::event(Added { amount: command.amount }))
     }
 }

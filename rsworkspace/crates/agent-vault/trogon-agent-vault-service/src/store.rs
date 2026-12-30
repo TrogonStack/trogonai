@@ -8,7 +8,7 @@ use trogon_agent_vault_domain::domain::{AttemptId, GrantId, ItemId, VaultId};
 use trogon_agent_vault_domain::grant::GrantState;
 use trogon_agent_vault_domain::item::ItemState;
 use trogon_agent_vault_domain::vault::VaultState;
-use trogon_decider::{Decider, EvolveError};
+use trogon_decider::{Decider, EvolveError, Terminal};
 use trogon_decider_runtime::EventIdentity;
 use trogon_decider_runtime::{
     AppendFailure, CommandAuthorizer, CommandExecution, CommandId, CommandPrincipal, EventDecode, EventDecodeOutcome,
@@ -131,6 +131,7 @@ pub(crate) async fn run<S, C>(
 where
     C: Decider + Sync + crate::authorization::VaultCommand,
     C::State: Send,
+    <C::State as Terminal>::Outcome: Into<ServiceError>,
     C::DecideError: Refusal,
     C::Event: Clone + EventType + EventIdentity + EventEncode + EventDecode,
     C::StreamId: Display + Sync,
