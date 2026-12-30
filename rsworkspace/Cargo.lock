@@ -9145,6 +9145,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "protoc-gen-trogon-domain"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "buffa",
+ "buffa-codegen",
+ "buffa-descriptor",
+ "proc-macro2",
+ "quote",
+ "trogonai-proto",
+]
+
+[[package]]
 name = "protox"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -16223,6 +16236,7 @@ dependencies = [
  "trogon-dashboard-auth",
  "trogon-github-workflows",
  "trogon-nats",
+ "trogon-scheduler-domain",
  "trogon-std",
  "trogon-workflows",
  "ulid",
@@ -16695,6 +16709,7 @@ dependencies = [
  "futures-util",
  "trogonai-harness-acp",
  "trogonai-harness-config",
+ "trogonai-harness-contracts",
  "trogonai-harness-guest-runtime",
  "trogonai-harness-host",
  "trogonai-harness-session",

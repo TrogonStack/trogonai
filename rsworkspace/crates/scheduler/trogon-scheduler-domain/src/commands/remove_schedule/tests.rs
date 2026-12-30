@@ -1,5 +1,6 @@
 use buffa::{EnumValue, MessageField};
 use trogon_decider::testing::TestCase;
+use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::*;
 use crate::CreateSchedule;
@@ -114,11 +115,11 @@ fn errors_display_user_facing_messages() {
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' does not exist"
     );
     assert_eq!(
-        RemoveScheduleError::MissingStateValue.to_string(),
+        RemoveScheduleError::Lifecycle(LifecycleError::Missing).to_string(),
         "state value is missing"
     );
     assert_eq!(
-        RemoveScheduleError::UnknownStateValue { value: 42 }.to_string(),
+        RemoveScheduleError::Lifecycle(LifecycleError::Unknown(42)).to_string(),
         "unknown state value: 42"
     );
 }
@@ -135,7 +136,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::MissingStateValue);
+        .then_error(RemoveScheduleError::Lifecycle(LifecycleError::Missing));
 
     TestCase::<RemoveSchedule>::new()
         .given_state(state_v1::State {
@@ -147,7 +148,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::UnknownStateValue { value: 123 });
+        .then_error(RemoveScheduleError::Lifecycle(LifecycleError::Unknown(123)));
 
     TestCase::<RemoveSchedule>::new()
         .given_state(state_v1::State {
@@ -159,7 +160,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(remove_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(RemoveScheduleError::UnknownStateValue { value: 0 });
+        .then_error(RemoveScheduleError::Lifecycle(LifecycleError::Unknown(0)));
 }
 
 #[test]

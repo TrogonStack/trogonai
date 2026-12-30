@@ -227,10 +227,6 @@ async fn authority_retained_purge_claims_cleanup_before_a_replica_can_connect() 
     Ok(())
 }
 
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(error_string_comparison, reason = "asserts the injected outage reaches the caller")
-)]
 #[tokio::test]
 async fn authority_post_create_binding_failure_keeps_the_exact_uid_available_for_cleanup() -> TestResult {
     let fixture = fixture(true).await?;

@@ -1,6 +1,6 @@
 use super::{ContextRejected, Engine, Event};
 use crate::{
-    Subscription,
+    Source, Subscription,
     api::{SaveWorkflowRequest, StartRunRequest},
     ingress,
 };
@@ -166,7 +166,7 @@ async fn ingress_setup_failure_retries_while_runs_remain_available() -> Result<(
         Ok::<_, anyhow::Error>(())
     };
     tokio::select! {
-        result = ingress(engine.clone(), Some(subscription), &env) => panic!("ingress stopped the service: {result:?}"),
+        result = ingress(engine.clone(), Some(Source::Events(&subscription)), &env) => panic!("ingress stopped the service: {result:?}"),
         result = timeout(Duration::from_secs(15), probe) => result?,
     }
 }

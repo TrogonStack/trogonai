@@ -21,6 +21,7 @@
         trogonai_embedded_contract_checker,
         trogonai_embedded_contract_approver,
         trogonai_embedded_herdr_hook,
+        trogonai_embedded_hosted_acp,
         trogonai_embedded_otlp_exporter
     ),
     not(trogonai_embedded_precompiled_tool_components)

@@ -1,0 +1,36 @@
+edition = "2024";
+
+package trogonai.domain.v1alpha1;
+
+import "google/protobuf/descriptor.proto";
+
+message MessageOptions {
+  // Select the domain type and Buffa adapters to generate for this message.
+  Model model = 1;
+
+  enum Model {
+    MODEL_UNSPECIFIED = 0;
+    MODEL_COMMAND = 1;
+    MODEL_EVENT = 2;
+    MODEL_VALUE_OBJECT = 3;
+  }
+}
+
+message FieldOptions {
+  // Placement affects only the generated model. The wire field stays nested.
+  Placement placement = 1;
+
+  enum Placement {
+    PLACEMENT_UNSPECIFIED = 0;
+    // Expose an optional child as a separate value on the parent model.
+    PLACEMENT_PARENT = 1;
+  }
+}
+
+extend google.protobuf.MessageOptions {
+  MessageOptions message = 870016 [retention = RETENTION_SOURCE];
+}
+
+extend google.protobuf.FieldOptions {
+  FieldOptions field = 870017 [retention = RETENTION_SOURCE];
+}

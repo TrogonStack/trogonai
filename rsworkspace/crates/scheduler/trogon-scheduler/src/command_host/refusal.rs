@@ -20,7 +20,7 @@ impl Refusal for CreateScheduleDecideError {
     fn reason(&self) -> Option<&'static str> {
         match self {
             Self::AlreadyExists { .. } => Some("SCHEDULE_ALREADY_EXISTS"),
-            Self::DurationConversion { .. } | Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::DurationConversion { .. } | Self::Lifecycle(_) => None,
         }
     }
 }
@@ -30,7 +30,7 @@ impl Refusal for PauseScheduleError {
         match self {
             Self::AlreadyPaused { .. } => Some("SCHEDULE_ALREADY_PAUSED"),
             Self::ScheduleNotFound { .. } => Some("SCHEDULE_NOT_FOUND"),
-            Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::Lifecycle(_) => None,
         }
     }
 }
@@ -41,7 +41,7 @@ impl Refusal for ResumeScheduleError {
             Self::AlreadyActive { .. } => Some("SCHEDULE_ALREADY_ACTIVE"),
             Self::AlreadyCompleted { .. } => Some("SCHEDULE_ALREADY_COMPLETED"),
             Self::ScheduleNotFound { .. } => Some("SCHEDULE_NOT_FOUND"),
-            Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::Lifecycle(_) => None,
         }
     }
 }
@@ -50,7 +50,10 @@ impl Refusal for RemoveScheduleError {
     fn reason(&self) -> Option<&'static str> {
         match self {
             Self::ScheduleNotFound { .. } => Some("SCHEDULE_NOT_FOUND"),
-            Self::MissingStateValue | Self::UnknownStateValue { .. } => None,
+            Self::Lifecycle(_) => None,
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -430,13 +430,6 @@ async fn incomplete_or_mismatched_client_material_never_reaches_a_plaintext_gues
     Ok(())
 }
 
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "asserts the error message never echoes CA material"
-    )
-)]
 #[tokio::test]
 async fn malformed_or_oversized_ca_material_is_refused_without_plaintext_fallback() -> TestResult {
     let pki = Pki::new()?;

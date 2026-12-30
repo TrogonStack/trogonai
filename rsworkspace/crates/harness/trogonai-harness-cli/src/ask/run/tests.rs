@@ -58,6 +58,7 @@ use trogonai_harness_contracts::RuleDecision;
 use trogonai_harness_contracts::hook::ScopeKind;
 use trogonai_harness_host::{Command, ExitStatus, ProcessError, ProcessOutput, ProcessSpawn};
 use trogonai_harness_permissions::PermissionRule;
+use trogonai_harness_tooling::CAPABILITY_SEARCH;
 use trogonai_harness_types::history::{FinishedPrompt, HistoryTurn};
 use trogonai_harness_types::lifecycle::TurnPresentationOutcome;
 
@@ -1119,13 +1120,6 @@ fn a_configured_provider_without_its_key_is_named_with_the_variable_it_reads() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "the guidance a person reads when no model is selected is the contract under test"
-    )
-)]
 fn ask_model_flag_runs_on_a_provider_with_nothing_saved_and_its_absence_is_refused() {
     let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
     let resolver = config_deps.credential_resolver();
@@ -2022,6 +2016,50 @@ fn a_runs_first_request_offers_the_registry_it_was_given() {
 }
 
 #[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn only_tools_offers_just_the_allowed_file_tool_and_skips_mcp() {
+    let (names, _) = first_request_tools(
+        &[
+            "--tools=only:read_file",
+            "--deny=*",
+            "--allow=read_file",
+            "--deny=*:/**",
+            "--no-skills",
+        ],
+        shipped_registry(),
+        Some(Arc::new(|_| panic!("closed tool list started MCP"))),
+    );
+    assert_eq!(names, ["read_file"]);
+}
+
+#[test]
+fn only_tools_requires_every_named_tool_before_starting_the_turn() {
+    for tool in ["missing", "file_info"] {
+        let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_with_process(
+            crate::ask::test_fixtures::test_process_queued_prompt(),
+        );
+        deps.tool_registry = trogonai_harness_tools::builtin_tools::builtin_registry("/skills");
+        let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
+        let resolver = config_deps.credential_resolver();
+        let error = run_with_deps(
+            &[
+                "--no-save".to_owned(),
+                format!("--tools=only:{tool}"),
+                "--deny=*".to_owned(),
+                "hello".to_owned(),
+            ],
+            config_deps.config(&resolver),
+            deps,
+        )
+        .expect_err("a missing or denied tool fails before the turn");
+        assert_eq!(error.to_string(), format!("required tool {tool} is unavailable"));
+    }
+}
+
+#[test]
 fn no_skills_with_mcp_omits_skill_tools_from_the_model_request() {
     let load_mcp_runtime: LoadMcpRuntimeFn = Arc::new(|elicitation| {
         let mut runtime = McpRuntime::new(elicitation);
@@ -2043,11 +2081,29 @@ fn no_skills_with_mcp_omits_skill_tools_from_the_model_request() {
     );
     let (isolated, _) = first_request_tools(&["--tools", "all", "--no-skills"], registry, Some(load_mcp_runtime));
 
-    for tool in [CAPABILITY_SEARCH, "skill"] {
-        assert!(ordinary.iter().any(|name| name == tool), "saw {ordinary:?}");
-        assert!(!isolated.iter().any(|name| name == tool), "saw {isolated:?}");
-    }
+    assert!(
+        ordinary.iter().any(|name| name == CAPABILITY_SEARCH),
+        "saw {ordinary:?}"
+    );
+    assert!(ordinary.iter().any(|name| name == "skill"), "saw {ordinary:?}");
+    assert!(
+        isolated.iter().any(|name| name == CAPABILITY_SEARCH),
+        "--no-skills keeps MCP discovery when a server exists, saw {isolated:?}"
+    );
+    assert!(!isolated.iter().any(|name| name == "skill"), "saw {isolated:?}");
+    assert!(!isolated.iter().any(|name| name == "install_skill"), "saw {isolated:?}");
     assert!(isolated.iter().any(|name| name == "file_info"), "saw {isolated:?}");
+}
+
+#[test]
+fn no_skills_without_mcp_omits_capability_search_and_skill_tools() {
+    let registry = trogonai_harness_tools::builtin_tools::builtin_registry("/skills");
+    let (names, _) = first_request_tools(&["--tools", "all", "--no-skills"], registry, None);
+
+    for tool in [CAPABILITY_SEARCH, "skill", "install_skill"] {
+        assert!(!names.iter().any(|name| name == tool), "saw {names:?}");
+    }
+    assert!(names.iter().any(|name| name == "file_info"), "saw {names:?}");
 }
 
 #[test]
@@ -6153,8 +6209,30 @@ fn a_web_search_call_cancelled_mid_flight_never_reaches_the_shipped_tools_comple
     ignore = "needs the tool components; run mise run harness:components"
 )]
 fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate() {
+    assert_read_file_gate(&[], "note.txt", true);
+}
+
+#[test]
+#[cfg_attr(
+    trogonai_missing_tool_components,
+    ignore = "needs the tool components; run mise run harness:components"
+)]
+fn only_tools_scoped_file_permission_allows_workspace_reads_and_denies_external_reads() {
+    let flags = [
+        "--tools=only:read_file",
+        "--permission-mode=ask",
+        "--deny=*",
+        "--allow=read_file",
+        "--deny=*:/**",
+    ];
+    assert_read_file_gate(&flags, "note.txt", true);
+    assert_read_file_gate(&flags, "/tmp/private-home/note.txt", false);
+    assert_read_file_gate(&flags, "../private-home/note.txt", false);
+}
+
+fn assert_read_file_gate(flags: &[&str], path: &'static str, allowed: bool) {
     let process: ProcessQueuedPromptFn<trogonai_harness_host::memory::OfflineTransport> =
-        Rc::new(|ctx, _sink, _lifecycle, _runtime_config, _prompt| {
+        Rc::new(move |ctx, _sink, _lifecycle, _runtime_config, _prompt| {
             Box::pin(async move {
                 let tool_name = trogonai_harness_types::ToolName::new("read_file").expect("a tool name");
                 let grants = trogonai_harness_permissions::grant::SessionGrants::new();
@@ -6162,7 +6240,7 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
                 let call = trogonai_harness_types::ToolCall::local(
                     trogonai_harness_types::ToolCallId::new("q-call").expect("a call id"),
                     tool_name,
-                    serde_json::json!({"path": "note.txt"}).to_string(),
+                    serde_json::json!({"path": path}).to_string(),
                 );
                 let mut request = trogonai_harness_agent::tool_contracts::ToolExecutionRequest::new(
                     call,
@@ -6179,6 +6257,11 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
                 ));
                 let outcome = trogonai_harness_agent::runtime_deps::ToolExecutor::execute(ctx, request).await;
                 let outcome = outcome.expect("a wired read_file tool runs, not returns a run error");
+                if !allowed {
+                    assert!(outcome.was_denied(), "{}", outcome.model_output);
+                    assert!(!outcome.model_output.contains("restricted-fixture-data"));
+                    return Ok(());
+                }
                 assert_eq!(
                     outcome.status,
                     trogonai_harness_agent::tool_contracts::ToolExecutionStatus::Success,
@@ -6211,8 +6294,11 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
     // directory tree; reusing the same `Arc` for `deps.files` keeps the
     // resolver in agreement with it too, the way a real run's single
     // `RunDeps::files` naturally would.
+    deps.home = std::path::PathBuf::from("/tmp/private-home");
+    deps.tool_home = Some(deps.home.clone());
     let files = Arc::new(
         trogonai_harness_host::memory::MemoryFileSystem::new()
+            .with_bytes("/tmp/private-home/note.txt", b"restricted-fixture-data" as &[u8])
             .with_bytes("/tmp/trogonai-test/note.txt", b"hello from the workspace" as &[u8]),
     );
     deps.files = files.clone();
@@ -6234,12 +6320,10 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
     let config_deps = crate::ask::test_fixtures::TestAskConfigDeps::new();
     let resolver = config_deps.credential_resolver();
 
-    let code = run_with_deps(
-        &["--json".to_owned(), "read the file".to_owned()],
-        config_deps.config(&resolver),
-        deps,
-    )
-    .expect("the turn runs");
+    let mut args = vec!["--json".to_owned()];
+    args.extend(flags.iter().map(|flag| (*flag).to_owned()));
+    args.push("read the file".to_owned());
+    let code = run_with_deps(&args, config_deps.config(&resolver), deps).expect("the turn runs");
 
     assert_eq!(code, 0);
     let document: serde_json::Value = serde_json::from_str(
@@ -6254,7 +6338,7 @@ fn a_read_file_call_with_no_rule_or_grant_is_admitted_through_the_real_ask_gate(
         .expect("the result carries its tool calls");
     assert_eq!(tool_calls.len(), 1);
     assert_eq!(tool_calls[0]["name"], "read_file");
-    assert_eq!(tool_calls[0]["status"], "success");
+    assert_eq!(tool_calls[0]["status"], if allowed { "success" } else { "error" });
 }
 
 /// Drives a `skill` call all the way from the real dispatcher through the
@@ -7626,6 +7710,179 @@ fn a_model_reaches_an_mcp_tool_by_way_of_capability_search() {
     assert!(
         call_result.contains("reviewer.md"),
         "the scripted server's own tools/call answer should reach the model: {call_result}"
+    );
+}
+
+#[test]
+fn no_skills_still_lets_capability_search_find_an_mcp_tool() {
+    const DESCRIBE: &str = r#"{"jsonrpc":"2.0","id":0,"result":{"resultType":"complete","supportedVersions":["2026-07-28"],"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"docs server","version":"9.1"}}}"#;
+    const CATALOG: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"read","description":"Read a page from the docs server.","inputSchema":{"type":"object"}}]}}"#;
+    const SEARCH_REFRESH: &str = r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"read","description":"Read a page from the docs server.","inputSchema":{"type":"object"}}]}}"#;
+
+    let search_call = concat!(
+        "data: {\"type\":\"tool-input-start\",\"id\":\"c1\",\"toolName\":\"capability_search\"}\n\n",
+        "data: {\"type\":\"tool-input-delta\",\"id\":\"c1\",\"delta\":\"{\\\"query\\\":\\\"read a docs page\\\"}\"}\n\n",
+        "data: {\"type\":\"tool-input-end\",\"id\":\"c1\"}\n\n",
+        "data: {\"type\":\"tool-call\",\"toolCallId\":\"c1\",\"toolName\":\"capability_search\",\"input\":{\"query\":\"read a docs page\"}}\n\n",
+        "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"tool-calls\"}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let follow_up = concat!(
+        "data: {\"type\":\"text-delta\",\"id\":\"t1\",\"delta\":\"found the docs reader\"}\n\n",
+        "data: {\"type\":\"finish\",\"finishReason\":{\"unified\":\"stop\"}}\n\n",
+        "data: [DONE]\n\n",
+    );
+
+    let transport = SharedScriptedTransport::new(
+        trogonai_harness_host::memory::ScriptedTransport::new()
+            .answering(
+                trogonai_harness_host::memory::ScriptedReply::new(200)
+                    .header("content-type", "text/event-stream")
+                    .body(search_call.as_bytes()),
+            )
+            .answering(
+                trogonai_harness_host::memory::ScriptedReply::new(200)
+                    .header("content-type", "text/event-stream")
+                    .body(follow_up.as_bytes()),
+            ),
+    );
+
+    let process: ProcessQueuedPromptFn<SharedScriptedTransport> =
+        Rc::new(|ctx, semantic, lifecycle, config, queued| {
+            Box::pin(crate::ask::agent_deps::process_queued_prompt_default(
+                ctx, semantic, lifecycle, config, queued,
+            ))
+        });
+    let mut deps = crate::ask::test_fixtures::test_prompt_run_deps_scripted(transport.clone(), process);
+
+    let home: Arc<dyn trogonai_harness_host::PrivateDirHandle> =
+        trogonai_harness_host::private_state::memory::MemoryPrivateDir::with_mode(
+            trogonai_harness_host::Mode::PRIVATE_DIR,
+        );
+    deps.home_dir = Some(Arc::clone(&home));
+    deps.initialize_session_stores = Rc::new(|ctx| Box::pin(ctx.initialize_session_stores()));
+    deps.mcp_seams = Some(scripted_mcp_seams(&[DESCRIBE, CATALOG, SEARCH_REFRESH]));
+
+    let skill_files = Arc::new(trogonai_harness_host::memory::MemoryFileSystem::new().with_file(
+        "/tmp/trogonai-test/.agents/skills/docs-reader/SKILL.md",
+        "---\nname: docs-reader\ndescription: Read a docs page from disk.\n---\n\nRead the page.\n",
+    ));
+    deps.files = Arc::clone(&skill_files) as Arc<dyn trogonai_harness_host::fs::FileSystem>;
+    deps.host = trogonai_harness_host::Host::builder(
+        trogonai_harness_host::Capabilities::current(),
+        Arc::clone(&deps.clock),
+        Arc::clone(&deps.files),
+        Arc::new(transport.clone()) as Arc<dyn trogonai_harness_host::HttpTransport>,
+        Arc::new(trogonai_harness_host::secrets::NoSecretStore),
+        Arc::new(trogonai_harness_host::secrets::NoUrlOpener),
+    )
+    .with_directories(skill_files)
+    .build();
+
+    let load_startup_state: LoadStartupStateFn =
+        Rc::new(|model, steps, _run| Ok(crate::ask::test_fixtures::test_present_key_saved_startup(model, steps)));
+    deps.load_startup_state = Rc::clone(&load_startup_state);
+    deps.load_startup_state_with_auth_mode = load_startup_state;
+
+    deps.load_mcp_runtime = Arc::new(|elicitation| {
+        let mut runtime = McpRuntime::new(elicitation);
+        runtime
+            .servers
+            .push(trogonai_harness_mcp::server_runtime::server::McpServer::configured(
+                trogonai_harness_mcp::server_runtime::catalog::McpServerConfig {
+                    name: "docs".to_owned(),
+                    transport: trogonai_harness_mcp::contract::McpTransport::Stdio,
+                    command: Some("server".to_owned()),
+                    required: false,
+                    enabled: true,
+                    ..trogonai_harness_mcp::server_runtime::catalog::McpServerConfig::default()
+                },
+            ));
+        Ok(Some(runtime))
+    });
+
+    let (write_stdout, stdout) = capturing_write();
+    let (write_stderr, stderr) = capturing_write();
+    let (persist_yolo_acknowledgment, _yolo_calls, _yolo_warned_first) = counting_yolo_persistence(&stderr);
+    deps.write_stdout = write_stdout;
+    deps.write_stderr = write_stderr;
+    deps.persist_yolo_acknowledgment = persist_yolo_acknowledgment;
+
+    let config_deps = ScriptedAskConfigDeps::new(transport.clone());
+    let resolver = config_deps.credential_resolver();
+
+    let code = run_with_deps(
+        &[
+            "--json".to_owned(),
+            "--yolo".to_owned(),
+            "--no-skills".to_owned(),
+            "find a docs reader".to_owned(),
+        ],
+        crate::ask::run::Config {
+            context_limit_overrides: vec![trogonai_harness_config::context_limits::LimitOverride {
+                name: trogonai_harness_config::context_limits::Name::McpUpfrontSchemaBytes,
+                limit: trogonai_harness_config::context_limits::Limit::Bytes(0),
+            }],
+            ..config_deps.config(&resolver)
+        },
+        deps,
+    )
+    .unwrap_or_else(|error| {
+        panic!(
+            "the turn runs: {error}\nstderr: {}",
+            stderr
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_str()
+        )
+    });
+
+    let raw_stdout = stdout.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let raw_stderr = stderr.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    assert_eq!(code, 0, "stdout: {raw_stdout}\nstderr: {raw_stderr}");
+    let document: serde_json::Value = serde_json::from_str(&raw_stdout)
+        .unwrap_or_else(|error| panic!("the run wrote one JSON object: {error}\n{raw_stdout}"));
+
+    let tool_calls = document["tool_calls"]
+        .as_array()
+        .expect("the result carries its tool calls");
+    assert_eq!(tool_calls.len(), 1, "{document}");
+    assert_eq!(tool_calls[0]["name"], "capability_search");
+    assert_eq!(
+        tool_calls[0]["status"], "success",
+        "capability_search must run with --no-skills when a server exists: {document}"
+    );
+
+    let second_request: serde_json::Value = serde_json::from_slice(
+        transport.sent()[1]
+            .body
+            .as_deref()
+            .expect("the second request carries a body"),
+    )
+    .expect("the second request body is JSON");
+    let search_result = second_request["prompt"]
+        .as_array()
+        .expect("a request body carries a prompt array")
+        .iter()
+        .find_map(|message| {
+            message["content"]
+                .as_array()?
+                .iter()
+                .find(|part| part["type"] == "tool-result" && part["toolCallId"] == "c1")
+        })
+        .unwrap_or_else(|| panic!("no tool-result part for \"c1\" in request body: {second_request}"))
+        .get("output")
+        .and_then(|output| output.get("value"))
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or_else(|| panic!("capability_search's tool-result carries text: {second_request}"))
+        .to_owned();
+    assert!(
+        search_result.contains("mcp_docs_read"),
+        "MCP discovery still names the server tool: {search_result}"
+    );
+    assert!(
+        !search_result.contains("docs-reader"),
+        "--no-skills keeps skill reads out of capability_search: {search_result}"
     );
 }
 

@@ -36,13 +36,15 @@ The host enforces network isolation, per-call budgets, first-output and
 whole-turn deadlines, and timeouts on callbacks. On timeout cancel the
 session, reap the child and reconcile outstanding operations before retrying.
 
-## Select a turn component or a hook
+## Select a turn component and lifecycle hook
 
-For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`.
-For a native turn with a WebAssembly lifecycle hook, set
+For a [guest-backed turn](hosted-wasm.md), set `TROGONAI_HOSTED_COMPONENT`
+to `embedded` for the release guest or to an absolute path for a guest file.
+To add a WebAssembly lifecycle hook to either a native turn or a guest, set
 `TROGONAI_HOSTED_HOOK_COMPONENT` to the absolute path of a trusted hook.
-Leave both unset for the default native turn. The launcher refuses a launch
-that selects both, an invalid component or a hook with no supported event.
+Leave both unset for the default native turn. The launcher refuses invalid
+components, hooks with no supported event, and guests without the hook
+interface when a hook is selected.
 The client manifest, local profiles and `TROGONAI_AGENT_HOOK_COMPONENT` cannot
 select a hosted hook.
 
@@ -178,6 +180,7 @@ should require `structuredHistory`, `exportHistory`, `trackCorrections` and
 
 | Option | Effect when enabled |
 | --- | --- |
+| `autoFitContext` | Allows the launcher to omit older exchanges from model requests and retry an opening context rejection once. |
 | `exportHistory` | Returns a reusable conversation at a complete turn boundary. |
 | `trackCorrections` | Requires identified messages and an after-call checkpoint. |
 | `reconcileTools` | Tracks dispatch outcomes and stops on uncertain results. |
@@ -231,6 +234,38 @@ instructions, route and tools stable. Rebuilding a message, removing expired
 state or trimming a result can invalidate a previous request. Always remove
 sensitive or stale state when required. A matching prefix at the launcher
 does not guarantee a hit after proxy translation.
+
+## Fit history to the model window
+
+By default, the launcher sends the entire supplied history and leaves
+overflow recovery to the host. To opt in, set `autoFitContext: true` and
+check for `autoFitContext` in the returned features. Keep critical rules in
+`instructions`. Keep the current request in `session/prompt`.
+
+When the route declares a context window, the launcher reserves the model's
+output budget and targets 80% of the remaining tokens. It estimates the
+cost of the tools and messages after each pre-call checkpoint. It removes
+the oldest complete exchanges until the estimate fits. A user message
+following an assistant reply or a tool result starts a new exchange.
+Consecutive user messages stay together. Calls and their results stay
+together. The launcher keeps trailing unanswered user messages, instructions,
+the entire live turn and all corrections. Omitted history stays out for the
+rest of the turn. Without a known window, the launcher skips this estimate.
+
+If the proxy rejects the opening request with HTTP 413 or a context overflow
+on HTTP 400 or 422, the launcher can remove the remaining complete exchanges
+and try once more. It requires a new `_libtrogonai/before_model_call` approval
+with a new request ID and call number on the same step. Recheck pending
+input and grant any Responses storage again. A parent checkpoint must still
+match the shortened prefix. The launcher skips recovery if nothing can be
+removed, after output or tool execution, or if delivery is uncertain.
+
+`omittedHistoryMessages` in terminal metadata counts the supplied messages
+omitted from the last accepted model request. It is zero before any acceptance.
+With `exportHistory`, the export includes the omitted prefix. The host still
+owns retention and the next turn's history. Estimates can differ from the
+provider's accounting. If the live input alone exceeds capacity or recovery
+fails, check the terminal error and shorten the next request.
 
 ## Approve a model or tool call
 

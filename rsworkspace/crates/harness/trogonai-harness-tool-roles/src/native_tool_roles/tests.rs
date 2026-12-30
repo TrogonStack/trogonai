@@ -31,13 +31,6 @@ fn embedded_bytes_that_are_not_a_component_are_refused_by_name() {
 }
 
 #[test]
-#[cfg_attr(
-    dylint_lib = "trogon_dylint_lints",
-    expect(
-        error_string_comparison,
-        reason = "that the message a person reads names the cause is the contract under test"
-    )
-)]
 fn a_component_that_does_not_load_says_why() {
     let missing = tempfile::tempdir().expect("a directory").path().join("missing.wasm");
     let cause = std::fs::read(&missing).expect_err("no such file").to_string();

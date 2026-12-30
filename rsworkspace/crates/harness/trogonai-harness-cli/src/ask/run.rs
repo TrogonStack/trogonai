@@ -89,9 +89,9 @@ use trogonai_harness_skills::{
 
 use super::skill_call::RetainedStartupSkills;
 use rustix::termios;
+use trogonai_harness_tooling::Registry as ToolRegistry;
 use trogonai_harness_tooling::limits::OutputLimit;
 use trogonai_harness_tooling::web_search_runtime::WebSearchRuntime;
-use trogonai_harness_tooling::{CAPABILITY_SEARCH, Registry as ToolRegistry};
 use trogonai_harness_types::chat::ImageAttachment;
 use trogonai_harness_types::config::{CredentialSource, ReasoningEffort};
 use trogonai_harness_types::gateway::Credential;
@@ -1325,6 +1325,7 @@ pub struct AskContext<'ctx, T: HttpTransport + Clone + 'static> {
     /// [`crate::ask::mcp_bridge::SelectedDynamicMcpTools`] for why the
     /// permission ladder asks selection rather than existence.
     pub(crate) selected_dynamic_mcp_tools: crate::ask::mcp_bridge::SelectedDynamicMcpTools,
+    pub(crate) no_skills: bool,
 }
 
 impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
@@ -1506,6 +1507,7 @@ impl<'ctx, T: HttpTransport + Clone + 'static> AskContext<'ctx, T> {
             last_recovery_status: RefCell::new(None),
             managed_executions,
             selected_dynamic_mcp_tools: Default::default(),
+            no_skills: false,
         }
     }
 
@@ -2363,6 +2365,11 @@ pub(crate) fn run_with_deps<T: HttpTransport + Clone + 'static>(
         Err(refused) => return handle_options_error(refused, cfg.command_usage, &deps),
     };
 
+    if matches!(parsed.offered_tools, offered_tools::OfferedTools::Only(_)) {
+        // A closed registry cannot include tools discovered after startup.
+        deps.load_mcp_runtime = Arc::new(|_| Ok(None));
+        deps.tool_home = None;
+    }
     parsed.no_color |= deps.environment.var("NO_COLOR").is_some_and(|value| !value.is_empty());
     if interrupt_scope.requested() {
         return Ok(interrupt_scope.exit_code());
@@ -3063,6 +3070,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
         let startup_workspace = startup.workspace_root.clone();
 
         let mut ctx = AskContext::new(cfg, options.deps, workspace_root);
+        ctx.no_skills = options.no_skills;
         let language_roots: Vec<PathBuf> = startup
             .workspace_access
             .scope(startup_workspace.clone())
@@ -3545,7 +3553,7 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             .map_err(|error| io::Error::other(error.to_string()))?;
         ctx.prune_mcp_tools_without_servers(skills_section.omitted_count > 0);
         if options.no_skills {
-            for name in [CAPABILITY_SEARCH, "skill", "install_skill"] {
+            for name in ["skill", "install_skill"] {
                 ctx.deps.tool_registry.remove(&ToolName::from_static(name));
             }
         }
@@ -3576,6 +3584,15 @@ fn run_prompt_internal_with_live_state<T: HttpTransport + Clone + 'static>(
             &ctx.permission_rules,
             ctx.permission_mode,
         );
+        if let offered_tools::OfferedTools::Only(required) = &options.offered_tools
+            && let Some(missing) = required.iter().find(|name| !projection.advertises(name))
+        {
+            ctx.shutdown().await;
+            return Err(io::Error::other(format!(
+                "required tool {} is unavailable",
+                missing.as_str()
+            )));
+        }
         let mut tool_guidance = projection.guidance;
         if let Some(notice) = offered.notice(shell_offered) {
             if !tool_guidance.is_empty() {

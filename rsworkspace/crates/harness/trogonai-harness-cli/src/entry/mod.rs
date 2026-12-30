@@ -33,6 +33,7 @@ mod native_child_output;
 mod native_config;
 pub mod native_mcp_configuration;
 mod native_profile;
+pub mod supervisor;
 // `pub(crate)`: `ask::run`'s tests reach `register_native_web_tools_fetching`
 // through this module to drive the shipped tool registration directly.
 pub mod native_web;

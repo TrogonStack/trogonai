@@ -4,6 +4,8 @@
 use std::net::TcpListener;
 use std::path::Path;
 use std::process::{Command, Output};
+#[cfg(unix)]
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 
@@ -36,16 +38,19 @@ fn command(component: &Path, home: &Path, port: u16) -> Command {
 }
 
 #[test]
-fn a_component_launch_refuses_lifecycle_hooks_it_cannot_run() {
+fn a_component_launch_validates_hook_selection_before_startup() {
     let home = tempfile::tempdir().expect("home");
     let ended = command(Path::new("/hosted.wasm"), home.path(), 9)
-        .env("TROGONAI_HOSTED_HOOK_COMPONENT", "/hook.wasm")
+        .env("TROGONAI_HOSTED_HOOK_COMPONENT", "relative.wasm")
         .output()
         .expect("launch");
     let stderr = String::from_utf8_lossy(&ended.stderr);
     assert!(!ended.status.success());
     assert!(ended.stdout.is_empty());
-    assert!(stderr.contains("cannot run lifecycle hooks"), "{stderr}");
+    assert!(
+        stderr.contains("TROGONAI_HOSTED_HOOK_COMPONENT: expected an absolute component path"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -54,7 +59,7 @@ fn a_component_that_cannot_run_ends_the_launch_without_a_native_turn() {
     let files = tempfile::tempdir().expect("files");
     let garbage = files.path().join("garbage.wasm");
     std::fs::write(&garbage, b"private file").expect("write");
-    let empty = files.path().join("empty.wasm");
+    let empty = files.path().join("trogonai-hosted-acp.wasm");
     // A valid component that exports none of the hosted world.
     std::fs::write(&empty, b"\0asm\x0d\0\x01\0").expect("write");
     let proxy = TcpListener::bind("127.0.0.1:0").expect("proxy");
@@ -107,5 +112,67 @@ fn invalid_guest_limits_stop_before_component_loading() {
             .expect("native launch");
         assert!(!native.status.success());
         assert!(String::from_utf8_lossy(&native.stderr).contains("limits require TROGONAI_HOSTED_COMPONENT"));
+    }
+}
+
+#[test]
+fn invalid_process_deadlines_fail_before_loading_the_guest() {
+    let home = tempfile::tempdir().expect("home");
+    for value in ["", "0", "-1", "+2", "18446744073709551616", "private value"] {
+        let output = command(Path::new("/missing.wasm"), home.path(), 9)
+            .env("TROGONAI_HOSTED_PROCESS_TIMEOUT_MS", value)
+            .output()
+            .expect("launch");
+        let error = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(error.contains("TROGONAI_HOSTED_PROCESS_TIMEOUT_MS"), "{error}");
+        assert!(!error.contains("private value"));
+        assert!(output.stdout.is_empty());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn the_process_deadline_interrupts_a_blocked_component_load() {
+    let home = tempfile::tempdir().expect("home");
+    let pipe = home.path().join("guest.wasm");
+    assert!(Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success());
+    let proxy = TcpListener::bind("127.0.0.1:0").expect("proxy");
+    proxy.set_nonblocking(true).expect("nonblocking");
+    let mut child = command(&pipe, home.path(), proxy.local_addr().expect("address").port())
+        .env("TROGONAI_HOSTED_PROCESS_TIMEOUT_MS", "200")
+        .spawn()
+        .expect("launch");
+    let started = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait().expect("child status") {
+            assert_eq!(status.code(), Some(124));
+            assert!(started.elapsed() >= Duration::from_millis(150));
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(15) {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the process remained blocked while loading the component");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(proxy.accept().is_err());
+}
+
+#[test]
+fn embedded_requires_a_bundled_guest_and_enforces_fuel() {
+    let home = tempfile::tempdir().expect("home");
+    let output = command(Path::new("embedded"), home.path(), 9)
+        .env("TROGONAI_HOSTED_COMPONENT_FUEL", "1")
+        .output()
+        .expect("launch");
+    assert!(!output.status.success());
+    assert!(output.stdout.is_empty());
+    let error = String::from_utf8_lossy(&output.stderr);
+    if cfg!(trogonai_embedded_hosted_acp) {
+        assert!(error.contains("hosted guest fuel exhausted"), "{error}");
+    } else {
+        assert!(error.contains("no embedded hosted component"), "{error}");
     }
 }

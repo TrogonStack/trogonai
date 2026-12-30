@@ -59,7 +59,8 @@ class AdmissionTests(unittest.TestCase):
         self.assertNotIn(".then_some(&ScheduleOutcome::Removed)", bypass)
         self.assertEqual(bypass, mutation(WORKSPACE / EVOLVE, "acceptDeleted"))
         decision = mutation(WORKSPACE / DECIDE, "acceptDeleted")
-        self.assertIn("| state_v1::StateValue::STATE_VALUE_DELETED", decision)
+        self.assertIn("Lifecycle::Deleted => Ok(Decision::event(", decision)
+        self.assertNotIn("Lifecycle::Missing | Lifecycle::Deleted", decision)
 
 
 class InputTests(unittest.TestCase):

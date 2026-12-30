@@ -43,6 +43,22 @@ async ABI.
 The terminal guest streams provider conversations, renders history, and supports
 cancellation and session resume. Its shared agent driver advertises admitted host
 tools, dispatches model tool calls, and presents approval and question workflows.
+The native workspace command streams bounded stdout and stderr to the terminal.
+The terminal masks complete lines before display and closes the stream on
+cancellation. Other hosts can return the final result without sending chunks.
+With `--lsp-component`, the terminal offers the `lsp` tool when the host opens
+a language session for the workspace. Definition, references and hover accept
+one-based lines and character columns from symbol results. The language server
+reads the files. The terminal checks diagnostics after successful writes and edits.
+The native launcher grants a journal to one resumed session with
+`terminal <component> --native --terminal-journal --configuration '{"resume":{"id":"session-7"}}'`.
+The session must exist in the native session store. The host selects the journal
+under the profile's private `terminal-journals` directory by workspace and session.
+With a host-issued `JournalAuthority`, the terminal opens `guest-journal` for
+the active session and records saved turns, including interrupted turns.
+Before each prompt, it checks the journal against canonical session history.
+A mismatch or unfinished journal requires recovery by the host. The terminal
+does not resume in-flight tool calls from this journal.
 Built-guest acceptance covers file reads, retained write/edit previews,
 approval and denial, question answers, cancellation, and stale-preview refusal.
 These journeys do not establish terminal child-agent completion or every tool-role
@@ -99,12 +115,38 @@ for hooks. The legacy `mcp-server` world has no loader. The `core` and
 `terminal` guests use separate host imports for the configured MCP client
 and workspace context. Neither import grants direct filesystem access.
 
-The Wasmtime command-line runner leaves the MCP client unavailable. An
-embedding host can create a channel with `McpBrokerHandle::channel`, install
-the handle with `HostState::with_mcp_broker` and run a native task that
-answers the owner's requests. With that grant, the terminal can browse
-resources and prompts on configured servers. Server configuration and
-authentication stay with the host.
+The Wasmtime runner grants no MCP access by default. The `core`, `terminal`
+and `headless` worlds accept `--native --mcp-stdio-config /absolute/grant.json`
+once. The host reads up to 64 KiB of JSON. A grant for a local tool server
+looks like this.
+
+```json
+{
+  "name": "local",
+  "program": "/opt/tools/bin/local-mcp",
+  "args": ["--stdio"],
+  "pass_env": ["LOCAL_MCP_TOKEN"]
+}
+```
+
+Trust the grant file and executable as native code. The launcher runs the
+absolute program directly with the host user's permissions. It passes only
+the environment variables named in `pass_env`. Missing or empty bindings fail
+startup. Omit `args` and `pass_env` for empty lists. Keep credentials out of
+the file and arguments.
+
+The launcher owns one stdio connection for the lifetime of the guest.
+It initializes the server with MCP 2025-11-25 and requires the tools
+capability. It supports tool discovery, selection, argument validation,
+calls and tool catalog watches. The host checks the catalog before each
+call. A definition change or list-change notification invalidates old
+selections. Dropping the call stream requests cancellation. The host
+shuts down the server when the guest exits.
+
+Remote transports, interactive input, resources and prompts require an
+embedding host with a suitable broker owner. Embedders can create a channel
+with `McpBrokerHandle::channel`, install the handle with
+`HostState::with_mcp_broker` and run a native task to answer requests.
 
 `trogonai-harness-wasmtime-host core --provider-component <path.wasm>` installs a
 `stream-provider` component as the guest's provider in place of the host's
@@ -570,9 +612,9 @@ durability or recovery from every crash point; see
   loaders before they ship.
 - The `language-server` role is served by `trogonai-harness-host-native`
   (`language_services::LspComponent`, selected by `TROGONAI_AGENT_LSP_COMPONENT`)
-  and by the native `core` runner through `--lsp-component`. That runner
-  uses the native adapter to supply `language-sessions` to the guest. The
-  generic role loader and the terminal runner refuse this selection. Its `process`
+  and by the native `core` and `terminal` runners through `--lsp-component`.
+  Both runners use the native adapter to supply `language-sessions` to the guest.
+  The generic role loader refuses this selection. Its `process`
   import is a separate policy from `process-tool`'s: only commands exactly equal
   to the host's own configured servers start, in a directory inside a workspace
   root; their input stays open for repeated writes; output streams with

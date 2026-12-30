@@ -89,19 +89,21 @@ def extract(tools, workspace, crate, output):
 def mutation(path, control):
     text = path.read_text()
     if control in ("admitDeleted", "acceptDeleted") and path.name == EVOLVE.name:
-        old = """(self.state == Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_DELETED)))
-            .then_some(&ScheduleOutcome::Removed)"""
+        old = "matches!(self.lifecycle(), Ok(Lifecycle::Deleted)).then_some(&ScheduleOutcome::Removed)"
         new = "None"
     elif control == "acceptDeleted":
-        old = "Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED) => {"
-        new = "Some(state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED | state_v1::StateValue::STATE_VALUE_DELETED) => {"
+        old = "Lifecycle::Missing | Lifecycle::Deleted =>"
+        new = """Lifecycle::Deleted => Ok(Decision::event(ScheduleEvent::from(ScheduleResumed {
+                id: command.id.clone(),
+            }))),
+            Lifecycle::Missing =>"""
     elif control == "reviveDeleted":
         old = """Some(ScheduleEventCase::ScheduleResumed(_)) => {
-            if current_state == state_v1::StateValue::STATE_VALUE_DELETED {
-                state_v1::StateValue::STATE_VALUE_DELETED"""
-        new = old.rsplit("::", 1)[0] + "::STATE_VALUE_PRESENT_ENABLED"
+            if current_state == Lifecycle::Deleted {
+                Lifecycle::Deleted"""
+        new = old.rsplit("::", 1)[0] + "::PresentEnabled"
     elif control == "rejectAll":
-        old, new = "if state.completed == Some(true)", "if true"
+        old, new = "self.0.completed == Some(true)", "true"
     elif control == "wrongField":
         old, new = "put_string_field(1u32,", "put_string_field(2u32,"
     else:

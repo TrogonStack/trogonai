@@ -1,16 +1,28 @@
-use buffa::{EnumValue, MessageField};
+use buffa::MessageField;
 use std::ops::Deref;
 use trogon_decider::{Evolve, StateSnapshot, Terminal};
 use trogonai_proto::scheduler::schedules::{ScheduleEventCase, ScheduleStatusKind, state_v1, v1};
+
+use super::domain::{Lifecycle, LifecycleError};
 
 #[repr(transparent)]
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScheduleState(state_v1::State);
 
+impl ScheduleState {
+    pub(super) fn lifecycle(&self) -> Result<Lifecycle, LifecycleError> {
+        Lifecycle::from_wire(self.0.state)
+    }
+
+    pub(super) fn is_completed(&self) -> bool {
+        self.0.completed == Some(true)
+    }
+}
+
 impl Default for ScheduleState {
     fn default() -> Self {
         Self(state_v1::State {
-            state: Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_MISSING)),
+            state: Some(state_v1::StateValue::from(Lifecycle::Missing).into()),
             last_occurrence_at: MessageField::default(),
             last_occurrence_sequence: None,
             schedule: MessageField::default(),
@@ -37,8 +49,7 @@ impl Terminal for ScheduleState {
     type Outcome = ScheduleOutcome;
 
     fn terminal_outcome(&self) -> Option<&Self::Outcome> {
-        (self.state == Some(EnumValue::from(state_v1::StateValue::STATE_VALUE_DELETED)))
-            .then_some(&ScheduleOutcome::Removed)
+        matches!(self.lifecycle(), Ok(Lifecycle::Deleted)).then_some(&ScheduleOutcome::Removed)
     }
 }
 
@@ -74,8 +85,6 @@ impl StateSnapshot for ScheduleState {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum EvolveError {
-    #[error("protobuf state is missing its state value")]
-    MissingStateValue,
     #[error("protobuf schedule created event is missing schedule")]
     MissingSchedule,
     #[error("protobuf schedule created event is missing status")]
@@ -86,34 +95,12 @@ pub enum EvolveError {
     MissingOccurrenceAt,
     #[error("protobuf schedule occurrence event is missing occurrence_sequence")]
     MissingOccurrenceSequence,
-    #[error("protobuf state '{value}' is unknown")]
-    UnknownStateValue { value: i32 },
+    #[error(transparent)]
+    Lifecycle(#[from] LifecycleError),
 }
 
-pub fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
-    let Some(value) = state.state.as_ref() else {
-        return Err(EvolveError::MissingStateValue);
-    };
-    let Some(current_state) = value.as_known() else {
-        return Err(EvolveError::UnknownStateValue { value: value.to_i32() });
-    };
-    let current_state = match current_state {
-        state_v1::StateValue::STATE_VALUE_MISSING
-        | state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED
-        | state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED
-        | state_v1::StateValue::STATE_VALUE_DELETED => current_state,
-        state_v1::StateValue::STATE_VALUE_UNSPECIFIED => {
-            return Err(EvolveError::UnknownStateValue {
-                value: current_state as i32,
-            });
-        }
-    };
-
-    let mut last_occurrence_at = state.last_occurrence_at.clone();
-    let mut last_occurrence_sequence = state.last_occurrence_sequence;
-    let mut schedule = state.schedule.clone();
-    let mut pending_occurrence_at = state.pending_occurrence_at.clone();
-    let mut completed = state.completed;
+pub fn evolve(mut state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state_v1::State, EvolveError> {
+    let current_state = Lifecycle::from_wire(state.state)?;
 
     let next_state = match &event.event {
         Some(ScheduleEventCase::ScheduleCreated(inner)) => {
@@ -124,38 +111,38 @@ pub fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state
             }
             let status = inner.status.as_option().ok_or(EvolveError::MissingStatus)?;
             let status_kind = status.kind.as_ref().ok_or(EvolveError::MissingStatus)?;
-            last_occurrence_at = MessageField::default();
-            last_occurrence_sequence = None;
-            pending_occurrence_at = MessageField::default();
-            completed = None;
-            schedule = inner.schedule.clone();
-            if current_state == state_v1::StateValue::STATE_VALUE_DELETED {
-                state_v1::StateValue::STATE_VALUE_DELETED
+            state.last_occurrence_at = MessageField::default();
+            state.last_occurrence_sequence = None;
+            state.pending_occurrence_at = MessageField::default();
+            state.completed = None;
+            state.schedule = inner.schedule.clone();
+            if current_state == Lifecycle::Deleted {
+                Lifecycle::Deleted
             } else if matches!(status_kind, ScheduleStatusKind::Paused(_)) {
-                state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED
+                Lifecycle::PresentDisabled
             } else {
-                state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED
+                Lifecycle::PresentEnabled
             }
         }
         Some(ScheduleEventCase::ScheduleRemoved(_)) => {
-            pending_occurrence_at = MessageField::default();
-            state_v1::StateValue::STATE_VALUE_DELETED
+            state.pending_occurrence_at = MessageField::default();
+            Lifecycle::Deleted
         }
         Some(ScheduleEventCase::SchedulePaused(_)) => {
-            if current_state == state_v1::StateValue::STATE_VALUE_DELETED {
-                state_v1::StateValue::STATE_VALUE_DELETED
+            if current_state == Lifecycle::Deleted {
+                Lifecycle::Deleted
             } else {
-                state_v1::StateValue::STATE_VALUE_PRESENT_DISABLED
+                Lifecycle::PresentDisabled
             }
         }
         Some(ScheduleEventCase::ScheduleResumed(_)) => {
-            if current_state == state_v1::StateValue::STATE_VALUE_DELETED {
-                state_v1::StateValue::STATE_VALUE_DELETED
+            if current_state == Lifecycle::Deleted {
+                Lifecycle::Deleted
             } else {
                 // Resume is the boundary that discards an unrecorded paused wakeup
                 // so scheduling can re-arm from durable occurrence progress.
-                pending_occurrence_at = MessageField::default();
-                state_v1::StateValue::STATE_VALUE_PRESENT_ENABLED
+                state.pending_occurrence_at = MessageField::default();
+                Lifecycle::PresentEnabled
             }
         }
         Some(ScheduleEventCase::ScheduleOccurrenceRecorded(inner)) => {
@@ -163,13 +150,13 @@ pub fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state
                 .occurrence_at
                 .as_option()
                 .ok_or(EvolveError::MissingOccurrenceAt)?;
-            last_occurrence_at = MessageField::some(occurrence_at.clone());
-            last_occurrence_sequence = Some(
+            state.last_occurrence_at = MessageField::some(occurrence_at.clone());
+            state.last_occurrence_sequence = Some(
                 inner
                     .occurrence_sequence
                     .ok_or(EvolveError::MissingOccurrenceSequence)?,
             );
-            pending_occurrence_at = MessageField::default();
+            state.pending_occurrence_at = MessageField::default();
             current_state
         }
         Some(ScheduleEventCase::ScheduleOccurrenceScheduled(inner)) => {
@@ -177,25 +164,19 @@ pub fn evolve(state: state_v1::State, event: &v1::ScheduleEvent) -> Result<state
                 .occurrence_at
                 .as_option()
                 .ok_or(EvolveError::MissingOccurrenceAt)?;
-            pending_occurrence_at = MessageField::some(occurrence_at.clone());
+            state.pending_occurrence_at = MessageField::some(occurrence_at.clone());
             current_state
         }
         Some(ScheduleEventCase::ScheduleCompleted(_)) => {
-            pending_occurrence_at = MessageField::default();
-            completed = Some(true);
+            state.pending_occurrence_at = MessageField::default();
+            state.completed = Some(true);
             current_state
         }
         None => return Err(EvolveError::UnsupportedEvent),
     };
 
-    Ok(state_v1::State {
-        state: Some(EnumValue::from(next_state)),
-        last_occurrence_at,
-        last_occurrence_sequence,
-        schedule,
-        pending_occurrence_at,
-        completed,
-    })
+    state.state = Some(state_v1::StateValue::from(next_state).into());
+    Ok(state)
 }
 
 #[cfg(test)]

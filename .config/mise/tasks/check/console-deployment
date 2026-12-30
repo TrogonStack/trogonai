@@ -12,7 +12,7 @@ assert_manifest() {
   yq eval --exit-status "$1" "$2" >/dev/null
 }
 
-# The chart owns only the two Console processes and one HTTPS Service.
+# The default chart runs the Console and relay behind one HTTPS Service.
 check_console() {
   local manifest="$1"
   shift
@@ -151,6 +151,8 @@ assert_dashboard() {
 assert_dashboard "${work}/default.yaml" provider-settings,board
 helm template ci "${chart}" -f "${values}" --set-string console.board.upstreamUrl= > "${work}/without-board.yaml"
 assert_dashboard "${work}/without-board.yaml" provider-settings
+assert_manifest 'select(.kind == "ConfigMap") | .data | has("TROGONAI_WORKFLOWS_UPSTREAM_URL") == false' "${work}/default.yaml"
+assert_manifest 'select(.kind == "Deployment") | .spec.template.spec | has("initContainers") == false' "${work}/default.yaml"
 
 # The published example needs only the Console image. Its relay owns sign-in.
 yq eval '{"serviceImage": .serviceImage}' "${values}" > "${work}/image.yaml"
@@ -287,6 +289,31 @@ reject_render() {
 reject_values() {
   reject_render -f "${values}" "$@"
 }
+
+workflows="${chart}/ci/workflows-values.yaml"
+helm lint --strict "${chart}" -f "${values}" -f "${workflows}"
+helm template ci "${chart}" -f "${values}" -f "${workflows}" > "${work}/workflows.yaml"
+helm template ci "${chart}" "${direct[@]}" -f "${workflows}" --set-string console.board.upstreamUrl= \
+  --set workflows.port=8931 --set-string workflows.nats.url=tls://nats.example.invalid:4222 \
+  --set-string workflows.nats.credentialsSecret.name=workflow-subscription > "${work}/scheduled.yaml"
+kubeconform -strict -summary "${work}/workflows.yaml" "${work}/scheduled.yaml"
+assert_dashboard "${work}/workflows.yaml" provider-settings,board,workflows
+assert_dashboard "${work}/scheduled.yaml" provider-settings,workflows
+for config in workflows scheduled; do
+  yq eval-all -o=json '[.]' "${work}/${config}.yaml" > "${work}/${config}.json"
+done
+node "${chart}/ci/check-workflows.mjs" "${work}"
+reject_values --set workflows.enabled=true
+for key in existingClaim configSecret agentSettingsSecret image.tag image.digest; do
+  reject_values -f "${workflows}" --set-string "workflows.${key}="
+done
+reject_values -f "${workflows}" --set workflows.port=8316
+reject_values -f "${workflows}" --set workflows.port=8443
+reject_values -f "${workflows}" --set-string workflows.nats.credentialsSecret.name=workflow-subscription
+reject_values -f "${workflows}" --set-string workflows.nats.url=tls://nats.example.invalid:4222
+reject_values -f "${workflows}" --set-string workflows.nats.url=tls://nats.example.invalid:4222 \
+  --set-string workflows.nats.credentialsSecret.name=existing-console-nats
+reject_values -f "${workflows}" --set-string 'extraEnv[0].name=TROGONAI_WORKFLOWS_UPSTREAM_URL'
 
 reject_render "${direct[@]}" --set relay.oidc.clientId=
 reject_render "${direct[@]}" --set relay.oidc.clientRole=member

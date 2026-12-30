@@ -20,8 +20,8 @@ func main() {
 			Handler: checkutil.NewMethodRuleHandler(checkHTTPVersion, checkutil.WithoutImports()),
 		},
 		{
-			ID:      "NATS_RPC_SINGLE_SUBJECT",
-			Purpose: "Allow at most one NATS subject layout per service and one override per RPC.",
+			ID:      "NATS_RPC_SUBJECTS",
+			Purpose: "Require known NATS subject layouts and concrete RPC subjects.",
 			Type:    check.RuleTypeLint,
 			Handler: check.RuleHandlerFunc(checkNATSSubjects),
 		},

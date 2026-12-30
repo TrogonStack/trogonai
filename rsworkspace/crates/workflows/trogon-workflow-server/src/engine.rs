@@ -134,9 +134,13 @@ impl Engine {
                         }
                     }
                 };
+                let connector: &dyn Connector = match &job.trigger {
+                    Trigger::Delivery(event) if crate::schedule::is_occurrence(event) => &crate::schedule::Scheduler,
+                    _ => self.connector.as_ref(),
+                };
                 let result = self
                     .journal
-                    .handle(&job.plan, start, &job.profile, &sessions, self.connector.as_ref());
+                    .handle(&job.plan, start, &job.profile, &sessions, connector);
                 // A replay after a lost catalog update no longer carries the original input error.
                 if result.is_err()
                     && matches!(job.trigger, Trigger::Delivery(_))

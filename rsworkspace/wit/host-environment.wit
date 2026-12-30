@@ -81,6 +81,21 @@ interface url-opener {
 
 interface terminal-host {
   use types.{terminal-size};
+  use host-tools.{tool-call, tool-result, tool-error};
+
+  /// A grant is still checked against the active session by guest-journal.open.
+  journal-granted: async func() -> bool;
+
+  variant command-event {
+    stdout(list<u8>),
+    stderr(list<u8>),
+    truncated,
+    finished(tool-result),
+  }
+
+  /// Only the admitted workspace command may run here. Closing the reader
+  /// abandons the invocation. Each stream has at most one final result.
+  run-command: async func(request: tool-call) -> result<stream<result<command-event, tool-error>>, tool-error>;
 
   /// One-based cursor cell. Both coordinates are at least 1.
   record cursor {

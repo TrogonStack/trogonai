@@ -92,7 +92,7 @@ pub enum ReconcileError {
     UnrecoverableCheckpoint { schedule_id: ScheduleId },
     #[error("schedule request failed: {source}")]
     ScheduleRequest {
-        #[source]
+        #[from]
         source: ScheduleRequestError,
     },
 }
@@ -218,8 +218,7 @@ fn reconcile_occurrence_recorded(
         &current.delivery,
         &current.message,
     )
-    .and_then(|request| request.with_expiry(expired))
-    .map_err(|source| ReconcileError::ScheduleRequest { source })?;
+    .and_then(|request| request.with_expiry(expired))?;
 
     Ok(Reconciliation {
         action: ReconcileAction::Dispatch(dispatch),
@@ -257,8 +256,7 @@ fn reconcile_occurrence_scheduled(
         });
     }
 
-    let request = ScheduleRequest::build_rrule_wakeup(schedule_id, occurrence_at)
-        .map_err(|source| ReconcileError::ScheduleRequest { source })?;
+    let request = ScheduleRequest::build_rrule_wakeup(schedule_id, occurrence_at)?;
 
     Ok(Reconciliation {
         action: ReconcileAction::Publish(request),
@@ -392,7 +390,7 @@ fn decide_enabled(
     delivery: &Delivery,
     now: DateTime<Utc>,
 ) -> Result<(ReconcileAction, ScheduleStatus, ReconcileOutcome), ReconcileError> {
-    ensure_delivery_outside_scheduler(delivery).map_err(|source| ReconcileError::ScheduleRequest { source })?;
+    ensure_delivery_outside_scheduler(delivery)?;
     Ok((
         ReconcileAction::ArmNext {
             schedule_id: schedule_id.clone(),

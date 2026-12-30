@@ -1,5 +1,6 @@
 use buffa::{EnumValue, MessageField};
 use trogon_decider::testing::TestCase;
+use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::*;
 use crate::CreateSchedule;
@@ -161,11 +162,11 @@ fn errors_display_user_facing_messages() {
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' has already completed its recurrence"
     );
     assert_eq!(
-        ResumeScheduleError::MissingStateValue.to_string(),
+        ResumeScheduleError::Lifecycle(LifecycleError::Missing).to_string(),
         "state value is missing"
     );
     assert_eq!(
-        ResumeScheduleError::UnknownStateValue { value: 42 }.to_string(),
+        ResumeScheduleError::Lifecycle(LifecycleError::Unknown(42)).to_string(),
         "unknown state value: 42"
     );
 }
@@ -182,7 +183,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::MissingStateValue);
+        .then_error(ResumeScheduleError::Lifecycle(LifecycleError::Missing));
 
     TestCase::<ResumeSchedule>::new()
         .given_state(state_v1::State {
@@ -194,7 +195,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::UnknownStateValue { value: 123 });
+        .then_error(ResumeScheduleError::Lifecycle(LifecycleError::Unknown(123)));
 
     TestCase::<ResumeSchedule>::new()
         .given_state(state_v1::State {
@@ -206,7 +207,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(resume_job_command("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(ResumeScheduleError::UnknownStateValue { value: 0 });
+        .then_error(ResumeScheduleError::Lifecycle(LifecycleError::Unknown(0)));
 }
 
 #[test]

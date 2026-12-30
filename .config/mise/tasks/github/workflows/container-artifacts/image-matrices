@@ -49,8 +49,8 @@ def configure_image(path):
         raise ValueError("binaries must have distinct output names")
 
     tools = data.get("tools", ["rust"])
-    if tools not in (["rust"], ["rust", "buf"]):
-        raise ValueError("tools must be [rust] or [rust, buf]")
+    if tools not in (["rust"], ["rust", "buf"], ["rust", "buf", "github:bytecodealliance/wasm-tools"]):
+        raise ValueError("tools must be rust, rust with buf, or rust with buf and wasm-tools")
 
     return {"service": service, "tooling": False}, [
         {

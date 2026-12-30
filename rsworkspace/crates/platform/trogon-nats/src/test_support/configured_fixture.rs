@@ -248,6 +248,13 @@ async fn start_container(
     .map_err(ConfiguredFixtureStartupError::from)
 }
 
+#[cfg_attr(
+    dylint_lib = "trogon_dylint_lints",
+    allow(
+        serde_json_macro,
+        reason = "the fixture records a single redacted failure document matching the external test runner schema"
+    )
+)]
 fn retain_startup_diagnostic(
     path: &Path,
     error: &ConfiguredFixtureStartupError,

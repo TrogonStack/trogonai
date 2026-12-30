@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+#MISE description="Generate domain objects and Buffa adapters, or verify with --check"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+case "${1:-}" in
+  ""|--check) ;;
+  *) echo 'usage: mise run proto:generate-domain [--check]' >&2; exit 2 ;;
+esac
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+plugin="$(
+  cd rsworkspace
+  cargo build --locked -p protoc-gen-trogon-domain --message-format=json-render-diagnostics |
+    yq -p=json -er 'select(.reason == "compiler-artifact" and .target.name == "protoc-gen-trogon-domain" and .executable != null) | .executable' -
+)"
+DOMAIN_PLUGIN="$plugin" yq '.plugins[0].local = strenv(DOMAIN_PLUGIN)' \
+  .config/buf/buf.domain.gen.yaml > "$work/buf.domain.gen.yaml"
+buf generate --template "$work/buf.domain.gen.yaml" --output "$work"
+for file in "$work"/rsworkspace/crates/*/*/src/commands/{domain,proto_wire}/generated.rs; do
+  rustfmt --edition 2024 --config-path rsworkspace/rustfmt.toml "$file"
+  dest="${file#"$work"/}"
+  if [[ ${1:-} == --check ]]; then
+    diff -u "$dest" "$file"
+  else
+    mkdir -p "$(dirname "$dest")"
+    cp "$file" "$dest"
+  fi
+done

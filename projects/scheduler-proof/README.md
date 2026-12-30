@@ -37,10 +37,10 @@ no verification hooks.
 intermediate representation. [project.py](project.py) checks the stream ID
 and evaluates `ScheduleState::terminal_outcome`. A removed schedule returns
 its existing outcome. Otherwise the projection passes the active state to
-`ResumeSchedule::decide`, follows the event conversion, and reads the type name
-and string field emitted by the generated encoder. It specializes the fold and
-decision for each known lifecycle state and each completion flag (absent,
-false or true). Creation can be scheduled or paused. The ID stays symbolic.
+`ResumeSchedule::decide`, follows the generated event conversion, and reads
+the type name and string field from the Buffa encoder. It specializes the
+fold and decision for each known lifecycle state and each completion flag
+(absent, false or true). Creation can be scheduled or paused. The ID stays symbolic.
 A changed event, status or state inventory requires review.
 
 Lean checks [Properties.lean](Properties.lean) against the resulting
@@ -93,15 +93,15 @@ writers, recovery and durable persistence are outside this check.
 ## Interpret failures and evidence
 
 The controls change disposable Rust sources while keeping the properties
-fixed. Bypassing admission alone still causes a rejection because the admitted
-command treats deletion as an unknown state. The acceptance control also lets
-the command handle deletion like a paused schedule. The runner requires a
+fixed. Bypassing admission alone reaches the command's fallback for a missing
+or deleted schedule. The acceptance control also changes the command to
+emit a resume event for a deleted schedule. The runner requires a
 failure at the intended theorem and a separate Lean witness for the changed
 behavior. A compilation error cannot pass a control.
 
 | Source change | Required counterexample |
 | --- | --- |
-| Bypass admission | Deleted with no completion flag reports `UnknownStateValue { value: 4 }` |
+| Bypass admission | Deleted with no completion flag reports `ScheduleNotFound` with the command ID |
 | Bypass admission and accept deleted | Deleted with no completion flag emits resume |
 | Revive on replay | Deleted followed by resume becomes enabled |
 | Reject every resume | Disabled with completion false rejects as completed |

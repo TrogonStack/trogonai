@@ -1,7 +1,8 @@
 use crate::{content_type::ContentType, service_fault::ServiceFault};
 use std::{future::Future, pin::Pin};
 
-/// Decodes a request payload and produces a reply payload for one endpoint.
+/// Decodes a request payload and produces a reply payload for one RPC method.
+/// Requests on different subjects for that method can call this handler concurrently.
 ///
 /// The handler receives the request bytes already isolated from NATS
 /// transport concerns and returns the success reply body pre-encoded in

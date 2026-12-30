@@ -2,10 +2,12 @@ use std::error::Error;
 
 use buffa::{EnumValue, MessageField};
 use trogon_decider::testing::TestCase;
+use trogonai_proto::scheduler::schedules::{state_v1, v1};
 
 use super::*;
 use crate::commands::domain::{
-    Delivery, MessageContent, Schedule as DomainSchedule, ScheduleEventStatus, ScheduleHeaders, ScheduleMessage,
+    Delivery, MessageContent, MessageEnvelope, Schedule as DomainSchedule, ScheduleEventDelivery,
+    ScheduleEventSchedule, ScheduleEventStatus, ScheduleHeaders, ScheduleMessage,
 };
 
 fn schedule_id(id: &str) -> ScheduleId {
@@ -140,11 +142,11 @@ fn decide_errors_display_user_facing_messages() {
         "schedule 'sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45' already exists"
     );
     assert_eq!(
-        CreateScheduleDecideError::MissingStateValue.to_string(),
+        CreateScheduleDecideError::Lifecycle(LifecycleError::Missing).to_string(),
         "state value is missing"
     );
     assert_eq!(
-        CreateScheduleDecideError::UnknownStateValue { value: 123 }.to_string(),
+        CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(123)).to_string(),
         "unknown state value: 123"
     );
     let err = CreateScheduleDecideError::DurationConversion { source: duration_error };
@@ -154,9 +156,13 @@ fn decide_errors_display_user_facing_messages() {
     );
     assert!(err.source().is_some());
     assert!(CreateScheduleDecideError::AlreadyExists { id }.source().is_none());
-    assert!(CreateScheduleDecideError::MissingStateValue.source().is_none());
     assert!(
-        CreateScheduleDecideError::UnknownStateValue { value: 123 }
+        CreateScheduleDecideError::Lifecycle(LifecycleError::Missing)
+            .source()
+            .is_none()
+    );
+    assert!(
+        CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(123))
             .source()
             .is_none()
     );
@@ -174,7 +180,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::MissingStateValue);
+        .then_error(CreateScheduleDecideError::Lifecycle(LifecycleError::Missing));
 
     TestCase::<CreateSchedule>::new()
         .given_state(state_v1::State {
@@ -186,7 +192,7 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::UnknownStateValue { value: 123 });
+        .then_error(CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(123)));
 
     TestCase::<CreateSchedule>::new()
         .given_state(state_v1::State {
@@ -198,5 +204,5 @@ fn decide_rejects_invalid_state_values() {
             pending_occurrence_at: MessageField::default(),
         })
         .when(create_schedule("sch_0198fa2f-6d0a-7b1a-8cf9-f762e73a1c45"))
-        .then_error(CreateScheduleDecideError::UnknownStateValue { value: 0 });
+        .then_error(CreateScheduleDecideError::Lifecycle(LifecycleError::Unknown(0)));
 }

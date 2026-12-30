@@ -31,6 +31,14 @@ if [[ "$SERVICE" == trogon-verification ]]; then
     args+=(--features trogon-verification/scheduler-target)
 fi
 
+if [[ "$SERVICE" == trogon-workflow-server ]]; then
+    # A plain CLI build can succeed without any file tools. Require the embedded set.
+    for tool in workspace-read search mutation check; do
+        "$ROOT/.config/mise/tasks/harness/component-$tool-tool"
+    done
+    export TROGONAI_AGENT_EMBED_TOOL_COMPONENTS="$ROOT/rsworkspace/target/components"
+fi
+
 # Strip after linking: a strip profile override would change how every
 # dependency is fingerprinted and miss the shared release cache.
 cargo build --locked --release "${args[@]}"
@@ -38,3 +46,7 @@ for binary in "${binaries[@]}"; do
     install -D -m 0755 "target/release/$binary" "$OUTPUT_DIR/$IMAGE_ARCH/$binary"
     strip --strip-all "$OUTPUT_DIR/$IMAGE_ARCH/$binary"
 done
+
+if [[ "$SERVICE" == trogon-workflow-server ]]; then
+    python3 "$ROOT/devops/docker/images/trogon-workflow-server/ci/check-agent.py" "$OUTPUT_DIR/$IMAGE_ARCH"
+fi

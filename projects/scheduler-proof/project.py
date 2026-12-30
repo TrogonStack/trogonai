@@ -63,8 +63,6 @@ def admit_and_decide(domain, proto, terminal, decide, state, command):
     match domain.evaluate(decide, Value("Active", (state,)), command):
         case Value("Err", (Value(error, (v,)),)) if v is IDENTIFIER:
             return f".reject .{error} id"
-        case Value("Err", (Value("UnknownStateValue", (int(value),)),)):
-            return f".unknownState {value}"
         case Value("Ok", (Value("One", (event,)),)):
             return marshal(proto, event)
         case other:
@@ -80,12 +78,15 @@ def project(domain_path, proto_path):
                             {"ScheduleCreated", *("Schedule" + kind for kind in EVENTS)})
     fields = [f["name"] for f in domain.declaration(STATE + "::State")["Struct"]]
     decider = COMMANDS + "::resume_schedule"
-    decide = domain.method(decider + "::decide", decider + "::ResumeSchedule")
+    command_type = COMMANDS + "::domain::generated::ResumeSchedule"
+    domain.require_variants(COMMANDS + "::domain::generated::StateValue",
+                            {"Missing", "PresentEnabled", "PresentDisabled", "Deleted"})
+    decide = domain.method(decider + "::decide", command_type)
     domain.require_variants(COMMANDS + "::state::ScheduleOutcome", {"Removed"})
     terminal = domain.method(COMMANDS + "::state::terminal_outcome", COMMANDS + "::state::ScheduleState")
     evolve = domain.method(COMMANDS + "::state::evolve")
-    command = record(domain, decider + "::ResumeSchedule", id=IDENTIFIER)
-    if domain.evaluate(domain.method(decider + "::stream_id", decider + "::ResumeSchedule"), command) is not IDENTIFIER:
+    command = record(domain, command_type, id=IDENTIFIER)
+    if domain.evaluate(domain.method(decider + "::stream_id", command_type), command) is not IDENTIFIER:
         raise ValueError("Resume must target the command schedule")
     step = []
     resume = []
@@ -128,7 +129,6 @@ inductive ScheduleOutcome where
 
 inductive Output where
   | terminal (outcome : ScheduleOutcome)
-  | unknownState (value : Int)
   | reject (reason : Rejection) (id : List UInt8)
   | append (eventType : String) (payload : List UInt8)
 

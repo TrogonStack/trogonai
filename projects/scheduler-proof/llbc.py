@@ -126,28 +126,25 @@ class Crate:
                 return some(self.evaluate(mapper, v))
             case "core::option::eq", [x, y] if all(v in (NONE, some(False), some(True)) for v in args):
                 return x == y
-            case "core::option::eq", [Value("Some", (Value(x, ()),)), Value("Some", (Value(y, ()),))] if (
-                x.startswith("STATE_VALUE_") and y.startswith("STATE_VALUE_")
-            ):
-                return x == y
             case "core::bool::then_some", [bool(enabled), value]:
                 return some(value) if enabled else NONE
-            case "buffa::enumeration::to_i32", [Value(tag, ())] if tag.startswith("STATE_VALUE_"):
-                variants = self.declaration(PROTO.replace("::v1", "::state::v1") + "::StateValue")["Enum"]
-                (variant,) = (v for v in variants if v["name"] == tag)
-                return int(variant["discriminant"]["Signed"][1])
             case "trogon_decider::decider_state::deref", [Value("Active", (state,))]:
                 return state
-            case "trogonai_proto::gen::trogonai::scheduler::schedules::state::v1::eq", [Value(x, ()), Value(y, ())]:
+            case "trogon_scheduler_domain::commands::domain::generated::eq", [Value(x, ()), Value(y, ())]:
                 return x == y
-            case "trogon_scheduler_domain::commands::state::deref", [state]:
-                return self.evaluate(f, state)
+            case ("trogon_scheduler_domain::commands::state::lifecycle" |
+                  "trogon_scheduler_domain::commands::state::is_completed" |
+                  "trogon_scheduler_domain::commands::proto_wire::generated::from_wire" |
+                  "trogon_scheduler_domain::commands::proto_wire::generated::from"), [v]:
+                return self.evaluate(f, v)
             case "alloc::string::to_string", [v] if v is IDENTIFIER:
                 return Value("RenderedId")
             case "alloc::boxed::new", [v]:
                 return v
             case "core::convert::into", [v]:
                 source, dest = map(self.type_name, target["generics"]["types"])
+                if (source, dest) == (PROTO.replace("::v1", "::state::v1::StateValue"), "buffa::enumeration::EnumValue"):
+                    return v
                 conversion = self.proto.method(PROTO + "::__buffa::oneof::schedule_event::from", dest, source)
                 return self.proto.evaluate(conversion, v)
             case "trogon_decider::decision::event", [event]:
@@ -205,14 +202,30 @@ class Crate:
                 case other:
                     raise ValueError(f"Unsupported assignment {other}")
 
+        def assign(dest, v):
+            match dest["kind"]:
+                case {"Local": i}:
+                    slots[i] = v
+                case {"Projection": [{"kind": {"Local": i}}, {"Field": [_, field]}]}:
+                    # evolve owns the state. Rebuild its value so earlier copies
+                    # and the caller's input stay unchanged.
+                    state = slots[i]
+                    if state.tag != "State":
+                        raise ValueError(f"Unexpected field write to {state.tag}")
+                    fields = list(state.fields)
+                    fields[field] = v
+                    slots[i] = Value(state.tag, tuple(fields))
+                case other:
+                    raise ValueError(f"Unsupported assignment target {other}")
+
         def execute(block):
             for stmt in block["statements"]:
                 match stmt["kind"]:
                     case {"Assign": [dest, expr]}:
-                        slots[dest["kind"]["Local"]] = value(expr)
+                        assign(dest, value(expr))
                     case {"Call": {"call": call}}:
-                        slots[call["dest"]["kind"]["Local"]] = self.call(
-                            call["func"]["Regular"], list(map(operand, call["args"])))
+                        assign(call["dest"], self.call(
+                            call["func"]["Regular"], list(map(operand, call["args"]))))
                     case {"Switch": {"data": data, "branches": branches}}:
                         match data["scrutinee"]:
                             case {"Discriminant": p}:

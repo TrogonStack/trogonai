@@ -12,6 +12,7 @@
 
 mod admission;
 mod constants;
+mod hooks;
 mod limits;
 mod model;
 mod streams;
@@ -22,7 +23,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::time::Instant;
-use trogonai_harness_tool_roles::{load_component_bytes, metered_engine};
+use trogonai_harness_tool_roles::{EmbeddedComponent, load_component_bytes, load_embedded_component, metered_engine};
 use wasmtime::component::{HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView};
@@ -33,6 +34,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::{ResourceBudget, lifecycle_step, settle_lifecycle};
 use admission::Admission;
+pub use hooks::HostedHook;
 pub use limits::HostedLimits;
 pub use model::{HostedModel, UnusableCredentialError};
 use streams::{ClientInput, ClientOutput};
@@ -46,6 +48,7 @@ struct HostedState {
     table: ResourceTable,
     limits: StoreLimits,
     model: Arc<HostedModel>,
+    hook: Option<HostedHook>,
     admission: Arc<Admission>,
     deadline: Instant,
 }
@@ -77,15 +80,23 @@ pub async fn run_hosted_stdio_with_limits(
     model: HostedModel,
     limits: HostedLimits,
 ) -> anyhow::Result<()> {
-    run_hosted_with_limits(
-        component,
-        registry,
-        model,
-        wasmtime_wasi::cli::stdin(),
-        wasmtime_wasi::cli::stdout(),
-        limits,
-    )
-    .await
+    run_hosted_stdio_with_hook(component, registry, model, limits, None).await
+}
+
+/// Serves one connection with an optional host-owned lifecycle hook.
+///
+/// # Errors
+/// Fails before serving a turn if a selected hook cannot reach the guest.
+pub async fn run_hosted_stdio_with_hook(
+    component: &Path,
+    registry: Vec<u8>,
+    model: HostedModel,
+    limits: HostedLimits,
+    hook: Option<HostedHook>,
+) -> anyhow::Result<()> {
+    HostedGuest::from_path(component, None)?
+        .serve_stdio(registry, model, limits, hook)
+        .await
 }
 
 /// Serves one ACP connection over `input` and `output`.
@@ -122,61 +133,153 @@ pub async fn run_hosted_with_limits(
     output: impl AsyncWrite + Send + Sync + Unpin + 'static,
     limits: HostedLimits,
 ) -> anyhow::Result<()> {
-    let engine = metered_engine()?;
-    let bytes = std::fs::read(component).with_context(|| format!("reading {}", component.display()))?;
-    // Wasmtime would parse anything else as text and quote it in its error.
-    anyhow::ensure!(
-        bytes.starts_with(b"\0asm"),
-        "{} is not a WebAssembly binary",
-        component.display()
-    );
-    let component = load_component_bytes(&engine, &component.display().to_string(), &bytes)?;
-    let linker = linker(&engine)?;
-    let admission = Arc::new(Admission::default());
-    let deadline = limits.deadline()?;
-    let state = HostedState {
-        wasi: WasiCtxBuilder::new()
-            .stdin(ClientInput::new(input, Arc::clone(&admission)))
-            .stdout(ClientOutput::new(output, Arc::clone(&admission)))
-            .build(),
-        table: ResourceTable::new(),
-        limits: ResourceBudget::default().store_limits(),
-        model: Arc::new(model),
-        admission,
-        deadline,
-    };
-    let mut store = Store::new(&engine, state);
-    store.limiter(|state| &mut state.limits);
-    limits.configure(&mut store)?;
-    limits::drive(deadline, async {
-        let instance = bindings::HostedAcp::instantiate_async(&mut store, &component, &linker).await?;
-        let lifecycle = instance.trogonstack_trogonai_core_lifecycle();
-        let options = bindings::exports::trogonstack::trogonai::core_lifecycle::Initialization {
-            configuration: Some(registry),
-        };
-        lifecycle_step(
-            store
-                .run_concurrent(async |accessor| lifecycle.call_initialize(accessor, options).await)
-                .await,
-            "hosted initialize",
-        )?;
-        let ran = store
-            .run_concurrent(async |accessor| lifecycle.call_run(accessor).await)
-            .await;
-        let trapped = matches!(&ran, Err(_) | Ok(Err(_)));
-        let ran = lifecycle_step(ran, "hosted run");
-        if trapped {
-            return ran;
-        }
-        let shut_down = lifecycle_step(
-            store
-                .run_concurrent(async |accessor| lifecycle.call_shutdown(accessor).await)
-                .await,
-            "hosted shutdown",
+    run_hosted_with_hook(component, registry, model, input, output, limits, None).await
+}
+
+/// Serves an admitted guest and hook using separate Wasmtime stores.
+///
+/// # Errors
+/// Refuses guests without all hook imports when a hook is selected. Otherwise
+/// the same errors as [`run_hosted_with_limits`] apply.
+pub async fn run_hosted_with_hook(
+    component: &Path,
+    registry: Vec<u8>,
+    model: HostedModel,
+    input: impl AsyncRead + Send + Sync + Unpin + 'static,
+    output: impl AsyncWrite + Send + Sync + Unpin + 'static,
+    limits: HostedLimits,
+    hook: Option<HostedHook>,
+) -> anyhow::Result<()> {
+    HostedGuest::from_path(component, None)?
+        .serve(registry, model, input, output, limits, hook)
+        .await
+}
+
+/// Prepared code shared by independent hosted connections. Each call to
+/// [`Self::serve`] creates its own store, approvals, model route and deadline.
+pub struct HostedGuest(wasmtime::component::Component);
+
+impl HostedGuest {
+    /// Load a guest from a trusted release build using the metered engine.
+    ///
+    /// # Errors
+    /// Returns an error for a malformed guest or forbidden imports.
+    pub fn embedded(guest: &EmbeddedComponent<'_>) -> anyhow::Result<Self> {
+        let engine = metered_engine()?;
+        Ok(Self(load_embedded_component(&engine, guest)?))
+    }
+
+    /// Read the selected file once. Only identical Wasm can use release code.
+    ///
+    /// # Errors
+    /// Returns a read, compilation or import error for the selected guest.
+    pub fn from_path(path: &Path, release: Option<&EmbeddedComponent<'_>>) -> anyhow::Result<Self> {
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        // Wasmtime would parse anything else as text and quote it in its error.
+        anyhow::ensure!(
+            bytes.starts_with(b"\0asm"),
+            "{} is not a WebAssembly binary",
+            path.display()
         );
-        settle_lifecycle(ran, shut_down)
-    })
-    .await
+        if let Some(guest) = release.filter(|guest| guest.wasm() == bytes) {
+            return Self::embedded(guest);
+        }
+        let engine = metered_engine()?;
+        Ok(Self(load_component_bytes(
+            &engine,
+            &path.display().to_string(),
+            &bytes,
+        )?))
+    }
+
+    /// Run a single connection over this process's standard streams.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::serve`].
+    pub async fn serve_stdio(
+        &self,
+        registry: Vec<u8>,
+        model: HostedModel,
+        limits: HostedLimits,
+        hook: Option<HostedHook>,
+    ) -> anyhow::Result<()> {
+        self.serve(
+            registry,
+            model,
+            wasmtime_wasi::cli::stdin(),
+            wasmtime_wasi::cli::stdout(),
+            limits,
+            hook,
+        )
+        .await
+    }
+
+    /// Instantiate a fresh guest and run one connection with its own limits.
+    ///
+    /// # Errors
+    /// Refuses missing hook imports, traps and exhausted budgets without retries.
+    pub async fn serve(
+        &self,
+        registry: Vec<u8>,
+        model: HostedModel,
+        input: impl AsyncRead + Send + Sync + Unpin + 'static,
+        output: impl AsyncWrite + Send + Sync + Unpin + 'static,
+        limits: HostedLimits,
+        hook: Option<HostedHook>,
+    ) -> anyhow::Result<()> {
+        let component = &self.0;
+        let engine = component.engine();
+        if hook.is_some() {
+            hooks::require_bridge(engine, component)?;
+        }
+        let linker = linker(engine)?;
+        let admission = Arc::new(Admission::default());
+        let deadline = limits.deadline()?;
+        let state = HostedState {
+            wasi: WasiCtxBuilder::new()
+                .stdin(ClientInput::new(input, Arc::clone(&admission)))
+                .stdout(ClientOutput::new(output, Arc::clone(&admission)))
+                .build(),
+            table: ResourceTable::new(),
+            limits: ResourceBudget::default().store_limits(),
+            model: Arc::new(model),
+            hook,
+            admission,
+            deadline,
+        };
+        let mut store = Store::new(engine, state);
+        store.limiter(|state| &mut state.limits);
+        limits.configure(&mut store)?;
+        limits::drive(deadline, async {
+            let instance = bindings::HostedAcp::instantiate_async(&mut store, component, &linker).await?;
+            let lifecycle = instance.trogonstack_trogonai_core_lifecycle();
+            let options = bindings::exports::trogonstack::trogonai::core_lifecycle::Initialization {
+                configuration: Some(registry),
+            };
+            lifecycle_step(
+                store
+                    .run_concurrent(async |accessor| lifecycle.call_initialize(accessor, options).await)
+                    .await,
+                "hosted initialize",
+            )?;
+            let ran = store
+                .run_concurrent(async |accessor| lifecycle.call_run(accessor).await)
+                .await;
+            let trapped = matches!(&ran, Err(_) | Ok(Err(_)));
+            let ran = lifecycle_step(ran, "hosted run");
+            if trapped {
+                return ran;
+            }
+            let shut_down = lifecycle_step(
+                store
+                    .run_concurrent(async |accessor| lifecycle.call_shutdown(accessor).await)
+                    .await,
+                "hosted shutdown",
+            );
+            settle_lifecycle(ran, shut_down)
+        })
+        .await
+    }
 }
 
 /// Links the `hosted-acp` world and nothing else, so a component that asks for
@@ -190,6 +293,9 @@ fn linker(engine: &Engine) -> anyhow::Result<Linker<HostedState>> {
     wasi::clocks::monotonic_clock::add_to_linker::<_, WasiClocks>(&mut linker, HostedState::clocks)?;
     wasi::random::random::add_to_linker::<_, WasiRandom>(&mut linker, HostedState::random)?;
     bindings::trogonstack::trogonai::hosted_model::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
+        state
+    })?;
+    bindings::trogonstack::trogonai::hosted_hooks::add_to_linker::<_, HasSelf<HostedState>>(&mut linker, |state| {
         state
     })?;
     Ok(linker)

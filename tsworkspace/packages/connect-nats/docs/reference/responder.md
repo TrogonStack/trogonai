@@ -1,7 +1,9 @@
 # Service registration and discovery
 
-`registerNatsService(options, descriptor, implementation)` registers every
-RPC as a NATS micro endpoint and returns a promise for the NATS service.
+`registerNatsService(options, descriptor, implementation)` registers one
+NATS micro endpoint for each distinct subject of each RPC and returns a
+promise for the NATS service. All subjects for a method share its handler,
+queue group and metadata. Allow the responder to subscribe to every subject.
 Client-streaming and bidirectional methods use the
 [multi-input handshake](wire.md#multi-input-streams). Keep the
 `{methodSubject}._rpc.*` namespace clear of other endpoints.
@@ -40,8 +42,8 @@ responder subscribes to the per-call subject. Reading input starts the
 handshake, as does forwarding the request to the handler. A successful
 response supplied directly by an interceptor also requires the handshake.
 
-Each registration listens on `{methodSubject}._rpc.cancel` for each
-multi-input method until the service stops. This lets a client cancel
+Each registration listens on `{methodSubject}._rpc.cancel` for every
+subject of each multi-input method until the service stops. This lets a client cancel
 while an interceptor is waiting for authorization. A matching cancel
 aborts the request signal and releases the slot immediately. Pass
 `request.signal` to work started by an interceptor so it can stop too.
@@ -61,5 +63,8 @@ receive no terminal reply. Set a deadline to bound the wait.
 
 The service name is the protobuf service's short name. Service options
 supply its version, description and metadata. Method options supply
-endpoint metadata. Native NATS micro clients can use the standard
-discovery and statistics requests.
+endpoint metadata. A method with one subject retains its protobuf name.
+For multiple subjects, endpoints are numbered in ascending UTF-8 byte
+order of the subjects, for example `Say-1` and `Say-2`. Adding a route
+can change the numbers. Use the advertised subject to identify a route.
+Discovery and statistics report each endpoint separately.

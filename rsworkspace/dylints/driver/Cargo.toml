@@ -12,7 +12,8 @@ path = "src/lib.rs"
 # The shared lint library's own dependencies, at the versions its tag pins.
 [dependencies]
 clippy_utils = "=0.1.97"
-dylint_linting = "6.0.1"
+dylint_linting = "6.3.0"
+serde = { version = "1", features = ["derive"] }
 
 # A separate workspace root, like trogonai_dylint, so the root workspace never
 # picks it up.

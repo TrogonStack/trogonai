@@ -3,8 +3,7 @@
 //! The native MCP runtime remains the authority for server state, cancellation,
 //! and current generations. [`crate::mcp_broker`] lets that owner feed these
 //! primitives over a Send channel without moving protocol state into Wasmtime.
-//! No active component world imports the broker until native bootstrap provides
-//! that owner.
+//! The runner installs this owner only with an explicit native stdio grant.
 
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;

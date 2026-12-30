@@ -157,6 +157,7 @@ export function WorkflowDialog({ operation, client, close, started }: Props) {
                           options={[
                             { value: 'manual', label: 'Manual' },
                             { value: 'issue', label: 'Issue event' },
+                            { value: 'schedule', label: 'Scheduled' },
                             { value: 'review', label: 'GitHub review' },
                           ]}
                           disabled={busy || field.state.value !== example}
@@ -205,6 +206,12 @@ export function WorkflowDialog({ operation, client, close, started }: Props) {
                       <span className="text-muted-foreground text-xs wrap-anywhere">
                         Event source <code>{trigger}</code>
                       </span>
+                      {trigger === 'scheduler.occurrence' && (
+                        <p className="text-muted-foreground text-xs">
+                          Set the timing in Scheduler. An operator must link the schedule ID to this workflow name on
+                          the workflow server before automatic runs can start.
+                        </p>
+                      )}
                       <editor.Field name="enabled">
                         {(field) => (
                           <label className="flex items-center gap-2">

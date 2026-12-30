@@ -96,6 +96,7 @@ mod durable_store;
 mod durable_worker;
 #[cfg(feature = "embed")]
 mod embedding;
+mod embedding_journal;
 mod host_provider;
 mod language_services;
 mod mcp_broker;

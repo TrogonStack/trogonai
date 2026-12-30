@@ -8,8 +8,14 @@ mod state;
 
 pub use proto_wire::CommandWireError;
 
-pub use create_schedule::{CreateSchedule, CreateScheduleDecideError};
-pub use pause_schedule::{PauseSchedule, PauseScheduleError};
-pub use remove_schedule::{RemoveSchedule, RemoveScheduleError};
-pub use resume_schedule::{ResumeSchedule, ResumeScheduleError};
+use trogonai_proto::scheduler::schedules::v1::ScheduleEvent;
+
+pub use create_schedule::CreateScheduleDecideError;
+pub use domain::generated::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
+pub use pause_schedule::PauseScheduleError;
+pub use remove_schedule::RemoveScheduleError;
+pub use resume_schedule::ResumeScheduleError;
 pub use state::{EvolveError, ScheduleOutcome, ScheduleState, evolve};
+
+#[cfg(test)]
+mod generated_tests;
