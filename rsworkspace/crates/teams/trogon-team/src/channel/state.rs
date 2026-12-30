@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use trogon_decider::{Evolve, StateSnapshot};
 
 use super::ChannelError;
-use super::constants::{CHANNEL_HISTORY_LIMIT, CHANNEL_POST_CAPACITY_LOW_MAX};
+use super::constants::{CHANNEL_HISTORY_LIMIT, CHANNEL_POST_CAPACITY_LOW_MAX, CHANNEL_RECOVERY_LIMIT};
 use super::domain::{ChannelPrincipal, ChannelScope, ChannelStreamId, IdempotencyKey, MessageId, SealedPayloadRef};
 use super::events::{ChannelEvent, MessagePosted};
+use super::recovery::{ChannelRecoveryAction, ChannelRecoveryEvent, ChannelRecoveryState};
 
 /// Coarse remaining-post band for a created, open channel.
 ///
@@ -372,6 +373,134 @@ impl ChannelState {
         let current = self.0.revision.ok_or(ChannelError::InvalidSnapshot)?;
         let previous = self.0.cursors.get(principal).copied().unwrap_or(joined);
         if cursor < joined || cursor < previous || cursor > current {
+            return Err(ChannelError::InvalidCursor);
+        }
+        Ok(())
+    }
+
+    /// Frozen legacy base at exactly [`CHANNEL_HISTORY_LIMIT`], before recovery projection.
+    pub(super) fn require_frozen_base(&self, stream: &ChannelStreamId) -> Result<&ChannelScope, ChannelError> {
+        let scope = self.0.scope.as_ref().ok_or(ChannelError::MissingChannel)?;
+        if scope != stream.scope() {
+            return Err(ChannelError::WrongStream);
+        }
+        match self.0.revision {
+            Some(revision) if revision == CHANNEL_HISTORY_LIMIT.get() => Ok(scope),
+            Some(_) => Err(ChannelError::InvalidRevision),
+            None => Err(ChannelError::InvalidSnapshot),
+        }
+    }
+
+    /// Projects recovery events onto a frozen base without quadratic re-fold of prior history.
+    ///
+    /// Rejects wrong scope, non-monotone or out-of-range revisions, joins/posts (absent by type),
+    /// duplicate exits, archive/successor overwrites, non-final cursor advances, and self/cross-scope
+    /// successors. Ordinary [`Self::replay`] still refuses revisions beyond [`CHANNEL_HISTORY_LIMIT`].
+    pub fn with_recovery(
+        self,
+        stream: &ChannelStreamId,
+        events: &[ChannelRecoveryEvent],
+    ) -> Result<Self, ChannelError> {
+        let recovery = events
+            .iter()
+            .try_fold(ChannelRecoveryState::default(), ChannelRecoveryState::evolve)?;
+        self.project_recovery(stream, &recovery)
+    }
+
+    /// Read-only prepare for one recovery action against an already projected channel state.
+    ///
+    /// Shares validation with recovery commit so hosts can refuse before appending.
+    pub fn admit_recovery(
+        &self,
+        stream: &ChannelStreamId,
+        expected: NonZeroU64,
+        action: &ChannelRecoveryAction,
+    ) -> Result<(), ChannelError> {
+        let scope = self.0.scope.as_ref().ok_or(ChannelError::MissingChannel)?;
+        if scope != stream.scope() {
+            return Err(ChannelError::WrongStream);
+        }
+        let current = self.0.revision.ok_or(ChannelError::InvalidSnapshot)?;
+        if current != expected.get() {
+            return Err(ChannelError::StaleRevision);
+        }
+        if current < CHANNEL_HISTORY_LIMIT.get() {
+            return Err(ChannelError::InvalidRevision);
+        }
+        let next = current.checked_add(1).ok_or(ChannelError::InvalidRevision)?;
+        if next > CHANNEL_HISTORY_LIMIT.get() + CHANNEL_RECOVERY_LIMIT.get() {
+            return Err(ChannelError::HistoryLimit);
+        }
+        match action {
+            ChannelRecoveryAction::Archive => self.require_open(stream).map(|_| ()),
+            ChannelRecoveryAction::Rotate(successor) => {
+                self.require_open(stream)?;
+                if self.0.successor_channel_id.is_some() {
+                    return Err(ChannelError::InvalidSuccessor);
+                }
+                Self::require_compatible_successor(scope, successor)
+            }
+            ChannelRecoveryAction::Leave(principal) => self.require_member(principal).map(|_| ()),
+            ChannelRecoveryAction::Advance(principal, cursor) => {
+                self.validate_recovery_cursor(principal, *cursor, self.latest_post_revision())
+            }
+        }
+    }
+
+    /// Applies a folded recovery overlay onto a frozen base in one pass (no event re-walk).
+    pub(super) fn project_recovery(
+        self,
+        stream: &ChannelStreamId,
+        recovery: &ChannelRecoveryState,
+    ) -> Result<Self, ChannelError> {
+        self.require_frozen_base(stream)?;
+        if let Some(scope) = recovery.scope()
+            && scope != stream.scope()
+        {
+            return Err(ChannelError::WrongStream);
+        }
+        let mut projected = self;
+        // Validate every advance, including advances followed by a departure.
+        // The immutable base means all readers see the same final post or none.
+        let last_post = projected.latest_post_revision();
+        for (principal, cursor) in recovery.advanced() {
+            projected.validate_recovery_cursor(principal, *cursor, last_post)?;
+            projected.0.cursors.insert(principal.clone(), *cursor);
+        }
+        for principal in recovery.left() {
+            if projected.0.members.remove(principal).is_none() {
+                return Err(ChannelError::NotMember);
+            }
+            projected.0.cursors.remove(principal);
+        }
+        if recovery.archived() {
+            if projected.0.archived {
+                return Err(ChannelError::Archived);
+            }
+            projected.0.archived = true;
+        }
+        if let Some(successor) = recovery.successor_channel_id() {
+            if projected.0.successor_channel_id.is_some() {
+                return Err(ChannelError::InvalidSuccessor);
+            }
+            let scope = projected.0.scope.as_ref().ok_or(ChannelError::MissingChannel)?;
+            Self::require_successor_channel_id(scope, successor)?;
+            projected.0.successor_channel_id = Some(successor.to_owned());
+            projected.0.archived = true;
+        }
+        projected.0.revision = Some(recovery.revision());
+        Ok(projected)
+    }
+
+    fn validate_recovery_cursor(
+        &self,
+        principal: &ChannelPrincipal,
+        cursor: u64,
+        last_post: Option<u64>,
+    ) -> Result<(), ChannelError> {
+        let joined = self.require_member(principal)?;
+        let previous = self.cursor(principal).ok_or(ChannelError::InvalidSnapshot)?;
+        if cursor <= joined || cursor <= previous || Some(cursor) != last_post {
             return Err(ChannelError::InvalidCursor);
         }
         Ok(())

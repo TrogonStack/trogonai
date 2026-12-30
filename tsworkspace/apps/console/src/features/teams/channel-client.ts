@@ -13,6 +13,13 @@ export const CHANNEL_READ_LIMIT = 32;
 const CHANNEL_PAGE_SIZE = 128;
 const CHANNEL_PAGE_LIMIT = 32;
 export const CHANNEL_LIST_LIMIT = 4096;
+/** Original per-channel event ceiling before protected recovery history. */
+export const CHANNEL_HISTORY_LIMIT = 4096n;
+/**
+ * Inclusive logical revision ceiling while recovery history is available
+ * (`CHANNEL_HISTORY_LIMIT` + 8192 recovery events).
+ */
+export const CHANNEL_RECOVERY_REVISION_MAX = 12288n;
 
 export type ChannelPost = {
   revision: bigint;
@@ -35,6 +42,13 @@ export type ChannelSnapshot = {
   postCapacity?: ChannelPostCapacity;
   /** Present after rotation; authorized readers may see it even when unjoined. */
   successorChannelId?: string;
+  /**
+   * Upgraded hosts only, at or past the original history ceiling. When true,
+   * administrators may archive or link a successor and members may leave or
+   * mark the final post; never joins or new posts. Omitted at revision 4096
+   * means a read-only older host.
+   */
+  recoveryAvailable?: true;
 };
 
 export type ChannelSummary = {
@@ -166,6 +180,22 @@ function successorChannelId(reply: teamChannel.ReadChannelResponse, channelId: s
   return successor;
 }
 
+function recoveryAvailableFlag(
+  reply: teamChannel.ReadChannelResponse,
+  postCapacity: ChannelPostCapacity | undefined,
+): true | undefined {
+  if (!reply.recoveryAvailable) return undefined;
+  if (
+    reply.revision < CHANNEL_HISTORY_LIMIT ||
+    reply.revision > CHANNEL_RECOVERY_REVISION_MAX ||
+    reply.cursor > CHANNEL_HISTORY_LIMIT ||
+    (postCapacity !== undefined && postCapacity !== 'exhausted')
+  ) {
+    invalid();
+  }
+  return true;
+}
+
 function snapshot(
   reply: teamChannel.ReadChannelResponse,
   afterRevision: bigint | undefined,
@@ -184,6 +214,7 @@ function snapshot(
     invalid();
   const postCapacity = postCapacityBand(reply);
   const successor = successorChannelId(reply, channelId);
+  const recoveryAvailable = recoveryAvailableFlag(reply, postCapacity);
   // Continuation is exclusive and post-based so non-post revisions never skip a message.
   let previous = afterRevision !== undefined && afterRevision > cursor ? afterRevision : cursor;
   const seen = new Set<string>();
@@ -191,6 +222,7 @@ function snapshot(
     if (
       position <= previous ||
       position > revision ||
+      (recoveryAvailable && position > CHANNEL_HISTORY_LIMIT) ||
       !messageId ||
       seen.has(messageId) ||
       !sender ||
@@ -212,6 +244,7 @@ function snapshot(
     posts,
     ...(postCapacity !== undefined ? { postCapacity } : {}),
     ...(successor !== undefined ? { successorChannelId: successor } : {}),
+    ...(recoveryAvailable !== undefined ? { recoveryAvailable } : {}),
   };
 }
 

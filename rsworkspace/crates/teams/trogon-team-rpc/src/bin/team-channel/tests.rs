@@ -19,6 +19,7 @@ fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
         }],
         post_capacity: capacity.map(EnumValue::from),
         successor_channel_id: None,
+        recovery_available: None,
     }
 }
 
@@ -218,6 +219,7 @@ fn read_page_projects_post_capacity_for_joined_open_channels_only() -> Result<()
     let older = render_read(joined_open(None), 32, None, "reviews")?;
     assert!(older.get("post_capacity").is_none());
     assert!(older.get("successor_channel_id").is_none());
+    assert!(older.get("recovery_available").is_none());
     assert_eq!(older["posts"][0]["text"], "hello");
 
     for (capacity, label) in [
@@ -369,6 +371,58 @@ fn read_preserves_durable_cursor_ahead_of_after_and_clean_nonmember() -> Result<
 }
 
 #[test]
+fn read_page_projects_recovery_available_only_when_true() -> Result<()> {
+    let omitted = render_read(joined_open(None), 32, None, "reviews")?;
+    assert!(omitted.get("recovery_available").is_none());
+
+    let limit = CHANNEL_HISTORY_LIMIT.get();
+    let page = render_read(
+        ReadChannelResponse {
+            revision: Some(limit),
+            cursor: Some(limit),
+            posts: vec![],
+            post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED.into()),
+            recovery_available: Some(true),
+            ..joined_open(None)
+        },
+        32,
+        None,
+        "reviews",
+    )?;
+    assert_eq!(page["recovery_available"], true);
+    assert_eq!(page["post_capacity"], "exhausted");
+
+    let false_flag = render_read(
+        ReadChannelResponse {
+            recovery_available: Some(false),
+            ..joined_open(None)
+        },
+        32,
+        None,
+        "reviews",
+    )?;
+    assert!(false_flag.get("recovery_available").is_none());
+
+    assert!(
+        render_read(
+            ReadChannelResponse {
+                revision: Some(limit),
+                cursor: Some(limit),
+                posts: vec![],
+                post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW.into()),
+                recovery_available: Some(true),
+                ..joined_open(None)
+            },
+            32,
+            None,
+            "reviews"
+        )
+        .is_err()
+    );
+    Ok(())
+}
+
+#[test]
 fn rotation_reports_headroom_without_treating_an_existing_name_as_a_receipt() -> Result<()> {
     let revision = NonZeroU64::MIN;
     let source = summary("reviews", 1, false);
@@ -400,5 +454,26 @@ fn rotation_blocks_stale_closed_or_exhausted_directories() -> Result<()> {
     );
     let invalid = summary("reviews", 0, false);
     assert!(rotate_preflight_report(&invalid, "next", NonZeroU64::MIN, false, 1).is_err());
+    Ok(())
+}
+
+#[test]
+fn rotation_tolerates_recovery_revisions_without_authorizing_them() -> Result<()> {
+    let limit = CHANNEL_HISTORY_LIMIT.get();
+    let expected = NonZeroU64::try_from(limit + 10)?;
+    let recovered = summary("reviews", expected.get(), false);
+    let report = rotate_preflight_report(&recovered, "next", expected, false, 1)?;
+    assert_eq!(report["ready"], false);
+    assert_eq!(report["history_slots_remaining"], 0);
+    assert_eq!(report["blockers"], Value::from(vec!["history_exhausted"]));
+
+    let ceiling = summary("reviews", RECOVERY_REVISION_MAX, false);
+    let at_ceiling = rotate_preflight_report(&ceiling, "next", NonZeroU64::try_from(RECOVERY_REVISION_MAX)?, false, 1)?;
+    assert_eq!(at_ceiling["ready"], false);
+    assert_eq!(at_ceiling["history_slots_remaining"], 0);
+    assert_eq!(at_ceiling["blockers"], Value::from(vec!["history_exhausted"]));
+
+    let beyond = summary("reviews", RECOVERY_REVISION_MAX + 1, false);
+    assert!(rotate_preflight_report(&beyond, "next", NonZeroU64::MIN, false, 1).is_err());
     Ok(())
 }

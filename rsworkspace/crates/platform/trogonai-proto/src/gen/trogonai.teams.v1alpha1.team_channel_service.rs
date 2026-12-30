@@ -3495,6 +3495,19 @@ pub struct ReadChannelResponse {
         skip_serializing_if = "::core::option::Option::is_none"
     )]
     pub successor_channel_id: ::core::option::Option<::buffa::alloc::string::String>,
+    /// Only true on upgraded hosts at or past the original 4096-event limit. When
+    /// true, administrators may link or archive an open source, and members may
+    /// make a final last-post cursor advance or leave, through separately
+    /// protected events that each carry a logical expected revision. Never joins
+    /// or new posts. Omission at 4096 means a read-only old host.
+    ///
+    /// Field 8: `recovery_available`
+    #[serde(
+        rename = "recoveryAvailable",
+        alias = "recovery_available",
+        skip_serializing_if = "::core::option::Option::is_none"
+    )]
+    pub recovery_available: ::core::option::Option<bool>,
 }
 impl ::core::fmt::Debug for ReadChannelResponse {
     fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
@@ -3506,6 +3519,7 @@ impl ::core::fmt::Debug for ReadChannelResponse {
             .field("posts", &self.posts)
             .field("post_capacity", &self.post_capacity)
             .field("successor_channel_id", &self.successor_channel_id)
+            .field("recovery_available", &self.recovery_available)
             .finish()
     }
 }
@@ -3565,6 +3579,13 @@ impl ReadChannelResponse {
         self.successor_channel_id = Some(value.into());
         self
     }
+    #[must_use = "with_* setters return `self` by value; assign or chain the result"]
+    #[inline]
+    ///Sets [`Self::recovery_available`] to `Some(value)`, consuming and returning `self`.
+    pub fn with_recovery_available(mut self, value: bool) -> Self {
+        self.recovery_available = Some(value);
+        self
+    }
 }
 ::buffa::impl_default_instance!(ReadChannelResponse);
 impl ::buffa::MessageName for ReadChannelResponse {
@@ -3612,6 +3633,9 @@ impl ::buffa::Message for ReadChannelResponse {
         if let Some(ref v) = self.successor_channel_id {
             size += 1u64 + ::buffa::types::string_encoded_len(v) as u64;
         }
+        if self.recovery_available.is_some() {
+            size += 1u64 + ::buffa::types::BOOL_ENCODED_LEN as u64;
+        }
         ::buffa::saturate_size(size)
     }
     fn write_to(
@@ -3646,6 +3670,9 @@ impl ::buffa::Message for ReadChannelResponse {
         }
         if let Some(ref v) = self.successor_channel_id {
             ::buffa::types::put_string_field(7u32, v, buf);
+        }
+        if let Some(v) = self.recovery_available {
+            ::buffa::types::put_bool_field(8u32, v, buf);
         }
     }
     fn merge_field(
@@ -3728,6 +3755,15 @@ impl ::buffa::Message for ReadChannelResponse {
                     buf,
                 )?;
             }
+            8u32 => {
+                ::buffa::encoding::check_wire_type(
+                    tag,
+                    ::buffa::encoding::WireType::Varint,
+                )?;
+                self.recovery_available = ::core::option::Option::Some(
+                    ::buffa::types::decode_bool(buf)?,
+                );
+            }
             _ => {
                 ::buffa::encoding::skip_field_depth(tag, buf, ctx.depth())?;
             }
@@ -3742,6 +3778,7 @@ impl ::buffa::Message for ReadChannelResponse {
         self.posts.clear();
         self.post_capacity = ::core::option::Option::None;
         self.successor_channel_id = ::core::option::Option::None;
+        self.recovery_available = ::core::option::Option::None;
     }
 }
 impl ::buffa::json_helpers::ProtoElemJson for ReadChannelResponse {

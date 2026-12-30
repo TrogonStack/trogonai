@@ -1,3 +1,5 @@
+mod recovery_tests;
+
 use std::num::{NonZeroU32, NonZeroU64};
 
 use buffa::Message;
@@ -255,6 +257,25 @@ async fn vault_payload_count(
     Ok(count)
 }
 
+async fn seed_history(
+    store: &ChannelJetStreamStore,
+    stream: &ChannelStreamId,
+    history: &[Event],
+) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let mut precondition = StreamWritePrecondition::NoStream;
+    for chunk in history.chunks(256) {
+        let result = store
+            .append_stream(AppendStreamRequest {
+                stream_id: stream,
+                stream_write_precondition: precondition,
+                events: chunk.to_vec(),
+            })
+            .await?;
+        precondition = StreamWritePrecondition::At(result.stream_position);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let broker = JetStreamTestServer::start_with_atomic_batches().await;
@@ -267,18 +288,7 @@ async fn capacity_limited_post_does_not_write_vault_content() -> Result<(), Box<
     let last_post_rev = CHANNEL_HISTORY_LIMIT.get() - TWO_READER_EXIT_RESERVE;
     let expected = NonZeroU64::new(last_post_rev).ok_or("history tip must be non-zero")?;
     let low_tip = last_post_rev - 1;
-    let history = history_until(low_tip)?;
-    let mut precondition = StreamWritePrecondition::NoStream;
-    for chunk in history.chunks(256) {
-        let result = store
-            .append_stream(AppendStreamRequest {
-                stream_id: &stream,
-                stream_write_precondition: precondition,
-                events: chunk.to_vec(),
-            })
-            .await?;
-        precondition = StreamWritePrecondition::At(result.stream_position);
-    }
+    seed_history(&store, &stream, &history_until(low_tip)?).await?;
     let actor = Actor {
         principal: CommandPrincipal::new(PrincipalKind::Person, PrincipalId::new("ada")?),
         member: principal("ada")?,

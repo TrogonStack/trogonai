@@ -447,6 +447,31 @@ async fn discovery_rejects_aliases_of_canonical_channel_subjects() -> TestResult
 }
 
 #[tokio::test]
+async fn discovery_ignores_recovery_subject_tokens() -> TestResult {
+    let broker = JetStreamTestServer::start_with_atomic_batches().await;
+    let store = open(&broker).await?;
+    create(&store, channel("shop", "checkout", "zeta")).await?;
+    let recovery = format!(
+        "{}.teams.v1.channel.r{}.{}.{}.events",
+        hex::encode(tenant().value),
+        hex::encode("shop"),
+        hex::encode("checkout"),
+        hex::encode("zeta"),
+    );
+    let mut headers = HeaderMap::new();
+    headers.insert(NATS_MESSAGE_ID, Uuid::now_v7().to_string());
+    headers.insert(TROGON_EVENT_TYPE, "trogonai.teams.channel.v1.ChannelArchived");
+    broker
+        .jetstream()
+        .await
+        .publish_with_headers(recovery, headers, "{}".into())
+        .await?
+        .await?;
+    assert_eq!(store.list_channels("shop", "checkout", None, 8).await?, ["zeta"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn rotation_states_uses_jetstream_creation_order_not_lexical_ids() -> TestResult {
     let broker = JetStreamTestServer::start_with_atomic_batches().await;
     let store = open(&broker).await?;

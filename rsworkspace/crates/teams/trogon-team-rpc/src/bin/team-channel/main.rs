@@ -4,7 +4,7 @@ mod report;
 
 use anyhow::{Result, anyhow, ensure};
 use clap::{Parser, Subcommand};
-use constants::{DIRECTORY_LIMIT, PAGE_SIZE};
+use constants::{DIRECTORY_LIMIT, PAGE_SIZE, RECOVERY_REVISION_MAX};
 use serde_json::{Map, Value};
 use std::io::Read;
 use std::num::NonZeroU64;
@@ -188,6 +188,9 @@ fn render_read(
     if let Some(successor) = response.successor_channel_id {
         page.insert("successor_channel_id".into(), successor.into());
     }
+    if response.recovery_available == Some(true) {
+        page.insert("recovery_available".into(), true.into());
+    }
     Ok(Value::Object(page))
 }
 
@@ -271,7 +274,11 @@ fn rotate_preflight_report(
     let revision = source.revision.ok_or_else(|| anyhow!("missing source revision"))?;
     let archived = source.archived.ok_or_else(|| anyhow!("missing archive status"))?;
     let limit = CHANNEL_HISTORY_LIMIT.get();
-    ensure!((1..=limit).contains(&revision), "invalid source revision");
+    // Directory metadata alone cannot authorize recovery past the base limit.
+    ensure!(
+        (1..=RECOVERY_REVISION_MAX).contains(&revision),
+        "invalid source revision"
+    );
     let mut blockers = Vec::new();
     if revision != expected.get() {
         blockers.push("stale_revision");
@@ -279,7 +286,7 @@ fn rotate_preflight_report(
     if archived {
         blockers.push("source_archived");
     }
-    if revision == limit {
+    if revision >= limit {
         blockers.push("history_exhausted");
     }
     if successor_present {
@@ -293,7 +300,7 @@ fn rotate_preflight_report(
         ("successor".into(), successor_id.into()),
         ("revision".into(), revision.into()),
         ("expected_revision".into(), expected.get().into()),
-        ("history_slots_remaining".into(), (limit - revision).into()),
+        ("history_slots_remaining".into(), limit.saturating_sub(revision).into()),
         ("ready".into(), blockers.is_empty().into()),
         ("blockers".into(), blockers.into()),
     ])))

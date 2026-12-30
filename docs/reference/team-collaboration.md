@@ -21,7 +21,7 @@ token instead.
 | --- | --- | --- | --- | --- |
 | Membership | `TEAM_<hex-tenant>` | `TEAM_SNAPSHOTS_<hex-tenant>` | Additions through revision 16,385. Removals through revision 32,769 | Empty Team creation and ordered Agent member add or remove. Logical Team revision is distinct from store position. |
 | Managed peer | `PEER_<tenant>` | `PEER_SNAPSHOTS_<tenant>` | 4,096 events per Peer | Enrollment, attachment lease, heartbeats, durable inbox, batch preparation, acknowledgments and receipts. Heartbeats consume history. |
-| Shared channel | `TEAM_CHANNEL_<hex-tenant>` | `TEAM_CHANNEL_SNAPSHOTS_<hex-tenant>` | 4,096 events per channel | Create, archive, rotate, join, leave, posts and per-reader cursors. Payload bytes stay in the channel vault. |
+| Shared channel | `TEAM_CHANNEL_<hex-tenant>` | `TEAM_CHANNEL_SNAPSHOTS_<hex-tenant>` | 4,096 original events and up to 8,192 recovery events per channel | Create, archive, rotate, join, leave, posts and per-reader cursors. Payload bytes stay in the channel vault. |
 | Work claim | `TEAM_WORK_<hex-tenant>` | `TEAM_WORK_SNAPSHOTS_<hex-tenant>` | 16,384 events per task | Offer, claim, renew, complete and cancel. Fencing token and claim deadline live here. |
 | Job | `TEAM_WORKFLOW_<hex-tenant>` | `TEAM_WORKFLOW_SNAPSHOTS_<hex-tenant>` | 16,384 events per job | Open plan, step activation, step results, reviews, panel satisfaction and cancel before completion. |
 | Direct routes | `TEAM_ROUTE_<hex-tenant>` | `TEAM_ROUTE_SNAPSHOTS_<hex-tenant>` | 4,096 changes per Team | Mesh versus supervisor routing for private discovery and delivery. Independent of membership revision. |
@@ -146,6 +146,7 @@ connection carries requests and replies without owning business state.
 | Eligible work list | Live role grant folded with Work histories. Pages contain up to 128 eligible offers in ascending task ID order. A private readiness flag matches the calling Session’s next request without returning its ID or content | Use `page_size` and resume after `next_after_task_id` with `after_task_id`. A fresh scan picks up changes behind the cursor |
 | Channel directory | Channel summaries for one Project and Team, ordered by channel ID. Resume after `next_after_channel_id` with `after_channel_id` | Current members can see `unread_posts` at each channel revision, including after archive. An omitted count is unknown. Known channel IDs remain readable by direct request |
 | Channel succession | `ReadChannel.successor_channel_id` identifies the next channel in the same Team after rotation. An ordinary archive has no link. | Authorized readers can discover the ID before joining. Each channel retains its own membership, read positions, posts and request IDs. |
+| Channel recovery | `ReadChannel.recovery_available` is true after the host replays a full original history and its recovery events. The logical revision is 4,096 plus the recovery event count. | Each reader can mark the final unread post once and leave once. Only an administrator can archive or rotate an open channel. No recovery event can join a reader, add a post or change a successor. |
 | Claim capacity reservations | Active claims across Work histories after host start | An incomplete scan blocks claims and renewals. Direct reads, completion and cancellation still work |
 | Connect and NATS RPC | Transport only | Connection loss. Retry with the original request ID after reading current revision. |
 
@@ -274,6 +275,16 @@ preparation with operator decisions inside that process. Concurrent
 active hosts for one account are unsupported without a shared ordering
 boundary.
 
+Restore both subjects in the protected channel stream together. Under
+`<hex-tenant>.teams.v1.channel.`, ordinary events use
+`<hex-project>.<hex-team>.<hex-channel>.events`. Recovery events use
+`r<hex-project>.<hex-team>.<hex-channel>.events`. The host needs read
+and append permissions for both. Recovery starts only after exactly
+4,096 original events and uses strictly later JetStream sequences.
+The original history stays unchanged. Upgrade all replacement hosts
+before enabling recovery. An older host can miss a departure and
+disclose posts to a former reader.
+
 | After restore | Expected |
 | --- | --- |
 | Membership, routes, channels, reader cursors, work offers, claims, fencing tokens, jobs, control decisions | Same revisions from JetStream |
@@ -299,7 +310,8 @@ protect tools with their own idempotency.
 | --- | --- |
 | Membership history | Creation consumes revision 1. Up to 16,384 edits can add or remove members. After that, only removals are valid. Readers replay up to 32,769 events and reject a later addition or excess history. |
 | Work and job history | 16,384 events. Further writes fail, including cancellation |
-| Peer, channel, route and handoff-control history | 4,096 events |
+| Peer, original channel, route and handoff-control history | 4,096 events |
+| Channel recovery history | 8,192 events on a separate subject in the same protected stream |
 | Session review input history | 2 events per request. Further writes fail |
 | Session review choice window | Exclusive 30-second host deadline from acceptance. The domain allows up to 300 seconds |
 | Session review choices | Choose `correctness`, `security`, `performance`, or `decline`. No free text. Fixed question "Which review should run next?" |
