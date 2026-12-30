@@ -8,6 +8,7 @@ import { capabilitiesPath, dashboardFeature, type DashboardFeature } from '../li
 import { isBoardPath } from '../lib/dashboard-path.ts';
 import {
   boardGateway,
+  boardStatusPath,
   consolePageRequest,
   isBoardRequest,
   type BoardCredentials,
@@ -94,6 +95,16 @@ export function matchesProviderPage(page: string, mode: 'relay' | 'local') {
   const relay = page.includes(relayMarker);
   const local = page.includes(localMarker);
   return mode === 'relay' ? relay && !local : mode === 'local' && local && !relay;
+}
+
+// Sign-in and the page act for the cookie session. Workflows and NATS Administration verify only that session's person.
+function cookieOnly(target: string) {
+  return (
+    sessionRoutes.has(target.split('?', 1)[0]) ||
+    target === boardStatusPath ||
+    target === natsAdministrationPath ||
+    workflowPaths.has(target)
+  );
 }
 
 // Only the static import graph of the login entry may load before sign-in.
@@ -271,7 +282,16 @@ async function relayCredential(req: ConsoleRequest, relayPort: number, origin: s
   throw new Error('The relay returned an unusable credential.');
 }
 
-function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, credentials: ConsoleAuthMode | 'none') {
+// A caller's own bearer travels to the relay the same way whether the trusted proxy or an API client attached it.
+type ForwardedCredentials = 'cookie' | 'bearer' | 'none';
+
+function forward(
+  req: ConsoleRequest,
+  res: ConsoleResponse,
+  port: number,
+  credentials: ForwardedCredentials,
+  mode?: ConsoleAuthMode,
+) {
   const headers: Record<string, string> = {};
   for (const name of forwarded) {
     const values = headerValues(req, name);
@@ -281,7 +301,7 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
   }
 
   const path = req.url?.split('?', 1)[0];
-  if (credentials === 'trusted-proxy') {
+  if (credentials === 'bearer') {
     // Only the Rust relay verifies the signature and authorizes the subject.
     const authorization = proxyAuthorization(req);
     if (!authorization) return res.writeHead(401).end();
@@ -327,7 +347,7 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
   upstream.once('error', fail);
   upstream.once('response', (reply) => {
     reply.once('error', fail);
-    if (credentials === 'direct-oidc' && path === '/auth/callback' && [400, 401, 403].includes(reply.statusCode ?? 0)) {
+    if (mode === 'direct-oidc' && path === '/auth/callback' && [400, 401, 403].includes(reply.statusCode ?? 0)) {
       reply.resume();
       return res.writeHead(303, { Location: '/provider-settings?signin=denied' }).end();
     }
@@ -339,11 +359,7 @@ function forward(req: ConsoleRequest, res: ConsoleResponse, port: number, creden
       const value = reply.headers[name];
       if (value !== undefined) res.setHeader(name, value);
     }
-    if (
-      credentials === 'trusted-proxy' &&
-      reply.statusCode === 409 &&
-      reply.headers['trogonai-session'] === 'mismatch'
-    ) {
+    if (credentials === 'bearer' && reply.statusCode === 409 && reply.headers['trogonai-session'] === 'mismatch') {
       res.setHeader('TrogonAI-Session', 'mismatch');
     }
     res.writeHead(reply.statusCode ?? 502);
@@ -357,6 +373,8 @@ type Backend =
       relayPort: number;
       natsAdministrationPort?: number;
       authMode?: ConsoleAuthMode;
+      // Accept the bearer of an API client beside browser sign-in. The relay must accept API tokens too.
+      apiTokens?: boolean;
       proxyCAFile?: string;
       boardUpstream?: URL;
       boardNats?: BoardNats;
@@ -388,6 +406,11 @@ export function providerConsole(
   const url = consoleOrigin(origin, mode, proxyCAFile);
   const proxy = !local && mode === 'trusted-proxy';
   const hosted = mode === 'direct-oidc';
+  const apiTokens = !local && options.apiTokens === true;
+  if (apiTokens && !hosted) throw new Error('API tokens require the direct-oidc authentication mode');
+  // With API tokens on, an Authorization header decides who the request acts for, even an unusable one. The cookie
+  // beside it is never read, so one request cannot act as two people.
+  const tokenRequest = (req: ConsoleRequest) => apiTokens && headerValues(req, 'authorization') !== undefined;
   if ('relayPort' in options) {
     const { relayPort } = options;
     if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535 || relayPort === Number(url.port || 443)) {
@@ -430,7 +453,7 @@ export function providerConsole(
             redirect: 'manual',
           }),
         );
-  const sameOrigin = consolePageRequest(origin);
+  const sameOrigin = consolePageRequest(origin, tokenRequest);
   if ('scheduler' in options && options.scheduler && !compose)
     throw new Error('Expected the Compose Console, the only one that admits a single operator, to host the scheduler');
   const scheduler =
@@ -447,10 +470,17 @@ export function providerConsole(
           terminalUpstream: options.boardTerminalUpstream,
           credentials: (proxy ? 'trusted-proxy' : 'oidc') satisfies BoardCredentials,
           sandboxApiKey: mode === 'oidc' ? options.sandboxApiKey : undefined,
-          sessionToken: proxy ? undefined : (req) => relayCredential(req, options.relayPort, origin),
+          sessionToken: proxy
+            ? undefined
+            : async (req) =>
+                tokenRequest(req)
+                  ? proxyAuthorization(req)?.slice('Bearer '.length)
+                  : relayCredential(req, options.relayPort, origin),
           sessionTag: proxy ? undefined : (req) => sessionTag(req as ConsoleRequest),
           verifySession: async (req, tag) => {
             if (proxy) return proxySession(req as ConsoleRequest, options.relayPort, tag);
+            // A tag names a cookie session, which a token never belongs to.
+            if (tokenRequest(req)) return 'changed';
             const current = sessionTag(req as ConsoleRequest);
             return current === undefined ? 'signed-out' : current === tag ? 'current' : 'changed';
           },
@@ -465,6 +495,7 @@ export function providerConsole(
     }
     const target = req.url ?? '';
     const path = target.split('?', 1)[0];
+    if (tokenRequest(req) && cookieOnly(target)) return res.writeHead(401).end();
     if (!local && workflow && features.has('workflows') && workflowPaths.has(target)) {
       if (!sameOrigin(req as IncomingMessage)) return res.writeHead(403).end();
       return forwardWorkflow(req, res, workflow, async (tag) => {
@@ -521,7 +552,11 @@ export function providerConsole(
         return res.writeHead(403).end();
     }
     if (dashboard || file?.protected || listener || capabilitiesRequest) {
-      const status = proxy ? await proxyAssetStatus(req, options.relayPort) : (await session(req)).status;
+      const status = proxy
+        ? await proxyAssetStatus(req, options.relayPort)
+        : tokenRequest(req)
+          ? 401
+          : (await session(req)).status;
       if (dashboard && (status === 401 || status === 403)) {
         // A validated path fragment stays in this tab and never enters the OIDC flow.
         const returnPath = path === '/nats-administration' ? target : path;
@@ -552,7 +587,8 @@ export function providerConsole(
       (features.has('worker-access') && workerPosts.has(target)) ||
       (((!local && !proxy) || compose) && target === '/auth/session');
     if (req.method === 'POST' && admitted) {
-      if (headerValues(req, 'origin')?.length !== 1 || req.headers.origin !== origin) return res.writeHead(403).end();
+      const origins = headerValues(req, 'origin') ?? (tokenRequest(req) ? [origin] : []);
+      if (origins.length !== 1 || origins[0] !== origin) return res.writeHead(403).end();
       if (path === '/auth/logout' && namesAnotherSession(req))
         return res.writeHead(409, { 'TrogonAI-Session': 'mismatch' }).end();
     } else if (
@@ -586,9 +622,10 @@ export function providerConsole(
       if (!features.has('nats-administration')) return res.writeHead(404).end();
       if (!('natsAdministrationPort' in options) || options.natsAdministrationPort === undefined)
         return res.writeHead(503).end();
-      return forward(req, res, options.natsAdministrationPort, proxy ? 'trusted-proxy' : 'oidc');
+      return forward(req, res, options.natsAdministrationPort, proxy ? 'bearer' : 'cookie');
     }
-    forward(req, res, options.relayPort, gets.has(path) ? 'none' : mode);
+    const credentials = gets.has(path) ? 'none' : proxy || tokenRequest(req) ? 'bearer' : 'cookie';
+    forward(req, res, options.relayPort, credentials, mode);
   };
   const upgrade: UpgradeHandler = (req, socket, head) => {
     const refuse = (status: string) => {
@@ -599,6 +636,8 @@ export function providerConsole(
       return refuse('403 Forbidden');
     }
     if (!board || !boardTerminalTarget(req.url)) return refuse('404 Not Found');
+    // A terminal opens for a person this server has verified, and only Board verifies an API token.
+    if (tokenRequest(req)) return refuse('401 Unauthorized');
     if (!local) return void board.upgrade(req, socket, head);
     socket.once('error', () => socket.destroy());
     void session(req).then(

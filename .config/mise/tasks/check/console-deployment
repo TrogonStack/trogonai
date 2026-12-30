@@ -162,6 +162,7 @@ assert_manifest '
   select(.kind == "Deployment") | .spec.template.spec | (
   ([.volumes[] | select(.name == "proxy-ca")] | length) == 0 and
   ([.containers[].env[] | select(.name == "TROGONAI_CONSOLE_PROXY_CA_FILE")] | length) == 0 and
+  ([.containers[].env[] | select(.name == "TROGONAI_CONSOLE_API_TOKENS")] | length) == 0 and
   (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_AUTH_MODE") | .value == "direct-oidc") and
   (.containers[1].args | join(" ")) == "serve-provider-console --origin https://console.example.com --issuer https://identity.example.com --auth-mode direct-oidc --client-id=console --tenant TENANT_ACCOUNT --port 8316")
 ' "${work}/direct.yaml"
@@ -207,6 +208,18 @@ assert_manifest '
     .[8] == "--require-claim=team groups=Console role=$$$$" and
     .[9] == "--require-claim=name=$$(HOSTNAME)" and .[10] == "--tenant")
 ' "${work}/literal.yaml"
+
+# One value turns API tokens on in both processes. The published example above leaves them off.
+helm template ci "${chart}" "${direct[@]}" --set-string "relay.oidc.apiAudience=console-api-\$(HOSTNAME)" \
+  > "${work}/api-tokens.yaml"
+kubeconform -strict -summary "${work}/api-tokens.yaml"
+# shellcheck disable=SC2016 # Compare the literal Kubernetes placeholders.
+assert_manifest '
+  select(.kind == "Deployment") | .spec.template.spec | (
+    (.containers[0].env[] | select(.name == "TROGONAI_CONSOLE_API_TOKENS") | .value == "true") and
+    .containers[1].args[7] == "--client-id=console" and
+    .containers[1].args[8] == "--api-audience=console-api-$$(HOSTNAME)" and .containers[1].args[9] == "--tenant")
+' "${work}/api-tokens.yaml"
 
 helm template ci "${chart}" "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only \
   --set ingress.host=console.example.com --set ingress.tlsSecretName=existing-console-ingress-tls > "${work}/tls.yaml"
@@ -329,6 +342,15 @@ reject_render "${direct[@]}" --set-json 'relay.oidc.requiredClaims=["amr=otp",""
 reject_render "${direct[@]}" --set-json 'relay.oidc.requiredClaims=["amr=otp",false]'
 reject_render "${direct[@]}" --set-string relay.oidc.requiredClaims=groups=member
 reject_render "${direct[@]}" --set relay.oidc.proxyAudience=console
+reject_render "${direct[@]}" --set relay.oidc.apiAudience=console
+grep -q 'relay.oidc.apiAudience must differ from relay.oidc.clientId' "${work}/invalid.log"
+reject_render "${direct[@]}" --set-string 'relay.oidc.apiAudience=console api'
+for rule in requiredClaim=groups=member 'requiredClaims[0]=groups=member'; do
+  reject_render "${direct[@]}" --set relay.oidc.apiAudience=console-api --set-string "relay.oidc.${rule}"
+done
+reject_render "${direct[@]}" --set relay.oidc.apiAudience=console-api --set relay.oidc.requireVerifiedEmail=true
+grep -q 'relay.oidc.apiAudience cannot be combined' "${work}/invalid.log"
+reject_render "${direct[@]}" --set 'extraEnv[0].name=TROGONAI_CONSOLE_API_TOKENS'
 reject_render "${direct[@]}" --set console.tls.proxyCASecret=unexpected
 reject_render "${direct[@]}" --set ingress.enabled=true --set ingress.className=render-only --set ingress.host=other.example.com
 reject_render "${direct[@]}" --set ingress.enabled=true --set-string ingress.className=
@@ -344,6 +366,8 @@ reject_values --set-string serviceImage.digest=sha256:invalid
 reject_values --set-string console.tls.proxyCASecret=
 reject_values --set ingress.enabled=true --set ingress.className=render-only
 reject_values --set authProxy.image.repository=proxy
+reject_values --set relay.oidc.apiAudience=console-api
+grep -q 'relay.oidc.apiAudience requires direct sign-in' "${work}/invalid.log"
 reject_values --set-string relay.oidc.requiredClaim=groups=member
 reject_values --set-string 'relay.oidc.requiredClaims[0]=groups=member'
 reject_values --set relay.oidc.requireVerifiedEmail=true

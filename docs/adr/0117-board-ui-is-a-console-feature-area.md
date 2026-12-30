@@ -196,6 +196,11 @@ the Console forwards the token it receives for the Board audience under the
 same single-header rules it applies to the provider relay today, and the
 proxy is responsible for issuing a token with an audience Board accepts.
 
+> Amended 2026-12-30: a direct-OIDC Console may also accept API bearer tokens,
+> off by default. An `Authorization` header then decides who the request acts
+> for. The Console server forwards that one bearer to Board instead of the
+> signed-in person's ID token, and never falls back to the cookie session.
+
 The local pasted-token field remains a local-development exception under
 [ADR#0018](./0018-connectrpc-gateway-for-browser-product-surfaces.md) and moves
 to the Console's own gate; it is not rebuilt as a Board feature.

@@ -68,6 +68,36 @@ Use `OIDC_REQUIRE_VERIFIED_EMAIL=true` for the optional email check.
 Hosted deployments need
 `PROVIDER_OAUTH_POLICY` only for personal provider connections.
 
+#### Accept API tokens beside browser sign-in
+
+`direct-oidc` accepts API bearer tokens too when `--api-audience` is set. It
+is off by default. The tokens come from the same issuer, carry this audience
+and name a person, as in `jwt-only`. The relay refuses to start when the
+audience equals `--client-id`, because browser ID tokens would then pass as API
+tokens. Configure the issuer to add the audience only to tokens meant for API
+clients. `--require-claim` and `--require-verified-email` read the ID token, so
+they cannot be combined with `--api-audience`.
+
+Each request acts for exactly one person:
+
+- With an `Authorization` header, the token decides, even beside a valid
+  cookie. A token that is malformed, expired or issued for another audience gets
+  `401` and never falls back to the cookie session.
+- Without one, the cookie session decides, as before.
+- `/auth/login`, `/auth/callback`, `/auth/logout`, `/auth/session` and
+  `/internal/board-credential` belong to the cookie session. They answer `401`
+  to a request with an `Authorization` header.
+
+An API client may omit `Origin`, which protects cookies. When present, it must
+be the Console origin. `TrogonAI-Session` names a page's session, so an API
+client leaves it out.
+
+Outside Helm, set `TROGONAI_CONSOLE_API_TOKENS=true` for the web server and pass
+the flag through the wrapper with `pnpm run serve:relay --api-audience console-api`.
+The web server then forwards the token to the relay, and to Board, which
+verifies it. Sign-in, pages, the Board terminal, Workflows and NATS
+Administration keep requiring the cookie session.
+
 In `trusted-proxy` mode, the relay accepts application requests only from
 `127.0.0.1`. It checks the TCP peer address and ignores forwarding headers
 when deciding whether to trust the connection. Run the Console web server
@@ -87,6 +117,12 @@ trogon-provider-gateway serve-provider-console \
   --issuer https://login.example --client-id console \
   --tenant <tenant-account> --port 8081
 
+# The Console performs login and also accepts API tokens.
+trogon-provider-gateway serve-provider-console \
+  --auth-mode direct-oidc --origin https://console.example \
+  --issuer https://login.example --client-id console --api-audience console-api \
+  --tenant <tenant-account> --port 8081
+
 # An ingress performs login and forwards a bearer token.
 trogon-provider-gateway serve-provider-console \
   --auth-mode trusted-proxy --origin https://console.example \
@@ -102,7 +138,8 @@ trogon-provider-gateway serve-provider-console \
 
 The public `/.well-known/trogonai-authentication` document reports `oidc`,
 `trusted-proxy` or `jwt-only` so clients can select the matching flow without
-guessing from unrelated flags.
+guessing from unrelated flags. It describes browser sign-in only, so
+`--api-audience` does not change it.
 
 The Console web app signs people in, so it works only with `direct-oidc` and
 `trusted-proxy`. Use `jwt-only` for a standalone relay that serves API clients.

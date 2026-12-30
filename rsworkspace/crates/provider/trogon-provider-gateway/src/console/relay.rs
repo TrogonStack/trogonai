@@ -27,7 +27,6 @@ use super::constants::{
 use super::{
     Authenticator,
     authentication::{AuthenticationError, mismatch_headers},
-    same_origin,
 };
 use crate::constants::{
     ACTIVATION_METHOD, CREDENTIAL_METHOD, MAX_CONTROL_RECORD_BYTES, NATS_TIMEOUT, REGISTRATION_METHOD,
@@ -161,7 +160,7 @@ impl BrowserRelay {
         body: Vec<u8>,
         timeout: Duration,
     ) -> Result<R, ConnectError> {
-        if !same_origin(ctx.headers(), &self.origin) {
+        if !self.auth.admits_origin(ctx.headers(), &self.origin) {
             return Err(ConnectError::new(ErrorCode::PermissionDenied, "same origin required"));
         }
         let session = self

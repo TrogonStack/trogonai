@@ -82,6 +82,10 @@ spec:
           env:
             - name: TROGONAI_CONSOLE_AUTH_MODE
               value: {{ $mode }}
+            {{- if .Values.relay.oidc.apiAudience }}
+            - name: TROGONAI_CONSOLE_API_TOKENS
+              value: "true"
+            {{- end }}
             {{- if not $direct }}
             - name: TROGONAI_CONSOLE_PROXY_CA_FILE
               value: /var/run/console/proxy-ca/ca.crt
@@ -134,6 +138,9 @@ spec:
             {{- end }}
             {{- if .Values.relay.oidc.requireVerifiedEmail }}
             - --require-verified-email
+            {{- end }}
+            {{- with .Values.relay.oidc.apiAudience }}
+            - {{ printf "--api-audience=%s" . | replace "$" "$$" | quote }}
             {{- end }}
             {{- else }}
             - {{ printf "--proxy-audience=%s" .Values.relay.oidc.proxyAudience | replace "$" "$$" | quote }}

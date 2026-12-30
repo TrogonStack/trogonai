@@ -41,6 +41,7 @@ async fn signed_in_prompt_rechecks_connection_and_releases_only_settled_text() {
             sessions: sessions.clone(),
             oauth: None,
         },
+        None,
         relay(),
     );
     send(&sign_in, probe(), StatusCode::SERVICE_UNAVAILABLE).await;
@@ -90,6 +91,7 @@ async fn signed_in_prompt_rechecks_connection_and_releases_only_settled_text() {
             sessions: sessions.clone(),
             oauth: Some(oauth),
         },
+        None,
         relay(),
     );
     send(&app, probe(), StatusCode::NO_CONTENT).await;
@@ -127,6 +129,7 @@ async fn signed_in_prompt_rechecks_connection_and_releases_only_settled_text() {
             sessions: issuer.discover(issuer.metadata(), &tenant).await.unwrap(),
             oauth: Some(restarted),
         },
+        None,
         relay(),
     );
     send(

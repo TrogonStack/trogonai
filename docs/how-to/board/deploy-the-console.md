@@ -164,6 +164,48 @@ relay:
     proxyAudience: console
 ```
 
+### Optionally accept API tokens
+
+A Console with direct sign-in can also serve scripts and other API clients that
+send their own bearer token. Set `relay.oidc.apiAudience` beside
+`relay.oidc.clientId`. It is off by default and does not work with
+`proxyAudience`.
+
+```yaml
+relay:
+  oidc:
+    issuer: https://identity.example.com
+    clientId: console
+    apiAudience: console-api
+```
+
+1. Configure the issuer to add this audience to access tokens for your API
+   clients, and only to those. It must differ from the client ID. The token must
+   name a person.
+1. Make Board accept the audience. Board verifies every token itself. As the
+   primary `board.oidc.audience` it works for any client. In
+   `board.oidc.acceptedAudiences`, Board also requires an `azp` equal to the
+   audience. If you move the Console client ID to `acceptedAudiences`, check
+   that its ID tokens carry `azp`.
+1. Remove `requiredClaims`, `requiredClaim` and `requireVerifiedEmail`. They
+   check the ID token, so an API token would bypass them. Restrict access at the
+   issuer instead.
+
+```sh
+curl https://console.example.com/trogonai.board.v1alpha1.BoardService/ListBoards \
+  --header "Authorization: Bearer ${CONSOLE_API_TOKEN}" \
+  --header 'Content-Type: application/json' \
+  --header 'Connect-Protocol-Version: 1' \
+  --data '{}'
+```
+
+Each request acts for one person. A request with an `Authorization` header acts
+for the token's holder, even if it also carries a session cookie. An invalid
+token gets `401` and never falls back to the cookie. API clients do not send
+`Origin` or `TrogonAI-Session`. Tokens reach Provider settings and Board calls.
+Sign-in, pages, Workflows and NATS Administration still require the browser
+session.
+
 ### Optionally route Board RPCs over NATS
 
 The browser keeps using same-origin ConnectRPC over HTTPS. To route unary

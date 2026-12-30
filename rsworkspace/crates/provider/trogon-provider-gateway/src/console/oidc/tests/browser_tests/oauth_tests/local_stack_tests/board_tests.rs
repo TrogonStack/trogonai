@@ -436,6 +436,7 @@ async fn acceptance() {
             sessions,
             oauth: None,
         },
+        None,
         relay(),
     );
     let config = DashboardAuthentication::trusted_proxy("console", "proxy", &issuer.issuer, CLIENT, &proxied).unwrap();

@@ -35,6 +35,12 @@ for audience in 'wrong,client' 'wrong client'; do
   AUDIENCE="${audience}" yq 'del(.relay.oidc.clientId) | .relay.oidc.proxyAudience = strenv(AUDIENCE)' "${direct_values}" >"${work}/direct.yaml"
   reject_oidc "${work}/direct.yaml" "${direct_board}" "Invalid relay.oidc.proxyAudience"
 done
+yq '.relay.oidc.apiAudience = "console-api"' "${direct_values}" >"${work}/api.yaml"
+reject_oidc "${work}/api.yaml" "${direct_board}" "Board must accept the Console API audience"
+yq '.board.oidc.acceptedAudiences = ["console-api"]' "${direct_board}" >"${work}/api-board.yaml"
+verify_oidc "${work}/api.yaml" "${work}/api-board.yaml"
+yq '.relay.oidc.apiAudience = .relay.oidc.clientId' "${direct_values}" >"${work}/api.yaml"
+reject_oidc "${work}/api.yaml" "${direct_board}" "Invalid relay.oidc.apiAudience"
 helm template ci "${chart}" -f "${values}" -f "${direct_board}" >"${work}/oidc.yaml"
 yq eval -e 'select(.kind == "ConfigMap") | .data | (
   .BOARD_OIDC_ISSUER == "https://identity.example.com" and
