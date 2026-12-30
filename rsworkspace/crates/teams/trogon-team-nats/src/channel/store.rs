@@ -81,12 +81,36 @@ impl ChannelJetStreamStore {
         principal: &ChannelPrincipal,
         limit: NonZeroU64,
     ) -> Result<VisibleChannelPage, ChannelReadError> {
+        self.read_visible_after(channel, principal, None, limit).await
+    }
+
+    /// Continues a [`Self::read_visible`] page without advancing the durable cursor.
+    ///
+    /// Pass the last post revision as `after`. Each page checks the current
+    /// membership and skips posts through the latest join or saved cursor,
+    /// even when `after` is older. An empty page ends the current backlog.
+    pub async fn read_visible_after(
+        &self,
+        channel: &ChannelStreamId,
+        principal: &ChannelPrincipal,
+        after: Option<u64>,
+        limit: NonZeroU64,
+    ) -> Result<VisibleChannelPage, ChannelReadError> {
         let (state, events) = self.history(channel).await?;
         let cursor = state.cursor(principal).ok_or(ChannelError::NotMember)?;
-        let posts = filter_visible_events(&state, principal, &events, None, limit.get().min(128) as usize)?
-            .into_iter()
-            .cloned()
-            .collect();
+        let mut posts: Vec<_> =
+            filter_visible_events(&state, principal, &events, after, limit.get().min(128) as usize)?
+                .into_iter()
+                .cloned()
+                .collect();
+        // A visible reply may refer to a post from before the reader joined.
+        for post in &mut posts {
+            post.reply_to = post.reply_to.take().filter(|id| {
+                state
+                    .posted(id)
+                    .is_some_and(|parent| state.is_visible_to(principal, parent.revision))
+            });
+        }
         Ok(VisibleChannelPage {
             posts,
             cursor,

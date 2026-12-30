@@ -174,6 +174,21 @@ async fn concurrent_posts_serialize_and_restart_preserves_cursors() -> TestResul
         .await?;
     assert_eq!(other.posts.len(), 1);
     assert_eq!((other.cursor, other.posts[0].revision), (3, 4));
+    let next = reopened
+        .read_visible_after(
+            &channel,
+            &principal("sol"),
+            Some(other.posts[0].revision),
+            NonZeroU64::MIN,
+        )
+        .await?;
+    assert_eq!(next.posts.len(), 1);
+    assert_eq!((next.cursor, next.revision, next.posts[0].revision), (3, 6, 5));
+    let stale = reopened
+        .read_visible_after(&channel, &principal("ada"), Some(3), NonZeroU64::MIN)
+        .await?;
+    assert!(stale.posts.is_empty());
+    assert_eq!(stale.cursor, 5);
     Ok(())
 }
 
@@ -248,7 +263,7 @@ async fn rejoin_never_sees_pre_join_or_absence_gap() -> TestResult {
             MessageId::new("after-rejoin").unwrap(),
             IdempotencyKey::new("k-after").unwrap(),
             payload(5),
-            None,
+            Some(MessageId::new("during-absence")?),
             vec![principal("ada")],
         ),
     )
@@ -269,6 +284,16 @@ async fn rejoin_never_sees_pre_join_or_absence_gap() -> TestResult {
     );
     assert_eq!(page.posts[0].sender.as_str(), "sol");
     assert_eq!(page.posts[0].mentions, [principal("ada")]);
+    assert_eq!(page.posts[0].reply_to, None);
+    let resumed = reopened
+        .read_visible_after(&channel, &principal("ada"), Some(4), NonZeroU64::MIN)
+        .await?;
+    assert_eq!(resumed, page);
+    let author = reopened
+        .read_visible_after(&channel, &principal("sol"), Some(6), NonZeroU64::MIN)
+        .await?;
+    assert_eq!(author.posts.len(), 1);
+    assert_eq!(author.posts[0].reply_to, Some(MessageId::new("during-absence")?));
     Ok(())
 }
 
@@ -302,6 +327,19 @@ async fn page_size_never_limits_membership_replay() -> TestResult {
     }
     let first = store.read_visible(&channel, &reader, NonZeroU64::MIN).await?;
     assert_eq!((first.revision, first.posts.len()), (67, 1));
+    let mut after = first.posts[0].revision;
+    let reopened = open(&broker).await?;
+    for expected in [16, 16, 16, 16, 0] {
+        let page = reopened
+            .read_visible_after(&channel, &reader, Some(after), NonZeroU64::new(16).unwrap())
+            .await?;
+        assert_eq!((page.cursor, page.revision, page.posts.len()), (2, 67, expected));
+        for post in page.posts {
+            after += 1;
+            assert_eq!(post.revision, after);
+        }
+    }
+    assert_eq!(after, 67);
     CommandExecution::new(
         &store,
         &LeaveChannel::new(channel.clone(), NonZeroU64::new(67).unwrap(), reader.clone()),
@@ -310,6 +348,14 @@ async fn page_size_never_limits_membership_replay() -> TestResult {
     .await?;
     assert!(matches!(
         store.read_visible(&channel, &reader, NonZeroU64::MIN).await,
+        Err(trogon_team_nats::ChannelReadError::Channel(
+            trogon_team::ChannelError::NotMember
+        ))
+    ));
+    assert!(matches!(
+        reopened
+            .read_visible_after(&channel, &reader, Some(after), NonZeroU64::MIN)
+            .await,
         Err(trogon_team_nats::ChannelReadError::Channel(
             trogon_team::ChannelError::NotMember
         ))
