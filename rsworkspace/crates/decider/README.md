@@ -1,7 +1,7 @@
 # Decider crates
 
-Each decider uses `evolve` to fold an event into state, `decide` to evaluate a command against
-that state, and `is_terminal` to report when no future command can change it. All are pure.
+A decider evaluates commands with `decide`. Its state applies events with `evolve`.
+`state.is_terminal()` reports when no future command can change the state. All are pure.
 The log is the source of truth. Replay starts at the beginning or resumes from a snapshot.
 Because `decide` reads nothing outside its own arguments, it is testable without a broker and
 deterministic on replay.

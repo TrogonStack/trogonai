@@ -94,7 +94,7 @@ impl Decider for PublishCommand {
 #[test]
 fn a_rejected_command_does_not_imply_a_terminal_state() {
     let state = PublishState::default();
-    assert!(!PublishCommand::is_terminal(&state));
+    assert!(!state.is_terminal());
     assert_eq!(
         evaluate_decision(state, &PublishCommand),
         Err(DecisionError::Decide(TestError::Decide))

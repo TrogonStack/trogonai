@@ -1,9 +1,7 @@
 use buffa::MessageField;
-use trogon_decider::Decider;
 use trogonai_proto::scheduler::schedules::v1;
 
 use super::*;
-use crate::{CreateSchedule, PauseSchedule, RemoveSchedule, ResumeSchedule};
 
 fn state(value: state_v1::StateValue) -> state_v1::State {
     state_v1::State {
@@ -203,9 +201,9 @@ fn removed() -> v1::ScheduleEvent {
 }
 
 #[test]
-fn schedule_deciders_only_report_terminal_after_removal() {
+fn schedule_is_terminal_only_after_removal() {
     let mut schedule = ScheduleState::default();
-    assert!(!CreateSchedule::is_terminal(&schedule));
+    assert!(!schedule.is_terminal());
     for event in [
         created(v1::ScheduleStatus {
             kind: Some(v1::schedule_status::Scheduled {}.into()),
@@ -216,15 +214,11 @@ fn schedule_deciders_only_report_terminal_after_removal() {
         completed(),
     ] {
         schedule = schedule.evolve(&event).unwrap();
-        assert!(!RemoveSchedule::is_terminal(&schedule), "{event:?}");
+        assert!(!schedule.is_terminal(), "{event:?}");
     }
 
     let after_removal = schedule.evolve(&removed()).unwrap();
     assert!(after_removal.is_terminal());
-    assert!(CreateSchedule::is_terminal(&after_removal));
-    assert!(PauseSchedule::is_terminal(&after_removal));
-    assert!(ResumeSchedule::is_terminal(&after_removal));
-    assert!(RemoveSchedule::is_terminal(&after_removal));
 }
 
 #[test]

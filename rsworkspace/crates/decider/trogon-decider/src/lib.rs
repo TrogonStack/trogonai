@@ -102,7 +102,7 @@
 //!     customer_id: "alice".into(),
 //! };
 //! let state = OrderState::default();
-//! assert!(!PlaceOrder::is_terminal(&state));
+//! assert!(!state.is_terminal());
 //! let decision = PlaceOrder::decide(&state, &command);
 //! assert!(decision.is_ok());
 //! ```
@@ -181,14 +181,6 @@ pub trait Decider: Sized {
 
     /// Decides which events the command produces against the current state.
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
-
-    /// Reports whether the state has reached the end of its lifetime.
-    ///
-    /// Delegates to [`DeciderState::is_terminal`] so commands sharing state agree.
-    /// This query never rejects commands, stops replay, or authorizes deleting history.
-    fn is_terminal(state: &Self::State) -> bool {
-        state.is_terminal()
-    }
 }
 
 #[cfg(test)]

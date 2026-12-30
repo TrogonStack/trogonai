@@ -8,5 +8,5 @@ order: 1
 
 A Rust command type that implements `Decider`. Its state starts from `Default`
 and evolves as events are replayed. The pure function `decide` evaluates a command.
-[`is_terminal`](../architecture/decider.md#when-state-is-terminal) reports when no
-future command can change the state.
+[`state.is_terminal()`](../architecture/decider.md#when-state-is-terminal) reports
+when no future command can change the state.

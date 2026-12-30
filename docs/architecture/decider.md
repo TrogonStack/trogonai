@@ -24,9 +24,6 @@ pub trait Decider: Sized {
 
     fn stream_id(&self) -> &Self::StreamId;
     fn decide(state: &Self::State, command: &Self) -> Result<Decision<Self>, Self::DecideError>;
-    fn is_terminal(state: &Self::State) -> bool {
-        state.is_terminal()
-    }
 }
 
 pub trait Evolve<Event>: Sized {
@@ -59,10 +56,10 @@ preserves its fields; only replay without a snapshot starts from `Default`.
 
 ### When state is terminal
 
-`Decider::is_terminal(&state)` returns `true` when no future command can change this
-instance. Define the rule once on `DeciderState::is_terminal` so commands sharing the
-same state and event types agree. For an open-ended lifetime, return `false`
-explicitly. Omitting the method is a compile error.
+`state.is_terminal()` returns `true` when no future command can change this instance.
+Define the rule once on `DeciderState<Event>` so commands sharing the same state
+and event types agree. For an open-ended lifetime, return `false` explicitly.
+Omitting the method is a compile error.
 
 For example, a paused schedule can resume. Even a completed schedule can still be
 removed. Only `ScheduleRemoved` leaves the schedule permanently deleted.
