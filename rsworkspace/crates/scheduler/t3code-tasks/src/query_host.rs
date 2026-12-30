@@ -21,6 +21,7 @@ use crate::commands::TaskRefusalError;
 use crate::commands::domain::{TaskId, TaskKey};
 use crate::constants::{ERROR_DOMAIN, GET_TASK, LIST_TASKS, PREFIX, QUERY_CONCURRENCY, QUERY_SERVICE, QUEUE_GROUP};
 use crate::projection::{Tasks, row_state};
+use crate::reply_subject::safe_reply;
 
 #[derive(Debug, thiserror::Error)]
 pub enum QueryHostError {
@@ -89,7 +90,9 @@ impl Subscription {
 }
 
 async fn answer(client: &Client, dispatcher: &QueryDispatcher, message: Message) -> Result<(), QueryHostError> {
-    let Some(inbox) = message.reply else { return Ok(()) };
+    let Some(inbox) = safe_reply(message.reply) else {
+        return Ok(());
+    };
     let reply = dispatcher
         .dispatch(message.subject.as_str(), &message.payload, message.headers.as_ref())
         .await;

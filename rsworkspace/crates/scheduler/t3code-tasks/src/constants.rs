@@ -23,6 +23,8 @@ pub const FINGERPRINT_HEADER: &str = "task-command-fingerprint";
 
 pub const SCHEDULER_PREFIX: &str = "t3code.scheduler.v1";
 pub const SCHEDULER_ERROR_DOMAIN: &str = "scheduler.schedules";
+/// Subjects no caller's inbox can be in: this family of services and NATS's own.
+pub const RESERVED_REPLY_PREFIXES: [&str; 2] = ["t3code.", "$"];
 pub const DUE_SUBJECT_ROOT: &str = "t3code.due.v1";
 pub const DUE_CONTENT_TYPE: &str = "application/json";
 pub const CATCHUP_WINDOW: Duration = Duration::from_secs(10 * 60);

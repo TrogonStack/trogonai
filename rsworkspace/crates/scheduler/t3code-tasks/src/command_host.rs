@@ -44,6 +44,7 @@ use crate::constants::{
     QUEUE_GROUP,
 };
 use crate::projection::Tasks;
+use crate::reply_subject::safe_reply;
 use crate::store::EventStore;
 
 #[derive(Debug, thiserror::Error)]
@@ -168,7 +169,9 @@ impl TaskCommandHost {
 }
 
 async fn answer(client: &Client, handler: &Handler, message: Message) -> Result<(), CommandHostError> {
-    let Some(reply) = message.reply else { return Ok(()) };
+    let Some(reply) = safe_reply(message.reply) else {
+        return Ok(());
+    };
     let result = handler
         .decide(message.subject.as_str(), &message.payload, message.headers.as_ref())
         .await;

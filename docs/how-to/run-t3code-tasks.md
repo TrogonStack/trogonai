@@ -39,7 +39,8 @@ t3code.tasks.v1.service.west.TaskQueryService.ListTasks
 To follow its tasks as they change, a caller needs a consumer on
 `T3CODE_TASK_EVENTS` filtered to `t3code.tasks.events.v1.service.west.*`.
 Provision it for the caller and grant only fetch and acknowledge on it. Keep
-stream management and unfiltered reads out of caller permissions. Events carry
+stream management and unfiltered reads out of caller permissions. Only the
+service may publish `t3code.tasks.events.v1.>`. Events carry
 prompts and launch settings.
 
 ## Start the service
@@ -120,10 +121,10 @@ database is needed.
 Acknowledge the message only after one of these outcomes.
 
 - Accepted: acknowledge, do the work, then send `FinishTaskRun`.
-- `OCCURRENCE_ALREADY_CONSUMED` or `OCCURRENCE_STALE_SCHEDULE`: acknowledge and
-  do nothing.
+- `OCCURRENCE_ALREADY_CONSUMED`, `OCCURRENCE_STALE_SCHEDULE` or `TASK_REMOVED`:
+  acknowledge and do nothing. A delivery can outlive its task or timer.
 - `RUN_ALREADY_ACTIVE` or `TASK_DISABLED`: send `SkipTaskOccurrence` and
-  acknowledge once it is accepted or answers one of the two `OCCURRENCE` reasons.
+  acknowledge once it is accepted or answers one of the three reasons above.
 
 On a timeout, `UNAVAILABLE` or `ABORTED`, the command may or may not have been
 recorded. Leave the message unacknowledged and resend the same bytes with the same
@@ -136,6 +137,9 @@ Give each delivery you handle a random `command_id` and keep it only in memory.
 Never derive it from the schedule id and sequence. A client that restarts would
 then receive the original acceptance for a redelivered message and run the task
 twice. With a new id it receives `OCCURRENCE_ALREADY_CONSUMED`.
+
+Run only one live client for each owner. A run does not record which client
+started it, so a second client would end the first one's work.
 
 A run stays active until it is finished. When a client starts, it should read
 `active_run` for each task and finish any run it no longer has as failed.

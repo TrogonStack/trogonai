@@ -715,3 +715,52 @@ async fn a_long_history_is_rebuilt_in_batches() {
     .await
     .expect("the checkpoint did not follow new events");
 }
+
+#[tokio::test]
+async fn a_reply_cannot_be_stored_as_service_data() {
+    let server = JetStreamTestServer::start().await;
+    let client = server.client().await;
+    let js = server.jetstream().await;
+    let _tasks = tasks_service(&server, &client).await;
+    let create = DecideRequest {
+        command: MessageField::some(Any::pack(
+            &create(TASK, hourly(3600), true),
+            <wire::CreateTask as MessageName>::TYPE_URL,
+        )),
+        ..Default::default()
+    };
+    let requests = [
+        ("TaskQueryService.ListTasks", Vec::new()),
+        ("DeciderService.Decide", create.encode_to_vec()),
+    ];
+    for reply in ["t3code.tasks.events.v1.service.alice.forged", "$KV.T3CODE_TASKS.forged"] {
+        for (method, body) in &requests {
+            let mut headers = async_nats::HeaderMap::new();
+            headers.insert("Content-Type", "application/protobuf");
+            let subject = format!("t3code.tasks.v1.service.alice.{method}");
+            client
+                .publish_with_reply_and_headers(subject, reply, headers, body.clone().into())
+                .await
+                .unwrap();
+        }
+    }
+    // Nothing above was stored or applied, so this is the first event.
+    let accepted = send(&client, "bob", &self::create(TASK, hourly(3600), true), None, None)
+        .await
+        .unwrap();
+    assert_eq!(accepted.stream_position, 1);
+    assert_eq!(
+        get(&client, "alice", TASK).await.unwrap_err(),
+        refused(Code::NOT_FOUND, "TASK_NOT_FOUND")
+    );
+    let rows = js.get_key_value("T3CODE_TASKS").await.unwrap();
+    assert!(rows.get("forged").await.unwrap().is_none());
+    let info = js
+        .get_stream("T3CODE_TASK_EVENTS")
+        .await
+        .unwrap()
+        .get_info()
+        .await
+        .unwrap();
+    assert_eq!(info.state.messages, 1);
+}

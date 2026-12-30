@@ -1,6 +1,8 @@
 load("//.config/bazel:rust.bzl", "workspace_crate")
 
 workspace_crate(
+    # The ObjectId derive reads Cargo.toml to find the crate it generates paths for.
+    compile_data = ["Cargo.toml"],
     # The end-to-end test runs the real scheduler next to this service.
     data = ["//rsworkspace/crates/scheduler/t3code-scheduler:t3code-scheduler"],
     env = {
