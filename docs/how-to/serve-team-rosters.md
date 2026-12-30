@@ -2853,6 +2853,12 @@ The autonomous, signed approval and decline cases run both agents through
 gateway reexports this entry point. The key store and identity provider
 are local test fixtures.
 
+Each Session has separate source grants for the supervisor, the person
+reading the Session and the service recording outcomes. Each worker opens
+the Agent revision and configuration again with a dedicated broker identity.
+It must match the retained plan digest and all three principals. A
+replacement uses the existing grants. It cannot issue new ones.
+
 1. Remy answers without operator input.
 2. The Team host passes a signed review choice to Remy before the untrusted
    assignment text.
@@ -2868,8 +2874,10 @@ duplicate invocation fails the run.
 Add `--host-replacement` to stop the sender worker and replace the Team
 host after the model answers. The test interrupts the original worker
 directly. The replacement uses the monitored `RecoverSender` role to
-confirm the sealed result without repeating the turn. Expect four passes
-and twelve adapter completions.
+confirm the sealed result without repeating the turn. The check then revokes
+the supervisor's source grant. The old lease must stop working and a fresh
+admission must fail. The other two principals retain their grants. Expect
+four passes and twelve adapter completions.
 
 ```sh
 mise run teams:live-handoff --apple --host-replacement

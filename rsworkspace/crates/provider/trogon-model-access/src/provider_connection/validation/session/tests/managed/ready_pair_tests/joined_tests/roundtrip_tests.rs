@@ -189,7 +189,7 @@ async fn assert_relay_busy(relay: &async_nats::Client, pinned: &PinnedSessionTur
 
 enum PreparedPeer<A, B> {
     // The Gateway must own the watch, writer and attachment until the role finishes.
-    Monitored(Box<(SessionStorage, ManagedAssignment<plan::Owners>)>),
+    Monitored(Box<(SessionStorage, ManagedAssignment<plan::RecoveryOwners>)>),
     Standard(Box<A>),
     Managed(Box<B>),
 }
@@ -326,17 +326,25 @@ impl ManagedSession {
                     let approvals = AttemptApprovals::open(&broker.approval_reader().await, routes.tenant.clone())
                         .await
                         .unwrap();
+                    let owners = issued
+                        .sources
+                        .as_ref()
+                        .expect("issued source grants")
+                        .reopen(broker, &approvals)
+                        .await;
                     let assignment = ManagedAssignment {
                         scope,
                         launch: launch.launch,
                         access: issued.primary_pins(),
                         approvals,
-                        owners: session.history.owners.clone(),
+                        owners,
                         host,
                         guest: turn::bound_guest(session.guest.as_ref().unwrap()),
                         turn_transport: transport,
                     };
                     if monitored {
+                        shared.live = routes.launches.live.clone();
+                        assert!(routes.review_lease(&shared).is_err());
                         return PreparedPeer::Monitored(Box::new((storage, assignment)));
                     }
                     let writer = Box::pin(issuer_fixture().connect_writer()).await;
@@ -973,5 +981,8 @@ impl ManagedSession {
             assert!(tombstoned(assignments.entry(&key).await.unwrap()));
         }
         host.stop().await.unwrap();
+        if matches!(case, JoinedRpc::ManagedLostSenderWorkerHostReplace) {
+            sender_approvals.sources.as_ref().unwrap().revoke_executor(broker).await;
+        }
     }
 }

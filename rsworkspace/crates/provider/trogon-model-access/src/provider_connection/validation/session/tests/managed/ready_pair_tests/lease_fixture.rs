@@ -398,7 +398,7 @@ impl LeaseFixture {
         &self,
         team: &async_nats::jetstream::Context,
         storage: SessionStorage,
-        assignment: ManagedAssignment<super::super::plan::Owners>,
+        assignment: ManagedAssignment<super::super::plan::RecoveryOwners>,
         role: HandoffRole<'_>,
     ) -> Result<Option<()>, PreissuedSessionReviewError> {
         let handoff = MonitoredHandoff {

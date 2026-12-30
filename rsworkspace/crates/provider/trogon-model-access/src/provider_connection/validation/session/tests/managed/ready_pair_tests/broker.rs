@@ -9,6 +9,7 @@ use trogon_peer_nats::{
 };
 use trogon_std::env::{ReadEnv, SystemEnv};
 
+use super::super::plan::{ARTIFACT_STREAM, REGISTRY_STREAM};
 use crate::provider_connection::validation::session::{
     APPROVAL_STREAM, ApprovalPermissions, ApprovalRole, TenantAccount,
 };
@@ -41,6 +42,7 @@ pub(crate) struct Broker {
     turn_issuer: KeyPair,
     /// Read-only approval history identity. Cannot grant any role.
     approval_reader: KeyPair,
+    plan_reader: KeyPair,
     agents: Vec<(String, KeyPair)>,
     responders: Vec<(String, KeyPair, AgentPermissions)>,
 }
@@ -110,6 +112,23 @@ fn host_denied_publishes() -> Vec<String> {
     deny
 }
 
+// Registry replay uses ordered pull consumers. Configuration artifacts
+// are fetched by subject and never need a consumer.
+fn plan_reader_permissions() -> serde_json::Value {
+    json!({
+        "publish": [
+            format!("$JS.API.STREAM.INFO.{REGISTRY_STREAM}"),
+            format!("$JS.API.STREAM.MSG.GET.{REGISTRY_STREAM}"),
+            format!("$JS.API.CONSUMER.CREATE.{REGISTRY_STREAM}"),
+            format!("$JS.API.CONSUMER.MSG.NEXT.{REGISTRY_STREAM}.*"),
+            format!("$JS.API.CONSUMER.DELETE.{REGISTRY_STREAM}.*"),
+            format!("$JS.API.STREAM.INFO.{ARTIFACT_STREAM}"),
+            format!("$JS.API.STREAM.MSG.GET.{ARTIFACT_STREAM}"),
+        ],
+        "subscribe": ["_INBOX.plan-reader.>"]
+    })
+}
+
 fn approval_grants(account: &TenantAccount, role: ApprovalRole) -> ApprovalPermissions {
     ApprovalPermissions::for_role(account, role).expect("fixture approval grants")
 }
@@ -173,6 +192,7 @@ impl Broker {
         let source_issuer = KeyPair::new_user();
         let turn_issuer = KeyPair::new_user();
         let approval_reader = KeyPair::new_user();
+        let plan_reader = KeyPair::new_user();
         let tenant = TenantAccount::parse(&account_id).expect("fixture broker tenant");
         let launch_grants = approval_grants(&tenant, ApprovalRole::Launch);
         let primary_grants = approval_grants(&tenant, ApprovalRole::Primary);
@@ -225,6 +245,10 @@ impl Broker {
                         "deny": ["fixture.team.registry.>", "fixture.team.configurations.>", "_INBOX.*.approvals.>", "*.model-access.approvals.>", "*.model_access.v1.sender_recovery.>"]
                     },
                 }
+            }),
+            json!({
+                "nkey": plan_reader.public_key(),
+                "permissions": plan_reader_permissions(),
             }),
             approval_user(&launch_issuer, &launch_grants),
             approval_user(&primary_issuer, &primary_grants),
@@ -291,6 +315,7 @@ impl Broker {
             source_issuer,
             turn_issuer,
             approval_reader,
+            plan_reader,
             agents,
             responders,
         }
@@ -361,6 +386,10 @@ impl Broker {
             .inbox_prefix()
             .to_owned();
         async_nats::jetstream::new(self.connect(&self.approval_reader, Some(inbox)).await)
+    }
+
+    pub(super) async fn plan_reader(&self) -> async_nats::jetstream::Context {
+        async_nats::jetstream::new(self.connect(&self.plan_reader, Some("_INBOX.plan-reader".into())).await)
     }
 
     async fn connect(&self, key: &KeyPair, inbox: Option<String>) -> async_nats::Client {

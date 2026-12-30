@@ -45,6 +45,7 @@ impl Broker {
 }
 
 pub(super) struct Issued {
+    pub(super) sources: Option<super::source_owners::SourceOwners>,
     launch: ReadyLaunch,
     primary: PrimaryAccessPins,
     execution_revision: u64,
@@ -71,7 +72,13 @@ impl Issued {
         };
         let execution_revision = session.launch_revision.expect("launch approved before Ready");
         let model_revision = models.approve_primary(&primary, expires).await.unwrap();
+        let sources = if broker.leases.is_some() {
+            Some(super::source_owners::SourceOwners::issue(broker, session, routes).await)
+        } else {
+            None
+        };
         Self {
+            sources,
             launch,
             primary,
             execution_revision,
