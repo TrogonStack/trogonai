@@ -134,6 +134,34 @@ impl SessionInputGrantPublisher {
         Ok(key)
     }
 
+    /// Recover a lost receipt only if every fact, including the deadline,
+    /// still matches the current record. Expired grants can be reconciled
+    /// and revoked without authorizing a reader.
+    pub async fn check(&self, grant: &TrustedSessionInputGrant) -> Result<SessionInputGrantReceipt, TeamServiceError> {
+        let desired = InputGrantRecord::from_trusted(grant)?;
+        if desired.tenant_id != self.tenant.value {
+            return Err(TeamServiceError::Denied);
+        }
+        let key = grant_key(
+            &desired.project_id,
+            &desired.team_id,
+            &desired.agent_id,
+            &desired.person_id,
+        );
+        let current = self.store.read(&key).await?.ok_or(TeamServiceError::NotFound)?;
+        if current.revision == 0 {
+            return Err(TeamServiceError::InvalidInput);
+        }
+        if InputGrantRecord::parse(&current.value)? != desired {
+            return Err(TeamServiceError::Conflict);
+        }
+        Ok(SessionInputGrantReceipt {
+            revision: current.revision,
+            bucket_created: self.bucket_created(),
+            expected: desired,
+        })
+    }
+
     /// Issue a `review_focus` grant only when the key is absent.
     ///
     /// A live grant, a deleted key under retained history, or a raced create is

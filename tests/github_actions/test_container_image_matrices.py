@@ -81,6 +81,12 @@ class ImageMatricesTest(unittest.TestCase):
             "trogon-team-rpc:agent-placement",
         ])
         self.assertEqual(amd64["trogon-team-hierarchy"]["tools"], "rust")
+        self.assertFalse(images["trogon-team-review-grant"])
+        self.assertEqual(
+            amd64["trogon-team-review-grant"]["binaries"],
+            "trogon-team-rpc:team-review-grant",
+        )
+        self.assertEqual(amd64["trogon-team-review-grant"]["tools"], "rust")
         self.assertEqual(amd64["trogon-sandbox-subprocess-worker"]["binaries"].split(), [
             "trogon-sandbox-subprocess-worker:trogon-sandbox-subprocess-worker",
             "trogon-sandbox-egress-proxy:trogon-sandbox-egress-proxyd",

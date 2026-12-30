@@ -295,9 +295,18 @@ Secret for `TROGONAI_PEER_VAULT_KEY_HEX`. Leave
 `teamHost.managedPeers.requireRuntimeInventory` false unless the Team host
 image supports `--require-runtime-inventory`. When true, the host reads live
 `TEAM_DIRECTORY` and `TEAM_ACP_SESSIONS` entries. Separate authenticated
-provisioners own those writes. Managed work is optional and requires the Agent
-configuration stream, prefix and minimum replica settings. Keep one replica
-with `Recreate` so two hosts never overlap on the same tenant account. See
+provisioners own those writes. Leave `teamHost.managedPeers.sessionInput`
+false unless the Team host image supports `--session-input`. When true, the
+chart passes `--session-input` only with managed peers and required Session
+assignments. Provision a separate `TEAM_INPUT_GRANTS` KV bucket with an
+independent trusted policy writer. Give the host read access only. Keep
+the bucket private from the browser. Answering a review requires Project
+administrator membership, an active managed Session and an exact Person
+`review_focus` grant for one Project, Team and Agent. See
+[Enable signed review choices](/how-to/serve-team-rosters#enable-signed-review-choices).
+Managed work is optional and requires the Agent configuration stream, prefix
+and minimum replica settings. Keep one replica with `Recreate` so two hosts
+never overlap on the same tenant account. See
 [Serve Team rosters](/how-to/serve-team-rosters) for broker grants and host
 flags.
 
@@ -306,8 +315,8 @@ To diagnose delivery during a handoff, use a Team host image that supports
 The `team-host` container logs [confirmed stages](/how-to/serve-team-rosters#trace-delivery-and-work-separately)
 without message text or identifiers. Tracing defaults to off. These logs
 require an enabled Team host with managed peers. Session assignment checks
-stay on when tracing is off. Runtime inventory checks stay off unless you
-opt in.
+stay on when tracing is off. Runtime inventory checks and signed review
+choices stay off unless you opt in.
 
 ## Operate and upgrade
 

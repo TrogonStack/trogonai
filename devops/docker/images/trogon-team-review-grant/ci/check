@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Use a local image with neither credentials nor network access.
+image="${1:?supply the local Team review-grant operator image}"
+docker run --rm --pull=never --read-only --network none --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint /bin/sh "$image" -euc '
+  test "$(id -u)" = 65532
+  test -r /etc/ssl/certs/ca-certificates.crt
+  test ! -e /run/secrets
+  test -z "${NATS_URL-}${NATS_CREDS-}${NATS_CA-}${NATS_TLS_DISABLED-}${TROGONAI_PEER_VAULT_KEY_HEX-}${TROGONAI_TEAM_OIDC_CA_PEM-}"
+  test -x /usr/local/bin/team-review-grant
+  for foreign in trogon-team-rpc project-lifecycle-feed agent-placement team-peer team-grants team-work team-channel team-runtime-inventory; do
+    test ! -e "/usr/local/bin/$foreign"
+  done
+  team-review-grant --help >/dev/null
+  for verb in issue check replace revoke; do
+    team-review-grant "$verb" --help >/dev/null
+  done
+  if error="$(team-review-grant 2>&1)"; then
+    echo "team-review-grant started without required options" >&2
+    exit 1
+  fi
+  # clap 4.6: required options + subcommand uses DisplayHelpOnMissingArgumentOrSubcommand.
+  case "$error" in
+    *"the following required arguments were not provided"*|*"required arguments"*|*"requires a subcommand"*|*"Usage: team-review-grant"*) ;;
+    *)
+      echo "team-review-grant failed before checking required options" >&2
+      exit 1
+      ;;
+  esac
+  case "$error" in
+    *secret*|*token*|*NATS_URL=*|*NATS_CREDS=*|*NATS_CA=*|*TROGONAI_PEER_VAULT_KEY_HEX*|*TROGONAI_TEAM_OIDC_CA_PEM*)
+      echo "team-review-grant refusal echoed ambient credentials" >&2
+      exit 1
+      ;;
+  esac
+  marker="leak-marker-quinn-creds-tls://review.internal"
+  if error="$(printf "%s" "{\"project_id\":\"shop\",\"team_id\":\"checkout\",\"agent_id\":\"sol\",\"person_id\":\"$marker\",\"expires_at\":1893456000000}" \
+    | team-review-grant --operator-nats-file /run/absent-operator-nats.toml --tenant demo issue 2>&1)"; then
+    echo "team-review-grant accepted an absent operator identity" >&2
+    exit 1
+  fi
+  case "$error" in
+    *"explicit TLS operator identity"*|*"grant owner requires an explicit TLS operator identity file"*) ;;
+    *)
+      echo "team-review-grant failed before refusing absent identity" >&2
+      exit 1
+      ;;
+  esac
+  case "$error" in
+    *"$marker"*|*secret*|*token*|*NATS_URL=*|*NATS_CREDS=*|*NATS_CA=*|*absent-operator-nats*|*TROGONAI_PEER_VAULT_KEY_HEX*|*TROGONAI_TEAM_OIDC_CA_PEM*)
+      echo "team-review-grant refusal echoed inputs or credentials" >&2
+      exit 1
+      ;;
+  esac
+'
+echo "Team review-grant operator image CLI and refusal checks passed"
