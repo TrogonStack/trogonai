@@ -1,3 +1,4 @@
+mod recovery_tests;
 mod rotation_tests;
 mod signed_readers_tests;
 

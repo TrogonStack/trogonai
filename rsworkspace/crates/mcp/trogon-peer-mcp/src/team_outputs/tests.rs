@@ -22,6 +22,7 @@ fn joined_open(capacity: Option<ChannelPostCapacity>) -> ReadChannelResponse {
         }],
         post_capacity: capacity.map(EnumValue::from),
         successor_channel_id: None,
+        recovery_available: None,
     }
 }
 
@@ -30,8 +31,30 @@ fn channel_page_omits_post_capacity_for_older_hosts() -> Result<(), PeerMcpError
     let page = channel_page(joined_open(None))?;
     assert!(page.get("post_capacity").is_none());
     assert!(page.get("successor_channel_id").is_none());
+    assert!(page.get("recovery_available").is_none());
     assert_eq!(page["joined"], true);
     assert_eq!(page["posts"][0]["text"], "hello");
+    Ok(())
+}
+
+#[test]
+fn channel_page_projects_recovery_available_only_when_true() -> Result<(), PeerMcpError> {
+    let page = channel_page(ReadChannelResponse {
+        recovery_available: Some(true),
+        post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED.into()),
+        revision: Some(4096),
+        cursor: Some(4096),
+        posts: vec![],
+        ..joined_open(None)
+    })?;
+    assert_eq!(page["recovery_available"], true);
+    assert_eq!(page["post_capacity"], "exhausted");
+
+    let omitted = channel_page(ReadChannelResponse {
+        recovery_available: Some(false),
+        ..joined_open(None)
+    })?;
+    assert!(omitted.get("recovery_available").is_none());
     Ok(())
 }
 

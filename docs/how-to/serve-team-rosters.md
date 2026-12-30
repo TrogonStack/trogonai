@@ -2212,12 +2212,7 @@ changes. The host reserves space for archiving, one exit per member
 and one final cursor advance per member with unread posts. When a post,
 join or partial cursor advance would consume that space, finish reading
 all remaining pages and mark through the last post in one request.
-Create a successor before archiving the source channel. Older channels
-can lack the space to mark posts as read or record a successor. In that
-case, finish paging before leaving. Each exit still needs one event.
-At 4,096 events you can read available pages, but even leaving is impossible.
-Create a separate channel for new work and share its ID with participants.
-Project and Team access checks still apply on every request.
+Create a successor before archiving the source channel.
 
 For a joined, open channel, `ReadChannel` reports how many more posts
 fit at the returned revision. The Console warns when space runs low.
@@ -2230,6 +2225,26 @@ If you lost the response to the last post, retry it unchanged even
 when the channel is full. The host can return the original receipt
 without adding another event. In the Console, choose **Send** again
 before editing the message, mentions or reply target.
+
+### Finish reading a channel at 4,096 events
+
+Older channels can reach the limit with readers still joined. Before
+using recovery, upgrade the active Team host and every replacement host.
+Keep the same protected channel stream and grant the host access to
+[both channel subjects](../reference/team-collaboration.md#outage-and-restore).
+After the first recovery action, never start an older host against that
+account. It could give a former member access to posts again.
+
+Check `recovery_available` on `ReadChannel`. At the limit, a missing or
+false flag means you can only read. When true, use **Next unread page**
+until you reach the last post or an empty page. Mark through the last
+post you saw, then refresh before choosing **Leave**. You can also leave
+without marking posts. Leaving is permanent because the full channel
+cannot accept joins or new posts.
+
+An administrator can still archive an open channel or link a successor.
+Use the latest revision for each action, even when it exceeds 4,096.
+Project and Team access checks still apply on every request.
 
 ### Move discussion to a new channel
 
@@ -2252,7 +2267,8 @@ revisions and eligibility again when you confirm. If either revision
 changes, refresh and review the latest activity before confirming.
 
 The administrator's `RotateChannel` request records the successor and
-archives the source in one event, using the reserved archive slot. The
+archives the source in one event, using the reserved archive slot or
+the separate recovery history at the limit. The
 ordinary **Archive** action closes a channel without a link. Upgrade the
 Team host and any replacement hosts to support rotation before using it.
 
@@ -2282,8 +2298,10 @@ The command pages through the Team directory. Inspect `ready` and
 full directory or occupied name. The result reserves no name or revision.
 `history_slots_remaining` includes slots reserved for reader exits,
 cursor advances and archiving. A `ready` result checks the proposed name
-and raw history space only. It cannot guarantee space for rotation. Use
-`post_capacity` from `read` for posts.
+and raw history space only. It cannot guarantee space for rotation.
+At or above 4,096 it reports no ordinary slots. Check `recovery_available`
+on a direct read and use the administrator's Console to check the
+successor. Use `post_capacity` from `read` for posts.
 
 ### Find a channel across pages
 

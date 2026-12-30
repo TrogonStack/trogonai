@@ -1,7 +1,9 @@
 use std::collections::BTreeSet;
 
-use trogon_team::{ChannelPrincipal, MessageId};
-use trogonai_proto::teams::{ChannelPost, ReadChannelResponse};
+use trogon_team::{CHANNEL_HISTORY_LIMIT, ChannelPrincipal, MessageId};
+use trogonai_proto::teams::{ChannelPost, ChannelPostCapacity, ReadChannelResponse};
+
+use crate::constants::RECOVERY_REVISION_MAX;
 
 /// Check an unread response against the request before displaying any post.
 ///
@@ -9,6 +11,9 @@ use trogonai_proto::teams::{ChannelPost, ReadChannelResponse};
 /// that cursor nor the exclusive continuation may be crossed backwards.
 ///
 /// A successor must differ from the channel named in the read request.
+///
+/// `recovery_available = true` is accepted only in the recovery revision
+/// window and never alongside available or low post capacity.
 pub fn valid_channel_page(
     page: &ReadChannelResponse,
     limit: u32,
@@ -24,6 +29,7 @@ pub fn valid_channel_page(
         || after_revision.is_some_and(|after| after == 0 || after > revision)
         || (archived && page.post_capacity.is_some())
         || !valid_successor(page.successor_channel_id.as_deref(), archived, source_channel_id)
+        || !valid_recovery(page, revision)
     {
         return false;
     }
@@ -45,6 +51,23 @@ pub fn valid_channel_page(
         previous = position;
     }
     true
+}
+
+fn valid_recovery(page: &ReadChannelResponse, revision: u64) -> bool {
+    if page.recovery_available != Some(true) {
+        return true;
+    }
+    // A recovery event changes the channel revision, never a post position.
+    let tip = CHANNEL_HISTORY_LIMIT.get();
+    (tip..=RECOVERY_REVISION_MAX).contains(&revision)
+        && page.cursor.is_none_or(|cursor| cursor <= tip)
+        && page
+            .posts
+            .iter()
+            .all(|post| post.revision.is_some_and(|position| position <= tip))
+        && page
+            .post_capacity
+            .is_none_or(|value| value.as_known() == Some(ChannelPostCapacity::Exhausted))
 }
 
 fn valid_successor(successor: Option<&str>, archived: bool, source_channel_id: &str) -> bool {

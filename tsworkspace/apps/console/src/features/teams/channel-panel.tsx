@@ -11,6 +11,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 
 import {
+  CHANNEL_HISTORY_LIMIT,
   CHANNEL_LIST_LIMIT,
   CHANNEL_READ_LIMIT,
   channelClient,
@@ -30,8 +31,6 @@ const MAX_CHANNEL_MENTIONS = 128;
 /** Domain `ChannelPrincipal` max length. */
 const MAX_CHANNEL_PRINCIPAL_BYTES = 1024;
 const CHANNEL_PAGE_SIZE = 12;
-/** Team v1alpha1 history bound, including membership and cursor events. */
-const CHANNEL_HISTORY_LIMIT = 4096n;
 
 function channelKey(tag: string, project: string, teamId: string, channelId: string) {
   return ['team-channel', tag, project, teamId, channelId] as const;
@@ -459,8 +458,12 @@ function ChannelView({
     !!snapshot?.joined && markable !== undefined && markable > snapshot.cursor && markable <= snapshot.revision;
   const canContinue = !!snapshot?.joined && displayed !== undefined && displayed < snapshot.revision;
   const continuing = afterRevision !== undefined;
-  const atHistoryLimit = snapshot?.revision === CHANNEL_HISTORY_LIMIT;
-  const full = atHistoryLimit || snapshot?.postCapacity === 'exhausted';
+  const recovering = snapshot?.recoveryAvailable === true;
+  // Exactly 4096 without the recovery flag stays the older host's read-only ceiling.
+  const legacyCeiling = snapshot?.revision === CHANNEL_HISTORY_LIMIT && !recovering;
+  const full = legacyCeiling || recovering || snapshot?.postCapacity === 'exhausted';
+  // Recovery only exposes a final mark after paging (empty continuation may keep afterRevision).
+  const showMarkRead = !legacyCeiling && canMarkRead && markable !== undefined && (!recovering || !canContinue);
   // A retry can retrieve the receipt of the last accepted post.
   const postsBlocked = full && !pending;
   const busy =
@@ -630,10 +633,16 @@ function ChannelView({
                   This channel has room for at most 16 more posts.
                 </p>
               ) : null}
-              {atHistoryLimit ? (
+              {legacyCeiling ? (
                 <p role="status" className="text-muted-foreground text-sm">
                   This channel has reached its 4,096-event limit. You can still read available pages. Continue in a
                   separate channel.
+                </p>
+              ) : recovering ? (
+                <p role="status" className="text-muted-foreground text-sm">
+                  This channel is full. No one can join or post here.
+                  {snapshot.joined &&
+                    ' To mark it as read, go to the last page first. If you leave, you cannot rejoin.'}
                 </p>
               ) : snapshot.postCapacity === 'exhausted' ? (
                 <p role="status" className="text-muted-foreground text-sm">
@@ -656,7 +665,7 @@ function ChannelView({
                     Open <bdi>{snapshot.successorChannelId}</bdi>
                   </Button>
                 </section>
-              ) : !snapshot.archived && !atHistoryLimit && showRotation ? (
+              ) : !snapshot.archived && !legacyCeiling && showRotation ? (
                 <section className="grid gap-2 rounded-md border p-3 text-sm" aria-label="Channel rotation">
                   {rotation ? (
                     <>
@@ -809,12 +818,12 @@ function ChannelView({
               ) : null}
 
               <div className="flex flex-wrap gap-2">
-                {!snapshot.archived && !atHistoryLimit && !showRotation && (
+                {!snapshot.archived && !legacyCeiling && !showRotation && (
                   <Button size="sm" variant="outline" disabled={busy} onClick={() => setChoosingSuccessor(true)}>
                     Choose successor
                   </Button>
                 )}
-                {!snapshot.archived && !atHistoryLimit && !snapshot.joined && (
+                {!snapshot.archived && !legacyCeiling && !recovering && !snapshot.joined && (
                   <Button
                     size="sm"
                     disabled={busy || preparing}
@@ -826,7 +835,7 @@ function ChannelView({
                     Join
                   </Button>
                 )}
-                {snapshot.joined && !atHistoryLimit && (
+                {snapshot.joined && !legacyCeiling && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -839,7 +848,7 @@ function ChannelView({
                     Leave
                   </Button>
                 )}
-                {!snapshot.archived && !atHistoryLimit && !rotation && !preparing && (
+                {!snapshot.archived && !legacyCeiling && !rotation && !preparing && (
                   <Button
                     size="sm"
                     variant="destructive"
@@ -852,7 +861,7 @@ function ChannelView({
                     <ArchiveIcon aria-hidden /> Archive
                   </Button>
                 )}
-                {!atHistoryLimit && canMarkRead && markable !== undefined && (
+                {showMarkRead && markable !== undefined && (
                   <Button
                     size="sm"
                     variant="outline"

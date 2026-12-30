@@ -57,6 +57,9 @@ pub(crate) fn channel_page(response: ReadChannelResponse) -> Result<Value, PeerM
     if let Some(successor) = response.successor_channel_id {
         page.insert("successor_channel_id".into(), successor.into());
     }
+    if response.recovery_available == Some(true) {
+        page.insert("recovery_available".into(), true.into());
+    }
     Ok(Value::Object(page))
 }
 

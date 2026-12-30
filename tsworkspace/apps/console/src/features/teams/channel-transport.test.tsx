@@ -243,6 +243,136 @@ it('omits successorChannelId when an older host leaves the field unset', async (
   expect(snapshot).not.toHaveProperty('successorChannelId');
 });
 
+it('projects recoveryAvailable at the history ceiling when capacity is absent or exhausted', async () => {
+  const ceiling = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    archived: false,
+    revision: 4096n,
+    cursor: 2n,
+    posts: [{ ...post, revision: 4096n, messageId: 'final' }],
+    recoveryAvailable: true,
+  });
+  const exhausted = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    archived: false,
+    revision: 12288n,
+    cursor: 2n,
+    posts: [{ ...post, revision: 4095n, messageId: 'mid' }],
+    postCapacity: wire.ChannelPostCapacity.EXHAUSTED,
+    recoveryAvailable: true,
+  });
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, ceiling)))
+      .mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, exhausted))),
+  );
+  const client = channelClient('verified');
+  await expect(client.readChannel(input)).resolves.toMatchObject({
+    revision: 4096n,
+    recoveryAvailable: true,
+  });
+  await expect(client.readChannel(input)).resolves.toMatchObject({
+    revision: 12288n,
+    recoveryAvailable: true,
+    postCapacity: 'exhausted',
+  });
+});
+
+it('omits recoveryAvailable when an older host leaves the field unset at the hard limit', async () => {
+  const reply = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    revision: 4096n,
+    cursor: 2n,
+    posts: [{ ...post, revision: 4096n, messageId: 'final' }],
+  });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, reply))));
+  const snapshot = await channelClient('verified').readChannel(input);
+  expect(snapshot).not.toHaveProperty('recoveryAvailable');
+});
+
+it('rejects recoveryAvailable outside the protected window or when posts can still fit', async () => {
+  const cases = [
+    { joined: true, revision: 4097n, cursor: 2n, posts: [{ ...post, revision: 4097n }], recoveryAvailable: true },
+    { joined: true, revision: 4097n, cursor: 4097n, posts: [], recoveryAvailable: true },
+    {
+      joined: true,
+      archived: false,
+      revision: 4095n,
+      cursor: 2n,
+      posts: [post],
+      recoveryAvailable: true,
+    },
+    {
+      joined: true,
+      archived: false,
+      revision: 12289n,
+      cursor: 2n,
+      posts: [{ ...post, revision: 5000n, messageId: 'late' }],
+      postCapacity: wire.ChannelPostCapacity.EXHAUSTED,
+      recoveryAvailable: true,
+    },
+    {
+      joined: true,
+      archived: false,
+      revision: 4096n,
+      cursor: 2n,
+      posts: [{ ...post, revision: 4096n, messageId: 'final' }],
+      postCapacity: wire.ChannelPostCapacity.AVAILABLE,
+      recoveryAvailable: true,
+    },
+    {
+      joined: true,
+      archived: false,
+      revision: 4096n,
+      cursor: 2n,
+      posts: [{ ...post, revision: 4096n, messageId: 'final' }],
+      postCapacity: wire.ChannelPostCapacity.LOW,
+      recoveryAvailable: true,
+    },
+    {
+      joined: true,
+      archived: false,
+      revision: 9007199254740993n,
+      cursor: 2n,
+      posts: [post],
+      recoveryAvailable: true,
+    },
+  ];
+  const request = vi.fn<typeof fetch>();
+  for (const fields of cases) {
+    request.mockResolvedValueOnce(
+      response(toBinary(wire.ReadChannelResponseSchema, create(wire.ReadChannelResponseSchema, fields))),
+    );
+  }
+  vi.stubGlobal('fetch', request);
+  const client = channelClient('verified');
+  for (let attempt = 0; attempt < cases.length; attempt++) {
+    await expect(client.readChannel(input)).rejects.toMatchObject({ code: Code.DataLoss });
+  }
+});
+
+it('preserves very large non-recovery channel fixtures', async () => {
+  const reply = create(wire.ReadChannelResponseSchema, {
+    joined: true,
+    revision: 9007199254740993n,
+    cursor: 2n,
+    posts: [post],
+  });
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(response(toBinary(wire.ReadChannelResponseSchema, reply))));
+  const snapshot = await channelClient('verified').readChannel(input);
+  expect(snapshot).toMatchObject({
+    revision: 9007199254740993n,
+    joined: true,
+    archived: false,
+    cursor: 2n,
+    posts: [{ revision: 3n, messageId: 'a', sender: 'agent:remy', text: 'Reviewed' }],
+  });
+  expect(snapshot).not.toHaveProperty('recoveryAvailable');
+  expect(snapshot).not.toHaveProperty('postCapacity');
+});
+
 it.each([
   { joined: true, archived: false, cursor: 2n, posts: [post], successorChannelId: 'reviews-2' },
   { joined: true, archived: true, cursor: 2n, posts: [post], successorChannelId: 'reviews' },

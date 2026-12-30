@@ -382,6 +382,7 @@ fn default_channel_read() -> ReadChannelResponse {
         posts: vec![channel_post(2, "msg-1", "secret-channel-body")],
         post_capacity: None,
         successor_channel_id: None,
+        recovery_available: None,
     }
 }
 
@@ -395,6 +396,7 @@ fn continuation_channel_read() -> ReadChannelResponse {
         posts: vec![channel_post(4, "msg-2", "continuation-body")],
         post_capacity: None,
         successor_channel_id: None,
+        recovery_available: None,
     }
 }
 
@@ -407,6 +409,7 @@ fn empty_nonmember_channel_read() -> ReadChannelResponse {
         posts: vec![],
         post_capacity: None,
         successor_channel_id: None,
+        recovery_available: None,
     }
 }
 
@@ -1379,6 +1382,7 @@ async fn channel_read_projects_post_capacity_and_rejects_contradiction() {
             .expect("older host"),
     );
     assert!(absent.get("post_capacity").is_none());
+    assert!(absent.get("recovery_available").is_none());
 
     *read.lock().expect("read") = ReadChannelResponse {
         post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_LOW.into()),
@@ -1472,6 +1476,67 @@ async fn channel_read_projects_successor_and_rejects_open_or_self_links() {
         .await
         .expect_err("self successor");
     assert_eq!(self_link.code(), PeerMcpErrorCode::InvalidMetadata);
+}
+
+#[tokio::test]
+async fn channel_read_projects_recovery_available_and_rejects_headroom() {
+    let channel = channel_backend(default_channel_list());
+    let read = channel.read_response.clone();
+    let adapter = team_adapter(Some(channel), None, None);
+    bind(&adapter).await;
+
+    let absent = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("older host"),
+    );
+    assert!(absent.get("recovery_available").is_none());
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        revision: Some(4096),
+        cursor: Some(4096),
+        posts: vec![],
+        post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED.into()),
+        recovery_available: Some(true),
+        ..default_channel_read()
+    };
+    let recovered = result_json(
+        adapter
+            .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+            .await
+            .expect("recovery"),
+    );
+    assert_eq!(recovered["recovery_available"], true);
+    assert_eq!(recovered["post_capacity"], "exhausted");
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        revision: Some(4096),
+        cursor: Some(4096),
+        posts: vec![],
+        post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_AVAILABLE.into()),
+        recovery_available: Some(true),
+        ..default_channel_read()
+    };
+    let headroom = adapter
+        .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+        .await
+        .expect_err("recovery with headroom");
+    assert_eq!(headroom.code(), PeerMcpErrorCode::InvalidMetadata);
+
+    *read.lock().expect("read") = ReadChannelResponse {
+        revision: Some(4095),
+        cursor: Some(4095),
+        posts: vec![],
+        post_capacity: Some(ChannelPostCapacity::CHANNEL_POST_CAPACITY_EXHAUSTED.into()),
+        recovery_available: Some(true),
+        ..default_channel_read()
+    };
+    let early = adapter
+        .invoke(request("team_channel_read", json!({"channel":"reviews"})))
+        .await
+        .expect_err("recovery before limit");
+    assert_eq!(early.code(), PeerMcpErrorCode::InvalidMetadata);
 }
 
 #[tokio::test]

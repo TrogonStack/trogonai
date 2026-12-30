@@ -2,14 +2,16 @@ use std::num::NonZeroU64;
 
 use buffa::Message;
 use trogon_decider_runtime::{
-    AppendFailure, CommandError, CommandExecution, CommandId, Decider, ReplayLimit, StreamAppend,
+    AppendFailure, CommandError, CommandExecution, CommandId, Decider, EventDecode, EventEncode, EventIdentity,
+    EventType, ReplayLimit, StreamAppend, StreamRead,
 };
 use trogon_team::{
-    AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, ChannelError, ChannelEvent, ChannelPostCapacity,
-    ChannelPrincipal, ChannelScope, ChannelState, ChannelStreamId, CreateChannel, IdempotencyKey, JoinChannel,
-    LeaveChannel, MessageId, PostToChannel, RotateChannel, filter_visible_events,
+    AdvanceReaderCursor, ArchiveChannel, CHANNEL_HISTORY_LIMIT, CHANNEL_RECOVERY_LIMIT, ChannelError, ChannelEvent,
+    ChannelPostCapacity, ChannelPrincipal, ChannelRecoveryAction, ChannelScope, ChannelState, ChannelStreamId,
+    CreateChannel, IdempotencyKey, JoinChannel, LeaveChannel, MessageId, PostToChannel, RecoverChannel, RotateChannel,
+    filter_visible_events,
 };
-use trogon_team_nats::{ChannelListError, ChannelReadError, ChannelVaultError};
+use trogon_team_nats::{ChannelJetStreamStore, ChannelListError, ChannelReadError, ChannelVaultError};
 use trogon_team_service::TeamServiceError as Error;
 use trogonai_proto::teams as wire;
 
@@ -38,6 +40,7 @@ fn rejected(reason: ChannelError) -> Error {
 
 fn unavailable(reason: ChannelReadError) -> Error {
     match reason {
+        ChannelReadError::NotFrozen => Error::Conflict,
         ChannelReadError::HistoryLimit => Error::HistoryLimit,
         ChannelReadError::Channel(_) => Error::InvalidHistory,
         ChannelReadError::Store(_) => Error::Unavailable,
@@ -67,9 +70,9 @@ pub(super) fn count_unread_posts(state: &ChannelState, member: &ChannelPrincipal
     Ok(Some(u32::try_from(count).map_err(|_| Error::InvalidHistory)?))
 }
 
-macro_rules! commit {
-    ($host:ident, $actor:ident, $response:ident, $command:expr) => {{
-        let revision = $host.commit($actor, $command).await?;
+macro_rules! revision_reply {
+    ($response:ident, $operation:expr) => {{
+        let revision = $operation.await?;
         wire::$response {
             revision: Some(revision),
         }
@@ -83,16 +86,33 @@ impl Channels {
         C: Decider<StreamId = ChannelStreamId, State = ChannelState, Event = ChannelEvent, DecideError = ChannelError>
             + Sync,
     {
+        let state = self.persist(actor, command, CHANNEL_HISTORY_LIMIT).await?;
+        state.snapshot().revision.ok_or(Error::InvalidHistory)
+    }
+
+    async fn persist<C>(&self, actor: &Actor, command: C, limit: NonZeroU64) -> Result<C::State, Error>
+    where
+        C: Decider<DecideError = ChannelError> + Sync,
+        C::State: Send,
+        C::StreamId: std::fmt::Display + Sync,
+        C::Event: Clone
+            + EventIdentity
+            + EventEncode<Error = ChannelError>
+            + EventDecode<Error = ChannelError>
+            + EventType<Error = ChannelError>,
+        ChannelJetStreamStore: StreamRead<C::StreamId> + StreamAppend<C::StreamId>,
+    {
         let result = CommandExecution::new(&self.store, &command)
             .with_principal(actor.principal.clone())
-            .with_replay_limit(ReplayLimit::new(CHANNEL_HISTORY_LIMIT))
+            .with_replay_limit(ReplayLimit::new(limit))
             .execute()
             .await
             .map_err(|e| match e {
                 CommandError::Decide(reason) => rejected(reason),
                 CommandError::PreconditionConflict(_) => Error::Conflict,
                 CommandError::Append(source)
-                    if self.store.classify_append_failure(&source) == AppendFailure::WriteConflict =>
+                    if StreamAppend::<C::StreamId>::classify_append_failure(&self.store, &source)
+                        == AppendFailure::WriteConflict =>
                 {
                     Error::Conflict
                 }
@@ -102,26 +122,56 @@ impl Channels {
                 }
                 _ => Error::InvalidHistory,
             })?;
-        result.state.snapshot().revision.ok_or(Error::InvalidHistory)
+        Ok(result.state)
+    }
+
+    // An expected revision selects the history to check. Only an actual full
+    // base history can authorize recovery. Neither path can write to the other.
+    async fn change(
+        &self,
+        actor: &Actor,
+        stream: ChannelStreamId,
+        expected: NonZeroU64,
+        action: ChannelRecoveryAction,
+    ) -> Result<u64, Error> {
+        if expected >= CHANNEL_HISTORY_LIMIT {
+            let base = self.store.frozen_history(&stream).await.map_err(unavailable)?;
+            let command = RecoverChannel::new(stream, base, expected, action);
+            return Ok(self.persist(actor, command, CHANNEL_RECOVERY_LIMIT).await?.revision());
+        }
+        match action {
+            ChannelRecoveryAction::Archive => self.commit(actor, ArchiveChannel::new(stream, expected)).await,
+            ChannelRecoveryAction::Rotate(successor) => {
+                self.commit(actor, RotateChannel::new(stream, expected, successor))
+                    .await
+            }
+            ChannelRecoveryAction::Leave(member) => {
+                self.commit(actor, LeaveChannel::new(stream, expected, member)).await
+            }
+            ChannelRecoveryAction::Advance(member, cursor) => {
+                self.commit(actor, AdvanceReaderCursor::new(stream, expected, member, cursor))
+                    .await
+            }
+        }
     }
 
     // The named-channel gate covers both reads and the conditional source append.
     async fn prepare_rotation(
         &self,
-        stream: ChannelStreamId,
+        stream: &ChannelStreamId,
         expected: NonZeroU64,
         successor_id: String,
-    ) -> Result<(RotateChannel, NonZeroU64), Error> {
+    ) -> Result<(ChannelRecoveryAction, NonZeroU64), Error> {
         let source = stream.scope();
         let scope = ChannelScope::new(&source.tenant_id, &source.project_id, &source.team_id, successor_id)
             .map_err(rejected)?;
         let successor = ChannelStreamId::try_from(scope).map_err(rejected)?;
-        if successor == stream {
+        if &successor == stream {
             return Err(Error::InvalidInput);
         }
         let (source, target) = self
             .store
-            .rotation_states(&stream, &successor)
+            .rotation_states(stream, &successor)
             .await
             .map_err(unavailable)?
             .ok_or(Error::Conflict)?;
@@ -136,9 +186,15 @@ impl Channels {
             .revision
             .and_then(NonZeroU64::new)
             .ok_or(Error::InvalidHistory)?;
-        let command = RotateChannel::new(stream, expected, successor);
-        command.admit(&source).map_err(rejected)?;
-        Ok((command, revision))
+        let action = ChannelRecoveryAction::Rotate(successor.clone());
+        if expected >= CHANNEL_HISTORY_LIMIT {
+            source.admit_recovery(stream, expected, &action).map_err(rejected)?;
+        } else {
+            RotateChannel::new(stream.clone(), expected, successor)
+                .admit(&source)
+                .map_err(rejected)?;
+        }
+        Ok((action, revision))
     }
 
     pub(super) async fn execute(&self, actor: &Actor, request: Request) -> Result<Vec<u8>, Error> {
@@ -157,27 +213,26 @@ impl Channels {
             Request::Named { stream, action } => (stream, action),
         };
         Ok(match action {
-            Action::Create => commit!(self, actor, CreateChannelResponse, CreateChannel::new(stream)),
-            Action::Join(expected) => commit!(
-                self,
-                actor,
+            Action::Create => revision_reply!(CreateChannelResponse, self.commit(actor, CreateChannel::new(stream))),
+            Action::Join(expected) => revision_reply!(
                 JoinChannelResponse,
-                JoinChannel::new(stream, expected, actor.member.clone())
+                self.commit(actor, JoinChannel::new(stream, expected, actor.member.clone()))
             ),
-            Action::Leave(expected) => commit!(
-                self,
-                actor,
+            Action::Leave(expected) => revision_reply!(
                 LeaveChannelResponse,
-                LeaveChannel::new(stream, expected, actor.member.clone())
+                self.change(
+                    actor,
+                    stream,
+                    expected,
+                    ChannelRecoveryAction::Leave(actor.member.clone())
+                )
             ),
-            Action::Archive(expected) => commit!(
-                self,
-                actor,
+            Action::Archive(expected) => revision_reply!(
                 ArchiveChannelResponse,
-                ArchiveChannel::new(stream, expected)
+                self.change(actor, stream, expected, ChannelRecoveryAction::Archive)
             ),
             Action::PrepareRotation { expected, successor_id } => {
-                let (_, revision) = self.prepare_rotation(stream, expected, successor_id).await?;
+                let (_, revision) = self.prepare_rotation(&stream, expected, successor_id).await?;
                 wire::PrepareChannelRotationResponse {
                     revision: Some(expected.get()),
                     successor_revision: Some(revision.get()),
@@ -189,17 +244,20 @@ impl Channels {
                 successor_id,
                 successor_revision,
             } => {
-                let (command, revision) = self.prepare_rotation(stream, expected, successor_id).await?;
+                let (action, revision) = self.prepare_rotation(&stream, expected, successor_id).await?;
                 if revision != successor_revision {
                     return Err(Error::Conflict);
                 }
-                commit!(self, actor, RotateChannelResponse, command)
+                revision_reply!(RotateChannelResponse, self.change(actor, stream, expected, action))
             }
-            Action::Advance(expected, cursor) => commit!(
-                self,
-                actor,
+            Action::Advance(expected, cursor) => revision_reply!(
                 AdvanceReaderCursorResponse,
-                AdvanceReaderCursor::new(stream, expected, actor.member.clone(), cursor)
+                self.change(
+                    actor,
+                    stream,
+                    expected,
+                    ChannelRecoveryAction::Advance(actor.member.clone(), cursor)
+                )
             ),
             Action::Read(limit, after_revision) => self
                 .read(&stream, &actor.member, limit, after_revision)
@@ -280,6 +338,7 @@ impl Channels {
             posts: vec![],
             post_capacity: None,
             successor_channel_id: state.successor_channel_id().map(str::to_owned),
+            recovery_available: (revision >= CHANNEL_HISTORY_LIMIT.get()).then_some(true),
         };
         if !state.is_member(member) {
             return Ok(page);

@@ -204,6 +204,204 @@ it('keeps legacy history readable at the hard limit without offering impossible 
   expect(client.advanceReaderCursor).not.toHaveBeenCalled();
 });
 
+it('keeps recovery exits, archive and successor while blocking joins and fresh posts', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () =>
+      snapshot({
+        revision: 4096n,
+        recoveryAvailable: true,
+        postCapacity: 'exhausted',
+        posts: [{ revision: 4096n, messageId: 'msg-final', sender: 'agent:quinn', text: 'Final', mentions: [] }],
+      }),
+    ),
+    listChannels: vi.fn(async () => [summary({ revision: 4096n }), summary({ channelId: 'releases-2', revision: 4n })]),
+  });
+  await openChannel(client);
+  expect(screen.getByText(/If you leave, you cannot rejoin/)).toBeVisible();
+  expect(screen.queryByText(/4,096-event limit/)).toBeNull();
+  expect(screen.getByRole('region', { name: 'Channel rotation' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Leave' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Archive' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /Check releases-2/ })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Mark read through 4096' })).toBeEnabled();
+  expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Too late' } });
+  expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Reply to agent:quinn' })).toBeDisabled();
+  expect(client.joinChannel).not.toHaveBeenCalled();
+  expect(client.postToChannel).not.toHaveBeenCalled();
+});
+
+it('lets an unjoined administrator recover a full channel without joining', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async () =>
+      snapshot({
+        revision: 4096n,
+        joined: false,
+        cursor: 0n,
+        posts: [],
+        recoveryAvailable: true,
+      }),
+    ),
+    listChannels: vi.fn(async () => [
+      summary({ joined: false, revision: 4096n }),
+      summary({ channelId: 'next', revision: 4n }),
+    ]),
+  });
+  render(page({ client }));
+  fireEvent.click(await screen.findByRole('button', { name: channelId }));
+  expect(await screen.findByText(/No one can join or post here/)).toBeVisible();
+  expect(screen.queryByText(/If you leave, you cannot rejoin/)).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Join' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Leave' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Archive' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Check next' }));
+  expect(await screen.findByRole('button', { name: 'Confirm rotate at rev 4096' })).toBeEnabled();
+  expect(client.joinChannel).not.toHaveBeenCalled();
+  expect(client.rotateChannel).not.toHaveBeenCalled();
+});
+
+it('defers recovery mark-read until the final page, including an empty continuation', async () => {
+  let marked = false;
+  const firstPost = {
+    revision: 10n,
+    messageId: 'msg-1',
+    sender: 'agent:quinn',
+    text: 'Earlier page',
+    mentions: [] as string[],
+  };
+  const finalPost = {
+    revision: 4090n,
+    messageId: 'msg-2',
+    sender: 'agent:remy',
+    text: 'Last post',
+    mentions: [] as string[],
+  };
+  const client = mockClient({
+    advanceReaderCursor: vi.fn(async () => {
+      marked = true;
+      return { revision: 4097n };
+    }),
+    readChannel: vi.fn(async ({ afterRevision }) => {
+      if (marked)
+        return snapshot({
+          revision: 4097n,
+          cursor: 4090n,
+          posts: [],
+          recoveryAvailable: true,
+          postCapacity: 'exhausted',
+        });
+      if (afterRevision === 4090n) {
+        return snapshot({
+          revision: 4096n,
+          cursor: 2n,
+          posts: [],
+          recoveryAvailable: true,
+          postCapacity: 'exhausted',
+        });
+      }
+      if (afterRevision === 10n) {
+        return snapshot({
+          revision: 4096n,
+          cursor: 2n,
+          posts: [finalPost],
+          recoveryAvailable: true,
+          postCapacity: 'exhausted',
+        });
+      }
+      return snapshot({
+        revision: 4096n,
+        cursor: 2n,
+        posts: [firstPost],
+        recoveryAvailable: true,
+        postCapacity: 'exhausted',
+      });
+    }),
+  });
+  await openChannel(client);
+  expect(screen.getByText('Earlier page')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Mark read through 10' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('Last post')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Mark read through 4090' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next unread page' }));
+  expect(await screen.findByText('No posts in this channel view.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Mark read through 4090' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Mark read through 4090' }));
+  await waitFor(() =>
+    expect(client.advanceReaderCursor).toHaveBeenCalledWith(
+      expect.objectContaining({ expectedRevision: 4096n, cursor: 4090n }),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Mark read through 4090' })).toBeNull());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Leave' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
+  await waitFor(() =>
+    expect(client.leaveChannel).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 4097n })),
+  );
+});
+
+it('preserves keyed post retries after recovery begins', async () => {
+  const client = mockClient({
+    postToChannel: vi
+      .fn()
+      .mockRejectedValueOnce(new ConnectError('temporary', Code.Unavailable))
+      .mockResolvedValueOnce({ revision: 4096n, messageId: 'msg-2' }),
+    readChannel: vi
+      .fn()
+      .mockResolvedValueOnce(snapshot({ revision: 4095n }))
+      .mockResolvedValue(
+        snapshot({
+          revision: 4096n,
+          posts: [],
+          recoveryAvailable: true,
+          postCapacity: 'exhausted',
+        }),
+      ),
+  });
+  await openChannel(client);
+  fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Hold the line' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh channel' }));
+  expect(await screen.findByText(/To mark it as read, go to the last page first/)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(client.postToChannel).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(client.postToChannel).mock.calls;
+  expect(calls[1][0]).toEqual(calls[0][0]);
+});
+
+it('opens a recovery successor link without joining the source', async () => {
+  const client = mockClient({
+    readChannel: vi.fn(async (input) => {
+      if (input.channelId === 'releases-2') {
+        return snapshot({
+          revision: 4n,
+          joined: false,
+          cursor: 0n,
+          posts: [],
+        });
+      }
+      return snapshot({
+        revision: 4096n,
+        archived: true,
+        recoveryAvailable: true,
+        posts: [],
+        successorChannelId: 'releases-2',
+      });
+    }),
+  });
+  render(page({ client }));
+  fireEvent.change(screen.getByLabelText('Channel ID'), { target: { value: channelId } });
+  fireEvent.click(screen.getByRole('button', { name: 'Read channel' }));
+  expect(await screen.findByRole('button', { name: /Open releases-2/ })).toBeEnabled();
+  fireEvent.click(screen.getByRole('button', { name: /Open releases-2/ }));
+  expect(await screen.findByRole('button', { name: 'Join' })).toBeEnabled();
+  expect(client.joinChannel).not.toHaveBeenCalled();
+  expect(client.postToChannel).not.toHaveBeenCalled();
+});
+
 it('expands rotation automatically on low or exhausted open channels', async () => {
   const client = mockClient({
     readChannel: vi.fn(async () => snapshot({ postCapacity: 'low' })),

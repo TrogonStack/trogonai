@@ -5,6 +5,10 @@ pub(crate) const HEARTBEAT: Duration = Duration::from_secs(3);
 pub(crate) const POLL: Duration = Duration::from_secs(1);
 pub(crate) const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// Inclusive logical ceiling across both protected channel histories.
+pub(crate) const RECOVERY_REVISION_MAX: u64 =
+    trogon_team::CHANNEL_HISTORY_LIMIT.get() + trogon_team::CHANNEL_RECOVERY_LIMIT.get();
+
 /// Authenticated Agent channel RPCs share the Peer subject grammar.
 pub const TEAM_CHANNEL_SERVICE_NAME: &str = "TeamChannelService";
 pub const TEAM_CHANNEL_AGENT_METHODS: [&str; 6] = [

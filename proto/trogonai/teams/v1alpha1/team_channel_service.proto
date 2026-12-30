@@ -161,6 +161,12 @@ message ReadChannelResponse {
   // Only present after rotation. Available to all authorized channel readers as
   // discovery metadata.
   string successor_channel_id = 7;
+  // Only true on upgraded hosts at or past the original 4096-event limit. When
+  // true, administrators may link or archive an open source, and members may
+  // make a final last-post cursor advance or leave, through separately
+  // protected events that each carry a logical expected revision. Never joins
+  // or new posts. Omission at 4096 means a read-only old host.
+  bool recovery_available = 8;
 }
 
 message ListChannelsRequest {

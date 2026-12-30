@@ -2,14 +2,14 @@ use std::num::NonZeroU64;
 
 use async_nats::jetstream;
 use futures::StreamExt as _;
-use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, ensure_bucket, ensure_stream};
+use trogon_decider_nats::{JetStreamStore, JetStreamStoreError, StreamSubjectResolver, ensure_bucket, ensure_stream};
 use trogon_decider_runtime::{
-    AppendFailure, AppendStreamRequest, AppendStreamResponse, EventDecodeOutcome, ReadFrom, ReadStreamRequest,
-    ReadStreamResponse, StreamAppend, StreamPosition, StreamRead,
+    AppendFailure, AppendStreamRequest, AppendStreamResponse, EventDecode, EventDecodeOutcome, ReadFrom,
+    ReadStreamRequest, ReadStreamResponse, StreamAppend, StreamPosition, StreamRead,
 };
 use trogon_team::{
-    ChannelError, ChannelEvent, ChannelPrincipal, ChannelScope, ChannelState, ChannelStreamId, MessagePosted,
-    filter_visible_events,
+    CHANNEL_HISTORY_LIMIT, CHANNEL_RECOVERY_LIMIT, ChannelError, ChannelEvent, ChannelPrincipal, ChannelRecoveryEvent,
+    ChannelRecoveryId, ChannelScope, ChannelState, ChannelStreamId, MessagePosted, filter_visible_events,
 };
 use trogonai_proto::teams::TenantId;
 
@@ -37,6 +37,8 @@ pub struct VisibleChannelPage {
 pub enum ChannelReadError {
     #[error("channel history exceeds the replay budget")]
     HistoryLimit,
+    #[error("channel history is not a frozen full base")]
+    NotFrozen,
     #[error(transparent)]
     Store(#[from] JetStreamStoreError<ChannelSubjectError>),
     #[error(transparent)]
@@ -159,12 +161,48 @@ impl ChannelJetStreamStore {
     }
 
     /// Authoritative current membership and history for use inside the trusted host.
+    ///
+    /// Full bases (exactly [`CHANNEL_HISTORY_LIMIT`]) project recovery before access.
     pub async fn history(
         &self,
         channel: &ChannelStreamId,
     ) -> Result<(ChannelState, Vec<ChannelEvent>), ChannelReadError> {
         let loaded = self.load_history(channel).await?;
         Ok((loaded.state, loaded.events))
+    }
+
+    /// Immutable base state for a channel that filled the ordinary history budget.
+    ///
+    /// Returns the unrecovered base only when the durable subject holds exactly
+    /// [`CHANNEL_HISTORY_LIMIT`] events. Host recovery commands need that frozen
+    /// snapshot; anything else fails closed.
+    pub async fn frozen_history(&self, channel: &ChannelStreamId) -> Result<ChannelState, ChannelReadError> {
+        let loaded = self.load_base_history(channel).await?;
+        if loaded.events.len() as u64 != CHANNEL_HISTORY_LIMIT.get() {
+            return Err(ChannelReadError::NotFrozen);
+        }
+        // CommandExecution replays recovery events for its write precondition.
+        // Only fetch the first position here. JetStream orders the subject
+        // by global sequence, so every subsequent event also follows the base.
+        let tip = loaded.tip_sequence.ok_or(ChannelError::CorruptPayload)?;
+        let id = ChannelRecoveryId::new(channel.clone());
+        let first = self
+            .read_stream_bounded(
+                ReadStreamRequest {
+                    stream_id: &id,
+                    from: ReadFrom::Beginning,
+                },
+                1,
+            )
+            .await?;
+        match (first.events.first(), first.current_position) {
+            (None, None) => {}
+            (Some(event), Some(last))
+                if event.stream_id() == id.as_ref() && event.stream_position > tip && event.stream_position <= last => {
+            }
+            _ => return Err(ChannelError::WrongStream.into()),
+        }
+        Ok(loaded.state)
     }
 
     /// Returns the source and successor states only when both channels exist in the same
@@ -198,41 +236,81 @@ impl ChannelJetStreamStore {
     }
 
     async fn load_history(&self, channel: &ChannelStreamId) -> Result<LoadedChannelHistory, ChannelReadError> {
-        let response = self
-            .read_stream_bounded(
-                ReadStreamRequest {
-                    stream_id: channel,
-                    from: ReadFrom::Beginning,
-                },
-                trogon_team::CHANNEL_HISTORY_LIMIT.get() + 1,
-            )
-            .await?;
-        if response.events.len() as u64 > trogon_team::CHANNEL_HISTORY_LIMIT.get() {
-            return Err(ChannelReadError::HistoryLimit);
+        let mut loaded = self.load_base_history(channel).await?;
+        if loaded.events.len() as u64 == CHANNEL_HISTORY_LIMIT.get() {
+            let tip = loaded.tip_sequence.ok_or(ChannelError::CorruptPayload)?;
+            let recovery = self.load_recovery_events(channel, tip).await?;
+            loaded.state = loaded.state.with_recovery(channel, &recovery)?;
         }
-        let mut previous = None;
+        Ok(loaded)
+    }
+
+    async fn load_base_history(&self, channel: &ChannelStreamId) -> Result<LoadedChannelHistory, ChannelReadError> {
+        let response = StreamRead::<ChannelStreamId>::read_stream_bounded(
+            self,
+            ReadStreamRequest {
+                stream_id: channel,
+                from: ReadFrom::Beginning,
+            },
+            CHANNEL_HISTORY_LIMIT.get() + 1,
+        )
+        .await?;
         let first_sequence = response.events.first().map(|event| event.stream_position);
-        let mut events = Vec::with_capacity(response.events.len());
-        for event in &response.events {
-            if event.stream_id() != channel.as_ref() || previous.is_some_and(|p| p >= event.stream_position) {
-                return Err(ChannelError::WrongStream.into());
-            }
-            previous = Some(event.stream_position);
-            match event.decode::<ChannelEvent>()? {
-                EventDecodeOutcome::Decoded(decoded) => events.push(decoded),
-                EventDecodeOutcome::Skipped => return Err(ChannelError::CorruptPayload.into()),
-            }
-        }
-        if previous != response.current_position {
-            return Err(ChannelError::CorruptPayload.into());
-        }
+        let tip_sequence = response.current_position;
+        let events = decode_history(channel.as_ref(), response, CHANNEL_HISTORY_LIMIT, None)?;
         let state = ChannelState::replay(channel, &events)?;
         Ok(LoadedChannelHistory {
             state,
             events,
             first_sequence,
+            tip_sequence,
         })
     }
+
+    async fn load_recovery_events(
+        &self,
+        channel: &ChannelStreamId,
+        after: StreamPosition,
+    ) -> Result<Vec<ChannelRecoveryEvent>, ChannelReadError> {
+        let recovery_id = ChannelRecoveryId::new(channel.clone());
+        let response = StreamRead::<ChannelRecoveryId>::read_stream_bounded(
+            self,
+            ReadStreamRequest {
+                stream_id: &recovery_id,
+                from: ReadFrom::Beginning,
+            },
+            CHANNEL_RECOVERY_LIMIT.get() + 1,
+        )
+        .await?;
+        decode_history(recovery_id.as_ref(), response, CHANNEL_RECOVERY_LIMIT, Some(after))
+    }
+}
+
+fn decode_history<E: EventDecode<Error = ChannelError>>(
+    id: &str,
+    response: ReadStreamResponse,
+    limit: NonZeroU64,
+    after: Option<StreamPosition>,
+) -> Result<Vec<E>, ChannelReadError> {
+    if response.events.len() as u64 > limit.get() {
+        return Err(ChannelReadError::HistoryLimit);
+    }
+    if response.events.last().map(|event| event.stream_position) != response.current_position {
+        return Err(ChannelError::CorruptPayload.into());
+    }
+    let mut previous = after;
+    let mut events = Vec::with_capacity(response.events.len());
+    for event in response.events {
+        if event.stream_id() != id || previous.is_some_and(|p| p >= event.stream_position) {
+            return Err(ChannelError::WrongStream.into());
+        }
+        previous = Some(event.stream_position);
+        match event.decode::<E>()? {
+            EventDecodeOutcome::Decoded(decoded) => events.push(decoded),
+            EventDecodeOutcome::Skipped => return Err(ChannelError::CorruptPayload.into()),
+        }
+    }
+    Ok(events)
 }
 
 fn same_team_scope(left: &ChannelStreamId, right: &ChannelStreamId) -> bool {
@@ -245,38 +323,41 @@ struct LoadedChannelHistory {
     state: ChannelState,
     events: Vec<ChannelEvent>,
     first_sequence: Option<StreamPosition>,
+    tip_sequence: Option<StreamPosition>,
 }
 
-impl StreamRead<ChannelStreamId> for ChannelJetStreamStore {
+impl<Id> StreamRead<Id> for ChannelJetStreamStore
+where
+    Id: std::fmt::Display + Send + Sync,
+    ChannelSubjects: StreamSubjectResolver<Id, Error = ChannelSubjectError>,
+{
     type Error = JetStreamStoreError<ChannelSubjectError>;
 
-    async fn read_stream(
-        &self,
-        request: ReadStreamRequest<'_, ChannelStreamId>,
-    ) -> Result<ReadStreamResponse, Self::Error> {
+    async fn read_stream(&self, request: ReadStreamRequest<'_, Id>) -> Result<ReadStreamResponse, Self::Error> {
         self.inner.read_stream(request).await
     }
 
     async fn read_stream_bounded(
         &self,
-        request: ReadStreamRequest<'_, ChannelStreamId>,
+        request: ReadStreamRequest<'_, Id>,
         max: u64,
     ) -> Result<ReadStreamResponse, Self::Error> {
         self.inner.read_stream_bounded(request, max).await
     }
 }
 
-impl StreamAppend<ChannelStreamId> for ChannelJetStreamStore {
+impl<Id> StreamAppend<Id> for ChannelJetStreamStore
+where
+    Id: std::fmt::Display + Send + Sync,
+    ChannelSubjects: StreamSubjectResolver<Id, Error = ChannelSubjectError>,
+{
     type Error = JetStreamStoreError<ChannelSubjectError>;
 
-    async fn append_stream(
-        &self,
-        request: AppendStreamRequest<'_, ChannelStreamId>,
-    ) -> Result<AppendStreamResponse, Self::Error> {
+    async fn append_stream(&self, request: AppendStreamRequest<'_, Id>) -> Result<AppendStreamResponse, Self::Error> {
         self.inner.append_stream(request).await
     }
 
     fn classify_append_failure(&self, error: &Self::Error) -> AppendFailure {
-        self.inner.classify_append_failure(error)
+        StreamAppend::<Id>::classify_append_failure(&self.inner, error)
     }
 }
