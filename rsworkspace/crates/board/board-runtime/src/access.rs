@@ -5,7 +5,7 @@ use board_domain::board::{
     GrantChange, GrantScope, GrantWriteError, Grantee, Permission, Permissions, Principal,
 };
 use std::collections::{BTreeMap, BTreeSet};
-use trogon_decider::{Active, Decider, Decision, Events, WritePrecondition};
+use trogon_decider::{Active, Decider, Decision, Events, Evolve, WritePrecondition};
 use trogon_decider_nats::JetStreamStoreError;
 use trogon_decider_runtime::{CommandSuccess, ConflictRetryLimit};
 
@@ -280,7 +280,7 @@ impl Store {
                 }
                 _ => {}
             }
-            state.apply(&event)?;
+            state = state.evolve(&event)?;
         }
         Ok((state, grants))
     }

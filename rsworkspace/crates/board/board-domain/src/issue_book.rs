@@ -932,15 +932,6 @@ impl TransferSaga {
     }
 }
 
-impl trogon_decider::Evolve<TransferSagaEvent> for TransferSaga {
-    type Error = TransferSagaError;
-
-    fn evolve(mut self, event: &TransferSagaEvent) -> Result<Self, Self::Error> {
-        self.apply(event)?;
-        Ok(self)
-    }
-}
-
 #[derive(Clone, Debug, thiserror::Error, PartialEq, Eq)]
 pub enum TransferSagaError {
     #[error("invalid {0}")]

@@ -1,3 +1,5 @@
+use trogon_decider::Evolve;
+
 use super::{
     AccessContext, Board, BoardError, BoardEvent, BoardEventCase, BoardStateError, BoardView, ChannelPath, Grant,
     GrantBundle, Permission, board_event, v1,
@@ -123,12 +125,10 @@ impl Board {
         if self.view.transfer_permits.is_empty() && self.view.pending_changes.is_empty() {
             return Ok(proposed);
         }
-        let mut projected = self.after_pending_changes();
-        for event in &proposed {
-            projected
-                .apply(event)
-                .map_err(|_| BoardError::InvalidAuthorizationChange)?;
-        }
+        let projected = proposed
+            .iter()
+            .try_fold(self.after_pending_changes(), Evolve::evolve)
+            .map_err(|_| BoardError::InvalidAuthorizationChange)?;
         let mut conflicts = Vec::new();
         for permit in self.view.transfer_permits.values() {
             if !projected.admits_transfer(&permit.caller, &permit.channel)
