@@ -42,7 +42,7 @@ pub enum SkillDirectoryError {
         message: String,
     },
     /// The loaded skills violated explicit catalog validation or bounds.
-    #[error("{0}")]
+    #[error(transparent)]
     Catalog(#[from] SkillError),
     /// Strict loading refused a directory that produced one or more diagnostics.
     #[error("skills directory contained {} refused or malformed entries", .0.len())]

@@ -12,7 +12,7 @@ use trogonai_harness_contracts::{
 use trogonai_harness_skills::host_catalog::SKILL_TOOL_DESCRIPTION;
 pub use trogonai_harness_skills::{HostSkill, SkillCatalog, SkillError, SkillLimits};
 use trogonai_harness_skills::{HostSkillReadError, HostSkillReadRequest};
-use trogonai_harness_tools::skill::{SkillArguments, skill_presentation};
+use trogonai_harness_tools::skill::{SkillArguments, host_skill_input_schema, skill_presentation};
 use trogonai_harness_types::ToolName;
 
 /// Read-only `skill` tool backed strictly by an immutable host [`SkillCatalog`].
@@ -29,7 +29,7 @@ impl HostSkillTool {
             spec: ToolSpec {
                 name: const { ToolName::from_static("skill") },
                 description: SKILL_TOOL_DESCRIPTION.into(),
-                input_schema: trogonai_harness_tools::skill::host_skill_input_schema(),
+                input_schema: host_skill_input_schema(),
                 risk: ToolRisk::Reversible,
                 permission_target: PermissionTarget::ToolName,
                 permission_category: None,

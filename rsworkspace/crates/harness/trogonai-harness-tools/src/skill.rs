@@ -188,10 +188,10 @@ impl From<SkillLocationError> for PrepareInputError {
     }
 }
 
-/// Input for a skill selected from a host-supplied catalog.
+/// The input schema of a `skill` tool that reads a catalog its host supplied.
 #[must_use]
 pub fn host_skill_input_schema() -> serde_json::Value {
-    let mut schema = ObjectSchema::open(
+    ObjectSchema::explicitly_open(
         vec![
             ("name", Property::string("From the available skills list.")),
             ("location", Property::string("As advertised.")),
@@ -200,9 +200,7 @@ pub fn host_skill_input_schema() -> serde_json::Value {
         ],
         vec!["name"],
     )
-    .to_value();
-    schema["additionalProperties"] = true.into();
-    schema
+    .to_value()
 }
 
 impl SkillTool {
