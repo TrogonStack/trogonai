@@ -10,6 +10,7 @@ from pathlib import Path
 
 import evidence as ev
 import repository_inputs as sources
+from repository_project import save
 
 _FIELDS = {
     "lean": {"file", "control", "theorems"},
@@ -134,18 +135,7 @@ def validate(checks: list) -> None:
 
 
 def _execute(argv, timeout=180, expected=0, **settings):
-    env = {
-        k: os.environ[k]
-        for k in (
-            "HOME",
-            "PATH",
-            "TMPDIR",
-            "CARGO_HOME",
-            "RUSTUP_HOME",
-            "XDG_CACHE_HOME",
-        )
-        if k in os.environ
-    }
+    env = sources.environment()
     return ev.run_bounded(argv, timeout, dict(env, **settings), expected).decode()
 
 
@@ -162,8 +152,7 @@ def _lean_messages(source, names, control):
                 ev.TOOLCHAIN,
                 "--",
                 "lean",
-                "--json",
-                "-DwarningAsError=true",
+                *sources.LEAN_FLAGS,
                 str(path),
             ),
             expected=int(control),
@@ -258,14 +247,13 @@ def _hydro(root, spec):
                 "--",
                 "cargo",
                 "test",
-                "--locked",
+                *sources.HYDRO_FLAGS,
                 "--manifest-path",
                 str(copy / spec["manifest"]),
                 "--test",
                 spec["target"],
                 "--",
-                "--show-output",
-                "--exact",
+                *sources.HYDRO_TEST_FLAGS,
                 *names,
             ),
             timeout=3600,
@@ -297,6 +285,7 @@ def run(root: Path, checks: list, directory: Path) -> list[dict]:
     validate(checks)
     root = root.resolve()
     rows = []
+    contexts = {}
     for spec in checks:
         method = spec["method"]
         try:
@@ -350,6 +339,8 @@ def run(root: Path, checks: list, directory: Path) -> list[dict]:
                 "digest": ev.put(directory, packet),
             }
         )
+        contexts[rows[-1]["digest"]] = inputs.context
+    save(directory / ".local-context", ev.encode(contexts))
     return rows
 
 

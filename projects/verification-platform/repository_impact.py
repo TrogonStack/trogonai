@@ -1,10 +1,23 @@
 """Compare local observations across committed revisions without transferring approvals."""
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import repository_checks
-from repository_project import COMMIT, CONFIG, Project, git, private, require
+import repository_inputs
+from repository_project import (
+    COMMIT,
+    CONFIG,
+    Project,
+    digest,
+    encode,
+    git,
+    private,
+    read,
+    require,
+    unique,
+)
 from repository_requirements import committed_rules, enforce_bindings
 
 
@@ -29,7 +42,17 @@ def baseline(repo: Project, revision: str):
         _, packets = prior.evidence(folder)
     except (ValueError, TypeError, KeyError, OSError):
         raise ValueError("Invalid baseline evidence. Run a full check at the baseline again") from None
-    return prior, packets
+    try:
+        raw = read(folder / "evidence" / ".local-context", 8192)
+        contexts = json.loads(raw, object_pairs_hook=unique)
+        require(isinstance(contexts, dict) and raw == encode(contexts), "Invalid local context")
+    except (OSError, ValueError, RecursionError):
+        contexts = {}
+    matching = {
+        name for name, packet in packets.items()
+        if contexts.get(digest(encode(packet))) == repository_inputs.local_context(packet["check"])
+    }
+    return prior, packets, matching
 
 
 def _requirement_impact(previous: Project, repo: Project, changes: dict) -> dict | None:
@@ -71,7 +94,7 @@ def _requirement_impact(previous: Project, repo: Project, changes: dict) -> dict
 
 def impact(repo: Project, revision: str):
     repo.clean()
-    previous, packets = baseline(repo, revision)
+    previous, packets, matching = baseline(repo, revision)
     changes = {}
     with TemporaryDirectory(dir=repo.state) as temp:
         root = Path(temp)
@@ -85,6 +108,8 @@ def impact(repo: Project, revision: str):
                 changes[name] = repository_checks.compare(root, spec, packets[name])
             except ValueError as error:
                 changes[name] = [f"cannot confirm inputs: {error}"]
+            if name not in matching:
+                changes[name].append("local execution context changed or unavailable")
     changes = repo.graph.propagate(previous.graph, changes)
     requirements = _requirement_impact(previous, repo, changes)
     repo.clean()

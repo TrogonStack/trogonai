@@ -8,8 +8,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import repository_checks as checks
+import repository_impact as history
 import repository_inputs as sources
+import repository_project as project
 from test_repository_checks import EXAMPLE, HYDRO, LEAN, TLC
+from test_repository_project import RepositoryCase
 
 
 class RepositoryInputTest(unittest.TestCase):
@@ -229,3 +232,121 @@ class RepositoryInputTest(unittest.TestCase):
         del packet["observation"]["executions"]["missing"]
         with self.assertRaises(ValueError):
             checks.validate_packet(spec, packet)
+
+
+class WorktreeInputs(RepositoryCase):
+    def test_tracked_dirty_transitive_module_and_untracked_inputs(self):
+        for name, expected in (
+            ("Guarded", "pass"),
+            ("Refresh", "violation AtMostOnce"),
+        ):
+            (self.root / f"{name}.cfg").write_text(
+                f"\\* expect: {expected}\n\\* spec: Main.tla\nINVARIANT AtMostOnce\n"
+            )
+        (self.root / "Main.tla").write_text("EXTENDS Logic\n")
+        (self.root / "Logic.tla").write_text("INSTANCE Library\n")
+        path = self.root / "Library.tla"
+        path.write_text("Limit == 2\n")
+        (self.root / ".gitignore").write_text("Hidden.tla\n")
+        self.commit()
+        before = sources.collect(self.root, TLC)
+        path.write_text("Limit == 4\n")
+        after = sources.collect(self.root, TLC)
+        changed = {k for k in before.digests if before.digests[k] != after.digests[k]}
+        self.assertEqual(changed, {"Library.tla"})
+        for name in ("Hidden.tla", "Outside.tla"):
+            with self.subTest(name=name):
+                extra = self.root / name
+                extra.touch()
+                with self.assertRaisesRegex(ValueError, "untracked"):
+                    sources.collect(self.root, TLC)
+                extra.unlink()
+
+    def test_worktree_build_digest_excludes_git_and_tracks_generated_inputs(self):
+        (self.root / "Cargo.toml").write_text('[dependencies]\nhydro_lang = "1"\n')
+        (self.root / "Cargo.lock").write_text('[[package]]\nname = "hydro_lang"\n')
+        for name in ("build.rs", "generated.rs", "schema.proto"):
+            (self.root / name).touch()
+        self.commit()
+        before = sources.collect(self.root, HYDRO).digests
+        with TemporaryDirectory() as temp:
+            copy = Path(temp).resolve() / "source"
+            shutil.copytree(self.root, copy, ignore=shutil.ignore_patterns(".git"))
+            self.assertEqual(before, sources.collect(copy, HYDRO).digests)
+        for name in ("build.rs", "generated.rs", "schema.proto"):
+            path = self.root / name
+            path.write_text("changed")
+            self.assertNotEqual(
+                before["."], sources.collect(self.root, HYDRO).digests["."]
+            )
+            path.write_text("")
+
+    @patch.object(checks, "_lean")
+    @patch.object(checks, "_tlc")
+    def test_context_change_only_selects_the_affected_method(self, tlc, lean):
+        project.initialize(self.root, "sample", "checks", ["lean", "tlc"])
+        self.commit()
+        repo = self.load()
+        spec, model = repo.checks
+        lean.return_value = (
+            spec["theorems"],
+            [spec["control"]],
+            {"toolchain": checks.ev.TOOLCHAIN, "refuted": spec["theorems"][0]},
+        )
+        tlc.return_value = (
+            [model["file"]],
+            [model["control"]],
+            {
+                "states": 2,
+                "violation": model["violation"],
+                "launcher": sources._tools("tlc")["launcher"],
+            },
+        )
+        history.check(repo, None)
+        hydro = sources.local_context(HYDRO)
+        with patch.object(sources, "LEAN_FLAGS", ("--json",)):
+            plan = history.impact(repo, repo.commit)
+            self.assertEqual(plan["affected"], ["removal"])
+            self.assertEqual(plan["unchanged"], ["journal"])
+            self.assertEqual(hydro, sources.local_context(HYDRO))
+        with patch.dict(os.environ, {"CARGO_HOME": str(self.home)}):
+            self.assertNotEqual(hydro, sources.local_context(HYDRO))
+            self.assertEqual(history.impact(repo, repo.commit)["affected"], [])
+
+    @patch.object(checks, "_lean")
+    def test_local_context_is_required_for_advisory_reuse_only(self, observe):
+        repo = self.example()
+        spec = repo.checks[0]
+        observe.return_value = (
+            spec["theorems"],
+            [spec["control"]],
+            {"toolchain": checks.ev.TOOLCHAIN, "refuted": spec["theorems"][0]},
+        )
+        report = history.check(repo, None)
+        self.assertEqual(history.impact(repo, repo.commit)["unchanged"], ["removal"])
+        folder = repo.state / "checks" / repo.commit
+        sidecar = folder / "evidence" / ".local-context"
+        original = sidecar.read_bytes()
+        with patch.dict(os.environ, {"RUSTFLAGS": "filtered", "LEAN_PATH": "filtered"}):
+            self.assertEqual(history.impact(repo, repo.commit)["affected"], [])
+        for override in (
+            patch.dict(os.environ, {"TMPDIR": str(self.home)}),
+            patch.object(sources, "LEAN_FLAGS", ("--json",)),
+        ):
+            with override:
+                plan = history.impact(repo, repo.commit)
+                self.assertEqual(plan["affected"], ["removal"])
+                self.assertIn("local execution context", plan["reasons"]["removal"][0])
+        observe.assert_called_once()
+        self.assertNotIn(str(self.home).encode(), original)
+        sidecar.write_text("invalid")
+        self.assertEqual(history.impact(repo, repo.commit)["affected"], ["removal"])
+        sidecar.unlink()
+        self.assertEqual(history.impact(repo, repo.commit)["affected"], ["removal"])
+        self.assertEqual(
+            repo.evidence(folder)[0], {k: v for k, v in report.items() if k != "stage"}
+        )
+        with patch.dict(os.environ, {"TMPDIR": str(self.home)}):
+            self.assertEqual(history.check(repo, None), report)
+        self.assertNotEqual(sidecar.read_bytes(), original)
+        self.assertNotIn(str(self.home).encode(), sidecar.read_bytes())

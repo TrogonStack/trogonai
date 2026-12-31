@@ -3,15 +3,58 @@
 import hashlib
 import os
 import re
+import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
 import evidence as ev
+from repository_project import git
 
 TLC = ev.ROOT / ".config/mise/tasks/tla/check"
 HYDRO = ev.ROOT / "projects/hydro-verification"
 MODULE = re.compile(r"[a-zA-Z_][a-zA-Z_0-9]*\.tla")
+
+
+LEAN_FLAGS = ("--json", "-DwarningAsError=true")
+HYDRO_FLAGS = ("--locked",)
+HYDRO_TEST_FLAGS = ("--show-output", "--exact")
+
+
+def environment():
+    return {
+        key: os.environ[key]
+        for key in (
+            "HOME",
+            "PATH",
+            "TMPDIR",
+            "CARGO_HOME",
+            "RUSTUP_HOME",
+            "XDG_CACHE_HOME",
+        )
+        if key in os.environ
+    }
+
+
+def local_context(spec):
+    """Keep machine-dependent inputs out of cross-checkout verification packets."""
+    method = spec["method"]
+    flags = {"lean": LEAN_FLAGS, "tlc": (), "hydro": HYDRO_FLAGS + HYDRO_TEST_FLAGS}
+    paths = environment()
+    if method != "hydro":
+        paths.pop("CARGO_HOME", None)
+        paths.pop("RUSTUP_HOME", None)
+    return ev.digest(
+        ev.encode(
+            {
+                "schema": 1,
+                "check": spec,
+                "platform": [sys.platform, os.uname().machine, sys.version_info[:3]],
+                "environment": paths,
+                "flags": flags[method],
+            }
+        )
+    )
 
 
 @dataclass(frozen=True)
@@ -19,16 +62,19 @@ class Inputs:
     files: dict[str, bytes]
     digests: dict[str, str]
     tools: dict[str, str]
+    context: str
 
 
-def _read(root, name):
+def _read(root, name, tracked):
+    if tracked is not None and name not in tracked:
+        raise ValueError("untracked verification input")
     path = root / name
     if path.resolve() != path:
         raise ValueError(f"expected a regular, unlinked input for {name}")
     return ev.artifact(path)
 
 
-def _tlc(root, spec, files):
+def _tlc(root, spec, files, tracked):
     models = set()
     for name, outcome in (
         (spec["file"], "pass"),
@@ -56,20 +102,25 @@ def _tlc(root, spec, files):
         if not MODULE.fullmatch(path.name):
             raise ValueError("invalid TLC module name")
         key = str(path.relative_to(root))
-        files[key] = _read(root, key)
+        files[key] = _read(root, key, tracked)
 
 
-def _source_tree(root):
+def _source_tree(root, tracked):
     # A path dependency, include! or build script can read any tracked file.
     # Keep a bounded receipt even for large workspaces.
     digest = hashlib.sha256()
     for folder, dirs, files in os.walk(root, onerror=_unreadable):
+        if tracked is not None and Path(folder) == root:
+            dirs[:] = [name for name in dirs if name != ".git"]
+            files = [name for name in files if name != ".git"]
         dirs.sort()
         for name in dirs:
             if (Path(folder) / name).is_symlink():
                 raise ValueError("linked directory in source snapshot")
         for name in sorted(files):
             path = Path(folder) / name
+            if tracked is not None and str(path.relative_to(root)) not in tracked:
+                raise ValueError("untracked build input")
             if path.is_symlink() or not path.is_file():
                 raise ValueError("invalid file in source snapshot")
             with path.open("rb") as source:
@@ -84,7 +135,7 @@ def _unreadable(error):
     raise error
 
 
-def _hydro(root, spec, files):
+def _hydro(root, spec, files, tracked):
     manifest = spec["manifest"]
     package = tomllib.loads(files[manifest].decode())
     direct = [package.get(k, {}) for k in ("dependencies", "dev-dependencies")]
@@ -92,7 +143,7 @@ def _hydro(root, spec, files):
         raise ValueError("expected a direct hydro_lang dependency")
     folder = Path(manifest).parent
     lock = str(folder / "Cargo.lock")
-    files[lock] = _read(root, lock)
+    files[lock] = _read(root, lock, tracked)
     packages = tomllib.loads(files[lock].decode()).get("package")
     if not isinstance(packages, list) or not any(
         isinstance(p, dict) and p.get("name") == "hydro_lang" for p in packages
@@ -130,8 +181,15 @@ def _tools(method):
 def collect(root: Path, spec: dict) -> Inputs:
     """Read the declared sources and tool pins without launching a producer."""
     method = spec["method"]
+    if method not in ("lean", "tlc", "hydro"):
+        raise ValueError("unknown verification method")
+    tracked = None
+    if (root / ".git").exists():
+        if git(root, "ls-files", "--others", "--exclude-standard", "-z"):
+            raise ValueError("untracked files in verification checkout")
+        tracked = set(os.fsdecode(git(root, "ls-files", "--cached", "-z")).split("\0"))
     files = {
-        spec[key]: _read(root, spec[key])
+        spec[key]: _read(root, spec[key], tracked)
         for key in ("file", "control", "manifest")
         if key in spec
     }
@@ -139,10 +197,10 @@ def collect(root: Path, spec: dict) -> Inputs:
         if any(re.search(rb"\bimport\b", source) for source in files.values()):
             raise ValueError("use standalone Lean sources without imports")
     elif method == "tlc":
-        _tlc(root, spec, files)
+        _tlc(root, spec, files, tracked)
     else:
-        _hydro(root, spec, files)
+        _hydro(root, spec, files, tracked)
     digests = {key: ev.digest(value) for key, value in files.items()}
     if method == "hydro":
-        digests["."] = _source_tree(root)
-    return Inputs(files, digests, _tools(method))
+        digests["."] = _source_tree(root, tracked)
+    return Inputs(files, digests, _tools(method), local_context(spec))
