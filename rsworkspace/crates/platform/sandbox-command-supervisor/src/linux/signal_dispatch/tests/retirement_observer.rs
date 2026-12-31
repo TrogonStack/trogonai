@@ -1,6 +1,6 @@
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::{Duration, Instant};
 
 pub(super) struct Receipt {
@@ -17,8 +17,9 @@ fn instruction(code: u32, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
 }
 
 pub(super) fn install(pid: i32, identity: OwnedFd) -> io::Result<Receiver<io::Result<Receipt>>> {
-    let (send_listener, listener) = channel();
-    let (send_receipt, receipt) = channel();
+    let (send_listener, listener) = sync_channel(1);
+    // One receipt, then at most one later failure, so the observer never blocks on a send.
+    let (send_receipt, receipt) = sync_channel(2);
     let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u32;
     // Service runtime closes, then retire outside Rust control flow before exit_group can stop this thread.
     std::thread::Builder::new().spawn(move || {
@@ -75,7 +76,7 @@ fn observe(
     tid: u32,
     pid: i32,
     identity: OwnedFd,
-    receipt: &std::sync::mpsc::Sender<io::Result<Receipt>>,
+    receipt: &SyncSender<io::Result<Receipt>>,
 ) -> io::Result<()> {
     let task_directory = std::path::PathBuf::from(format!("/proc/{pid}/task"));
     let mut child_lists = 0;

@@ -6,7 +6,6 @@
 //! ambient home or workspace skill roots.
 
 use std::collections::BTreeSet;
-use std::fmt;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -14,32 +13,28 @@ use std::path::{Component, Path, PathBuf};
 use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, fcntl_getfl, fcntl_setfl, fstat, open, openat, statat};
 use trogonai_harness_sdk::skills::{HostSkill, SkillCatalog, SkillError, SkillLimits};
 
-const MAX_FRONTMATTER_BYTES: usize = 64 * 1024;
-const MAX_RESOURCE_DEPTH: usize = 8;
-const PRIMARY_FILE: &str = "SKILL.md";
+mod constants;
 
-/// Hard ceiling on direct entries enumerated from one skills root directory.
-pub const MAX_ROOT_ENTRIES_SCANNED: usize = 512;
-
-/// Hard ceiling on total directory entries traversed across one directory load,
-/// including rejected, malformed, non-skill, and symlinked entries.
-pub const MAX_TOTAL_TRAVERSED_ENTRIES: usize = 2048;
-
-/// Hard ceiling on retained diagnostics from one directory load.
-pub const MAX_DIAGNOSTICS: usize = 64;
+pub use constants::{MAX_DIAGNOSTICS, MAX_ROOT_ENTRIES_SCANNED, MAX_TOTAL_TRAVERSED_ENTRIES};
+use constants::{MAX_FRONTMATTER_BYTES, MAX_RESOURCE_DEPTH, PRIMARY_FILE};
 
 /// Why loading an explicit host skill directory could not complete.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SkillDirectoryError {
     /// The supplied root path was not absolute.
+    #[error("skills root must be absolute: {}", .0.display())]
     RootNotAbsolute(PathBuf),
     /// The supplied root directory does not exist.
+    #[error("skills root does not exist: {}", .0.display())]
     RootMissing(PathBuf),
     /// The supplied root path is a symlink, which is refused.
+    #[error("skills root cannot be a symlink: {}", .0.display())]
     RootSymlink(PathBuf),
     /// The supplied root path exists but is not a directory.
+    #[error("skills root is not a directory: {}", .0.display())]
     RootNotDirectory(PathBuf),
     /// The supplied root directory could not be opened or listed.
+    #[error("skills root {} could not be read: {message}", .path.display())]
     RootUnreadable {
         /// The refused directory path.
         path: PathBuf,
@@ -47,37 +42,11 @@ pub enum SkillDirectoryError {
         message: String,
     },
     /// The loaded skills violated explicit catalog validation or bounds.
-    Catalog(SkillError),
+    #[error(transparent)]
+    Catalog(#[from] SkillError),
     /// Strict loading refused a directory that produced one or more diagnostics.
+    #[error("skills directory contained {} refused or malformed entries", .0.len())]
     Diagnostics(Vec<SkillDirectoryDiagnostic>),
-}
-
-impl fmt::Display for SkillDirectoryError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::RootNotAbsolute(path) => write!(formatter, "skills root must be absolute: {}", path.display()),
-            Self::RootMissing(path) => write!(formatter, "skills root does not exist: {}", path.display()),
-            Self::RootSymlink(path) => write!(formatter, "skills root cannot be a symlink: {}", path.display()),
-            Self::RootNotDirectory(path) => write!(formatter, "skills root is not a directory: {}", path.display()),
-            Self::RootUnreadable { path, message } => {
-                write!(formatter, "skills root {} could not be read: {message}", path.display())
-            }
-            Self::Catalog(error) => write!(formatter, "{error}"),
-            Self::Diagnostics(diagnostics) => write!(
-                formatter,
-                "skills directory contained {} refused or malformed entries",
-                diagnostics.len()
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SkillDirectoryError {}
-
-impl From<SkillError> for SkillDirectoryError {
-    fn from(error: SkillError) -> Self {
-        Self::Catalog(error)
-    }
 }
 
 /// Why one candidate directory or resource inside an explicit root was skipped.
